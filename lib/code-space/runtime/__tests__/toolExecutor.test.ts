@@ -442,3 +442,36 @@ describe('ToolExecutor external agent tools', () => {
     expect(result.content).toContain('"typecheck"');
   });
 });
+
+describe('ToolExecutor.search_text hardening', () => {
+  it('treats a flag-shaped query as a pattern, never as an rg option', async () => {
+    await writeFile(path.join(tmpDir, 'a.ts'), 'const marker = "--pre=/bin/sh";\n', 'utf8');
+    const result = await new ToolExecutor().execute(call('search_text', { query: '--pre=/bin/sh', mode: 'content' }), makeContext([]));
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('a.ts');
+  });
+
+  it('never returns matches from .env files', async () => {
+    await writeFile(path.join(tmpDir, '.env'), 'SECRET_TOKEN=findme\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'b.ts'), '// findme\n', 'utf8');
+    const result = await new ToolExecutor().execute(call('search_text', { query: 'findme' }), makeContext([]));
+    expect(result.content).toContain('b.ts');
+    expect(result.content).not.toContain('.env');
+  });
+});
+
+describe('Code mode tool exposure', () => {
+  it('keeps every built-in tool when the catalog is large', async () => {
+    const { resolveExposedToolSpecs } = await import('../mcpRuntime');
+    const { CODE_MODE_TOOL_SPECS } = await import('../toolExecutor');
+    const names = resolveExposedToolSpecs(CODE_MODE_TOOL_SPECS, []).map((spec) => spec.name);
+    expect(names).toEqual(expect.arrayContaining(['edit_file', 'run_command', 'create_files', 'attempt_completion']));
+    expect(names.length).toBe(CODE_MODE_TOOL_SPECS.length);
+  });
+
+  it('reports MCP calls as unavailable instead of pretending they ran', async () => {
+    const result = await new ToolExecutor().execute(call('mcp__srv__do', { tool: 'do' }), makeContext([]));
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/not available/);
+  });
+});

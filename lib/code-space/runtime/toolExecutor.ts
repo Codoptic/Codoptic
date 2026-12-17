@@ -827,9 +827,20 @@ export class ToolExecutor {
     if (!query) return { content: 'search_text requires "query".', isError: true, recoverable: true };
     const glob = str(call.input.glob);
     const mode = str(call.input.mode) === 'content' ? 'content' : 'files';
-    const rg = await this.searchWithRipgrep(ctx.root, query, glob, mode);
-    if (rg) return { content: clip(rg) };
     const contextLines = typeof call.input.contextLines === 'number' ? Math.max(0, Math.min(6, Math.floor(call.input.contextLines))) : 1;
+    const rg = await this.searchWithRipgrep(ctx.root, query, glob, mode, contextLines);
+    if (rg !== null) {
+      if (rg.length <= MAX_TOOL_OUTPUT) return { content: rg };
+      const artifact = await writeAgentArtifact({
+        projectRoot: ctx.root,
+        runId: ctx.runId,
+        kind: 'grep_result',
+        content: rg,
+        summary: `search_text ${query}`,
+      });
+      ctx.artifacts.set(artifact.artifactId, artifact);
+      return { content: `${rg.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full search output via read_artifact id=${artifact.artifactId} or grep_artifact]` };
+    }
     let rx: RegExp;
     try {
       rx = new RegExp(query, 'i');
@@ -1824,13 +1835,34 @@ export class ToolExecutor {
     });
   }
 
-  private async searchWithRipgrep(root: string, query: string, glob: string, mode: 'files' | 'content'): Promise<string | null> {
+  /**
+   * Root Cause vs Logic: the query went to rg as a bare argument, so "--pre=/bin/sh" ran an
+   * executable per file without approval. The pattern now always follows `-e`, options end with
+   * `--`, user rg config is ignored, secrets files are excluded and the run is time-boxed.
+   */
+  private async searchWithRipgrep(
+    root: string,
+    query: string,
+    glob: string,
+    mode: 'files' | 'content',
+    contextLines = 0,
+  ): Promise<string | null> {
     const { spawnSync } = await import('node:child_process');
-    const args = mode === 'files' ? ['-l', '-i', query] : ['-n', '-i', query];
+    const args = ['--no-config', '-i', '--max-columns', '400', '--max-filesize', '1M', '--max-count', String(MAX_SEARCH_MATCHES)];
+    args.push(...(mode === 'files' ? ['--count'] : ['-n', ...(contextLines ? ['-C', String(contextLines)] : [])]));
+    for (const exclude of ['!.env', '!.env.*', '!*.pem', '!*.key', '!id_rsa*', '!.npmrc', '!.netrc', '!.git']) args.push('-g', exclude);
     if (glob) args.push('-g', glob);
-    const result = spawnSync('rg', args, { cwd: root, encoding: 'utf8' });
-    if (result.error || result.status === 127) return null;
-    return result.stdout?.trim() || (result.status === 1 ? `No matches for "${query}".` : null);
+    args.push('-e', query, '--', '.');
+    const result = spawnSync('rg', args, { cwd: root, encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    if (result.error || result.status === 127 || result.status === null) return null;
+    if (result.status === 1) return `No matches for "${query}".`;
+    if (result.status !== 0) return null;
+    const lines = (result.stdout ?? '').trim().split('\n').map((line) => line.replace(/^\.\//, ''));
+    if (mode === 'files') {
+      // rg --count prints "path:count"; match the fallback's "path (count)" format.
+      return lines.map((line) => line.replace(/:(\d+)$/, ' ($1)')).join('\n');
+    }
+    return lines.join('\n');
   }
 
   private toolSearch(call: ToolCall): ToolExecutionResult {
@@ -1842,9 +1874,12 @@ export class ToolExecutor {
   private async invokeMcp(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     const parsed = parseMcpToolName(call.name);
     if (!parsed) return { content: `Invalid MCP tool name ${call.name}.`, isError: true, recoverable: true };
-    const config = await loadMcpConfig(ctx.root);
-    const content = await invokeMcpTool(config, parsed.server, str(call.input.tool) || parsed.tool, call.input.arguments);
-    return { content };
+    try {
+      const config = await loadMcpConfig(ctx.root);
+      return { content: await invokeMcpTool(config, parsed.server, str(call.input.tool) || parsed.tool, call.input.arguments) };
+    } catch (error) {
+      return { content: error instanceof Error ? error.message : String(error), isError: true, recoverable: false };
+    }
   }
 
   private decide(registryToolName: string, autonomy: AutonomyLevel) {

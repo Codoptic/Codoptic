@@ -316,6 +316,6 @@ describe('ledger-steered harness', () => {
   it('parses MCP tool names and refuses unconfigured servers', async () => {
     expect(parseMcpToolName('mcp__docs__invoke')).toEqual({ server: 'docs', tool: 'invoke' });
     expect(shouldUseToolSearch(8)).toBe(false);
-    await expect(invokeMcpTool({}, 'docs', 'search', {})).resolves.toMatch(/not configured/);
+    await expect(invokeMcpTool({}, 'docs', 'search', {})).rejects.toThrow(/not available/);
   });
 });

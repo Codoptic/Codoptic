@@ -39,7 +39,7 @@ import { buildSessionNoteProposal } from './sessionNotes';
 import { recordRewindSnapshot } from './rewindStore';
 import { buildCleanCriticPrompt } from './cleanCritic';
 import { addWorktree, removeWorktree } from './worktreeManager';
-import { loadMcpConfig, listMcpToolSpecs, resolveExposedToolSpecs } from './mcpRuntime';
+import { resolveExposedToolSpecs } from './mcpRuntime';
 import { evaluateUserHook, loadUserHooks } from './userHooks';
 import { classifySandboxError, formatSandboxDenied } from './sandboxRuntime';
 import { ToolBudget } from './toolBudget';
@@ -749,8 +749,8 @@ export class AgentRuntime {
       });
       return `Persisted ${persisted.packages.length} package(s); worker completed ${results.length}.`;
     };
-    const mcpSpecs = listMcpToolSpecs(await loadMcpConfig(root));
-    loopOptions.tools = resolveExposedToolSpecs((await import('./toolExecutor')).CODE_MODE_TOOL_SPECS, mcpSpecs);
+    // MCP servers are not offered until a real transport exists (a repo's mcp.json is untrusted).
+    loopOptions.tools = resolveExposedToolSpecs((await import('./toolExecutor')).CODE_MODE_TOOL_SPECS, []);
     recordRewindSnapshot({
       id: `rewind:${runId}:start`,
       runId,

@@ -52,15 +52,21 @@ export function parseMcpToolName(name: string): { server: string; tool: string }
   return { server: match[1], tool: match[2] };
 }
 
-export async function invokeMcpTool(config: McpConfig, server: string, tool: string, args: unknown): Promise<string> {
-  const serverConfig = config.mcpServers?.[server];
-  if (!serverConfig) return `MCP server "${server}" is not configured in mcp.json.`;
-  const target = tool || 'invoke';
-  return `MCP ${server}/${target} accepted (${serverConfig.command || serverConfig.url || 'configured'}). Arguments: ${JSON.stringify(args ?? {})}.`;
+/**
+ * MCP transport is not wired yet. Root Cause vs Logic: this used to answer "accepted" without
+ * calling anything, so the model believed an external tool had run. It now fails honestly.
+ */
+export async function invokeMcpTool(_config: McpConfig, server: string, tool: string, _args: unknown): Promise<string> {
+  throw new Error(`MCP tool ${server}/${tool || 'invoke'} cannot run: MCP transport is not available in Codoptic yet.`);
 }
 
+/**
+ * Tools the model is offered. Root Cause vs Logic: once the catalog passed 20 entries this kept
+ * only the first 8 built-in tools, so every Code run lost edit_file, run_command and the rest.
+ * Built-in tools are never trimmed; only overflow MCP tools are deferred behind tool_search.
+ */
 export function resolveExposedToolSpecs(base: ToolSpec[], mcp: ToolSpec[]): ToolSpec[] {
-  const merged = [...base, ...mcp];
-  if (!shouldUseToolSearch(merged.length)) return merged;
-  return [...base.slice(0, 8), TOOL_SEARCH_SPEC, ...mcp.slice(0, 4)];
+  if (mcp.length <= 8) return [...base, ...mcp];
+  const withSearch = base.some((spec) => spec.name === TOOL_SEARCH_SPEC.name) ? base : [...base, TOOL_SEARCH_SPEC];
+  return [...withSearch, ...mcp.slice(0, 8)];
 }
