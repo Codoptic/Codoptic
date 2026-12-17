@@ -40,6 +40,7 @@ import { recordRewindSnapshot } from './rewindStore';
 import { buildCleanCriticPrompt } from './cleanCritic';
 import { addWorktree, removeWorktree } from './worktreeManager';
 import { resolveExposedToolSpecs } from './mcpRuntime';
+import { savePausedPlanThread, takePausedPlanThread } from './planThreadStore';
 import { evaluateUserHook, loadUserHooks } from './userHooks';
 import { classifySandboxError, formatSandboxDenied } from './sandboxRuntime';
 import { ToolBudget } from './toolBudget';
@@ -499,22 +500,33 @@ export class AgentRuntime {
     };
 
     const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
-    loop.seed(
-      buildPlanSystemPrompt(request.projectName, loadedInstructions.map((item) => item.path)),
-      await buildPlanSeedMessage(
-        root,
-        prompt,
-        context,
-        validationCommands.map((command) => ({ command: command.command, args: command.args, reason: command.reason })),
-        sufficiency,
-        clarificationAnswers,
-        request.model,
-        ambiguity,
-        memoryContext,
-      ),
-    );
-
-    await loop.run(ctx, loopOptions);
+    // Resume the thread that asked the questions when the user is answering them (H10).
+    const paused = clarificationAnswers ? await takePausedPlanThread(request.sessionId, prompt) : null;
+    if (paused) {
+      loop.importThread(paused.messages);
+      await emitRuntime('plan.updated', { phase: 'resumed_after_clarification', restoredMessages: paused.messages.length });
+      await loop.continueWith(
+        `${clarificationAnswers}\n\nThese are the user's answers to your questions. Continue from your earlier research on this same thread; read more only if an answer changes scope. Then call write_plan_artifact.`,
+        ctx,
+        loopOptions,
+      );
+    } else {
+      loop.seed(
+        buildPlanSystemPrompt(request.projectName, loadedInstructions.map((item) => item.path)),
+        await buildPlanSeedMessage(
+          root,
+          prompt,
+          context,
+          validationCommands.map((command) => ({ command: command.command, args: command.args, reason: command.reason })),
+          sufficiency,
+          clarificationAnswers,
+          request.model,
+          ambiguity,
+          memoryContext,
+        ),
+      );
+      await loop.run(ctx, loopOptions);
+    }
 
     // Keep the agent working until it asks clarifying questions or authors the plan. We never let
     // the loop quit early: it recalls more evidence when the gate wants it and is forced to finalize
@@ -527,6 +539,7 @@ export class AgentRuntime {
     }
 
     if (ctx.planClarification && !ctx.planArtifactRequest) {
+      await savePausedPlanThread({ sessionId: request.sessionId, prompt, messages: loop.exportThread(), savedAt: Date.now() }).catch(() => undefined);
       await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
       emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
       const answer = `I need a few details before finalizing the plan for ${request.projectName}. Answer the clarifying questions and I will ground the plan in your intent.`;

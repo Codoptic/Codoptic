@@ -26,7 +26,7 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { buildStablePrefix } from './contextAssembler';
 import { listSkillCatalog } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
-import { applyLayeredCompact, structuredCompactSummary } from './compactionEngine';
+import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults } from './compactionEngine';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { evaluateUserHook } from './userHooks';
 
@@ -37,8 +37,14 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted';
+  stopReason: 'completed' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready';
 }
+
+/** Tools whose success ends the turn: the run pauses for the user or hands a plan back. */
+const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
+  ask_clarifying_questions: 'awaiting_user',
+  write_plan_artifact: 'plan_ready',
+};
 
 export interface CodeAgentLoopOptions {
   session: ProviderSession;
@@ -75,6 +81,18 @@ export class CodeAgentLoop {
   /** Run the loop from the current thread state until the model is quiescent. */
   async run(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     return this.continueUntilQuiescent(ctx, opts);
+  }
+
+  /** Serialisable copy of the thread, used to resume after the user answers questions. */
+  exportThread(): ChatMessage[] {
+    return this.messages.map((message) => ({ ...message }));
+  }
+
+  /** Replace the thread with a previously exported one. */
+  importThread(messages: ChatMessage[]): void {
+    this.messages.length = 0;
+    this.contextPruneCount = 0;
+    this.messages.push(...messages.map((message) => ({ ...message })));
   }
 
   /** Inject feedback (e.g. validation failures) and continue the live thread. */
@@ -126,7 +144,15 @@ export class CodeAgentLoop {
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });
       }
-      if (this.messages.length > 16) {
+      // Size-based compaction (was: any thread over 16 messages, which erased the task brief and
+      // early findings after ~8 tool turns). Wipe stale tool output first; summarise only when the
+      // thread is still near the context budget.
+      const threshold = compactThresholdTokens();
+      if (estimateThreadTokens(this.messages) > threshold * 0.6) {
+        const wiped = wipeOldToolResults(this.messages);
+        this.messages.splice(0, this.messages.length, ...wiped);
+      }
+      if (estimateThreadTokens(this.messages) > threshold || this.messages.length > 240) {
         evaluateUserHook(ctx.userHooks, 'PreCompact');
         await ctx.onBeforeCompact?.();
         const summary = structuredCompactSummary({
@@ -181,7 +207,8 @@ export class CodeAgentLoop {
 
       await this.recordAssistantTurn(turn, ctx);
       if (opts.spend) {
-        const fallbackIn = Math.ceil(this.messages.reduce((sum, message) => sum + message.content.length, 0) / 4);
+        // Tool messages carry their output in toolResults (content is ''), so count both (H14).
+        const fallbackIn = Math.ceil(this.messages.reduce((sum, message) => sum + messageChars(message), 0) / 4);
         const fallbackOut = Math.ceil(turn.text.length / 4);
         const snapshot = opts.spend.record(turn.usage ?? {}, fallbackIn, fallbackOut);
         await ctx.emitRuntime('spend.updated', snapshot);
@@ -283,8 +310,25 @@ export class CodeAgentLoop {
     let completion: CodeAgentLoopResult | null = null;
     const tools = opts.tools ?? CODE_MODE_TOOL_SPECS;
     const canMutateSource = tools.some((tool) => ['edit_file', 'create_files', 'create_directory', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(tool.name));
+    // Root Cause vs Logic (H15): when the model hit max_tokens mid tool call, the cut-off JSON was
+    // parsed to {} and executed (edit_file {} or run_command with no command). Never execute calls
+    // from a truncated turn; tell the model to retry with smaller output instead.
+    const truncated = turn.stopReason === 'max_tokens';
+    let paused: CodeAgentLoopResult | null = null;
 
     for (const call of turn.toolCalls) {
+      if (paused) {
+        toolResults.push({ toolCallId: call.id, content: 'Not run: the run paused for the user before this call.', isError: true });
+        continue;
+      }
+      if (truncated) {
+        toolResults.push({
+          toolCallId: call.id,
+          isError: true,
+          content: `Not run: your reply hit the output token limit, so the arguments for ${call.name} may be cut off. Retry with a smaller call (fewer or shorter edits per edit_file, one file per create_files).`,
+        });
+        continue;
+      }
       if (call.name === 'attempt_completion') {
         const pendingSyntax = ctx.autonomy === 'suggest_only'
           ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent))
@@ -388,10 +432,19 @@ export class CodeAgentLoop {
       });
       await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command });
       toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError });
+      // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
+      // calling the model. A successful pause tool now ends the loop, like attempt_completion.
+      const pauseReason = PAUSE_TOOLS[call.name];
+      if (pauseReason && !result.isError) {
+        paused = { completed: false, success: true, summary: result.content, stopReason: pauseReason };
+      }
     }
 
     this.messages.push({ role: 'tool', content: '', toolResults });
-    return completion;
+    if (truncated && turn.toolCalls.length) {
+      await ctx.emitRuntime('tool.failed', { tool: 'truncated_turn', recoverable: true, command: 'max_tokens' });
+    }
+    return completion ?? paused;
   }
 
   private resolveTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
@@ -630,4 +683,11 @@ function latestProgressSentence(text: string): string {
   const latest = sentences[sentences.length - 1]?.trim() ?? normalized;
   const clipped = latest.length > 96 ? `${latest.slice(0, 95).trimEnd()}…` : latest;
   return clipped;
+}
+
+function messageChars(message: ChatMessage): number {
+  let total = message.content.length;
+  for (const result of message.toolResults ?? []) total += result.content.length;
+  for (const call of message.toolCalls ?? []) total += JSON.stringify(call.input ?? {}).length + call.name.length;
+  return total;
 }

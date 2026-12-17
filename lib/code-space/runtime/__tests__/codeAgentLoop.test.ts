@@ -368,3 +368,25 @@ describe('CodeAgentLoop', () => {
     expect(budget.mutationsUsed).toBe(0);
   });
 });
+
+describe('compaction safety', () => {
+  it('never starts the kept tail with an orphaned tool result and keeps the brief', async () => {
+    const { applyLayeredCompact } = await import('../compactionEngine');
+    const messages = [
+      { role: 'system' as const, content: 'sys' },
+      { role: 'user' as const, content: 'TASK BRIEF' },
+      ...Array.from({ length: 6 }, (_, i) => [
+        { role: 'assistant' as const, content: '', toolCalls: [{ id: `c${i}`, name: 'read_file', input: {} }] },
+        { role: 'tool' as const, content: '', toolResults: [{ toolCallId: `c${i}`, content: 'x' }] },
+      ]).flat(),
+      { role: 'assistant' as const, content: '', toolCalls: [{ id: 'z', name: 'read_file', input: {} }] },
+      { role: 'tool' as const, content: '', toolResults: [{ toolCallId: 'z', content: 'y' }] },
+    ];
+    for (const keepTail of [1, 2, 3, 5, 6]) {
+      const out = applyLayeredCompact(messages, 'summary', undefined, { keepTail }).messages;
+      const firstNonPreamble = out.findIndex((m, i) => i > 0 && m.content !== 'TASK BRIEF' && m.content !== 'summary');
+      expect(out[firstNonPreamble]?.role).not.toBe('tool');
+      expect(out.some((m) => m.content === 'TASK BRIEF')).toBe(true);
+    }
+  });
+});

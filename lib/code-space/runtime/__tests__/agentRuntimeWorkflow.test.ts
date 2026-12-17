@@ -293,7 +293,8 @@ describe('AgentRuntime workflow contracts', () => {
     const clarify = events.find((event) => event.type === 'clarifying_questions_created');
     expect(clarify && clarify.type === 'clarifying_questions_created' ? clarify.questions[0]?.question : '').toMatch(/run API|entrypoint/i);
     expect(events.some((event) => event.type === 'plan_markdown_created')).toBe(false);
-    expect(mockedTurn.mock.calls.length).toBe(3);
+    // The run pauses as soon as questions are asked: no further model call (H10).
+    expect(mockedTurn.mock.calls.length).toBe(2);
     expect(events.some((event) => event.type === 'structured_event' && event.event.type === 'file.read')).toBe(true);
   });
 

@@ -1,0 +1,53 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { ChatMessage } from '@/lib/agent/providers';
+
+/**
+ * Paused plan threads, keyed by Code Space session.
+ *
+ * Root Cause vs Logic (H10): after the user answered clarifying questions, resume seeded a brand
+ * new loop, re-gathered evidence and could ask different questions. The thread that asked is now
+ * saved when it pauses and restored on the answer, so the model continues where it stopped.
+ */
+export interface PausedPlanThread {
+  sessionId: string;
+  prompt: string;
+  messages: ChatMessage[];
+  savedAt: number;
+}
+
+const MAX_AGE_MS = 24 * 60 * 60_000;
+const MAX_BYTES = 4 * 1024 * 1024;
+
+function threadDir(): string {
+  return process.env.CODE_SPACE_PLAN_THREAD_DIR || path.join(process.cwd(), '.codoptic-cache', 'plan-threads');
+}
+
+function threadPath(sessionId: string): string {
+  return path.join(threadDir(), `${sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120)}.json`);
+}
+
+export async function savePausedPlanThread(thread: PausedPlanThread): Promise<void> {
+  const body = JSON.stringify(thread);
+  if (Buffer.byteLength(body) > MAX_BYTES) return; // Too large to be worth restoring; resume re-seeds.
+  await fs.mkdir(threadDir(), { recursive: true });
+  const target = threadPath(thread.sessionId);
+  const temp = `${target}.${process.pid}.tmp`;
+  await fs.writeFile(temp, body, 'utf8');
+  await fs.rename(temp, target);
+}
+
+/** Take (read and delete) the paused thread for a session if it matches the original prompt. */
+export async function takePausedPlanThread(sessionId: string, prompt: string): Promise<PausedPlanThread | null> {
+  const target = threadPath(sessionId);
+  let thread: PausedPlanThread;
+  try {
+    thread = JSON.parse(await fs.readFile(target, 'utf8')) as PausedPlanThread;
+  } catch {
+    return null;
+  }
+  await fs.rm(target, { force: true });
+  if (thread.sessionId !== sessionId || thread.prompt !== prompt) return null;
+  if (Date.now() - thread.savedAt > MAX_AGE_MS || !Array.isArray(thread.messages) || !thread.messages.length) return null;
+  return thread;
+}
