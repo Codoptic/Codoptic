@@ -8,7 +8,8 @@ export const runtime = 'nodejs';
 
 const Body = z.object({ rootPath: z.string().min(1).optional() });
 
-export async function POST(req: Request, { params }: { params: { patchId: string } }) {
+export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ patchId: string }> }) {
+  const params = await paramsPromise;
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   const store = getCodeSpaceStore();

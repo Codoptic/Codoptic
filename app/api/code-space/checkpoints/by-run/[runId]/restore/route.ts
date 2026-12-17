@@ -3,7 +3,8 @@ import { getCodeSpaceStore, getEventStore, ProjectManager, loadFileCheckpoint, r
 
 export const runtime = 'nodejs';
 
-export async function POST(_req: Request, { params }: { params: { runId: string } }) {
+export async function POST(_req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
+  const params = await paramsPromise;
   const runId = decodeURIComponent(params.runId);
   const data = await getCodeSpaceStore().read();
   const record = data.checkpoints

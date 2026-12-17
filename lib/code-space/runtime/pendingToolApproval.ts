@@ -84,9 +84,13 @@ export function waitForApproval(
       reject(new DOMException('Aborted', 'AbortError'));
       return;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve('timeout');
+    }, Math.max(1, timeoutMs));
+    timer.unref?.();
     const cleanup = () => {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       waiters.delete(toolCallId);
       parked.delete(toolCallId);
@@ -96,11 +100,6 @@ export function waitForApproval(
       reject(new DOMException('Aborted', 'AbortError'));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
-    timer = setTimeout(() => {
-      cleanup();
-      resolve('timeout');
-    }, Math.max(1, timeoutMs));
-    timer.unref?.();
     waiters.set(toolCallId, (decision) => {
       cleanup();
       resolve(decision);

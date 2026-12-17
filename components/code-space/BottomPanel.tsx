@@ -98,7 +98,6 @@ export function BottomPanel({
         source: 'Workspace',
         severity: 'error',
         message: error,
-        timestamp: Date.now(),
       });
     }
     toolCalls
@@ -118,7 +117,6 @@ export function BottomPanel({
         source: result.command,
         severity: result.status === 'failed' ? 'error' : 'info',
         message: result.output,
-        timestamp: Date.now(),
       });
     });
     todos
@@ -129,8 +127,7 @@ export function BottomPanel({
           source: 'Plan',
           severity: 'warning',
           message: `Pending: ${todo.text}`,
-          timestamp: Date.now(),
-        });
+          });
       });
     entries.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
     return entries.map((entry) => ({

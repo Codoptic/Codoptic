@@ -3,7 +3,8 @@ import { getCodeSpaceStore, getEventStore, ProjectManager, loadFileCheckpoint, r
 
 export const runtime = 'nodejs';
 
-export async function POST(_req: Request, { params }: { params: { checkpointId: string } }) {
+export async function POST(_req: Request, { params: paramsPromise }: { params: Promise<{ checkpointId: string }> }) {
+  const params = await paramsPromise;
   const data = await getCodeSpaceStore().read();
   const record = data.checkpoints.find((checkpoint) => checkpoint.id === params.checkpointId);
   if (!record) return NextResponse.json({ error: 'Checkpoint not found' }, { status: 404 });

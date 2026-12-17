@@ -8,7 +8,8 @@ export const runtime = 'nodejs';
 
 const Body = z.object({ scope: z.enum(['once', 'session']).optional() });
 
-export async function POST(req: Request, { params }: { params: { toolCallId: string } }) {
+export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ toolCallId: string }> }) {
+  const params = await paramsPromise;
   const body = Body.safeParse(await req.json().catch(() => ({})));
   const scope = body.success ? body.data.scope ?? 'once' : 'once';
   const store = getCodeSpaceStore();

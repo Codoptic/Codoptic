@@ -11,7 +11,7 @@ import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import type { RefObject } from 'react';
 
 interface InspectorWorkspacePanelProps {
-  diagramRef: RefObject<DiagramCanvasHandle>;
+  diagramRef: RefObject<DiagramCanvasHandle | null>;
 }
 
 export function InspectorWorkspacePanel({ diagramRef }: InspectorWorkspacePanelProps) {

@@ -218,7 +218,9 @@ export function MarkdownRenderer({
       td: ({ children }) => <td className="px-3 py-2 align-top text-ink-200">{children}</td>,
       pre: ({ children }) => <MarkdownCodeBlock theme={theme}>{children}</MarkdownCodeBlock>,
       code: ({ children }) => <InlineCode>{children}</InlineCode>,
-      img: ({ alt, src = '' }) => {
+      img: ({ alt, src: rawSrc }) => {
+        // React 19 types allow a Blob src; markdown images are always URLs or paths.
+        const src = typeof rawSrc === 'string' ? rawSrc : '';
         const resolvedSrc = rootPath ? buildMarkdownAssetUrl(rootPath, currentFilePath, src) ?? src : src;
         const caption = alt?.trim() ?? '';
         return (
