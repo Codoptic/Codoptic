@@ -183,7 +183,7 @@ export class SubagentRunner {
       // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
       model: modelForRole(role === 'test-writer' ? 'explore' : lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
-    const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools });
+    const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false });
     const success = result.success !== false;
     const summary = success
       ? sanitizeAgentDisplayText(result.summary) || result.summary

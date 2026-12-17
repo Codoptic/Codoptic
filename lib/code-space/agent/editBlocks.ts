@@ -62,11 +62,20 @@ function commonIndent(lines: string[]): string {
   return prefix;
 }
 
+/** One-to-one fold of typographic characters models substitute for ASCII ones. */
+export function foldUnicode(value: string): string {
+  return value
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/[\u00A0\u2002\u2003\u2009\u200A\u202F\u205F\u3000]/g, ' ');
+}
+
 export interface FuzzyMatch {
   /** The exact text in the file that the SEARCH block stands for. */
   slice: string;
   /** Which tier matched, for diagnostics. */
-  tier: 'trailing-whitespace' | 'indentation' | 'whitespace';
+  tier: 'unicode' | 'trailing-whitespace' | 'indentation' | 'whitespace';
   /** Re-indent REPLACE from this prefix to `toIndent` (indentation tier only). */
   fromIndent?: string;
   toIndent?: string;
@@ -79,6 +88,17 @@ export interface FuzzyMatch {
  * the wrong one of two similar blocks.
  */
 export function findFuzzySearch(haystack: string, needle: string): FuzzyMatch | null {
+  // Tier 0 (OpenCode pattern): models routinely turn straight quotes into curly ones, hyphens into
+  // dashes and spaces into NBSP. The mapping is one character to one character, so an offset in
+  // the normalised text is the same offset in the file.
+  const foldedHay = foldUnicode(haystack);
+  const foldedNeedle = foldUnicode(needle.replace(/\r\n/g, '\n')).replace(/\n+$/, '');
+  if (foldedNeedle.trim() && (foldedHay !== haystack || foldedNeedle !== needle)) {
+    const first = foldedHay.indexOf(foldedNeedle);
+    if (first >= 0 && foldedHay.indexOf(foldedNeedle, first + 1) < 0) {
+      return { slice: haystack.slice(first, first + foldedNeedle.length), tier: 'unicode' };
+    }
+  }
   const lines = haystack.split('\n');
   const needleLines = needle.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
   if (!needleLines.some((line) => line.trim()) || needleLines.length > lines.length) return null;
@@ -122,6 +142,84 @@ function reindent(text: string, fromIndent: string, toIndent: string): string {
     .split('\n')
     .map((line) => (!line.trim() ? line : line.startsWith(fromIndent) ? toIndent + line.slice(fromIndent.length) : toIndent + line.trimStart()))
     .join('\n');
+}
+
+/** Line-array similarity in [0, 1]: 2 * LCS / (a + b), on trimmed lines (difflib's ratio, line-wise). */
+export function lineSimilarity(a: string[], b: string[]): number {
+  if (!a.length && !b.length) return 1;
+  if (!a.length || !b.length) return 0;
+  let previous = new Array<number>(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = new Array<number>(b.length + 1).fill(0);
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = a[i - 1] === b[j - 1] ? previous[j - 1]! + 1 : Math.max(previous[j]!, current[j - 1]!);
+    }
+    previous = current;
+  }
+  return (2 * previous[b.length]!) / (a.length + b.length);
+}
+
+export interface SimilarSpan {
+  startLine: number;
+  endLine: number;
+  ratio: number;
+  /** The span with up to CONTEXT lines either side, numbered. */
+  excerpt: string;
+}
+
+const SIMILAR_THRESHOLD = 0.6;
+const SIMILAR_CONTEXT = 5;
+const SIMILAR_MAX_NEEDLE_LINES = 80;
+
+/**
+ * Aider's "Did you mean" lookup: the window of the file most like the SEARCH block (line ratio of
+ * at least 0.6), shown with surrounding lines. Candidate windows come from lines the two share, so
+ * a large file is not scanned window by window.
+ */
+export function findSimilarSpan(haystack: string, needle: string): SimilarSpan | null {
+  const lines = haystack.split('\n');
+  const needleLines = needle.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n').slice(0, SIMILAR_MAX_NEEDLE_LINES);
+  const trimmedNeedle = needleLines.map((line) => line.trim());
+  if (!trimmedNeedle.some((line) => line.length > 2)) return null;
+  const trimmedLines = lines.map((line) => line.trim());
+  const byText = new Map<string, number[]>();
+  trimmedLines.forEach((line, index) => {
+    if (line.length > 2) byText.set(line, [...(byText.get(line) ?? []), index]);
+  });
+  const starts = new Set<number>();
+  trimmedNeedle.forEach((line, offset) => {
+    for (const hit of byText.get(line) ?? []) {
+      const start = hit - offset;
+      starts.add(Math.max(0, start));
+      if (starts.size > 400) return;
+    }
+  });
+  let best: { start: number; length: number; ratio: number } | null = null;
+  for (const start of starts) {
+    for (const length of new Set([trimmedNeedle.length, Math.max(1, trimmedNeedle.length - 1), trimmedNeedle.length + 1])) {
+      if (start + length > lines.length) continue;
+      const ratio = lineSimilarity(trimmedNeedle, trimmedLines.slice(start, start + length));
+      if (!best || ratio > best.ratio) best = { start, length, ratio };
+    }
+  }
+  if (!best || best.ratio < SIMILAR_THRESHOLD) return null;
+  const from = Math.max(0, best.start - SIMILAR_CONTEXT);
+  const to = Math.min(lines.length, best.start + best.length + SIMILAR_CONTEXT);
+  const excerpt = lines
+    .slice(from, to)
+    .map((line, i) => `${String(from + i + 1).padStart(5)}| ${line.length > 220 ? `${line.slice(0, 220)}…` : line}`)
+    .join('\n');
+  return { startLine: best.start + 1, endLine: best.start + best.length, ratio: best.ratio, excerpt };
+}
+
+function lineNumbersOf(haystack: string, needle: string, limit = 6): number[] {
+  const out: number[] = [];
+  let index = haystack.indexOf(needle);
+  while (index >= 0 && out.length < limit) {
+    out.push(lineForIndex(haystack, index));
+    index = haystack.indexOf(needle, index + Math.max(1, needle.length));
+  }
+  return out;
 }
 
 function closestLineSnippet(haystack: string, needle: string): string {
@@ -208,13 +306,24 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
     // Keep the file's own line endings.
     if (crlf) replacement = replacement.replace(/\r?\n/g, '\r\n');
     if (occurrences === 0) {
-      const closest = closestLineSnippet(nextContent, edit.search);
+      // Already applied: the REPLACE text is in the file and the SEARCH text is not (a retry after
+      // an edit that did land, or two edits that overlap). Say so rather than send the model hunting.
+      const replaceText = edit.replace.replace(/\r\n/g, '\n').trim();
+      const alreadyApplied = replaceText.length > 0 && nextContent.replace(/\r\n/g, '\n').includes(replaceText);
+      const similar = findSimilarSpan(nextContent, edit.search);
+      const closest = similar ? '' : closestLineSnippet(nextContent, edit.search);
+      const hints = [
+        alreadyApplied ? 'The REPLACE text is already present in the file, so this edit may already be applied. Read the file before retrying.' : '',
+        similar
+          ? `Did you mean these lines (file lines ${similar.startLine}-${similar.endLine}, ${Math.round(similar.ratio * 100)}% similar)? Copy the SEARCH text exactly from here:\n${similar.excerpt}`
+          : closest
+            ? `Closest existing line: ${closest}`
+            : 'No similar lines found. Re-read the target range and regenerate the edit.',
+      ].filter(Boolean);
       diagnostics.push({
         path: normalizedPath,
         code: 'SEARCH_NOT_FOUND',
-        message: closest
-          ? `SEARCH block did not match. Closest existing span:\n${closest}`
-          : 'SEARCH block did not exactly match the current file. Re-read the target range and regenerate the edit.',
+        message: `SEARCH block did not match the current file. ${hints.join('\n')}`,
       });
       continue;
     }
@@ -222,7 +331,7 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
       diagnostics.push({
         path: normalizedPath,
         code: 'SEARCH_NOT_UNIQUE',
-        message: 'SEARCH block matched more than once. Add surrounding context until it is unique.',
+        message: `SEARCH block matched ${occurrences} times (at lines ${lineNumbersOf(nextContent, search).join(', ')}). Add surrounding lines until it matches exactly once.`,
       });
       continue;
     }

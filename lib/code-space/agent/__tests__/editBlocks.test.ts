@@ -129,3 +129,43 @@ describe('empty SEARCH on existing files', () => {
     expect(!refused.ok && refused.diagnostics[0]?.message).toMatch(/already exists \(3 lines\).*SEARCH set to the exact text/);
   });
 });
+
+describe('edit matching recovery', () => {
+  const file = ['export function total(items: number[]) {', "  const label = 'sum';", '  let sum = 0;', '  for (const n of items) sum += n;', '  return sum;', '}', ''].join('\n');
+
+  it('matches through curly quotes and en dashes a model typed in place of ASCII', () => {
+    const result = applyEditBlocksToContent('a.ts', file, [{ path: 'a.ts', search: '  const label = ‘sum’;', reason: 't', replace: "  const label = 'total';" }]);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.previews[0]!.afterContent).toContain("const label = 'total';");
+  });
+
+  it('refuses a typographic match that is ambiguous', () => {
+    const twice = `${file}${file}`;
+    const result = applyEditBlocksToContent('a.ts', twice, [{ path: 'a.ts', search: '  const label = ‘sum’;', reason: 't', replace: 'x' }]);
+    expect(result.ok).toBe(false);
+  });
+
+  it('answers a miss with the most similar lines, numbered, and not just the first line', () => {
+    const result = applyEditBlocksToContent('a.ts', file, [
+      { path: 'a.ts', search: '  let sum = 0;\n  for (const item of items) sum += item;\n  return sum;', reason: 't', replace: '  return 0;' },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const message = result.diagnostics[0]!.message;
+      expect(message).toMatch(/Did you mean these lines \(file lines 3-5/);
+      expect(message).toContain('    4|   for (const n of items) sum += n;');
+    }
+  });
+
+  it('says when the REPLACE text is already in the file', () => {
+    const result = applyEditBlocksToContent('a.ts', file, [{ path: 'a.ts', search: '  let total = 0;', reason: 't', replace: '  let sum = 0;' }]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.diagnostics[0]!.message).toMatch(/already present in the file/);
+  });
+
+  it('lists the lines of every match when SEARCH is not unique', () => {
+    const result = applyEditBlocksToContent('a.ts', `${file}${file}`, [{ path: 'a.ts', search: '  return sum;', reason: 't', replace: '  return 1;' }]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.diagnostics[0]!.message).toMatch(/matched 2 times \(at lines 5, 11\)/);
+  });
+});

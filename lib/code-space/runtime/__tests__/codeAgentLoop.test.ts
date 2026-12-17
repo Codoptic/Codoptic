@@ -369,6 +369,27 @@ describe('CodeAgentLoop', () => {
   });
 });
 
+describe('repeated identical calls', () => {
+  it('warns on the third identical read, refuses the fifth and ends the run once stuck', async () => {
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const answer = 1;\n', 'utf8');
+    const read = (id: string) => turn({ toolCalls: [{ id, name: 'read_file', input: { path: 'src.ts' } }] });
+    for (let i = 0; i < 12; i += 1) mockedTurn.mockResolvedValueOnce(read(`r${i}`));
+
+    const events: AgentSSEEvent[] = [];
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Look at src.ts');
+    const result = await loop.run(makeContext(events), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+
+    const outputs = events.filter((e) => e.type === 'tool_result').map((e) => String((e as { output?: string }).output));
+    expect(outputs[2]).toMatch(/Loop warning/);
+    expect(outputs[4]).toMatch(/^Not run: read_file was called with identical input/);
+    expect(result.completed).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.summary).toMatch(/repeated read_file/);
+    expect(mockedTurn.mock.calls.length).toBeLessThan(12);
+  });
+});
+
 describe('compaction safety', () => {
   it('never starts the kept tail with an orphaned tool result and keeps the brief', async () => {
     const { applyLayeredCompact } = await import('../compactionEngine');

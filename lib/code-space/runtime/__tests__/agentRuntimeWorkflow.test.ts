@@ -98,6 +98,8 @@ describe('AgentRuntime workflow contracts', () => {
           input: { edits: [{ path: 'src.ts', search: 'export const answer = 1;', replace: 'export const answer = 2;', reason: 'Update answer.' }] },
         }],
       }))
+      // The evidence gate holds a completion back until a check has passed since the last edit.
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't2b', name: 'run_command', input: { command: 'npm', args: ['test'], reason: 'Run the tests.' } }] }))
       .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't3', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Updated answer.' } }] }))
       .mockResolvedValueOnce(turn({
         toolCalls: [{

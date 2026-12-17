@@ -4,6 +4,8 @@ import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
+import { CompletionEvidence, isValidationCommand } from './completionEvidence';
+import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
   CODE_MODE_TOOL_SPECS,
@@ -57,6 +59,8 @@ export interface CodeAgentLoopOptions {
   spend?: import('./spendMeter').SpendMeter;
   constitution?: string;
   task?: string;
+  /** Hold a successful completion back, once, until a check has passed since the last edit. Default on; helper subagents turn it off. */
+  evidenceGate?: boolean;
 }
 
 /**
@@ -69,6 +73,9 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   private budgetWarned = false;
   private contextPruneCount = 0;
+
+  private readonly repeatGuard = new RepeatGuard();
+  private readonly evidence = new CompletionEvidence();
 
   constructor(private readonly executor: ToolExecutor = new ToolExecutor()) {}
 
@@ -310,6 +317,7 @@ export class CodeAgentLoop {
   ): Promise<CodeAgentLoopResult | null> {
     const toolResults: ChatMessage['toolResults'] = [];
     let completion: CodeAgentLoopResult | null = null;
+    const repeatGuard = this.repeatGuard;
     const tools = opts.tools ?? CODE_MODE_TOOL_SPECS;
     const canMutateSource = tools.some((tool) => ['edit_file', 'create_files', 'create_directory', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(tool.name));
     // Root Cause vs Logic (H15): when the model hit max_tokens mid tool call, the cut-off JSON was
@@ -379,6 +387,13 @@ export class CodeAgentLoop {
         }
 
         const success = call.input?.success !== false;
+        if (success && canMutateSource && opts.evidenceGate !== false) {
+          const unverified = await this.evidence.check(ctx.root);
+          if (unverified) {
+            toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
+            continue;
+          }
+        }
         const summary = typeof call.input?.summary === 'string' ? call.input.summary : '';
         if (success && canMutateSource && ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0) {
           toolResults.push({
@@ -409,15 +424,30 @@ export class CodeAgentLoop {
 
       const mutating = !isReadOnlyTool(call.name);
       let result: ToolExecutionResult;
+      let repeatBlocked = false;
       const hookDecision = evaluateUserHook(ctx.userHooks, 'PreToolUse');
       if (hookDecision.block) {
         result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
+      } else if (repeatGuard.check(call.name, call.input) === 'block') {
+        repeatBlocked = true;
+        result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
       } else if (mutating && opts.budget.mutationBudgetExhausted()) {
         result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
       } else {
         result = await this.executor.execute(call, ctx);
         if (mutating && !result.isError) opts.budget.charge(call.name);
         evaluateUserHook(ctx.userHooks, 'PostToolUse');
+      }
+
+      if (!repeatBlocked && !result.isError) {
+        if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.evidence.noteEdit();
+        else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) this.evidence.noteValidationPassed();
+      }
+      // A blocked call did not run: recording its message would reset the streak it is blocking.
+      const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
+      if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
+      if (repeatGuard.stuck && !completion) {
+        completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'completed' };
       }
 
       updateRecoverableToolFailures(ctx, call.name, result);
