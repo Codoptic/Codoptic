@@ -538,5 +538,10 @@ describe('run_command command lines', () => {
     const piped = await executor.execute(call('run_command', { command: 'ls | wc -l', reason: 'x' }), makeContext([]));
     expect(piped.recoverable).toBe(true);
     expect(piped.content).toMatch(/without a shell/);
+    // "node -e" as the command plus separate args: split the command and keep the args after it.
+    const mixed = await executor.execute(call('run_command', { command: 'node --no-warnings', args: ['--version'], reason: 'x' }), makeContext([]));
+    expect(mixed.content).not.toMatch(/ENOENT/);
+    expect(mixed.isError, mixed.content).toBeFalsy();
+    expect(mixed.content).toMatch(/v\d+\./);
   });
 });

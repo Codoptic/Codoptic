@@ -3,6 +3,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntime, ResumeValidationRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
 import { encodeSseEvent } from '@/lib/code-space/runtime/events';
 import { guardPath } from '@/lib/security/pathGuard';
+import { createSafeSseWriter } from '@/lib/code-space/runtime/safeSseWriter';
 
 export const runtime = 'nodejs';
 
@@ -18,10 +19,10 @@ export async function POST(req: NextRequest) {
   const guarded = guardPath(body.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
 
-  const encoder = new TextEncoder();
   const agentRuntime = new AgentRuntime();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const writer = createSafeSseWriter(controller, req.signal);
       let terminalEventSeen = false;
       const send = (event: AgentSSEEvent) => {
         if (event.type === 'agent_done' || event.type === 'agent_error') {
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
         } else if (event.type === 'structured_event' && event.event.type === 'run.completed') {
           terminalEventSeen = true;
         }
-        controller.enqueue(encoder.encode(encodeSseEvent(event)));
+        writer.write(encodeSseEvent(event));
       };
       try {
         await agentRuntime.resumeValidation(
@@ -41,21 +42,19 @@ export async function POST(req: NextRequest) {
         const message = error instanceof Error ? error.message : String(error);
         if (!terminalEventSeen) {
           terminalEventSeen = true;
-          controller.enqueue(encoder.encode(encodeSseEvent({ type: 'agent_error', message, recoverable: true })));
+          writer.write(encodeSseEvent({ type: 'agent_error', message, recoverable: true }));
         }
       } finally {
         if (!terminalEventSeen) {
-          controller.enqueue(
-            encoder.encode(
-              encodeSseEvent({
+          writer.write(
+            encodeSseEvent({
                 type: 'agent_error',
                 message: 'The validation stream ended without a terminal completion event.',
                 recoverable: true,
-              }),
-            ),
+            }),
           );
         }
-        controller.close();
+        writer.close();
       }
     },
   });

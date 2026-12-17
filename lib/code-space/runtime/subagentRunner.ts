@@ -178,9 +178,10 @@ export class SubagentRunner {
     const lane = role === 'critic' ? 'critic' : role === 'planner' ? 'plan' : role === 'explorer' || role === 'docs-reader' ? 'explore' : 'implement';
     const session = {
       ...this.session,
-      // Explorers and planners default to the provider's fast model (the Claude Code Explore
-      // pattern); critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
-      model: modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
+      // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
+      // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
+      // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
+      model: modelForRole(role === 'test-writer' ? 'explore' : lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
     const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools });
     const success = result.success !== false;

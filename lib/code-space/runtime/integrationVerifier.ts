@@ -70,7 +70,8 @@ export class IntegrationVerifier {
         task: [
           `Write focused, runnable test scripts under ${folder}/ that exercise the changes made for this task: ${task}.`,
           `Changed files: ${changed}.`,
-          'Use edit_file to create the scripts under that folder or `.agent/tests/`, then run them with run_command and report any failures honestly. Do not modify source files.',
+          `Create each script with edit_file (path under ${folder}/, search "" and the whole file as replace); do not create files with shell commands.`,
+          'Prefer one small node:test file. Run it with run_command (command "node", args ["--test", "<path>"]), fix the test if it is wrong, and report any source failures honestly. Do not modify source files.',
         ].join('\n'),
         readOnly: false,
         maxToolCalls: 16,

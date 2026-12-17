@@ -110,17 +110,33 @@ export class JsonlEventStore implements EventStore {
     const encoder = new TextEncoder();
     return new ReadableStream({
       start: async (controller) => {
+        let closed = false;
+        let unsubscribe = () => {};
+        // Subscribers run inside append(): a closed client stream must never make an append throw.
         const send = (event: StoredAgentEvent) => {
-          controller.enqueue(encoder.encode(encodeSseEvent(event, String(event.sequence))));
+          if (closed) return;
+          try {
+            controller.enqueue(encoder.encode(encodeSseEvent(event, String(event.sequence))));
+          } catch {
+            closed = true;
+            unsubscribe();
+          }
         };
         const lastSequence = lastEventId ? Number(lastEventId) : 0;
         for (const event of await this.list(runId)) {
           if (event.sequence > lastSequence) send(event);
         }
-        const unsubscribe = this.subscribe(runId, send);
+        if (closed) return;
+        unsubscribe = this.subscribe(runId, send);
         const close = () => {
           unsubscribe();
-          controller.close();
+          if (closed) return;
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
         };
         signal?.addEventListener('abort', close, { once: true });
       },

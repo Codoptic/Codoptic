@@ -1440,7 +1440,9 @@ export class ToolExecutor {
     let commandName = str(call.input.command).trim();
     if (!commandName) return { content: 'run_command requires "command".', isError: true };
     let args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
-    if (!args.length && /\s|[|&;<>`]/.test(commandName)) {
+    // Models often send a whole line as the command ("npm test"), with or without separate args;
+    // without a shell that would spawn a program literally named "npm test".
+    if (/\s|[|&;<>`]/.test(commandName)) {
       const split = splitCommandLine(commandName);
       if (!split.ok) {
         return {
@@ -1450,7 +1452,7 @@ export class ToolExecutor {
         };
       }
       commandName = split.command;
-      args = split.args;
+      args = [...split.args, ...args];
     }
     const command: TerminalCommand = {
       kind: 'shell',
