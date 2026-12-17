@@ -83,6 +83,7 @@ import { CoworkingRunManager } from './coworkingRunManager';
 import { HookRunner } from './hookRunner';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { runFolderName } from './runFolderName';
+import { shouldRunVerificationHelpers } from './verificationPolicy';
 
 export const ResumeValidationRequestSchema = z.object({
   runId: z.string(),
@@ -1067,9 +1068,14 @@ export class AgentRuntime {
     // Step 2: run validation progressively (syntax → typecheck → lint → test → e2e → build).
     let validationRuns = await this.runAndEmitValidation(root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
 
-    // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/).
-    const testScripts = await verifier.generateAndRunTestScripts(ctx, runId, prompt);
-    try {
+    // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/),
+    // then a clean-context critic, unless the request opted out or only comments changed.
+    const helperPolicy = shouldRunVerificationHelpers(prompt, Array.from(ctx.ledger.values()));
+    const testScripts = helperPolicy.run
+      ? await verifier.generateAndRunTestScripts(ctx, runId, prompt)
+      : { folder: '', scripts: [] as string[], result: undefined };
+    if (!helperPolicy.run) await emitRuntime('review.completed', { skipped: true, reason: helperPolicy.reason });
+    if (helperPolicy.run) try {
       const criticPrompt = buildCleanCriticPrompt({
         diff: (await buildAggregatedDiff(root, Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
           path: filePath,

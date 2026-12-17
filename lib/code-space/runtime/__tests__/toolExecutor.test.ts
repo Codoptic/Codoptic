@@ -111,21 +111,32 @@ describe('ToolExecutor.edit_file', () => {
     expect(events.some((event) => event.type === 'file_applied')).toBe(true);
   });
 
-  it('does not treat an existing blank file as a create target', async () => {
+  it('fills an existing blank file with an empty SEARCH, recording that it already existed', async () => {
     await writeFile(path.join(tmpDir, 'blank.md'), '', 'utf8');
     const events: AgentSSEEvent[] = [];
     const ctx = makeContext(events);
     const executor = new ToolExecutor();
 
     const result = await executor.execute(
-      call('edit_file', { edits: [{ path: 'blank.md', search: '', replace: '# Title\n', reason: 'replace blank file' }] }),
+      call('edit_file', { edits: [{ path: 'blank.md', search: '', replace: '# Title\n', reason: 'fill blank file' }] }),
       ctx,
     );
 
+    expect(result.isError).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, 'blank.md'), 'utf8')).toBe('# Title\n');
+    expect(ctx.ledger.get('blank.md')).toMatchObject({ beforeContent: '', existedBefore: true });
+  });
+
+  it('refuses an empty SEARCH on a non-empty file and says how to replace it', async () => {
+    await writeFile(path.join(tmpDir, 'full.md'), 'one\n', 'utf8');
+    const ctx = makeContext([]);
+    const result = await new ToolExecutor().execute(
+      call('edit_file', { edits: [{ path: 'full.md', search: '', replace: '# Title\n', reason: 'replace' }] }),
+      ctx,
+    );
     expect(result.isError).toBe(true);
-    expect(result.content).toMatch(/can only be empty when creating/i);
-    expect(await readFile(path.join(tmpDir, 'blank.md'), 'utf8')).toBe('');
-    expect(ctx.ledger.size).toBe(0);
+    expect(result.content).toMatch(/already exists .*SEARCH set to the exact text/);
+    expect(await readFile(path.join(tmpDir, 'full.md'), 'utf8')).toBe('one\n');
   });
 
   it('proposes instead of writing under suggest_only autonomy', async () => {

@@ -116,3 +116,16 @@ describe('edit matching cascade', () => {
     expect(result.ok && result.previews[0]?.afterContent).toBe('a\r\nB\r\nC\r\n');
   });
 });
+
+describe('empty SEARCH on existing files', () => {
+  it('fills an existing empty file, and explains how to replace a non-empty one', async () => {
+    const { applyEditBlocksToContent } = await import('../editBlocks');
+    const filled = applyEditBlocksToContent('a.test.mjs', '', [{ path: 'a.test.mjs', search: '', replace: 'x\n', reason: 'r' }], { fileExists: true });
+    expect(filled.ok).toBe(true);
+    expect(filled.ok && filled.previews[0]?.afterContent).toBe('x\n');
+    const refused = applyEditBlocksToContent('a.test.mjs', 'one\ntwo\n', [{ path: 'a.test.mjs', search: '', replace: 'x\n', reason: 'r' }], { fileExists: true });
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.diagnostics[0]?.code).toBe('EMPTY_SEARCH');
+    expect(!refused.ok && refused.diagnostics[0]?.message).toMatch(/already exists \(3 lines\).*SEARCH set to the exact text/);
+  });
+});

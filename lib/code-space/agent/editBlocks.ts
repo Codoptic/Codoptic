@@ -164,15 +164,18 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
 
   for (const edit of edits) {
     if (!edit.search) {
-      if (!exists) {
+      // Creating a file, or filling one that exists but is empty (e.g. made by touch).
+      if (!exists || nextContent.length === 0) {
         nextContent = edit.replace;
         exists = true;
         continue;
       }
+      const lineCount = nextContent.split('\n').length;
       diagnostics.push({
         path: normalizedPath,
         code: 'EMPTY_SEARCH',
-        message: 'SEARCH block can only be empty when creating a file that does not exist.',
+        // Say exactly what to do next: models otherwise tried rm/touch through run_command.
+        message: `${normalizedPath} already exists (${lineCount} lines), so an empty SEARCH cannot create it. Read it, then edit it with SEARCH set to the exact text to change (the whole current content to replace it all).`,
       });
       continue;
     }
