@@ -355,7 +355,7 @@ export class CodeAgentLoop {
       }
       if (call.name === 'attempt_completion') {
         const pendingSyntax = ctx.autonomy === 'suggest_only'
-          ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent))
+          ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent, (entry as { beforeContent?: string }).beforeContent))
           : [];
         if (pendingSyntax.length) {
           const detail = pendingSyntax

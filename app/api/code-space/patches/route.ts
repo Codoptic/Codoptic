@@ -92,7 +92,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'Edit block validation failed', code: 'EDIT_BLOCK_INVALID', diagnostics: result.diagnostics }, { status: 409 });
       }
 
-      const syntaxDiagnostics = result.previews.flatMap((preview) => validateSyntaxLightweight(preview.path, preview.afterContent));
+      const syntaxDiagnostics = result.previews.flatMap((preview) => validateSyntaxLightweight(preview.path, preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent));
       if (syntaxDiagnostics.length) {
         return NextResponse.json({ error: 'Syntax pre-validation failed', code: 'AST_PREVALIDATION_FAILED', diagnostics: syntaxDiagnostics }, { status: 422 });
       }

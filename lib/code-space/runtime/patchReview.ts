@@ -33,7 +33,7 @@ export class PatchReview {
         }
       }
       if (!file.deleted) {
-        const diagnostics = validateSyntaxLightweight(file.path, file.afterContent);
+        const diagnostics = validateSyntaxLightweight(file.path, file.afterContent, (file as { existedBefore?: boolean }).existedBefore === false ? undefined : file.beforeContent);
         if (diagnostics.length) {
           throw new Error(`Patch failed syntax pre-validation in ${file.path}: ${diagnostics[0]?.message ?? 'syntax diagnostic'}`);
         }

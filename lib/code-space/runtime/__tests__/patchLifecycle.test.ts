@@ -119,17 +119,17 @@ describe('unified patch lifecycle', () => {
 
   it('creates a checkpoint before writing files', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-patch-checkpoint-'));
-    await writeFile(path.join(tmpDir, 'file.ts'), 'old\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'file.ts'), 'export const v = 1;\n', 'utf8');
 
     const result = await applyPatchFiles({
       root: tmpDir,
       projectId: 'project',
       runId: 'run',
       patchId: 'patch',
-      files: [{ path: 'file.ts', beforeContent: 'old\n', afterContent: 'new\n' }],
+      files: [{ path: 'file.ts', beforeContent: 'export const v = 1;\n', afterContent: 'export const v = 2;\n' }],
     });
 
     expect(result.checkpoint?.snapshotRef).toBeTruthy();
-    expect(await readFile(path.join(tmpDir, 'file.ts'), 'utf8')).toBe('new\n');
+    expect(await readFile(path.join(tmpDir, 'file.ts'), 'utf8')).toBe('export const v = 2;\n');
   });
 });

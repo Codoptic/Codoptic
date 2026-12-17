@@ -212,7 +212,7 @@ export async function applyPatchFiles({
 
   for (const file of filesToWrite) {
     if (file.deleted) continue;
-    const diagnostics = validateSyntaxLightweight(file.path, file.afterContent);
+    const diagnostics = validateSyntaxLightweight(file.path, file.afterContent, file.existedBefore === false ? undefined : file.beforeContent);
     if (diagnostics.length) {
       throw new PatchApplyError(`Patch failed syntax pre-validation in ${file.path}.`, 'AST_PREVALIDATION_FAILED', { diagnostics, checkpoint }, 422);
     }

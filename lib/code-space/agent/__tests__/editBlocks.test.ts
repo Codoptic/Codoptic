@@ -169,3 +169,28 @@ describe('edit matching recovery', () => {
     if (!result.ok) expect(result.diagnostics[0]!.message).toMatch(/matched 2 times \(at lines 5, 11\)/);
   });
 });
+
+describe('validateSyntaxLightweight on scripts (real parse)', () => {
+  it('catches a dropped parenthesis in a file whose delimiters are otherwise balanced', () => {
+    const diagnostics = validateSyntaxLightweight('src/a.ts', 'export function f(a: number {\n  return a;\n}\nexport const g = (1 + 2);\n');
+    expect(diagnostics.length).toBeGreaterThan(0);
+    expect(diagnostics[0]).toMatchObject({ code: 'SYNTAX_ERROR', path: 'src/a.ts', line: 1 });
+  });
+
+  it('accepts valid TypeScript, JSX in tsx and js, and ESM modules', () => {
+    expect(validateSyntaxLightweight('a.ts', 'export const x: Array<number> = [1, 2];\ntype T = { a: string };\n')).toEqual([]);
+    expect(validateSyntaxLightweight('a.tsx', 'export const A = () => <div className="x">{1}</div>;\n')).toEqual([]);
+    expect(validateSyntaxLightweight('a.js', 'const A = () => <b>hi</b>;\n')).toEqual([]);
+    expect(validateSyntaxLightweight('a.mjs', "import x from './x.mjs';\nexport default x;\n")).toEqual([]);
+  });
+
+  it('does not blame an edit for errors the file already had', () => {
+    const broken = 'const a = (1;\n';
+    expect(validateSyntaxLightweight('a.ts', `${broken}const b = 2;\n`, broken)).toEqual([]);
+    expect(validateSyntaxLightweight('a.ts', `${broken}const b = (2;\n`, broken)).not.toEqual([]);
+  });
+
+  it('ignores type and import problems, which are not syntax', () => {
+    expect(validateSyntaxLightweight('a.ts', "import { nope } from './missing';\nconst n: number = 'x';\n")).toEqual([]);
+  });
+});

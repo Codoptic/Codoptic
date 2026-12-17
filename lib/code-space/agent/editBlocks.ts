@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isScriptPath, scriptSyntaxIssues } from './tsSyntax';
 
 export interface EditBlock {
   path: string;
@@ -459,7 +460,7 @@ export function parseSearchReplaceBlocks(raw: string): EditBlock[] {
   return edits;
 }
 
-export function validateSyntaxLightweight(path: string, content: string): EditBlockDiagnostic[] {
+export function validateSyntaxLightweight(path: string, content: string, beforeContent?: string): EditBlockDiagnostic[] {
   const diagnostics: EditBlockDiagnostic[] = [];
   const ext = path.split('.').pop()?.toLowerCase();
   if (ext === 'json') {
@@ -474,19 +475,14 @@ export function validateSyntaxLightweight(path: string, content: string): EditBl
     diagnostics.push(...validatePythonIndentation(path, content));
   }
 
-  if (['ts', 'tsx', 'js', 'jsx'].includes(ext ?? '')) {
-    const pairs: Array<[string, string]> = [['(', ')'], ['[', ']'], ['{', '}']];
-    for (const [open, close] of pairs) {
-      const openCount = (content.match(new RegExp(`\\${open}`, 'g')) ?? []).length;
-      const closeCount = (content.match(new RegExp(`\\${close}`, 'g')) ?? []).length;
-      if (Math.abs(openCount - closeCount) > 2) {
-        const index = content.lastIndexOf(openCount > closeCount ? open : close);
-        diagnostics.push({
-          path,
-          code: 'SYNTAX_ERROR',
-          line: lineForIndex(content, index),
-          message: `Large delimiter imbalance for ${open}${close}. Run typecheck after applying or regenerate a smaller edit.`,
-        });
+  if (isScriptPath(path)) {
+    const issues = scriptSyntaxIssues(path, content);
+    // A file that was already broken before the edit cannot be blamed on it: only report when the
+    // edit introduced errors (strictly more than before).
+    const before = beforeContent === undefined ? 0 : scriptSyntaxIssues(path, beforeContent).length;
+    if (issues.length > before) {
+      for (const issue of issues) {
+        diagnostics.push({ path, code: 'SYNTAX_ERROR', line: issue.line, column: issue.column, message: `${issue.message} (line ${issue.line}, column ${issue.column}). Fix the edit so the file parses, then retry.` });
       }
     }
   }

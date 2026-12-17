@@ -88,7 +88,7 @@ describe('SubagentRunner', () => {
     await writeFile(testFile, 'old\n', 'utf8');
 
     mockedTurn
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'edit_file', input: { edits: [{ path: '.agent/tests/run-1/t.ts', search: 'old', replace: 'new', reason: 'add test' }] } }] }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'edit_file', input: { edits: [{ path: '.agent/tests/run-1/t.ts', search: 'old', replace: 'const added = 1;', reason: 'add test' }] } }] }))
       .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 't2', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Wrote a test.' } }] }));
 
     const parent = makeParent();

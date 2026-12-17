@@ -1175,7 +1175,7 @@ export class ToolExecutor {
     // Root Cause vs Logic: suggest_only used to emit diff_proposed without the same syntax gate as
     // applyPatchFiles, so users hit AST_PREVALIDATION_FAILED on accept. Validate every preview here
     // (auto-apply and propose paths) before surfacing or writing.
-    const syntaxDiagnostics = grouped.previews.flatMap((preview) => validateSyntaxLightweight(preview.path, preview.afterContent));
+    const syntaxDiagnostics = grouped.previews.flatMap((preview) => validateSyntaxLightweight(preview.path, preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent));
     if (syntaxDiagnostics.length) {
       for (const diagnostic of syntaxDiagnostics) {
         recordEditFailures(ctx, diagnostic.path, [{
