@@ -42,6 +42,19 @@ export interface SubagentResult {
   advisory?: boolean;
 }
 
+const AUTONOMY_RANK: Record<string, number> = {
+  suggest_only: 0,
+  approval_required: 1,
+  auto_safe_tools: 2,
+  sandbox_autonomy: 3,
+  full_access_local: 4,
+};
+
+/** The more restrictive of two autonomy levels; unknown levels rank as approval_required. */
+export function minAutonomy(a: AutonomyLevel, b: AutonomyLevel): AutonomyLevel {
+  return (AUTONOMY_RANK[a] ?? 1) <= (AUTONOMY_RANK[b] ?? 1) ? a : b;
+}
+
 function normalizeRole(role: string): SubagentRole {
   const lower = role.trim().toLowerCase().replace(/\s+/g, '-');
   return (KNOWN_ROLES as string[]).includes(lower) ? (lower as SubagentRole) : 'explorer';
@@ -117,7 +130,9 @@ export class SubagentRunner {
     const readOnly = request.readOnly ?? READ_ONLY_ROLES.includes(role);
     const tools = resolveRoleTools(role, readOnly, request.allowedTools);
     const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? 14));
-    const autonomy: AutonomyLevel = readOnly ? 'suggest_only' : 'auto_safe_tools';
+    // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
+    // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
+    const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
 
     const childCtx: CodeAgentContext = {
       root: this.parentCtx.root,

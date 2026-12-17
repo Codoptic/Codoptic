@@ -139,3 +139,13 @@ describe('SubagentRunner', () => {
     expect(JSON.stringify(completed?.payload)).not.toMatch(/success=false|summary=|suggest-only review/);
   });
 });
+
+describe('minAutonomy', () => {
+  it('never gives a child more autonomy than its parent', async () => {
+    const { minAutonomy } = await import('../subagentRunner');
+    expect(minAutonomy('suggest_only', 'auto_safe_tools')).toBe('suggest_only');
+    expect(minAutonomy('approval_required', 'auto_safe_tools')).toBe('approval_required');
+    expect(minAutonomy('full_access_local', 'auto_safe_tools')).toBe('auto_safe_tools');
+    expect(minAutonomy('auto_safe_tools', 'suggest_only')).toBe('suggest_only');
+  });
+});

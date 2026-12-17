@@ -1413,6 +1413,8 @@ export class ToolExecutor {
       timeoutMs: typeof call.input.timeoutMs === 'number' ? call.input.timeoutMs : 120_000,
     };
 
+    // A path-scoped child (test-writer) can run code it wrote, so its write allowlist is a guardrail
+    // for edit_file only. The real bound is autonomy: subagents never exceed the parent's level.
     const decision = this.decide('run_command', ctx.autonomy);
     if (decision.permission === 'blocked') {
       return {
@@ -1425,8 +1427,12 @@ export class ToolExecutor {
       const parked = await this.parkApproval(call, ctx, 'run_command', decision.reason);
       if (parked) return parked;
     }
-    if (ctx.autonomy !== 'full_access_local' && isRiskyTerminalCommand(command)) {
-      return { content: `Command "${commandName} ${args.join(' ')}" is gated by terminal policy and requires explicit approval. It was not run.`, isError: true };
+    if (ctx.autonomy !== 'full_access_local' && isRiskyTerminalCommand(command, { modelIssued: true })) {
+      return {
+        content: `Command "${commandName} ${args.join(' ')}" is gated by terminal policy (shell interpreters, inline scripts, recursive or forced deletes, installs, pushes and uploads) and was not run. Use a direct command, or ask the user to run it.`,
+        isError: true,
+        recoverable: true,
+      };
     }
 
     if (call.input.background === true) {

@@ -21,8 +21,87 @@ export interface TerminalCommand {
 const RISKY_COMMAND_PATTERN = /\b(rm\s+-rf|git\s+push|npm\s+install|pnpm\s+add|yarn\s+add|bun\s+add|prisma\s+migrate|drop\s+database|curl\s+.*\|\s*sh)\b/i;
 const CIRCUIT_BREAKER_PATTERN = /\b(rm\s+-rf\s+(?:\/|~|"\$HOME"|\$HOME|\*))|:\(\)\s*\{\s*:\|\:&\s*\}/i;
 
-export function isRiskyTerminalCommand(command: TerminalCommand): boolean {
-  return RISKY_COMMAND_PATTERN.test([command.command, ...command.args].join(' '));
+/** Programs that run arbitrary code or change identity: always need explicit approval. */
+const INTERPRETERS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'eval', 'exec', 'xargs']);
+const ESCALATION = new Set(['sudo', 'doas', 'su']);
+const ALWAYS_RISKY = new Set(['dd', 'mkfs', 'shutdown', 'reboot', 'halt', 'chown', 'nc', 'ncat', 'netcat', 'scp', 'ssh', 'rsync', 'ftp', 'sftp', 'telnet', 'crontab', 'launchctl', 'systemctl']);
+const INSTALL_VERBS: Record<string, Set<string>> = {
+  npm: new Set(['install', 'i', 'add', 'ci', 'uninstall', 'remove', 'rm', 'un', 'publish', 'link', 'update', 'up']),
+  pnpm: new Set(['add', 'install', 'i', 'remove', 'rm', 'publish', 'update', 'up', 'link', 'dlx', 'exec']),
+  yarn: new Set(['add', 'install', 'remove', 'publish', 'upgrade', 'link', 'dlx']),
+  bun: new Set(['add', 'install', 'i', 'remove', 'rm', 'publish', 'update', 'link', 'x']),
+  pip: new Set(['install', 'uninstall', 'download']),
+  pip3: new Set(['install', 'uninstall', 'download']),
+  uv: new Set(['add', 'remove', 'pip', 'tool']),
+  poetry: new Set(['add', 'remove', 'install', 'publish']),
+  gem: new Set(['install', 'uninstall', 'push']),
+  cargo: new Set(['install', 'uninstall', 'publish', 'add', 'remove']),
+  go: new Set(['install', 'get']),
+  brew: new Set(['install', 'uninstall', 'upgrade', 'reinstall', 'tap']),
+};
+/** Runners that execute local binaries (npx tsc) but download packages when told to. */
+const RUNNERS = new Set(['npx', 'bunx', 'pnpx']);
+const GIT_RISKY = new Set(['push', 'clean', 'filter-branch', 'filter-repo', 'update-ref', 'gc', 'prune', 'remote', 'config', 'submodule']);
+
+function baseName(cmd: string): string {
+  const last = cmd.trim().split(/[\\/]/).pop() ?? '';
+  return last.toLowerCase().replace(/\.exe$/, '');
+}
+
+function hasFlag(args: string[], short: string, long?: string): boolean {
+  return args.some((arg) => (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes(short)) || (long ? arg === long || arg.startsWith(`${long}=`) : false));
+}
+
+/**
+ * Root Cause vs Logic (H6): gating was one regex over the joined command, so `rm -fr`, `rm -r -f`,
+ * `git -C . push`, `pnpm i`, `bash -c "…"` and `sudo …` all ran without approval. Commands are now
+ * judged on argv: interpreters, privilege changes, recursive or forced deletes, installs and
+ * publishes, history-rewriting git verbs and network uploads always need explicit approval.
+ */
+export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIssued?: boolean } = {}): boolean {
+  const joined = [command.command, ...command.args].join(' ');
+  if (RISKY_COMMAND_PATTERN.test(joined) || /\bdrop\s+(database|table|schema)\b/i.test(joined)) return true;
+  const name = baseName(command.command);
+  const args = command.args;
+  if (ESCALATION.has(name) || ALWAYS_RISKY.has(name)) return true;
+  // A model-written command line can hide anything inside a shell or an inline script, so those
+  // need approval. Project validation commands (package.json scripts) legitimately use `node -e`.
+  if (opts.modelIssued) {
+    if (INTERPRETERS.has(name)) return true;
+    if (/^(python[0-9.]*|node|deno|ruby|perl|php)$/.test(name) && args.some((arg) => arg === '-c' || arg === '-e' || arg === '--eval' || arg === '-r' || arg === '-p')) return true;
+  }
+  if (name === 'rm' || name === 'rmdir' || name === 'unlink') {
+    if (hasFlag(args, 'r', '--recursive') || hasFlag(args, 'R') || hasFlag(args, 'f', '--force')) return true;
+    if (args.some((arg) => !arg.startsWith('-') && (arg.startsWith('/') || arg.startsWith('~') || arg.includes('..') || arg === '*' || arg === '.'))) return true;
+  }
+  if ((name === 'chmod' || name === 'chgrp') && (hasFlag(args, 'R', '--recursive') || args.some((arg) => arg.startsWith('/')))) return true;
+  if (name === 'git') {
+    // Skip global options (-C <dir>, -c k=v, --git-dir=…) to find the real subcommand.
+    let index = 0;
+    while (index < args.length && args[index]!.startsWith('-')) index += args[index] === '-C' || args[index] === '-c' ? 2 : 1;
+    const sub = args[index]?.toLowerCase() ?? '';
+    const rest = args.slice(index + 1);
+    if (GIT_RISKY.has(sub)) return true;
+    if (sub === 'reset' && rest.includes('--hard')) return true;
+    if ((sub === 'checkout' || sub === 'restore') && (rest.includes('.') || rest.includes('--'))) return true;
+    if (sub === 'branch' && (hasFlag(rest, 'D') || rest.includes('--delete'))) return true;
+    if (sub === 'stash' && (rest[0] === 'drop' || rest[0] === 'clear')) return true;
+    if (sub === 'rebase' || sub === 'tag' && hasFlag(rest, 'd')) return true;
+  }
+  if ((RUNNERS.has(name) || ((name === 'npm' || name === 'bun') && (args[0] === 'exec' || args[0] === 'x'))) &&
+    args.some((arg) => arg === '-y' || arg === '--yes' || arg === '-p' || arg.startsWith('--package'))) return true;
+  const verbs = INSTALL_VERBS[name];
+  if (verbs) {
+    const verb = args.find((arg) => !arg.startsWith('-'))?.toLowerCase() ?? '';
+    if (verbs.has(verb) || (name === 'yarn' && !verb)) return true;
+  }
+  if ((name === 'curl' || name === 'wget') && args.some((arg) => /^(-d|--data.*|-F|--form.*|-T|--upload-file|--post-file|--post-data|-X)$/.test(arg.split('=')[0] ?? ''))) return true;
+  return false;
+}
+
+/** Programs whose whole purpose is running another command line; used to explain gating. */
+export function isShellInterpreter(commandName: string): boolean {
+  return INTERPRETERS.has(baseName(commandName));
 }
 
 export function isCircuitBreakerTerminalCommand(command: TerminalCommand): boolean {
