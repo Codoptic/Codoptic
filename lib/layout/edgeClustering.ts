@@ -30,20 +30,16 @@ function topGroupAncestor(nodeId: string, diagram: Diagram): string {
   const nodeById = new Map(diagram.nodes.map((n) => [n.id, n]));
   const groupById = new Map(diagram.groups.map((g) => [g.id, g]));
 
-  let current = nodeId;
-  for (;;) {
-    const node = nodeById.get(current);
-    if (node && node.parentId) {
-      current = node.parentId;
-      // Walk up group hierarchy
-      for (;;) {
-        const grp = groupById.get(current);
-        if (!grp || !grp.parentId) return current;
-        current = grp.parentId;
-      }
-    }
-    return current;
+  const node = nodeById.get(nodeId);
+  if (!node?.parentId) return nodeId;
+  // Walk up the group hierarchy, at most once per group, so a malformed parent cycle cannot hang layout.
+  let current = node.parentId;
+  for (let steps = 0; steps <= diagram.groups.length; steps += 1) {
+    const grp = groupById.get(current);
+    if (!grp || !grp.parentId) return current;
+    current = grp.parentId;
   }
+  return current;
 }
 
 /**

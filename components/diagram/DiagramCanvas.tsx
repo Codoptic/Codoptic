@@ -122,8 +122,10 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     } catch (err) {
       // Compile threw unexpectedly — surface as a single error diagnostic so the
       // error banner appears instead of crashing the component tree.
+      // (Compiling a "// render-error" comment produced no diagnostic at all, so no banner showed.)
       const msg = err instanceof Error ? err.message : String(err);
-      return compile(`// render-error: ${msg}`, `// render-error: ${msg}`);
+      const empty = compile('', '');
+      return { ...empty, diagnostics: [{ message: `Diagram failed to compile: ${msg}`, line: 1, column: 1, severity: 'error' as const }] };
     }
   }, [dsl]);
   useEffect(() => setDiagram(diagram), [diagram, setDiagram]);

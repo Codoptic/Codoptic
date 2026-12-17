@@ -1,6 +1,6 @@
 import type { Diagram } from '../ir/types';
 import type { LayoutOptions } from '../layout/elk';
-import { layoutWithGraphvizDirect, serializeLayoutResult } from '../layout/graphviz';
+import { layoutWithGraphvizDirect, serializeLayoutResult } from '../layout/graphvizCore';
 
 interface GraphvizWorkerRequest {
   requestId: number;

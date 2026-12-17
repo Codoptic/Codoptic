@@ -1,12 +1,13 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
 @import url('@fontsource/inter/400.css');
 @import url('@fontsource/inter/500.css');
 @import url('@fontsource/inter/600.css');
 @import url('@fontsource/bodoni-moda/400.css');
 @import url('@fontsource/bodoni-moda/600.css');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 
 :root {
   --ink-950: 2 2 4;
