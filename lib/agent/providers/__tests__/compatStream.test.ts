@@ -174,3 +174,27 @@ describe('truncated streaming turns', () => {
     expect(final && final.type === 'final' && final.turn.stopReason).toBe('max_tokens');
   });
 });
+
+describe('streamed request header timeout', () => {
+  it('gives up, as a rotatable timeout, when the gateway never sends response headers', async () => {
+    const { OpenAICompatibleProvider } = await import('../openaiCompatibleProvider');
+    class StallProvider extends OpenAICompatibleProvider {
+      readonly id = 'stall' as never;
+      readonly name = 'Stall';
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        }),
+      ),
+    );
+    const provider = new StallProvider({ apiKey: 'sk-test' }, 'https://stall.invalid/v1', { streamIdleTimeoutMs: 30 });
+    const started = Date.now();
+    await expect(
+      collect(provider.chatWithToolsStream({ model: 'm', messages: [{ role: 'user', content: 'hi' }], tools: [] } as never)),
+    ).rejects.toMatchObject({ timedOut: true, status: 504 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});

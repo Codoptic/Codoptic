@@ -183,8 +183,19 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   private async fetchWithKey(key: string, body: Record<string, unknown>, signal: AbortSignal | undefined, stream: boolean): Promise<Response> {
-    const timeout = stream ? undefined : AbortSignal.timeout(this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
-    const combined = signal && timeout ? AbortSignal.any([signal, timeout]) : signal ?? timeout;
+    // Non-streamed calls get a whole-request timeout. A streamed call gets the stream's no-bytes limit
+    // until the response headers arrive (the body then has its own idle timeout): without it, a
+    // gateway that held the connection open before sending headers hung the run indefinitely.
+    let headerTimer: ReturnType<typeof setTimeout> | undefined;
+    let timeout: AbortSignal;
+    if (stream) {
+      const headerAbort = new AbortController();
+      headerTimer = setTimeout(() => headerAbort.abort(), this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS);
+      timeout = headerAbort.signal;
+    } else {
+      timeout = AbortSignal.timeout(this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    }
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/chat/completions`, {
@@ -198,14 +209,16 @@ export abstract class OpenAICompatibleProvider implements Provider {
         signal: combined,
       });
     } catch (err) {
-      // A whole-request timeout is a provider stall, not a user cancel: keep it rotatable.
-      if (timeout?.aborted && !signal?.aborted) {
-        const e = new Error(`${this.id} request timed out`) as Error & { status: number; timedOut: boolean };
+      // A timeout is a provider stall, not a user cancel: keep it rotatable.
+      if (timeout.aborted && !signal?.aborted) {
+        const e = new Error(stream ? `${this.id} sent no response headers in time` : `${this.id} request timed out`) as Error & { status: number; timedOut: boolean };
         e.status = 504;
         e.timedOut = true;
         throw e;
       }
       throw err;
+    } finally {
+      clearTimeout(headerTimer);
     }
     if (!res.ok) throw await makeRetryError(res);
     return res;
