@@ -257,3 +257,28 @@ describe('stalled stream retry', () => {
     expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'ok' } });
   });
 });
+
+describe('stall handling with several keys', () => {
+  it('retries a stall once, not once per key', async () => {
+    process.env.FREE_ROUTER_API_KEY_1 = 'k1';
+    process.env.FREE_ROUTER_API_KEY_2 = 'k2';
+    const { OpenAICompatibleProvider } = await import('../openaiCompatibleProvider');
+    class PoolProvider extends OpenAICompatibleProvider {
+      readonly id = 'freerouter' as never;
+      readonly name = 'Pool';
+    }
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) => {
+        calls += 1;
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        });
+      }),
+    );
+    const provider = new PoolProvider({ apiKey: '' }, 'https://pool.invalid/v1', { poolId: 'freerouter', streamIdleTimeoutMs: 20 });
+    await expect(collect(provider.chatWithToolsStream({ model: 'm', messages: [{ role: 'user', content: 'hi' }], tools: [] } as never))).rejects.toMatchObject({ timedOut: true });
+    expect(calls).toBe(2);
+  });
+});

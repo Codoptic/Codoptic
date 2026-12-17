@@ -257,6 +257,9 @@ export async function* chatTurnWithToolsStream(
       // answers together. Only fall back to a non-streamed turn before any output, and never
       // after a user cancel.
       if (emitted || (err as { name?: string })?.name === 'AbortError') throw err;
+      // A stall (no data before the timeout) already had its retries and provider fallback; a
+      // non-streamed retry of the same stalled model added up to ~10 more minutes before failing.
+      if ((err as { timedOut?: boolean })?.timedOut) throw err;
       yield { type: 'status', message: 'Streaming unavailable; falling back to a stable model turn.' };
     }
   }

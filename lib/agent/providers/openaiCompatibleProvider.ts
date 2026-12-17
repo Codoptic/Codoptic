@@ -134,9 +134,13 @@ export abstract class OpenAICompatibleProvider implements Provider {
         lastError = err;
         // Once text or tool deltas reached the caller, a retry would splice two answers.
         if (emitted || !isRotatableFailure(err)) throw err;
-        if ((err as { timedOut?: boolean }).timedOut && stallRetries > 0 && tried.size >= this.pool.size) {
+        if ((err as { timedOut?: boolean }).timedOut) {
+          // A stall is the model's, not the key's: rotating through every key waited the full idle
+          // limit per key (~14 minutes for one turn in live probes). Retry once, on another key when
+          // there is one, then let the caller fall back.
+          if (stallRetries <= 0) throw err;
           stallRetries -= 1;
-          tried.delete(lease.slot);
+          if (tried.size >= this.pool.size) tried.delete(lease.slot);
           yield { type: 'status', message: `${this.id} stalled (${shortError(err)}); retrying once.` };
           continue;
         }
