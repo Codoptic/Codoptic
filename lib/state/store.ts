@@ -155,8 +155,8 @@ export interface ProviderConfig {
 }
 
 const DEFAULT_PROVIDER: ProviderConfig = {
-  provider: 'openai',
-  model: getProviderDefaultModel('openai'),
+  provider: 'freerouter',
+  model: getProviderDefaultModel('freerouter'),
   apiKey: '',
 };
 

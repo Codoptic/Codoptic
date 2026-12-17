@@ -489,5 +489,29 @@ export function createDefaultToolRegistry(): ToolRegistry {
     );
   }
 
+  for (const name of ['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide']) {
+    registry.register(
+      baseTool({
+        name,
+        description: `FreeRouter-backed read-only tool: ${name}.`,
+        inputSchema: objectSchema({}),
+        riskLevel: 'safe',
+        permission: 'auto',
+        timeoutMs: name === 'deep_research' ? 300_000 : 120_000,
+        retryPolicy: { retries: 1, retryableErrors: ['429', '503', '504'] },
+        observationCompression: 'truncate',
+      }),
+    );
+  }
+  registry.register(
+    baseTool({
+      name: 'generate_image',
+      description: 'Generate a JPEG with FreeRouter (Cloudflare FLUX) and save it in the workspace.',
+      inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' } }, ['prompt', 'path']),
+      riskLevel: 'medium',
+      permission: 'approval_required',
+      timeoutMs: 120_000,
+    }),
+  );
   return registry;
 }

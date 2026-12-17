@@ -19,6 +19,7 @@
 
 import type { ProviderSession } from '@/lib/agent/providers';
 import { chatWithRetry } from '@/lib/agent/providers';
+import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { skeletonizeFileContent } from './contextWindowManager';
 
 const DEFAULT_CHUNK_SIZE_CHARS = 7_000;
@@ -111,7 +112,7 @@ export class ContextSummarizer {
       const summaries = await Promise.all(
         chunks.map((chunk, idx) =>
           chatWithRetry(
-            this.session,
+            { ...this.session, model: this.session.endpoint ? this.session.model : getProviderFastModel(this.session.id, this.session.model) },
             [
               { role: 'system', content: SUMMARIZER_SYSTEM_PROMPT },
               { role: 'user', content: buildChunkSummaryPrompt(filePath, idx, chunks.length, chunk, task) },

@@ -8,6 +8,6 @@ export class DeepSeekProvider extends OpenAICompatibleProvider {
   id = 'deepseek' as const;
 
   constructor(cfg: ProviderConfig) {
-    super(cfg, DEFAULT_BASE_URL, 'DEEPSEEK_ENDPOINT');
+    super(cfg, DEFAULT_BASE_URL, { envBase: 'DEEPSEEK_ENDPOINT', poolId: 'deepseek' });
   }
 }

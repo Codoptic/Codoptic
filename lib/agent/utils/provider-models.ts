@@ -1,5 +1,27 @@
 import type { ProviderId } from '../providers/types';
 
+/**
+ * FreeRouter models. Aliases route across healthy free-tier upstreams; pinned ids never
+ * change model. Live list: GET {FREE_ROUTER_BASE_URL}/models (verified 17 Dec 2026).
+ */
+export const FREE_ROUTER_MODELS = [
+  // Measured 17 Dec 2026 (streamed tool turn): pinned Nemotron 3 Ultra 4-6 s and
+  // gpt-oss-120b ~4 s, both correct on tool calls; the fr-code alias ranged 38-225 s.
+  'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
+  'groq/openai/gpt-oss-120b',
+  'fr-code',
+  'fr-quality',
+  'fr-auto',
+  'fr-fast',
+  'google/gemini-3.6-flash',
+  'google/gemini-3.5-flash',
+  'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'openrouter/cohere/north-mini-code:free',
+  'tokenharbor/deepseek-v4.1-flash:free',
+  'mistral/ministral-14b-2512',
+  'matilda/matilda',
+] as const;
+
 export const OPENAI_MODELS = [
   'gpt-5.5',
   'gpt-5.3-codex',
@@ -14,9 +36,17 @@ export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3.1-
 export const GROK_MODELS = ['grok-3', 'grok-3-mini', 'grok-2-1212', 'grok-2-vision-1212'] as const;
 export const MISTRAL_MODELS = ['mistral-large', 'mistral-medium', 'mistral-small'] as const;
 export const DEEPSEEK_MODELS = ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-r1', 'deepseek-v3'] as const;
-export const NVIDIA_MODELS = ['meta/llama-3.1-70b-instruct', 'meta/llama-3.1-34b-instruct'] as const;
+export const NVIDIA_MODELS = [
+  'nvidia/nemotron-3-ultra-550b-a55b',
+  'moonshotai/kimi-k3.1-pro',
+  'z-ai/glm-5.3-flash',
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'nvidia/nemotron-3.5-lightning-30b-a3b',
+  'poolside/laguna-xs-2.1',
+] as const;
 
 export const PROVIDER_DEFAULTS: Record<ProviderId, string> = {
+  freerouter: 'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
   openai: 'gpt-5.5',
   anthropic: 'opus-4.7',
   gemini: 'gemini-2.5-flash',
@@ -25,11 +55,12 @@ export const PROVIDER_DEFAULTS: Record<ProviderId, string> = {
   local: '',
   mistral: 'mistral-large',
   deepseek: 'deepseek-v4-pro',
-  nvidia: 'meta/llama-3.1-70b-instruct',
+  nvidia: 'nvidia/nemotron-3-ultra-550b-a55b',
   openrouter: '',
 };
 
 export const PROVIDER_MODEL_ENV: Record<ProviderId, string> = {
+  freerouter: 'FREE_ROUTER_MODEL',
   openai: 'OPENAI_MODEL',
   anthropic: 'CLAUDE_MODEL',
   gemini: 'GEMINI_MODEL',
@@ -38,7 +69,7 @@ export const PROVIDER_MODEL_ENV: Record<ProviderId, string> = {
   local: 'LOCAL_MODEL',
   mistral: 'MISTRAL_MODEL',
   deepseek: 'DEEPSEEK_MODEL',
-  nvidia: 'NVIDIA_MODEL',
+  nvidia: 'NVIDIA_NIM_MODEL',
   openrouter: 'OPENROUTER_MODEL',
 };
 
@@ -47,4 +78,25 @@ export function getProviderDefaultModel(provider: ProviderId): string {
   const value = envVar ? process.env[envVar]?.trim() : '';
   // Motivation vs Logic: wire .env overrides into the default so users can preload a model that actually exists for their key.
   return value || PROVIDER_DEFAULTS[provider];
+}
+
+/** Providers whose model is typed free-form (deployment names, arbitrary gateway ids). */
+export const CUSTOM_MODEL_PROVIDERS: readonly ProviderId[] = ['foundry', 'deepseek', 'openrouter'];
+
+/** True when the UI should show a free-text model field instead of a model dropdown. */
+export function providerUsesCustomModel(provider: ProviderId): boolean {
+  return CUSTOM_MODEL_PROVIDERS.includes(provider);
+}
+
+/** Low-latency model for background roles (session titles, compaction summaries). */
+export const PROVIDER_FAST_MODELS: Partial<Record<ProviderId, string>> = {
+  freerouter: 'groq/openai/gpt-oss-120b',
+  nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+};
+
+/** Fast-role model for a provider, falling back to the session's own model. */
+export function getProviderFastModel(provider: ProviderId, sessionModel: string): string {
+  const envName = provider === 'freerouter' ? 'FREE_ROUTER_FAST_MODEL' : provider === 'nvidia' ? 'NVIDIA_NIM_FAST_MODEL' : '';
+  const fromEnv = envName && typeof process !== 'undefined' ? process.env[envName]?.trim() : '';
+  return fromEnv || PROVIDER_FAST_MODELS[provider] || sessionModel;
 }

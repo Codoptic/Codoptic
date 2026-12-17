@@ -1,5 +1,6 @@
 'use client';
 
+import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useDiagramStore } from '@/lib/state/store';
@@ -72,7 +73,7 @@ export function AgentPanel() {
         body: JSON.stringify({
           provider: provider.provider,
           model:
-            provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter'
+            providerUsesCustomModel(provider.provider)
               ? provider.customModel ?? ''
               : provider.model,
           apiKey: provider.apiKey || undefined,

@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { makeProvider, PROVIDER_ENV } from '@/lib/agent/providers';
+import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
+import { makeProvider, resolveProviderApiKey, providerKeyHint } from '@/lib/agent/providers';
 import { methodNotAllowedResponse } from '@/lib/util/http';
 
 export const runtime = 'nodejs';
 
 const Body = z.object({
-  provider: z.enum(['openai', 'anthropic', 'gemini', 'foundry', 'grok', 'mistral', 'deepseek', 'nvidia', 'openrouter']),
+  provider: RemoteProviderIdSchema,
   model: z.string(),
   apiKey: z.string().optional(),
   endpoint: z.string().optional(),
@@ -31,11 +32,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: parsed.error.message }, { status: 400 });
   }
   const cfg = parsed.data;
-  const apiKey = cfg.apiKey?.trim() || process.env[PROVIDER_ENV[cfg.provider]] || '';
+  const apiKey = resolveProviderApiKey(cfg.provider, cfg.apiKey);
   if (!apiKey) {
     return NextResponse.json({
       ok: false,
-      error: `No API key. Set ${PROVIDER_ENV[cfg.provider]} or enter one in the UI.`,
+      error: `No API key. Set ${providerKeyHint(cfg.provider)} or enter one in the UI.`,
     });
   }
   try {

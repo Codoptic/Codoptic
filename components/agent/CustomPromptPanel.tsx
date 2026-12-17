@@ -1,5 +1,6 @@
 'use client';
 
+import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BookOpenText, Layers3, Sparkles, SquareIcon } from 'lucide-react';
@@ -114,7 +115,7 @@ export function CustomPromptPanel() {
   const abortRef = useRef<AbortController | null>(null);
   const router = useRouter();
   const summaryUsesCustomModel =
-    provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter';
+    providerUsesCustomModel(provider.provider);
   const summaryModel = summaryUsesCustomModel ? provider.customModel ?? '?' : provider.model;
 
   // Restore persisted state on mount
@@ -180,7 +181,7 @@ export function CustomPromptPanel() {
     abortRef.current = ac;
 
     const clarifyUsesCustomModel =
-      provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter';
+      providerUsesCustomModel(provider.provider);
     const clarifyModel =
       clarifyUsesCustomModel
         ? (provider.customModel ?? provider.model)
@@ -309,7 +310,7 @@ export function CustomPromptPanel() {
     const apiEndpoint = isMulti ? '/api/agent/custom-multilayer' : '/api/agent/custom';
 
     const genUsesCustomModel =
-      provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter';
+      providerUsesCustomModel(provider.provider);
     const genModel =
       genUsesCustomModel
         ? (provider.customModel ?? provider.model)

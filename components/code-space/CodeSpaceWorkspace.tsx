@@ -1,5 +1,6 @@
 'use client';
 
+import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SetStateAction } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
@@ -2128,7 +2129,7 @@ export function CodeSpaceWorkspace() {
 
     const openTabs = tabs.map((tab) => tab.path).filter((path): path is string => Boolean(path));
     const usesCustomModel =
-      provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter';
+      providerUsesCustomModel(provider.provider);
     const model =
       usesCustomModel
         ? (provider.customModel ?? provider.model)
@@ -2917,7 +2918,7 @@ export function CodeSpaceWorkspace() {
       return;
     }
     const runToken = nowId('run');
-    const usesCustomModel = provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter';
+    const usesCustomModel = providerUsesCustomModel(provider.provider);
     const model = usesCustomModel
       ? (provider.customModel ?? provider.model)
       : provider.provider === 'local'
@@ -3798,7 +3799,7 @@ export function CodeSpaceWorkspace() {
             pendingDiffs={pendingDiffs}
             appliedDiffs={agentChangesets}
             providerSummary={`${provider.provider}/${
-              provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter'
+              providerUsesCustomModel(provider.provider)
                 ? provider.customModel ?? provider.model
                 : provider.model
             }`}

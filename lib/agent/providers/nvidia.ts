@@ -1,13 +1,24 @@
 import type { ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 
-const DEFAULT_BASE_URL = 'https://nvidia.com';
+export const NVIDIA_NIM_DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
+export const NVIDIA_NIM_DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
 
-// Motivation vs Logic: Nvidia's NIM exposes the same OpenAI-compatible tooling as Foundry, so we reuse the shared path to stay consistent.
+/**
+ * NVIDIA NIM hosted API (OpenAI Chat Completions shape). Keys rotate across
+ * NVIDIA_NIM_API_KEY_1..N (and legacy NVIDIA_API_KEY). Nemotron models stream hidden
+ * `reasoning_content` and spend output budget on it, so the output floor is higher.
+ */
 export class NvidiaProvider extends OpenAICompatibleProvider {
   id = 'nvidia' as const;
 
   constructor(cfg: ProviderConfig) {
-    super(cfg, DEFAULT_BASE_URL, 'NVIDIA_ENDPOINT');
+    super(cfg, process.env.NVIDIA_NIM_BASE_URL?.trim() || NVIDIA_NIM_DEFAULT_BASE_URL, {
+      envBase: 'NVIDIA_ENDPOINT',
+      poolId: 'nvidia',
+      requestTimeoutMs: 240_000,
+      streamIdleTimeoutMs: 150_000,
+      minOutputTokens: 2048,
+    });
   }
 }

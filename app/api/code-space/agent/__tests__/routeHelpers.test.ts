@@ -16,7 +16,7 @@ import {
 } from '@/lib/code-space/agent/runResponses';
 
 describe('Code Space agent route mode helpers', () => {
-  it('builds deterministic workflow items from inspected context without route-local orchestration', async () => {
+  it('leaves workflow items to the model instead of inventing route-local template steps', async () => {
     const plan = await buildPlan('plan', ['feature_build'], 'make this better', {
       filesConsidered: 4,
       terms: [],
@@ -42,13 +42,9 @@ describe('Code Space agent route mode helpers', () => {
         },
       ],
     });
-    expect(plan).toEqual([
-      'Resolve intent, scope, non-goals, assumptions, and risk',
-      'Ground the plan in `components/code-space/AgentPanel.tsx`',
-      'Gather enough surrounding evidence to make the plan concrete',
-      'Write a human-reviewable implementation plan artifact',
-      'Define the validation checks the implementer should run',
-    ]);
+    // The model authors its own todo list through todo_write; the route no longer invents
+    // template workflow items (they read as dummy progress in the UI).
+    expect(plan).toEqual([]);
 
     const questions = await buildClarifyingQuestions('comprehensively improve the agent planning and Build button workflow', ['feature_build'], {
       filesConsidered: 4,

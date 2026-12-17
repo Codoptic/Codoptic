@@ -1,5 +1,6 @@
 'use client';
 
+import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
@@ -111,7 +112,7 @@ export function FixPanel({ onFixApplied }: Props) {
   }, [changeDescription, step, clarify, answers]);
 
   const currentModel =
-    provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter'
+    providerUsesCustomModel(provider.provider)
       ? (provider.customModel ?? '?')
       : provider.model;
 

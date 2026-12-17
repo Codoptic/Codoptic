@@ -1,0 +1,157 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FreeRouterProvider } from '../freerouter';
+import { FallbackProvider, freeRouterToNimModel, resetFallbackBreakers } from '../fallback';
+import { resetKeyPools } from '../keyPool';
+import { readSseData } from '../sse';
+import type { ChatWithToolsStreamEvent, Provider } from '../types';
+
+function sseResponse(frames: string[], status = 200): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(encoder.encode(frame));
+      controller.close();
+    },
+  });
+  return new Response(body, { status, headers: { 'content-type': 'text/event-stream' } });
+}
+
+const frame = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
+
+async function collect(stream: AsyncIterable<ChatWithToolsStreamEvent>): Promise<ChatWithToolsStreamEvent[]> {
+  const out: ChatWithToolsStreamEvent[] = [];
+  for await (const event of stream) out.push(event);
+  return out;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetKeyPools();
+  resetFallbackBreakers();
+  delete process.env.FREE_ROUTER_API_KEY_1;
+  delete process.env.FREE_ROUTER_API_KEY_2;
+});
+
+describe('readSseData', () => {
+  it('joins split chunks, skips heartbeats and stops at [DONE]', async () => {
+    const res = sseResponse([': ping\n\n', 'data: {"a"', ':1}\n\n', 'data: [DONE]\n\n', 'data: {"late":1}\n\n']);
+    const out: string[] = [];
+    for await (const data of readSseData(res.body!)) out.push(data);
+    expect(out).toEqual(['{"a":1}']);
+  });
+});
+
+describe('FreeRouterProvider streaming', () => {
+  it('assembles text, reasoning and indexed tool-call deltas into one final turn', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          frame({ choices: [{ delta: { reasoning_content: 'thinking' } }] }),
+          frame({ choices: [{ delta: { content: 'Reading ' } }] }),
+          frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'read_file', arguments: '{"pa' } }] } }] }),
+          frame({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"a.ts"}' } }] } }] }),
+          frame({ choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    expect(events.some((e) => e.type === 'reasoning_delta')).toBe(true);
+    const final = events.at(-1);
+    expect(final).toMatchObject({
+      type: 'final',
+      turn: {
+        text: 'Reading ',
+        stopReason: 'tool_use',
+        toolCalls: [{ id: 'call_1', name: 'read_file', input: { path: 'a.ts' } }],
+        usage: { totalTokens: 15 },
+      },
+    });
+  });
+
+  it('rotates to the next key when the first answers 429 before any output', async () => {
+    process.env.FREE_ROUTER_API_KEY_1 = 'k1';
+    process.env.FREE_ROUTER_API_KEY_2 = 'k2';
+    const used: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const auth = (init.headers as Record<string, string>).Authorization ?? '';
+        used.push(auth);
+        if (auth === 'Bearer k1') return new Response('{"error":{"message":"busy"}}', { status: 429, headers: { 'retry-after': '30' } });
+        return sseResponse([frame({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }), 'data: [DONE]\n\n']);
+      }),
+    );
+    const provider = new FreeRouterProvider({ apiKey: '' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-fast', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    expect(used).toEqual(['Bearer k1', 'Bearer k2']);
+    expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'ok' } });
+  });
+
+  it('only sends fields in the FreeRouter chat contract', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'x' }, finish_reason: 'stop' }] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    await provider.chatWithTools!({
+      model: 'fr-code',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ name: 't', description: 'd', inputSchema: { type: 'object', properties: {} } }],
+    });
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(Object.keys(body).sort()).toEqual(['max_tokens', 'messages', 'model', 'tool_choice', 'tools']);
+    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
+  });
+});
+
+describe('FallbackProvider', () => {
+  const stub = (id: 'freerouter' | 'nvidia', impl: Partial<Provider>): Provider => ({
+    id,
+    validate: async () => ({ ok: true }),
+    chat: async () => 'unused',
+    ...impl,
+  });
+
+  it('moves to the fallback with a mapped model when the primary is saturated', async () => {
+    const fallbackChat = vi.fn(async () => 'from nim');
+    const chain = new FallbackProvider(
+      { provider: stub('freerouter', { chat: async () => Promise.reject(Object.assign(new Error('503'), { status: 503 })) }), mapModel: (m) => m },
+      { provider: stub('nvidia', { chat: fallbackChat }), mapModel: (m) => freeRouterToNimModel(m, {}) },
+    );
+    await expect(chain.chat({ model: 'fr-fast', messages: [] })).resolves.toBe('from nim');
+    expect(fallbackChat).toHaveBeenCalledWith(expect.objectContaining({ model: 'nvidia/nemotron-3.5-lightning-30b-a3b' }));
+  });
+
+  it('does not fall back on a caller error', async () => {
+    const fallbackChat = vi.fn(async () => 'from nim');
+    const chain = new FallbackProvider(
+      { provider: stub('freerouter', { chat: async () => Promise.reject(Object.assign(new Error('400 bad'), { status: 400 })) }), mapModel: (m) => m },
+      { provider: stub('nvidia', { chat: fallbackChat }), mapModel: (m) => m },
+    );
+    await expect(chain.chat({ model: 'fr-code', messages: [] })).rejects.toMatchObject({ status: 400 });
+    expect(fallbackChat).not.toHaveBeenCalled();
+  });
+
+  it('never splices a fallback answer after the primary streamed output', async () => {
+    const chain = new FallbackProvider(
+      {
+        provider: stub('freerouter', {
+          async *chatWithToolsStream() {
+            yield { type: 'text_delta', delta: 'partial' } as ChatWithToolsStreamEvent;
+            throw Object.assign(new Error('502'), { status: 502 });
+          },
+        }),
+        mapModel: (m) => m,
+      },
+      { provider: stub('nvidia', { async *chatWithToolsStream() { yield { type: 'final', turn: { text: 'nim', toolCalls: [], stopReason: 'end_turn' } } as ChatWithToolsStreamEvent; } }), mapModel: (m) => m },
+    );
+    await expect(collect(chain.chatWithToolsStream({ model: 'fr-code', messages: [], tools: [] }))).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('maps FreeRouter ids to direct NIM ids', () => {
+    expect(freeRouterToNimModel('nvidia/nvidia/nemotron-3-ultra-550b-a55b', {})).toBe('nvidia/nemotron-3-ultra-550b-a55b');
+    expect(freeRouterToNimModel('fr-vision', {})).toBe('nvidia/nemotron-3.5-super-vl-120b-a12b');
+    expect(freeRouterToNimModel('fr-code', { NVIDIA_NIM_MODEL: 'moonshotai/kimi-k3.1-pro' })).toBe('moonshotai/kimi-k3.1-pro');
+  });
+});

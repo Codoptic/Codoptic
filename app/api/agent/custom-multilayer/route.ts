@@ -1,13 +1,14 @@
 import { z } from 'zod';
+import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { runCustomMultiLayerPlan } from '@/lib/agent/planning/customMultilayer';
 import { makeSseStream } from '@/lib/util/stream';
-import { PROVIDER_ENV } from '@/lib/agent/providers';
+import { resolveProviderApiKey, providerKeyHint } from '@/lib/agent/providers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const Body = z.object({
-  provider: z.enum(['openai', 'anthropic', 'gemini', 'foundry', 'grok', 'local', 'mistral', 'deepseek', 'nvidia', 'openrouter']),
+  provider: ProviderIdSchema,
   model: z.string(),
   apiKey: z.string().optional(),
   endpoint: z.string().optional(),
@@ -37,11 +38,11 @@ export async function POST(req: Request) {
   }
 
   const cfg = parsed.data;
-  const apiKey = cfg.apiKey?.trim() || process.env[PROVIDER_ENV[cfg.provider]] || '';
+  const apiKey = resolveProviderApiKey(cfg.provider, cfg.apiKey);
   if (!apiKey) {
     return new Response(
       JSON.stringify({
-        error: `No API key found for ${cfg.provider}. Set ${PROVIDER_ENV[cfg.provider]} in .env.local or enter a key in the UI.`,
+        error: `No API key found for ${cfg.provider}. Set ${providerKeyHint(cfg.provider)} in .env.local or enter a key in the UI.`,
       }),
       { status: 400 },
     );

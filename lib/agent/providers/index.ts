@@ -8,6 +8,10 @@ import { MistralProvider } from './mistral';
 import { DeepSeekProvider } from './deepseek';
 import { NvidiaProvider } from './nvidia';
 import { OpenRouterProvider } from './openrouter';
+import { FreeRouterProvider } from './freerouter';
+import { FallbackProvider, freeRouterToNimModel } from './fallback';
+import { collectPoolKeys, codopticEnv, POOL_PREFIXES } from './keyPool';
+export { resolveProviderApiKey, providerKeyHint, PROVIDER_POOL } from './credentials';
 import type {
   Provider,
   ProviderId,
@@ -34,6 +38,7 @@ export {
   getProviderDefaultModel,
 } from '../utils/provider-models';
 export const PROVIDER_ENV: Record<ProviderId, string> = {
+  freerouter: 'FREE_ROUTER_API_KEY',
   openai: 'OPENAI_API_KEY',
   anthropic: 'CLAUDE_API_KEY',
   gemini: 'GEMINI_API_KEY',
@@ -42,13 +47,20 @@ export const PROVIDER_ENV: Record<ProviderId, string> = {
   local: 'LOCAL_MODEL_API_KEY',
   mistral: 'MISTRAL_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
-  nvidia: 'NVIDIA_API_KEY',
+  nvidia: 'NVIDIA_NIM_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',
 };
+
+function nimFallbackEnabled(): boolean {
+  const env = codopticEnv();
+  if (/^(0|false|off|no)$/i.test(env.CODOPTIC_NIM_FALLBACK ?? '')) return false;
+  return collectPoolKeys(POOL_PREFIXES.nvidia, env).length > 0;
+}
 
 export function getDefaultProvider(): ProviderId {
   const env = process.env.CODOPTIC_DEFAULT_PROVIDER?.toLowerCase();
   if (
+    env === 'freerouter' ||
     env === 'openai' ||
     env === 'anthropic' ||
     env === 'gemini' ||
@@ -62,11 +74,20 @@ export function getDefaultProvider(): ProviderId {
   ) {
     return env;
   }
-  return 'openai';
+  return 'freerouter';
 }
 
 export function makeProvider(id: ProviderId, cfg: ProviderConfig): Provider {
   switch (id) {
+    case 'freerouter': {
+      const primary = new FreeRouterProvider(cfg);
+      if (!nimFallbackEnabled()) return primary;
+      // FreeRouter first; direct NVIDIA NIM (own key pool) when the gateway is down or saturated.
+      return new FallbackProvider(
+        { provider: primary, mapModel: (model) => model },
+        { provider: new NvidiaProvider({ apiKey: '' }), mapModel: (model) => freeRouterToNimModel(model) },
+      );
+    }
     case 'openai':
       return new OpenAIProvider(cfg);
     case 'anthropic':
@@ -221,10 +242,18 @@ export async function* chatTurnWithToolsStream(
   };
 
   if (provider.chatWithToolsStream) {
+    let emitted = false;
     try {
-      yield* provider.chatWithToolsStream(params);
+      for await (const event of provider.chatWithToolsStream(params)) {
+        if (event.type !== 'status') emitted = true;
+        yield event;
+      }
       return;
-    } catch {
+    } catch (err) {
+      // Root Cause vs Logic: re-running the turn after deltas reached the caller spliced two
+      // answers together. Only fall back to a non-streamed turn before any output, and never
+      // after a user cancel.
+      if (emitted || (err as { name?: string })?.name === 'AbortError') throw err;
       yield { type: 'status', message: 'Streaming unavailable; falling back to a stable model turn.' };
     }
   }

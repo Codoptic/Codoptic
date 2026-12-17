@@ -8,6 +8,6 @@ export class MistralProvider extends OpenAICompatibleProvider {
   id = 'mistral' as const;
 
   constructor(cfg: ProviderConfig) {
-    super(cfg, DEFAULT_BASE_URL, 'MISTRAL_ENDPOINT');
+    super(cfg, DEFAULT_BASE_URL, { envBase: 'MISTRAL_ENDPOINT', poolId: 'mistral' });
   }
 }

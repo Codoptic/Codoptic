@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
 import { runPipeline } from '@/lib/agent/planning/pipeline';
 import { makeSseStream } from '@/lib/util/stream';
 import { methodNotAllowedResponse } from '@/lib/util/http';
 import { defaultRepoPath } from '@/lib/security/pathGuard';
-import { PROVIDER_ENV } from '@/lib/agent/providers';
+import { resolveProviderApiKey, providerKeyHint } from '@/lib/agent/providers';
 import { RepoSourceError, resolveRepoSource, type ResolvedRepoSource } from '@/lib/agent/repo/repoSource';
 import { optionalUrl } from '@/lib/agent/planning/requestValidation';
 
@@ -11,7 +12,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const Body = z.object({
-  provider: z.enum(['openai', 'anthropic', 'gemini', 'foundry', 'grok', 'mistral', 'deepseek', 'nvidia', 'openrouter']),
+  provider: RemoteProviderIdSchema,
   model: z.string(),
   apiKey: z.string().optional(),
   endpoint: z.string().optional(),
@@ -59,11 +60,11 @@ export async function POST(req: Request) {
   }
 
   const cfg = parsed.data;
-  const apiKey = cfg.apiKey?.trim() || process.env[PROVIDER_ENV[cfg.provider]] || '';
+  const apiKey = resolveProviderApiKey(cfg.provider, cfg.apiKey);
   if (!apiKey) {
     return new Response(
       JSON.stringify({
-        error: `No API key found for ${cfg.provider}. Set ${PROVIDER_ENV[cfg.provider]} in .env.local or enter a key in the UI.`,
+        error: `No API key found for ${cfg.provider}. Set ${providerKeyHint(cfg.provider)} in .env.local or enter a key in the UI.`,
       }),
       { status: 400 },
     );

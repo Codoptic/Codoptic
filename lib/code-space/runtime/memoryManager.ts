@@ -113,12 +113,12 @@ export class MemoryManager {
     return this.backend.read(root, memoryPath);
   }
 
-  async applyProposal(root: string, proposal: { path: string; content: string }): Promise<string> {
+  async applyProposal(root: string, proposal: { path: string; content: string; reason?: string }): Promise<string> {
     return applyMemoryProposal(root, proposal);
   }
 }
 
-export async function applyMemoryProposal(root: string, proposal: { path: string; content: string }): Promise<string> {
+export async function applyMemoryProposal(root: string, proposal: { path: string; content: string; reason?: string }): Promise<string> {
   const normalized = normalizeMemoryPath(proposal.path);
   if (!normalized) throw new Error('Invalid memory path.');
   const absolute = path.join(root, normalized);

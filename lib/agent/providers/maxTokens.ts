@@ -3,6 +3,7 @@ import type { ProviderId } from './types';
 type MaxTokenField = 'max_tokens' | 'max_completion_tokens';
 
 const TOOL_LOOP_DEFAULTS: Record<ProviderId, number> = {
+  freerouter: 8192,
   anthropic: 8192,
   openai: 8192,
   gemini: 8192,
@@ -16,6 +17,7 @@ const TOOL_LOOP_DEFAULTS: Record<ProviderId, number> = {
 };
 
 const ENV_OVERRIDE_KEYS: Record<ProviderId, string> = {
+  freerouter: 'FREE_ROUTER_MAX_TOKENS',
   anthropic: 'CLAUDE_MAX_TOKENS',
   openai: 'OPENAI_MAX_TOKENS',
   gemini: 'GEMINI_MAX_TOKENS',

@@ -9,11 +9,19 @@ import {
   GROK_MODELS,
   MISTRAL_MODELS,
   DEEPSEEK_MODELS,
+  FREE_ROUTER_MODELS,
+  NVIDIA_MODELS,
   getProviderDefaultModel,
 } from '@/lib/agent/utils/provider-models';
 import type { ProviderId } from '@/lib/agent/providers/types';
 
 const PROVIDERS: Array<{ id: ProviderId; label: string; envVar: string; note: string }> = [
+  {
+    id: 'freerouter',
+    label: 'FreeRouter',
+    envVar: 'FREE_ROUTER_API_KEY',
+    note: 'Default gateway. Rotates FREE_ROUTER_API_KEY_1..N and falls back to NVIDIA NIM when the gateway is down.',
+  },
   { id: 'openai', label: 'OpenAI', envVar: 'OPENAI_API_KEY', note: 'Models degrade in capability from top to bottom.' },
   { id: 'anthropic', label: 'Anthropic', envVar: 'CLAUDE_API_KEY', note: 'Models degrade in capability from top to bottom.' },
   { id: 'gemini', label: 'Gemini', envVar: 'GEMINI_API_KEY', note: 'Models degrade in capability from top to bottom.' },
@@ -25,13 +33,15 @@ const PROVIDERS: Array<{ id: ProviderId; label: string; envVar: string; note: st
     envVar: 'DEEPSEEK_API_KEY',
     note: 'Pick a DeepSeek model; endpoint defaults to https://api.deepseek.com.',
   },
-  { id: 'nvidia', label: 'NVIDIA NIM', envVar: 'NVIDIA_API_KEY', note: 'Endpoint + model required (NIM API).' },
+  { id: 'nvidia', label: 'NVIDIA NIM', envVar: 'NVIDIA_NIM_API_KEY', note: 'Direct NIM API; rotates NVIDIA_NIM_API_KEY_1..N.' },
   { id: 'foundry', label: 'Azure Foundry', envVar: 'FOUNDRY_API_KEY', note: 'Provide the deployment name for your custom model.' },
   { id: 'openrouter', label: 'Open Router', envVar: 'OPENROUTER_API_KEY', note: 'Provide an OpenRouter model name and API URL.' },
   { id: 'local', label: 'Local Model', envVar: '', note: 'OpenAI-compatible API — works with Ollama, LM Studio, llama.cpp, Jan.' },
 ];
 
 const MODELS_BY_PROVIDER: Record<string, readonly string[]> = {
+  freerouter: FREE_ROUTER_MODELS,
+  nvidia: NVIDIA_MODELS,
   openai: OPENAI_MODELS,
   anthropic: ANTHROPIC_MODELS,
   gemini: GEMINI_MODELS,
@@ -42,7 +52,7 @@ const MODELS_BY_PROVIDER: Record<string, readonly string[]> = {
   openrouter: [],
 };
 
-const CUSTOM_ENDPOINT_PROVIDERS: ProviderId[] = ['foundry', 'nvidia', 'openrouter'];
+const CUSTOM_ENDPOINT_PROVIDERS: ProviderId[] = ['foundry', 'openrouter'];
 
 function LocalModelTestButton({ baseUrl, apiKey }: { baseUrl: string; apiKey: string }) {
   const [status, setStatus] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');

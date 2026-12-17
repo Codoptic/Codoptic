@@ -1,0 +1,148 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseEnvFile } from '../envFile';
+import { collectPoolKeys, KeyPool, KeyPoolExhaustedError, resetKeyPools, withKeyRotation, getKeyPool } from '../keyPool';
+
+function httpError(status: number, retryAfterMs?: number): Error & { status: number; retryAfterMs?: number } {
+  const err = new Error(`${status} upstream`) as Error & { status: number; retryAfterMs?: number };
+  err.status = status;
+  err.retryAfterMs = retryAfterMs;
+  return err;
+}
+
+afterEach(() => {
+  resetKeyPools();
+  vi.useRealTimers();
+});
+
+describe('parseEnvFile', () => {
+  it('strips single and double quotes, export prefixes and trailing comments', () => {
+    const env = parseEnvFile(
+      [
+        "NVIDIA_NIM_API_KEY_1='nvapi-abc'",
+        'export FREE_ROUTER_API_KEY_2="sk-fr-x"',
+        'PLAIN=value # comment',
+        'HASH_INSIDE="a#b"',
+        '# full comment',
+        'EMPTY=',
+        'bad line',
+      ].join('\n'),
+    );
+    expect(env).toEqual({
+      NVIDIA_NIM_API_KEY_1: 'nvapi-abc',
+      FREE_ROUTER_API_KEY_2: 'sk-fr-x',
+      PLAIN: 'value',
+      HASH_INSIDE: 'a#b',
+      EMPTY: '',
+    });
+  });
+});
+
+describe('collectPoolKeys', () => {
+  it('collects base and numbered slots in order, skipping blanks, duplicates and placeholders', () => {
+    const keys = collectPoolKeys(['FREE_ROUTER_API_KEY', 'FREEROUTER_API_KEY'], {
+      FREE_ROUTER_API_KEY: 'k0',
+      FREE_ROUTER_API_KEY_1: 'k1',
+      FREE_ROUTER_API_KEY_2: '',
+      FREE_ROUTER_API_KEY_3: 'k0',
+      FREE_ROUTER_API_KEY_12: 'k12',
+      FREEROUTER_API_KEY: 'openai-api-key',
+    });
+    expect(keys).toEqual(['k0', 'k1', 'k12']);
+  });
+});
+
+describe('KeyPool rotation', () => {
+  it('round-robins across healthy keys', async () => {
+    const pool = new KeyPool('t', ['a', 'b', 'c']);
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const lease = await pool.acquire();
+      seen.push(lease.key);
+      lease.release();
+    }
+    expect(seen).toEqual(['a', 'b', 'c', 'a', 'b', 'c']);
+  });
+
+  it('rotates past a revoked key (401) and never reuses it', async () => {
+    const pool = new KeyPool('t', ['dead', 'live']);
+    const calls: string[] = [];
+    const result = await withKeyRotation(pool, async (key) => {
+      calls.push(key);
+      if (key === 'dead') throw httpError(401);
+      return 'ok';
+    });
+    expect(result).toBe('ok');
+    expect(calls).toEqual(['dead', 'live']);
+    expect(pool.snapshot().find((s) => s.slot === 1)?.state).toBe('invalid');
+    const next = await withKeyRotation(pool, async (key) => key);
+    expect(next).toBe('live');
+  });
+
+  it('benches a rate-limited key and keeps serving on the others', async () => {
+    const pool = new KeyPool('t', ['a', 'b']);
+    await expect(
+      withKeyRotation(pool, async (key) => {
+        if (key === 'a') throw httpError(429, 60_000);
+        return key;
+      }),
+    ).resolves.toBe('b');
+    expect(pool.snapshot()[0]?.state).toBe('benched');
+    const lease = await pool.acquire();
+    expect(lease.key).toBe('b');
+    lease.release();
+  });
+
+  it('returns caller errors (400) at once without trying other keys', async () => {
+    const pool = new KeyPool('t', ['a', 'b']);
+    const fn = vi.fn(async () => {
+      throw httpError(400);
+    });
+    await expect(withKeyRotation(pool, fn)).rejects.toMatchObject({ status: 400 });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws a 401 pool error when every key is invalid', async () => {
+    const pool = new KeyPool('t', ['a']);
+    await expect(withKeyRotation(pool, async () => Promise.reject(httpError(401)))).rejects.toMatchObject({ status: 401 });
+    await expect(pool.acquire()).rejects.toBeInstanceOf(KeyPoolExhaustedError);
+  });
+
+  it('caps in-flight requests per key and queues the rest', async () => {
+    const pool = new KeyPool('t', ['a'], { maxConcurrencyPerKey: 1 });
+    const first = await pool.acquire();
+    let secondResolved = false;
+    const second = pool.acquire().then((lease) => {
+      secondResolved = true;
+      return lease;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(secondResolved).toBe(false);
+    first.release();
+    const lease = await second;
+    expect(lease.key).toBe('a');
+    lease.release();
+  });
+
+  it('honours abort while waiting for a slot', async () => {
+    const pool = new KeyPool('t', ['a'], { maxConcurrencyPerKey: 1 });
+    const held = await pool.acquire();
+    const controller = new AbortController();
+    const waiting = pool.acquire({ signal: controller.signal });
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    held.release();
+  });
+
+  it('builds the provider pool with the explicit key first', () => {
+    process.env.FREE_ROUTER_API_KEY_1 = 'env-1';
+    process.env.FREE_ROUTER_API_KEY_2 = 'env-2';
+    try {
+      const pool = getKeyPool('freerouter', { explicitKey: 'env-2' });
+      expect(pool.keys()).toEqual(['env-2', 'env-1']);
+      expect(pool.maxConcurrencyPerKey).toBe(2);
+    } finally {
+      delete process.env.FREE_ROUTER_API_KEY_1;
+      delete process.env.FREE_ROUTER_API_KEY_2;
+    }
+  });
+});

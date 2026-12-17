@@ -55,6 +55,8 @@ import { parseLintOutput } from './lintService';
 import { invokeMcpTool, parseMcpToolName } from './mcpRuntime';
 import { startBackgroundJob, appendJobOutput, completeJob, matchNotifyPattern } from './backgroundJobs';
 import { evaluateUserHook } from './userHooks';
+import { executeFreeRouterTool, executeResearchWeb, FREE_ROUTER_TOOL_NAMES, FREE_ROUTER_TOOL_SPECS, type FreeRouterToolHost } from './freeRouterTools';
+import { isSecretFilePath } from './repoMap';
 import { loadMcpConfig } from './mcpRuntime';
 
 export interface LedgerEntry {
@@ -450,10 +452,11 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     description: 'Leave plan permission mode on the same thread so implementation tools become available.',
     inputSchema: { type: 'object', properties: { summary: { type: 'string' } } },
   },
+  ...FREE_ROUTER_TOOL_SPECS,
 ];
 
 export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec) =>
-  ['read_file', 'list_files', 'search_text', 'repo_map', 'dependency_trace', 'git_status', 'git_diff', 'read_memory', 'list_memories', 'read_skill', 'todo_write', 'todo_update', 'attempt_completion'].includes(spec.name),
+  ['read_file', 'list_files', 'search_text', 'repo_map', 'dependency_trace', 'git_status', 'git_diff', 'read_memory', 'list_memories', 'read_skill', 'todo_write', 'todo_update', 'attempt_completion', 'web_search', 'fetch_url', 'semantic_search', 'analyze_image', 'ocr_document', 'research_web'].includes(spec.name),
 );
 
 function clip(output: string): string {
@@ -634,6 +637,27 @@ export class ToolExecutor {
   }
   private readonly registry: ToolRegistry;
 
+  /** Permission gate + artifact store handed to the FreeRouter-backed tools. */
+  private readonly freeRouterHost: FreeRouterToolHost = {
+    gate: async (call, ctx, toolName) => {
+      const decision = this.decide(toolName, ctx.autonomy);
+      if (decision.permission === 'blocked') {
+        return {
+          content: formatAutonomyBlockedToolMessage(toolName, ctx.autonomy, decision.reason),
+          isError: true,
+          recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
+        };
+      }
+      if (decision.permission === 'approval_required') return (await this.parkApproval(call, ctx, toolName, decision.reason)) ?? null;
+      return null;
+    },
+    storeArtifact: async (ctx, kind, content, summary) => {
+      const artifact = await writeAgentArtifact({ projectRoot: ctx.root, runId: ctx.runId, kind, content, summary });
+      ctx.artifacts.set(artifact.artifactId, artifact);
+      return artifact.artifactId;
+    },
+  };
+
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     try {
@@ -653,7 +677,7 @@ export class ToolExecutor {
         case 'git_diff':
           return await this.git(['diff', ...(str(call.input.path) ? ['--', str(call.input.path)] : [])], ctx);
         case 'research_web':
-          return await this.researchWeb(call, ctx);
+          return await executeResearchWeb(call, ctx, this.freeRouterHost);
         case 'harness_context':
           return await this.harnessContext(call, ctx);
         case 'scan_code_quality':
@@ -737,6 +761,7 @@ export class ToolExecutor {
         case 'tool_search':
           return this.toolSearch(call);
         default:
+          if (FREE_ROUTER_TOOL_NAMES.has(call.name)) return await executeFreeRouterTool(call, ctx, this.freeRouterHost);
           if (call.name.startsWith('mcp__')) return this.invokeMcp(call, ctx);
           return { content: `Unknown tool "${call.name}". Use one of the provided tools.`, isError: true, recoverable: true };
       }
@@ -750,6 +775,11 @@ export class ToolExecutor {
     const target = str(call.input.path);
     if (!target) return { content: 'read_file requires "path".', isError: true, recoverable: true };
     const normalized = normalizeContextPath(target);
+    if (isSecretFilePath(normalized)) {
+      // Root Cause vs Logic: reading .env or key files sent live secrets into the model prompt and
+      // run transcripts. Secrets stay on disk; the agent can read the *.example template instead.
+      return { content: `Refusing to read ${normalized}: it holds secrets. Read a template such as .env.example, or ask the user for the variable names.`, isError: true, recoverable: true };
+    }
     // Overlay: if this run already proposed (but did not write) changes to this file, serve the
     // pending proposed content so the model stacks subsequent edits onto its own latest proposal.
     const proposed = ctx.proposedLedger.get(normalized);
@@ -962,21 +992,6 @@ export class ToolExecutor {
       command: result.command,
       artifactId: artifact.artifactId,
     };
-  }
-
-  private async researchWeb(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
-    const queries = Array.isArray(call.input.queries) ? call.input.queries.filter((query): query is string => typeof query === 'string' && query.trim().length > 0).slice(0, 4) : [];
-    const urls = Array.isArray(call.input.urls) ? call.input.urls.filter((url): url is string => typeof url === 'string' && url.trim().length > 0).slice(0, 4) : [];
-    const githubRepo = str(call.input.githubRepo);
-    if (!queries.length && !urls.length && !githubRepo) return { content: 'research_web requires at least one query, URL, or githubRepo.', isError: true, recoverable: true };
-    const args = [this.toolScript('researcher', 'research.py')];
-    for (const query of queries) args.push('--query', query);
-    for (const url of urls) args.push('--url', url);
-    if (githubRepo) args.push('--github-repo', githubRepo);
-    if (call.input.useBrowser === true) args.push('--browser');
-    if (typeof call.input.maxResults === 'number') args.push('--max-results', String(Math.max(1, Math.min(8, Math.floor(call.input.maxResults)))));
-    if (typeof call.input.maxChars === 'number') args.push('--max-chars', String(Math.max(1000, Math.min(20_000, Math.floor(call.input.maxChars)))));
-    return this.runToolScript(ctx, 'research_web', { kind: 'explore', command: 'python3', args, cwd: ctx.root, reason: 'Gather current external research for the agent.', timeoutMs: 90_000 }, 'docs_page');
   }
 
   private async harnessContext(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {

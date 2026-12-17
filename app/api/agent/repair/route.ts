@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { validateWithRetry, PROVIDER_ENV } from '@/lib/agent/providers';
+import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
+import { validateWithRetry, resolveProviderApiKey, providerKeyHint } from '@/lib/agent/providers';
 import { tryRepair } from '@/lib/agent/planning/repair';
 import { makeSseStream } from '@/lib/util/stream';
 import { methodNotAllowedResponse } from '@/lib/util/http';
@@ -8,7 +9,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const Body = z.object({
-  provider: z.enum(['openai', 'anthropic', 'gemini', 'foundry', 'grok', 'mistral', 'deepseek', 'nvidia', 'openrouter']),
+  provider: RemoteProviderIdSchema,
   model: z.string(),
   apiKey: z.string().optional(),
   endpoint: z.string().optional(),
@@ -34,11 +35,11 @@ export async function POST(req: Request) {
   }
 
   const cfg = parsed.data;
-  const apiKey = cfg.apiKey?.trim() || process.env[PROVIDER_ENV[cfg.provider]] || '';
+  const apiKey = resolveProviderApiKey(cfg.provider, cfg.apiKey);
   if (!apiKey) {
     return new Response(
       JSON.stringify({
-        error: `No API key found for ${cfg.provider}. Set ${PROVIDER_ENV[cfg.provider]} in .env.local or enter a key in the UI.`,
+        error: `No API key found for ${cfg.provider}. Set ${providerKeyHint(cfg.provider)} in .env.local or enter a key in the UI.`,
       }),
       { status: 400 },
     );

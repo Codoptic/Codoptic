@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { classifyCodeSpaceIntent } from '@/lib/code-space/core';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { ProviderSession } from '@/lib/agent/providers';
+import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
+import { collectPoolKeys, loadWorkspaceEnv, POOL_PREFIXES } from '@/lib/agent/providers/keyPool';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -83,7 +86,7 @@ export const ResumeValidationRequestSchema = z.object({
   projectRoot: z.string(),
   projectName: z.string().optional().default(''),
   model: z.string().optional().default(''),
-  providerId: z.enum(['anthropic', 'openai', 'gemini', 'grok', 'foundry', 'local', 'mistral', 'deepseek', 'nvidia', 'openrouter']).optional().default('openai'),
+  providerId: ProviderIdSchema.optional().default('freerouter'),
   apiKey: z.string().optional().default(''),
   endpoint: z.string().optional(),
   toolBudget: z.number().optional().default(50),
@@ -109,7 +112,7 @@ export const AgentRuntimeRequestSchema = z.object({
   projectName: z.string(),
   messages: z.array(RuntimeMessageSchema).min(1),
   model: z.string().optional().default(''),
-  providerId: z.enum(['anthropic', 'openai', 'gemini', 'grok', 'foundry', 'local', 'mistral', 'deepseek', 'nvidia', 'openrouter']).optional().default('openai'),
+  providerId: ProviderIdSchema.optional().default('freerouter'),
   apiKey: z.string().optional().default(''),
   endpoint: z.string().optional(),
   openTabs: z.array(z.string()).default([]),
@@ -1396,53 +1399,19 @@ function requiresBrowserEvidence(prompt: string, filesChanged: string[]): boolea
 }
 
 async function resolveProviderCredentials(root: string, request: AgentRuntimeRequest): Promise<{ apiKey: string; endpoint?: string }> {
-  const endpoint = request.endpoint ?? process.env.OPENAI_BASE_URL;
+  // Root Cause vs Logic: OPENAI_BASE_URL used to leak into every provider, sending FreeRouter or
+  // NIM traffic to the OpenAI endpoint. Only an explicit request endpoint overrides a provider.
+  const endpoint = request.endpoint || (request.providerId === 'openai' ? process.env.OPENAI_BASE_URL : undefined);
   if (request.apiKey) return { apiKey: request.apiKey, endpoint };
-  const keyName = (prefix: string) => `${prefix}_${'KEY'}`;
-  const keys =
-    request.providerId === 'anthropic'
-      ? [keyName('ANTHROPIC_API'), keyName('CLAUDE_API')]
-      : request.providerId === 'gemini'
-        ? [keyName('GOOGLE_GENERATIVE_AI_API'), keyName('GEMINI_API'), keyName('GOOGLE_API')]
-        : request.providerId === 'grok'
-          ? [keyName('XAI_API'), keyName('GROK_API')]
-          : request.providerId === 'foundry'
-            ? [keyName('FOUNDRY_API'), keyName('AZURE_OPENAI_API'), keyName('AZURE_AI_FOUNDRY_API')]
-            : request.providerId === 'mistral'
-              ? [keyName('MISTRAL_API')]
-              : request.providerId === 'deepseek'
-                ? [keyName('DEEPSEEK_API')]
-                : request.providerId === 'nvidia'
-                  ? [keyName('NVIDIA_API')]
-                  : request.providerId === 'openrouter'
-                    ? [keyName('OPENROUTER_API')]
-                    : [keyName('OPENAI_API')];
-  const env = await loadWorkspaceEnv(root);
-  return { apiKey: keys.map((key) => env[key] ?? process.env[key]).find(Boolean) ?? '', endpoint };
+  const providerId = request.providerId ?? 'freerouter';
+  const fromApp = resolveProviderApiKey(providerId);
+  if (fromApp) return { apiKey: fromApp, endpoint };
+  // Last resort: keys stored in the edited workspace's own .env files.
+  const workspaceEnv = await loadWorkspaceEnv(root);
+  const prefixes = POOL_PREFIXES[providerId === 'local' ? 'local' : (providerId as keyof typeof POOL_PREFIXES)] ?? [];
+  return { apiKey: collectPoolKeys(prefixes, workspaceEnv)[0] ?? '', endpoint };
 }
 
-async function loadWorkspaceEnv(root: string): Promise<Record<string, string>> {
-  const env: Record<string, string> = {};
-  for (const file of ['.env.local', '.env', '.env.development.local', '.env.development']) {
-    try {
-      Object.assign(env, parseEnv(await fs.readFile(path.join(root, file), 'utf8')));
-    } catch {}
-  }
-  return env;
-}
-
-function parseEnv(raw: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    const match = line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
-    if (!match) continue;
-    const key = match[1];
-    let value = match[2] ?? '';
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
-    if (key) env[key] = value;
-  }
-  return env;
-}
 
 function findOriginalPlanPrompt(messages: AgentRuntimeRequest['messages'], fallback: string): string {
   return messages.find((message) => message.role === 'user' && !message.content.startsWith('Plan clarification answers:'))?.content ?? fallback;

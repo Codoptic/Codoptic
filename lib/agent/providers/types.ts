@@ -1,4 +1,5 @@
 export type ProviderId =
+  | 'freerouter'
   | 'openai'
   | 'anthropic'
   | 'gemini'
@@ -54,6 +55,8 @@ export interface AssistantTurn {
 export type ChatWithToolsStreamEvent =
   | { type: 'status'; message: string }
   | { type: 'text_delta'; delta: string }
+  /** Hidden reasoning tokens (NIM `reasoning_content`); shown as progress, never as the answer. */
+  | { type: 'reasoning_delta'; delta: string }
   | { type: 'tool_call_delta'; toolCallId: string; name?: string; inputDelta?: string }
   | { type: 'final'; turn: AssistantTurn };
 

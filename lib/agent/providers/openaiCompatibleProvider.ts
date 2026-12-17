@@ -2,14 +2,24 @@ import type {
   AssistantTurn,
   ChatParams,
   ChatWithToolsParams,
+  ChatWithToolsStreamEvent,
   Provider,
   ProviderConfig,
   ProviderId,
+  ToolStopReason,
   ValidationResult,
 } from './types';
 import { resolveMaxTokens } from './maxTokens';
-import { buildOpenAIToolMessages, buildOpenAIToolSpecs, parseOpenAIToolResponse } from './openaiCompat';
+import {
+  buildOpenAIToolMessages,
+  buildOpenAIToolSpecs,
+  mapFinishReason,
+  parseOpenAIToolResponse,
+  safeParseJson,
+} from './openaiCompat';
 import { makeRetryError } from './retry';
+import { getKeyPool, isRotatableFailure, KeyPool, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
+import { readSseData } from './sse';
 
 function normalizeUrl(value?: string): string {
   const trimmed = value?.trim();
@@ -17,20 +27,60 @@ function normalizeUrl(value?: string): string {
   return trimmed.replace(/\/+$/, '');
 }
 
+export interface CompatProviderOptions {
+  /** Env var that overrides the base URL. */
+  envBase?: string;
+  /** Rotating key pool for this provider. Without it, only cfg.apiKey is used. */
+  poolId?: PoolId;
+  /** Whole-request timeout for non-streamed calls. */
+  requestTimeoutMs?: number;
+  /** Abort a stream after this long with no bytes. */
+  streamIdleTimeoutMs?: number;
+  /**
+   * Floor for max_tokens. Reasoning models (Nemotron, DeepSeek, gpt-oss behind
+   * FreeRouter) spend output budget on hidden reasoning and return an empty answer with
+   * finish_reason=length when the cap is small.
+   */
+  minOutputTokens?: number;
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
+const DEFAULT_STREAM_IDLE_MS = 150_000;
+
+/**
+ * Shared adapter for providers that speak OpenAI Chat Completions over HTTP
+ * (FreeRouter, NVIDIA NIM, OpenRouter, Mistral, DeepSeek). Every call leases a key
+ * from the provider's pool and rotates to the next key on 401/403/429/5xx.
+ */
 export abstract class OpenAICompatibleProvider implements Provider {
   abstract id: ProviderId;
-  protected readonly apiKey: string;
   protected readonly baseUrl: string;
+  protected readonly pool: KeyPool;
+  protected readonly options: CompatProviderOptions;
 
-  constructor(cfg: ProviderConfig, defaultBase: string, envBase?: string) {
-    this.apiKey = cfg.apiKey;
-    const override = normalizeUrl(cfg.endpoint) || (envBase ? normalizeUrl(process.env[envBase]) : '');
+  constructor(cfg: ProviderConfig, defaultBase: string, optsOrEnvBase?: string | CompatProviderOptions) {
+    this.options = typeof optsOrEnvBase === 'string' ? { envBase: optsOrEnvBase } : optsOrEnvBase ?? {};
+    const override =
+      normalizeUrl(cfg.endpoint) || (this.options.envBase ? normalizeUrl(process.env[this.options.envBase]) : '');
     this.baseUrl = override || defaultBase;
+    this.pool = this.options.poolId
+      ? getKeyPool(this.options.poolId, { explicitKey: cfg.apiKey })
+      : new KeyPool(`single:${defaultBase}`, cfg.apiKey ? [cfg.apiKey] : [], { maxConcurrencyPerKey: 8 });
+  }
+
+  /** Subclasses can drop or rename body fields their upstream rejects. */
+  protected adaptBody(body: Record<string, unknown>): Record<string, unknown> {
+    return body;
+  }
+
+  protected outputTokens(requested?: number): number {
+    const resolved = resolveMaxTokens({ provider: this.id, requested });
+    return Math.max(resolved, this.options.minOutputTokens ?? 0);
   }
 
   async validate(model: string): Promise<ValidationResult> {
     try {
-      await this.callChat({ model, messages: [{ role: 'user', content: 'ping' }] });
+      await this.chat({ model, messages: [{ role: 'user', content: 'Reply with the single word: ok' }], maxTokens: 64 });
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -39,58 +89,229 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   async chat(params: ChatParams): Promise<string> {
-    return this.callChat(params);
-  }
-
-  private async callChat(params: ChatParams): Promise<string> {
-    // Motivation vs Logic: These providers expose an OpenAI-compatible chat endpoint, so reuse one fetch path instead of duplicating schema handling.
-    const url = `${this.baseUrl}/chat/completions`;
     const body: Record<string, unknown> = {
       model: params.model,
-      messages: params.messages,
+      messages: params.messages.map((m) => ({ role: m.role === 'tool' ? 'user' : m.role, content: m.content })),
     };
+    if (params.maxTokens) body.max_tokens = Math.max(params.maxTokens, this.options.minOutputTokens ?? 0);
     if (params.jsonSchema) {
       body.response_format = {
         type: 'json_schema',
         json_schema: { name: 'output', schema: params.jsonSchema, strict: true },
       };
     }
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: params.signal,
-    });
-    if (!res.ok) throw await makeRetryError(res);
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const json = (await this.postJson(body, params.signal)) as {
+      choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
+    };
     return json.choices?.[0]?.message?.content ?? '';
   }
 
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
-    const url = `${this.baseUrl}/chat/completions`;
+    return parseOpenAIToolResponse((await this.postJson(this.toolBody(params, false), params.signal)) as Parameters<typeof parseOpenAIToolResponse>[0]);
+  }
+
+  async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
+    const body = this.toolBody(params, true);
+    const tried = new Set<number>();
+    let lastError: unknown;
+    while (tried.size < Math.max(1, this.pool.size)) {
+      const lease = await this.acquire(params.signal, tried);
+      tried.add(lease.slot);
+      let emitted = false;
+      try {
+        const res = await this.fetchWithKey(lease.key, body, params.signal, true);
+        for await (const event of this.parseStream(res, params.signal)) {
+          if (event.type !== 'status') emitted = true;
+          yield event;
+        }
+        lease.release();
+        return;
+      } catch (err) {
+        lease.release({ error: err });
+        lastError = err;
+        // Once text or tool deltas reached the caller, a retry would splice two answers.
+        if (emitted || !isRotatableFailure(err)) throw err;
+        yield { type: 'status', message: `Key #${lease.slot} failed (${shortError(err)}); rotating.` };
+      }
+    }
+    throw lastError;
+  }
+
+  /* ------------------------------------------------------------ internals */
+
+  private toolBody(params: ChatWithToolsParams, stream: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: params.model,
       messages: buildOpenAIToolMessages(params.messages),
-      max_tokens: resolveMaxTokens({ provider: this.id, requested: params.maxTokens }),
+      max_tokens: this.outputTokens(params.maxTokens),
     };
+    if (stream) {
+      body.stream = true;
+      body.stream_options = { include_usage: true };
+    }
     if (params.tools.length) {
       body.tools = buildOpenAIToolSpecs(params.tools);
       body.tool_choice =
         params.toolChoice === 'required' ? 'required' : params.toolChoice === 'none' ? 'none' : 'auto';
     }
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: params.signal,
-    });
-    if (!res.ok) throw await makeRetryError(res);
-    return parseOpenAIToolResponse(await res.json());
+    return body;
   }
+
+  private async acquire(signal: AbortSignal | undefined, exclude: Set<number>): Promise<KeyLease> {
+    if (!this.pool.size) {
+      const err = new Error(`No API key configured for ${this.id}.`) as Error & { status: number };
+      err.status = 401;
+      throw err;
+    }
+    return this.pool.acquire({ signal, exclude });
+  }
+
+  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    if (!this.pool.size) {
+      const err = new Error(`No API key configured for ${this.id}.`) as Error & { status: number };
+      err.status = 401;
+      throw err;
+    }
+    return withKeyRotation(
+      this.pool,
+      async (key) => {
+        const res = await this.fetchWithKey(key, body, signal, false);
+        return res.json();
+      },
+      { signal },
+    );
+  }
+
+  private async fetchWithKey(key: string, body: Record<string, unknown>, signal: AbortSignal | undefined, stream: boolean): Promise<Response> {
+    const timeout = stream ? undefined : AbortSignal.timeout(this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    const combined = signal && timeout ? AbortSignal.any([signal, timeout]) : signal ?? timeout;
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+          Accept: stream ? 'text/event-stream' : 'application/json',
+        },
+        body: JSON.stringify(this.adaptBody(body)),
+        signal: combined,
+      });
+    } catch (err) {
+      // A whole-request timeout is a provider stall, not a user cancel: keep it rotatable.
+      if (timeout?.aborted && !signal?.aborted) {
+        const e = new Error(`${this.id} request timed out`) as Error & { status: number };
+        e.status = 504;
+        throw e;
+      }
+      throw err;
+    }
+    if (!res.ok) throw await makeRetryError(res);
+    return res;
+  }
+
+  private async *parseStream(res: Response, signal?: AbortSignal): AsyncGenerator<ChatWithToolsStreamEvent> {
+    if (!res.body) throw new Error(`${this.id} returned an empty stream body`);
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('event-stream')) {
+      // Some gateways answer a stream request with plain JSON; accept it.
+      const turn = parseOpenAIToolResponse((await res.json()) as Parameters<typeof parseOpenAIToolResponse>[0]);
+      if (turn.text) yield { type: 'text_delta', delta: turn.text };
+      yield { type: 'final', turn };
+      return;
+    }
+    let text = '';
+    let stopReason: ToolStopReason = 'end_turn';
+    let usage: AssistantTurn['usage'];
+    let reasoningChars = 0;
+    const toolParts = new Map<number, { id: string; name: string; argumentsText: string }>();
+
+    for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS })) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      let chunk: StreamChunk;
+      try {
+        chunk = JSON.parse(data) as StreamChunk;
+      } catch {
+        continue;
+      }
+      if (chunk.error) {
+        const err = new Error(`${this.id} stream error: ${chunk.error.message ?? JSON.stringify(chunk.error)}`) as Error & { status?: number };
+        err.status = typeof chunk.error.code === 'number' ? chunk.error.code : 502;
+        throw err;
+      }
+      if (chunk.usage) {
+        usage = {
+          promptTokens: chunk.usage.prompt_tokens,
+          completionTokens: chunk.usage.completion_tokens,
+          totalTokens: chunk.usage.total_tokens,
+        };
+      }
+      const choice = chunk.choices?.[0];
+      if (!choice) continue;
+      const delta = choice.delta ?? {};
+      const reasoning = delta.reasoning_content ?? delta.reasoning;
+      if (typeof reasoning === 'string' && reasoning) {
+        reasoningChars += reasoning.length;
+        yield { type: 'reasoning_delta', delta: reasoning };
+      }
+      if (typeof delta.content === 'string' && delta.content) {
+        text += delta.content;
+        yield { type: 'text_delta', delta: delta.content };
+      }
+      for (const call of delta.tool_calls ?? []) {
+        // Google's OpenAI shim can omit the tool index; fall back to the id, then to 0.
+        const index = typeof call.index === 'number' ? call.index : indexForId(toolParts, call.id);
+        const current = toolParts.get(index) ?? { id: call.id ?? `call_${index}`, name: '', argumentsText: '' };
+        if (call.id) current.id = call.id;
+        if (call.function?.name) current.name = call.function.name;
+        if (call.function?.arguments) current.argumentsText += call.function.arguments;
+        toolParts.set(index, current);
+        yield {
+          type: 'tool_call_delta',
+          toolCallId: current.id,
+          name: current.name || undefined,
+          inputDelta: call.function?.arguments,
+        };
+      }
+      if (choice.finish_reason) stopReason = mapFinishReason(choice.finish_reason);
+    }
+
+    const toolCalls = Array.from(toolParts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .filter(([, call]) => call.name)
+      .map(([, call]) => ({ id: call.id, name: call.name, input: safeParseJson(call.argumentsText) }));
+    if (toolCalls.length) stopReason = 'tool_use';
+    if (!text && !toolCalls.length && stopReason === 'max_tokens' && reasoningChars > 0) {
+      yield { type: 'status', message: 'The model used its whole output budget on reasoning; raise max tokens.' };
+    }
+    yield { type: 'final', turn: { text, toolCalls, stopReason, usage } };
+  }
+}
+
+interface StreamChunk {
+  error?: { message?: string; code?: number | string };
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  choices?: Array<{
+    finish_reason?: string | null;
+    delta?: {
+      content?: string | null;
+      reasoning_content?: string | null;
+      reasoning?: string | null;
+      tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
+    };
+  }>;
+}
+
+function indexForId(parts: Map<number, { id: string }>, id: string | undefined): number {
+  if (id) {
+    for (const [index, part] of parts) if (part.id === id) return index;
+    return parts.size;
+  }
+  return parts.size ? Math.max(...parts.keys()) : 0;
+}
+
+function shortError(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  const message = err instanceof Error ? err.message : String(err);
+  return status ? `HTTP ${status}` : message.slice(0, 60);
 }

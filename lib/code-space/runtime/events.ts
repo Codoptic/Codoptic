@@ -92,6 +92,8 @@ export interface AgentEvent<TPayload = unknown> {
   runId?: string;
   payload: TPayload;
   createdAt: number;
+  /** Monotonic per-run sequence assigned by the event store; used as the SSE id for resume. */
+  sequence?: number;
 }
 
 export function createAgentEvent<TPayload>({

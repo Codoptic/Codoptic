@@ -7,6 +7,6 @@ export class OpenRouterProvider extends OpenAICompatibleProvider {
   id = 'openrouter' as const;
 
   constructor(cfg: ProviderConfig) {
-    super(cfg, DEFAULT_BASE_URL, 'OPENROUTER_ENDPOINT');
+    super(cfg, DEFAULT_BASE_URL, { envBase: 'OPENROUTER_ENDPOINT', poolId: 'openrouter' });
   }
 }

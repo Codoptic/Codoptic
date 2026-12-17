@@ -2,13 +2,14 @@ import type { SubagentRole } from './subagentRunner';
 import type { GovernedWorkPackage, RolePolicy, SubagentDeliverable } from './coworkingTypes';
 import type { WorkGraph, WorkPackage } from './agentOrchestrator';
 
-const READ_TOOLS = ['read_file', 'list_files', 'search_text', 'repo_map', 'dependency_trace', 'git_status', 'git_diff', 'read_artifact', 'grep_artifact'];
+const READ_TOOLS = ['read_file', 'list_files', 'search_text', 'semantic_search', 'repo_map', 'dependency_trace', 'git_status', 'git_diff', 'read_artifact', 'grep_artifact'];
+const WEB_TOOLS = ['research_web', 'web_search', 'fetch_url'];
 const REVIEW_TOOLS = [...READ_TOOLS, 'run_command', 'browser_open', 'browser_screenshot', 'browser_console'];
 
 export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   planner: {
     role: 'planner',
-    allowedTools: [...READ_TOOLS, 'harness_context', 'research_web'],
+    allowedTools: [...READ_TOOLS, ...WEB_TOOLS, 'harness_context'],
     forbiddenTools: ['edit_file', 'restore_checkpoint'],
     expectedOutputs: ['status', 'evidence', 'handoffNotes', 'confidence'],
     maxAutonomy: 'suggest_only',
@@ -35,7 +36,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   },
   'docs-reader': {
     role: 'docs-reader',
-    allowedTools: [...READ_TOOLS, 'harness_context', 'research_web'],
+    allowedTools: [...READ_TOOLS, ...WEB_TOOLS, 'harness_context'],
     forbiddenTools: ['edit_file'],
     expectedOutputs: ['status', 'evidence', 'handoffNotes'],
     maxAutonomy: 'suggest_only',

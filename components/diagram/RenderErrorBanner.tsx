@@ -1,5 +1,6 @@
 'use client';
 
+import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertTriangle, Layers, RotateCw, Wand2, X } from 'lucide-react';
@@ -54,7 +55,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
     : 'Diagram rendering error — DSL syntax/format issue detected';
 
   const currentModel =
-    provider.provider === 'foundry' || provider.provider === 'deepseek' || provider.provider === 'nvidia' || provider.provider === 'openrouter'
+    providerUsesCustomModel(provider.provider)
       ? (provider.customModel ?? provider.model)
       : provider.model;
 
