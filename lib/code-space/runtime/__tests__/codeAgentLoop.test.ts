@@ -390,6 +390,21 @@ describe('repeated identical calls', () => {
   });
 });
 
+describe('rejected tool calls do not block completion', () => {
+  it('lets the run finish after a run_command that was refused before it ran', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'c1', name: 'run_command', input: { command: 'ls | wc -l', reason: 'count' } }] }))
+      .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { success: false, summary: 'Nothing to do.' } }] }));
+    const events: AgentSSEEvent[] = [];
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Count files');
+    const result = await loop.run(makeContext(events), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+    expect(result.completed).toBe(true);
+    expect(result.summary).toBe('Nothing to do.');
+    expect(mockedTurn).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('compaction safety', () => {
   it('never starts the kept tail with an orphaned tool result and keeps the brief', async () => {
     const { applyLayeredCompact } = await import('../compactionEngine');

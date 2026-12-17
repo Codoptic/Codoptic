@@ -509,6 +509,11 @@ function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, resu
   if (tool === 'edit_file') return;
   const failures = recoverableFailureMap(ctx);
   if (result.isError && result.recoverable) {
+    // Only a command that actually ran and failed (or the validation matrix) is a verification
+    // failure the agent must clear. A call that never ran (policy gate, shell operator, bad
+    // arguments, unreadable file) has no command string, so nothing could ever clear it and it
+    // used to block attempt_completion for the rest of the run, one rejected attempt at a time.
+    if (!result.command && tool !== 'run_validation_matrix') return;
     const command = result.command || tool;
     failures.set(command, {
       tool,
