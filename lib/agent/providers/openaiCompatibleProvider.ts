@@ -200,8 +200,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     } catch (err) {
       // A whole-request timeout is a provider stall, not a user cancel: keep it rotatable.
       if (timeout?.aborted && !signal?.aborted) {
-        const e = new Error(`${this.id} request timed out`) as Error & { status: number };
+        const e = new Error(`${this.id} request timed out`) as Error & { status: number; timedOut: boolean };
         e.status = 504;
+        e.timedOut = true;
         throw e;
       }
       throw err;

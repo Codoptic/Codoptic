@@ -32,6 +32,7 @@ import { scanResolvedRepoSource, type ResolvedRepoSource } from '../repo/repoSou
 import type { LayerDiagram, MultiLayerOutput } from '../../state/store';
 import { analyzeRelevantFiles, quickAnalysisDigest } from '../analysis/analysisRunner';
 import { focusAnalysisDigest } from '../analysis/analysisBudget';
+import { sanitizeDslName } from '@/lib/dsl/sanitize';
 
 export interface MultiLayerInput {
   repoSource: ResolvedRepoSource;
@@ -51,14 +52,6 @@ function edgeOp(kind: LayerCatalog['cross_layer_edges'][number]['kind']): string
   return kind === 'fwd' ? '>' : kind === 'bwd' ? '<' : kind === 'bi' ? '<>' : kind === 'dashed' ? '--' : '=>';
 }
 
-function sanitizeDslName(value: string, fallback: string): string {
-  const cleaned = value
-    .replace(/[\[\]{}:,]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 56);
-  return cleaned || fallback;
-}
 
 function uniqueName(base: string, used: Set<string>): string {
   let candidate = base;

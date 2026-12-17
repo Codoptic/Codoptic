@@ -309,7 +309,8 @@ export async function scanRepo(root: string, opts: RepoScanOptions = {}): Promis
   for (const rel of filtered) {
     const abs = path.join(root, rel);
     try {
-      const stat = await fs.stat(abs);
+      // lstat: a symlinked file can point anywhere on disk, and scanned files are sent to the model.
+      const stat = await fs.lstat(abs);
       if (!stat.isFile()) continue;
       if (stat.size > MAX_FILE_BYTES) continue;
       const ext = path.extname(rel).slice(1).toLowerCase();
@@ -332,7 +333,12 @@ export async function scanRepo(root: string, opts: RepoScanOptions = {}): Promis
 
 /** Read a file from a scanned repo, truncated to maxBytes if needed. */
 export async function readRepoFile(root: string, rel: string, maxBytes = 64_000): Promise<string> {
-  const buf = await fs.readFile(path.join(root, rel));
+  const abs = path.resolve(root, rel);
+  if (abs !== path.resolve(root) && !abs.startsWith(path.resolve(root) + path.sep)) {
+    throw new Error(`Refusing to read outside the repository: ${rel}`);
+  }
+  if ((await fs.lstat(abs)).isSymbolicLink()) throw new Error(`Refusing to read a symlink: ${rel}`);
+  const buf = await fs.readFile(abs);
   if (buf.length <= maxBytes) return buf.toString('utf8');
   return buf.subarray(0, maxBytes).toString('utf8') + `\n\n// …truncated (${buf.length - maxBytes} bytes)`;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultIsRetryable } from '../retry';
+import { defaultIsRetryable, withRetry } from '../retry';
 
 const err = (message: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(message), extra);
 
@@ -26,5 +26,19 @@ describe('defaultIsRetryable', () => {
     expect(defaultIsRetryable(err('HTTP 502 Bad Gateway'))).toBe(true);
     expect(defaultIsRetryable(err('socket hang up'))).toBe(true);
     expect(defaultIsRetryable(err('schema validation failed'))).toBe(false);
+  });
+});
+
+describe('stalled request retries', () => {
+  it('retries a timed-out request once, not eight times', async () => {
+    let calls = 0;
+    const stalled = Object.assign(new Error('freerouter request timed out'), { status: 504, timedOut: true });
+    await expect(
+      withRetry(async () => {
+        calls += 1;
+        throw stalled;
+      }, { baseDelayMs: 1, capDelayMs: 1 }),
+    ).rejects.toBe(stalled);
+    expect(calls).toBe(2);
   });
 });

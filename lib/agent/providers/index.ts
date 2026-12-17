@@ -147,7 +147,7 @@ export async function validateWithRetry(
   );
 }
 
-/** Wraps a provider call with infinite retry + cancellation. */
+/** Wraps a provider call with bounded retry (withRetry's attempt cap) and cancellation. */
 export async function chatWithRetry(
   session: ProviderSession,
   messages: ChatMessage[],
@@ -157,9 +157,12 @@ export async function chatWithRetry(
     jsonSchema?: Record<string, unknown>;
   } = {},
 ): Promise<string> {
+  // Temperature stays out on purpose (reasoning models reject sampling overrides), but the output
+  // cap is honoured so local models with small context windows keep working.
   const provider = makeProvider(session.id, {
     apiKey: session.apiKey,
     endpoint: session.endpoint,
+    maxTokens: session.maxTokens,
   });
   return withRetry(
     () => {

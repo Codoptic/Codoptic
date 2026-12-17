@@ -2,10 +2,14 @@
  * DiagramPlan → DSL string. Deterministic, programmatic — no LLM.
  */
 import type { DiagramPlan } from './planner';
+import { sanitizeDslComment, sanitizeDslLabel, sanitizeDslName, sanitizeDslPropValue } from '@/lib/dsl/sanitize';
+
+const nm = (name: string) => sanitizeDslName(name);
 
 function fmtProps(entries: Array<[string, string]>): string {
-  if (entries.length === 0) return '';
-  return ` [${entries.map(([k, v]) => `${k}: ${v}`).join(', ')}]`;
+  const safe = entries.map(([k, v]) => [k, sanitizeDslPropValue(v ?? '')] as const).filter(([, v]) => v);
+  if (safe.length === 0) return '';
+  return ` [${safe.map(([k, v]) => `${k}: ${v}`).join(', ')}]`;
 }
 
 function edgeOp(kind: DiagramPlan['edges'][number]['kind']): string {
@@ -25,7 +29,7 @@ function edgeOp(kind: DiagramPlan['edges'][number]['kind']): string {
 
 export function planToDsl(plan: DiagramPlan): string {
   const lines: string[] = [];
-  if (plan.title) lines.push(`// ${plan.title}`);
+  if (plan.title) lines.push(`// ${sanitizeDslComment(plan.title)}`);
   lines.push('');
 
   const groupsByParent = new Map<string | null, DiagramPlan['groups']>();
@@ -42,24 +46,31 @@ export function planToDsl(plan: DiagramPlan): string {
     nodesByParent.set(n.parent, arr);
   }
 
+  const groupByName = new Map(plan.groups.map((group) => [group.name, group]));
+  const nodeByName = new Map(plan.nodes.map((node) => [node.name, node]));
+  const writtenGroups = new Set<string>();
+
   function writeGroup(g: DiagramPlan['groups'][number], indent: number) {
+    // A plan whose groups contain each other would recurse forever; write each group once.
+    if (writtenGroups.has(g.name)) return;
+    writtenGroups.add(g.name);
     const pad = '  '.repeat(indent);
     lines.push(
-      `${pad}${g.name}${fmtProps([
+      `${pad}${nm(g.name)}${fmtProps([
         ['color', g.color],
         ['icon', g.icon],
       ])} {`,
     );
     for (const child of g.children) {
-      const childGroup = plan.groups.find((gg) => gg.name === child);
+      const childGroup = groupByName.get(child);
       if (childGroup) {
         writeGroup(childGroup, indent + 1);
         continue;
       }
-      const childNode = plan.nodes.find((nn) => nn.name === child);
+      const childNode = nodeByName.get(child);
       if (childNode) {
         lines.push(
-          `${'  '.repeat(indent + 1)}${childNode.name}${fmtProps([
+          `${'  '.repeat(indent + 1)}${nm(childNode.name)}${fmtProps([
             ['color', childNode.color],
             ['icon', childNode.icon],
           ])}`,
@@ -77,7 +88,10 @@ export function planToDsl(plan: DiagramPlan): string {
 
   // Orphan nodes (no parent and not yet emitted)
   const emittedNames = new Set<string>();
+  const collectedGroups = new Set<string>();
   function collectEmitted(g: DiagramPlan['groups'][number]) {
+    if (collectedGroups.has(g.name)) return;
+    collectedGroups.add(g.name);
     for (const child of g.children) emittedNames.add(child);
     const subs = plan.groups.filter((gg) => g.children.includes(gg.name));
     for (const s of subs) collectEmitted(s);
@@ -87,7 +101,7 @@ export function planToDsl(plan: DiagramPlan): string {
   for (const n of nodesByParent.get(null) ?? []) {
     if (emittedNames.has(n.name)) continue;
     lines.push(
-      `${n.name}${fmtProps([
+      `${nm(n.name)}${fmtProps([
         ['color', n.color],
         ['icon', n.icon],
       ])}`,
@@ -97,15 +111,15 @@ export function planToDsl(plan: DiagramPlan): string {
   lines.push('');
   lines.push('// ==== Connections ====');
   for (const e of plan.edges) {
-    const label = e.label ? `: ${e.label}` : '';
-    lines.push(`${e.source} ${edgeOp(e.kind)} ${e.target}${label}`);
+    const label = e.label ? sanitizeDslLabel(e.label) : '';
+    lines.push(`${nm(e.source)} ${edgeOp(e.kind)} ${nm(e.target)}${label ? `: ${label}` : ''}`);
   }
 
   if (plan.uncertainties.length || plan.omitted.length) {
     lines.push('');
     lines.push('// ==== Notes ====');
-    for (const u of plan.uncertainties) lines.push(`// uncertain: ${u}`);
-    for (const o of plan.omitted) lines.push(`// omitted: ${o}`);
+    for (const u of plan.uncertainties) lines.push(`// uncertain: ${sanitizeDslComment(u)}`);
+    for (const o of plan.omitted) lines.push(`// omitted: ${sanitizeDslComment(o)}`);
   }
 
   return lines.join('\n');

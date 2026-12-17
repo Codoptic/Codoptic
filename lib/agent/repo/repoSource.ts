@@ -7,6 +7,8 @@ import { defaultRepoPath, guardPath, resolveBrowsePath } from '@/lib/security/pa
 import { isHiddenByDefault } from './ignoreDefaults';
 import { normalizeIgnoredFolders, scanRepo, type RepoMap, type RepoScanOptions } from './repoScanner';
 import type { RepoSourceConfig, RepoSourceType } from './repoTypes';
+import { HARDENED_GIT_ENV, hardenGitArgs } from '@/lib/security/gitSafety';
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 
 const execFileAsync = promisify(execFile);
 
@@ -195,14 +197,23 @@ async function readOriginUrl(checkoutPath: string): Promise<string | null> {
   }
 }
 
+/** A clone or fetch that stalls (network, huge repo) must not hold the request forever. */
+const GIT_TIMEOUT_MS = 5 * 60_000;
+
 async function runGit(args: string[], pat?: string): Promise<void> {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  // Git never needs the server's provider keys; only the PAT for this clone, via askpass.
+  const extra: Record<string, string> = { ...HARDENED_GIT_ENV, GIT_TERMINAL_PROMPT: '0' };
   if (pat) {
-    env.GIT_ASKPASS = await ensureAskPassScript();
-    env.SSH_ASKPASS = env.GIT_ASKPASS;
-    env.GITHUB_PAT = pat;
+    extra.GIT_ASKPASS = await ensureAskPassScript();
+    extra.SSH_ASKPASS = extra.GIT_ASKPASS;
+    extra.GITHUB_PAT = pat;
   }
-  await execFileAsync('git', args, { env, maxBuffer: 1024 * 1024 * 16 });
+  await execFileAsync('git', hardenGitArgs(args), {
+    env: scrubbedChildEnv(process.env, extra),
+    maxBuffer: 1024 * 1024 * 16,
+    timeout: GIT_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  });
 }
 
 async function isGitRepository(checkoutPath: string): Promise<boolean> {
@@ -254,12 +265,15 @@ async function cloneOrUpdateGitHubRepo(repoUrl: string, pat?: string): Promise<{
 
 function resolveLocalPath(input: ResolveRepoSourceInput): ResolvedRepoSource {
   const localPath = input.source?.repoPath ?? input.rootPath ?? input.path ?? defaultRepoPath();
-  const browsed = resolveBrowsePath(localPath, { allowSensitive: input.allowSensitive });
+  // Scanning a sensitive folder (~/.ssh, ~/.aws, ...) sends its files to the model provider, so a
+  // request flag alone is not enough: the server owner must opt in.
+  const allowSensitive = input.allowSensitive === true && process.env.CODOPTIC_ALLOW_SENSITIVE_PATHS === '1';
+  const browsed = resolveBrowsePath(localPath, { allowSensitive });
   if (!browsed.ok) {
     throw new RepoSourceError(browsed.reason ?? 'Invalid repository path', 'INVALID_LOCAL_PATH');
   }
 
-  const guard = guardPath(browsed.resolved, { allowSensitive: input.allowSensitive });
+  const guard = guardPath(browsed.resolved, { allowSensitive });
   if (!guard.ok) {
     throw new RepoSourceError(guard.reason ?? 'Invalid repository path', 'INVALID_LOCAL_PATH');
   }

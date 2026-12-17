@@ -32,7 +32,10 @@ function setGitMock(
       ExecCallback | undefined,
     ];
     const cb = (typeof options === 'function' ? options : callback) as ExecCallback;
-    const actualArgs = Array.isArray(args) ? args.map(String) : [];
+    // Drop the hardening prefix (-c key=value pairs) so handlers match on the git verb.
+    const rawArgs = Array.isArray(args) ? args.map(String) : [];
+    const actualArgs = [...rawArgs];
+    while (actualArgs[0] === '-c') actualArgs.splice(0, 2);
     const actualOptions = typeof options === 'function' ? undefined : options ?? undefined;
     if (file !== 'git') {
       cb(new Error(`Unexpected command: ${file}`));
@@ -67,10 +70,13 @@ async function write(root: string, rel: string, content: string): Promise<void> 
 }
 
 beforeEach(() => {
+  // Fixtures live in the OS temp folder (/var on macOS), which the path guard blocks by default.
+  process.env.CODOPTIC_ALLOW_SENSITIVE_PATHS = '1';
   mockedExecFile.mockReset();
 });
 
 afterEach(() => {
+  delete process.env.CODOPTIC_ALLOW_SENSITIVE_PATHS;
   mockedExecFile.mockReset();
 });
 
@@ -273,5 +279,13 @@ describe('repoSource', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('sensitive path opt-in', () => {
+  it('ignores a client allowSensitive flag unless the server opts in', async () => {
+    delete process.env.CODOPTIC_ALLOW_SENSITIVE_PATHS;
+    const { resolveRepoSource } = await import('../repo/repoSource');
+    await expect(resolveRepoSource({ path: join(tmpdir(), 'anything'), allowSensitive: true })).rejects.toThrow(/blocked by default/);
   });
 });

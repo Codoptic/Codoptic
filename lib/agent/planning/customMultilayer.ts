@@ -29,6 +29,7 @@ import type { SseEvent } from '../../util/stream';
 import type { LayerDiagram, MultiLayerOutput } from '../../state/store';
 import { COLOR_NAMES } from '../../ir/types';
 import { knownIconNames } from '../../icons/registry';
+import { sanitizeDslName } from '@/lib/dsl/sanitize';
 
 // =========================================================================
 // Layer catalog for prompt-based flow
@@ -164,14 +165,6 @@ export async function generateCustomLayerCatalog(
 // Overview DSL from catalog
 // =========================================================================
 
-function sanitizeDslName(value: string, fallback: string): string {
-  const cleaned = value
-    .replace(/[\[\]{}:,]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 56);
-  return cleaned || fallback;
-}
 
 function uniqueName(base: string, used: Set<string>): string {
   let candidate = base;

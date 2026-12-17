@@ -1,8 +1,10 @@
 /**
- * Infinite-retry wrapper with exponential backoff + jitter.
+ * Bounded retry wrapper with exponential backoff + jitter.
  *
- * Honors Retry-After when the underlying error carries one. Otherwise
- * starts at 2s, caps at 60s, and retries forever until the signal aborts.
+ * Honors Retry-After (capped) when the underlying error carries one. Otherwise
+ * starts at 2s and caps at 60s, for up to `maxAttempts` retries (default 8) or
+ * until the signal aborts. A whole-request timeout is retried at most
+ * `maxTimeoutRetries` times (default 1): each one already cost minutes.
  *
  * Every retry emits a notice via the supplied listener so the UI can show
  * "Retrying in 8s (attempt 3)" inside the loading animation.
@@ -29,6 +31,8 @@ export interface RetryOptions {
   cooldownMinMs?: number;
   cooldownMaxMs?: number;
   maxAttempts?: number;
+  /** Retries allowed for errors marked `timedOut` (a stalled request). Default 1. */
+  maxTimeoutRetries?: number;
 }
 
 const TRANSIENT_ERROR_CODES = new Set([
@@ -126,7 +130,9 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
   const base = opts.baseDelayMs ?? 2000;
   const cap = opts.capDelayMs ?? 60_000;
   const maxAttempts = opts.maxAttempts ?? 8;
+  const maxTimeoutRetries = opts.maxTimeoutRetries ?? 1;
   let attempt = 0;
+  let timeouts = 0;
   for (;;) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     try {
@@ -135,6 +141,7 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
       if (!isRetryable(err)) throw err;
       attempt++;
       if (attempt > maxAttempts) throw err;
+      if ((err as { timedOut?: boolean }).timedOut && ++timeouts > maxTimeoutRetries) throw err;
       const retryError = err as RetryError;
       // Root Cause vs Logic: SDKs surface transient failures inconsistently (status, code, headers, or only a message like "500 The server had an error..."). Normalize the common shapes here so every provider benefits from the same retry behavior.
       const status = typeof retryError.status === 'number' ? retryError.status : statusFromMessage(retryError.message);
