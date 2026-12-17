@@ -531,7 +531,7 @@ export function CustomPromptPanel() {
           <ol className="list-decimal pl-5 text-ink-400">
             <li>Write a short description of what you have in mind.</li>
             <li>The agent asks 4-6 clarifying questions to refine scope.</li>
-            <li>Answer each question with the canned options or type your own under "Other".</li>
+            <li>Answer each question with the canned options or type your own under &ldquo;Other&rdquo;.</li>
             <li>Choose <strong>Single diagram</strong> or <strong>Multi-layer</strong>, then generate.</li>
           </ol>
         </div>

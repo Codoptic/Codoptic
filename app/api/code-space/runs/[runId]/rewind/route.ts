@@ -7,7 +7,8 @@ export const runtime = 'nodejs';
 
 const Body = z.object({ projectRoot: z.string() });
 
-export async function POST(req: Request, { params }: { params: { runId: string } }) {
+export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
+  const params = await paramsPromise;
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
   const guarded = guardPath(parsed.data.projectRoot);

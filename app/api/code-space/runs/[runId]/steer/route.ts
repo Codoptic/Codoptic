@@ -11,7 +11,8 @@ const Body = z.object({
   mode: z.enum(['queue', 'steer', 'interrupt']).optional().default('queue'),
 });
 
-export async function POST(req: Request, { params }: { params: { runId: string } }) {
+export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
+  const params = await paramsPromise;
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
   const message = enqueueSteer(params.runId, parsed.data.text, parsed.data.mode);

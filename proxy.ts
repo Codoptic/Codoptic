@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { checkLocalRequest } from '@/lib/security/requestGuard';
 
 // Every API route is local-only and same-origin only (see lib/security/requestGuard.ts).
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const result = checkLocalRequest({
     method: req.method,
     host: req.headers.get('host'),

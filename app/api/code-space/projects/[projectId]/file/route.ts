@@ -27,7 +27,8 @@ async function resolveProjectFile(projectId: string, filePath: string) {
   return { project, target };
 }
 
-export async function GET(req: Request, { params }: { params: { projectId: string } }) {
+export async function GET(req: Request, { params: paramsPromise }: { params: Promise<{ projectId: string }> }) {
+  const params = await paramsPromise;
   const url = new URL(req.url);
   const filePath = url.searchParams.get('path');
   if (!filePath) return NextResponse.json({ error: 'path is required' }, { status: 400 });
@@ -44,7 +45,8 @@ export async function GET(req: Request, { params }: { params: { projectId: strin
   }
 }
 
-export async function PUT(req: Request, { params }: { params: { projectId: string } }) {
+export async function PUT(req: Request, { params: paramsPromise }: { params: Promise<{ projectId: string }> }) {
+  const params = await paramsPromise;
   const parsed = PutBody.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
 

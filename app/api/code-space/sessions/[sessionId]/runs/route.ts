@@ -13,7 +13,8 @@ const Body = z.object({
   openTabs: z.array(z.string()).optional(),
 });
 
-export async function POST(req: Request, { params }: { params: { sessionId: string } }) {
+export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ sessionId: string }> }) {
+  const params = await paramsPromise;
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
 

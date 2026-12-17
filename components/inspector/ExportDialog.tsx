@@ -23,7 +23,7 @@ type DiagramScope = 'current' | 'all';
 interface ExportDialogProps {
   open: boolean;
   onClose: () => void;
-  diagramRef: RefObject<DiagramCanvasHandle>;
+  diagramRef: RefObject<DiagramCanvasHandle | null>;
   dslText: string;
   instructionMarkdown: string;
   theme: 'dark' | 'light';
