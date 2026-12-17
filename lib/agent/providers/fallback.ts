@@ -20,6 +20,7 @@ import type {
 } from './types';
 import { isRotatableFailure } from './keyPool';
 import { NVIDIA_NIM_DEFAULT_MODEL } from './nvidia';
+import { getProviderFastModel } from '../utils/provider-models';
 
 export interface FallbackLink {
   provider: Provider;
@@ -55,12 +56,18 @@ export class FallbackProvider implements Provider {
     this.id = primary.provider.id;
   }
 
-  private primaryOpen(): boolean {
-    return (breaker.get(this.primary.provider.id) ?? 0) > Date.now();
+  // Keyed by provider and model: one model stalling upstream (common on FreeRouter) must not send
+  // every other model on that provider to the fallback.
+  private breakerKey(model: string): string {
+    return `${this.primary.provider.id}:${model}`;
   }
 
-  private trip(err: unknown): string {
-    breaker.set(this.primary.provider.id, Date.now() + BREAKER_MS);
+  private primaryOpen(model: string): boolean {
+    return (breaker.get(this.breakerKey(model)) ?? 0) > Date.now();
+  }
+
+  private trip(err: unknown, model: string): string {
+    breaker.set(this.breakerKey(model), Date.now() + BREAKER_MS);
     const reason = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
     this.onFallback?.({ from: this.primary.provider.id, to: this.fallback.provider.id, reason });
     return reason;
@@ -76,18 +83,18 @@ export class FallbackProvider implements Provider {
   }
 
   async chat(params: ChatParams): Promise<string> {
-    return this.run((link) => link.provider.chat({ ...params, model: link.mapModel(params.model) }));
+    return this.run(params.model, (link) => link.provider.chat({ ...params, model: link.mapModel(params.model) }));
   }
 
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
-    return this.run((link) => {
+    return this.run(params.model, (link) => {
       if (!link.provider.chatWithTools) throw new Error(`${link.provider.id} has no tool calling`);
       return link.provider.chatWithTools({ ...params, model: link.mapModel(params.model) });
     });
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
-    if (!this.primaryOpen()) {
+    if (!this.primaryOpen(params.model)) {
       let emitted = false;
       try {
         for await (const event of streamOf(this.primary, params)) {
@@ -97,20 +104,20 @@ export class FallbackProvider implements Provider {
         return;
       } catch (err) {
         if (emitted || !isFallbackWorthy(err)) throw err;
-        const reason = this.trip(err);
+        const reason = this.trip(err, params.model);
         yield { type: 'status', message: `${this.primary.provider.id} unavailable (${reason.slice(0, 80)}); continuing on ${this.fallback.provider.id}.` };
       }
     }
     yield* streamOf(this.fallback, params);
   }
 
-  private async run<T>(fn: (link: FallbackLink) => Promise<T>): Promise<T> {
-    if (!this.primaryOpen()) {
+  private async run<T>(model: string, fn: (link: FallbackLink) => Promise<T>): Promise<T> {
+    if (!this.primaryOpen(model)) {
       try {
         return await fn(this.primary);
       } catch (err) {
         if (!isFallbackWorthy(err)) throw err;
-        this.trip(err);
+        this.trip(err, model);
       }
     }
     return fn(this.fallback);
@@ -133,7 +140,9 @@ async function* streamOf(link: FallbackLink, params: ChatWithToolsParams): Async
 export function freeRouterToNimModel(model: string, env: Record<string, string | undefined> = process.env): string {
   const fallbackDefault = env.NVIDIA_NIM_MODEL?.trim() || NVIDIA_NIM_DEFAULT_MODEL;
   const m = model.trim();
-  if (m === 'fr-fast') return env.NVIDIA_NIM_FAST_MODEL?.trim() || 'nvidia/nemotron-3.5-lightning-30b-a3b';
+  // FreeRouter's fast tier (fr-fast, or the fast default) maps to NIM's fast model, not the 550B default.
+  const frFast = getProviderFastModel('freerouter', '');
+  if (m === 'fr-fast' || (frFast && m === frFast)) return env.NVIDIA_NIM_FAST_MODEL?.trim() || 'nvidia/nemotron-3.5-lightning-30b-a3b';
   if (m === 'fr-vision') return env.NVIDIA_NIM_VISION_MODEL?.trim() || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
   // FreeRouter namespaces NIM models as "nvidia/<upstream id>".
   if (m.startsWith('nvidia/') && m.split('/').length >= 3) return m.slice('nvidia/'.length);

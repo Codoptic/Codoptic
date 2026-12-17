@@ -282,3 +282,27 @@ describe('stall handling with several keys', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('FallbackProvider breaker scope', () => {
+  const stub = (id: 'freerouter' | 'nvidia', impl: Partial<Provider>): Provider => ({ id, validate: async () => ({ ok: true }), chat: async () => 'unused', ...impl });
+
+  it('trips per model: a stalled model does not send other models to the fallback', async () => {
+    const primaryChat = vi.fn(async (p: { model: string }) => {
+      if (p.model === 'stalls') throw Object.assign(new Error('stalled'), { status: 504, timedOut: true });
+      return 'primary';
+    });
+    const chain = new FallbackProvider(
+      { provider: stub('freerouter', { chat: primaryChat as never }), mapModel: (m) => m },
+      { provider: stub('nvidia', { chat: async () => 'fallback' }), mapModel: (m) => m },
+    );
+    await expect(chain.chat({ model: 'stalls', messages: [] })).resolves.toBe('fallback');
+    await expect(chain.chat({ model: 'healthy', messages: [] })).resolves.toBe('primary');
+    await expect(chain.chat({ model: 'stalls', messages: [] })).resolves.toBe('fallback');
+    expect(primaryChat).toHaveBeenCalledTimes(2);
+  });
+
+  it("maps FreeRouter's fast default to NIM's fast model", () => {
+    expect(freeRouterToNimModel('groq/openai/gpt-oss-120b', {})).toBe('nvidia/nemotron-3.5-lightning-30b-a3b');
+    expect(freeRouterToNimModel('fr-code', {})).toBe('nvidia/nemotron-3-ultra-550b-a55b');
+  });
+});

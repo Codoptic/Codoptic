@@ -32,7 +32,7 @@ export function parseDotEnv(raw: string): Record<string, string> {
 }
 
 export function loadRepoEnv(repoRoot: string): Record<string, string> {
-  const merged: Record<string, string> = { ...process.env } as Record<string, string>;
+  const merged: Record<string, string> = {};
   for (const file of ['.env', '.env.local']) {
     try {
       Object.assign(merged, parseDotEnv(readFileSync(path.join(repoRoot, file), 'utf8')));
@@ -40,6 +40,8 @@ export function loadRepoEnv(repoRoot: string): Record<string, string> {
       // optional file
     }
   }
+  // As with dotenv, variables already set in the shell win (e.g. FREE_ROUTER_MODEL=... for one run).
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) merged[key] = value;
   return merged;
 }
 
