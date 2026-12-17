@@ -30,6 +30,8 @@ export async function listRepositoryFiles(root: string): Promise<string[]> {
       dot: true,
       absolute: false,
       unique: true,
+      // Never index through symlinks: a link to ~/.ssh would surface in search and list_files.
+      followSymbolicLinks: false,
     })
   ).map(normalizeContextPath);
 }

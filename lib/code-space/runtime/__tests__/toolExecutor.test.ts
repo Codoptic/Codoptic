@@ -475,3 +475,29 @@ describe('Code mode tool exposure', () => {
     expect(result.content).toMatch(/not available/);
   });
 });
+
+describe('ToolExecutor.edit_file atomicity and symlinks', () => {
+  it('writes nothing when one file in the batch is a symlink out of the workspace', async () => {
+    const { symlink } = await import('node:fs/promises');
+    const outside = await mkdtemp(path.join(process.cwd(), '.tmp-outside-'));
+    try {
+      await writeFile(path.join(outside, 'target.ts'), 'export const secret = 1;\n', 'utf8');
+      await writeFile(path.join(tmpDir, 'a.ts'), 'export const a = 1;\n', 'utf8');
+      await symlink(path.join(outside, 'target.ts'), path.join(tmpDir, 'link.ts'));
+      const result = await new ToolExecutor().execute(
+        call('edit_file', {
+          edits: [
+            { path: 'a.ts', search: 'export const a = 1;', replace: 'export const a = 2;', reason: 'x' },
+            { path: 'link.ts', search: 'export const secret = 1;', replace: 'export const secret = 2;', reason: 'x' },
+          ],
+        }),
+        makeContext([]),
+      );
+      expect(result.isError).toBe(true);
+      expect(await readFile(path.join(tmpDir, 'a.ts'), 'utf8')).toContain('a = 1');
+      expect(await readFile(path.join(outside, 'target.ts'), 'utf8')).toContain('secret = 1');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});

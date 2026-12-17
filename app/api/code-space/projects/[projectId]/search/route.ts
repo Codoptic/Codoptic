@@ -19,6 +19,7 @@ export async function GET(req: Request, { params }: { params: { projectId: strin
     onlyFiles: true,
     dot: false,
     absolute: false,
+    followSymbolicLinks: false,
   });
   const matches: Array<{ path: string; line: number; preview: string }> = [];
   for (const file of files.slice(0, 2_000)) {

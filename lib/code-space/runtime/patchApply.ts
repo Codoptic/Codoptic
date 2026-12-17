@@ -1,7 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createUnifiedDiff, validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
+import { randomBytes } from 'node:crypto';
 import { createFileCheckpoint } from './checkpointManager';
+import { isRealPathInside } from './filePaths';
 import { normalizeContextPath } from './repoMap';
 
 export interface PatchApplyFile {
@@ -52,6 +54,43 @@ export function resolvePatchTarget(root: string, relativePath: string): string {
   return target;
 }
 
+/**
+ * Symlink guard for writes. Root Cause vs Logic: containment was lexical only, so a cloned repo
+ * with `config.js -> ~/.zshrc` let edit_file write through the link. The real path of the target
+ * (or its nearest existing parent) must stay inside the real root, and the target itself may not
+ * be a symlink.
+ */
+export async function assertWritableTarget(root: string, target: string, displayPath: string): Promise<void> {
+  if (!(await isRealPathInside(root, target))) {
+    throw new PatchApplyError(`Path resolves outside the project root: ${displayPath}`, 'INVALID_PATH', undefined, 400);
+  }
+  try {
+    const stat = await fs.lstat(target);
+    if (stat.isSymbolicLink()) {
+      throw new PatchApplyError(`Refusing to write through a symlink: ${displayPath}`, 'INVALID_PATH', undefined, 400);
+    }
+    if (stat.isDirectory()) {
+      throw new PatchApplyError(`Patch target is a directory: ${displayPath}`, 'INVALID_PATH', undefined, 400);
+    }
+  } catch (error) {
+    if (error instanceof PatchApplyError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+/** Write via a sibling temp file and rename, so a crash never leaves a half-written file. */
+async function atomicWrite(target: string, content: string): Promise<void> {
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  const temp = `${target}.codoptic-${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await fs.writeFile(temp, content, 'utf8');
+    await fs.rename(temp, target);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 function firstDifference(a: string, b: string): { index: number; line: number; column: number } | null {
   const max = Math.max(a.length, b.length);
   for (let index = 0; index < max; index += 1) {
@@ -82,6 +121,7 @@ export async function applyPatchFiles({
 
   for (const file of files) {
     const target = resolvePatchTarget(root, file.path);
+    await assertWritableTarget(root, target, file.path);
     let current = '';
     let fileExists = true;
     try {
@@ -178,14 +218,35 @@ export async function applyPatchFiles({
     }
   }
 
-  for (const file of filesToWrite) {
-    const target = resolvePatchTarget(root, file.path);
-    if (file.deleted) {
-      await fs.rm(target, { force: false, recursive: true });
-      continue;
+  // All-or-nothing: if any write fails, put back every file already touched (H8).
+  const written: PatchApplyFile[] = [];
+  try {
+    for (const file of filesToWrite) {
+      const target = resolvePatchTarget(root, file.path);
+      if (file.deleted) await fs.unlink(target);
+      else await atomicWrite(target, file.afterContent);
+      written.push(file);
     }
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, file.afterContent, 'utf8');
+  } catch (error) {
+    const rollbackFailures: string[] = [];
+    for (const file of written.reverse()) {
+      const target = resolvePatchTarget(root, file.path);
+      try {
+        if (file.existedBefore === false && !file.deleted) await fs.rm(target, { force: true });
+        else await atomicWrite(target, file.beforeContent);
+      } catch {
+        rollbackFailures.push(file.path);
+      }
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new PatchApplyError(
+      rollbackFailures.length
+        ? `Patch write failed (${reason}); rollback could not restore ${rollbackFailures.join(', ')}. Restore checkpoint ${checkpoint.id}.`
+        : `Patch write failed (${reason}); every file was rolled back.`,
+      'PATCH_CONFLICT',
+      { checkpoint, rolledBack: written.map((file) => file.path), rollbackFailures },
+      500,
+    );
   }
 
   return {

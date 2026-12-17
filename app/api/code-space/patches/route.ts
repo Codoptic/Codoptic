@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { resolveWorkspacePath } from '@/lib/code-space/runtime/repoMap';
 import { applyGroupedEditBlocks, validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import { applyPatchFiles, PatchApplyError } from '@/lib/code-space/runtime/patchApply';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -54,7 +55,10 @@ async function readCurrentFiles(root: string, filePaths: string[]): Promise<{ co
   const files: Record<string, string> = {};
   const exists: Record<string, boolean> = {};
   for (const filePath of filePaths) {
-    const target = resolveInside(root, filePath);
+    resolveInside(root, filePath);
+    // Realpath containment: never read a symlinked file whose target is outside the project.
+    const target = await resolveWorkspacePath(root, filePath, { allowMissing: true });
+    if (!target) throw new Error(`Path resolves outside the project root: ${filePath}`);
     try {
       files[filePath] = await fs.readFile(target, 'utf8');
       exists[filePath] = true;

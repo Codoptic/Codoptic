@@ -1173,6 +1173,72 @@ export class ToolExecutor {
       applyToDisk = true;
     }
 
+    // Root Cause vs Logic (H8): each file used to be written by its own applyPatchFiles call, so a
+    // conflict on the second file returned an error after the first was already on disk. Every
+    // file this call writes now goes through one all-or-nothing apply before any bookkeeping.
+    const writePreviews = grouped.previews.filter((preview) => {
+      const normalized = normalizeContextPath(preview.path);
+      return applyToDisk || isSuggestOnlySelectiveWritePath(normalized);
+    });
+    if (writePreviews.length) {
+      const writePaths = writePreviews.map((preview) => normalizeContextPath(preview.path));
+      try {
+        const result = await applyPatchFiles({
+          root: ctx.root,
+          projectId: ctx.projectId,
+          runId: ctx.runId,
+          patchId: `patch:${ctx.runId}:${writePaths.join(',')}`,
+          files: writePreviews.map((preview) => ({
+            path: normalizeContextPath(preview.path),
+            beforeContent: preview.beforeContent,
+            afterContent: preview.afterContent,
+            existedBefore: preview.beforeExists,
+          })),
+        });
+        if (result.checkpoint) {
+          ctx.checkpoints.push(result.checkpoint);
+          await ctx.onCheckpoint?.(result.checkpoint);
+          await ctx.emitRuntime('checkpoint.created', { checkpointId: result.checkpoint.id, files: result.checkpoint.files.map((file) => file.path) });
+        }
+      } catch (error) {
+        if (error instanceof PatchApplyError) {
+          const label = writePaths.join(', ');
+          if (error.code === 'AST_PREVALIDATION_FAILED') {
+            const details = error.details as { diagnostics?: EditBlockDiagnostic[] } | undefined;
+            const patchDiagnostics = details?.diagnostics ?? [];
+            for (const diagnostic of patchDiagnostics) {
+              recordEditFailures(ctx, diagnostic.path || writePaths[0]!, [{
+                code: 'AST_PREVALIDATION_FAILED',
+                message: diagnostic.message,
+                line: diagnostic.line,
+                at: Date.now(),
+              }]);
+            }
+            if (patchDiagnostics.length) {
+              return {
+                content: buildEditFailureResponse(
+                  `edit_file write rejected for ${label} [${error.code}]: ${error.message} Nothing was written. Re-read the file and regenerate the edit.`,
+                  patchDiagnostics,
+                  currentFiles,
+                  edits,
+                ),
+                isError: true,
+              };
+            }
+          }
+          for (const filePath of writePaths) {
+            recordEditFailures(ctx, filePath, [{ code: 'AST_PREVALIDATION_FAILED', message: error.message, at: Date.now() }]);
+          }
+          return {
+            content: `edit_file write rejected for ${label} [${error.code}]: ${error.message} No file from this call was written. Re-read the files and regenerate the edit.`,
+            isError: true,
+            recoverable: error.code !== 'INVALID_PATH',
+          };
+        }
+        throw error;
+      }
+    }
+
     const applied: string[] = [];
     for (const preview of grouped.previews) {
       const normalized = normalizeContextPath(preview.path);
@@ -1220,54 +1286,6 @@ export class ToolExecutor {
         clearEditFailures(ctx, normalized);
         if (decision.approvalRequired) await ctx.emitRuntime('tool.approval.required', { tool: 'edit_file', path: normalized, reason: decision.reason });
         continue;
-      }
-
-      try {
-        const result = await applyPatchFiles({
-          root: ctx.root,
-          projectId: ctx.projectId,
-          runId: ctx.runId,
-          patchId: `patch:${ctx.runId}:${normalized}`,
-          files: [{ path: normalized, beforeContent: preview.beforeContent, afterContent: preview.afterContent, existedBefore: preview.beforeExists }],
-        });
-        if (result.checkpoint) {
-          ctx.checkpoints.push(result.checkpoint);
-          await ctx.onCheckpoint?.(result.checkpoint);
-          await ctx.emitRuntime('checkpoint.created', { checkpointId: result.checkpoint.id, files: result.checkpoint.files.map((file) => file.path) });
-        }
-      } catch (error) {
-        if (error instanceof PatchApplyError) {
-          if (error.code === 'AST_PREVALIDATION_FAILED') {
-            const details = error.details as { diagnostics?: EditBlockDiagnostic[] } | undefined;
-            const patchDiagnostics = details?.diagnostics ?? [];
-            for (const diagnostic of patchDiagnostics) {
-              recordEditFailures(ctx, diagnostic.path || normalized, [{
-                code: 'AST_PREVALIDATION_FAILED',
-                message: diagnostic.message,
-                line: diagnostic.line,
-                at: Date.now(),
-              }]);
-            }
-            if (patchDiagnostics.length) {
-              return {
-                content: buildEditFailureResponse(
-                  `edit_file write rejected for ${normalized} [${error.code}]: ${error.message} Re-read the file and regenerate the edit.`,
-                  patchDiagnostics,
-                  currentFiles,
-                  edits,
-                ),
-                isError: true,
-              };
-            }
-          }
-          recordEditFailures(ctx, normalized, [{
-            code: 'AST_PREVALIDATION_FAILED',
-            message: error.message,
-            at: Date.now(),
-          }]);
-          return { content: `edit_file write rejected for ${normalized} [${error.code}]: ${error.message}. Re-read the file and regenerate the edit.`, isError: true };
-        }
-        throw error;
       }
 
       clearEditFailures(ctx, normalized);
