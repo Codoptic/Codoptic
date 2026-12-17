@@ -521,6 +521,19 @@ function buildRecoverableFailureDirective(ctx: CodeAgentContext): string {
   ].join('\n');
 }
 
+/**
+ * When to reach for the gateway tools. Without this the model only sees their schemas and tends
+ * to either ignore them or call web_search for things the repository already answers.
+ */
+export const FREE_ROUTER_TOOL_GUIDANCE = [
+  '   Gateway tools (use sparingly; the repository is the primary source of truth):',
+  '   - semantic_search: find code by meaning when you do not know the identifier ("where are tokens refreshed?"). Prefer search_text once you know a name.',
+  '   - web_search / fetch_url: current library docs, changelogs, error messages you cannot explain from the code. fetch_url only for public http(s) pages.',
+  '   - deep_research: multi-source questions (comparing libraries, migration guides). Slow; one call per question.',
+  '   - analyze_image / ocr_document: screenshots, diagrams, scanned PDFs in the workspace (pass the relative path).',
+  '   - decide: a quick second opinion on a yes/no judgement with evidence (for example, is this command destructive?). Never a substitute for reading code or running tests.',
+].join('\n');
+
 export function buildCodeSystemPrompt(projectName: string, instructionFiles: string[], autonomy?: AutonomyLevel, mode: 'ask' | 'plan' | 'code' = 'code'): string {
   const autonomyGuidance = autonomy ? formatAutonomyToolGuidance(autonomy) : '';
   const prefix = buildStablePrefix({
@@ -545,6 +558,7 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     '2. For existing files, make focused edits with edit_file using exact SEARCH/REPLACE blocks. If edit_file returns a diagnostic, re-read the failing region, use a smaller SEARCH, and try a corrected edit.',
     '3. For new files, folders, or projects from scratch, create a brief file manifest first, then use create_files for missing files and create_directory for intentionally empty directories. Batch coherent scaffold files together; do not use markdown notes as a substitute for real files.',
     '4. Use external helpers only when they materially improve the result: research_web with queries/URLs for current docs and OSS examples, harness_context before large unfamiliar changes, and scan_code_quality for refactors, reviews, duplication, secret, or bug-hunting work.',
+    FREE_ROUTER_TOOL_GUIDANCE,
     autonomy === 'suggest_only'
       ? '5. Propose source edits and file creations with edit_file/create_files only — do not run run_command, terminal tools, or run_validation_matrix; validation happens after the user accepts patches.'
       : '5. After editing or creating files, run project validation with run_validation_matrix first (pass changedPaths when known); use run_command for targeted checks that the matrix does not cover.',

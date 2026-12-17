@@ -55,3 +55,12 @@ describe('JsonlEventStore', () => {
   });
 });
 
+
+describe('event redaction keeps counts', () => {
+  it('leaves numeric token counts visible but redacts string tokens', () => {
+    const out = redactEventPayloadForTest({ inputTokens: 1200, outputTokens: 40, accessToken: 'abc' }) as Record<string, unknown>;
+    expect(out.inputTokens).toBe(1200);
+    expect(out.outputTokens).toBe(40);
+    expect(out.accessToken).toBe('[REDACTED]');
+  });
+});

@@ -39,7 +39,8 @@ function redactSecrets(value: unknown, keyHint = ''): unknown {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [
         key,
-        SECRET_KEY_PATTERN.test(key) ? '[REDACTED]' : redactSecrets(item, key),
+        // Numbers and booleans cannot carry a secret; keep token counts such as inputTokens visible.
+        SECRET_KEY_PATTERN.test(key) && (typeof item === 'string' || (item !== null && typeof item === 'object')) ? '[REDACTED]' : redactSecrets(item, key),
       ]),
     );
   }

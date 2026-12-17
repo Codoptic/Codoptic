@@ -155,3 +155,22 @@ describe('FallbackProvider', () => {
     expect(freeRouterToNimModel('fr-code', { NVIDIA_NIM_MODEL: 'moonshotai/kimi-k3.1-pro' })).toBe('moonshotai/kimi-k3.1-pro');
   });
 });
+
+describe('truncated streaming turns', () => {
+  it('keeps max_tokens when the output limit cuts a tool call off', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'edit_file', arguments: '{"edits":[{"pa' } }] } }] }),
+          frame({ choices: [{ delta: {}, finish_reason: 'length' }] }),
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    const final = events.find((event) => event.type === 'final');
+    expect(final && final.type === 'final' && final.turn.stopReason).toBe('max_tokens');
+  });
+});

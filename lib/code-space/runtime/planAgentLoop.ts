@@ -3,7 +3,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { isReadOnlyTool } from './toolBudget';
 import { CODE_MODE_TOOL_SPECS } from './toolExecutor';
-import { selectEvidenceFiles } from './codeAgentLoop';
+import { FREE_ROUTER_TOOL_GUIDANCE, selectEvidenceFiles } from './codeAgentLoop';
 import { REQUIRED_PLAN_SECTIONS } from './planningEngine';
 import {
   buildAmbiguityClarificationGate,
@@ -87,6 +87,7 @@ export function buildPlanSystemPrompt(projectName: string, instructionFiles: str
     'Workflow you must follow:',
     '1. Gather real evidence first with read_file (use startLine/endLine to read precise ranges), search_text, dependency_trace, repo_map, and git tools. Do not rely on filenames alone — read the code before asking the user anything.',
     '2. Use external helpers only when they materially improve the plan: research_web with queries/URLs for current docs and OSS examples, harness_context before large unfamiliar changes or API-heavy work, and scan_code_quality for review/refactor/bug-hunting plans.',
+    FREE_ROUTER_TOOL_GUIDANCE,
     '3. Resolve intent from the prompt plus evidence. Ask clarifying MCQs only when a high-level product, architecture, data-model, migration, compatibility, or safety decision remains genuinely user-owned and would materially change the plan.',
     '4. Skip clarifying questions for choices the agent can make optimally: patch depth, minimal-vs-coordinated implementation labels, whether to add obvious nearby tests, validation strictness, naming, formatting, and other repo-convention decisions.',
     '5. Use context-sufficiency diagnostics only as private recall guidance. If evidence is missing, keep exploring with repository tools — read files/imports/tests/configs/routes/call sites until the plan is grounded or a concrete unreadable/safety blocker remains.',

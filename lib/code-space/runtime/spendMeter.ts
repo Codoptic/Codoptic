@@ -86,3 +86,34 @@ export function parseProviderUsage(payload: unknown): ProviderUsage {
 function numberish(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
+
+/** Providers billed outside Codoptic (the user's own gateway credit or self-hosted models). */
+const UNMETERED_PROVIDERS = new Set(['freerouter', 'nvidia', 'local']);
+
+function envNumber(env: Record<string, string | undefined>, name: string): number | undefined {
+  const raw = env[name]?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Spend meter for one Code run. The token cap is a runaway guard, not a budget: every turn resends
+ * the thread, so a cap near the context size (the old 200k) stopped ordinary tasks after ~15 turns.
+ * Rates come from CODE_SPACE_INPUT_USD_PER_M / CODE_SPACE_OUTPUT_USD_PER_M when set; gateway and
+ * self-hosted providers are otherwise unmetered, and paid providers keep a conservative estimate.
+ */
+export function createRunSpendMeter(providerId: string, env: Record<string, string | undefined> = process.env): SpendMeter {
+  const unmetered = UNMETERED_PROVIDERS.has(providerId);
+  const rates = {
+    inputUsdPerM: envNumber(env, 'CODE_SPACE_INPUT_USD_PER_M') ?? (unmetered ? 0 : DEFAULT_INPUT_USD_PER_M),
+    outputUsdPerM: envNumber(env, 'CODE_SPACE_OUTPUT_USD_PER_M') ?? (unmetered ? 0 : DEFAULT_OUTPUT_USD_PER_M),
+  };
+  return new SpendMeter(
+    {
+      maxUsd: envNumber(env, 'CODE_SPACE_MAX_RUN_USD') ?? 8,
+      maxTokens: envNumber(env, 'CODE_SPACE_MAX_RUN_TOKENS') ?? 6_000_000,
+    },
+    rates,
+  );
+}

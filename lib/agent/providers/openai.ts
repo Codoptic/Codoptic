@@ -171,7 +171,9 @@ export class OpenAIProvider implements Provider {
         input: parseToolArguments(call.argumentsText),
       }))
       .filter((call) => call.name);
-    if (toolCalls.length) stopReason = 'tool_use';
+    // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
+    // loop never executes half-written arguments.
+    if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     yield { type: 'final', turn: { text, toolCalls, stopReason } };
   }
 }

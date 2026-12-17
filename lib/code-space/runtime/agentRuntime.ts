@@ -32,7 +32,7 @@ import { registerRunAbort, clearRunAbort, composeAbortSignals } from './runAbort
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
 import { clearSessionApprovals } from './pendingToolApproval';
 import { TodoBoard } from './todoBoard';
-import { SpendMeter } from './spendMeter';
+import { createRunSpendMeter } from './spendMeter';
 import { RunWorker } from './runWorker';
 import { formatConstitution } from './contextAssembler';
 import { loadEnvironmentContract } from './environmentContract';
@@ -723,7 +723,7 @@ export class AgentRuntime {
       todoBoard: new TodoBoard(runId),
       permissionMode: 'code',
       frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
-      spendMeter: new SpendMeter({ maxUsd: 8, maxTokens: 200_000 }),
+      spendMeter: createRunSpendMeter(request.providerId),
       userHooks: await loadUserHooks(root),
       planSnapshotHash: createHash('sha256').update((await readPlanMarkdown(root, buildPlanPath)) || prompt).digest('hex'),
       onBeforeCompact: async () => {

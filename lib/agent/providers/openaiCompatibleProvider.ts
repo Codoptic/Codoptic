@@ -280,7 +280,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
       .sort((a, b) => a[0] - b[0])
       .filter(([, call]) => call.name)
       .map(([, call]) => ({ id: call.id, name: call.name, input: safeParseJson(call.argumentsText) }));
-    if (toolCalls.length) stopReason = 'tool_use';
+    // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
+    // loop never executes half-written arguments.
+    if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     if (!text && !toolCalls.length && stopReason === 'max_tokens' && reasoningChars > 0) {
       yield { type: 'status', message: 'The model used its whole output budget on reasoning; raise max tokens.' };
     }

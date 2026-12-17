@@ -137,9 +137,17 @@ export class AnthropicProvider implements Provider {
     let text = '';
     let stopReason: ToolStopReason = 'end_turn';
     const toolParts = new Map<number, { id: string; name: string; inputJson: string }>();
+    let promptTokens: number | undefined;
+    let completionTokens: number | undefined;
 
     for await (const event of stream) {
-      if (event.type === 'content_block_start') {
+      if (event.type === 'message_start') {
+        // The installed SDK's Usage type predates the prompt-cache fields; read them loosely.
+        const usage = event.message.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+        // Cached reads and writes are still input the model processed.
+        promptTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+        completionTokens = usage.output_tokens ?? completionTokens;
+      } else if (event.type === 'content_block_start') {
         if (event.content_block.type === 'text' && event.content_block.text) {
           text += event.content_block.text;
           yield { type: 'text_delta', delta: event.content_block.text };
@@ -164,14 +172,21 @@ export class AnthropicProvider implements Provider {
         }
       } else if (event.type === 'message_delta') {
         stopReason = mapAnthropicStop(event.delta.stop_reason);
+        if (typeof event.usage?.output_tokens === 'number') completionTokens = event.usage.output_tokens;
       }
     }
 
     const toolCalls: ToolCall[] = Array.from(toolParts.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([, call]) => ({ id: call.id, name: call.name, input: parseAnthropicToolInput(call.inputJson) }));
-    if (toolCalls.length) stopReason = 'tool_use';
-    yield { type: 'final', turn: { text, toolCalls, stopReason } };
+    // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
+    // loop never executes half-written arguments.
+    if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
+    const usage =
+      promptTokens !== undefined || completionTokens !== undefined
+        ? { promptTokens, completionTokens, totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0) }
+        : undefined;
+    yield { type: 'final', turn: { text, toolCalls, stopReason, usage } };
   }
 }
 
