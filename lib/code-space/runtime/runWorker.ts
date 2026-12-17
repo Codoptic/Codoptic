@@ -24,7 +24,8 @@ export class RunWorker {
     await this.store.update((data) => {
       for (const record of data.scheduledWork) {
         if (record.runId !== runId || record.status !== 'running') continue;
-        if ((record.heartbeatAt ?? 0) + staleMs >= now) continue;
+        // Stale once its age reaches staleMs (">" so a same-millisecond heartbeat with staleMs 0 counts).
+        if ((record.heartbeatAt ?? 0) + staleMs > now) continue;
         record.status = 'queued';
         record.reason = 'Stale heartbeat; requeued after crash.';
         record.updatedAt = now;
