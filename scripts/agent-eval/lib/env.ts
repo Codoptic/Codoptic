@@ -53,3 +53,24 @@ export function resolveFoundryCreds(repoRoot: string): FoundryCreds {
   }
   return { providerId: 'foundry', apiKey, endpoint, model };
 }
+
+export interface EvalCreds {
+  providerId: 'freerouter' | 'nvidia' | 'foundry';
+  /** Empty for gateway providers: the server uses its own key pool. */
+  apiKey: string;
+  endpoint?: string;
+  model: string;
+}
+
+/**
+ * Credentials for the eval run. FreeRouter (default) and NIM send no key: the dev server rotates
+ * its own pool, which is exactly the production path being evaluated.
+ */
+export function resolveEvalCreds(repoRoot: string, provider = 'freerouter'): EvalCreds {
+  const env = loadRepoEnv(repoRoot);
+  if (provider === 'foundry') return resolveFoundryCreds(repoRoot);
+  if (provider === 'nvidia') {
+    return { providerId: 'nvidia', apiKey: '', model: env.NVIDIA_NIM_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b' };
+  }
+  return { providerId: 'freerouter', apiKey: '', model: env.FREE_ROUTER_MODEL || 'nvidia/nvidia/nemotron-3-ultra-550b-a55b' };
+}

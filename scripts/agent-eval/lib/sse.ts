@@ -11,7 +11,7 @@ export interface AgentRequestBody {
   projectName: string;
   messages: Array<{ role: 'user' | 'assistant' | 'system' | 'tool'; content: string }>;
   model: string;
-  providerId: 'foundry' | 'openai' | 'anthropic' | 'gemini' | 'grok' | 'local';
+  providerId: 'freerouter' | 'nvidia' | 'foundry' | 'openai' | 'anthropic' | 'gemini' | 'grok' | 'local';
   apiKey: string;
   endpoint?: string;
   openTabs?: string[];
@@ -26,7 +26,7 @@ export interface ResumeValidationBody {
   projectRoot: string;
   projectName: string;
   model: string;
-  providerId: 'foundry' | 'openai' | 'anthropic' | 'gemini' | 'grok' | 'local';
+  providerId: 'freerouter' | 'nvidia' | 'foundry' | 'openai' | 'anthropic' | 'gemini' | 'grok' | 'local';
   apiKey: string;
   endpoint?: string;
   toolBudget?: number;

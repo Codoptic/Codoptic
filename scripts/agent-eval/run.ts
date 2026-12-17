@@ -8,12 +8,12 @@
  *
  * Usage:
  *   npm run dev                       # in another terminal
- *   npx tsx scripts/agent-eval/run.ts --phase 1 [--scenario bugfix-code-git] [--keep]
+ *   npx tsx scripts/agent-eval/run.ts --phase 1 [--scenario bugfix-code-git] [--keep] [--provider freerouter|nvidia|foundry]
  */
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveFoundryCreds } from './lib/env';
+import { resolveEvalCreds } from './lib/env';
 import { createFixture, removeFixture } from './lib/fixture';
 import { runAgent, type AgentRequestBody, type RunResult } from './lib/sse';
 import * as checks from './lib/assertions';
@@ -167,23 +167,25 @@ interface Args {
   baseUrl: string;
   scenario?: string;
   keep: boolean;
+  provider: string;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { phase: 99, baseUrl: 'http://localhost:3000', keep: false };
+  const args: Args = { phase: 99, baseUrl: 'http://localhost:3000', keep: false, provider: 'freerouter' };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--phase') args.phase = Number(argv[++i] ?? '99');
     else if (arg === '--base-url') args.baseUrl = argv[++i] ?? args.baseUrl;
     else if (arg === '--scenario') args.scenario = argv[++i];
     else if (arg === '--keep') args.keep = true;
+    else if (arg === '--provider') args.provider = argv[++i] ?? args.provider;
   }
   return args;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const creds = resolveFoundryCreds(REPO_ROOT);
+  const creds = resolveEvalCreds(REPO_ROOT, args.provider);
   const scenarios = args.scenario ? SCENARIOS.filter((s) => s.name === args.scenario) : SCENARIOS;
   if (!scenarios.length) {
     console.error(`No scenario named "${args.scenario}". Known: ${SCENARIOS.map((s) => s.name).join(', ')}`);
@@ -208,7 +210,7 @@ async function main() {
       model: creds.model,
       providerId: creds.providerId,
       apiKey: creds.apiKey,
-      endpoint: creds.endpoint,
+      ...(creds.endpoint ? { endpoint: creds.endpoint } : {}),
       mode: scenario.mode,
       toolBudget: 40,
       autonomy: 'auto_safe_tools',
@@ -218,7 +220,7 @@ async function main() {
     try {
       result = await runAgent(body, {
         baseUrl: args.baseUrl,
-        timeoutMs: 300_000,
+        timeoutMs: 600_000,
         onEvent: (event) => {
           if (event.type === 'agent_error') console.log(`   [stream] agent_error: ${String(event.message).slice(0, 200)}`);
         },

@@ -24,17 +24,7 @@ export interface FixClarifyInput {
   signal?: AbortSignal;
 }
 
-export const FIX_CLARIFY_STAGES = [
-  { id: 'validate', label: 'Validating credentials' },
-  { id: 'clarify', label: 'Drafting clarifying questions' },
-];
-
-export const FIX_APPLY_STAGES = [
-  { id: 'validate', label: 'Validating credentials' },
-  { id: 'fix', label: 'Applying changes to diagram' },
-  { id: 'compile', label: 'Compiling DSL' },
-  { id: 'validate-dsl', label: 'Validating syntax' },
-];
+export { FIX_APPLY_STAGES, FIX_CLARIFY_STAGES } from './fixStages';
 
 export async function runFixClarify(
   input: FixClarifyInput,
