@@ -2,8 +2,9 @@
  * Server-Sent Events reader for OpenAI-style streaming responses.
  *
  * Yields each `data:` payload (joined across multi-line events). `[DONE]` ends the
- * stream. An idle timer aborts when the upstream goes silent, because some gateways
- * keep a socket open without sending bytes after a provider stalls.
+ * stream. An idle timer aborts when no `data:` event arrives in time. Heartbeat comments
+ * do not count: FreeRouter sends ": freerouter keepalive" every 10s while the upstream model
+ * produces nothing, which kept a byte-based timer alive forever and hung runs.
  */
 export async function* readSseData(
   body: ReadableStream<Uint8Array>,
@@ -14,9 +15,11 @@ export async function* readSseData(
   let buffer = '';
   let dataLines: string[] = [];
   const idleMs = opts.idleTimeoutMs ?? 0;
+  let lastDataAt = Date.now();
   try {
     for (;;) {
-      const { value, done } = await readWithIdle(reader, idleMs, opts.onIdle);
+      const remaining = idleMs ? Math.max(1, idleMs - (Date.now() - lastDataAt)) : 0;
+      const { value, done } = await readWithIdle(reader, remaining, idleMs, opts.onIdle);
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let newline: number;
@@ -33,7 +36,10 @@ export async function* readSseData(
           continue;
         }
         if (line.startsWith(':')) continue; // heartbeat comment
-        if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''));
+        if (line.startsWith('data:')) {
+          lastDataAt = Date.now();
+          dataLines.push(line.slice(5).replace(/^ /, ''));
+        }
       }
     }
     buffer += decoder.decode();
@@ -53,18 +59,20 @@ export async function* readSseData(
 
 async function readWithIdle(
   reader: ReadableStreamDefaultReader<Uint8Array>,
+  waitMs: number,
   idleMs: number,
   onIdle?: () => void,
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
-  if (!idleMs) return reader.read();
+  if (!waitMs) return reader.read();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const idle = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       onIdle?.();
-      const err = new Error(`Stream idle for ${Math.round(idleMs / 1000)}s`) as Error & { status?: number };
+      const err = new Error(`Stream sent no data for ${Math.round(idleMs / 1000)}s`) as Error & { status?: number; timedOut?: boolean };
       err.status = 504;
+      err.timedOut = true;
       reject(err);
-    }, idleMs);
+    }, waitMs);
   });
   try {
     return await Promise.race([reader.read(), idle]);

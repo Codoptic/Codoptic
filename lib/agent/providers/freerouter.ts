@@ -25,7 +25,9 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       poolId: 'freerouter',
       // fr-code routes to heavy models; a cold non-streamed turn took ~55 s in live probes.
       requestTimeoutMs: 280_000,
-      streamIdleTimeoutMs: 180_000,
+      // Counts data events only (keepalive comments do not reset it). Healthy streams send their
+      // first event within seconds; fr-auto's internal failover took ~56s in live probes.
+      streamIdleTimeoutMs: 120_000,
       minOutputTokens: 1024,
     });
   }

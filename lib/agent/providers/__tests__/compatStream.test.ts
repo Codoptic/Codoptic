@@ -198,3 +198,62 @@ describe('streamed request header timeout', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
+
+describe('readSseData idle timeout', () => {
+  it('times out when only keepalive comments arrive', async () => {
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(': connected\n\n'));
+        timer = setInterval(() => controller.enqueue(encoder.encode(': keepalive\n\n')), 10);
+      },
+      cancel() {
+        clearInterval(timer);
+      },
+    });
+    const started = Date.now();
+    const read = async () => {
+      for await (const _ of readSseData(body, { idleTimeoutMs: 80 })) void _;
+    };
+    await expect(read()).rejects.toMatchObject({ status: 504, timedOut: true });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    clearInterval(timer);
+  });
+});
+
+describe('stalled stream retry', () => {
+  it('retries once, on a single key, when a stream sends only keepalives', async () => {
+    const { OpenAICompatibleProvider } = await import('../openaiCompatibleProvider');
+    class OneKeyProvider extends OpenAICompatibleProvider {
+      readonly id = 'onekey' as never;
+      readonly name = 'One key';
+    }
+    const encoder = new TextEncoder();
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          let timer: ReturnType<typeof setInterval> | undefined;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              timer = setInterval(() => controller.enqueue(encoder.encode(': keepalive\n\n')), 5);
+            },
+            cancel() {
+              clearInterval(timer);
+            },
+          });
+          return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        }
+        return sseResponse([frame({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }), 'data: [DONE]\n\n']);
+      }),
+    );
+    const provider = new OneKeyProvider({ apiKey: 'sk-test' }, 'https://onekey.invalid/v1', { streamIdleTimeoutMs: 40 });
+    const events = await collect(provider.chatWithToolsStream({ model: 'm', messages: [{ role: 'user', content: 'hi' }], tools: [] } as never));
+    expect(calls).toBe(2);
+    expect(events.some((e) => e.type === 'status' && /retrying once/.test(e.message))).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'ok' } });
+  });
+});

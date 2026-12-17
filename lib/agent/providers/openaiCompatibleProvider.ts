@@ -114,6 +114,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     const body = this.toolBody(params, true);
     const tried = new Set<number>();
     let lastError: unknown;
+    // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
+    // so a stream that timed out before sending anything gets one more try even with a single key.
+    let stallRetries = 1;
     while (tried.size < Math.max(1, this.pool.size)) {
       const lease = await this.acquire(params.signal, tried);
       tried.add(lease.slot);
@@ -131,6 +134,12 @@ export abstract class OpenAICompatibleProvider implements Provider {
         lastError = err;
         // Once text or tool deltas reached the caller, a retry would splice two answers.
         if (emitted || !isRotatableFailure(err)) throw err;
+        if ((err as { timedOut?: boolean }).timedOut && stallRetries > 0 && tried.size >= this.pool.size) {
+          stallRetries -= 1;
+          tried.delete(lease.slot);
+          yield { type: 'status', message: `${this.id} stalled (${shortError(err)}); retrying once.` };
+          continue;
+        }
         yield { type: 'status', message: `Key #${lease.slot} failed (${shortError(err)}); rotating.` };
       }
     }

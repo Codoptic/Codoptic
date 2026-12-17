@@ -17,7 +17,8 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
       envBase: 'NVIDIA_ENDPOINT',
       poolId: 'nvidia',
       requestTimeoutMs: 240_000,
-      streamIdleTimeoutMs: 150_000,
+      // Data events only. Live probes: healthy streams start in 2-8s; stalls send nothing at all.
+      streamIdleTimeoutMs: 90_000,
       minOutputTokens: 2048,
     });
   }

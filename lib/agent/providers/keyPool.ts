@@ -268,6 +268,9 @@ export class KeyPool {
       slot.benchedUntil = now + Math.min(Math.max(wait, 1_000), RATE_LIMIT_CAP_MS);
     } else if (status === undefined || status >= 500 || status === 408) {
       if (isAbort(outcome.error)) return;
+      // A stalled upstream model (no data before the timeout) says nothing about this key; benching
+      // it would only delay the retry.
+      if ((outcome.error as { timedOut?: boolean } | undefined)?.timedOut) return;
       slot.benchedUntil = now + TRANSIENT_MS;
     }
   }
