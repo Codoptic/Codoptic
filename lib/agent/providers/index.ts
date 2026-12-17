@@ -11,6 +11,7 @@ import { OpenRouterProvider } from './openrouter';
 import { FreeRouterProvider } from './freerouter';
 import { FallbackProvider, freeRouterToNimModel } from './fallback';
 import { collectPoolKeys, codopticEnv, POOL_PREFIXES } from './keyPool';
+import { getProviderFastModel } from '../utils/provider-models';
 export { resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint, PROVIDER_POOL } from './credentials';
 import type {
   Provider,
@@ -86,6 +87,9 @@ export function makeProvider(id: ProviderId, cfg: ProviderConfig): Provider {
       return new FallbackProvider(
         { provider: primary, mapModel: (model) => model },
         { provider: new NvidiaProvider({ apiKey: '' }), mapModel: (model) => freeRouterToNimModel(model) },
+        undefined,
+        // A stalled main model degrades to the fast model rather than retrying the same upstream.
+        getProviderFastModel('freerouter', ''),
       );
     }
     case 'openai':

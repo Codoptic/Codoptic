@@ -29,10 +29,16 @@ export interface FallbackLink {
 }
 
 const BREAKER_MS = 45_000;
-const breaker = new Map<string, number>();
+// until: when the primary is tried again. stalled: the trip came from a stall (no data), so the
+// same model is likely to stall on the fallback too and the next turns use the fast model.
+const breaker = new Map<string, { until: number; stalled: boolean }>();
 
 export function resetFallbackBreakers(): void {
   breaker.clear();
+}
+
+export function isStall(err: unknown): boolean {
+  return (err as { timedOut?: boolean })?.timedOut === true;
 }
 
 export function isFallbackWorthy(err: unknown): boolean {
@@ -52,6 +58,8 @@ export class FallbackProvider implements Provider {
     private readonly primary: FallbackLink,
     private readonly fallback: FallbackLink,
     private readonly onFallback?: (info: { from: ProviderId; to: ProviderId; reason: string }) => void,
+    /** Cheaper, quicker model a stalled call degrades to (requested-model namespace of the primary). */
+    private readonly fastModel?: string,
   ) {
     this.id = primary.provider.id;
   }
@@ -63,11 +71,22 @@ export class FallbackProvider implements Provider {
   }
 
   private primaryOpen(model: string): boolean {
-    return (breaker.get(this.breakerKey(model)) ?? 0) > Date.now();
+    return (breaker.get(this.breakerKey(model))?.until ?? 0) > Date.now();
+  }
+
+  private stalledBefore(model: string): boolean {
+    const entry = breaker.get(this.breakerKey(model));
+    return !!entry && entry.until > Date.now() && entry.stalled;
+  }
+
+  /** The fast model, when this call is allowed to degrade to it (a different model from the requested one). */
+  private degradeTo(model: string): string | null {
+    const fast = this.fastModel?.trim();
+    return fast && fast !== model ? fast : null;
   }
 
   private trip(err: unknown, model: string): string {
-    breaker.set(this.breakerKey(model), Date.now() + BREAKER_MS);
+    breaker.set(this.breakerKey(model), { until: Date.now() + BREAKER_MS, stalled: isStall(err) });
     const reason = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
     this.onFallback?.({ from: this.primary.provider.id, to: this.fallback.provider.id, reason });
     return reason;
@@ -83,17 +102,18 @@ export class FallbackProvider implements Provider {
   }
 
   async chat(params: ChatParams): Promise<string> {
-    return this.run(params.model, (link) => link.provider.chat({ ...params, model: link.mapModel(params.model) }));
+    return this.run(params.model, (link, model) => link.provider.chat({ ...params, model: link.mapModel(model) }));
   }
 
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
-    return this.run(params.model, (link) => {
+    return this.run(params.model, (link, model) => {
       if (!link.provider.chatWithTools) throw new Error(`${link.provider.id} has no tool calling`);
-      return link.provider.chatWithTools({ ...params, model: link.mapModel(params.model) });
+      return link.provider.chatWithTools({ ...params, model: link.mapModel(model) });
     });
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
+    let stalled = this.stalledBefore(params.model);
     if (!this.primaryOpen(params.model)) {
       let emitted = false;
       try {
@@ -105,22 +125,61 @@ export class FallbackProvider implements Provider {
       } catch (err) {
         if (emitted || !isFallbackWorthy(err)) throw err;
         const reason = this.trip(err, params.model);
-        yield { type: 'status', message: `${this.primary.provider.id} unavailable (${reason.slice(0, 80)}); continuing on ${this.fallback.provider.id}.` };
+        stalled = isStall(err);
+        const fast = stalled ? this.degradeTo(params.model) : null;
+        yield {
+          type: 'status',
+          message: fast
+            ? `${params.model} stalled (${reason.slice(0, 60)}); continuing on the fast model.`
+            : `${this.primary.provider.id} unavailable (${reason.slice(0, 80)}); continuing on ${this.fallback.provider.id}.`,
+        };
       }
+    }
+    // A stalled model degrades to the fast model: first on the primary, then on the fallback.
+    const fast = stalled ? this.degradeTo(params.model) : null;
+    if (fast) {
+      const fastParams = { ...params, model: fast };
+      if (!this.primaryOpen(fast)) {
+        let emitted = false;
+        try {
+          for await (const event of streamOf(this.primary, fastParams)) {
+            if (event.type !== 'status') emitted = true;
+            yield event;
+          }
+          return;
+        } catch (err) {
+          if (emitted || !isFallbackWorthy(err)) throw err;
+          this.trip(err, fast);
+        }
+      }
+      yield* streamOf(this.fallback, fastParams);
+      return;
     }
     yield* streamOf(this.fallback, params);
   }
 
-  private async run<T>(model: string, fn: (link: FallbackLink) => Promise<T>): Promise<T> {
+  private async run<T>(model: string, fn: (link: FallbackLink, model: string) => Promise<T>): Promise<T> {
+    let target = model;
     if (!this.primaryOpen(model)) {
       try {
-        return await fn(this.primary);
+        return await fn(this.primary, model);
       } catch (err) {
         if (!isFallbackWorthy(err)) throw err;
         this.trip(err, model);
+        if (isStall(err)) target = this.degradeTo(model) ?? model;
+      }
+    } else if (this.stalledBefore(model)) {
+      target = this.degradeTo(model) ?? model;
+    }
+    if (target !== model && !this.primaryOpen(target)) {
+      try {
+        return await fn(this.primary, target);
+      } catch (err) {
+        if (!isFallbackWorthy(err)) throw err;
+        this.trip(err, target);
       }
     }
-    return fn(this.fallback);
+    return fn(this.fallback, target);
   }
 }
 

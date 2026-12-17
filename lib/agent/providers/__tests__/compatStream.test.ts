@@ -301,6 +301,68 @@ describe('FallbackProvider breaker scope', () => {
     expect(primaryChat).toHaveBeenCalledTimes(2);
   });
 
+  it('degrades a stalled main model to the fast model on the primary, then keeps using it', async () => {
+    const seen: string[] = [];
+    const primaryChat = vi.fn(async (p: { model: string }) => {
+      seen.push(`primary:${p.model}`);
+      if (p.model === 'main') throw Object.assign(new Error('stalled'), { status: 504, timedOut: true });
+      return `primary-${p.model}`;
+    });
+    const fallbackChat = vi.fn(async (p: { model: string }) => `fallback-${p.model}`);
+    const chain = new FallbackProvider(
+      { provider: stub('freerouter', { chat: primaryChat as never }), mapModel: (m) => m },
+      { provider: stub('nvidia', { chat: fallbackChat as never }), mapModel: (m) => `nim-${m}` },
+      undefined,
+      'fast',
+    );
+    await expect(chain.chat({ model: 'main', messages: [] })).resolves.toBe('primary-fast');
+    // The main model is benched: the next turn skips it and goes straight to the fast model.
+    await expect(chain.chat({ model: 'main', messages: [] })).resolves.toBe('primary-fast');
+    expect(seen).toEqual(['primary:main', 'primary:fast', 'primary:fast']);
+    expect(fallbackChat).not.toHaveBeenCalled();
+  });
+
+  it('uses the fallback fast model when the primary fast model also fails', async () => {
+    const primaryChat = vi.fn(async () => {
+      throw Object.assign(new Error('stalled'), { status: 504, timedOut: true });
+    });
+    const fallbackChat = vi.fn(async (p: { model: string }) => `fallback-${p.model}`);
+    const chain = new FallbackProvider(
+      { provider: stub('freerouter', { chat: primaryChat as never }), mapModel: (m) => m },
+      { provider: stub('nvidia', { chat: fallbackChat as never }), mapModel: (m) => `nim-${m}` },
+      undefined,
+      'fast',
+    );
+    await expect(chain.chat({ model: 'main', messages: [] })).resolves.toBe('fallback-nim-fast');
+  });
+
+  it('does not degrade on a non-stall failure: the fallback gets the same model', async () => {
+    const chain = new FallbackProvider(
+      { provider: stub('freerouter', { chat: (async () => { throw Object.assign(new Error('bad gateway'), { status: 502 }); }) as never }), mapModel: (m) => m },
+      { provider: stub('nvidia', { chat: (async (p: { model: string }) => `fallback-${p.model}`) as never }), mapModel: (m) => `nim-${m}` },
+      undefined,
+      'fast',
+    );
+    await expect(chain.chat({ model: 'main', messages: [] })).resolves.toBe('fallback-nim-main');
+  });
+
+  it('streams the fast model after a stall before any output', async () => {
+    const streamed: string[] = [];
+    const primary = stub('freerouter', {
+      chatWithToolsStream: async function* (p: { model: string }) {
+        streamed.push(p.model);
+        if (p.model === 'main') throw Object.assign(new Error('stalled'), { status: 504, timedOut: true });
+        yield { type: 'text_delta', delta: 'ok' } as ChatWithToolsStreamEvent;
+        yield { type: 'final', turn: { text: 'ok', toolCalls: [] } } as unknown as ChatWithToolsStreamEvent;
+      } as never,
+    });
+    const chain = new FallbackProvider({ provider: primary, mapModel: (m) => m }, { provider: stub('nvidia', {}), mapModel: (m) => m }, undefined, 'fast');
+    const events = await collect(chain.chatWithToolsStream!({ model: 'main', messages: [], tools: [] } as never));
+    expect(streamed).toEqual(['main', 'fast']);
+    expect(events.some((e) => e.type === 'status' && /fast model/.test((e as { message: string }).message))).toBe(true);
+    expect(events.some((e) => e.type === 'text_delta')).toBe(true);
+  });
+
   it("maps FreeRouter's fast default to NIM's fast model", () => {
     expect(freeRouterToNimModel('groq/openai/gpt-oss-120b', {})).toBe('nvidia/nemotron-3.5-lightning-30b-a3b');
     expect(freeRouterToNimModel('fr-code', {})).toBe('nvidia/nemotron-3-ultra-550b-a55b');
