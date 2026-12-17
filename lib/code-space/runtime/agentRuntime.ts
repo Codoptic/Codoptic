@@ -30,6 +30,7 @@ import { PLAN_MODE_TOOL_SPECS, buildPlanSystemPrompt, buildPlanSeedMessage, buil
 import { ASK_MODE_TOOL_SPECS, ToolExecutor, createRunRevertCheckpoint, buildEditEscalationDirective, formatUnresolvedEditFailures, type CodeAgentContext, type LedgerEntry } from './toolExecutor';
 import { registerRunAbort, clearRunAbort, composeAbortSignals } from './runAbortRegistry';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
+import { clearSessionApprovals } from './pendingToolApproval';
 import { TodoBoard } from './todoBoard';
 import { SpendMeter } from './spendMeter';
 import { RunWorker } from './runWorker';
@@ -155,7 +156,16 @@ export class AgentRuntime {
     const projectId = request.projectName;
     const prompt = mode === 'plan' ? findOriginalPlanPrompt(request.messages, latestUserMessage.content) : latestUserMessage.content;
     const buildPlanPath = extractBuildPlanPath(latestUserMessage.content);
-    acquireWorkspaceLock(root, runId);
+    // Root Cause vs Logic (H17): run.created was emitted between acquiring the lock and the try,
+    // so an event-store failure there left the workspace locked until restart. Everything after a
+    // successful acquire now runs inside the try whose finally releases it.
+    try {
+      acquireWorkspaceLock(root, runId);
+    } catch (error) {
+      clearRunAbort(runId);
+      await emit({ type: 'agent_error', message: error instanceof Error ? error.message : String(error), recoverable: true });
+      return;
+    }
 
     const emitRuntime = async (type: AgentEventType, payload: unknown) => {
       const event = await this.events.append(createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }));
@@ -167,10 +177,10 @@ export class AgentRuntime {
     };
 
     const scaleProfile = normalizeRuntimeScaleProfile(request.scaleProfile, mode);
-    await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
-    await emitRuntime('run.started', { projectName: request.projectName });
 
     try {
+      await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
+      await emitRuntime('run.started', { projectName: request.projectName });
       await setPhase('classifying');
       const intents = classifyCodeSpaceIntent(prompt);
       await emitTool(emit, emitRuntime, 'classify_task', { mode, intents }, async () => ({ mode, intents, contract: describeModeContract(mode) }));
@@ -242,6 +252,7 @@ export class AgentRuntime {
     } finally {
       releaseWorkspaceLock(root, runId);
       clearRunAbort(runId);
+      clearSessionApprovals(runId);
     }
   }
 

@@ -43,7 +43,7 @@ const TRANSIENT_ERROR_CODES = new Set([
 ]);
 
 const TRANSIENT_MESSAGE_RE =
-  /\b(?:5\d\d|server had an error|internal server error|bad gateway|service unavailable|gateway timeout|temporarily unavailable|overloaded|timeout|ETIMEDOUT|ECONNRESET|fetch failed|network|socket hang up|rate limit|too many requests)/i;
+  /\b(?:5\d\d|server had an error|internal server error|bad gateway|service unavailable|gateway timeout|temporarily unavailable|overloaded|timeout|ETIMEDOUT|ECONNRESET|fetch failed|network|socket hang up|rate limit|too many requests)/i;
 
 function statusFromMessage(message: string | undefined): number | undefined {
   if (!message) return undefined;
@@ -65,18 +65,29 @@ function retryAfterFromHeaders(headers: RetryError['headers']): number | undefin
   return Number.isNaN(dateMs) ? undefined : Math.max(0, dateMs - Date.now());
 }
 
+const PERMANENT_QUOTA_RE = /\b(insufficient_quota|quota exceeded|exceeded your current quota|billing|payment required|credit balance)\b/i;
+const RETRYABLE_4XX = new Set([408, 409, 425, 429]);
+
+/**
+ * Root Cause vs Logic (M1): the message regex ran even when a real status was present, so a 400 or
+ * 401 whose body mentioned "timeout" or "rate limit" was retried eight times, any TypeError
+ * (including programming errors) was retried, and permanent quota 429s were retried. A known
+ * status now decides on its own; message sniffing only applies when no status exists.
+ */
 export function defaultIsRetryable(err: unknown): boolean {
   const e = err as RetryError;
-  const status = typeof e?.status === 'number' ? e.status : statusFromMessage(e?.message);
-  if (typeof status === 'number') {
-    if (status === 429) return true;
-    if (status >= 500 && status < 600) return true;
+  if ((err as { name?: string })?.name === 'AbortError') return false;
+  const message = typeof e?.message === 'string' ? e.message : '';
+  if (PERMANENT_QUOTA_RE.test(message)) return false;
+  if (typeof e?.status === 'number') {
+    if (e.status >= 500 && e.status < 600) return true;
+    return RETRYABLE_4XX.has(e.status);
   }
   if (typeof e?.code === 'string' && TRANSIENT_ERROR_CODES.has(e.code)) return true;
-  // Network errors / fetch failures
-  if (e instanceof TypeError) return true;
-  if (typeof e?.message === 'string' && TRANSIENT_MESSAGE_RE.test(e.message)) return true;
-  return false;
+  const sniffed = statusFromMessage(message);
+  if (sniffed !== undefined) return true; // only 429 / 5xx are sniffed
+  if (e instanceof TypeError) return /fetch failed|network|terminated|socket|ECONN|other side closed/i.test(message);
+  return TRANSIENT_MESSAGE_RE.test(message);
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -85,11 +96,15 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
       reject(new DOMException('Aborted', 'AbortError'));
       return;
     }
-    const t = setTimeout(() => resolve(), ms);
-    signal?.addEventListener('abort', () => {
+    const onAbort = () => {
       clearTimeout(t);
       reject(new DOMException('Aborted', 'AbortError'));
-    });
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -123,7 +138,9 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
       const retryError = err as RetryError;
       // Root Cause vs Logic: SDKs surface transient failures inconsistently (status, code, headers, or only a message like "500 The server had an error..."). Normalize the common shapes here so every provider benefits from the same retry behavior.
       const status = typeof retryError.status === 'number' ? retryError.status : statusFromMessage(retryError.message);
-      const fromHeader = retryError.retryAfterMs ?? retryAfterFromHeaders(retryError.headers);
+      // A server may ask for an hour; never park a run longer than the backoff cap.
+      const rawRetryAfter = retryError.retryAfterMs ?? retryAfterFromHeaders(retryError.headers);
+      const fromHeader = rawRetryAfter === undefined ? undefined : Math.min(rawRetryAfter, cap);
       const exponential = Math.min(cap, base * 2 ** (attempt - 1));
       const jittered = fromHeader ?? Math.round(exponential * (0.5 + Math.random() * 0.5));
       const cooldownDelay = rateLimitCooldownDelay(retryError, jittered, opts);
