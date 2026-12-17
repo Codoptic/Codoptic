@@ -52,13 +52,14 @@ import { readSkillBody } from './skills';
 import { assertPersistableWorkPackage } from './workGraphPolicy';
 import { buildAdvisorPacket } from './roleRouting';
 import { parseLintOutput } from './lintService';
+import { clipHeadTail } from './outputClip';
 import { invokeMcpTool, parseMcpToolName } from './mcpRuntime';
 import { startBackgroundJob, appendJobOutput, completeJob, matchNotifyPattern } from './backgroundJobs';
 import { evaluateUserHook } from './userHooks';
 import { executeFreeRouterTool, executeResearchWeb, FREE_ROUTER_TOOL_NAMES, FREE_ROUTER_TOOL_SPECS, type FreeRouterToolHost } from './freeRouterTools';
 import { isSecretFilePath } from './repoMap';
 import { loadMcpConfig } from './mcpRuntime';
-import { splitCommandLine } from './commandLine';
+import { shellOperatorAdvice, splitAndChain, splitCommandLine } from './commandLine';
 
 export interface LedgerEntry {
   beforeContent: string;
@@ -1026,9 +1027,7 @@ export class ToolExecutor {
       summary: `${registryToolName}: ${result.status}`,
     });
     ctx.artifacts.set(artifact.artifactId, artifact);
-    const preview = result.output.length > MAX_TOOL_OUTPUT
-      ? `${result.output.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full output via read_artifact id=${artifact.artifactId}]`
-      : result.output;
+    const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
     return {
       content: `[${result.status}] ${result.command}\nartifactId: ${artifact.artifactId}\n\n${preview || '(no output)'}`,
       isError: result.status === 'failed',
@@ -1443,10 +1442,23 @@ export class ToolExecutor {
     // Models often send a whole line as the command ("npm test"), with or without separate args;
     // without a shell that would spawn a program literally named "npm test".
     if (/\s|[|&;<>`]/.test(commandName)) {
+      // "a && b": run each part as its own command (each policy-checked), stopping at the first failure.
+      const chain = args.length === 0 ? splitAndChain(commandName) : null;
+      if (chain) {
+        const sections: string[] = [];
+        let last: ToolExecutionResult | null = null;
+        for (const [index, part] of chain.entries()) {
+          const step = await this.runCommand({ ...call, input: { ...call.input, command: part, args: [], background: false } }, ctx);
+          sections.push(`--- step ${index + 1}/${chain.length}: ${part} ---\n${step.content}`);
+          last = step;
+          if (step.isError || step.parked) break;
+        }
+        return { ...last!, content: sections.join('\n\n') };
+      }
       const split = splitCommandLine(commandName);
       if (!split.ok) {
         return {
-          content: `run_command runs one program without a shell, so ${split.reason} is not supported. Run a single program with its arguments (for example command "npm", args ["test"]), and make separate calls instead of pipes, redirects or &&.`,
+          content: `run_command runs one program without a shell, so ${split.reason} is not supported. Run a single program with its arguments (for example command "npm", args ["test"]). ${shellOperatorAdvice(split.reason)}`,
           isError: true,
           recoverable: true,
         };
@@ -1503,7 +1515,7 @@ export class ToolExecutor {
     const artifact = await writeAgentArtifact({ projectRoot: ctx.root, runId: ctx.runId, kind: 'terminal_log', content: result.output, summary: `${result.command}: ${result.status}` });
     ctx.artifacts.set(artifact.artifactId, artifact);
     ctx.contextLedger?.addArtifact('terminal', artifact, `${result.command}: ${result.status}`);
-    const preview = result.output.length > MAX_TOOL_OUTPUT ? `${result.output.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full output via read_artifact id=${artifact.artifactId}]` : result.output;
+    const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
     return {
       content: `[${result.status}] ${result.command}\nartifactId: ${artifact.artifactId}\n\n${preview || 'Command succeeded with no output (exit 0).'}`,
       isError: result.status === 'failed',

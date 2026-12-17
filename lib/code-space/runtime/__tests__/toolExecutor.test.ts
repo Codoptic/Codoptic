@@ -555,4 +555,20 @@ describe('run_command command lines', () => {
     expect(mixed.isError, mixed.content).toBeFalsy();
     expect(mixed.content).toMatch(/v\d+\./);
   });
+
+  it('runs an && chain step by step, stops at the first failure, and ignores 2>&1', async () => {
+    const executor = new ToolExecutor();
+    const chain = await executor.execute(call('run_command', { command: 'node --no-warnings --version && node --no-warnings --version 2>&1', reason: 'x' }), makeContext([]));
+    expect(chain.isError, chain.content).toBeFalsy();
+    expect(chain.content).toMatch(/--- step 1\/2: node --no-warnings --version ---/);
+    expect(chain.content).toMatch(/--- step 2\/2/);
+
+    const stopped = await executor.execute(call('run_command', { command: 'node --no-warnings --definitely-not-a-flag && node --no-warnings --version', reason: 'x' }), makeContext([]));
+    expect(stopped.isError).toBe(true);
+    expect(stopped.content).toMatch(/step 1\/2/);
+    expect(stopped.content).not.toMatch(/step 2\/2/);
+
+    const redirect = await executor.execute(call('run_command', { command: 'echo hi > out.txt', reason: 'x' }), makeContext([]));
+    expect(redirect.content).toMatch(/edit_file/);
+  });
 });

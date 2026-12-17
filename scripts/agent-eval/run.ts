@@ -17,6 +17,8 @@ import { resolveEvalCreds } from './lib/env';
 import { createFixture, removeFixture } from './lib/fixture';
 import { runAgent, type AgentRequestBody, type RunResult } from './lib/sse';
 import * as checks from './lib/assertions';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
 const FIXTURE_BASE = path.join(os.homedir(), 'Downloads', 'codoptic-agent-eval');
@@ -34,9 +36,69 @@ interface Scenario {
   mode: 'ask' | 'plan' | 'code';
   prompt: string;
   checks: Check[];
+  /** Outcome check that runs against the fixture on disk after the agent finishes (hidden acceptance tests). */
+  verify?: (root: string) => checks.CheckOutcome;
+}
+
+function verifyBackorder(root: string): checks.CheckOutcome {
+  const acceptance = path.join(root, 'zz-acceptance.test.mjs');
+  writeFileSync(
+    acceptance,
+    [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { Inventory } from './src/inventory.mjs';",
+      "import { placeOrder } from './src/orders.mjs';",
+      "test('backorder reserves the available stock and records the shortfall', () => {",
+      '  const inv = new Inventory(); inv.receive("A", 5);',
+      '  assert.equal(inv.reserve("A", 8, { allowBackorder: true }), true);',
+      '  assert.equal(inv.available("A"), 0);',
+      '  assert.equal(inv.backordered("A"), 3);',
+      '  assert.equal(inv.backordered("Z"), 0);',
+      '});',
+      "test('default reserve still refuses to oversell', () => {",
+      '  const inv = new Inventory(); inv.receive("A", 5);',
+      '  assert.equal(inv.reserve("A", 10), false);',
+      '  assert.equal(inv.available("A"), 5);',
+      '  assert.equal(inv.backordered("A"), 0);',
+      '});',
+      "test('placeOrder reports backordered lines only with the option', () => {",
+      '  const inv = new Inventory(); inv.receive("A", 5);',
+      '  const ok = placeOrder(inv, [{ sku: "A", qty: 8, unitPrice: 10 }], { allowBackorder: true });',
+      '  assert.equal(ok.ok, true); assert.equal(ok.total, 80); assert.deepEqual(ok.backordered, { A: 3 });',
+      '  const inv2 = new Inventory(); inv2.receive("A", 5);',
+      '  assert.equal(placeOrder(inv2, [{ sku: "A", qty: 8, unitPrice: 10 }]).ok, false);',
+      '});',
+    ].join('\n'),
+    'utf8',
+  );
+  try {
+    execFileSync('node', ['--test'], { cwd: root, stdio: 'pipe', timeout: 60_000 });
+  } catch (error) {
+    const out = String((error as { stdout?: Buffer }).stdout ?? '').split('\n').filter((l) => /not ok|fail|Error/.test(l)).slice(0, 4).join(' | ');
+    return { ok: false, detail: `hidden acceptance + suite failed: ${out.slice(0, 300)}` };
+  } finally {
+    rmSync(acceptance, { force: true });
+  }
+  const own = readFileSync(path.join(root, 'test/inventory.test.mjs'), 'utf8').match(/\btest\(/g)?.length ?? 0;
+  return own >= 3 ? { ok: true, detail: `hidden acceptance passed; test file has ${own} tests` } : { ok: false, detail: `acceptance passed but no new tests were added (${own} tests)` };
 }
 
 const SCENARIOS: Scenario[] = [
+  {
+    name: 'multi-file-feature',
+    description: 'Feature across three files with hidden acceptance tests: scores the final code, not just the process.',
+    fixture: { git: true, withBug: false },
+    mode: 'code',
+    prompt:
+      'Add backorder support. Inventory.reserve(sku, qty, { allowBackorder }) must, when allowBackorder is true and stock is short, reserve whatever is available, record the shortfall, and return true; add Inventory.backordered(sku) returning the recorded shortfall (0 if none). placeOrder(inventory, lines, { allowBackorder }) must pass the option through and return { ok: true, total, backordered } where backordered maps SKU to shortfall for lines that were short. Without the option, behaviour must not change. Add tests for this to test/inventory.test.mjs and make sure the whole suite passes.',
+    checks: [
+      { id: 'no-agent-error', phase: 0, run: checks.noAgentError },
+      { id: 'produced-file-changes', phase: 0, run: checks.producedFileChanges },
+      { id: 'ran-real-validation', phase: 1, run: checks.ranRealValidation },
+    ],
+    verify: verifyBackorder,
+  },
   {
     name: 'ambiguous-plan',
     description: 'Vague feature request in Plan mode must trigger MCQ clarification before planning.',
@@ -218,11 +280,18 @@ async function main() {
     };
 
     let result: RunResult;
+    const startedMs = Date.now();
     try {
       result = await runAgent(body, {
         baseUrl: args.baseUrl,
-        timeoutMs: 600_000,
+        timeoutMs: Number(process.env.EVAL_TIMEOUT_MS) || 600_000,
         onEvent: (event) => {
+          if (process.env.EVAL_TRACE) {
+            const t = ((Date.now() - startedMs) / 1000).toFixed(0).padStart(4);
+            if (event.type === 'tool_start') console.log(`   ${t}s tool ${String((event as { tool?: string }).tool)} ${JSON.stringify((event as { input?: unknown }).input).slice(0, 110)}`);
+            else if (event.type === 'tool_result') console.log(`   ${t}s   -> ${String((event as { output?: string }).output).replace(/\s+/g, ' ').slice(0, 110)}`);
+            else if (event.type === 'agent_status') console.log(`   ${t}s status ${JSON.stringify((event as { status?: { title?: string } }).status?.title)}`);
+          }
           if (event.type === 'agent_error') console.log(`   [stream] agent_error: ${String(event.message).slice(0, 200)}`);
         },
       });
@@ -246,6 +315,15 @@ async function main() {
       if (enforced && !outcome.ok) {
         enforcedFailures += 1;
         summary.push(`FAIL  ${scenario.name} / ${check.id}`);
+      }
+    }
+
+    if (scenario.verify) {
+      const outcome = scenario.verify(root);
+      console.log(`   [${outcome.ok ? 'PASS' : 'FAIL'}] (outcome) ${scenario.name}-acceptance — ${outcome.detail}`);
+      if (!outcome.ok) {
+        enforcedFailures += 1;
+        summary.push(`FAIL  ${scenario.name} / acceptance`);
       }
     }
 

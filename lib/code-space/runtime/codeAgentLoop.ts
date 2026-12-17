@@ -4,6 +4,7 @@ import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
+import { coerceToolInput } from './inputCoercion';
 import { CompletionEvidence, isValidationCommand } from './completionEvidence';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -326,7 +327,9 @@ export class CodeAgentLoop {
     const truncated = turn.stopReason === 'max_tokens';
     let paused: CodeAgentLoopResult | null = null;
 
-    for (const [index, call] of turn.toolCalls.entries()) {
+    for (const [index, rawCall] of turn.toolCalls.entries()) {
+      // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
+      const call = { ...rawCall, input: coerceToolInput(rawCall.input, tools.find((tool) => tool.name === rawCall.name)?.inputSchema as never) };
       // M6: nothing runs after an accepted completion or a pause in the same turn.
       if (paused || completion) {
         toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });

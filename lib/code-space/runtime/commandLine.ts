@@ -22,6 +22,11 @@ export function splitCommandLine(line: string): SplitCommandLine {
       else current += char;
       continue;
     }
+    // "cmd 2>&1": stdout and stderr are captured together already, so this redirect changes nothing.
+    if (!started && line.startsWith('2>&1', index) && (index + 4 >= line.length || /\s/.test(line[index + 4]!))) {
+      index += 3;
+      continue;
+    }
     if (char === '"' || char === "'") {
       quote = char;
       started = true;
@@ -51,4 +56,42 @@ export function splitCommandLine(line: string): SplitCommandLine {
   if (started) argv.push(current);
   if (!argv.length) return { ok: false, reason: 'an empty command' };
   return { ok: true, command: argv[0]!, args: argv.slice(1) };
+}
+
+/**
+ * Split "a && b && c" into its parts, outside quotes. Returns null when the line has no top-level
+ * "&&" or uses another control operator ("||", ";", a single "&"), which stay unsupported. Each part
+ * is run as its own command with its own policy check, stopping at the first failure, which is what
+ * "&&" means; the chain is never handed to a shell.
+ */
+export function splitAndChain(line: string): string[] | null {
+  const parts: string[] = [];
+  let quote: '"' | "'" | null = null;
+  let start = 0;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (quote) {
+      if (char === '\\' && quote === '"') index += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === '\\') index += 1;
+    else if (char === '&' && line[index + 1] === '&' && line[index + 2] !== '&') {
+      parts.push(line.slice(start, index).trim());
+      index += 1;
+      start = index + 1;
+    } else if (char === '|' && line[index + 1] === '|') return null;
+    else if (char === ';') return null;
+  }
+  if (!parts.length) return null;
+  parts.push(line.slice(start).trim());
+  return parts.every(Boolean) ? parts : null;
+}
+
+/** What to do instead, per rejected operator: models retry the same thing unless told the alternative. */
+export function shellOperatorAdvice(reason: string): string {
+  if (/[<>]/.test(reason)) return 'To create or change a file use edit_file (an empty SEARCH creates a new file) or create_files; run_command cannot redirect output.';
+  if (/\|/.test(reason)) return 'Run the program on its own and read the artifact it returns (read_artifact / grep_artifact), or use the program\'s own flags to limit output.';
+  return 'Make separate run_command calls (only "&&" chains of plain commands are supported).';
 }
