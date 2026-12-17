@@ -82,6 +82,7 @@ import { normalizeRuntimeScaleProfile, runtimeScaleLimits } from './scaleProfile
 import { CoworkingRunManager } from './coworkingRunManager';
 import { HookRunner } from './hookRunner';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { runFolderName } from './runFolderName';
 
 export const ResumeValidationRequestSchema = z.object({
   runId: z.string(),
@@ -721,7 +722,7 @@ export class AgentRuntime {
       signal,
       todoBoard: new TodoBoard(runId),
       permissionMode: 'code',
-      frozenTestRoots: [`.agent/tests/${runId}/`],
+      frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
       spendMeter: new SpendMeter({ maxUsd: 8, maxTokens: 200_000 }),
       userHooks: await loadUserHooks(root),
       planSnapshotHash: createHash('sha256').update((await readPlanMarkdown(root, buildPlanPath)) || prompt).digest('hex'),
@@ -879,6 +880,7 @@ export class AgentRuntime {
         type: 'diff_confirmation_required',
         runId,
         sessionId: request.sessionId,
+        awaitingConfirmation: true,
         filesChanged: proposed,
         files: diffReport.files,
         unifiedDiff: diffReport.unifiedDiff,
@@ -965,6 +967,7 @@ export class AgentRuntime {
       type: 'diff_confirmation_required',
       runId,
       sessionId: request.sessionId,
+      awaitingConfirmation: request.autonomy === 'approval_required',
       filesChanged,
       files: diffReport.files,
       unifiedDiff: diffReport.unifiedDiff,

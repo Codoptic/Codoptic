@@ -120,7 +120,8 @@ export async function runAgent(body: AgentRequestBody, options: RunOptions): Pro
   await streamPost(`${options.baseUrl}/api/code-space/agent`, body, sink, options);
 
   const gate = sink.events.find((event) => event.type === 'diff_confirmation_required');
-  if (gate && options.confirmDiff !== false) {
+  // Only a parked gate can be confirmed; in auto modes the event is a review notice and validation already ran.
+  if (gate && gate.awaitingConfirmation === true && options.confirmDiff !== false) {
     options.onEvent?.({ type: 'harness_confirm_diff', runId: String(gate.runId) });
     await streamPost(
       `${options.baseUrl}/api/code-space/runs/validate`,

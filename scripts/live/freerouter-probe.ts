@@ -9,7 +9,7 @@
  *
  * Reads keys from .env.local. Prints a pass/fail table and exits non-zero on failure.
  */
-import { promises as fs } from 'node:fs';
+import { promises as fs, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -54,8 +54,14 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+const probeRoots: string[] = [];
+process.on('exit', () => {
+  for (const root of probeRoots) rmSync(root, { recursive: true, force: true });
+});
+
 async function makeCtx(): Promise<CodeAgentContext> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-probe-'));
+  probeRoots.push(root);
   await fs.mkdir(path.join(root, 'src'), { recursive: true });
   await fs.writeFile(path.join(root, 'src/session.ts'), 'export function refreshSessionToken(token: string) {\n  // rotate the JWT before it expires\n  return token + ".refreshed";\n}\n');
   await fs.writeFile(path.join(root, 'src/math.ts'), 'export const add = (a: number, b: number) => a + b;\n');

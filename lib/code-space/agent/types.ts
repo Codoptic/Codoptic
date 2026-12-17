@@ -38,6 +38,8 @@ export type AgentSSEEvent =
       type: 'diff_confirmation_required';
       runId: string;
       sessionId: string;
+      /** True only when the run is parked until POST /runs/validate; false when it is a review notice and validation already runs. */
+      awaitingConfirmation: boolean;
       filesChanged: string[];
       files: Array<{ path: string; deleted: boolean; unifiedDiff: string }>;
       unifiedDiff: string;

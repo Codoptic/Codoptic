@@ -2350,7 +2350,7 @@ export function CodeSpaceWorkspace() {
                 status: 'waiting_review',
                 updatedAt: Date.now(),
               }));
-            } else if (event.type === 'diff_confirmation_required') {
+            } else if (event.type === 'diff_confirmation_required' && event.awaitingConfirmation) {
               // Pre-validation diff gate: surface the full change set and pause until the user
               // confirms (run validation) or cancels (revert). Resolved via /api/code-space/runs/validate.
               setDiffConfirmation({
@@ -2658,7 +2658,7 @@ export function CodeSpaceWorkspace() {
                 status: 'waiting_review',
                 updatedAt: Date.now(),
               }));
-            } else if (event.type === 'diff_confirmation_required') {
+            } else if (event.type === 'diff_confirmation_required' && event.awaitingConfirmation) {
               setDiffConfirmation({
                 sessionId: sessionWithPrompt.id,
                 runId: event.runId,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateSyntaxLightweight } from '../editBlocks';
+import { applyEditBlocksToContent, validateSyntaxLightweight } from '../editBlocks';
 
 describe('validateSyntaxLightweight', () => {
   it('detects unexpected Python indentation before patch review', () => {
@@ -81,5 +81,38 @@ describe('validateSyntaxLightweight', () => {
     );
 
     expect(diagnostics).toEqual([]);
+  });
+});
+
+describe('edit matching cascade', () => {
+  const apply = (before: string, search: string, replace: string) => applyEditBlocksToContent('a.ts', before, [{ path: 'a.ts', search, replace, reason: 'test' }]);
+
+  it('splices the replacement literally ($$, $& and $\' survive)', () => {
+    const result = apply('const a = 1;\n', 'const a = 1;', "const a = '$$ $& $\\'';");
+    expect(result.ok && result.previews[0]?.afterContent).toBe("const a = '$$ $& $\\'';\n");
+  });
+
+  it('ignores trailing whitespace differences', () => {
+    const result = apply('function f() {   \n  return 1;\n}\n', 'function f() {\n  return 1;\n}', 'function f() {\n  return 2;\n}');
+    expect(result.ok && result.previews[0]?.afterContent).toBe('function f() {\n  return 2;\n}\n');
+  });
+
+  it('re-indents the replacement when only indentation differs', () => {
+    const before = 'class A:\n    def f(self):\n        return 1\n';
+    const result = apply(before, 'def f(self):\n    return 1', 'def f(self):\n    x = 2\n    return x');
+    expect(result.ok && result.previews[0]?.afterContent).toBe('class A:\n    def f(self):\n        x = 2\n        return x\n');
+  });
+
+  it('refuses an ambiguous loose match instead of editing the first one', () => {
+    const before = '  a();\n  b();\n    a();\n    b();\n';
+    const result = apply(before, 'a();\nb();', 'c();');
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.diagnostics[0]?.code).toBe('SEARCH_NOT_FOUND');
+    expect(apply('  a();\n  b();\n', 'a();\nb();', 'c();').ok).toBe(true);
+  });
+
+  it('keeps CRLF line endings', () => {
+    const result = apply('a\r\nb\r\nc\r\n', 'b\nc', 'B\nC');
+    expect(result.ok && result.previews[0]?.afterContent).toBe('a\r\nB\r\nC\r\n');
   });
 });

@@ -4,6 +4,7 @@ import type { CodeAgentContext } from './toolExecutor';
 import { ValidationRunner, progressiveOrder, type ValidationRunResult } from './validationRunner';
 import type { SubagentRunner, SubagentResult } from './subagentRunner';
 import { listRepositoryFiles } from './repoMap';
+import { runFolderName } from './runFolderName';
 
 export interface CoherenceFinding {
   path: string;
@@ -59,7 +60,7 @@ export class IntegrationVerifier {
 
   /** Spawn a test-writer subagent that writes focused scripts to .agent/tests/{runId}/ and runs them. */
   async generateAndRunTestScripts(ctx: CodeAgentContext, runId: string, task: string): Promise<{ folder: string; scripts: string[]; result?: SubagentResult }> {
-    const folder = `.agent/tests/${runId}`;
+    const folder = `.agent/tests/${runFolderName(runId)}`;
     if (!this.subagents) return { folder, scripts: [] };
     const changed = Array.from(ctx.ledger.keys()).slice(0, 12).join(', ') || '(see git diff)';
     let result: SubagentResult | undefined;

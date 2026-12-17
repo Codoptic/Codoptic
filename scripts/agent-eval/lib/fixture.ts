@@ -34,7 +34,7 @@ const FILES = (withBug: boolean): Record<string, string> => ({
       type: 'module',
       description: 'Tiny warehouse inventory + order service used as an agent eval fixture.',
       scripts: {
-        test: 'node --test test/',
+        test: 'node --test',
       },
     },
     null,

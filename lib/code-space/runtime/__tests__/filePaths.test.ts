@@ -39,7 +39,11 @@ describe('isRealPathInside', () => {
 
   it('refuses a symlink that leaves the root', async () => {
     const outside = mkdtempSync(path.join(os.tmpdir(), 'codoptic-out-'));
-    symlinkSync(outside, path.join(root, 'link'));
-    expect(await isRealPathInside(root, path.join(root, 'link', 'x.ts'))).toBe(false);
+    try {
+      symlinkSync(outside, path.join(root, 'link'));
+      expect(await isRealPathInside(root, path.join(root, 'link', 'x.ts'))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

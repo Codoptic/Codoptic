@@ -137,6 +137,8 @@ describe('AgentRuntime workflow contracts', () => {
     const validationIndex = events.findIndex((event) => event.type === 'validation_result');
     const doneIndex = events.findIndex((event) => event.type === 'agent_done');
     expect(diffIndex).toBeGreaterThanOrEqual(0);
+    // Auto mode: the gate is a review notice, not a parked confirmation the UI must answer.
+    expect((events[diffIndex] as { awaitingConfirmation?: boolean }).awaitingConfirmation).toBe(false);
     expect(validationIndex).toBeGreaterThan(diffIndex);
     expect(doneIndex).toBeGreaterThan(validationIndex);
     expect(events.some((event) => event.type === 'structured_event' && event.event.type === 'plan.updated' && (event.event.payload as { phase?: string }).phase === 'diff_review_emitted')).toBe(true);

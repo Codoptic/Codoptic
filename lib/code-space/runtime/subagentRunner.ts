@@ -9,6 +9,13 @@ import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
+import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
+
+/** The provider's fast model, or undefined when it has none (so the main model is kept). */
+function fastModelFor(session: ProviderSession): string | undefined {
+  const fast = getProviderFastModel(session.id, session.model);
+  return fast !== session.model ? fast : undefined;
+}
 
 export type SubagentRole =
   | 'explorer'
@@ -171,7 +178,9 @@ export class SubagentRunner {
     const lane = role === 'critic' ? 'critic' : role === 'planner' ? 'plan' : role === 'explorer' || role === 'docs-reader' ? 'explore' : 'implement';
     const session = {
       ...this.session,
-      model: modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL),
+      // Explorers and planners default to the provider's fast model (the Claude Code Explore
+      // pattern); critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
+      model: modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
     const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools });
     const success = result.success !== false;

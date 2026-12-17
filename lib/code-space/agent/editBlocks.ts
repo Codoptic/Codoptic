@@ -47,17 +47,81 @@ function normalizeWs(value: string): string {
   return value.replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').trim();
 }
 
-function findFuzzySearch(haystack: string, needle: string): string | null {
-  const normalizedNeedle = normalizeWs(needle);
-  if (!normalizedNeedle) return null;
-  const lines = haystack.split('\n');
-  const needleLines = needle.replace(/\r\n/g, '\n').split('\n');
-  if (needleLines.length > lines.length) return null;
-  for (let index = 0; index <= lines.length - needleLines.length; index += 1) {
-    const slice = lines.slice(index, index + needleLines.length).join('\n');
-    if (normalizeWs(slice) === normalizedNeedle) return slice;
+function leadingWs(line: string): string {
+  return /^[ \t]*/.exec(line)?.[0] ?? '';
+}
+
+/** Common leading whitespace of the non-blank lines. */
+function commonIndent(lines: string[]): string {
+  const indents = lines.filter((line) => line.trim()).map(leadingWs);
+  if (!indents.length) return '';
+  let prefix = indents[0]!;
+  for (const indent of indents.slice(1)) {
+    while (prefix && !indent.startsWith(prefix)) prefix = prefix.slice(0, -1);
   }
-  return null;
+  return prefix;
+}
+
+export interface FuzzyMatch {
+  /** The exact text in the file that the SEARCH block stands for. */
+  slice: string;
+  /** Which tier matched, for diagnostics. */
+  tier: 'trailing-whitespace' | 'indentation' | 'whitespace';
+  /** Re-indent REPLACE from this prefix to `toIndent` (indentation tier only). */
+  fromIndent?: string;
+  toIndent?: string;
+}
+
+/**
+ * Fallback cascade when SEARCH does not match exactly (the Aider and Claude Code pattern): ignore
+ * trailing whitespace, then indentation, then all whitespace runs. Each tier must find exactly one
+ * window; an ambiguous loose match is refused rather than guessed, so a fuzzy match can never edit
+ * the wrong one of two similar blocks.
+ */
+export function findFuzzySearch(haystack: string, needle: string): FuzzyMatch | null {
+  const lines = haystack.split('\n');
+  const needleLines = needle.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  if (!needleLines.some((line) => line.trim()) || needleLines.length > lines.length) return null;
+  const window = (index: number) => lines.slice(index, index + needleLines.length);
+  const unique = (matches: (line: string[]) => boolean): number | null => {
+    let found: number | null = null;
+    for (let index = 0; index <= lines.length - needleLines.length; index += 1) {
+      if (!matches(window(index))) continue;
+      if (found !== null) return -1;
+      found = index;
+    }
+    return found;
+  };
+  const rstrip = (line: string) => line.replace(/[ \t\r]+$/, '');
+
+  const trailing = unique((slice) => slice.every((line, i) => rstrip(line) === rstrip(needleLines[i]!)));
+  if (trailing === -1) return null;
+  if (trailing !== null) return { slice: window(trailing).join('\n'), tier: 'trailing-whitespace' };
+
+  const needleIndent = commonIndent(needleLines);
+  const dedent = (line: string, indent: string) => (line.startsWith(indent) ? line.slice(indent.length) : line.trimStart());
+  const indentation = unique((slice) => {
+    const sliceIndent = commonIndent(slice);
+    return slice.every((line, i) => rstrip(dedent(line, sliceIndent)) === rstrip(dedent(needleLines[i]!, needleIndent)));
+  });
+  if (indentation === -1) return null;
+  if (indentation !== null) {
+    const slice = window(indentation);
+    return { slice: slice.join('\n'), tier: 'indentation', fromIndent: needleIndent, toIndent: commonIndent(slice) };
+  }
+
+  const normalizedNeedle = normalizeWs(needle);
+  const whitespace = unique((slice) => normalizeWs(slice.join('\n')) === normalizedNeedle);
+  if (whitespace === null || whitespace === -1) return null;
+  return { slice: window(whitespace).join('\n'), tier: 'whitespace' };
+}
+
+function reindent(text: string, fromIndent: string, toIndent: string): string {
+  if (fromIndent === toIndent) return text;
+  return text
+    .split('\n')
+    .map((line) => (!line.trim() ? line : line.startsWith(fromIndent) ? toIndent + line.slice(fromIndent.length) : toIndent + line.trimStart()))
+    .join('\n');
 }
 
 function closestLineSnippet(haystack: string, needle: string): string {
@@ -123,14 +187,23 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
     }
 
     let search = edit.search;
+    let replacement = edit.replace;
+    const crlf = nextContent.includes('\r\n');
+    if (crlf && !search.includes('\r\n')) search = search.replace(/\n/g, '\r\n');
     let occurrences = countOccurrences(nextContent, search);
     if (occurrences === 0) {
-      const fuzzy = findFuzzySearch(nextContent, search);
+      const fuzzy = findFuzzySearch(nextContent, edit.search);
       if (fuzzy) {
-        search = fuzzy;
+        // A loose match on a CRLF file ends on the last line's \r; leave it in place.
+        search = fuzzy.slice.endsWith('\r') ? fuzzy.slice.slice(0, -1) : fuzzy.slice;
         occurrences = countOccurrences(nextContent, search);
+        if (fuzzy.tier === 'indentation') replacement = reindent(replacement.replace(/\r\n/g, '\n'), fuzzy.fromIndent ?? '', fuzzy.toIndent ?? '');
+        // The matched window has no trailing newline; drop one the model added so lines do not merge or double.
+        if (/\n$/.test(edit.search) && !search.endsWith('\n')) replacement = replacement.replace(/\r?\n$/, '');
       }
     }
+    // Keep the file's own line endings.
+    if (crlf) replacement = replacement.replace(/\r?\n/g, '\r\n');
     if (occurrences === 0) {
       const closest = closestLineSnippet(nextContent, edit.search);
       diagnostics.push({
@@ -151,7 +224,9 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
       continue;
     }
 
-    nextContent = nextContent.replace(search, edit.replace);
+    // Literal splice: String.replace would expand $&, $$, $` and $' inside the new code.
+    const at = nextContent.indexOf(search);
+    nextContent = nextContent.slice(0, at) + replacement + nextContent.slice(at + search.length);
   }
 
   if (diagnostics.length) return { ok: false, diagnostics };
