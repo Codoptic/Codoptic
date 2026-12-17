@@ -30,3 +30,77 @@ export function providerKeyHint(id: ProviderId): string {
   return `${prefixes[0]} (or ${prefixes[0]}_1..N)`;
 }
 
+
+/** Server-side env var that pins each provider's endpoint, when one is configured. */
+const PROVIDER_ENDPOINT_ENV: Partial<Record<ProviderId, string[]>> = {
+  foundry: ['FOUNDRY_ENDPOINT'],
+  grok: ['GROK_API_BASE'],
+  deepseek: ['DEEPSEEK_ENDPOINT'],
+  nvidia: ['NVIDIA_ENDPOINT', 'NVIDIA_NIM_BASE_URL'],
+  openrouter: ['OPENROUTER_ENDPOINT'],
+  mistral: ['MISTRAL_ENDPOINT'],
+  freerouter: ['FREE_ROUTER_BASE_URL'],
+  openai: ['OPENAI_BASE_URL'],
+  local: ['LOCAL_LLM_BASE_URL'],
+};
+
+/** Hosts each provider's server keys may be sent to without a client-supplied key. */
+const PROVIDER_DEFAULT_HOSTS: Partial<Record<ProviderId, string[]>> = {
+  freerouter: ['free-router-mauve.vercel.app'],
+  nvidia: ['integrate.api.nvidia.com'],
+  openai: ['api.openai.com'],
+  anthropic: ['api.anthropic.com'],
+  gemini: ['generativelanguage.googleapis.com'],
+  grok: ['api.x.ai'],
+  deepseek: ['api.deepseek.com'],
+  openrouter: ['openrouter.ai'],
+  mistral: ['api.mistral.ai'],
+};
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+function hostOf(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export type EndpointResolution = { ok: true; endpoint?: string } | { ok: false; error: string };
+
+/**
+ * Pick the endpoint a provider call goes to.
+ *
+ * Root Cause vs Logic: routes took `endpoint` from the request body and paired it with the
+ * server's pooled key, so any page that could reach the API could aim a request at its own host
+ * and receive the key in the Authorization header. A client endpoint is now honoured only when
+ * the client also sent its own key, or when it points at a host the server already trusts for
+ * that provider (its configured env endpoint, its public default, or loopback for `local`).
+ */
+export function resolveProviderEndpoint(
+  id: ProviderId,
+  clientEndpoint?: string | null,
+  clientApiKey?: string | null,
+  env: Record<string, string | undefined> = process.env,
+): EndpointResolution {
+  const configured = (PROVIDER_ENDPOINT_ENV[id] ?? []).map((name) => env[name]?.trim()).find(Boolean);
+  const requested = clientEndpoint?.trim();
+  if (!requested) return { ok: true, endpoint: configured || undefined };
+
+  const host = hostOf(requested);
+  if (!host) return { ok: false, error: 'Endpoint must be an http(s) URL.' };
+  if (clientApiKey?.trim()) return { ok: true, endpoint: requested };
+
+  const trusted = new Set<string>(PROVIDER_DEFAULT_HOSTS[id] ?? []);
+  const configuredHost = configured ? hostOf(configured) : null;
+  if (configuredHost) trusted.add(configuredHost);
+  if (id === 'local' && LOOPBACK.has(host)) return { ok: true, endpoint: requested };
+  if (trusted.has(host)) return { ok: true, endpoint: requested };
+  return {
+    ok: false,
+    error: `A custom ${id} endpoint needs its own API key in the request; server keys are only sent to the configured ${id} endpoint.`,
+  };
+}

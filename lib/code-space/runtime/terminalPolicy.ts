@@ -1,3 +1,4 @@
+import { redactSecretText } from '@/lib/security/secrets';
 export interface TerminalCommand {
   kind:
     | 'explore'
@@ -29,9 +30,7 @@ export function isCircuitBreakerTerminalCommand(command: TerminalCommand): boole
 }
 
 export function redactTerminalOutput(output: string): string {
-  return output
-    .replace(/(api[_-]?key|token|secret|password|authorization|cookie)=\S+/gi, '$1=[REDACTED]')
-    .replace(/\b(sk-[a-z0-9_-]{12,}|ghp_[a-z0-9_]{20,}|xox[baprs]-[a-z0-9-]{20,})\b/gi, '[REDACTED]');
+  return redactSecretText(output);
 }
 
 export function formatCommand(command: TerminalCommand): string {

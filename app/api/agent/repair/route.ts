@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
-import { validateWithRetry, resolveProviderApiKey, providerKeyHint } from '@/lib/agent/providers';
+import { validateWithRetry, resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { tryRepair } from '@/lib/agent/planning/repair';
 import { makeSseStream } from '@/lib/util/stream';
 import { methodNotAllowedResponse } from '@/lib/util/http';
@@ -44,22 +44,11 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-
-  const endpoint =
-    cfg.endpoint?.trim() ||
-    (cfg.provider === 'foundry'
-      ? process.env.FOUNDRY_ENDPOINT
-      : cfg.provider === 'grok'
-      ? process.env.GROK_API_BASE
-      : cfg.provider === 'deepseek'
-      ? process.env.DEEPSEEK_ENDPOINT
-      : cfg.provider === 'nvidia'
-      ? process.env.NVIDIA_ENDPOINT
-      : cfg.provider === 'openrouter'
-      ? process.env.OPENROUTER_ENDPOINT
-      : cfg.provider === 'mistral'
-      ? process.env.MISTRAL_ENDPOINT
-      : undefined);
+  const endpointCheck = resolveProviderEndpoint(cfg.provider, cfg.endpoint, cfg.apiKey);
+  if (!endpointCheck.ok) {
+    return new Response(JSON.stringify({ error: endpointCheck.error }), { status: 400 });
+  }
+  const endpoint = endpointCheck.endpoint;
 
   const session = { id: cfg.provider, model: cfg.model, apiKey, endpoint };
   const { stream, send, close } = makeSseStream();

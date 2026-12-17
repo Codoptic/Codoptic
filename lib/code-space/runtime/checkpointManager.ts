@@ -17,11 +17,20 @@ export interface FileCheckpoint {
   snapshotRef: string;
   files: CheckpointFileSnapshot[];
   createdAt: number;
+  /** Resolved project root the snapshot was taken from; restore refuses any other root. */
+  projectRoot?: string;
+}
+
+/** The only directory checkpoint snapshots are written to or read from. */
+export function checkpointDir(): string {
+  return path.join(os.tmpdir(), 'code-space-checkpoints');
 }
 
 function resolveInside(root: string, relativePath: string): string {
   const target = path.resolve(root, relativePath);
-  if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
+  // A snapshot entry may never name the project root itself: restore of a "did not exist"
+  // entry deletes the target, so "" or "src/.." would otherwise wipe the project.
+  if (target === root || !target.startsWith(`${root}${path.sep}`)) {
     throw new Error(`Checkpoint path escapes project root: ${relativePath}`);
   }
   return target;
@@ -67,10 +76,11 @@ export async function createFileCheckpoint({
     snapshotRef: '',
     files: snapshots,
     createdAt,
+    projectRoot: guarded.resolved,
   };
-  const checkpointDir = path.join(os.tmpdir(), 'code-space-checkpoints');
-  await fs.mkdir(checkpointDir, { recursive: true });
-  checkpoint.snapshotRef = path.join(checkpointDir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
+  const dir = checkpointDir();
+  await fs.mkdir(dir, { recursive: true });
+  checkpoint.snapshotRef = path.join(dir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
   await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), 'utf8');
   return checkpoint;
 }
@@ -106,17 +116,27 @@ export async function createCheckpointFromSnapshots({
     snapshotRef: '',
     files: snapshots,
     createdAt,
+    projectRoot: guarded.resolved,
   };
-  const checkpointDir = path.join(os.tmpdir(), 'code-space-checkpoints');
-  await fs.mkdir(checkpointDir, { recursive: true });
-  checkpoint.snapshotRef = path.join(checkpointDir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
+  const dir = checkpointDir();
+  await fs.mkdir(dir, { recursive: true });
+  checkpoint.snapshotRef = path.join(dir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
   await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), 'utf8');
   return checkpoint;
 }
 
 /** Load a persisted checkpoint snapshot from disk. */
 export async function loadFileCheckpoint(snapshotRef: string): Promise<FileCheckpoint> {
-  return JSON.parse(await fs.readFile(snapshotRef, 'utf8')) as FileCheckpoint;
+  // Root Cause vs Logic: callers passed a client-supplied ref straight to readFile, so any JSON
+  // file on disk could be "restored" into a project. Only snapshot files in checkpointDir() load.
+  const dir = path.resolve(checkpointDir());
+  const ref = path.resolve(snapshotRef);
+  if (path.dirname(ref) !== dir || !/^checkpoint-[\w-]+\.json$/.test(path.basename(ref))) {
+    throw new Error('Checkpoint reference is not a Code Space snapshot.');
+  }
+  const parsed = JSON.parse(await fs.readFile(ref, 'utf8')) as FileCheckpoint;
+  if (!parsed || !Array.isArray(parsed.files)) throw new Error('Checkpoint snapshot is malformed.');
+  return parsed;
 }
 
 /**
@@ -126,8 +146,13 @@ export async function loadFileCheckpoint(snapshotRef: string): Promise<FileCheck
 export async function restoreFileCheckpoint(projectRoot: string, checkpoint: FileCheckpoint): Promise<string[]> {
   const guarded = guardPath(projectRoot);
   if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
-  for (const file of checkpoint.files) {
-    const target = resolveInside(guarded.resolved, file.path);
+  if (checkpoint.projectRoot && path.resolve(checkpoint.projectRoot) !== guarded.resolved) {
+    throw new Error('Checkpoint belongs to a different project root.');
+  }
+  // Validate every target before touching disk so a bad entry cannot leave a half-restore.
+  const targets = checkpoint.files.map((file) => resolveInside(guarded.resolved, file.path));
+  for (const [index, file] of checkpoint.files.entries()) {
+    const target = targets[index]!;
     if (!file.existed) {
       await fs.rm(target, { force: true });
       continue;

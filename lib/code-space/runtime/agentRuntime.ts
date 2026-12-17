@@ -6,7 +6,7 @@ import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { classifyCodeSpaceIntent } from '@/lib/code-space/core';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { ProviderSession } from '@/lib/agent/providers';
-import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
+import { resolveProviderApiKey, resolveProviderEndpoint } from '@/lib/agent/providers/credentials';
 import { collectPoolKeys, loadWorkspaceEnv, POOL_PREFIXES } from '@/lib/agent/providers/keyPool';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
@@ -1401,9 +1401,11 @@ function requiresBrowserEvidence(prompt: string, filesChanged: string[]): boolea
 async function resolveProviderCredentials(root: string, request: AgentRuntimeRequest): Promise<{ apiKey: string; endpoint?: string }> {
   // Root Cause vs Logic: OPENAI_BASE_URL used to leak into every provider, sending FreeRouter or
   // NIM traffic to the OpenAI endpoint. Only an explicit request endpoint overrides a provider.
-  const endpoint = request.endpoint || (request.providerId === 'openai' ? process.env.OPENAI_BASE_URL : undefined);
-  if (request.apiKey) return { apiKey: request.apiKey, endpoint };
   const providerId = request.providerId ?? 'freerouter';
+  const endpointCheck = resolveProviderEndpoint(providerId, request.endpoint, request.apiKey);
+  if (!endpointCheck.ok) throw new Error(endpointCheck.error);
+  const endpoint = endpointCheck.endpoint;
+  if (request.apiKey) return { apiKey: request.apiKey, endpoint };
   const fromApp = resolveProviderApiKey(providerId);
   if (fromApp) return { apiKey: fromApp, endpoint };
   // Last resort: keys stored in the edited workspace's own .env files.

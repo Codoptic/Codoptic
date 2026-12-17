@@ -11,7 +11,7 @@ import { OpenRouterProvider } from './openrouter';
 import { FreeRouterProvider } from './freerouter';
 import { FallbackProvider, freeRouterToNimModel } from './fallback';
 import { collectPoolKeys, codopticEnv, POOL_PREFIXES } from './keyPool';
-export { resolveProviderApiKey, providerKeyHint, PROVIDER_POOL } from './credentials';
+export { resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint, PROVIDER_POOL } from './credentials';
 import type {
   Provider,
   ProviderId,

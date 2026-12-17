@@ -1,8 +1,7 @@
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
+import { loadFileCheckpoint, restoreFileCheckpoint } from '@/lib/code-space/runtime/checkpointManager';
 
 export const runtime = 'nodejs';
 
@@ -14,30 +13,6 @@ const Body = z.discriminatedUnion('action', [
   }),
 ]);
 
-interface CheckpointFileSnapshot {
-  path: string;
-  content: string | null;
-  existed: boolean;
-}
-
-interface FileCheckpoint {
-  id: string;
-  projectId: string;
-  runId?: string;
-  reason: string;
-  snapshotRef: string;
-  files: CheckpointFileSnapshot[];
-  createdAt: number;
-}
-
-function resolveInside(root: string, relativePath: string): string {
-  const target = path.resolve(root, relativePath);
-  if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
-    throw new Error(`Checkpoint path escapes project root: ${relativePath}`);
-  }
-  return target;
-}
-
 export async function POST(req: Request) {
   const json = await req.json().catch(() => ({}));
   const parsed = Body.safeParse(json);
@@ -46,30 +21,25 @@ export async function POST(req: Request) {
   const guarded = guardPath(parsed.data.rootPath);
   if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid project root' }, { status: 400 });
 
+  let checkpoint;
   try {
-    const raw = await fs.readFile(parsed.data.checkpointRef, 'utf8');
-    const checkpoint = JSON.parse(raw) as FileCheckpoint;
-    const restored: Array<{ path: string; action: 'restored' | 'deleted' }> = [];
-
-    for (const file of [...checkpoint.files].reverse()) {
-      const target = resolveInside(guarded.resolved, file.path);
-      if (file.existed) {
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, file.content ?? '', 'utf8');
-        restored.push({ path: file.path, action: 'restored' });
-      } else {
-        await fs.rm(target, { force: true, recursive: true });
-        restored.push({ path: file.path, action: 'deleted' });
-      }
-    }
-
+    // Only snapshot files inside the checkpoint directory load; anything else is a client error.
+    checkpoint = await loadFileCheckpoint(parsed.data.checkpointRef);
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+  }
+  try {
+    const existedBefore = new Map(checkpoint.files.map((file) => [file.path, file.existed]));
+    const files = await restoreFileCheckpoint(guarded.resolved, checkpoint);
     return NextResponse.json({
       checkpointId: checkpoint.id,
       status: 'restored',
-      restored,
+      restored: files.map((file) => ({ path: file, action: existedBefore.get(file) ? 'restored' : 'deleted' })),
       restoredAt: Date.now(),
     });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    const message = error instanceof Error ? error.message : String(error);
+    const status = /escapes project root|different project root/.test(message) ? 400 : 500;
+    return NextResponse.json({ error: message }, { status });
   }
 }

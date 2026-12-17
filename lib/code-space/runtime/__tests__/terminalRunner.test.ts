@@ -38,3 +38,15 @@ describe('TerminalRunner', () => {
     expect(chunks.some((chunk) => chunk.stream === 'stderr' && chunk.chunk.includes('err'))).toBe(true);
   });
 });
+
+describe('terminal runner hardening', () => {
+  it('clamps timeouts and confines cwd', async () => {
+    const { clampCommandTimeout, resolveCommandCwd } = await import('../terminalRunner');
+    expect(clampCommandTimeout(undefined)).toBe(120_000);
+    expect(clampCommandTimeout(10_000_000)).toBe(600_000);
+    expect(clampCommandTimeout(5)).toBe(1_000);
+    expect(resolveCommandCwd('/a/b', 'src')).toBe('/a/b/src');
+    expect(resolveCommandCwd('/a/b', '../c')).toBeNull();
+    expect(resolveCommandCwd('/a/b', '/etc')).toBeNull();
+  });
+});

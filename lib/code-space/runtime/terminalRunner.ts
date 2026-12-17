@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { formatCommand, isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, redactTerminalOutput, type TerminalCommand } from './terminalPolicy';
 import { wrapSandboxedCommand } from './sandboxRuntime';
 
@@ -13,6 +15,42 @@ export interface TerminalChunk {
   stream: 'stdout' | 'stderr';
   chunk: string;
   command: string;
+}
+
+/** Default and ceiling for one command, matching Claude Code's Bash tool (2 min / 10 min). */
+export const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
+export const MAX_COMMAND_TIMEOUT_MS = 600_000;
+const KILL_GRACE_MS = 3_000;
+
+export function clampCommandTimeout(value?: number): number {
+  if (!Number.isFinite(value) || !value || value <= 0) return DEFAULT_COMMAND_TIMEOUT_MS;
+  return Math.min(MAX_COMMAND_TIMEOUT_MS, Math.max(1_000, Math.floor(value)));
+}
+
+/** Resolve a command's cwd and refuse any that leaves the project root. */
+export function resolveCommandCwd(root: string, cwd?: string): string | null {
+  const base = path.resolve(root);
+  if (!cwd) return base;
+  const target = path.resolve(base, cwd);
+  return target === base || target.startsWith(`${base}${path.sep}`) ? target : null;
+}
+
+/**
+ * Signal the child's whole process group. `npm test` spawns node which spawns workers; a plain
+ * child.kill only reached npm and left the workers running after a timeout or Stop.
+ */
+function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform !== 'win32') process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 export class TerminalRunner {
@@ -54,6 +92,17 @@ export class TerminalRunner {
       };
     }
 
+    const cwd = resolveCommandCwd(root, command.cwd);
+    if (!cwd) {
+      return {
+        command: displayCommand,
+        status: 'skipped',
+        output: `Command refused: working directory "${command.cwd}" is outside the project root.`,
+        durationMs: Date.now() - startedAt,
+      };
+    }
+    const timeoutMs = clampCommandTimeout(command.timeoutMs);
+
     const outputParts: string[] = [];
     const maxBuffer = 1024 * 1024 * 12;
     let collectedBytes = 0;
@@ -69,17 +118,26 @@ export class TerminalRunner {
     return new Promise<TerminalRunResult>((resolve) => {
       const sandboxed = wrapSandboxedCommand(command.command, command.args, root);
       const child = spawn(sandboxed.command, sandboxed.args, {
-        cwd: command.cwd ?? root,
-        env: { ...process.env },
+        cwd,
+        env: scrubbedChildEnv(),
+        // Own process group so timeout/Stop can signal every descendant at once.
+        detached: process.platform !== 'win32',
       });
+
+      let escalation: NodeJS.Timeout | undefined;
+      const terminate = () => {
+        killTree(child, 'SIGTERM');
+        escalation ??= setTimeout(() => killTree(child, 'SIGKILL'), KILL_GRACE_MS);
+        escalation.unref?.();
+      };
 
       const timeout = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGTERM');
-      }, command.timeoutMs ?? 120_000);
+        terminate();
+      }, timeoutMs);
 
       const abort = () => {
-        child.kill('SIGTERM');
+        terminate();
       };
       signal?.addEventListener('abort', abort, { once: true });
 
@@ -92,6 +150,7 @@ export class TerminalRunner {
 
       child.on('error', (error) => {
         clearTimeout(timeout);
+        if (escalation) clearTimeout(escalation);
         signal?.removeEventListener('abort', abort);
         const output = redactTerminalOutput([...outputParts, error.message].filter(Boolean).join('\n').trim() || command.reason);
         resolve({
@@ -104,8 +163,9 @@ export class TerminalRunner {
 
       child.on('close', (code) => {
         clearTimeout(timeout);
+        if (escalation) clearTimeout(escalation);
         signal?.removeEventListener('abort', abort);
-        const timeoutMessage = timedOut ? `\nCommand timed out after ${command.timeoutMs ?? 120_000}ms.` : '';
+        const timeoutMessage = timedOut ? `\nCommand timed out after ${timeoutMs}ms.` : '';
         const clippedMessage = collectedBytes > maxBuffer ? '\n[Output exceeded terminal buffer and was truncated.]' : '';
         const output = redactTerminalOutput(`${outputParts.join('').trim()}${timeoutMessage}${clippedMessage}`.trim() || command.reason);
         resolve({

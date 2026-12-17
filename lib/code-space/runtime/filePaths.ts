@@ -1,3 +1,4 @@
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { normalizeIgnoredFolders } from '@/lib/agent/repo/repoScanner';
 import { defaultRepoPath, guardPath } from '@/lib/security/pathGuard';
@@ -7,6 +8,7 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bm
 export function resolveCodeSpaceChild(
   rootPath: string,
   relativePath = '',
+  opts: { allowRoot?: boolean } = {},
 ): { ok: true; root: string; child: string; rel: string } | { ok: false; error: string } {
   const rootGuard = guardPath(rootPath || defaultRepoPath());
   if (!rootGuard.ok) return { ok: false, error: rootGuard.reason ?? 'Invalid root path' };
@@ -16,7 +18,38 @@ export function resolveCodeSpaceChild(
   if (child !== rootGuard.resolved && !child.startsWith(`${rootGuard.resolved}${path.sep}`)) {
     return { ok: false, error: 'File path escapes project root' };
   }
-  return { ok: true, root: rootGuard.resolved, child, rel: normalized };
+  // Root Cause vs Logic: "src/.." and "./." survived segment normalisation and resolved to the
+  // project root, so delete/rename could remove or move the whole project. Mutating callers pass
+  // allowRoot:false, and `rel` is always derived from the resolved path, never the raw input.
+  if (opts.allowRoot === false && child === rootGuard.resolved) {
+    return { ok: false, error: 'This action cannot target the project root.' };
+  }
+  const rel = path.relative(rootGuard.resolved, child).split(path.sep).join('/');
+  return { ok: true, root: rootGuard.resolved, child, rel };
+}
+
+/**
+ * Symlink-aware containment: the real location of `child` (or of its deepest existing
+ * ancestor) must stay inside the real root. Use before any write, delete or rename.
+ */
+export async function isRealPathInside(root: string, child: string): Promise<boolean> {
+  let realRoot: string;
+  try {
+    realRoot = await fs.realpath(root);
+  } catch {
+    return false;
+  }
+  let probe = child;
+  for (;;) {
+    try {
+      const real = await fs.realpath(probe);
+      return real === realRoot || real.startsWith(`${realRoot}${path.sep}`);
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return false;
+      probe = parent;
+    }
+  }
 }
 
 export function isCodeSpaceImagePath(filePath: string): boolean {

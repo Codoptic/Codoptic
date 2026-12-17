@@ -12,6 +12,8 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { resolveProviderEndpoint } from '@/lib/agent/providers/credentials';
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 
 const execFileAsync = promisify(execFile);
 
@@ -210,9 +212,16 @@ export async function buildKnowledgeGraph(
     String(options.maxFiles ?? 4000),
   ];
   if (options.semantic) args.push('--semantic');
-  const env = { ...process.env };
-  if (options.foundry?.apiKey) env.FOUNDRY_API_KEY = options.foundry.apiKey;
-  if (options.foundry?.endpoint) env.FOUNDRY_ENDPOINT = options.foundry.endpoint;
+  // Only the Foundry credentials the builder needs cross into the Python child.
+  const env = scrubbedChildEnv(process.env, {
+    FOUNDRY_API_KEY: options.foundry?.apiKey || (options.foundry?.endpoint ? undefined : process.env.FOUNDRY_API_KEY),
+  });
+  if (options.foundry?.endpoint) {
+    // Never pair a client-chosen host with the server's Foundry key.
+    const check = resolveProviderEndpoint('foundry', options.foundry.endpoint, options.foundry.apiKey);
+    if (!check.ok) throw new Error(check.error);
+    if (check.endpoint) env.FOUNDRY_ENDPOINT = check.endpoint;
+  }
   if (options.foundry?.model) env.FOUNDRY_MODEL = options.foundry.model;
 
   const { stdout } = await execFileAsync('python3', args, {

@@ -40,3 +40,6 @@ __pycache__/
 .pytest_cache/
 graphify-out/
 mcp.json
+
+# Test fixtures created under the repo (path guard blocks /var tmpdirs)
+.tmp-*/

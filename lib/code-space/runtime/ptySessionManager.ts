@@ -1,3 +1,4 @@
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { randomUUID } from 'node:crypto';
 import * as pty from '@lydell/node-pty';
 import os from 'node:os';
@@ -72,11 +73,8 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24): PtySes
     cols,
     rows,
     cwd: rootPath,
-    env: {
-      ...process.env,
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-    } as Record<string, string>,
+    // The interactive terminal runs in the edited project; it must not inherit Codoptic's own keys.
+    env: scrubbedChildEnv(process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor' }) as Record<string, string>,
   });
 
   const session: PtySession = {

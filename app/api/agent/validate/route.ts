@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
-import { makeProvider, resolveProviderApiKey, providerKeyHint } from '@/lib/agent/providers';
+import { makeProvider, resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { methodNotAllowedResponse } from '@/lib/util/http';
 
 export const runtime = 'nodejs';
@@ -40,21 +40,9 @@ export async function POST(req: Request) {
     });
   }
   try {
-    const endpoint =
-      cfg.endpoint?.trim() ||
-      (cfg.provider === 'foundry'
-        ? process.env.FOUNDRY_ENDPOINT
-        : cfg.provider === 'grok'
-        ? process.env.GROK_API_BASE
-        : cfg.provider === 'deepseek'
-        ? process.env.DEEPSEEK_ENDPOINT
-        : cfg.provider === 'nvidia'
-        ? process.env.NVIDIA_ENDPOINT
-        : cfg.provider === 'openrouter'
-        ? process.env.OPENROUTER_ENDPOINT
-        : cfg.provider === 'mistral'
-        ? process.env.MISTRAL_ENDPOINT
-        : undefined);
+    const endpointCheck = resolveProviderEndpoint(cfg.provider, cfg.endpoint, cfg.apiKey);
+    if (!endpointCheck.ok) return NextResponse.json({ ok: false, error: endpointCheck.error });
+    const endpoint = endpointCheck.endpoint;
     const provider = makeProvider(cfg.provider, {
       apiKey,
       endpoint,

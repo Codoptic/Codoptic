@@ -4,7 +4,7 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
-import { resolveCodeSpaceChild } from '@/lib/code-space/runtime/filePaths';
+import { resolveCodeSpaceChild, isRealPathInside } from '@/lib/code-space/runtime/filePaths';
 
 export const runtime = 'nodejs';
 
@@ -107,8 +107,12 @@ export async function POST(req: Request) {
   const parsed = Body.safeParse(json);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
 
-  const resolved = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.path);
+  const mutating = parsed.data.action !== 'read';
+  const resolved = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.path, { allowRoot: !mutating });
   if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: 400 });
+  if (!(await isRealPathInside(resolved.root, resolved.child))) {
+    return NextResponse.json({ error: 'File path resolves outside the project root (symlink).' }, { status: 400 });
+  }
 
   if (parsed.data.action === 'read') {
     try {
@@ -145,8 +149,11 @@ export async function POST(req: Request) {
   }
 
   if (parsed.data.action === 'rename' || parsed.data.action === 'duplicate') {
-    const target = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.nextPath);
+    const target = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.nextPath, { allowRoot: false });
     if (!target.ok) return NextResponse.json({ error: target.error }, { status: 400 });
+    if (!(await isRealPathInside(target.root, target.child))) {
+      return NextResponse.json({ error: 'Target path resolves outside the project root (symlink).' }, { status: 400 });
+    }
     try {
       await fs.mkdir(path.dirname(target.child), { recursive: true });
       if (parsed.data.action === 'rename') {

@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { redactSecretText } from '@/lib/security/secrets';
 import type { StoredAgentEvent } from '@/lib/code-space/domain';
 import { createAgentEvent, encodeSseEvent, type AgentEvent, type AgentEventType } from './events';
 
@@ -30,7 +31,8 @@ function storeRoot(): string {
 function redactSecrets(value: unknown, keyHint = ''): unknown {
   if (typeof value === 'string') {
     if (SECRET_KEY_PATTERN.test(keyHint) || SECRET_VALUE_PATTERN.test(value)) return '[REDACTED]';
-    return value;
+    // Tool output and model text can quote a server key mid-sentence; scrub it in place.
+    return redactSecretText(value);
   }
   if (Array.isArray(value)) return value.map((item) => redactSecrets(item, keyHint));
   if (value && typeof value === 'object') {
