@@ -58,6 +58,7 @@ import { evaluateUserHook } from './userHooks';
 import { executeFreeRouterTool, executeResearchWeb, FREE_ROUTER_TOOL_NAMES, FREE_ROUTER_TOOL_SPECS, type FreeRouterToolHost } from './freeRouterTools';
 import { isSecretFilePath } from './repoMap';
 import { loadMcpConfig } from './mcpRuntime';
+import { splitCommandLine } from './commandLine';
 
 export interface LedgerEntry {
   beforeContent: string;
@@ -326,7 +327,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'run_command',
     description: 'Run a workspace command (tests, typecheck, build, lint, grep, ls, etc.) and capture output. Destructive or network-mutating commands are gated and require approval.',
-    inputSchema: { type: 'object', properties: { command: { type: 'string' }, args: { type: 'array', items: { type: 'string' } }, cwd: { type: 'string' }, reason: { type: 'string' }, timeoutMs: { type: 'number' } }, required: ['command', 'reason'] },
+    inputSchema: { type: 'object', properties: { command: { type: 'string', description: 'Program to run, e.g. "npm" or "node". No shell: pipes, redirects and && are not supported.' }, args: { type: 'array', items: { type: 'string' }, description: 'Arguments, e.g. ["test"] or ["--test", "test/a.test.mjs"].' }, cwd: { type: 'string' }, reason: { type: 'string' }, timeoutMs: { type: 'number' } }, required: ['command', 'reason'] },
   },
   { name: 'terminal_start', description: 'Start an interactive PTY terminal session in the workspace.', inputSchema: { type: 'object', properties: { cwd: { type: 'string' }, cols: { type: 'number' }, rows: { type: 'number' } } } },
   { name: 'terminal_write', description: 'Write stdin bytes to an interactive terminal session.', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, data: { type: 'string' } }, required: ['sessionId', 'data'] } },
@@ -1436,9 +1437,21 @@ export class ToolExecutor {
   }
 
   private async runCommand(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
-    const commandName = str(call.input.command);
+    let commandName = str(call.input.command).trim();
     if (!commandName) return { content: 'run_command requires "command".', isError: true };
-    const args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
+    let args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
+    if (!args.length && /\s|[|&;<>`]/.test(commandName)) {
+      const split = splitCommandLine(commandName);
+      if (!split.ok) {
+        return {
+          content: `run_command runs one program without a shell, so ${split.reason} is not supported. Run a single program with its arguments (for example command "npm", args ["test"]), and make separate calls instead of pipes, redirects or &&.`,
+          isError: true,
+          recoverable: true,
+        };
+      }
+      commandName = split.command;
+      args = split.args;
+    }
     const command: TerminalCommand = {
       kind: 'shell',
       command: commandName,

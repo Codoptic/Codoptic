@@ -326,11 +326,11 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register(
     baseTool({
       name: 'run_command',
-      description: 'Run terminal commands in the workspace for comprehensive repository exploration, file operations, scripts, and validation. Agents may use grep/rg, find, ls, pwd, cd via cwd, mkdir, cp, mv, rm, touch, git status/diff, npm/pnpm/yarn/bun scripts, python/python3, shell script activation, and stack-specific test/build commands when needed; destructive or network-mutating commands are still detected by terminal policy and require explicit approval.',
+      description: 'Run one program in the workspace without a shell: put the program in command and its arguments in args (command "npm", args ["test"]). Use cwd instead of cd; make separate calls instead of pipes, redirects or &&. Suitable for git status/diff, npm/pnpm/yarn/bun scripts, node, python3, ls, mkdir and stack-specific test/build commands. Destructive, install, push and network-mutating commands are gated by terminal policy.',
       inputSchema: objectSchema(
         {
-          command: { type: 'string' },
-          args: { type: 'array', items: { type: 'string' } },
+          command: { type: 'string', description: 'Program name only, e.g. "npm".' },
+          args: { type: 'array', items: { type: 'string' }, description: 'Arguments, e.g. ["test"].' },
           cwd: { type: 'string' },
           reason: { type: 'string' },
           timeoutMs: { type: 'number' },

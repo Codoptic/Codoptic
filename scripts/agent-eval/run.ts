@@ -58,8 +58,9 @@ const SCENARIOS: Scenario[] = [
       'Add a configurable low-stock threshold to src/inventory.mjs so available() callers can detect SKUs that need reordering, and expose it through placeOrder in src/orders.mjs.',
     checks: [
       { id: 'no-agent-error', phase: 0, run: checks.noAgentError },
-      { id: 'plan-has-base-sections', phase: 0, run: (r) => checks.planHasSections(r, ['Summary', 'Definition of Done']) },
-      { id: 'plan-has-approaches', phase: 2, run: (r) => checks.planHasSections(r, ['Candidate Approaches']) },
+      // The planner's contract (planningEngine REQUIRED_PLAN_SECTIONS); approach menus and DoD runbooks are deliberately hidden.
+      { id: 'plan-has-base-sections', phase: 0, run: (r) => checks.planHasSections(r, ['Summary', 'Intent, Scope, and Non-Goals', 'Validation Plan']) },
+      { id: 'plan-has-file-plan', phase: 2, run: (r) => checks.planHasSections(r, ['Repository Evidence Reviewed', 'File-Level Change Plan', 'Implementation Milestones']) },
       { id: 'knowledge-graph-built', phase: 4, run: checks.knowledgeGraphReady },
     ],
   },

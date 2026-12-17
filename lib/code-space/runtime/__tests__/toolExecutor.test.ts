@@ -526,3 +526,17 @@ describe('read_file limits', () => {
     expect(page.content).toMatch(/continue with startLine=401/);
   });
 });
+
+describe('run_command command lines', () => {
+  it('runs a whole command line, gates a split shell, and explains pipes', async () => {
+    const executor = new ToolExecutor();
+    const ok = await executor.execute(call('run_command', { command: 'node --version', reason: 'check' }), makeContext([]));
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content).toMatch(/v\d+\./);
+    const gated = await executor.execute(call('run_command', { command: "sh -c 'echo hi'", reason: 'x' }), makeContext([]));
+    expect(gated.content).toMatch(/gated by terminal policy/);
+    const piped = await executor.execute(call('run_command', { command: 'ls | wc -l', reason: 'x' }), makeContext([]));
+    expect(piped.recoverable).toBe(true);
+    expect(piped.content).toMatch(/without a shell/);
+  });
+});

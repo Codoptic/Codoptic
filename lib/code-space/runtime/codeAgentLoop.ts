@@ -443,7 +443,7 @@ export class CodeAgentLoop {
         error: result.isError && !result.recoverable ? result.content : undefined,
         recoverable: result.isError && result.recoverable ? true : undefined,
       });
-      await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command });
+      await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
       toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError });
       // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
       // calling the model. A successful pause tool now ends the loop, like attempt_completion.
