@@ -15,6 +15,8 @@ import { MissionBoard } from './MissionBoard';
 import { SessionListSection } from './SessionListSection';
 import { FileMentionInput } from './FileMentionInput';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
+import { ToolApprovalCard } from './ToolApprovalCard';
+import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
 import type { CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
@@ -30,6 +32,9 @@ export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access
 
 interface AgentPanelProps {
   session: CodeSpaceAgentSession | null;
+  /** Tool calls parked for a human decision in the active run. */
+  pendingApprovals?: PendingToolApproval[];
+  onApprovalResolved?: (toolCallId: string) => void;
   sessions: CodeSpaceAgentSession[];
   projectKnowledgeGraph?: CodeSpaceAgentSession['knowledgeGraph'] | null;
   activeProjectName?: string;
@@ -308,6 +313,8 @@ function ExplorationSummary({
 
 export function AgentPanel({
   session,
+  pendingApprovals = [],
+  onApprovalResolved,
   sessions,
   projectKnowledgeGraph,
   activeProjectName,
@@ -675,6 +682,7 @@ export function AgentPanel({
           onDeleteSession={onDeleteSession}
         />
         </div>
+        <ToolApprovalCard approvals={pendingApprovals} onResolved={(toolCallId) => onApprovalResolved?.(toolCallId)} />
         <div className={hasClarifyingQuestions ? 'min-h-0 flex-1' : undefined}>
         <PlanClarificationPanel
           questions={session?.clarifyingQuestions ?? []}

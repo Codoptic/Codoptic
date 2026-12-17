@@ -1,0 +1,120 @@
+'use client';
+
+import React, { useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
+import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
+
+interface ToolApprovalCardProps {
+  approvals: PendingToolApproval[];
+  /** Called after the server accepted a decision, so the parent can drop the card at once. */
+  onResolved: (toolCallId: string) => void;
+}
+
+type Decision = 'once' | 'session' | 'reject';
+
+async function sendDecision(toolCallId: string, decision: Decision): Promise<void> {
+  const id = encodeURIComponent(toolCallId);
+  const res =
+    decision === 'reject'
+      ? await fetch(`/api/code-space/tool-calls/${id}/reject`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Rejected in Code Space' }),
+        })
+      : await fetch(`/api/code-space/tool-calls/${id}/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: decision }),
+        });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string | { message?: string } };
+    const message = typeof data.error === 'string' ? data.error : data.error?.message;
+    throw new Error(message || `Decision failed (${res.status})`);
+  }
+}
+
+/**
+ * Approval gate for parked tool calls. Without it, approval-gated runs had no way to continue:
+ * the runtime parked run_command or edit_file and waited until it timed out.
+ */
+export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProps) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!approvals.length) return null;
+
+  const decide = async (toolCallId: string, decision: Decision) => {
+    setBusy(toolCallId);
+    setError(null);
+    try {
+      await sendDecision(toolCallId, decision);
+      onResolved(toolCallId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section
+      data-testid="tool-approval-card"
+      aria-label="Actions waiting for your approval"
+      aria-live="polite"
+      className="shrink-0 rounded border border-[#9e6a03] bg-[#1c1708] p-3"
+    >
+      <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#d29922]">
+        <ShieldAlert size={14} aria-hidden="true" />
+        <span>{approvals.length === 1 ? 'Waiting for your approval' : `${approvals.length} actions waiting for approval`}</span>
+      </div>
+      <ul className="flex flex-col gap-3">
+        {approvals.map((item) => {
+          const disabled = busy !== null;
+          return (
+            <li key={item.toolCallId} className="flex flex-col gap-2">
+              <div className="text-xs text-[#e6edf3]">
+                <span className="font-semibold">{item.tool}</span>
+                <code className="mt-1 block max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9]">
+                  {item.target}
+                </code>
+                <p className="mt-1 text-[11px] text-[#8b949e]">{item.reason}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void decide(item.toolCallId, 'once')}
+                  className="rounded bg-[#238636] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2ea043] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                >
+                  {busy === item.toolCallId ? 'Sending…' : 'Approve'}
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void decide(item.toolCallId, 'session')}
+                  title="Also allow this exact action again for the rest of this run"
+                  className="rounded border border-[#30363d] px-2.5 py-1 text-xs text-[#c9d1d9] hover:bg-[#21262d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                >
+                  Approve for this run
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void decide(item.toolCallId, 'reject')}
+                  className="rounded border border-[#30363d] px-2.5 py-1 text-xs text-[#f85149] hover:bg-[#21262d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                >
+                  Reject
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {error && (
+        <p role="alert" className="mt-2 text-[11px] text-[#f85149]">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}

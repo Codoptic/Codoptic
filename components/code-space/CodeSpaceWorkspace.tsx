@@ -64,6 +64,7 @@ import {
 import { BottomPanel } from '@/components/code-space/BottomPanel';
 import { CodeSpaceMarkdownPreview } from '@/components/code-space/CodeSpaceMarkdownPreview';
 import { CodeSpaceTabActions } from '@/components/code-space/CodeSpaceTabActions';
+import { reduceToolApprovals, type PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import {
     deleteCodeSpaceProject,
     deleteCodeSpaceSession,
@@ -472,6 +473,7 @@ export function CodeSpaceWorkspace() {
   const [knowledgeGraphModalOpen, setKnowledgeGraphModalOpen] = useState(false);
   const agentAbortRef = useRef<AbortController | null>(null);
   const lastRunIdRef = useRef<string | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<PendingToolApproval[]>([]);
   const lastEventIdRef = useRef<string | null>(null);
   const runningSessionIdRef = useRef<string | null>(null);
   const activeRunTokenRef = useRef<string | null>(null);
@@ -2419,6 +2421,7 @@ export function CodeSpaceWorkspace() {
                 }
               }
             } else if (event.type === 'structured_event') {
+              setPendingApprovals((current) => reduceToolApprovals(current, event.event));
               if (event.event.type === 'run.created') {
                 lastRunIdRef.current = event.event.runId ?? lastRunIdRef.current;
                 patchSession(sessionWithPrompt.id, (current) => ({
@@ -2724,6 +2727,7 @@ export function CodeSpaceWorkspace() {
                 }
               }
             } else if (event.type === 'structured_event') {
+              setPendingApprovals((current) => reduceToolApprovals(current, event.event));
               if (event.event.type === 'run.created') {
                 lastRunIdRef.current = event.event.runId ?? lastRunIdRef.current;
                 patchSession(sessionWithPrompt.id, (current) => ({
@@ -3028,6 +3032,7 @@ export function CodeSpaceWorkspace() {
             } else if (event.type === 'supervisor_verdict') {
               patchSession(gate.sessionId, (current) => ({ ...current, status: event.status === 'verified' ? 'verified' : 'needs_review', updatedAt: Date.now() }));
             } else if (event.type === 'structured_event') {
+              setPendingApprovals((current) => reduceToolApprovals(current, event.event));
               if (event.event.type === 'plan.updated') {
                 const payload = event.event.payload as { phase?: string };
                 patchSession(gate.sessionId, (current) => ({ ...current, runtimePhase: payload.phase ?? current.runtimePhase, updatedAt: Date.now() }));
@@ -3112,6 +3117,7 @@ export function CodeSpaceWorkspace() {
             } else if (event.type === 'supervisor_verdict') {
               patchSession(gate.sessionId, (current) => ({ ...current, status: event.status === 'verified' ? 'verified' : 'needs_review', updatedAt: Date.now() }));
             } else if (event.type === 'structured_event') {
+              setPendingApprovals((current) => reduceToolApprovals(current, event.event));
               if (event.event.type === 'plan.updated') {
                 const payload = event.event.payload as { phase?: string };
                 patchSession(gate.sessionId, (current) => ({ ...current, runtimePhase: payload.phase ?? current.runtimePhase, updatedAt: Date.now() }));
@@ -3791,6 +3797,8 @@ export function CodeSpaceWorkspace() {
         <aside className="flex min-h-0 shrink-0 flex-col border-l border-[#2a2a2a] bg-[#181818]" style={{ width: rightWidth }}>
           <AgentPanel
             session={activeSession}
+            pendingApprovals={pendingApprovals}
+            onApprovalResolved={(toolCallId) => setPendingApprovals((current) => current.filter((item) => item.toolCallId !== toolCallId))}
             sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
             projectKnowledgeGraph={activeProjectKnowledgeGraph}
             activeProjectName={activeProject?.name}

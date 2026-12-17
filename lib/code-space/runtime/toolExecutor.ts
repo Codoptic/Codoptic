@@ -1771,7 +1771,8 @@ export class ToolExecutor {
     // Park first so a decision arriving during the emits below is buffered, not lost.
     parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now() });
     await ctx.emitRuntime('tool.parked', { toolCallId: call.id, tool: name, reason });
-    await ctx.emitRuntime('tool.approval.required', { tool: name, reason, toolCallId: call.id });
+    // The card shows exactly what will run, so include the (event-store redacted) input.
+    await ctx.emitRuntime('tool.approval.required', { tool: name, reason, toolCallId: call.id, input });
     const verdict = await waitForApproval(call.id, ctx.signal);
     if (verdict === 'timeout') {
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
