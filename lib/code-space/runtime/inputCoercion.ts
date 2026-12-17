@@ -44,3 +44,44 @@ export function coerceToolInput(input: Record<string, unknown> | undefined, sche
   }
   return changed ? next : input;
 }
+
+const PATH_KEYS = new Set(['path', 'cwd', 'file', 'dir', 'directory']);
+// Roots models invent from their training sandboxes (SWE-bench /testbed, OpenAI /mnt/data, "/workspace").
+const INVENTED_ROOT = /^\/(?:workspace|repo|app|project|testbed|mnt\/data|mnt\/user-data)(?=\/|$)/;
+
+/** One path argument made relative to the project root: its own absolute root, or an invented sandbox root, is stripped. */
+export function rebasePath(value: string, root: string): string {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('/')) return value;
+  const base = root.replace(/\/+$/, '');
+  if (trimmed === base) return '.';
+  if (trimmed.startsWith(`${base}/`)) return trimmed.slice(base.length + 1);
+  const stripped = trimmed.replace(INVENTED_ROOT, '').replace(/^\/+/, '');
+  return INVENTED_ROOT.test(trimmed) ? stripped || '.' : value;
+}
+
+/**
+ * Make path-like tool arguments relative to the project root (also inside edits[] and files[]).
+ * Models assume "/workspace" or paste the absolute path they saw; both used to fail with "not
+ * found or outside the project" and cost several turns before the model found the real layout.
+ */
+export function rebaseToolPaths(input: Record<string, unknown>, root: string): Record<string, unknown> {
+  let changed = false;
+  const visit = (value: unknown, key?: string): unknown => {
+    if (typeof value === 'string') {
+      if (key && PATH_KEYS.has(key)) {
+        const next = rebasePath(value, root);
+        if (next !== value) changed = true;
+        return next;
+      }
+      return value;
+    }
+    if (Array.isArray(value)) return value.map((item) => (item && typeof item === 'object' ? visit(item) : item));
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, visit(v, k)]));
+    }
+    return value;
+  };
+  const out = visit(input) as Record<string, unknown>;
+  return changed ? out : input;
+}

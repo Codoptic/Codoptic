@@ -4,7 +4,7 @@ import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
-import { coerceToolInput } from './inputCoercion';
+import { coerceToolInput, rebaseToolPaths } from './inputCoercion';
 import { CompletionEvidence, isValidationCommand } from './completionEvidence';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -329,7 +329,7 @@ export class CodeAgentLoop {
 
     for (const [index, rawCall] of turn.toolCalls.entries()) {
       // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
-      const call = { ...rawCall, input: coerceToolInput(rawCall.input, tools.find((tool) => tool.name === rawCall.name)?.inputSchema as never) };
+      const call = { ...rawCall, input: rebaseToolPaths(coerceToolInput(rawCall.input, tools.find((tool) => tool.name === rawCall.name)?.inputSchema as never), ctx.root) };
       // M6: nothing runs after an accepted completion or a pause in the same turn.
       if (paused || completion) {
         toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
@@ -585,6 +585,8 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     autonomyGuidance ? '' : undefined,
     `You are Code Space, an autonomous software engineer working in the "${projectName}" repository.`,
     'Operate like a senior engineer pairing in a real editor: investigate first, then make precise edits, then prove they work.',
+    '',
+    'Paths: the working directory is the repository root. Pass every path to tools relative to it (for example "src/app.ts"); there is no /workspace, and absolute paths are not needed.',
     '',
     'Workflow you must follow:',
     '1. Understand the task. Read relevant files with read_file and search the repo with search_text before editing.',
