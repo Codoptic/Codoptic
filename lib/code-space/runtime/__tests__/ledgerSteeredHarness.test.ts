@@ -112,13 +112,13 @@ describe('ledger-steered harness', () => {
     }));
   });
 
-  it('defaults read_file to a 100-line window', async () => {
-    await writeFile(path.join(tmpDir, 'big.ts'), Array.from({ length: 250 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
+  it('defaults read_file to a 400-line window', async () => {
+    await writeFile(path.join(tmpDir, 'big.ts'), Array.from({ length: 1000 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
     const executor = new ToolExecutor();
     const result = await executor.execute({ id: 'r1', name: 'read_file', input: { path: 'big.ts' } }, context());
     const numbered = result.content.split('\n').filter((line) => /^\d+\t/.test(line));
-    expect(numbered.length).toBeLessThanOrEqual(120);
-    expect(numbered.length).toBeGreaterThan(10);
+    expect(numbered.length).toBe(400);
+    expect(result.content).toContain('continue with startLine=401');
   });
 
   it('fails closed on stale hash apply', async () => {

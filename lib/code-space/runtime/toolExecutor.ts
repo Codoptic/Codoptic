@@ -41,7 +41,7 @@ import {
   writePtySession,
 } from './ptySessionManager';
 import { traceDependencyEdges } from './dependencyTrace';
-import { listRepositoryFiles, normalizeContextPath, safeReadTextFile } from './repoMap';
+import { describeUnreadableFile, isUnderPath, listRepositoryFiles, normalizeContextPath, safeReadTextFile } from './repoMap';
 import { hashContent } from './patchReview';
 import { addPatchCoverage } from './implementationContract';
 import { MemoryManager, normalizeMemoryPath } from './memoryManager';
@@ -154,7 +154,11 @@ export interface CodeAgentContext {
   planSnapshotHash?: string;
 }
 
-const MAX_TOOL_OUTPUT = 6000;
+/** ~6k tokens: large enough to read a real file window, small enough to keep many turns in context. */
+const MAX_TOOL_OUTPUT = 24_000;
+/** read_file window when the model gives no range (Claude Code reads up to 2000 lines; we page sooner). */
+const READ_DEFAULT_LINES = 400;
+const READ_MAX_LINE_CHARS = 2_000;
 const MAX_SEARCH_FILE_BYTES = 200_000;
 const MAX_SEARCH_MATCHES = 80;
 
@@ -766,8 +770,12 @@ export class ToolExecutor {
           return { content: `Unknown tool "${call.name}". Use one of the provided tools.`, isError: true, recoverable: true };
       }
     } catch (error) {
+      // M9: an abort must stop the run, and disk-level failures cannot be fixed by the model.
+      if ((error as { name?: string })?.name === 'AbortError' || ctx.signal?.aborted) throw error;
+      const code = (error as NodeJS.ErrnoException)?.code;
       const message = error instanceof Error ? error.message : String(error);
-      return { content: `Tool ${call.name} failed: ${message}`, isError: true, recoverable: true };
+      const fatal = code === 'ENOSPC' || code === 'EROFS' || code === 'EMFILE' || code === 'EIO';
+      return { content: `Tool ${call.name} failed: ${message}`, isError: true, recoverable: !fatal };
     }
   }
 
@@ -784,22 +792,37 @@ export class ToolExecutor {
     // pending proposed content so the model stacks subsequent edits onto its own latest proposal.
     const proposed = ctx.proposedLedger.get(normalized);
     const content = proposed ? proposed.afterContent : await safeReadTextFile(ctx.root, target);
-    if (content == null) return { content: `File not found or unreadable: ${target}`, isError: true, recoverable: true };
+    if (content == null) {
+      return { content: `Cannot read ${target}: ${await describeUnreadableFile(ctx.root, target)}.`, isError: true, recoverable: true };
+    }
     ctx.readFiles.add(normalized);
     await ctx.emitRuntime('file.read', { path: target });
     const lines = content.split('\n');
     ctx.contextLedger?.add({ kind: 'file_read', path: normalized, summary: `Read ${normalized} (${lines.length} lines)`, status: 'completed' });
     const start = typeof call.input.startLine === 'number' ? Math.max(1, Math.floor(call.input.startLine)) : 1;
-    const defaultEnd = Math.min(lines.length, start + 99);
-    const end = typeof call.input.endLine === 'number' ? Math.min(lines.length, Math.floor(call.input.endLine)) : defaultEnd;
+    const defaultEnd = Math.min(lines.length, start + READ_DEFAULT_LINES - 1);
+    let end = typeof call.input.endLine === 'number' ? Math.min(lines.length, Math.max(start, Math.floor(call.input.endLine))) : defaultEnd;
     ctx.readHashes ??= new Map();
     ctx.readHashes.set(normalized, hashContent(content));
-    const slice = lines.slice(start - 1, end);
-    const numbered = slice.map((line, index) => `${start + index}\t${line}`).join('\n');
+    // Fit the window to the output cap on line boundaries, so the model always knows where to resume.
+    const rendered: string[] = [];
+    let used = 0;
+    for (let line = start; line <= end; line += 1) {
+      const raw = lines[line - 1] ?? '';
+      const text = raw.length > READ_MAX_LINE_CHARS ? `${raw.slice(0, READ_MAX_LINE_CHARS)}…[line truncated]` : raw;
+      const entry = `${line}\t${text}`;
+      if (used + entry.length + 1 > MAX_TOOL_OUTPUT - 400 && rendered.length) {
+        end = line - 1;
+        break;
+      }
+      rendered.push(entry);
+      used += entry.length + 1;
+    }
+    const more = end < lines.length ? `\n[${lines.length - end} more lines; continue with startLine=${end + 1}]` : '';
     const header = proposed
       ? `${target} [pending proposed content — not yet written to disk] (lines ${start}-${end} of ${lines.length}):`
       : `${target} (lines ${start}-${end} of ${lines.length}):`;
-    return { content: clip(`${header}\n${numbered}`) };
+    return { content: `${header}\n${rendered.join('\n')}${more}` };
   }
 
   private async listFiles(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
@@ -852,8 +875,16 @@ export class ToolExecutor {
     const fileHits = new Map<string, number>();
     const blocks: string[] = [];
     let matchCount = 0;
+    // M2: the fallback runs a model-supplied regex in-process; bound its wall time so a
+    // catastrophic pattern cannot stall the server.
+    const deadline = Date.now() + 5_000;
+    let timedOut = false;
     for (const file of candidates) {
       if (matchCount >= MAX_SEARCH_MATCHES) break;
+      if (Date.now() > deadline || ctx.signal?.aborted) {
+        timedOut = true;
+        break;
+      }
       const content = await safeReadTextFile(ctx.root, file);
       if (content == null || content.length > MAX_SEARCH_FILE_BYTES) continue;
       const lines = content.split('\n');
@@ -868,9 +899,10 @@ export class ToolExecutor {
         blocks.push(`${file}:\n${snippet}`);
       }
     }
+    const partial = timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '';
     if (mode === 'files') {
       const listing = [...fileHits.entries()].map(([file, count]) => `${file} (${count})`).join('\n');
-      return { content: listing || `No matches for "${query}".` };
+      return { content: (listing || `No matches for "${query}".`) + partial };
     }
     await ctx.emitRuntime('tool.completed', { tool: 'search_text', matches: matchCount });
     const rendered = blocks.length ? `${matchCount} match(es):\n\n${blocks.join('\n\n')}` : `No matches for "${query}".`;
@@ -1096,10 +1128,10 @@ export class ToolExecutor {
     const currentFiles: Record<string, string> = {};
     const existedBefore: Record<string, boolean> = {};
     for (const filePath of uniquePaths) {
-      if (ctx.frozenTestRoots?.some((rootPath) => filePath.startsWith(rootPath)) && !ctx.writeAllowlist?.some((allowed) => filePath.startsWith(allowed))) {
+      if (ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath)) && !ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed))) {
         return { content: `Frozen test path ${filePath} cannot be edited by the implementer. Amend the spec instead.`, isError: true, recoverable: true };
       }
-      if (ctx.writeAllowlist?.length && !ctx.writeAllowlist.some((allowed) => filePath.startsWith(allowed))) {
+      if (ctx.writeAllowlist?.length && !ctx.writeAllowlist.some((allowed) => isUnderPath(filePath, allowed))) {
         return { content: `Write allowlist rejected ${filePath}.`, isError: true, recoverable: true };
       }
       const proposed = ctx.proposedLedger.get(filePath);
@@ -1293,6 +1325,9 @@ export class ToolExecutor {
       const existing = ctx.ledger.get(normalized);
       const original = existing ? existing.beforeContent : preview.beforeContent;
       ctx.ledger.set(normalized, { beforeContent: original, afterContent: preview.afterContent, deleted: false, existedBefore: existing ? existing.existedBefore : preview.beforeExists });
+      // M5: the agent's own write is fresh content; without this the next edit failed STALE_FILE.
+      ctx.readHashes ??= new Map();
+      ctx.readHashes.set(normalized, hashContent(preview.afterContent));
       applied.push(normalized);
       await recordPatchHistory(ctx, patch);
       await ctx.emit({
@@ -2012,16 +2047,49 @@ function formatBrowserDiagnostics(consoleMessages: string[], networkErrors: stri
   ].join('\n');
 }
 
-function matchesGlob(file: string, glob: string): boolean {
-  // Minimal glob: supports **, *, and literal segments. Anchored to full path.
-  const escaped = glob
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*/g, '__DOUBLE_STAR__')
-    .replace(/\*/g, '[^/]*')
-    .replace(/__DOUBLE_STAR__/g, '.*');
+/**
+ * Glob match for the JS search fallback (M2): supports **, *, ?, {a,b} and character classes,
+ * anchored to the whole path. A pattern with no "/" matches the basename, like ripgrep's -g.
+ */
+export function matchesGlob(file: string, glob: string): boolean {
+  const pattern = glob.replace(/^\.\//, '');
+  const target = pattern.includes('/') ? file : (file.split('/').pop() ?? file);
+  let source = '';
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index]!;
+    if (char === '*') {
+      if (pattern[index + 1] === '*') {
+        const slash = pattern[index + 2] === '/';
+        source += slash ? '(?:.*/)?' : '.*';
+        index += slash ? 2 : 1;
+      } else {
+        source += '[^/]*';
+      }
+    } else if (char === '?') {
+      source += '[^/]';
+    } else if (char === '{') {
+      const close = pattern.indexOf('}', index);
+      if (close === -1) {
+        source += '\\{';
+        continue;
+      }
+      const options = pattern.slice(index + 1, close).split(',').map((option) => option.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*'));
+      source += `(?:${options.join('|')})`;
+      index = close;
+    } else if (char === '[') {
+      const close = pattern.indexOf(']', index);
+      if (close === -1) source += '\\[';
+      else {
+        source += pattern.slice(index, close + 1).replace(/^\[!/, '[^');
+        index = close;
+      }
+    } else {
+      source += char.replace(/[.+^$()|\\}]/g, '\\$&');
+    }
+  }
   try {
-    return new RegExp(`^${escaped}$`).test(file) || new RegExp(escaped).test(file);
+    return new RegExp(`^${source}$`).test(target);
   } catch {
-    return file.includes(glob.replace(/\*/g, ''));
+    return target.includes(pattern.replace(/[*?]/g, ''));
   }
 }

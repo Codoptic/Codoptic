@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
+import { hardenGitArgs } from '@/lib/security/gitSafety';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +14,7 @@ const Body = z.object({
 });
 
 async function git(rootPath: string, args: string[]): Promise<string> {
-  const result = await execFileAsync('git', ['-C', rootPath, ...args], {
+  const result = await execFileAsync('git', hardenGitArgs(['-C', rootPath, ...args]), {
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     maxBuffer: 1024 * 1024 * 8,
   });

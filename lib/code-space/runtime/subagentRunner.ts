@@ -148,7 +148,9 @@ export class SubagentRunner {
       proposedFiles: new Set<string>(),
       proposedLedger: new Map(),
       editFailures: new Map(),
-      readFiles: new Set<string>(),
+      readFiles: new Set<string>(this.parentCtx.readFiles),
+      // M5: inherit the parent's read hashes so a child's edits still get the stale-file check.
+      readHashes: new Map(this.parentCtx.readHashes ?? []),
       artifacts: new Map(),
       checkpoints: [],
       registry: createDefaultToolRegistry(),

@@ -3,15 +3,25 @@ import path from 'node:path';
 import fg from 'fast-glob';
 
 export const CODE_SPACE_CONTEXT_GLOBS = [
-  '**/*.{ts,tsx,js,jsx,json,md,mdx,rst,adoc,css,scss,py,go,rs,java,kt,php,rb,sh,yml,yaml,toml}',
-  '!node_modules/**',
-  '!.git/**',
-  '!dist/**',
-  '!build/**',
-  '!.next/**',
-  '!coverage/**',
-  '!__pycache__/**',
+  '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,jsonc,md,mdx,rst,adoc,txt,css,scss,sass,less,html,htm,vue,svelte,astro,py,pyi,go,rs,java,kt,kts,scala,swift,c,h,cc,cpp,hpp,cs,php,rb,sh,bash,zsh,sql,graphql,gql,proto,prisma,yml,yaml,toml,ini,cfg,xml,gradle,tf,dockerfile}',
+  '**/{Dockerfile,Makefile,Procfile,Gemfile,Rakefile,.env.example,.env.sample}',
+  // "**/" so nested folders in monorepos are excluded too, not only the root one.
+  '!**/node_modules/**',
+  '!**/.git/**',
+  '!**/dist/**',
+  '!**/build/**',
+  '!**/.next/**',
+  '!**/coverage/**',
+  '!**/__pycache__/**',
+  '!**/.venv/**',
+  '!**/venv/**',
+  '!**/target/**',
+  '!**/.turbo/**',
+  '!**/.codoptic-cache/**',
 ];
+
+/** Largest file the agent tools will load into memory. */
+export const MAX_TEXT_FILE_BYTES = 4 * 1024 * 1024;
 
 export function normalizeContextPath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/').replace(/\/+$/, '');
@@ -85,10 +95,45 @@ export async function safeReadTextFile(root: string, relativePath: string): Prom
   const resolved = await resolveWorkspacePath(root, normalized);
   if (!resolved) return null;
   try {
-    return await fs.readFile(resolved, 'utf8');
+    // M4: never pull a huge or binary file into memory or into the model prompt.
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile() || stat.size > MAX_TEXT_FILE_BYTES) return null;
+    const buffer = await fs.readFile(resolved);
+    if (buffer.subarray(0, 8192).includes(0)) return null;
+    return buffer.toString('utf8');
   } catch {
     return null;
   }
+}
+
+/** Why a workspace file cannot be read as text, for honest tool errors. */
+export async function describeUnreadableFile(root: string, relativePath: string): Promise<string> {
+  const resolved = await resolveWorkspacePath(root, normalizeContextPath(relativePath));
+  if (!resolved) return 'not found, or outside the project';
+  try {
+    const stat = await fs.stat(resolved);
+    if (stat.isDirectory()) return 'a directory (use list_files)';
+    if (stat.size > MAX_TEXT_FILE_BYTES) return `too large (${Math.round(stat.size / 1024)} KiB; limit ${MAX_TEXT_FILE_BYTES / 1024 / 1024} MiB)`;
+    const handle = await fs.open(resolved, 'r');
+    try {
+      const probe = Buffer.alloc(8192);
+      const { bytesRead } = await handle.read(probe, 0, probe.length, 0);
+      if (probe.subarray(0, bytesRead).includes(0)) return 'binary (use analyze_image for images, ocr_document for PDFs)';
+    } finally {
+      await handle.close();
+    }
+    return 'unreadable';
+  } catch {
+    return 'not found';
+  }
+}
+
+/** Segment-aware prefix test: "src/a" contains "src/a/x.ts" but not "src/ab.ts" (M3). */
+export function isUnderPath(filePath: string, prefix: string): boolean {
+  const file = normalizeContextPath(filePath);
+  const base = normalizeContextPath(prefix);
+  if (!base) return true;
+  return file === base || file.startsWith(`${base}/`);
 }
 
 export async function pathExists(root: string, relativePath: string): Promise<boolean> {

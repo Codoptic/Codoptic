@@ -91,7 +91,7 @@ export const ResumeValidationRequestSchema = z.object({
   providerId: ProviderIdSchema.optional().default('freerouter'),
   apiKey: z.string().optional().default(''),
   endpoint: z.string().optional(),
-  toolBudget: z.number().optional().default(50),
+  toolBudget: z.number().int().min(1).max(500).optional().default(50),
   decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
 });
 
@@ -119,7 +119,7 @@ export const AgentRuntimeRequestSchema = z.object({
   endpoint: z.string().optional(),
   openTabs: z.array(z.string()).default([]),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
-  toolBudget: z.number().default(50),
+  toolBudget: z.number().int().min(1).max(500).default(50),
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
   scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),

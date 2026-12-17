@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
+import { HARDENED_GIT_ENV, hardenGitArgs } from '@/lib/security/gitSafety';
 import { formatCommand, isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, redactTerminalOutput, type TerminalCommand } from './terminalPolicy';
 import { wrapSandboxedCommand } from './sandboxRuntime';
 
@@ -116,10 +117,12 @@ export class TerminalRunner {
     };
 
     return new Promise<TerminalRunResult>((resolve) => {
-      const sandboxed = wrapSandboxedCommand(command.command, command.args, root);
+      const isGit = path.basename(command.command).replace(/\.exe$/i, '') === 'git';
+      const args = isGit ? hardenGitArgs(command.args) : command.args;
+      const sandboxed = wrapSandboxedCommand(command.command, args, root);
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
-        env: scrubbedChildEnv(),
+        env: scrubbedChildEnv(process.env, isGit ? HARDENED_GIT_ENV : {}),
         // Own process group so timeout/Stop can signal every descendant at once.
         detached: process.platform !== 'win32',
       });

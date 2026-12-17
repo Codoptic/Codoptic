@@ -501,3 +501,28 @@ describe('ToolExecutor.edit_file atomicity and symlinks', () => {
     }
   });
 });
+
+describe('matchesGlob', () => {
+  it('anchors patterns and supports braces, ? and basename matching', async () => {
+    const { matchesGlob } = await import('../toolExecutor');
+    expect(matchesGlob('src/a.ts', 'src/*.ts')).toBe(true);
+    expect(matchesGlob('lib/src/a.ts', 'src/*.ts')).toBe(false);
+    expect(matchesGlob('src/deep/a.ts', 'src/**/*.ts')).toBe(true);
+    expect(matchesGlob('src/a.ts', 'src/**/*.ts')).toBe(true);
+    expect(matchesGlob('x/y/comp.tsx', '*.{ts,tsx}')).toBe(true);
+    expect(matchesGlob('a1.ts', 'a?.ts')).toBe(true);
+    expect(matchesGlob('a12.ts', 'a?.ts')).toBe(false);
+  });
+});
+
+describe('read_file limits', () => {
+  it('refuses binary files with a helpful reason and pages long files', async () => {
+    await writeFile(path.join(tmpDir, 'img.bin'), Buffer.from([0x89, 0x50, 0, 0, 1, 2]));
+    const bin = await new ToolExecutor().execute(call('read_file', { path: 'img.bin' }), makeContext([]));
+    expect(bin.isError).toBe(true);
+    expect(bin.content).toMatch(/binary/);
+    await writeFile(path.join(tmpDir, 'long.ts'), Array.from({ length: 1000 }, (_, i) => `const v${i} = ${i};`).join('\n'), 'utf8');
+    const page = await new ToolExecutor().execute(call('read_file', { path: 'long.ts' }), makeContext([]));
+    expect(page.content).toMatch(/continue with startLine=401/);
+  });
+});

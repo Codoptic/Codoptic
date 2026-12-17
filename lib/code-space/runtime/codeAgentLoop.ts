@@ -40,6 +40,8 @@ export interface CodeAgentLoopResult {
   stopReason: 'completed' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready';
 }
 
+const MAX_TOOL_CALLS_PER_TURN = 24;
+
 /** Tools whose success ends the turn: the run pauses for the user or hands a plan back. */
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
   ask_clarifying_questions: 'awaiting_user',
@@ -316,9 +318,20 @@ export class CodeAgentLoop {
     const truncated = turn.stopReason === 'max_tokens';
     let paused: CodeAgentLoopResult | null = null;
 
-    for (const call of turn.toolCalls) {
-      if (paused) {
-        toolResults.push({ toolCallId: call.id, content: 'Not run: the run paused for the user before this call.', isError: true });
+    for (const [index, call] of turn.toolCalls.entries()) {
+      // M6: nothing runs after an accepted completion or a pause in the same turn.
+      if (paused || completion) {
+        toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
+        continue;
+      }
+      // M7: honour Stop between tool calls, not only at the top of a turn.
+      if (opts.signal?.aborted) {
+        toolResults.push({ toolCallId: call.id, content: 'Not run: the run was stopped.', isError: true });
+        continue;
+      }
+      // M13: one assistant turn may not fan out without bound.
+      if (index >= MAX_TOOL_CALLS_PER_TURN) {
+        toolResults.push({ toolCallId: call.id, content: `Not run: at most ${MAX_TOOL_CALLS_PER_TURN} tool calls run per turn. Issue the remaining calls in your next turn.`, isError: true });
         continue;
       }
       if (truncated) {
