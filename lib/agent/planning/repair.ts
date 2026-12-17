@@ -24,6 +24,16 @@ COMPLEXITY ERRORS — if the diagnostic mentions "too many edges", "Invalid arra
 const REPAIR_EDGE_LIMIT       = ELK_EDGE_LIMIT;
 const REPAIR_COMPLEXITY_LIMIT = ELK_COMPLEXITY_LIMIT;
 
+/**
+ * True when a compiled diagram needs a repair pass: syntax errors, or more edges or complexity than
+ * ELK can lay out (those compile cleanly but fail on the canvas).
+ */
+export function needsRepair(diagram: ReturnType<typeof compile>): boolean {
+  if (diagram.diagnostics.some((d) => d.severity === 'error')) return true;
+  if (diagram.edges.length > REPAIR_EDGE_LIMIT) return true;
+  return diagramComplexity(diagram).score > REPAIR_COMPLEXITY_LIMIT;
+}
+
 export async function tryRepair(
   session: ProviderSession,
   dsl: string,

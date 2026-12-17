@@ -37,3 +37,15 @@ describe('planToDsl', () => {
     expect(dsl.match(/^A /m)).toBeTruthy();
   });
 });
+
+describe('needsRepair', () => {
+  it('flags diagrams that compile but are too dense for ELK', async () => {
+    const { needsRepair } = await import('../repair');
+    const clean = compile('A\nB\nA > B');
+    expect(needsRepair(clean)).toBe(false);
+    const names = Array.from({ length: 14 }, (_, i) => `N${i}`);
+    const edges = names.flatMap((a, i) => names.slice(i + 1).map((b) => `${a} > ${b}`));
+    expect(edges.length).toBeGreaterThan(80);
+    expect(needsRepair(compile([...names, ...edges].join('\n')))).toBe(true);
+  });
+});

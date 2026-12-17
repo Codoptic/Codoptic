@@ -11,9 +11,10 @@
 import { validateWithRetry, type ProviderSession } from '../providers';
 import { generateClarifyingQuestions, generateInstructionGuide, generatePlanFromPrompt, type ClarifyingQuestions, type CustomAnswer } from './customPrompt';
 import { planToDsl } from './dslCompiler';
-import { tryRepair } from './repair';
+import { needsRepair, tryRepair } from './repair';
 import { compile } from '../../dsl/compiler';
 import type { SseEvent } from '../../util/stream';
+import { validateRenderableDsl } from './pipeline';
 
 export interface ClarifyInput {
   session: ProviderSession;
@@ -114,8 +115,8 @@ export async function runCustomPlan(
     send({ type: 'stage', stage: 'validate-dsl', status: 'start', message: 'Validating syntax…' });
     const initial = compile(dsl);
     const initialErrors = initial.diagnostics.filter((d) => d.severity === 'error').length;
-    if (initialErrors > 0) {
-      send({ type: 'log', stage: 'validate-dsl', level: 'warn', message: `${initialErrors} syntax errors — attempting repair` });
+    if (needsRepair(initial)) {
+      send({ type: 'log', stage: 'validate-dsl', level: 'warn', message: initialErrors > 0 ? `${initialErrors} syntax errors — attempting repair` : 'Diagram too dense to lay out — simplifying' });
       const repaired = await tryRepair(input.session, dsl, {
         maxAttempts: 2,
         signal: input.signal,
@@ -128,6 +129,14 @@ export async function runCustomPlan(
         level: repaired.errors === 0 ? 'info' : 'warn',
         message: repaired.errors === 0 ? 'Repaired successfully' : `${repaired.errors} errors remain after repair`,
       });
+    }
+    const finalError = validateRenderableDsl(dsl);
+    if (finalError) {
+      // Same gate as the analyze pipeline: never hand the UI a diagram it cannot render (it would be
+      // saved over the user's current one). Report the failure instead.
+      send({ type: 'error', stage: 'validate-dsl', message: finalError });
+      send({ type: 'done' });
+      return { dsl: '' };
     }
     send({ type: 'stage', stage: 'validate-dsl', status: 'done', message: 'Validation complete' });
 

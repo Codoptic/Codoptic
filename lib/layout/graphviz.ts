@@ -383,6 +383,9 @@ function deserializeLayoutResult(result: SerializedLayoutResult): LayoutResult {
   };
 }
 
+/** Requests waiting on the current worker, so a reset can fail them instead of stranding them. */
+const pendingGraphvizRequests = new Map<number, (error: Error) => void>();
+
 function getGraphvizWorker(): Worker {
   if (!graphvizWorker) {
     graphvizWorker = new Worker(new URL('../workers/graphviz-worker.ts', import.meta.url), {
@@ -392,11 +395,17 @@ function getGraphvizWorker(): Worker {
   return graphvizWorker;
 }
 
-function resetGraphvizWorker(): void {
-  if (graphvizWorker) {
-    graphvizWorker.terminate();
-    graphvizWorker = null;
-  }
+/**
+ * Terminate `worker` (when it is still the current one) and fail every request it owned. A stale
+ * timeout from an earlier worker must never kill the fresh worker another request is using.
+ */
+function resetGraphvizWorker(worker: Worker | null = graphvizWorker, reason = 'Graphviz worker was restarted.'): void {
+  if (!worker || worker !== graphvizWorker) return;
+  worker.terminate();
+  graphvizWorker = null;
+  const pending = [...pendingGraphvizRequests.values()];
+  pendingGraphvizRequests.clear();
+  for (const fail of pending) fail(new Error(reason));
 }
 
 export function terminateGraphvizWorker(): void {
@@ -411,16 +420,21 @@ async function runGraphvizInWorker(
   const requestId = graphvizRequestId++;
 
   return new Promise((resolve, reject) => {
-    const timeoutId = setTimeout(() => {
-      resetGraphvizWorker();
-      reject(new Error(`Graphviz Wasm timed out after ${Math.round(timeoutMs / 1000)}s.`));
-    }, timeoutMs);
-
     const cleanup = () => {
       clearTimeout(timeoutId);
+      pendingGraphvizRequests.delete(requestId);
       worker.removeEventListener('message', onMessage);
       worker.removeEventListener('error', onError);
     };
+    const fail = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+
+    const timeoutId = setTimeout(() => {
+      fail(new Error(`Graphviz Wasm timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      resetGraphvizWorker(worker, 'Graphviz worker restarted after another layout timed out.');
+    }, timeoutMs);
 
     const onMessage = (event: MessageEvent<GraphvizWorkerResponse>) => {
       if (event.data.requestId !== requestId) return;
@@ -433,11 +447,11 @@ async function runGraphvizInWorker(
     };
 
     const onError = (event: ErrorEvent) => {
-      cleanup();
-      resetGraphvizWorker();
-      reject(new Error(event.message || 'Graphviz Wasm worker crashed.'));
+      fail(new Error(event.message || 'Graphviz Wasm worker crashed.'));
+      resetGraphvizWorker(worker, event.message || 'Graphviz Wasm worker crashed.');
     };
 
+    pendingGraphvizRequests.set(requestId, fail);
     worker.addEventListener('message', onMessage);
     worker.addEventListener('error', onError);
     worker.postMessage({ requestId, ...request } satisfies GraphvizWorkerRequest);

@@ -18,7 +18,7 @@ import { generateTechnicalDocumentation } from '../docs/docGenerator';
 import { instructionFailureMarkdown, withInstructionTimeout } from './instructionTimeout';
 import { generatePlan } from './planner';
 import { planToDsl } from './dslCompiler';
-import { tryRepair } from './repair';
+import { needsRepair, tryRepair } from './repair';
 import { compile } from '../../dsl/compiler';
 import { validateWithRetry, type ProviderSession } from '../providers';
 import type { SseEvent } from '../../util/stream';
@@ -228,12 +228,12 @@ export async function runPipeline(
     send({ type: 'stage', stage: 'validate-dsl', status: 'start', message: 'Validating syntax…' });
     const initial = compile(dsl);
     const initialErrors = initial.diagnostics.filter((d) => d.severity === 'error').length;
-    if (initialErrors > 0) {
+    if (needsRepair(initial)) {
       send({
         type: 'log',
         stage: 'validate-dsl',
         level: 'warn',
-        message: `${initialErrors} syntax errors — attempting repair`,
+        message: initialErrors > 0 ? `${initialErrors} syntax errors — attempting repair` : 'Diagram too dense to lay out — simplifying',
       });
       const repaired = await tryRepair(input.session, dsl, {
         maxAttempts: 2,

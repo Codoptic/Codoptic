@@ -4,6 +4,7 @@ import { validateWithRetry, resolveProviderApiKey, providerKeyHint, resolveProvi
 import { tryRepair } from '@/lib/agent/planning/repair';
 import { makeSseStream } from '@/lib/util/stream';
 import { methodNotAllowedResponse } from '@/lib/util/http';
+import { validateRenderableDsl } from '@/lib/agent/planning/pipeline';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -80,6 +81,13 @@ export async function POST(req: Request) {
         message: result.errors === 0 ? 'All errors resolved' : `${result.errors} error(s) remain`,
       });
 
+      const finalError = validateRenderableDsl(result.dsl);
+      if (finalError) {
+        // Keep the user's diagram rather than replacing it with another broken one.
+        send({ type: 'error', stage: 'repair', message: finalError });
+        send({ type: 'done' });
+        return;
+      }
       send({ type: 'result', dsl: result.dsl });
       send({ type: 'done' });
     } catch (err) {
