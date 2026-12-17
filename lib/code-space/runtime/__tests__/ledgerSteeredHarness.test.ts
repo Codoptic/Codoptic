@@ -142,7 +142,8 @@ describe('ledger-steered harness', () => {
     const pending = waitForApproval('tc-1');
     expect(resolveApproval('tc-1', 'approved')).toBe(true);
     await expect(pending).resolves.toBe('approved');
-    expect(takeParkedToolCall('tc-1')?.name).toBe('run_command');
+    // A resolved call is cleared so parked entries never leak.
+    expect(takeParkedToolCall('tc-1')).toBeUndefined();
   });
 
   it('cancels the registered abort signal', () => {

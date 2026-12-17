@@ -13,12 +13,15 @@ export async function POST(req: Request, { params }: { params: { toolCallId: str
   const store = getCodeSpaceStore();
   const data = await store.read();
   const toolCall = data.toolCalls.find((item) => item.id === params.toolCallId);
-  if (!toolCall) return NextResponse.json({ error: 'Tool call not found' }, { status: 404 });
-  const updated = { ...toolCall, approvalStatus: 'rejected' as const, error: parsed.data.reason, updatedAt: Date.now() };
-  await store.upsert('toolCalls', updated);
-  const { resolveApproval } = await import('@/lib/code-space/runtime/pendingToolApproval');
-  resolveApproval(params.toolCallId, 'rejected');
-  await getEventStore().emit({ type: 'tool.rejected', runId: updated.runId, payload: { toolCallId: updated.id, reason: parsed.data.reason } });
-  return NextResponse.json({ toolCall: updated });
+  const { getParkedToolCall, resolveApproval } = await import('@/lib/code-space/runtime/pendingToolApproval');
+  const parked = getParkedToolCall(params.toolCallId);
+  // Parked calls live only in memory; reject them even when the store has no record.
+  if (!toolCall && !parked) return NextResponse.json({ error: 'Tool call not found' }, { status: 404 });
+  const updated = toolCall ? { ...toolCall, approvalStatus: 'rejected' as const, error: parsed.data.reason, updatedAt: Date.now() } : null;
+  if (updated) await store.upsert('toolCalls', updated);
+  const resumed = resolveApproval(params.toolCallId, 'rejected');
+  const runId = updated?.runId ?? parked?.runId ?? '';
+  await getEventStore().emit({ type: 'tool.rejected', runId, payload: { toolCallId: params.toolCallId, reason: parsed.data.reason, resumed } });
+  return NextResponse.json({ toolCall: updated, toolCallId: params.toolCallId, resumed });
 }
 

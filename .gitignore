@@ -43,3 +43,4 @@ mcp.json
 
 # Test fixtures created under the repo (path guard blocks /var tmpdirs)
 .tmp-*/
+*.tsbuildinfo

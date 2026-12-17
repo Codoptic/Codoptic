@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  approveForSession,
+  getParkedToolCall,
+  isApprovedForSession,
+  parkToolCall,
+  resetPendingApprovals,
+  resolveApproval,
+  sessionApprovalKey,
+  waitForApproval,
+} from '../pendingToolApproval';
+
+const park = (id: string) => parkToolCall({ toolCallId: id, runId: 'r1', name: 'run_command', input: { command: 'npm', args: ['test'] }, createdAt: 0 });
+
+afterEach(() => resetPendingApprovals());
+
+describe('pending tool approval', () => {
+  it('buffers an approval that arrives before the waiter registers', async () => {
+    park('a');
+    expect(resolveApproval('a', 'approved')).toBe(true);
+    await expect(waitForApproval('a')).resolves.toBe('approved');
+    expect(getParkedToolCall('a')).toBeUndefined();
+  });
+
+  it('times out and clears the parked call', async () => {
+    park('b');
+    await expect(waitForApproval('b', undefined, 5)).resolves.toBe('timeout');
+    expect(getParkedToolCall('b')).toBeUndefined();
+  });
+
+  it('clears the parked call on abort', async () => {
+    park('c');
+    const ac = new AbortController();
+    const pending = waitForApproval('c', ac.signal);
+    ac.abort();
+    await expect(pending).rejects.toThrow();
+    expect(getParkedToolCall('c')).toBeUndefined();
+  });
+
+  it('scopes session approvals to one run and exact command args', () => {
+    approveForSession(sessionApprovalKey('run_command', { command: 'npm', args: ['test'] }, 'r1'));
+    expect(isApprovedForSession(sessionApprovalKey('run_command', { command: 'npm', args: ['test'] }, 'r1'))).toBe(true);
+    expect(isApprovedForSession(sessionApprovalKey('run_command', { command: 'npm', args: ['publish'] }, 'r1'))).toBe(false);
+    expect(isApprovedForSession(sessionApprovalKey('run_command', { command: 'npm', args: ['test'] }, 'r2'))).toBe(false);
+  });
+
+  it('refuses decisions for unknown calls', () => {
+    expect(resolveApproval('nope', 'approved')).toBe(false);
+  });
+});

@@ -22,6 +22,7 @@ export type AgentEventType =
   | 'context.file.dropped'
   | 'tool.requested'
   | 'tool.approval.required'
+  | 'tool.approval.timeout'
   | 'tool.approved'
   | 'tool.rejected'
   | 'tool.started'

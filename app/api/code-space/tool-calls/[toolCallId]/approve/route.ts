@@ -1,11 +1,16 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
-import { approveForSession, getParkedToolCall, resolveApproval, sessionApprovalKey, takeParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { approveForSession, getParkedToolCall, resolveApproval, sessionApprovalKey } from '@/lib/code-space/runtime/pendingToolApproval';
 import { applyMemoryProposal } from '@/lib/code-space/runtime/memoryManager';
 
 export const runtime = 'nodejs';
 
-export async function POST(_req: Request, { params }: { params: { toolCallId: string } }) {
+const Body = z.object({ scope: z.enum(['once', 'session']).optional() });
+
+export async function POST(req: Request, { params }: { params: { toolCallId: string } }) {
+  const body = Body.safeParse(await req.json().catch(() => ({})));
+  const scope = body.success ? body.data.scope ?? 'once' : 'once';
   const store = getCodeSpaceStore();
   const data = await store.read();
   const toolCall = data.toolCalls.find((item) => item.id === params.toolCallId);
@@ -17,15 +22,16 @@ export async function POST(_req: Request, { params }: { params: { toolCallId: st
     await store.upsert('toolCalls', updated);
   }
   if (parked) {
-    approveForSession(sessionApprovalKey(parked.name, parked.input));
+    // Only an explicit "approve for this run" covers later identical calls; a plain approve is once.
+    if (scope === 'session') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
     if (parked.name === 'propose_memory_update') {
-      const taken = takeParkedToolCall(params.toolCallId);
+      // Read, do not take: resolveApproval below must still find the parked call to buffer the decision.
       const root = typeof parked.input.root === 'string' ? parked.input.root : '';
-      if (root && taken) {
+      if (root) {
         await applyMemoryProposal(root, {
-          path: String(taken.input.path ?? ''),
-          content: String(taken.input.content ?? ''),
-          reason: String(taken.input.reason ?? 'approved memory proposal'),
+          path: String(parked.input.path ?? ''),
+          content: String(parked.input.content ?? ''),
+          reason: String(parked.input.reason ?? 'approved memory proposal'),
         });
       }
     }

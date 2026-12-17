@@ -1730,17 +1730,18 @@ export class ToolExecutor {
   }
 
   private async parkApproval(call: ToolCall, ctx: CodeAgentContext, name: string, reason: string): Promise<ToolExecutionResult | null> {
-    const { parkToolCall, waitForApproval } = await import('./pendingToolApproval');
-    parkToolCall({
-      toolCallId: call.id,
-      runId: ctx.runId,
-      name,
-      input: call.input as Record<string, unknown>,
-      createdAt: Date.now(),
-    });
+    const { isApprovedForSession, parkToolCall, sessionApprovalKey, waitForApproval } = await import('./pendingToolApproval');
+    const input = call.input as Record<string, unknown>;
+    if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
+    // Park first so a decision arriving during the emits below is buffered, not lost.
+    parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now() });
     await ctx.emitRuntime('tool.parked', { toolCallId: call.id, tool: name, reason });
     await ctx.emitRuntime('tool.approval.required', { tool: name, reason, toolCallId: call.id });
     const verdict = await waitForApproval(call.id, ctx.signal);
+    if (verdict === 'timeout') {
+      await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
+      return { content: `${name} was not approved within 15 minutes, so it did not run. Continue without it or ask the user.`, isError: true, recoverable: true };
+    }
     if (verdict !== 'approved') return { content: `User rejected ${name}.`, isError: true, recoverable: true };
     return null;
   }
