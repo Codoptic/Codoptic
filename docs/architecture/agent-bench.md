@@ -23,7 +23,7 @@ Set `BENCH_TRACE=1` to print every tool call and error. Compare runs only when t
 | main-b55467b-frcode repeats (×3) | fr-code | 7/9 (feature-json-format 3/3, rename-everywhere 3/3, answer-question 1/3) | 402 s | 29.8 | 20 |
 | main-8303eaa-frcode | fr-code | 10/10 | 219 s | 14.5 | 8 |
 | main-8303eaa-frcode repeats (answer-question, rename-everywhere, feature-json-format ×3) | fr-code | 9/9 | 466 s | 24.4 | 17 |
-| next run (second full pass on 8303eaa, for reliability) | fr-code | _pending_ | | | |
+| main-8303eaa-frcode, second full pass (2 attempts per task) | fr-code | 20/20 | 189 s | 14.4 | 27 |
 
 The second row used a different model from the baseline, so it shows the direction, not a like-for-like gain. The third row repeats the baseline's model: 3.6 times faster at the median, a third of the tool calls and a fifth of the tool errors.
 
