@@ -26,6 +26,7 @@ import { parseLintOutput } from '../lintService';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import { redactSecretText } from '@/lib/security/secrets';
+import { loadNestedInstructions } from '../instructionLoader';
 import type { ToolHost } from './host';
 
 /** read_file window when the model gives no range (Claude Code reads up to 2000 lines; we page sooner). */
@@ -157,7 +158,13 @@ export async function readFile(
   const header = proposed
     ? `${target} [pending proposed content — not yet written to disk] (lines ${start}-${end} of ${lines.length}):`
     : `${target} (lines ${start}-${end} of ${lines.length}):`;
-  return { content: `${header}\n${rendered.join('\n')}${more}` };
+  // Folder-scoped rules apply to files below them; show them the first time the agent reads there.
+  ctx.surfacedInstructions ??= new Set();
+  const nested = await loadNestedInstructions(ctx.root, normalized, ctx.surfacedInstructions);
+  const rules = nested.length
+    ? `\n\n[Project rules that apply to files under this folder; follow them]\n${nested.map((item) => `--- ${item.path} ---\n${item.content.slice(0, 4_000)}`).join('\n\n')}`
+    : '';
+  return { content: `${header}\n${rendered.join('\n')}${more}${rules}` };
 }
 
 export async function listFiles(

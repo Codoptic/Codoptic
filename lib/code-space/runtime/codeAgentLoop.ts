@@ -90,6 +90,8 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
   private overBudgetTurns = 0;
+  /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
+  private constitutionSeeded = false;
   private budgetWarned = false;
   private contextPruneCount = 0;
 
@@ -106,6 +108,7 @@ export class CodeAgentLoop {
     this.messages.length = 0;
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
+    this.constitutionSeeded = false;
     this.messages.push({ role: 'system', content: systemPrompt });
     this.messages.push({ role: 'user', content: userPrompt });
   }
@@ -121,6 +124,7 @@ export class CodeAgentLoop {
    * report a cancelled run, rather than recording a failure with unrevertable changes on disk.
    */
   private async drive(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
+    this.seedConstitution(opts.constitution);
     try {
       return await this.continueUntilQuiescent(ctx, opts);
     } catch (error) {
@@ -129,6 +133,18 @@ export class CodeAgentLoop {
       }
       throw error;
     }
+  }
+
+  /**
+   * Put the project rules at the top of the first user message, ahead of the evidence blocks (which
+   * later compaction rewrites). Idempotent per thread; a resumed thread already carries them.
+   */
+  private seedConstitution(constitution: string | undefined): void {
+    if (this.constitutionSeeded || !constitution?.trim()) return;
+    this.constitutionSeeded = true;
+    const seed = this.messages.find((message) => message.role === 'user');
+    if (!seed || seed.content.includes('Project instructions (')) return;
+    seed.content = `Project instructions (from the repository; they take precedence over your general habits):\n${constitution}\n\n---\n\n${seed.content}`;
   }
 
   /** Serialisable copy of the thread, used to resume after the user answers questions. */
@@ -140,6 +156,8 @@ export class CodeAgentLoop {
   importThread(messages: ChatMessage[]): void {
     this.messages.length = 0;
     this.contextPruneCount = 0;
+    // An exported thread was seeded by an earlier run; do not stack the rules a second time.
+    this.constitutionSeeded = true;
     this.messages.push(...messages.map((message) => ({ ...message })));
   }
 

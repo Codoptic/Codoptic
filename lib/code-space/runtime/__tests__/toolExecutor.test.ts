@@ -586,6 +586,28 @@ describe('ToolExecutor.run_command skipped results', () => {
   });
 });
 
+describe('nested project rules', () => {
+  it('shows a folder AGENTS.md the first time a file below it is read, and only once', async () => {
+    await mkdir(path.join(tmpDir, 'pkg', 'api'), { recursive: true });
+    await writeFile(path.join(tmpDir, 'pkg', 'AGENTS.md'), 'Always use snake_case in pkg.\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'pkg', 'api', 'a.ts'), 'export const a = 1;\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'pkg', 'api', 'b.ts'), 'export const b = 1;\n', 'utf8');
+    const ctx = makeContext([]);
+    const first = await new ToolExecutor().execute(call('read_file', { path: 'pkg/api/a.ts' }), ctx);
+    expect(first.content).toContain('Always use snake_case in pkg.');
+    const second = await new ToolExecutor().execute(call('read_file', { path: 'pkg/api/b.ts' }), ctx);
+    expect(second.content).not.toContain('snake_case');
+  });
+
+  it('loads .cursor/rules files as project instructions', async () => {
+    const { InstructionLoader } = await import('../instructionLoader');
+    await mkdir(path.join(tmpDir, '.cursor', 'rules'), { recursive: true });
+    await writeFile(path.join(tmpDir, '.cursor', 'rules', 'style.mdc'), 'Prefer early returns.\n', 'utf8');
+    const loaded = await new InstructionLoader().loadProjectInstructions(tmpDir);
+    expect(loaded.map((item) => item.path)).toContain('.cursor/rules/style.mdc');
+  });
+});
+
 describe('Code mode tool exposure', () => {
   it('keeps every built-in tool when the catalog is large', async () => {
     const { resolveExposedToolSpecs } = await import('../mcpRuntime');

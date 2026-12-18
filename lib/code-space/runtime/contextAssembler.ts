@@ -57,7 +57,7 @@ export function buildAttachmentTail(input: {
 
 export function formatConstitution(instructions: LoadedInstruction[]): string {
   return instructions
-    .filter((item) => /AGENTS\.md|CLAUDE\.md|PROJECT_RULES\.md/i.test(item.path))
-    .map((item) => `--- ${item.path} ---\n${item.content.slice(0, 8_000)}`)
+    .filter((item) => /AGENTS\.md|CLAUDE\.md|PROJECT_RULES\.md|^\.cursor\/rules\//i.test(item.path))
+    .map((item) => `--- ${item.path} ---\n${item.content.slice(0, 8_000)}${item.content.length > 8_000 ? '\n…[truncated; read the file for the rest]' : ''}`)
     .join('\n\n');
 }

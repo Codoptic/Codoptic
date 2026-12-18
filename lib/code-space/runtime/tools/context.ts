@@ -113,6 +113,8 @@ export interface CodeAgentContext {
   signal?: AbortSignal;
   todoBoard?: import('../todoBoard').TodoBoard;
   readHashes?: Map<string, string>;
+  /** Nested AGENTS.md/CLAUDE.md files already shown to the model this run (each is surfaced once). */
+  surfacedInstructions?: Set<string>;
   permissionMode?: 'ask' | 'plan' | 'code';
   persistWorkGraph?: (packages: import('../agentOrchestrator').WorkPackage[]) => Promise<string>;
   writeAllowlist?: string[];

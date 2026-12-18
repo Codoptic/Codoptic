@@ -505,4 +505,16 @@ describe('compaction safety', () => {
     expect(result.summary).toMatch(/tool budget/i);
     expect(mockedTurn.mock.calls.length).toBeLessThanOrEqual(4);
   });
+
+  it('puts the project rules in the first user message before any compaction, once', async () => {
+    mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', text: 'done' }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Initial evidence already gathered for you\n--- FILE a.ts (1 lines) ---\nx');
+    const opts = { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40), constitution: '--- AGENTS.md ---\nNever skip tests.' };
+    await loop.run(makeContext([]), opts);
+    await loop.continueWith('more', makeContext([]), opts);
+    const user = loop.exportThread().find((message) => message.role === 'user')!;
+    expect(user.content.startsWith('Project instructions')).toBe(true);
+    expect(user.content.match(/Never skip tests/g)).toHaveLength(1);
+  });
 });
