@@ -20,7 +20,7 @@ import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { shouldRunVerificationHelpers } from '../verificationPolicy';
-import { buildCleanCriticPrompt } from '../cleanCritic';
+import { buildCleanCriticPrompt, parseCriticVerdict } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor } from '../supervisor';
@@ -148,6 +148,7 @@ export async function runValidationPhase(
     : { folder: '', scripts: [] as string[], result: undefined };
   if (!helperPolicy.run)
     await emitRuntime('review.completed', { skipped: true, reason: helperPolicy.reason });
+  let criticConcern = '';
   if (helperPolicy.run)
     try {
       const criticPrompt = buildCleanCriticPrompt({
@@ -172,9 +173,17 @@ export async function runValidationPhase(
         readOnly: true,
         maxToolCalls: 4,
       });
+      const criticVerdict = parseCriticVerdict(critic.summary);
+      if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
+      ctx.contextLedger?.add({
+        kind: 'decision',
+        summary: `critic: ${criticVerdict.status === 'concerns' ? criticVerdict.concern : criticVerdict.status}`,
+        status: criticVerdict.status === 'pass' ? 'passed' : criticVerdict.status === 'concerns' ? 'failed' : 'skipped',
+      });
       await emitRuntime('review.completed', {
         summary: critic.summary,
         success: critic.success,
+        verdict: criticVerdict.status,
         transcript: false,
       });
     } catch {
@@ -283,6 +292,7 @@ export async function runValidationPhase(
     verdict.status === 'needs_review' && sanitizedVerdictBlockers.length
       ? `Supervisor needs review: ${sanitizedVerdictBlockers.join(' ')}`
       : '',
+    criticConcern ? `Independent reviewer concern (not verified by a test): ${criticConcern}` : '',
     testScripts.scripts.length
       ? `Generated ${testScripts.scripts.length} test script(s) under ${testScripts.folder}.`
       : '',
