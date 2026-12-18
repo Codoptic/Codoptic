@@ -90,12 +90,19 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   const items: AgentTimelineItem[] = [];
   const seenDisplay = new Set<string>();
 
+  // The model's own messages are all shown; only an exact repeat of the message just before it is
+  // dropped. A session-wide key that maps digits to # hid "Found 5 issues" after "Found 3 issues".
+  let previousAssistantText = '';
   const pushAssistantText = (id: string, content: string, createdAt: number) => {
     const clean = sanitizeAgentDisplayText(content);
-    if (!clean) return;
+    if (!clean || clean === previousAssistantText) return;
+    // Repeated "the run is blocked" catch-ups collapse to one, across the whole session.
     const key = agentDisplayDedupeKey(clean);
-    if (key && seenDisplay.has(key)) return;
-    if (key) seenDisplay.add(key);
+    if (key.startsWith('blocked:')) {
+      if (seenDisplay.has(key)) return;
+      seenDisplay.add(key);
+    }
+    previousAssistantText = clean;
     items.push({ id, kind: 'assistant_text', content: clean, createdAt });
   };
 
@@ -111,6 +118,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   for (const message of session.messages) {
     if (message.role === 'tool' || message.role === 'system') continue;
     if (message.role === 'user') {
+      previousAssistantText = '';
       items.push({ id: `message:${message.id}`, kind: 'user_prompt', content: message.content, messageId: message.id, createdAt: message.createdAt });
       continue;
     }
@@ -121,12 +129,13 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
 
   // Claude Code style: the conversation holds the model's words, tool lines, patches and results.
   // Runtime progress ("Waiting for model turn", key rotation, phase changes) goes in one collapsed panel.
-  const details: Extract<AgentTimelineItem, { kind: 'run_details' }>['lines'] = [];
+  const details: Array<Extract<AgentTimelineItem, { kind: 'run_details' }>['lines'][number] & { at: number }> = [];
   let previousProgressTitle = '';
   let lastDetailAt = 0;
   for (const call of session.toolCalls) {
     if (!INTERNAL_STEPS.has(call.name)) continue;
-    details.push({ id: `step:${call.id}`, text: call.name.replace(/_/g, ' '), status: call.status === 'error' ? 'error' : 'success' });
+    const status = call.status === 'error' ? 'error' : call.status === 'success' ? 'success' : call.status === 'queued' ? 'pending' : 'running';
+    details.push({ id: `step:${call.id}`, text: call.name.replace(/_/g, ' '), status, at: call.createdAt });
     lastDetailAt = Math.max(lastDetailAt, call.createdAt);
   }
   for (const entry of session.runFeed ?? []) {
@@ -135,7 +144,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       const normalizedTitle = cleanTitle.trim().toLowerCase();
       if (!cleanTitle || normalizedTitle === previousProgressTitle) continue;
       previousProgressTitle = normalizedTitle;
-      details.push({ id: `feed:${entry.id}`, text: cleanTitle, status: entry.status });
+      details.push({ id: `feed:${entry.id}`, text: cleanTitle, status: entry.status, at: entry.createdAt });
       lastDetailAt = Math.max(lastDetailAt, entry.createdAt);
     } else if (entry.kind === 'review' && entry.status && entry.status !== 'success') {
       pushStatusSummary(`feed:${entry.id}`, entry.detail ? `${entry.title}: ${entry.detail}` : entry.title, entry.status, entry.createdAt);
@@ -143,7 +152,11 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   }
 
   if (details.length) {
-    items.push({ id: `run-details:${session.id}`, kind: 'run_details', lines: details.slice(-200), createdAt: lastDetailAt || session.updatedAt });
+    const lines = details
+      .sort((a, b) => a.at - b.at)
+      .slice(-200)
+      .map(({ at: _at, ...line }) => line);
+    items.push({ id: `run-details:${session.id}`, kind: 'run_details', lines, createdAt: lastDetailAt || session.updatedAt });
   }
 
   const patchItems = buildPatchItems(session, pendingDiffs, appliedDiffs);
@@ -186,6 +199,12 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
 
 const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
+/** Shorten on code-point boundaries, so an emoji is never cut in half. */
+function clipText(text: string, max: number, ellipsis = '…'): string {
+  const points = Array.from(text);
+  return points.length > max ? `${points.slice(0, max - (ellipsis === '…' ? 1 : 0)).join('')}${ellipsis}` : text;
+}
+
 function inputOf(call: CodeSpaceAgentSession['toolCalls'][number]): Record<string, unknown> {
   return call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
 }
@@ -194,7 +213,7 @@ function inputOf(call: CodeSpaceAgentSession['toolCalls'][number]): Record<strin
 export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number]): AgentToolLine {
   const input = inputOf(call);
   const path = str(input.path);
-  const short = (text: string, max = 90) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+  const short = (text: string, max = 90) => clipText(text.replace(/\s+/g, ' ').trim(), max);
   let label: string;
   switch (call.name) {
     case 'read_file': {
@@ -213,7 +232,12 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       break;
     case 'run_command':
     case 'run_validation_matrix':
-      label = call.name === 'run_validation_matrix' ? 'Run project checks' : `Ran ${short(str(input.description) || str(input.command))}`;
+      label =
+        call.name === 'run_validation_matrix'
+          ? 'Run project checks'
+          : str(input.description) || str(input.command)
+            ? `Ran ${short(str(input.description) || str(input.command))}`
+            : 'Ran a command';
       break;
     case 'job_output':
       label = 'Check background job';
@@ -222,7 +246,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       label = 'Stop background job';
       break;
     case 'spawn_subagent':
-      label = `Helper: ${short(str(input.task) || str(input.role), 70)}`;
+      label = str(input.task) || str(input.role) ? `Helper: ${short(str(input.task) || str(input.role), 70)}` : 'Helper agent';
       break;
     case 'research_web':
     case 'web_search':
@@ -232,12 +256,13 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       label = call.name.replace(/_/g, ' ') + (path ? ` ${path}` : '');
   }
   const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
-  const detail = raw ? (raw.length > 4_000 ? `${raw.slice(0, 4_000)}\n…` : raw) : undefined;
+  const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;
   return { id: call.id, name: call.name, label, status: call.status, detail, filePath: call.name === 'read_file' && path ? path : undefined };
 }
 
 function summarizeGroup(lines: AgentToolLine[]): string {
-  const reads = new Set(lines.filter((line) => line.name === 'read_file').map((line) => line.filePath));
+  // A read with no path is still a read; count each one rather than merging them into one "file".
+  const reads = new Set(lines.filter((line) => line.name === 'read_file').map((line) => line.filePath ?? `#${line.id}`));
   const searches = lines.filter((line) => line.name === 'search_text' || line.name === 'glob' || line.name === 'list_files').length;
   const commands = lines.filter((line) => line.name === 'run_command' || line.name === 'run_validation_matrix').length;
   const parts: string[] = [];

@@ -194,6 +194,47 @@ describe('buildAgentTimeline', () => {
     expect(items.some((item) => 'text' in item && item.text.includes('File not found'))).toBe(false);
   });
 
+  it('keeps distinct messages, orders run details by time, and labels odd tool calls cleanly', () => {
+    const session = createSession();
+    const t = session.createdAt;
+    session.messages = [
+      { id: 'u1', role: 'user', content: 'Check the module.', createdAt: t },
+      { id: 'a1', role: 'assistant', content: 'Found 3 issues in the module.', createdAt: t + 10 },
+      { id: 'u2', role: 'user', content: 'And now?', createdAt: t + 20 },
+      { id: 'a2', role: 'assistant', content: 'Found 5 issues in the module.', createdAt: t + 30 },
+    ];
+    session.verificationResults = [];
+    session.toolCalls = [
+      { id: 'r1', name: 'read_file', status: 'success', summary: '', input: {}, createdAt: t + 31, updatedAt: t + 31 },
+      { id: 'r2', name: 'read_file', status: 'success', summary: '', input: {}, createdAt: t + 32, updatedAt: t + 32 },
+      { id: 'r3', name: 'read_file', status: 'success', summary: '', input: { path: 'a.ts' }, createdAt: t + 33, updatedAt: t + 33 },
+      { id: 'c1', name: 'run_command', status: 'success', summary: '', input: {}, createdAt: t + 34, updatedAt: t + 34 },
+      { id: 'c2', name: 'run_command', status: 'success', summary: '', input: { command: 'npm test\n  --watch' }, createdAt: t + 35, updatedAt: t + 35 },
+      { id: 'c3', name: 'run_command', status: 'success', summary: '', input: { command: '😀'.repeat(120) }, createdAt: t + 36, updatedAt: t + 36 },
+      { id: 's1', name: 'classify_task', status: 'running', summary: '', input: {}, createdAt: t + 500, updatedAt: t + 500 },
+    ];
+    session.runFeed = [
+      { id: 'f1', kind: 'progress', title: 'Planning change', createdAt: t + 100 },
+      { id: 'f2', kind: 'progress', title: 'Reading files', createdAt: t + 130 },
+    ];
+
+    const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] });
+    expect(items.filter((item) => item.kind === 'assistant_text').map((item) => item.content)).toEqual([
+      'Found 3 issues in the module.',
+      'Found 5 issues in the module.',
+    ]);
+    const group = items.find((item) => item.kind === 'tool_group');
+    expect(group?.text).toBe('Read 3 files, ran 3 commands');
+    const labels = group?.calls.map((call) => call.label) ?? [];
+    expect(labels[3]).toBe('Ran a command');
+    expect(labels[4]).toBe('Ran npm test --watch');
+    expect(labels[5]!.endsWith('…')).toBe(true);
+    expect(labels[5]).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    const details = items.find((item) => item.kind === 'run_details');
+    expect(details?.lines.map((line) => line.text)).toEqual(['Planning change', 'Reading files', 'classify task']);
+    expect(details?.lines[2]?.status).toBe('running');
+  });
+
   it('cleans repeated blocked-run catch-up messages into one plain blocker', () => {
     const session = createSession();
     session.toolCalls = [];
