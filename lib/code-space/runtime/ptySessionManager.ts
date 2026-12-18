@@ -12,6 +12,8 @@ export interface PtySession {
   outputBuffer: string[];
   exitCode?: number;
   exitedAt?: number;
+  /** Set for sessions an agent run opened, so they can be closed when that run ends. */
+  ownerRunId?: string;
 }
 
 const MAX_SESSIONS = 16;
@@ -51,7 +53,7 @@ export function resolveInteractiveShell(): string {
   return os.platform() === 'darwin' ? '/bin/zsh' : '/bin/bash';
 }
 
-export function createPtySession(rootPath: string, cols = 80, rows = 24): PtySession {
+export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRunId?: string): PtySession {
   ensureSweepTimer();
   const map = sessionMap();
   if (map.size >= MAX_SESSIONS) {
@@ -84,6 +86,7 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24): PtySes
     createdAt: Date.now(),
     lastActiveAt: Date.now(),
     outputBuffer: [],
+    ownerRunId,
   };
   ptyProcess.onData((chunk) => {
     session.outputBuffer.push(chunk);
@@ -170,4 +173,15 @@ export function disposePtySession(sessionId: string): void {
     // Process may already be gone.
   }
   sessionMap().delete(sessionId);
+}
+
+/** Close every shell an agent run opened. User-opened terminal-panel sessions have no owner and are left alone. */
+export function disposeRunPtySessions(runId: string): number {
+  let closed = 0;
+  for (const [id, session] of [...sessionMap()]) {
+    if (session.ownerRunId !== runId) continue;
+    disposePtySession(id);
+    closed += 1;
+  }
+  return closed;
 }

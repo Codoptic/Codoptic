@@ -224,6 +224,7 @@ export async function terminalStart(
     cwd,
     Number(call.input.cols) || 100,
     Number(call.input.rows) || 30,
+    ctx.runId,
   );
   await ctx.emitRuntime('terminal.started', {
     sessionId: session.id,
