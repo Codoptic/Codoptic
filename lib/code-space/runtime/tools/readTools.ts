@@ -262,6 +262,13 @@ export async function searchText(
       content: `${rg.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full search output via read_artifact id=${artifact.artifactId} or grep_artifact]`,
     };
   }
+  if (hasNestedQuantifier(query)) {
+    return {
+      content: `Pattern "${query}" has a nested quantifier (for example (a+)+) that can run for minutes in the in-process fallback. Rewrite it without nesting or escape it as a literal.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
   let rx: RegExp;
   try {
     rx = new RegExp(query, caseSensitive ? '' : 'i');
@@ -287,7 +294,12 @@ export async function searchText(
     if (content == null || content.length > MAX_SEARCH_FILE_BYTES) continue;
     const lines = content.split('\n');
     for (let index = 0; index < lines.length && matchCount < MAX_SEARCH_MATCHES; index += 1) {
-      if (!rx.test(lines[index] ?? '')) continue;
+      if (index % 2000 === 1999 && Date.now() > deadline) {
+        timedOut = true;
+        break;
+      }
+      // Bound the work a single line can cost the regex engine.
+      if (!rx.test((lines[index] ?? '').slice(0, MAX_REGEX_LINE_CHARS))) continue;
       matchCount += 1;
       fileHits.set(file, (fileHits.get(file) ?? 0) + 1);
       if (mode === 'files') continue;
@@ -323,6 +335,13 @@ export async function searchText(
     };
   }
   return { content: rendered };
+}
+
+const MAX_REGEX_LINE_CHARS = 4_000;
+
+/** True for the classic catastrophic shape: a group containing a quantifier that is itself quantified, e.g. (a+)+ or (.*)*. */
+export function hasNestedQuantifier(pattern: string): boolean {
+  return /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/.test(pattern);
 }
 
 export async function repoMap(host: ToolHost, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
