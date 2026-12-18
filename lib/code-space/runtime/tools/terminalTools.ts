@@ -172,9 +172,12 @@ export async function runCommand(
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
   return {
     content: `[${result.status}] ${result.command}\nartifactId: ${artifact.artifactId}\n\n${preview || 'Command succeeded with no output (exit 0).'}`,
-    isError: result.status === 'failed',
+    // A skipped command never ran (circuit breaker, needs approval, bad cwd, cancelled); reporting it
+    // as a success let the model assume the work had been done.
+    isError: result.status !== 'passed',
     recoverable:
-      result.status === 'failed' && isValidationLikeCommand(result.command, result.output),
+      result.status === 'skipped' ||
+      (result.status === 'failed' && isValidationLikeCommand(result.command, result.output)),
     command: result.command,
     artifactId: artifact.artifactId,
   };

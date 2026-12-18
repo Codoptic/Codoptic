@@ -64,7 +64,8 @@ export async function createPullRequest(
       )
       .then((result) => ({
         content: result.output || 'gh pr create completed.',
-        isError: result.status === 'failed',
+        // 'skipped' means the command never ran (blocked, needs approval, cancelled): not a success.
+        isError: result.status !== 'passed',
       }));
   });
 }

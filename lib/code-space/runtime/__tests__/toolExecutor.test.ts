@@ -575,6 +575,17 @@ describe('ToolExecutor.search_text caseSensitive', () => {
   });
 });
 
+describe('ToolExecutor.run_command skipped results', () => {
+  it('reports a command that never ran (cwd outside the project) as an error, not a success', async () => {
+    const result = await new ToolExecutor().execute(
+      call('run_command', { command: 'node', args: ['--version'], cwd: '../../..' }),
+      makeContext([]),
+    );
+    expect(result.content).toMatch(/skipped|refused|outside/i);
+    expect(result.isError).toBe(true);
+  });
+});
+
 describe('Code mode tool exposure', () => {
   it('keeps every built-in tool when the catalog is large', async () => {
     const { resolveExposedToolSpecs } = await import('../mcpRuntime');

@@ -427,7 +427,7 @@ export async function git(
     },
     ctx.signal,
   );
-  return { content: clip(result.output || '(no output)'), isError: result.status === 'failed' };
+  return { content: clip(result.output || '(no output)'), isError: result.status !== 'passed' };
 }
 
 export function toolScript(host: ToolHost, ...segments: string[]): string {
@@ -474,8 +474,8 @@ export async function runToolScript(
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
   return {
     content: `[${result.status}] ${result.command}\nartifactId: ${artifact.artifactId}\n\n${preview || '(no output)'}`,
-    isError: result.status === 'failed',
-    recoverable: registryToolName === 'run_validation_matrix' && result.status === 'failed',
+    isError: result.status !== 'passed',
+    recoverable: result.status === 'skipped' || (registryToolName === 'run_validation_matrix' && result.status === 'failed'),
     command: result.command,
     artifactId: artifact.artifactId,
   };
