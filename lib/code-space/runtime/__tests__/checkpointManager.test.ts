@@ -64,3 +64,25 @@ describe('checkpoint confinement', () => {
     ).rejects.toThrow(/different project root/);
   });
 });
+
+describe('restore symlink safety', () => {
+  it('refuses to restore through a symlink that leaves the project root', async () => {
+    const { restoreFileCheckpoint } = await import('../checkpointManager');
+    const { mkdir, symlink, writeFile: write } = await import('node:fs/promises');
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-restore-'));
+    const outside = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-outside-'));
+    try {
+      await write(path.join(outside, 'victim.txt'), 'original', 'utf8');
+      await mkdir(path.join(tmpDir, 'src'), { recursive: true });
+      await symlink(path.join(outside, 'victim.txt'), path.join(tmpDir, 'src', 'app.ts'));
+      const checkpoint = {
+        id: 'checkpoint:1:x', projectId: 'p', reason: 'r', snapshotRef: '', createdAt: 1, projectRoot: tmpDir,
+        files: [{ path: 'src/app.ts', content: 'pwned', existed: true }],
+      };
+      await expect(restoreFileCheckpoint(tmpDir, checkpoint as never)).rejects.toThrow(/outside the project root/);
+      await expect(readFile(path.join(outside, 'victim.txt'), 'utf8')).resolves.toBe('original');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});

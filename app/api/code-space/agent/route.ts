@@ -1,3 +1,4 @@
+import { clampAutonomy, clampScaleProfile } from '@/lib/code-space/runtime/autonomyCeiling';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -81,6 +82,12 @@ export async function POST(req: NextRequest) {
   const guarded = guardPath(body.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
 
+  // Operator ceiling (CODE_SPACE_MAX_AUTONOMY): the browser may ask for less trust, never more.
+  const autonomy = clampAutonomy(body.data.autonomy);
+  const scale = clampScaleProfile(body.data.scaleProfile);
+  const clampNote = autonomy.clamped || scale.clamped ? `This server limits autonomy to "${autonomy.ceiling}", so the requested level was lowered.` : null;
+  const runRequest = { ...body.data, autonomy: autonomy.value, scaleProfile: scale.value };
+
   const agentRuntime = new AgentRuntime();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -95,9 +102,12 @@ export async function POST(req: NextRequest) {
         const sequence = event.type === 'structured_event' && typeof event.event.sequence === 'number' ? String(event.event.sequence) : undefined;
         writer.write(encodeSseEvent(event, sequence));
       };
+      if (clampNote) {
+        writer.write(encodeSseEvent({ type: 'agent_status', status: { id: 'autonomy-clamped', title: 'Autonomy limited by server', detail: clampNote, status: 'warning', createdAt: Date.now() } }));
+      }
       try {
         await agentRuntime.run(
-          { ...body.data, projectRoot: guarded.resolved },
+          { ...runRequest, projectRoot: guarded.resolved },
           send,
           req.signal,
         );

@@ -5,6 +5,8 @@
  * the runtime emits (see lib/code-space/runtime/events.ts encodeSseEvent).
  */
 
+import { authHeaders } from './token';
+
 export interface AgentRequestBody {
   sessionId: string;
   projectRoot: string;
@@ -71,7 +73,7 @@ async function streamPost(url: string, body: unknown, sink: Sink, options: RunOp
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
       signal: controller.signal,
     });

@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, afterEach } from 'vitest';
 import { guardPath, resolveBrowsePath } from '../pathGuard';
 
 describe('guardPath', () => {
@@ -35,5 +37,34 @@ describe('guardPath', () => {
     expect(r.resolved).toBe('/Users/test/projects/foo');
     expect(r.browseRoot).toBe('/Users/test/projects/foo');
     expect(r.prefix).toBeNull();
+  });
+
+  describe('broad roots and credential folders', () => {
+    const saved = process.env.CODOPTIC_WORKSPACE_ROOTS;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.CODOPTIC_WORKSPACE_ROOTS;
+      else process.env.CODOPTIC_WORKSPACE_ROOTS = saved;
+    });
+
+    it('refuses the home directory and any folder above it as a project root', () => {
+      expect(guardPath(os.homedir()).ok).toBe(false);
+      expect(guardPath(path.dirname(os.homedir())).ok).toBe(false);
+    });
+
+    it('still lets the folder browser list the home directory', () => {
+      expect(resolveBrowsePath(os.homedir()).ok).toBe(true);
+    });
+
+    it('accepts a project below home and refuses credential folders below it', () => {
+      expect(guardPath(path.join(os.homedir(), 'projects', 'app')).ok).toBe(true);
+      expect(guardPath(path.join(os.homedir(), '.kube')).ok).toBe(false);
+      expect(guardPath(path.join(os.homedir(), '.docker', 'config')).ok).toBe(false);
+    });
+
+    it('enforces CODOPTIC_WORKSPACE_ROOTS when set', () => {
+      process.env.CODOPTIC_WORKSPACE_ROOTS = path.join(os.homedir(), 'work');
+      expect(guardPath(path.join(os.homedir(), 'work', 'a')).ok).toBe(true);
+      expect(guardPath(path.join(os.homedir(), 'other', 'a')).ok).toBe(false);
+    });
   });
 });

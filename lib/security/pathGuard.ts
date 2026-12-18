@@ -1,8 +1,11 @@
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const FORBIDDEN_PREFIXES = ['/etc', '/var', '/usr', '/bin', '/sbin', '/System', '/Library'];
-const FORBIDDEN_NAMES = ['.ssh', '.aws', '.config', '.gnupg'];
+const FORBIDDEN_PREFIXES = ['/etc', '/var', '/usr', '/bin', '/sbin', '/System', '/Library', '/private/etc', '/private/var', '/root', '/boot', '/dev', '/proc', '/sys'];
+const FORBIDDEN_NAMES = ['.ssh', '.aws', '.config', '.gnupg', '.kube', '.docker', '.azure', '.gcloud', '.password-store'];
+/** Credential folders that no project legitimately contains, so they are refused as children too. */
+export const CREDENTIAL_FOLDERS = ['.ssh', '.aws', '.gnupg', '.kube', '.azure', '.gcloud', '.password-store'];
 
 export interface PathGuardResult {
   ok: boolean;
@@ -15,7 +18,33 @@ export interface BrowsePathResult extends PathGuardResult {
   prefix: string | null;
 }
 
-export function guardPath(input: string, opts: { allowSensitive?: boolean } = {}): PathGuardResult {
+/** Optional allow-list (colon-separated absolute folders). When set, project roots must live inside one. */
+function configuredWorkspaceRoots(): string[] {
+  return (process.env.CODOPTIC_WORKSPACE_ROOTS ?? '')
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => path.resolve(entry.startsWith('~') ? path.join(os.homedir(), entry.slice(1)) : entry));
+}
+
+function isInside(parent: string, child: string): boolean {
+  return child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+}
+
+function realOrSelf(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/**
+ * `allowSensitive` lifts the system/credential-folder rules (repo import). `allowBroad` is for the
+ * folder browser, which must be able to list the home directory so a project can be picked; every
+ * project root, file, terminal and agent route uses the strict default.
+ */
+export function guardPath(input: string, opts: { allowSensitive?: boolean; allowBroad?: boolean } = {}): PathGuardResult {
   if (!input || typeof input !== 'string') {
     return { ok: false, resolved: '', reason: 'Path is required' };
   }
@@ -29,19 +58,34 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean } = {}
     return { ok: false, resolved, reason: 'Refusing root directory' };
   }
   if (!opts.allowSensitive) {
-    for (const prefix of FORBIDDEN_PREFIXES) {
-      if (resolved === prefix || resolved.startsWith(prefix + path.sep)) {
-        return { ok: false, resolved, reason: `Path inside ${prefix} is blocked by default` };
+    // Judge the real location too, so a symlink named "work" that points at ~/.ssh is refused.
+    for (const candidate of new Set([resolved, realOrSelf(resolved)])) {
+      for (const prefix of FORBIDDEN_PREFIXES) {
+        if (candidate === prefix || candidate.startsWith(prefix + path.sep)) {
+          return { ok: false, resolved, reason: `Path inside ${prefix} is blocked by default` };
+        }
+      }
+      const segments = candidate.split(path.sep).filter(Boolean);
+      for (const seg of segments) {
+        if (FORBIDDEN_NAMES.includes(seg)) {
+          return { ok: false, resolved, reason: `Path contains sensitive segment "${seg}"` };
+        }
+      }
+      if (segments.length < 2) {
+        return { ok: false, resolved, reason: 'Path is too shallow' };
       }
     }
-    const segments = resolved.split(path.sep).filter(Boolean);
-    for (const seg of segments) {
-      if (FORBIDDEN_NAMES.includes(seg)) {
-        return { ok: false, resolved, reason: `Path contains sensitive segment "${seg}"` };
+    if (!opts.allowBroad) {
+      // A project root equal to (or above) the home directory exposes every dotfile and credential in it.
+      const home = realOrSelf(os.homedir());
+      const real = realOrSelf(resolved);
+      if (isInside(real, home)) {
+        return { ok: false, resolved, reason: 'Open a project folder inside your home directory, not the home directory or a folder above it.' };
       }
-    }
-    if (segments.length < 2) {
-      return { ok: false, resolved, reason: 'Path is too shallow' };
+      const roots = configuredWorkspaceRoots();
+      if (roots.length && !roots.some((root) => isInside(realOrSelf(root), real))) {
+        return { ok: false, resolved, reason: 'Path is outside CODOPTIC_WORKSPACE_ROOTS.' };
+      }
     }
   }
   return { ok: true, resolved };
@@ -59,7 +103,7 @@ export function resolveBrowsePath(input: string, opts: { allowSensitive?: boolea
   const trimmed = input.trim();
   const isPrefixSearch = trimmed.endsWith('~');
   const candidate = isPrefixSearch ? trimmed.slice(0, -1) : trimmed;
-  const guard = guardPath(candidate, opts);
+  const guard = guardPath(candidate, { ...opts, allowBroad: true });
   if (!guard.ok) {
     return { ok: false, resolved: guard.resolved, browseRoot: '', prefix: null, reason: guard.reason };
   }
@@ -69,7 +113,7 @@ export function resolveBrowsePath(input: string, opts: { allowSensitive?: boolea
   }
 
   const browseRootCandidate = path.dirname(guard.resolved);
-  const browseRootGuard = guardPath(browseRootCandidate, opts);
+  const browseRootGuard = guardPath(browseRootCandidate, { ...opts, allowBroad: true });
   if (!browseRootGuard.ok) {
     return {
       ok: false,

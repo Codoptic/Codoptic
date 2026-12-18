@@ -4,6 +4,7 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ProjectManager } from '@/lib/code-space/runtime';
+import { isRealPathInside } from '@/lib/code-space/runtime/filePaths';
 
 export const runtime = 'nodejs';
 
@@ -24,6 +25,7 @@ async function resolveProjectFile(projectId: string, filePath: string) {
   if (target !== project.rootPath && !target.startsWith(`${project.rootPath}${path.sep}`)) {
     throw new Error('File path escapes project root');
   }
+  if (!(await isRealPathInside(project.rootPath, target))) throw new Error('File path resolves outside the project root (symlink).');
   return { project, target };
 }
 

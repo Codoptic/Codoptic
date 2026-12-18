@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AgentModeSchema, AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { RunManager } from '@/lib/code-space/runtime';
+import { clampAutonomy } from '@/lib/code-space/runtime/autonomyCeiling';
 
 export const runtime = 'nodejs';
 
@@ -19,7 +20,8 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
 
   try {
-    const run = await new RunManager().createRun({ sessionId: params.sessionId, ...parsed.data }, { openTabs: parsed.data.openTabs });
+    const autonomy = parsed.data.autonomy ? clampAutonomy(parsed.data.autonomy).value : undefined;
+    const run = await new RunManager().createRun({ sessionId: params.sessionId, ...parsed.data, autonomy }, { openTabs: parsed.data.openTabs });
     return NextResponse.json({ run }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });

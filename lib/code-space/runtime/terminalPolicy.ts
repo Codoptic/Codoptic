@@ -24,7 +24,15 @@ const CIRCUIT_BREAKER_PATTERN = /\b(rm\s+-rf\s+(?:\/|~|"\$HOME"|\$HOME|\*))|:\(\
 /** Programs that run arbitrary code or change identity: always need explicit approval. */
 const INTERPRETERS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'eval', 'exec', 'xargs']);
 const ESCALATION = new Set(['sudo', 'doas', 'su']);
-const ALWAYS_RISKY = new Set(['dd', 'mkfs', 'shutdown', 'reboot', 'halt', 'chown', 'nc', 'ncat', 'netcat', 'scp', 'ssh', 'rsync', 'ftp', 'sftp', 'telnet', 'crontab', 'launchctl', 'systemctl']);
+const ALWAYS_RISKY = new Set([
+  'dd', 'mkfs', 'shutdown', 'reboot', 'halt', 'chown', 'nc', 'ncat', 'netcat', 'scp', 'ssh', 'rsync', 'ftp', 'sftp', 'telnet', 'crontab', 'launchctl', 'systemctl',
+  // Infrastructure and data clients: one command can change cloud state or a database (audit T5).
+  'terraform', 'tofu', 'pulumi', 'kubectl', 'helm', 'docker', 'podman', 'psql', 'mysql', 'mongosh', 'redis-cli', 'aws', 'gcloud', 'az', 'ln',
+]);
+/** gh subcommands that change remote state or credentials; read-only ones (pr view, run list) stay ungated. */
+const GH_RISKY = new Set(['api', 'auth', 'secret', 'release', 'repo', 'workflow', 'gist', 'ssh-key', 'gpg-key', 'codespace', 'extension', 'alias']);
+/** The per-launch API token and its cookie: a model-issued command must not touch them (see lib/security/apiToken.ts). */
+const TOKEN_REFERENCE = /api-token|codoptic_session|\.codoptic-cache/i;
 const INSTALL_VERBS: Record<string, Set<string>> = {
   npm: new Set(['install', 'i', 'add', 'ci', 'uninstall', 'remove', 'rm', 'un', 'publish', 'link', 'update', 'up']),
   pnpm: new Set(['add', 'install', 'i', 'remove', 'rm', 'publish', 'update', 'up', 'link', 'dlx', 'exec']),
@@ -61,6 +69,7 @@ function hasFlag(args: string[], short: string, long?: string): boolean {
 export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIssued?: boolean } = {}): boolean {
   const joined = [command.command, ...command.args].join(' ');
   if (RISKY_COMMAND_PATTERN.test(joined) || /\bdrop\s+(database|table|schema)\b/i.test(joined)) return true;
+  if (TOKEN_REFERENCE.test(joined)) return true;
   const name = baseName(command.command);
   const args = command.args;
   if (ESCALATION.has(name) || ALWAYS_RISKY.has(name)) return true;
@@ -75,6 +84,12 @@ export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIs
     if (args.some((arg) => !arg.startsWith('-') && (arg.startsWith('/') || arg.startsWith('~') || arg.includes('..') || arg === '*' || arg === '.'))) return true;
   }
   if ((name === 'chmod' || name === 'chgrp') && (hasFlag(args, 'R', '--recursive') || args.some((arg) => arg.startsWith('/')))) return true;
+  if (name === 'find' && args.some((arg) => arg === '-delete' || arg === '-exec' || arg === '-execdir' || arg === '-ok' || arg === '-okdir')) return true;
+  if (name === 'gh') {
+    const sub = args.find((arg) => !arg.startsWith('-'))?.toLowerCase() ?? '';
+    if (GH_RISKY.has(sub)) return true;
+    if ((sub === 'pr' || sub === 'issue') && args.some((arg) => ['merge', 'close', 'delete', 'lock', 'transfer'].includes(arg.toLowerCase()))) return true;
+  }
   if (name === 'git') {
     // Skip global options (-C <dir>, -c k=v, --git-dir=…) to find the real subcommand.
     let index = 0;

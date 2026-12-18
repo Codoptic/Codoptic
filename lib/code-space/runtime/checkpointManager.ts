@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isRealPathInside } from './filePaths';
 import { guardPath } from '@/lib/security/pathGuard';
 
 export interface CheckpointFileSnapshot {
@@ -79,9 +80,10 @@ export async function createFileCheckpoint({
     projectRoot: guarded.resolved,
   };
   const dir = checkpointDir();
-  await fs.mkdir(dir, { recursive: true });
+  // Snapshots hold full pre-edit file contents: keep the folder and files private to this user.
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   checkpoint.snapshotRef = path.join(dir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
-  await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), 'utf8');
+  await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), { encoding: 'utf8', mode: 0o600 });
   return checkpoint;
 }
 
@@ -119,9 +121,10 @@ export async function createCheckpointFromSnapshots({
     projectRoot: guarded.resolved,
   };
   const dir = checkpointDir();
-  await fs.mkdir(dir, { recursive: true });
+  // Snapshots hold full pre-edit file contents: keep the folder and files private to this user.
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   checkpoint.snapshotRef = path.join(dir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
-  await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), 'utf8');
+  await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), { encoding: 'utf8', mode: 0o600 });
   return checkpoint;
 }
 
@@ -151,6 +154,12 @@ export async function restoreFileCheckpoint(projectRoot: string, checkpoint: Fil
   }
   // Validate every target before touching disk so a bad entry cannot leave a half-restore.
   const targets = checkpoint.files.map((file) => resolveInside(guarded.resolved, file.path));
+  // Lexical containment is not enough: `ln -s ~/.zshrc src/app.ts` would make a restore write outside the root.
+  for (const target of targets) {
+    if (!(await isRealPathInside(guarded.resolved, target))) {
+      throw new Error(`Checkpoint target resolves outside the project root (symlink): ${path.relative(guarded.resolved, target)}`);
+    }
+  }
   for (const [index, file] of checkpoint.files.entries()) {
     const target = targets[index]!;
     if (!file.existed) {

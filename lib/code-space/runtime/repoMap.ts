@@ -86,7 +86,8 @@ export async function resolveWorkspacePath(
 export function isSecretFilePath(relativePath: string): boolean {
   const base = path.posix.basename(normalizeContextPath(relativePath)).toLowerCase();
   if (/^\.env(\..+)?$/.test(base)) return !/\.(example|sample|template|dist)$/.test(base);
-  return /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|^\.npmrc$|^\.netrc$|^credentials(\.json)?$|^secrets?\.(json|ya?ml)$/.test(base);
+  if (/(^|\/)\.codoptic-cache\//i.test(normalizeContextPath(relativePath))) return true;
+  return /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|\.key$|\.keystore$|\.jks$|^\.npmrc$|^\.netrc$|^\.pgpass$|^\.htpasswd$|^\.pypirc$|^kubeconfig$|^api-token$|^credentials(\.(json|ya?ml|toml|ini|xml))?$|^secrets?([._-].*)?\.(json|ya?ml|toml|env)$|^service[-_]account.*\.json$/.test(base);
 }
 
 export async function safeReadTextFile(root: string, relativePath: string): Promise<string | null> {
