@@ -96,7 +96,8 @@ export function formatAutonomyToolGuidance(autonomy: AutonomyLevel): string {
     '- Propose user-source edits with edit_file (exact SEARCH/REPLACE) and new files with create_files. Proposals enter the review queue; disk source stays unchanged until the user accepts.',
     '- Selective writes allowed: edit_file may write ephemeral verification scripts under .agent/tests/ only.',
     '- Propose durable memories with propose_memory_update (does not write /memories until approved).',
-    '- Blocked for this run: run_command, terminal_*, apply_patch, restore_checkpoint, create_directory with untracked directories, run_validation_matrix. Validation runs after the user accepts proposals.',
+    '- run_command runs read-only commands only (git log/show/diff/blame, ls, cat, rg, grep, find without -exec/-delete, head, tail, wc), with pipes; anything that writes is blocked.',
+    '- Blocked for this run: other run_command use, terminal_*, apply_patch, restore_checkpoint, create_directory with untracked directories, run_validation_matrix. Validation runs after the user accepts proposals.',
     '- Policy blocks are not repository failures — never retry a blocked tool; switch to an allowed tool above.',
     '- attempt_completion(success=true) is valid once the required edit_file proposals exist, even though user source files are not written yet.',
   ].join('\n');

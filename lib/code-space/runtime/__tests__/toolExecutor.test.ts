@@ -184,6 +184,22 @@ describe('ToolExecutor.edit_file', () => {
     expect(ctx.ledger.size).toBe(0);
   });
 
+  it('runs read-only shell commands under suggest_only and blocks the rest', async () => {
+    const events: AgentSSEEvent[] = [];
+    const ctx = makeContext(events, 'suggest_only');
+    const executor = new ToolExecutor();
+    await writeFile(path.join(tmpDir, 'notes.txt'), 'alpha\nbeta\n');
+
+    const read = await executor.execute(call('run_command', { command: 'cat notes.txt | wc -l' }), ctx);
+    expect(read.isError, read.content).toBeFalsy();
+    expect(read.content).toContain('2');
+
+    const write = await executor.execute(call('run_command', { command: 'echo x > notes.txt' }), ctx);
+    expect(write.isError).toBe(true);
+    expect(write.content).toContain('blocked under suggest_only');
+    await expect(readFile(path.join(tmpDir, 'notes.txt'), 'utf8')).resolves.toBe('alpha\nbeta\n');
+  });
+
   it('proposes a missing file creation with explicit nonexistence metadata', async () => {
     const events: AgentSSEEvent[] = [];
     const ctx = makeContext(events, 'suggest_only');

@@ -123,3 +123,48 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
   if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands };
   return { verdict: 'allow', reasons: [], commands };
 }
+
+/** Programs that only read: they print what they find and change no file, process or repository state. */
+const READ_ONLY_PROGRAMS = new Set([
+  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'pwd', 'echo', 'printf', 'which', 'file', 'stat',
+  'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'basename', 'dirname', 'realpath', 'true', 'test', 'nl', 'tr',
+  'jq', 'cd', 'date', 'column', 'less', 'more', 'cmp', 'comm', 'md5sum', 'shasum', 'sha256sum',
+]);
+/** git subcommands that only read. */
+const READ_ONLY_GIT = new Set(['log', 'show', 'diff', 'status', 'blame', 'rev-parse', 'ls-files', 'grep', 'shortlog', 'describe', 'cat-file', 'rev-list', 'ls-tree', 'whatchanged', 'merge-base', 'name-rev']);
+const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls']);
+
+function isReadOnlyCommand(cmd: SimpleCommand): boolean {
+  if (cmd.dynamicName || cmd.assignments.length || !cmd.argv.length) return false;
+  // Reading input or sending output to a descriptor or /dev/null writes nothing.
+  for (const redirect of cmd.redirects) {
+    if (redirect.op.endsWith('<') || redirect.op === '<<<') continue;
+    if (/^\d*>&$/.test(redirect.op) || /^&\d$|^\d$/.test(redirect.target) || redirect.target === '/dev/null') continue;
+    return false;
+  }
+  const [program, ...args] = cmd.argv;
+  const name = path.basename(program!);
+  if (name === 'git') {
+    const sub = args.find((arg) => !arg.startsWith('-'));
+    if (args.some((arg) => arg === '--output' || arg.startsWith('--output='))) return false;
+    if (sub === 'branch' || sub === 'tag') return args.slice(args.indexOf(sub) + 1).every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--show-current|--contains|--merged)$/.test(arg));
+    if (sub === 'reflog') return args.slice(args.indexOf(sub) + 1).every((arg) => arg === 'show' || arg.startsWith('-'));
+    return !!sub && READ_ONLY_GIT.has(sub);
+  }
+  if (name === 'find') return !args.some((arg) => FIND_ACTIONS.has(arg));
+  if (name === 'sort') return !args.some((arg) => arg === '-o' || arg.startsWith('--output'));
+  if ((name === 'node' || name === 'python3' || name === 'python' || name === 'npm') && args.length === 1) return args[0] === '--version' || args[0] === '-v';
+  return READ_ONLY_PROGRAMS.has(name);
+}
+
+/**
+ * True when every command in the line only reads (git log, ls, rg, cat ... | head). Confirm mode and
+ * read-only helper agents may run these: Claude Code's read-only explorers can inspect history and
+ * the tree the same way. Substitutions, background jobs and anything the parser cannot read are not
+ * read-only.
+ */
+export function isReadOnlyShellLine(line: string): boolean {
+  const analysis = analyzeShellCommand(line);
+  if (!analysis.ok || analysis.background || analysis.substitutions.length || !analysis.commands.length) return false;
+  return analysis.commands.every(isReadOnlyCommand);
+}

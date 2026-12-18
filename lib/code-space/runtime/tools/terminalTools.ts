@@ -2,7 +2,7 @@ import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync } from 'node:fs';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
-import { decideShellCommand } from '../shell/policy';
+import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
 import {
   formatAutonomyBlockedToolMessage,
@@ -95,7 +95,10 @@ export async function runCommand(
   const cwdInput = str(call.input.cwd);
   const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.root;
 
-  const decision = host.decide('run_command', ctx.autonomy);
+  const readOnlyLine = ctx.autonomy === 'suggest_only' && isReadOnlyShellLine(line);
+  const decision = readOnlyLine
+    ? { permission: 'auto' as const, approvalRequired: false, reason: 'Read-only command.' }
+    : host.decide('run_command', ctx.autonomy);
   if (decision.permission === 'blocked') {
     return {
       content: formatAutonomyBlockedToolMessage('run_command', ctx.autonomy, decision.reason),

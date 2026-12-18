@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeShellCommand } from '../parse';
-import { decideShellCommand } from '../policy';
+import { decideShellCommand, isReadOnlyShellLine } from '../policy';
 
 const ROOT = '/work/repo';
 const decide = (line: string) => decideShellCommand(line, { root: ROOT });
@@ -119,5 +119,45 @@ describe('decideShellCommand', () => {
 
   it('reports the simple commands it found', () => {
     expect(decide('git status && npm test | tail -5').commands).toEqual(['git status', 'npm test', 'tail -5']);
+  });
+});
+
+describe('isReadOnlyShellLine', () => {
+  it('accepts commands that only read, with pipes and harmless redirects', () => {
+    for (const line of [
+      'git log --oneline -20 -- src/dates.mjs',
+      'git show e48a698 --stat',
+      'cd src && ls -la',
+      'rg -n "parseDate" src | head -20',
+      'git blame -L 1,20 src/dates.mjs 2>&1',
+      'find . -name "*.mjs" -not -path "./node_modules/*"',
+      'cat package.json 2>/dev/null',
+      'git branch -a',
+      'node --version',
+    ]) {
+      expect(isReadOnlyShellLine(line), line).toBe(true);
+    }
+  });
+
+  it('rejects anything that can write or run code', () => {
+    for (const line of [
+      'echo hi > out.txt',
+      'git checkout main',
+      'git branch feature',
+      'git tag v1',
+      'git log --output=x.txt',
+      'find . -name "*.tmp" -delete',
+      'find . -exec rm {} \;',
+      'sort -o out.txt in.txt',
+      'npm test',
+      'node script.js',
+      'cat $(which foo)',
+      'sleep 10 &',
+      'FOO=1 ls',
+      'ls; rm -rf build',
+      'git reflog expire --all',
+    ]) {
+      expect(isReadOnlyShellLine(line), line).toBe(false);
+    }
   });
 });
