@@ -56,9 +56,10 @@ export async function saveSessionThread(thread: SessionThread): Promise<void> {
     messages = wipeOldToolResults(thread.messages, 1);
     body = JSON.stringify({ ...thread, messages });
   }
-  if (Buffer.byteLength(body) > MAX_BYTES) {
-    // Clip the largest bodies instead of dropping the thread, which lost the whole conversation (audit D4).
-    fitThreadToBudget(messages, Math.floor(MAX_BYTES / 4 / 1.5));
+  // Clip the largest bodies instead of dropping the thread, which lost the whole conversation (audit D4).
+  // The fit counts characters and the cap counts bytes, so halve the budget until multibyte text fits.
+  for (let budget = Math.floor(MAX_BYTES / 4 / 1.5); Buffer.byteLength(body) > MAX_BYTES && budget >= 10_000; budget = Math.floor(budget / 2)) {
+    fitThreadToBudget(messages, budget);
     body = JSON.stringify({ ...thread, messages });
   }
   if (Buffer.byteLength(body) > MAX_BYTES) return;

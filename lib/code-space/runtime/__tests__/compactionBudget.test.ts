@@ -90,3 +90,19 @@ describe('repairToolPairing', () => {
     expect(repaired.at(-1)).toEqual({ role: 'user', content: 'next' });
   });
 });
+
+describe('review fixes', () => {
+  it('keeps the latest user message even when the first two fill the budget', () => {
+    const kept = keepUserMessages(['a'.repeat(3000), 'b'.repeat(3000), 'mid'.repeat(1000), 'LATEST']);
+    expect(kept.at(-1)).toBe('LATEST');
+  });
+
+  it('clips the system prompt only when nothing else can fit the window', () => {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 's'.repeat(100_000) },
+      { role: 'user', content: 'u'.repeat(200_000) },
+    ];
+    fitThreadToBudget(messages, 10_000);
+    expect(estimateThreadTokens(messages)).toBeLessThanOrEqual(10_000);
+  });
+});

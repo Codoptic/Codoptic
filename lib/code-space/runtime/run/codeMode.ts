@@ -104,7 +104,10 @@ export async function restorePendingChanges(
   for (const change of pending) {
     if (ledger.has(change.path)) continue;
     const now = await safeReadTextFile(root, change.path);
-    const deleted = now == null && change.existedBefore;
+    // A null read can also mean binary or too large; only a missing file is a deletion.
+    const missing = now == null && !(await fs.stat(path.join(root, change.path)).then(() => true, () => false));
+    if (now == null && !missing) continue;
+    const deleted = missing && change.existedBefore;
     if (!deleted && (now ?? '') === change.beforeContent) continue;
     ledger.set(change.path, { beforeContent: change.beforeContent, afterContent: now ?? '', deleted, existedBefore: change.existedBefore });
   }

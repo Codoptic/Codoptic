@@ -65,8 +65,9 @@ export async function finishPlan(
   // it rather than planning the typed answer as a new request (ask-user audit D2).
   if (!clarificationAnswers && latestUser && request.sessionId) {
     const asked = await pausedPlanPrompt(request.sessionId);
-    const earlier = request.messages.filter((message) => message.role === 'user').slice(0, -1);
-    if (asked && asked !== latestUser.content && earlier.some((message) => message.content === asked)) {
+    // Only the message straight after the paused request is its answer; a later one is a new request.
+    const users = request.messages.filter((message) => message.role === 'user');
+    if (asked && asked !== latestUser.content && users.at(-2)?.content === asked) {
       clarificationAnswers = `Plan clarification answers:\n\n${latestUser.content}`;
       prompt = asked;
     }

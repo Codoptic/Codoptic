@@ -806,6 +806,13 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     await expect(readFile(path.join(tmpDir, 'mod.py'), 'utf8')).resolves.toBe(body);
   });
 
+  it('accepts Python with an escaped quote before a docstring', async () => {
+    await writeFile(path.join(tmpDir, 'esc.py'), 'x = 1\n');
+    const body = 'x = "a\\"b"; s = """doc\ndef f():\nreturn 1\n"""\n';
+    const result = await run([{ path: 'esc.py', search: 'x = 1\n', replace: body, reason: 'x' }]);
+    expect(result.isError, result.content).toBeFalsy();
+  });
+
   it('accepts JSON with comments in tsconfig and edits to an already-invalid JSON file', async () => {
     await writeFile(path.join(tmpDir, 'tsconfig.json'), '{\n  // strict mode\n  "compilerOptions": { "strict": true, },\n}\n');
     const tsconfig = await run([{ path: 'tsconfig.json', search: '"strict": true', replace: '"strict": false', reason: 'x' }]);

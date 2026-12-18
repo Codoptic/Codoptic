@@ -164,10 +164,19 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
 export function keepUserMessages(messages: string[], budget = 6_000): string[] {
   const total = messages.reduce((sum, message) => sum + message.length, 0);
   if (total <= budget) return messages;
-  const head = messages.slice(0, 2);
-  let used = head.reduce((sum, message) => sum + message.length, 0);
-  const tail: string[] = [];
-  for (let index = messages.length - 1; index >= 2; index -= 1) {
+  // The latest message always stays (it is what the user is asking now), then the first two if they
+  // fit, then as many recent ones as fit.
+  const last = messages[messages.length - 1]!;
+  let used = last.length;
+  const head: string[] = [];
+  for (let index = 0; index < Math.min(2, messages.length - 1); index += 1) {
+    const message = messages[index]!;
+    if (used + message.length > budget) break;
+    head.push(message);
+    used += message.length;
+  }
+  const tail: string[] = [last];
+  for (let index = messages.length - 2; index >= head.length; index -= 1) {
     const message = messages[index]!;
     if (used + message.length > budget) break;
     tail.unshift(message);
@@ -199,10 +208,13 @@ function clipMiddle(text: string, keep: number): string {
  */
 export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): boolean {
   let clipped = false;
+  // The system prompt is clipped only when nothing else is left to shorten: a request over the window
+  // fails outright, which is worse than a shortened contract.
+  let spareSystem = true;
   for (let round = 0; round < 400 && estimateThreadTokens(messages) > maxTokens; round += 1) {
     let best: { size: number; apply: (keep: number) => void } | null = null;
     messages.forEach((message, index) => {
-      if (index === 0 && message.role === 'system') return;
+      if (spareSystem && index === 0 && message.role === 'system') return;
       if (!best || message.content.length > best.size) {
         best = { size: message.content.length, apply: (keep) => (message.content = clipMiddle(message.content, keep)) };
       }
@@ -213,7 +225,11 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
       }
     });
     const target = best as { size: number; apply: (keep: number) => void } | null;
-    if (!target || target.size <= 1_500) break;
+    if (!target || target.size <= 1_500) {
+      if (!spareSystem) break;
+      spareSystem = false;
+      continue;
+    }
     const excessChars = (estimateThreadTokens(messages) - maxTokens) * 4 + 400;
     target.apply(Math.max(1_200, target.size - excessChars));
     clipped = true;

@@ -26,3 +26,13 @@ describe('restorePendingChanges (ask-user audit D3)', () => {
     expect(ledger.get('removed.ts')).toMatchObject({ deleted: true });
   });
 });
+
+describe('restorePendingChanges with unreadable files', () => {
+  it('does not record an existing binary file as deleted', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'pending-bin-'));
+    writeFileSync(path.join(dir, 'blob.bin'), Buffer.from([0, 1, 0, 2]));
+    const ledger = new Map<string, LedgerEntry>();
+    await restorePendingChanges(ledger, dir, [{ path: 'blob.bin', beforeContent: 'text', existedBefore: true }]);
+    expect(ledger.has('blob.bin')).toBe(false);
+  });
+});

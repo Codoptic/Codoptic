@@ -590,8 +590,10 @@ function tripleQuoteAfter(line: string, open: '"""' | "'''" | null): '"""' | "''
       continue;
     }
     if (ch === '"' || ch === "'") {
-      const close = line.indexOf(ch, i + 1);
-      i = close < 0 ? line.length : close + 1;
+      // An ordinary string: skip to its closing quote, stepping over backslash escapes.
+      let j = i + 1;
+      while (j < line.length && line[j] !== ch) j += line[j] === '\\' ? 2 : 1;
+      i = j + 1;
       continue;
     }
     i += 1;

@@ -162,11 +162,22 @@ export class TerminalRunner {
       };
       signal?.addEventListener('abort', abort, { once: true });
 
+      // After the shell exits, output still arriving (a large buffer draining) restarts the grace period,
+      // so only a pipe that stays quiet is treated as held by a background process.
+      let exitCode: number | null | undefined;
+      const armOrphanTimer = () => {
+        if (exitCode === undefined || settled) return;
+        if (orphanTimer) clearTimeout(orphanTimer);
+        orphanTimer = setTimeout(() => finish(exitCode ?? null, true), ORPHAN_PIPE_GRACE_MS);
+        orphanTimer.unref?.();
+      };
       child.stdout?.on('data', (chunk: Buffer) => {
         void appendOutput('stdout', chunk);
+        armOrphanTimer();
       });
       child.stderr?.on('data', (chunk: Buffer) => {
         void appendOutput('stderr', chunk);
+        armOrphanTimer();
       });
 
       let settled = false;
@@ -208,8 +219,8 @@ export class TerminalRunner {
       // blocked the call until the timeout and was then labelled a timeout. The shell's own exit is
       // the end of the command; a pipe still open shortly after it belongs to a background job.
       child.on('exit', (code) => {
-        orphanTimer = setTimeout(() => finish(code, true), ORPHAN_PIPE_GRACE_MS);
-        orphanTimer.unref?.();
+        exitCode = code;
+        armOrphanTimer();
       });
 
       child.on('error', (error) => {
