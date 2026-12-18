@@ -29,7 +29,7 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { buildStablePrefix } from './contextAssembler';
 import { listSkillCatalog } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
-import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults } from './compactionEngine';
+import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults, buildWorkState } from './compactionEngine';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { evaluateUserHook } from './userHooks';
 
@@ -169,6 +169,7 @@ export class CodeAgentLoop {
           task: opts.task || '',
           files: Array.from(ctx.ledger.keys()),
           failingCommands: Array.from(ctx.recoverableFailures?.values() ?? []).map((item) => item.command),
+          workState: buildWorkState(this.messages),
         });
         const compacted = applyLayeredCompact(this.messages, summary);
         const prefix = compacted.messages[0];
@@ -178,6 +179,7 @@ export class CodeAgentLoop {
         if (opts.constitution) this.messages.push({ role: 'user', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
         this.messages.push(...tail);
         if (ctx.todoBoard) this.messages.push({ role: 'user', content: ctx.todoBoard.format() });
+        await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
       }
       if (opts.budget.turnsExhausted()) {
         return { completed: false, success: false, summary: 'Reached the maximum number of agent turns before completing the task.', stopReason: 'turns_exhausted' };

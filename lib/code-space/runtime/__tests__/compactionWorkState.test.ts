@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import type { ChatMessage } from '@/lib/agent/providers';
+import { applyLayeredCompact, buildWorkState, structuredCompactSummary } from '../compactionEngine';
+
+const call = (id: string, name: string, input: Record<string, unknown>): ChatMessage => ({ role: 'assistant', content: '', toolCalls: [{ id, name, input }] });
+const result = (id: string, content: string, isError = false): ChatMessage => ({ role: 'tool', content: '', toolResults: [{ toolCallId: id, content, isError }] });
+
+describe('buildWorkState', () => {
+  const thread: ChatMessage[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'Add backorder support' },
+    call('1', 'read_file', { path: 'src/inventory.js' }),
+    result('1', 'file body'),
+    call('2', 'edit_file', { edits: [{ path: 'src/inventory.js', search: 'a', replace: 'b', reason: 'r' }] }),
+    result('2', 'applied'),
+    call('3', 'run_command', { command: 'npm test' }),
+    result('3', 'ok\n6 passing'),
+    call('4', 'edit_file', { edits: JSON.stringify([{ path: 'src/orders.js', search: 'a', replace: 'b', reason: 'r' }]) }),
+    result('4', 'applied'),
+    { role: 'user', content: 'Also keep the API backwards compatible' },
+    { role: 'assistant', content: 'Next I will update orders.js callers.' },
+  ];
+
+  it('derives edits, verification and user messages from the thread', () => {
+    const state = buildWorkState(thread);
+    expect(state.editedFiles).toEqual(['src/inventory.js', 'src/orders.js']);
+    expect(state.readFiles).toEqual(['src/inventory.js']);
+    expect(state.validationPassed).toBe(false);
+    expect(state.editsSinceValidation).toBe(1);
+    expect(state.userMessages).toEqual(['Also keep the API backwards compatible']);
+    expect(state.lastNote).toContain('update orders.js');
+  });
+
+  it('records a passing check and clears the since-edit count', () => {
+    const state = buildWorkState(thread.slice(0, 8));
+    expect(state.validationPassed).toBe(true);
+    expect(state.editsSinceValidation).toBe(0);
+  });
+
+  it('keeps failures open until the same target or command succeeds', () => {
+    const state = buildWorkState([
+      { role: 'user', content: 'x' },
+      call('1', 'edit_file', { edits: [{ path: 'a.ts', search: 's', replace: 'r', reason: 'r' }] }),
+      result('1', 'SEARCH_NOT_FOUND in a.ts', true),
+      call('2', 'run_command', { command: 'npm test' }),
+      result('2', 'boom\n1 failing', true),
+    ]);
+    expect(state.openErrors).toHaveLength(2);
+    expect(state.editedFiles).toEqual([]);
+    const fixed = buildWorkState([
+      { role: 'user', content: 'x' },
+      call('1', 'edit_file', { edits: [{ path: 'a.ts', search: 's', replace: 'r', reason: 'r' }] }),
+      result('1', 'SEARCH_NOT_FOUND', true),
+      call('2', 'edit_file', { edits: [{ path: 'a.ts', search: 's2', replace: 'r', reason: 'r' }] }),
+      result('2', 'applied'),
+    ]);
+    expect(fixed.openErrors).toEqual([]);
+  });
+
+  it('ignores harness-injected user turns', () => {
+    const state = buildWorkState([
+      { role: 'user', content: 'brief' },
+      { role: 'user', content: 'Constitution (verbatim reload after compact):\nrules' },
+      { role: 'user', content: 'Compacted working state (constitution reloads after this): old' },
+    ]);
+    expect(state.userMessages).toEqual([]);
+  });
+
+  it('carries the state through a compaction summary', () => {
+    const summary = structuredCompactSummary({ task: 'Add backorder support', workState: buildWorkState(thread) });
+    expect(summary).toContain('Edited so far: src/inventory.js, src/orders.js');
+    expect(summary).toContain('NOT yet verified: 1 edit(s)');
+    expect(summary).toContain('Also keep the API backwards compatible');
+    expect(summary).toContain('Where you left off');
+    const padded: ChatMessage[] = [...thread, ...thread.slice(2, 8)];
+    const compacted = applyLayeredCompact(padded, summary);
+    expect(compacted.messages.some((m) => m.content.includes('Edited so far'))).toBe(true);
+  });
+});

@@ -288,6 +288,7 @@ async function main() {
         onEvent: (event) => {
           if (process.env.EVAL_TRACE) {
             const t = ((Date.now() - startedMs) / 1000).toFixed(0).padStart(4);
+            if (JSON.stringify(event).includes('context.compacted')) console.log(`   ${t}s COMPACTED`);
             if (event.type === 'tool_start') console.log(`   ${t}s tool ${String((event as { tool?: string }).tool)} ${JSON.stringify((event as { input?: unknown }).input).slice(0, 110)}`);
             else if (event.type === 'tool_result') console.log(`   ${t}s   -> ${String((event as { output?: string }).output).replace(/\s+/g, ' ').slice(0, 110)}`);
             else if (event.type === 'agent_status') console.log(`   ${t}s status ${JSON.stringify((event as { status?: { title?: string } }).status?.title)}`);

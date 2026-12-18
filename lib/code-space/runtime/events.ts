@@ -80,6 +80,7 @@ export type AgentEventType =
   | 'coworking.hook.completed'
   | 'coworking.deliverable.recorded'
   | 'user.steering'
+  | 'context.compacted'
   | 'spend.updated'
   | 'run.waking'
   | 'tool.parked'
