@@ -66,6 +66,32 @@ describe('ToolExecutor.edit_file', () => {
     expect(events.some((event) => event.type === 'file_applied')).toBe(true);
   });
 
+  it('recreates a file that was deleted after it was read instead of failing STALE_FILE', async () => {
+    await writeFile(path.join(tmpDir, 'gone.ts'), 'export const a = 1;\n', 'utf8');
+    const ctx = makeContext([]);
+    ctx.readHashes = new Map([['gone.ts', 'a'.repeat(64)]]);
+    await rm(path.join(tmpDir, 'gone.ts'));
+    const result = await new ToolExecutor().execute(
+      call('edit_file', { edits: [{ path: 'gone.ts', search: '', replace: 'export const a = 2;\n', reason: 'recreate' }] }),
+      ctx,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, 'gone.ts'), 'utf8')).toContain('a = 2');
+  });
+
+  it('says when edits arrived as an unparseable string', async () => {
+    const result = await new ToolExecutor().execute(call('edit_file', { edits: '[{"path": "a.ts", "search": "x' }), makeContext([]));
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/not valid JSON/);
+  });
+
+  it('tells the model how to change an existing file instead of deleting it', async () => {
+    await writeFile(path.join(tmpDir, 'keep.ts'), 'export const k = 1;\n', 'utf8');
+    const result = await new ToolExecutor().execute(call('create_files', { files: [{ path: 'keep.ts', content: 'x', reason: 'r' }] }), makeContext([]));
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/Do not delete the file/);
+  });
+
   it('returns an actionable diagnostic (not a throw) when the search block does not match', async () => {
     await writeFile(path.join(tmpDir, 'a.ts'), 'export const x = 1;\n', 'utf8');
     const events: AgentSSEEvent[] = [];

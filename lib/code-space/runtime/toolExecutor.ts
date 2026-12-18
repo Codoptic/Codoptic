@@ -1120,7 +1120,13 @@ export class ToolExecutor {
         reason: str(edit.reason) || 'Code edit',
       }))
       .filter((edit) => edit.path);
-    if (!edits.length) return { content: 'edit_file requires a non-empty "edits" array of {path, search, replace, reason}.', isError: true, recoverable: true };
+    if (!edits.length) {
+      // A string that is not valid JSON (usually a replace body with unescaped quotes or newlines) reached
+      // here as an empty list and the model was told only that the array was missing, so it resent the
+      // same broken string. Say what actually arrived.
+      const detail = typeof call.input.edits === 'string' ? ' The "edits" value arrived as a string that is not valid JSON: send it as a real array of objects, not a JSON-encoded string.' : '';
+      return { content: `edit_file requires a non-empty "edits" array of {path, search, replace, reason}.${detail}`, isError: true, recoverable: true };
+    }
 
     // Build current content per file. Overlay: when this run already proposed (but did not write)
     // changes to a file, baseline new edits off the latest proposed content so sequential proposals
@@ -1144,6 +1150,9 @@ export class ToolExecutor {
       const disk = await safeReadTextFile(ctx.root, filePath);
       currentFiles[filePath] = disk ?? '';
       existedBefore[filePath] = disk != null;
+      // A file that no longer exists cannot be stale: an `rm` through run_command left the earlier read
+      // hash behind, and every attempt to recreate the file then failed STALE_FILE against the hash of ''.
+      if (disk == null) ctx.readHashes?.delete(filePath);
       try {
         const { assertFreshHash } = await import('./fileFreshness');
         assertFreshHash(ctx.readHashes?.get(filePath), hashContent(disk ?? ''), filePath);
@@ -1380,7 +1389,7 @@ export class ToolExecutor {
       if (seen.has(file.path)) return { content: `create_files received duplicate path: ${file.path}`, isError: true, recoverable: true };
       seen.add(file.path);
       if (ctx.proposedLedger.has(file.path) || (await safeReadTextFile(ctx.root, file.path)) != null) {
-        return { content: `create_files refused to overwrite existing file: ${file.path}. Use edit_file for existing files.`, isError: true, recoverable: true };
+        return { content: `create_files refused to overwrite existing file: ${file.path}. Change it with edit_file: a SEARCH block that is a few exact lines from the current file, and a REPLACE with the new lines. Do not delete the file to recreate it.`, isError: true, recoverable: true };
       }
     }
 
