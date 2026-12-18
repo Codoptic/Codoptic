@@ -56,7 +56,7 @@ function createSession(): CodeSpaceAgentSession {
 }
 
 describe('buildAgentTimeline', () => {
-  it('orders prompt, narration, exploration, patches, review gate, and validation inline', () => {
+  it('orders prompt, narration, tool lines, patches, review gate, and validation inline', () => {
     const session = createSession();
     const unifiedDiff = '@@ -1 +1 @@\n-old\n+new';
     const items = buildAgentTimeline({
@@ -78,15 +78,17 @@ describe('buildAgentTimeline', () => {
     expect(items.map((item) => item.kind)).toEqual([
       'user_prompt',
       'assistant_text',
-      'exploration_summary',
+      'tool_group',
       'patch_card',
       'review_gate',
       'validation_summary',
     ]);
-    expect(items.find((item) => item.kind === 'exploration_summary')).toMatchObject({
-      text: 'Explored 1 file, 1 search',
-      filePaths: ['backend/reset.py'],
-      searches: [{ query: 'proposal state' }],
+    expect(items.find((item) => item.kind === 'tool_group')).toMatchObject({
+      text: 'Read 1 file, searched 1 time',
+      calls: [
+        expect.objectContaining({ label: 'Read backend/reset.py', filePath: 'backend/reset.py' }),
+        expect.objectContaining({ label: 'Search "proposal state"' }),
+      ],
     });
     expect(items.find((item) => item.kind === 'patch_card')).toMatchObject({
       title: 'reset.py',
@@ -96,7 +98,7 @@ describe('buildAgentTimeline', () => {
     });
   });
 
-  it('collapses repeated reads and searches into one exploration line', () => {
+  it('groups tool calls between messages, counting distinct files', () => {
     const session = createSession();
     session.toolCalls.push(
       {
@@ -131,15 +133,27 @@ describe('buildAgentTimeline', () => {
       },
     );
 
-    const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] });
-    expect(items.find((item) => item.kind === 'exploration_summary')).toMatchObject({
-      text: 'Explored 2 files, 2 searches',
-      filePaths: ['backend/reset.py', 'backend/jobs.py'],
-      searches: [{ query: 'proposal state' }, { query: 'clear all versions', glob: '*.py' }],
+    session.toolCalls.push({
+      id: 'tool-6',
+      name: 'run_command',
+      status: 'error',
+      summary: 'failed',
+      input: { command: 'npm test', description: 'Run the unit tests' },
+      error: 'Exit code 1',
+      createdAt: session.updatedAt + 4,
+      updatedAt: session.updatedAt + 4,
     });
+    // A new assistant message splits the groups.
+    session.messages.push({ id: 'assistant-2', role: 'assistant', content: 'Now the jobs file.', createdAt: session.updatedAt + 1 });
+
+    const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] });
+    const groups = items.filter((item) => item.kind === 'tool_group');
+    expect(groups.map((group) => group.text)).toEqual(['Read 1 file, searched 1 time', 'Read 2 files, searched 1 time, ran 1 command']);
+    expect(groups[1]).toMatchObject({ failed: 1, running: false });
+    expect(items.map((item) => item.kind)).toEqual(['user_prompt', 'assistant_text', 'tool_group', 'assistant_text', 'tool_group', 'validation_summary']);
   });
 
-  it('hides internal tool errors and noisy model-turn status while keeping live progress', () => {
+  it('moves progress and set-up steps into collapsed run details, dropping noise', () => {
     const session = createSession();
     session.messages = [{ id: 'user-1', role: 'user', content: 'Fix the agent bar.', createdAt: session.createdAt }];
     session.toolCalls = [];
@@ -171,11 +185,10 @@ describe('buildAgentTimeline', () => {
 
     const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] });
 
-    expect(items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ kind: 'assistant_text', content: 'Reviewing the agent timeline renderer.' }),
-      ]),
-    );
+    expect(items.some((item) => item.kind === 'assistant_text')).toBe(false);
+    expect(items.find((item) => item.kind === 'run_details')).toMatchObject({
+      lines: [expect.objectContaining({ text: 'Reviewing the agent timeline renderer.' })],
+    });
     expect(items.some((item) => item.kind === 'error')).toBe(false);
     expect(items.some((item) => 'content' in item && item.content === 'Waiting for model turn.')).toBe(false);
     expect(items.some((item) => 'text' in item && item.text.includes('File not found'))).toBe(false);

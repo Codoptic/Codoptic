@@ -256,64 +256,99 @@ function mentionForPath(filePath: string): SelectedMention {
   };
 }
 
-function ExplorationSummary({
+/** Consecutive tool calls as one line ("Read 3 files, ran 1 command"); expands to each call and its output. */
+function ToolGroup({
   item,
   onOpenFile,
 }: {
-  item: Extract<AgentTimelineItem, { kind: 'exploration_summary' }>;
+  item: Extract<AgentTimelineItem, { kind: 'tool_group' }>;
   onOpenFile?: (filePath: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-
+  const [openCall, setOpenCall] = useState<string | null>(null);
+  const tone = item.failed ? 'text-[#c9a46a]' : 'text-[#8e8e93]';
   return (
-    <div className="min-w-0 max-w-full font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
+    <div className={`min-w-0 max-w-full font-sans text-[12px] font-medium leading-5 ${tone}`}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-[#161b22] hover:text-[#d6d6d6]"
+        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-[#161b22] hover:text-[#d6d6d6]"
       >
-        <span aria-hidden="true" className="text-[11px] leading-none">{open ? 'Δ' : '∇'}</span>
+        {item.running ? (
+          <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden="true" />
+        ) : (
+          <ChevronRight size={11} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+        )}
         <span className="truncate">{item.text}</span>
+        {item.failed ? <span className="shrink-0 text-[10px] text-[#c9a46a]">· {item.failed} failed</span> : null}
       </button>
       {open ? (
-        <div className="mt-1.5 space-y-1.5 rounded-lg border border-[#242424] bg-[#101419] px-2.5 py-2 text-[11px] font-normal leading-5 text-[#8e8e93]">
-          {item.filePaths.length ? (
-            <div className="space-y-1">
-              <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-[#6e7681]">Files</div>
-              <div className="flex flex-wrap gap-1">
-                {item.filePaths.map((filePath) => {
-                  const mention = mentionForPath(filePath);
-                  if (!onOpenFile) return <MentionChip key={filePath} mention={mention} />;
-                  return (
+        <ul className="mt-1 space-y-0.5 border-l border-[#242424] pl-3 text-[11.5px] font-normal">
+          {item.calls.map((call) => {
+            const expanded = openCall === call.id;
+            const statusTone = call.status === 'error' ? 'text-[#f85149]' : call.status === 'success' ? 'text-[#8e8e93]' : 'text-[#58a6ff]';
+            return (
+              <li key={call.id} className="min-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() => setOpenCall(expanded ? null : call.id)}
+                    disabled={!call.detail}
+                    className={`min-w-0 truncate rounded px-1 text-left hover:bg-[#161b22] hover:text-[#d6d6d6] disabled:hover:bg-transparent ${statusTone}`}
+                    title={call.label}
+                  >
+                    {call.label}
+                  </button>
+                  {call.filePath && onOpenFile ? (
                     <button
-                      key={filePath}
                       type="button"
-                      onClick={() => onOpenFile(filePath)}
-                      className="min-w-0 rounded hover:ring-1 hover:ring-[#30363d]"
-                      title={`Open ${filePath}`}
+                      onClick={() => onOpenFile(call.filePath!)}
+                      className="shrink-0 rounded p-0.5 text-[#6e7681] hover:bg-[#161b22] hover:text-[#d6d6d6]"
+                      aria-label={`Open ${call.filePath}`}
+                      title={`Open ${call.filePath}`}
                     >
-                      <MentionChip mention={mention} />
+                      <ExternalLink size={10} />
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-          {item.searches.length ? (
-            <div className="space-y-1">
-              <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-[#6e7681]">Searches</div>
-              <div className="space-y-1">
-                {item.searches.map((search, index) => (
-                  <div key={`${index}:${search.query}`} className="min-w-0 break-words rounded border border-[#242424] bg-[#0b1017] px-2 py-1 font-mono text-[10.5px] leading-4 text-[#9ecbff]">
-                    {search.query}
-                    {search.glob ? <span className="text-[#6e7681]"> · {search.glob}</span> : null}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
+                  ) : null}
+                </div>
+                {expanded && call.detail ? (
+                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-[#242424] bg-[#0b1017] px-2 py-1.5 font-mono text-[10.5px] leading-4 text-[#c9d1d9]">
+                    {call.detail}
+                  </pre>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Runtime plumbing (set-up steps, progress, provider retries), collapsed out of the conversation. */
+function RunDetails({ item }: { item: Extract<AgentTimelineItem, { kind: 'run_details' }> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="min-w-0 max-w-full font-sans text-[11px] leading-5 text-[#6e7681]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#161b22] hover:text-[#8e8e93]"
+      >
+        <ChevronRight size={10} aria-hidden="true" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+        Run details ({item.lines.length})
+      </button>
+      {open ? (
+        <ol className="mt-1 max-h-60 space-y-0.5 overflow-auto border-l border-[#242424] pl-3">
+          {item.lines.map((line) => (
+            <li key={line.id} className={`break-words ${line.status === 'error' ? 'text-[#f85149]' : line.status === 'warning' ? 'text-[#c9a46a]' : ''}`}>
+              {line.text}
+            </li>
+          ))}
+        </ol>
       ) : null}
     </div>
   );
@@ -547,8 +582,12 @@ export function AgentPanel({
       );
     }
 
-    if (item.kind === 'exploration_summary') {
-      return <ExplorationSummary key={item.id} item={item} onOpenFile={onOpenDiffFile} />;
+    if (item.kind === 'tool_group') {
+      return <ToolGroup key={item.id} item={item} onOpenFile={onOpenDiffFile} />;
+    }
+
+    if (item.kind === 'run_details') {
+      return <RunDetails key={item.id} item={item} />;
     }
 
     if (item.kind === 'status_summary') {

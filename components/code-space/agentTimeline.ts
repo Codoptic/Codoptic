@@ -8,13 +8,16 @@ export type AgentTimelineItem =
   | { id: string; kind: 'assistant_text'; content: string; createdAt: number }
   | { id: string; kind: 'status_summary'; text: string; status?: AgentRunFeedEntry['status']; createdAt: number }
   | {
+      /** Consecutive tool calls between two messages, shown as one compact, expandable line. */
       id: string;
-      kind: 'exploration_summary';
+      kind: 'tool_group';
       text: string;
-      filePaths: string[];
-      searches: Array<{ query: string; glob?: string }>;
+      calls: AgentToolLine[];
+      running: boolean;
+      failed: number;
       createdAt: number;
     }
+  | { id: string; kind: 'run_details'; lines: Array<{ id: string; text: string; status?: AgentRunFeedEntry['status'] }>; createdAt: number }
   | {
       id: string;
       kind: 'patch_card';
@@ -33,6 +36,40 @@ export type AgentTimelineItem =
   | { id: string; kind: 'review_gate'; count: number; createdAt: number }
   | { id: string; kind: 'validation_summary'; command: string; status: 'passed' | 'failed' | 'skipped'; output?: string; createdAt: number }
   | { id: string; kind: 'error'; text: string; createdAt: number };
+
+export interface AgentToolLine {
+  id: string;
+  name: string;
+  /** One line in the words a person would use: "Read src/app.ts", "Ran npm test". */
+  label: string;
+  status: 'queued' | 'running' | 'success' | 'error';
+  /** Output or error, already shortened for display. */
+  detail?: string;
+  filePath?: string;
+}
+
+/** Runtime set-up steps reported as tools; they belong in the run details, not the conversation. */
+const INTERNAL_STEPS = new Set([
+  'classify_task',
+  'load_project_rules',
+  'load_project_memories',
+  'context_graph',
+  'validation_strategy',
+  'knowledge_graph',
+  'build_context',
+  'plan_validation',
+]);
+/** Tools that have their own presentation (patch cards, the todo list, question cards, the final reply). */
+const SHOWN_ELSEWHERE = new Set([
+  'edit_file',
+  'create_files',
+  'create_directory',
+  'attempt_completion',
+  'ask_clarifying_questions',
+  'todo_write',
+  'todo_update',
+  'write_plan_artifact',
+]);
 
 export interface BuildAgentTimelineInput {
   session: CodeSpaceAgentSession | null;
@@ -80,20 +117,33 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
     pushAssistantText(`message:${message.id}`, message.content, message.createdAt);
   }
 
-  const exploration = summarizeExploration(session);
-  if (exploration) items.push(exploration);
+  items.push(...buildToolGroups(session));
 
+  // Claude Code style: the conversation holds the model's words, tool lines, patches and results.
+  // Runtime progress ("Waiting for model turn", key rotation, phase changes) goes in one collapsed panel.
+  const details: Extract<AgentTimelineItem, { kind: 'run_details' }>['lines'] = [];
   let previousProgressTitle = '';
+  let lastDetailAt = 0;
+  for (const call of session.toolCalls) {
+    if (!INTERNAL_STEPS.has(call.name)) continue;
+    details.push({ id: `step:${call.id}`, text: call.name.replace(/_/g, ' '), status: call.status === 'error' ? 'error' : 'success' });
+    lastDetailAt = Math.max(lastDetailAt, call.createdAt);
+  }
   for (const entry of session.runFeed ?? []) {
     if (entry.kind === 'progress' && entry.title && !isNoisyProgress(entry.title)) {
       const cleanTitle = sanitizeAgentDisplayText(entry.title);
       const normalizedTitle = cleanTitle.trim().toLowerCase();
-      if (normalizedTitle === previousProgressTitle) continue;
+      if (!cleanTitle || normalizedTitle === previousProgressTitle) continue;
       previousProgressTitle = normalizedTitle;
-      pushAssistantText(`feed:${entry.id}`, cleanTitle, entry.createdAt);
+      details.push({ id: `feed:${entry.id}`, text: cleanTitle, status: entry.status });
+      lastDetailAt = Math.max(lastDetailAt, entry.createdAt);
     } else if (entry.kind === 'review' && entry.status && entry.status !== 'success') {
       pushStatusSummary(`feed:${entry.id}`, entry.detail ? `${entry.title}: ${entry.detail}` : entry.title, entry.status, entry.createdAt);
     }
+  }
+
+  if (details.length) {
+    items.push({ id: `run-details:${session.id}`, kind: 'run_details', lines: details.slice(-200), createdAt: lastDetailAt || session.updatedAt });
   }
 
   const patchItems = buildPatchItems(session, pendingDiffs, appliedDiffs);
@@ -134,38 +184,106 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   return items.sort((a, b) => a.createdAt - b.createdAt || orderRank(a.kind) - orderRank(b.kind));
 }
 
-function summarizeExploration(session: CodeSpaceAgentSession): AgentTimelineItem | null {
-  const readFileSet = new Set<string>();
-  const filePaths: string[] = [];
-  const searches: Array<{ query: string; glob?: string }> = [];
-  let latest = 0;
-  for (const call of session.toolCalls) {
-    if (call.name === 'read_file' && call.input && typeof call.input === 'object') {
-      const path = (call.input as { path?: unknown }).path;
-      if (typeof path === 'string' && path.trim() && !readFileSet.has(path.trim())) {
-        readFileSet.add(path.trim());
-        filePaths.push(path.trim());
-      }
+const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+function inputOf(call: CodeSpaceAgentSession['toolCalls'][number]): Record<string, unknown> {
+  return call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+}
+
+/** "Read src/app.ts", "Search \"fetchUser\"", "Ran npm test": what a person would write in a log. */
+export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number]): AgentToolLine {
+  const input = inputOf(call);
+  const path = str(input.path);
+  const short = (text: string, max = 90) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+  let label: string;
+  switch (call.name) {
+    case 'read_file': {
+      const from = Number(input.startLine ?? input.offset ?? input.line_start);
+      label = `Read ${path || 'file'}${Number.isFinite(from) && from > 1 ? ` from line ${from}` : ''}`;
+      break;
     }
-    if (call.name === 'search_text') {
-      const input = call.input && typeof call.input === 'object' ? call.input as { query?: unknown; glob?: unknown } : null;
-      const query = typeof input?.query === 'string' && input.query.trim() ? input.query.trim() : 'Search query unavailable';
-      const glob = typeof input?.glob === 'string' && input.glob.trim() ? input.glob.trim() : undefined;
-      searches.push(glob ? { query, glob } : { query });
-    }
-    if (call.name === 'read_file' || call.name === 'search_text') latest = Math.max(latest, call.updatedAt ?? call.createdAt);
+    case 'search_text':
+      label = `Search "${short(str(input.query) || str(input.pattern), 60)}"${str(input.glob) ? ` in ${str(input.glob)}` : ''}`;
+      break;
+    case 'glob':
+      label = `Find ${str(input.pattern) || 'files'}`;
+      break;
+    case 'list_files':
+      label = `List ${path || '.'}`;
+      break;
+    case 'run_command':
+    case 'run_validation_matrix':
+      label = call.name === 'run_validation_matrix' ? 'Run project checks' : `Ran ${short(str(input.description) || str(input.command))}`;
+      break;
+    case 'job_output':
+      label = 'Check background job';
+      break;
+    case 'job_kill':
+      label = 'Stop background job';
+      break;
+    case 'spawn_subagent':
+      label = `Helper: ${short(str(input.task) || str(input.role), 70)}`;
+      break;
+    case 'research_web':
+    case 'web_search':
+      label = `Web search "${short(str(input.query) || (Array.isArray(input.queries) ? String(input.queries[0] ?? '') : ''), 60)}"`;
+      break;
+    default:
+      label = call.name.replace(/_/g, ' ') + (path ? ` ${path}` : '');
   }
-  if (!filePaths.length && !searches.length) return null;
-  const filesLabel = `${filePaths.length} file${filePaths.length === 1 ? '' : 's'}`;
-  const searchLabel = `${searches.length} search${searches.length === 1 ? '' : 'es'}`;
-  return {
-    id: `exploration:${session.id}:${filePaths.length}:${searches.length}`,
-    kind: 'exploration_summary',
-    text: `Explored ${filesLabel}, ${searchLabel}`,
-    filePaths,
-    searches,
-    createdAt: latest || session.updatedAt,
-  };
+  const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
+  const detail = raw ? (raw.length > 4_000 ? `${raw.slice(0, 4_000)}\n…` : raw) : undefined;
+  return { id: call.id, name: call.name, label, status: call.status, detail, filePath: call.name === 'read_file' && path ? path : undefined };
+}
+
+function summarizeGroup(lines: AgentToolLine[]): string {
+  const reads = new Set(lines.filter((line) => line.name === 'read_file').map((line) => line.filePath));
+  const searches = lines.filter((line) => line.name === 'search_text' || line.name === 'glob' || line.name === 'list_files').length;
+  const commands = lines.filter((line) => line.name === 'run_command' || line.name === 'run_validation_matrix').length;
+  const parts: string[] = [];
+  if (reads.size) parts.push(`Read ${reads.size} file${reads.size === 1 ? '' : 's'}`);
+  if (searches) parts.push(`${parts.length ? 'searched' : 'Searched'} ${searches} time${searches === 1 ? '' : 's'}`);
+  if (commands) parts.push(`${parts.length ? 'ran' : 'Ran'} ${commands} command${commands === 1 ? '' : 's'}`);
+  const other = lines.length - lines.filter((line) => ['read_file', 'search_text', 'glob', 'list_files', 'run_command', 'run_validation_matrix'].includes(line.name)).length;
+  if (other) parts.push(`${parts.length ? '' : 'Used '}${other} other tool${other === 1 ? '' : 's'}`.trim());
+  if (lines.length === 1) return lines[0]!.label;
+  return parts.join(', ');
+}
+
+/** Tool calls between two chat messages become one compact group, in time order. */
+function buildToolGroups(session: CodeSpaceAgentSession): AgentTimelineItem[] {
+  const calls = session.toolCalls
+    .filter((call) => !INTERNAL_STEPS.has(call.name) && !SHOWN_ELSEWHERE.has(call.name))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  const boundaries = session.messages
+    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .map((message) => message.createdAt)
+    .sort((a, b) => a - b);
+  const groups: Array<typeof calls> = [];
+  let current: typeof calls = [];
+  let currentBoundary = -1;
+  for (const call of calls) {
+    const boundary = boundaries.filter((at) => at <= call.createdAt).length;
+    if (current.length && boundary !== currentBoundary) {
+      groups.push(current);
+      current = [];
+    }
+    currentBoundary = boundary;
+    current.push(call);
+  }
+  if (current.length) groups.push(current);
+  return groups.map((group) => {
+    const lines = group.map(describeToolCall);
+    return {
+      id: `tools:${group[0]!.id}`,
+      kind: 'tool_group' as const,
+      text: summarizeGroup(lines),
+      calls: lines,
+      running: lines.some((line) => line.status === 'running' || line.status === 'queued'),
+      failed: lines.filter((line) => line.status === 'error').length,
+      createdAt: group[0]!.createdAt,
+    };
+  });
 }
 
 function buildPatchItems(
@@ -238,7 +356,7 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
     case 'assistant_text':
       return 1;
     case 'status_summary':
-    case 'exploration_summary':
+    case 'tool_group':
       return 2;
     case 'patch_card':
       return 3;
@@ -250,6 +368,8 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
       return 6;
     case 'error':
       return 7;
+    case 'run_details':
+      return 8;
   }
 }
 
