@@ -463,4 +463,46 @@ describe('compaction safety', () => {
     loop.seed('system', 'Do work');
     await expect(loop.run(makeContext([]), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) })).rejects.toThrow(/upstream exploded/);
   });
+
+  it('runs independent reads of one turn concurrently but reports results in call order', async () => {
+    let active = 0;
+    let peak = 0;
+    const executor = {
+      execute: vi.fn(async (call: { id: string; name: string }) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, call.id === 't1' ? 40 : 5));
+        active -= 1;
+        return { content: `result-${call.id}` };
+      }),
+    };
+    mockedTurn
+      .mockResolvedValueOnce(turn({
+        toolCalls: [
+          { id: 't1', name: 'read_file', input: { path: 'a.ts' } },
+          { id: 't2', name: 'read_file', input: { path: 'b.ts' } },
+          { id: 't3', name: 'search_text', input: { query: 'x' } },
+        ],
+      }))
+      .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 't4', name: 'attempt_completion', input: { success: false, summary: 'stop here' } }] }));
+    const events: AgentSSEEvent[] = [];
+    const loop = new CodeAgentLoop(executor as never);
+    loop.seed('system', 'Look around');
+    await loop.run(makeContext(events), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+    expect(peak).toBe(3);
+    const results = events.filter((event) => event.type === 'tool_result').map((event) => (event as { toolCallId: string }).toolCallId);
+    expect(results.slice(0, 3)).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('ends the run after two turns once the mutation budget is spent, instead of spinning to the turn cap', async () => {
+    mockedTurn.mockResolvedValue(turn({
+      toolCalls: [{ id: 'e', name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'x', replace: 'y', reason: 'r' }] } }],
+    }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Edit forever');
+    const result = await loop.run(makeContext([]), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(0, 200) });
+    expect(result.stopReason).toBe('turns_exhausted');
+    expect(result.summary).toMatch(/tool budget/i);
+    expect(mockedTurn.mock.calls.length).toBeLessThanOrEqual(4);
+  });
 });

@@ -46,6 +46,22 @@ export interface CodeAgentLoopResult {
 const MAX_TOOL_CALLS_PER_TURN = 24;
 
 /** Tools whose success ends the turn: the run pauses for the user or hands a plan back. */
+/** Read tools with no side effects and no ordering dependency inside one turn. */
+const PARALLEL_SAFE_TOOLS = new Set([
+  'read_file',
+  'list_files',
+  'glob',
+  'search_text',
+  'repo_map',
+  'dependency_trace',
+  'git_status',
+  'git_diff',
+  'read_artifact',
+  'grep_artifact',
+  'semantic_search',
+]);
+const MAX_PARALLEL_READS = 8;
+
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
   ask_clarifying_questions: 'awaiting_user',
   write_plan_artifact: 'plan_ready',
@@ -72,6 +88,8 @@ export interface CodeAgentLoopOptions {
  */
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
+  /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
+  private overBudgetTurns = 0;
   private budgetWarned = false;
   private contextPruneCount = 0;
 
@@ -87,6 +105,7 @@ export class CodeAgentLoop {
   seed(systemPrompt: string, userPrompt: string): void {
     this.messages.length = 0;
     this.contextPruneCount = 0;
+    this.overBudgetTurns = 0;
     this.messages.push({ role: 'system', content: systemPrompt });
     this.messages.push({ role: 'user', content: userPrompt });
   }
@@ -270,6 +289,19 @@ export class CodeAgentLoop {
 
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
+      // Every further edit is rejected once the budget is spent; without this the loop kept calling the
+      // model until the turn cap. Two turns is enough to summarise and call attempt_completion.
+      if (opts.budget.mutationBudgetExhausted()) {
+        this.overBudgetTurns += 1;
+        if (this.overBudgetTurns > 2) {
+          return {
+            completed: false,
+            success: false,
+            summary: `The tool budget (${opts.budget.mutationsUsed}/${opts.budget.max} changes) was used up before the task finished.`,
+            stopReason: 'turns_exhausted',
+          };
+        }
+      }
     }
   }
 
@@ -349,6 +381,10 @@ export class CodeAgentLoop {
     // from a truncated turn; tell the model to retry with smaller output instead.
     const truncated = turn.stopReason === 'max_tokens';
     let paused: CodeAgentLoopResult | null = null;
+
+    // Independent reads in one turn run concurrently (OpenCode/Claude Code batch them); their results
+    // are still consumed, emitted and recorded one by one in call order below.
+    const prefetched = truncated || opts.signal?.aborted ? new Map<string, Promise<ToolExecutionResult>>() : this.prefetchReads(turn, ctx, tools);
 
     for (const [index, rawCall] of turn.toolCalls.entries()) {
       // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
@@ -468,7 +504,7 @@ export class CodeAgentLoop {
       } else if (mutating && opts.budget.mutationBudgetExhausted()) {
         result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
       } else {
-        result = await this.executor.execute(call, ctx);
+        result = await (prefetched.get(call.id) ?? this.executor.execute(call, ctx));
         if (mutating && !result.isError) {
           opts.budget.charge(call.name);
           if (['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
@@ -525,6 +561,27 @@ export class CodeAgentLoop {
       await ctx.emitRuntime('tool.failed', { tool: 'truncated_turn', recoverable: true, command: 'max_tokens' });
     }
     return completion ?? paused;
+  }
+
+  /**
+   * Start every side-effect-free read of this turn at once (bounded). Only tools in PARALLEL_SAFE_TOOLS
+   * qualify: they neither mutate, pause, nor depend on an earlier call's result in the same turn.
+   */
+  private prefetchReads(turn: AssistantTurn, ctx: CodeAgentContext, tools: ToolSpec[]): Map<string, Promise<ToolExecutionResult>> {
+    const started = new Map<string, Promise<ToolExecutionResult>>();
+    const eligible = turn.toolCalls
+      .slice(0, MAX_TOOL_CALLS_PER_TURN)
+      .filter((call) => PARALLEL_SAFE_TOOLS.has(call.name) && tools.some((tool) => tool.name === call.name));
+    if (eligible.length < 2) return started;
+    // PreToolUse hooks are synchronous gates evaluated per call; keep hooked runs strictly serial.
+    if (ctx.userHooks) return started;
+    for (const rawCall of eligible.slice(0, MAX_PARALLEL_READS)) {
+      const call = { ...rawCall, input: rebaseToolPaths(coerceToolInput(rawCall.input, tools.find((tool) => tool.name === rawCall.name)?.inputSchema as never), ctx.root) };
+      const promise = this.executor.execute(call, ctx);
+      promise.catch(() => undefined); // the loop awaits it and handles the error; never leave it unhandled
+      started.set(call.id, promise);
+    }
+    return started;
   }
 
   private resolveTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
