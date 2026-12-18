@@ -69,7 +69,7 @@ describe('AnthropicProvider.chatWithTools request shape', () => {
       tools: [],
     });
 
-    expect(seen.body?.system).toBe('sys A\n\nsys B');
+    expect(seen.body?.system).toEqual([{ type: 'text', text: 'sys A\n\nsys B', cache_control: { type: 'ephemeral' } }]);
     expect(seen.body?.messages).toEqual([
       { role: 'user', content: 'fix it' },
       {
@@ -117,7 +117,7 @@ describe('AnthropicProvider.chatWithTools request shape', () => {
       tools: [{ name: 'read_file', description: 'Read a file', inputSchema: schema }],
     });
 
-    expect(seen.body?.tools).toEqual([{ name: 'read_file', description: 'Read a file', input_schema: schema }]);
+    expect(seen.body?.tools).toEqual([{ name: 'read_file', description: 'Read a file', input_schema: schema, cache_control: { type: 'ephemeral' } }]);
     expect(seen.body?.tool_choice).toEqual({ type: 'auto' });
   });
 
@@ -345,5 +345,39 @@ describe('AnthropicProvider.chatWithToolsStream', () => {
 
     expect(seen.body).not.toHaveProperty('tools');
     expect(seen.body).not.toHaveProperty('tool_choice');
+  });
+});
+
+describe('AnthropicProvider prompt caching (audit R9)', () => {
+  const tools = [
+    { name: 'a', description: 'A', inputSchema: { type: 'object' } },
+    { name: 'b', description: 'B', inputSchema: { type: 'object' } },
+  ];
+  const params: ChatWithToolsParams = {
+    model: 'claude-test',
+    messages: [{ role: 'system', content: 'You are an agent.' }, { role: 'user', content: 'hi' }],
+    tools,
+  };
+
+  it('marks the system block and only the last tool as cacheable, on both request paths', async () => {
+    for (const mode of ['create', 'stream'] as const) {
+      const seen: Seen = {};
+      const provider = providerWith(seen, EMPTY_RESPONSE, [{ type: 'message_start', message: { usage: { input_tokens: 1 } } }, { type: 'message_stop' }]);
+      if (mode === 'create') await provider.chatWithTools(params);
+      else await collect(provider, params);
+      expect(seen.body?.system).toEqual([{ type: 'text', text: 'You are an agent.', cache_control: { type: 'ephemeral' } }]);
+      const sent = seen.body?.tools as Array<Record<string, unknown>>;
+      expect(sent[0]).not.toHaveProperty('cache_control');
+      expect(sent[1]?.cache_control).toEqual({ type: 'ephemeral' });
+    }
+  });
+
+  it('sends no cache fields to a custom Anthropic-compatible endpoint', async () => {
+    const seen: Seen = {};
+    const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint: 'https://gateway.example.test/v1' });
+    (provider as unknown as { client: unknown }).client = { messages: { create: async (body: Record<string, unknown>) => { seen.body = body; return EMPTY_RESPONSE; } } };
+    await provider.chatWithTools(params);
+    expect(seen.body?.system).toBe('You are an agent.');
+    expect(JSON.stringify(seen.body?.tools)).not.toContain('cache_control');
   });
 });

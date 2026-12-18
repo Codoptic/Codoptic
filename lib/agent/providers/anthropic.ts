@@ -19,8 +19,11 @@ const SDK_TIMEOUT_MS = 240_000;
 export class AnthropicProvider implements Provider {
   id = 'anthropic' as const;
   private client: Anthropic;
+  /** Prompt caching is an Anthropic API feature; an arbitrary compatible endpoint may reject the field. */
+  private promptCaching: boolean;
 
   constructor(cfg: ProviderConfig) {
+    this.promptCaching = !cfg.endpoint || /(^|\.)anthropic\.com(\/|$)/i.test(cfg.endpoint.replace(/^https?:\/\//, ''));
     this.client = new Anthropic({ apiKey: cfg.apiKey, baseURL: cfg.endpoint, maxRetries: 0, timeout: SDK_TIMEOUT_MS });
   }
 
@@ -79,7 +82,7 @@ export class AnthropicProvider implements Provider {
       model: params.model,
       max_tokens: resolveMaxTokens({ provider: 'anthropic', requested: params.maxTokens }),
       messages,
-      ...(sys ? { system: sys } : {}),
+      ...(sys ? { system: this.promptCaching ? cachedSystem(sys) : sys } : {}),
     };
     if (params.tools.length) {
       body.tools = params.tools.map((tool) => ({
@@ -87,6 +90,7 @@ export class AnthropicProvider implements Provider {
         description: tool.description,
         input_schema: tool.inputSchema,
       }));
+      if (this.promptCaching) markLastToolCacheable(body.tools);
       if (params.toolChoice === 'required') body.tool_choice = { type: 'any' };
       else if (params.toolChoice === 'none') body.tool_choice = { type: 'none' };
       else body.tool_choice = { type: 'auto' };
@@ -124,7 +128,7 @@ export class AnthropicProvider implements Provider {
       model: params.model,
       max_tokens: resolveMaxTokens({ provider: 'anthropic', requested: params.maxTokens }),
       messages,
-      ...(sys ? { system: sys } : {}),
+      ...(sys ? { system: this.promptCaching ? cachedSystem(sys) : sys } : {}),
     };
     if (params.tools.length) {
       body.tools = params.tools.map((tool) => ({
@@ -132,6 +136,7 @@ export class AnthropicProvider implements Provider {
         description: tool.description,
         input_schema: tool.inputSchema,
       }));
+      if (this.promptCaching) markLastToolCacheable(body.tools);
       if (params.toolChoice === 'required') body.tool_choice = { type: 'any' };
       else if (params.toolChoice === 'none') body.tool_choice = { type: 'none' };
       else body.tool_choice = { type: 'auto' };
@@ -239,6 +244,20 @@ function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageParam[] 
     out.push({ role: message.role as 'user' | 'assistant', content: message.content });
   }
   return out;
+}
+
+/**
+ * The system prompt and tool list are identical on every turn of a run, so mark them cacheable: later turns
+ * read them at a fraction of the input price and latency. A breakpoint on the last tool caches all tools; one
+ * on the system block caches tools plus system (cache order is tools, system, messages).
+ */
+function cachedSystem(text: string): Array<{ type: 'text'; text: string; cache_control: { type: 'ephemeral' } }> {
+  return [{ type: 'text', text, cache_control: { type: 'ephemeral' } }];
+}
+
+function markLastToolCacheable(tools: Array<Record<string, unknown>>): void {
+  const last = tools[tools.length - 1];
+  if (last) last.cache_control = { type: 'ephemeral' };
 }
 
 function promptTokensOf(usage: { input_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined): number | undefined {
