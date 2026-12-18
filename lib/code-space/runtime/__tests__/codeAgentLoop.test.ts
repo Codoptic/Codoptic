@@ -583,3 +583,22 @@ describe('open todo items stay in front of the model', () => {
     expect(seenUserText().some((text) => /task list|carried over/.test(text))).toBe(false);
   });
 });
+
+describe('CodeAgentLoop context budget', () => {
+  it('fits an oversized short thread to the window without stacking the rules each turn', async () => {
+    const sent: number[] = [];
+    mockedTurn.mockImplementation(async (_session, messages) => {
+      sent.push(messages.reduce((sum, message) => sum + message.content.length + (message.toolResults ?? []).reduce((n, r) => n + r.content.length, 0), 0));
+      return sent.length === 1
+        ? turn({ toolCalls: [{ id: 'r1', name: 'list_files', input: { path: '.' } }] })
+        : turn({ stopReason: 'end_turn', toolCalls: [{ id: 'done', name: 'attempt_completion', input: { success: false, summary: 'stop' } }] });
+    });
+    const ctx = makeContext([]);
+    const loop = new CodeAgentLoop();
+    loop.seed('system', `huge brief ${'x'.repeat(1_200_000)}`);
+    await loop.run(ctx, { session: { id: 'openai', model: 'gpt-4o', apiKey: '' }, budget: new ToolBudget(10, 40), constitution: 'RULES' });
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    for (const chars of sent) expect(chars / 4).toBeLessThan(128_000);
+    expect(loop.messages.filter((message) => message.content.startsWith('Constitution (verbatim reload')).length).toBeLessThanOrEqual(1);
+  });
+});

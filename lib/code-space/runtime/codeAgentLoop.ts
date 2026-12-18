@@ -30,7 +30,7 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { buildStablePrefix } from './contextAssembler';
 import { listSkillCatalog } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
-import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, compactThresholdTokens, constitutionPrefix, estimateThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { evaluateUserHook } from './userHooks';
@@ -168,7 +168,7 @@ export class CodeAgentLoop {
     this.constitutionSeeded = true;
     const seed = this.messages.find((message) => message.role === 'user');
     if (!seed || seed.content.includes('Project instructions (')) return;
-    seed.content = `Project instructions (from the repository; they take precedence over your general habits):\n${constitution}\n\n---\n\n${seed.content}`;
+    seed.content = `${constitutionPrefix(constitution)}${seed.content}`;
   }
 
   /** Serialisable copy of the thread, used to resume after the user answers questions. */
@@ -182,7 +182,8 @@ export class CodeAgentLoop {
     this.contextPruneCount = 0;
     // An exported thread was seeded by an earlier run; do not stack the rules a second time.
     this.constitutionSeeded = true;
-    this.messages.push(...messages.map((message) => ({ ...message })));
+    // A saved thread may end on a call whose result was never recorded; providers reject that.
+    this.messages.push(...repairToolPairing(messages.map((message) => ({ ...message }))));
   }
 
   /** Swap the system contract of an imported thread for the current one. */
@@ -276,15 +277,26 @@ export class CodeAgentLoop {
           failingCommands: Array.from(ctx.recoverableFailures?.values() ?? []).map((item) => item.command),
           workState: buildWorkState(this.messages),
         });
-        const compacted = applyLayeredCompact(this.messages, summary);
-        const prefix = compacted.messages[0];
-        const tail = compacted.messages.slice(1);
-        this.messages.length = 0;
-        if (prefix) this.messages.push(prefix);
-        if (opts.constitution) this.messages.push({ role: 'user', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
-        this.messages.push(...tail);
-        if (ctx.todoBoard) this.messages.push({ role: 'user', content: ctx.todoBoard.format() });
-        await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
+        const compacted = applyLayeredCompact(this.messages, summary, undefined, {
+          seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
+        });
+        // Only a real summary rebuilds the thread. A short thread comes back unchanged, and re-adding
+        // the rules and the todo board to it stacked another copy of both on every turn (audit D1).
+        if (compacted.layer === 'summary') {
+          const prefix = compacted.messages[0];
+          const tail = compacted.messages.slice(1);
+          this.messages.length = 0;
+          if (prefix) this.messages.push(prefix);
+          if (opts.constitution) this.messages.push({ role: 'user', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
+          this.messages.push(...tail);
+          if (ctx.todoBoard) this.messages.push({ role: 'user', content: ctx.todoBoard.format() });
+          await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
+        }
+      }
+      // Whatever compaction did, the request must fit the model's window.
+      const hardLimit = hardContextLimitTokens(opts.session.model);
+      if (estimateThreadTokens(this.messages) > hardLimit && fitThreadToBudget(this.messages, hardLimit)) {
+        await ctx.emitRuntime('context.compacted', { messages: this.messages.length, clippedTo: hardLimit });
       }
       if (opts.budget.turnsExhausted()) {
         return { completed: false, success: false, summary: 'Reached the maximum number of agent turns before completing the task.', stopReason: 'turns_exhausted' };
@@ -312,9 +324,12 @@ export class CodeAgentLoop {
             // First retry: skeletonize evidence files + compress old tool results.
             compressMessageHistory(this.messages);
             this.skeletonizeSeedEvidence();
+            // The provider said the request was too long, so the current turn's own results must shrink too.
+            fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * 0.75));
           } else {
             // Second retry: strip all evidence, agent reads on demand.
             this.stripSeedEvidence();
+            fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * 0.5));
           }
           opts.budget.recordTurn();
           turn = await this.streamTurn(ctx, opts, tools);

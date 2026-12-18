@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
-import { wipeOldToolResults } from './compactionEngine';
+import { fitThreadToBudget, wipeOldToolResults } from './compactionEngine';
 
 /**
  * The live conversation of a Code Space session, kept between runs.
@@ -45,7 +45,12 @@ export async function saveSessionThread(thread: SessionThread): Promise<void> {
     messages = wipeOldToolResults(thread.messages, 1);
     body = JSON.stringify({ ...thread, messages });
   }
-  if (Buffer.byteLength(body) > MAX_BYTES) return; // Still too large to be worth restoring; the next run re-seeds.
+  if (Buffer.byteLength(body) > MAX_BYTES) {
+    // Clip the largest bodies instead of dropping the thread, which lost the whole conversation (audit D4).
+    fitThreadToBudget(messages, Math.floor(MAX_BYTES / 4 / 1.5));
+    body = JSON.stringify({ ...thread, messages });
+  }
+  if (Buffer.byteLength(body) > MAX_BYTES) return;
   await fs.mkdir(threadDir(), { recursive: true });
   const target = threadPath(thread.sessionId);
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;

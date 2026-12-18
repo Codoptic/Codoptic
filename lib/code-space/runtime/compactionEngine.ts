@@ -152,8 +152,104 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   state.rejections = state.rejections.slice(-8);
   state.commands = state.commands.slice(-8);
   state.readFiles = state.readFiles.slice(-15);
-  state.userMessages = state.userMessages.length > 8 ? [...state.userMessages.slice(0, 2), ...state.userMessages.slice(-6)] : state.userMessages;
+  state.userMessages = keepUserMessages(state.userMessages);
   return state;
+}
+
+/**
+ * Every user message, within a character budget: the first two (the request and its first
+ * correction) and then the latest ones. Keeping only first-2 and last-6 lost the middle requests
+ * of a long session (memory audit D5); an omission is now stated.
+ */
+export function keepUserMessages(messages: string[], budget = 6_000): string[] {
+  const total = messages.reduce((sum, message) => sum + message.length, 0);
+  if (total <= budget) return messages;
+  const head = messages.slice(0, 2);
+  let used = head.reduce((sum, message) => sum + message.length, 0);
+  const tail: string[] = [];
+  for (let index = messages.length - 1; index >= 2; index -= 1) {
+    const message = messages[index]!;
+    if (used + message.length > budget) break;
+    tail.unshift(message);
+    used += message.length;
+  }
+  const omitted = messages.length - head.length - tail.length;
+  return omitted > 0 ? [...head, `[${omitted} earlier message(s) omitted]`, ...tail] : [...head, ...tail];
+}
+
+/** The header seedConstitution puts on the first user message. */
+export function constitutionPrefix(constitution: string): string {
+  return `Project instructions (from the repository; they take precedence over your general habits):\n${constitution}\n\n---\n\n`;
+}
+
+const CLIP_MARKER = (cut: number) => `\n[… ${cut} characters cut to fit the context window; re-read the file or re-run the command if you need them …]\n`;
+
+function clipMiddle(text: string, keep: number): string {
+  if (text.length <= keep) return text;
+  const head = Math.floor(keep * 0.6);
+  const tail = keep - head;
+  return `${text.slice(0, head)}${CLIP_MARKER(text.length - keep)}${text.slice(text.length - tail)}`;
+}
+
+/**
+ * Make the thread fit maxTokens by clipping the largest message bodies and tool results (head and tail
+ * kept). Compaction only summarised threads of 8+ messages and the overflow retry only trimmed old
+ * tool turns, so one huge message or one turn of huge results still exceeded the window (audit D1-D3).
+ * Returns true when anything was clipped.
+ */
+export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): boolean {
+  let clipped = false;
+  for (let round = 0; round < 400 && estimateThreadTokens(messages) > maxTokens; round += 1) {
+    let best: { size: number; apply: (keep: number) => void } | null = null;
+    messages.forEach((message, index) => {
+      if (index === 0 && message.role === 'system') return;
+      if (!best || message.content.length > best.size) {
+        best = { size: message.content.length, apply: (keep) => (message.content = clipMiddle(message.content, keep)) };
+      }
+      for (const result of message.toolResults ?? []) {
+        if (!best || result.content.length > best.size) {
+          best = { size: result.content.length, apply: (keep) => (result.content = clipMiddle(result.content, keep)) };
+        }
+      }
+    });
+    const target = best as { size: number; apply: (keep: number) => void } | null;
+    if (!target || target.size <= 1_500) break;
+    const excessChars = (estimateThreadTokens(messages) - maxTokens) * 4 + 400;
+    target.apply(Math.max(1_200, target.size - excessChars));
+    clipped = true;
+  }
+  return clipped;
+}
+
+/**
+ * Every assistant tool call has a result and every result has its call. A thread saved after a tool
+ * threw, or clipped by an older build, could break this, and providers reject such a history (D8).
+ */
+export function repairToolPairing(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  let pending: string[] = [];
+  const flush = () => {
+    if (!pending.length) return;
+    out.push({
+      role: 'tool',
+      content: '',
+      toolResults: pending.map((toolCallId) => ({ toolCallId, content: 'No result was recorded for this call (the run stopped before it finished).', isError: true })),
+    });
+    pending = [];
+  };
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      const results = (message.toolResults ?? []).filter((result) => pending.includes(result.toolCallId));
+      pending = pending.filter((id) => !results.some((result) => result.toolCallId === id));
+      if (results.length) out.push({ ...message, toolResults: results });
+      continue;
+    }
+    flush();
+    out.push(message);
+    if (message.role === 'assistant') pending = (message.toolCalls ?? []).map((call) => call.id);
+  }
+  flush();
+  return out;
 }
 
 export function structuredCompactSummary(input: {
@@ -193,7 +289,7 @@ export function structuredCompactSummary(input: {
 }
 
 /** Longest slice of the seed brief that survives a summary compaction. */
-const SEED_BRIEF_CHARS = 8_000;
+const SEED_BRIEF_CHARS = 10_000;
 
 /**
  * Compact a thread. Root Cause vs Logic (H13): the kept tail was `slice(-6)`, which could begin
@@ -201,7 +297,12 @@ const SEED_BRIEF_CHARS = 8_000;
  * history with a 400. The cut now moves back to the owning assistant turn, and the original task
  * brief is kept (clipped) so the model does not lose the request it is working on.
  */
-export function applyLayeredCompact(messages: ChatMessage[], summary?: string, opaque?: string, opts: { keepTail?: number } = {}): CompactResult {
+export function applyLayeredCompact(
+  messages: ChatMessage[],
+  summary?: string,
+  opaque?: string,
+  opts: { keepTail?: number; seedPrefix?: string } = {},
+): CompactResult {
   if (messages.length < 8) return { messages, layer: 'none', flushed: false };
   const wiped = wipeOldToolResults(messages);
   if (!summary && !opaque) return { messages: wiped, layer: 'wipe', flushed: true };
@@ -210,15 +311,19 @@ export function applyLayeredCompact(messages: ChatMessage[], summary?: string, o
   const kept = wiped.slice(start);
   const seedIndex = wiped.findIndex((message, index) => index > 0 && index < start && message.role === 'user');
   const seed = seedIndex > 0 ? wiped[seedIndex] : undefined;
-  const seedBrief = seed
-    ? {
-        role: 'user' as const,
-        content:
-          seed.content.length > SEED_BRIEF_CHARS
-            ? `${seed.content.slice(0, SEED_BRIEF_CHARS)}\n[original brief clipped at compaction; re-read files on demand]`
-            : seed.content,
-      }
-    : undefined;
+  // The project rules are reloaded verbatim after compaction, so their copy at the top of the seed
+  // would only spend the brief's budget (memory audit D7).
+  const seedText = seed && opts.seedPrefix && seed.content.startsWith(opts.seedPrefix) ? seed.content.slice(opts.seedPrefix.length) : seed?.content;
+  const seedBrief =
+    seed && seedText !== undefined
+      ? {
+          role: 'user' as const,
+          content:
+            seedText.length > SEED_BRIEF_CHARS
+              ? `${seedText.slice(0, SEED_BRIEF_CHARS - 3_000)}\n[original brief clipped at compaction; re-read files on demand]\n${seedText.slice(-3_000)}`
+              : seedText,
+        }
+      : undefined;
   return {
     layer: 'summary',
     flushed: true,
@@ -251,5 +356,12 @@ export function compactThresholdTokens(env: Record<string, string | undefined> =
   // windows (long contexts degrade anyway) and fit 70% of the window, less the reply reserve, for small ones.
   if (!model) return 100_000;
   const window = contextWindowForModel(model, env);
-  return Math.max(8_000, Math.min(100_000, Math.floor(window * 0.7) - 4_096));
+  // The old 8k floor put the threshold above the whole window of 4k-8k models (audit D6).
+  return Math.max(2_000, Math.min(100_000, Math.floor(window * 0.7) - 4_096));
+}
+
+/** Hard ceiling for a request: the window less room for the reply and the tool schemas. */
+export function hardContextLimitTokens(model: string | undefined, env: Record<string, string | undefined> = process.env): number {
+  const window = model ? contextWindowForModel(model, env) : 200_000;
+  return Math.max(2_000, Math.floor(window * 0.9) - 12_000);
 }
