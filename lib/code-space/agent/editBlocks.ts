@@ -255,6 +255,65 @@ function closestLineSnippet(haystack: string, needle: string): string {
   return hit ? hit.slice(0, 200) : '';
 }
 
+/**
+ * Turn each real newline that falls inside an open '...' or "..." string literal back into the two
+ * characters \n. Triple-quoted Python strings and template literals may hold real newlines and are kept;
+ * line comments are skipped so an apostrophe in "// don't" does not open a string.
+ */
+export function reescapeStringNewlines(text: string, filePath = ''): string {
+  const hashComments = /\.(py|sh|bash|rb|ya?ml|toml|r|pl)$/i.test(filePath);
+  let out = '';
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (quote === '"""' || quote === "'''" || quote === '`') {
+      if (ch === '\\') {
+        out += ch + (text[i + 1] ?? '');
+        i += 1;
+        continue;
+      }
+      if (text.startsWith(quote, i)) {
+        out += quote;
+        i += quote.length - 1;
+        quote = null;
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+    if (quote) {
+      if (ch === '\\') {
+        out += ch + (text[i + 1] ?? '');
+        i += 1;
+        continue;
+      }
+      if (ch === '\n') {
+        out += '\\n';
+        continue;
+      }
+      if (ch === quote) quote = null;
+      out += ch;
+      continue;
+    }
+    if ((ch === '/' && text[i + 1] === '/') || (hashComments && ch === '#')) {
+      const end = text.indexOf('\n', i);
+      const stop = end < 0 ? text.length : end;
+      out += text.slice(i, stop);
+      i = stop - 1;
+      continue;
+    }
+    if (text.startsWith('"""', i) || text.startsWith("'''", i)) {
+      quote = text.slice(i, i + 3);
+      out += quote;
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+    out += ch;
+  }
+  return out;
+}
+
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) return 0;
   let count = 0;
@@ -329,6 +388,17 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
         if (fuzzy.tier === 'whitespace') replacement = matchIndentStyle(replacement, search, nextContent);
         // The matched window has no trailing newline; drop one the model added so lines do not merge or double.
         if (/\n$/.test(edit.search) && !search.endsWith('\n')) replacement = replacement.replace(/\r?\n$/, '');
+      }
+    }
+    if (occurrences === 0) {
+      // A "\n" escape inside a string literal that reached us as a real newline (one JSON escape too
+      // few): restore the escape in SEARCH and REPLACE when that makes SEARCH match. A raw newline cannot
+      // sit inside a '...' or "..." literal, so this never changes a correct edit.
+      const escapedSearch = reescapeStringNewlines(edit.search, path);
+      if (escapedSearch !== edit.search && countOccurrences(nextContent, escapedSearch) > 0) {
+        search = escapedSearch;
+        occurrences = countOccurrences(nextContent, search);
+        replacement = reescapeStringNewlines(edit.replace, path);
       }
     }
     // Keep the file's own line endings.

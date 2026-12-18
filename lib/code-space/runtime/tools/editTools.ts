@@ -218,7 +218,19 @@ export async function editFile(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const rawEdits = Array.isArray(call.input.edits) ? call.input.edits : [];
+  // Models often name the file once at the top ({path, edits: [{search, replace}]}) or send a single
+  // edit flat ({path, search, replace}). Both are clear about the target: take the top-level path for
+  // any edit without one, and treat a flat call as a one-edit list (bench: the same call refused 3 times).
+  const topPath = str(call.input.path) || str(call.input.file_path);
+  const flat =
+    !Array.isArray(call.input.edits) && typeof call.input.search === 'string' && typeof call.input.replace === 'string'
+      ? [{ path: topPath, search: call.input.search, replace: call.input.replace, reason: call.input.reason, replaceAll: call.input.replaceAll ?? call.input.replace_all }]
+      : [];
+  const rawEdits = (Array.isArray(call.input.edits) ? (call.input.edits as unknown[]) : flat).map((edit) =>
+    topPath && edit && typeof edit === 'object' && !str((edit as Record<string, unknown>).path)
+      ? { ...(edit as Record<string, unknown>), path: topPath }
+      : edit,
+  );
   // Root Cause vs Logic: a missing "replace" became "" (the matched text was deleted and the call
   // reported success) and an edit with no "path" was dropped silently. Both are malformed calls.
   for (const [index, edit] of rawEdits.entries()) {

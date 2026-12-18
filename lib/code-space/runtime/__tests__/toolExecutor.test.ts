@@ -806,6 +806,19 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     await expect(readFile(path.join(tmpDir, 'mod.py'), 'utf8')).resolves.toBe(body);
   });
 
+  it('takes a top-level path for edits without one, and accepts a flat single edit', async () => {
+    await writeFile(path.join(tmpDir, 'top.ts'), 'const a = 1;\nconst b = 2;\n');
+    const executor = new ToolExecutor();
+    const nested = await executor.execute(
+      call('edit_file', { path: 'top.ts', edits: [{ search: 'const a = 1;', replace: 'const a = 10;' }] }),
+      makeContext([]),
+    );
+    expect(nested.isError, nested.content).toBeFalsy();
+    const flat = await executor.execute(call('edit_file', { path: 'top.ts', search: 'const b = 2;', replace: 'const b = 20;' }), makeContext([]));
+    expect(flat.isError, flat.content).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, 'top.ts'), 'utf8')).toBe('const a = 10;\nconst b = 20;\n');
+  });
+
   it('accepts Python with an escaped quote before a docstring', async () => {
     await writeFile(path.join(tmpDir, 'esc.py'), 'x = 1\n');
     const body = 'x = "a\\"b"; s = """doc\ndef f():\nreturn 1\n"""\n';

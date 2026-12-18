@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEditBlocksToContent, validateSyntaxLightweight } from '../editBlocks';
+import { applyEditBlocksToContent, validateSyntaxLightweight, reescapeStringNewlines } from '../editBlocks';
 
 describe('validateSyntaxLightweight', () => {
   it('detects unexpected Python indentation before patch review', () => {
@@ -192,5 +192,29 @@ describe('validateSyntaxLightweight on scripts (real parse)', () => {
 
   it('ignores type and import problems, which are not syntax', () => {
     expect(validateSyntaxLightweight('a.ts', "import { nope } from './missing';\nconst n: number = 'x';\n")).toEqual([]);
+  });
+});
+
+describe('escape-tolerant matching (bench: join of a newline sent as a real newline)', () => {
+  const file = "export function formatText(summary) {\n  const lines = [`Total: ${summary.total}`];\n  return lines.join('\\n');\n}\n";
+
+  it('re-escapes a newline that sits inside a string literal in SEARCH and REPLACE', () => {
+    const result = applyEditBlocksToContent('src/summary.mjs', file, [
+      {
+        path: 'src/summary.mjs',
+        search: "  return lines.join('\n');\n}",
+        replace: "  return lines.join('\n') + '\n';\n}",
+        reason: 'x',
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.previews[0]!.afterContent).toContain("return lines.join('\\n') + '\\n';\n}");
+  });
+
+  it('leaves comments, template literals and triple-quoted strings alone', () => {
+    expect(reescapeStringNewlines("// don't\nx = 'a'")).toBe("// don't\nx = 'a'");
+    expect(reescapeStringNewlines('const t = `a\nb`;')).toBe('const t = `a\nb`;');
+    expect(reescapeStringNewlines('s = """a\nb"""\n# it\'s\ny = 1', 'a.py')).toBe('s = """a\nb"""\n# it\'s\ny = 1');
+    expect(reescapeStringNewlines("x = 'a\\'b'\ny")).toBe("x = 'a\\'b'\ny");
   });
 });
