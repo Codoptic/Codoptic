@@ -59,3 +59,12 @@ Short records of decisions made during the architecture revision. Each states th
 - No per-route rate limiting (A10). The API binds to loopback and needs the per-launch token, so the only caller is the user's own browser; concurrent runs are bounded by the per-workspace lock. Revisit if the app is ever served beyond loopback.
 - Error bodies are not one envelope (A13): the proxy answers `{error:{code,message}}`, routes answer `{error:string}`. The client reads both; unifying them is a cosmetic change with no safety benefit.
 - Reattach replays structured events only; streamed prose and the final summary are not restored after a reload.
+- Prompt-injection hardening of the diagram prompts: the user's own description is not fenced in a delimited data block in `customPrompt.ts` and `fixPrompt.ts` (two `it.fails` tests record it). Changing it can alter diagram quality, so it waits for an eval comparison.
+- Gemini `thoughtSignature` round-tripping (R15) is unverified against the installed SDK.
+- Plan hash verification before a build (P11) is not done: it would only flag edits the user makes deliberately.
+- Browser pages are vetted per request (redirects and subresources), but DNS names that resolve to link-local addresses are not (only literal hosts are checked).
+- Prompt caching (R9/R14) marks the system prompt and tools only; the growing message history is not yet given a cache breakpoint.
+
+## Closed since the first audit (verified by tests)
+
+R9/R14 Anthropic cache_control and cached-token counting; R10 shim repair retry; R13 Gemini cut-off and malformed calls; P12 plan path; T10 large-file range reads; T11 background job pruning; git tool approval and error handling; browser URL policy and leaked browser; planning pipelines keep a finished diagram when only the guide fails; FreeRouter URL guard, image symlink write and web_search provider enum.
