@@ -61,7 +61,6 @@ export function useProjectGit(params: {
           nodeCount: data.metadata.nodeCount,
           edgeCount: data.metadata.edgeCount,
           viewUrl: `/api/code-space/knowledge-graph/view?root=${encodeURIComponent(root)}`,
-          reportPath: '.codoptic-cache/knowledge-graph/GRAPH_REPORT.md',
           createdAt: data.metadata.generatedAt,
         });
       })

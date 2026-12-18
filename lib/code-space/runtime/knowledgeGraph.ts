@@ -3,7 +3,8 @@
  *
  * Motivation vs Logic: a persistent code knowledge graph is a far better long-term context index
  * than re-globbing the repo each run. We build it once (first Plan run) via the vendored
- * `tools/graphify/build_graph.py` pipeline, cache it under the project's `.codoptic-cache/`, and
+ * `tools/graphify/build_graph.py` pipeline, cache it in the project's state folder (outside the
+ * repository, so a rename or a search never finds stale names in it), and
  * thereafter (a) reuse it to bias file selection (god nodes / high-degree hubs) and (b) render it
  * in the UI. The Python pipeline extracts code structure offline; an optional Foundry semantic pass
  * annotates central files when credentials are supplied.
@@ -14,10 +15,10 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { resolveProviderEndpoint } from '@/lib/agent/providers/credentials';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 const execFileAsync = promisify(execFile);
 
-export const KNOWLEDGE_GRAPH_DIR = '.codoptic-cache/knowledge-graph';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -108,7 +109,7 @@ export interface BuildKnowledgeGraphOptions {
 }
 
 export function knowledgeGraphPaths(root: string) {
-  const dir = path.join(root, KNOWLEDGE_GRAPH_DIR);
+  const dir = projectStatePath(root, 'knowledge-graph');
   return {
     dir,
     jsonPath: path.join(dir, 'graph.json'),

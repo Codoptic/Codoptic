@@ -2,7 +2,7 @@ import { type AgentEventType } from '../events';
 import {
   knowledgeGraphMetadata,
   buildKnowledgeGraph,
-  KNOWLEDGE_GRAPH_DIR,
+  knowledgeGraphPaths,
   type KnowledgeGraphMetadata,
 } from '../knowledgeGraph';
 import { AgentRuntimeEmit } from './schemas';
@@ -33,7 +33,7 @@ export async function ensureKnowledgeGraph(
       nodeCount: metadata.nodeCount,
       edgeCount: metadata.edgeCount,
       viewUrl,
-      reportPath: `${KNOWLEDGE_GRAPH_DIR}/GRAPH_REPORT.md`,
+      reportPath: knowledgeGraphPaths(root).reportPath,
       createdAt: metadata.generatedAt,
     });
     await emitRuntime('knowledge_graph.ready', {

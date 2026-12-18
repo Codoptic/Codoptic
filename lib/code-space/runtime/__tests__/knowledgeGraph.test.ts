@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  KNOWLEDGE_GRAPH_DIR,
   isKnowledgeGraphStale,
   knowledgeGraphMetadata,
   knowledgeGraphSignals,
   type KnowledgeGraph,
   type KnowledgeGraphNode,
+  knowledgeGraphPaths,
 } from '../knowledgeGraph';
 
 let tmpRoot: string | null = null;
@@ -82,7 +82,7 @@ describe('knowledgeGraphSignals', () => {
 describe('knowledge graph freshness', () => {
   it('marks cached metadata stale when project files are newer than the graph', async () => {
     tmpRoot = await mkdtemp(path.join(tmpdir(), 'knowledge-graph-stale-'));
-    const cacheDir = path.join(tmpRoot, KNOWLEDGE_GRAPH_DIR);
+    const cacheDir = knowledgeGraphPaths(tmpRoot).dir;
     await mkdir(cacheDir, { recursive: true });
     const generatedAt = Date.now() - 10_000;
     await writeFile(
@@ -108,7 +108,7 @@ describe('knowledge graph freshness', () => {
 
   it('keeps cached metadata fresh when ignored cache files are newer', async () => {
     tmpRoot = await mkdtemp(path.join(tmpdir(), 'knowledge-graph-fresh-'));
-    const cacheDir = path.join(tmpRoot, KNOWLEDGE_GRAPH_DIR);
+    const cacheDir = knowledgeGraphPaths(tmpRoot).dir;
     await mkdir(cacheDir, { recursive: true });
     const generatedAt = Date.now();
     await writeFile(

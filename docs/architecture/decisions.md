@@ -64,7 +64,7 @@ Short records of decisions made during the architecture revision. Each states th
 
 ## ADR-11: The agent's own state lives outside the repository
 
-- **Context.** Run plans, logs, todos, worktrees, screenshots and memory backups were written to `<repo>/.agent/`. Git ignored them, but grep and file listings did not, so a rename left the old name in saved run plans (benchmark `rename-everywhere`).
+- **Context.** Run plans, logs, todos, worktrees, screenshots and memory backups were written to `<repo>/.agent/`, and the knowledge graph to `<repo>/.codoptic-cache/`. Git ignored them, but grep and file listings did not, so a rename left the old name in saved run plans (benchmark `rename-everywhere`).
 - **Decision.** Runtime state goes to `~/.codoptic/projects/<folder>-<hash>/` (`CODOPTIC_STATE_DIR` overrides), as Claude Code does with `~/.claude/projects`. Helper test scripts must import the project, so they stay under `.agent/tests/<run>/` while the run lasts and are deleted when it ends. Files the user writes (`.agent/hooks.json`, `.agent/environment.json`, `.agent/skills`, `.agent/plans`) stay in the repository.
 - **Reverse if.** Users want run history to travel with the repository.
 
