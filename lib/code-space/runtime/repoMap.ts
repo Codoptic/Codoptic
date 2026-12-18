@@ -59,9 +59,33 @@ export async function listRepositoryFiles(root: string): Promise<string[]> {
   return [...(await files)];
 }
 
+/**
+ * Files git ignores under root, as a filter, or null when git cannot say (no repository, git missing,
+ * or root is itself an ignored folder of an outer repository, where every file would look ignored).
+ */
+async function gitVisibleFiles(root: string): Promise<Set<string> | null> {
+  const { execFile } = await import('node:child_process');
+  const git = (args: string[]) =>
+    new Promise<{ code: number; stdout: string }>((resolve) => {
+      execFile('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 }, (error, stdout) => {
+        const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : -1) : 0;
+        resolve({ code, stdout: String(stdout ?? '') });
+      });
+    });
+  const inside = await git(['rev-parse', '--is-inside-work-tree']);
+  if (inside.code !== 0 || inside.stdout.trim() !== 'true') return null;
+  if ((await git(['check-ignore', '-q', '.'])).code === 0) return null;
+  const listed = await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  if (listed.code !== 0) return null;
+  return new Set(listed.stdout.split('\0').filter(Boolean).map(normalizeContextPath));
+}
+
 async function walkRepositoryFiles(root: string): Promise<string[]> {
-  return (
-    await fg(CODE_SPACE_CONTEXT_GLOBS, {
+  // As ripgrep does, a gitignored file (build output, generated code) is not part of the project the
+  // agent searches, globs or lists; before this only a fixed folder list was skipped.
+  const [visible, walked] = await Promise.all([
+    gitVisibleFiles(root).catch(() => null),
+    fg(CODE_SPACE_CONTEXT_GLOBS, {
       cwd: root,
       onlyFiles: true,
       dot: true,
@@ -69,9 +93,11 @@ async function walkRepositoryFiles(root: string): Promise<string[]> {
       unique: true,
       // Never index through symlinks: a link to ~/.ssh would surface in search and list_files.
       followSymbolicLinks: false,
-    })
-  )
+    }),
+  ]);
+  return walked
     .map(normalizeContextPath)
+    .filter((file) => !visible || visible.has(file))
     // Secret files never enter the index, so ranking, the repo map and glob cannot surface or read them.
     .filter((file) => !isSecretFilePath(file));
 }

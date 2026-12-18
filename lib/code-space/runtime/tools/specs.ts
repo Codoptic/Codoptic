@@ -46,15 +46,17 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'search_text',
     description:
-      'Search the workspace. Default mode=files returns matching paths only. Set mode=content for snippets. Prefer ripgrep when available.',
+      'Search file contents with ripgrep (regex, case-insensitive unless caseSensitive). mode=files (default) lists matching paths with match counts; mode=content shows numbered lines with contextLines around each. Narrow with path (a file or folder) and glob (e.g. "**/*.ts"). fixedStrings=true matches the query literally; a regex that matches nothing is retried as literal text. Honours .gitignore and includes hidden files.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string' },
+        query: { type: 'string', description: 'Regex (or literal text with fixedStrings).' },
+        path: { type: 'string', description: 'File or folder to search, relative to the project root. Default: whole project.' },
         glob: { type: 'string' },
-        contextLines: { type: 'number' },
-        mode: { type: 'string' },
+        contextLines: { type: 'number', description: 'Lines of context around each match in content mode (0-6, default 1).' },
+        mode: { type: 'string', enum: ['files', 'content'] },
         caseSensitive: { type: 'boolean' },
+        fixedStrings: { type: 'boolean' },
       },
       required: ['query'],
     },

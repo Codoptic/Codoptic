@@ -6,6 +6,7 @@ import {
   describeUnreadableFile,
   listRepositoryFiles,
   readLargeTextRange,
+  resolveWorkspacePath,
 } from '../repoMap';
 import { hashContent } from '../patchReview';
 import path from 'node:path';
@@ -223,8 +224,10 @@ export async function listFiles(
   if (recursive) {
     const all = await listRepositoryFiles(ctx.root);
     const prefix = rel === '.' || rel === '' ? '' : `${rel}/`;
-    const matches = all.filter((file) => !prefix || file.startsWith(prefix)).slice(0, 500);
-    return { content: clip(matches.join('\n') || '(no files)') };
+    const under = all.filter((file) => !prefix || file.startsWith(prefix));
+    const matches = under.slice(0, 500);
+    const more = under.length > matches.length ? `\n[showing 500 of ${under.length} files; list a subfolder or use glob]` : '';
+    return { content: clip(matches.join('\n') || '(no files)') + more };
   }
   const dir = path.resolve(ctx.root, rel === '.' ? '' : rel);
   if (dir !== ctx.root && !dir.startsWith(`${ctx.root}${path.sep}`))
@@ -295,16 +298,24 @@ export async function searchText(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const query = str(call.input.query);
+  const query = str(call.input.query) || str(call.input.pattern);
   if (!query) return { content: 'search_text requires "query".', isError: true, recoverable: true };
   const glob = str(call.input.glob);
+  // "count" and "files_with_matches" are the files listing, which already carries counts.
   const mode = str(call.input.mode) === 'content' ? 'content' : 'files';
+  const fixedStrings = call.input.fixedStrings === true;
+  const rawPath = normalizeContextPath(str(call.input.path));
+  const searchPath = rawPath && rawPath !== '.' ? rawPath : '';
+  if (searchPath) {
+    const resolved = await resolveWorkspacePath(ctx.root, searchPath);
+    if (!resolved) return { content: `Path "${searchPath}" does not exist in the workspace.`, isError: true, recoverable: true };
+  }
   const contextLines =
     typeof call.input.contextLines === 'number'
       ? Math.max(0, Math.min(6, Math.floor(call.input.contextLines)))
       : 1;
   const caseSensitive = call.input.caseSensitive === true;
-  const rgRaw = await searchWithRipgrep(host, ctx.root, query, glob, mode, contextLines, ctx.signal, caseSensitive);
+  const rgRaw = await searchWithRipgrep(host, ctx.root, query, glob, mode, contextLines, ctx.signal, caseSensitive, { searchPath, fixedStrings });
   // A value that matches the query must not carry a live key into the model thread, the event log
   // or an artifact; the same redactor guards terminal output and persisted events.
   const rg = rgRaw === null ? null : redactSecretText(rgRaw);
@@ -329,14 +340,12 @@ export async function searchText(
       recoverable: true,
     };
   }
-  let rx: RegExp;
-  try {
-    rx = new RegExp(query, caseSensitive ? '' : 'i');
-  } catch {
-    rx = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? '' : 'i');
-  }
+  const compiled = searchRegex(query, caseSensitive, fixedStrings);
+  const rx = compiled ?? (searchRegex(query, caseSensitive, true) as RegExp);
   const files = await listRepositoryFiles(ctx.root);
-  const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files).filter((file) => !isSecretFilePath(file));
+  const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files).filter(
+    (file) => !isSecretFilePath(file) && (!searchPath || file === searchPath || file.startsWith(`${searchPath}/`)),
+  );
   const fileHits = new Map<string, number>();
   const blocks: string[] = [];
   let matchCount = 0;
@@ -367,20 +376,23 @@ export async function searchText(
       const to = Math.min(lines.length, index + contextLines + 1);
       const snippet = lines
         .slice(from, to)
-        .map((line, offset) => `${from + offset + 1}: ${line.length > 400 ? `${line.slice(0, 400)}…` : line}`)
+        .map((line, offset) => `${from + offset + 1}: ${windowLongLine(line, rx)}`)
         .join('\n');
       blocks.push(`${file}:\n${redactSecretText(snippet)}`);
     }
   }
-  const partial = timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '';
+  const partial =
+    (timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '') +
+    (matchCount >= MAX_SEARCH_MATCHES ? `\n[stopped at ${MAX_SEARCH_MATCHES} matches; narrow the query, or set path or glob]` : '') +
+    (compiled ? '' : `\n["${query}" is not a valid regex; searched it as literal text]`);
   if (mode === 'files') {
     const listing = [...fileHits.entries()].map(([file, count]) => `${file} (${count})`).join('\n');
     return { content: (listing || `No matches for "${query}".`) + partial };
   }
   await ctx.emitRuntime('tool.completed', { tool: 'search_text', matches: matchCount });
   const rendered = blocks.length
-    ? `${matchCount} match(es):\n\n${blocks.join('\n\n')}`
-    : `No matches for "${query}".`;
+    ? `${matchCount} match(es):\n\n${blocks.join('\n\n')}${partial}`
+    : `No matches for "${query}".${partial}`;
   if (rendered.length > MAX_TOOL_OUTPUT) {
     const artifact = await writeAgentArtifact({
       projectRoot: ctx.root,
@@ -771,6 +783,42 @@ export function readLints(
  * executable per file without approval. The pattern now always follows `-e`, options end with
  * `--`, user rg config is ignored, secrets files are excluded and the run is time-boxed.
  */
+export interface RipgrepOptions {
+  /** A file or folder inside the workspace to search instead of the whole project. */
+  searchPath?: string;
+  /** Match the query as literal text, not a regex. */
+  fixedStrings?: boolean;
+}
+
+/** Folders that are never project source; the file walker skips the same ones. */
+const RG_SKIPPED_FOLDERS = ['node_modules', 'dist', 'build', '.next', 'coverage', '__pycache__', '.venv', 'venv', 'target', '.turbo'];
+
+const REGEX_META = /[.*+?^${}()|[\]\\]/;
+
+export function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * A long line (minified code, data) is cut to a window around its first match, so the match itself is
+ * shown; ripgrep's --max-columns showed "[Omitted long matching line]" and the fallback only the start.
+ */
+export function windowLongLine(line: string, rx: RegExp | null, max = 400): string {
+  if (line.length <= max) return line;
+  const at = rx ? Math.max(0, line.slice(0, 1_000_000).search(rx)) : 0;
+  const from = Math.max(0, at - 150);
+  const to = Math.min(line.length, from + max);
+  return `${from > 0 ? '…' : ''}${line.slice(from, to)}${to < line.length ? `… [${line.length} chars]` : ''}`;
+}
+
+export function searchRegex(query: string, caseSensitive: boolean, fixedStrings: boolean): RegExp | null {
+  try {
+    return new RegExp(fixedStrings ? escapeRegex(query) : query, caseSensitive ? '' : 'i');
+  } catch {
+    return null;
+  }
+}
+
 export async function searchWithRipgrep(
   host: ToolHost,
   root: string,
@@ -780,65 +828,113 @@ export async function searchWithRipgrep(
   contextLines = 0,
   signal?: AbortSignal,
   caseSensitive = false,
+  options: RipgrepOptions = {},
 ): Promise<string | null> {
   void host;
   const { spawn } = await import('node:child_process');
-  const args = [
-    '--no-config',
-    caseSensitive ? '-s' : '-i',
-    '--max-columns',
-    '400',
-    '--max-filesize',
-    '1M',
-    '--max-count',
-    String(MAX_SEARCH_MATCHES),
-  ];
-  args.push(
-    ...(mode === 'files'
-      ? ['--count']
-      : ['-n', ...(contextLines ? ['-C', String(contextLines)] : [])]),
-  );
-  for (const exclude of RG_SECRET_EXCLUDES) args.push('-g', exclude);
-  if (glob) args.push('-g', glob);
-  args.push('-e', query, '--', '.');
+  const run = (fixed: boolean) => {
+    const args = [
+      '--no-config',
+      caseSensitive ? '-s' : '-i',
+      // Hidden files (.github/workflows, .eslintrc) are project files; .gitignore still applies, also
+      // outside a git repository, as it does for the file walker.
+      '--hidden',
+      '--no-require-git',
+      '--with-filename',
+      '--max-filesize',
+      '1M',
+      '--max-count',
+      String(MAX_SEARCH_MATCHES),
+      ...(fixed ? ['-F'] : []),
+      ...(mode === 'files' ? ['--count'] : ['-n', ...(contextLines ? ['-C', String(contextLines)] : [])]),
+    ];
+    for (const exclude of RG_SECRET_EXCLUDES) args.push('-g', exclude);
+    for (const folder of RG_SKIPPED_FOLDERS) args.push('-g', `!${folder}/`);
+    if (glob) args.push('-g', glob);
+    args.push('-e', query, '--', options.searchPath || '.');
+    // Async so a model-supplied pattern cannot freeze the server's event loop (spawnSync did for up to
+    // 30s), and tied to the run's signal so Stop kills ripgrep instead of waiting it out.
+    return new Promise<{ status: number | null; stdout: string; failed: boolean }>((resolve) => {
+      let stdout = '';
+      let overflow = false;
+      const child = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+        if (stdout.length > 16 * 1024 * 1024) {
+          overflow = true;
+          child.kill('SIGKILL');
+        }
+      });
+      child.on('error', () => {
+        clearTimeout(timer);
+        resolve({ status: null, stdout: '', failed: true });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ status: overflow ? 0 : code, stdout, failed: false });
+      });
+    });
+  };
 
-  // Async so a model-supplied pattern cannot freeze the server's event loop (spawnSync did for up to
-  // 30s), and tied to the run's signal so Stop kills ripgrep instead of waiting it out.
-  const outcome = await new Promise<{ status: number | null; stdout: string; failed: boolean }>((resolve) => {
-    let stdout = '';
-    let overflow = false;
-    const child = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
-      if (stdout.length > 16 * 1024 * 1024) {
-        overflow = true;
-        child.kill('SIGKILL');
-      }
-    });
-    child.on('error', () => {
-      clearTimeout(timer);
-      resolve({ status: null, stdout: '', failed: true });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ status: overflow ? 0 : code, stdout, failed: false });
-    });
-  });
+  let fixed = options.fixedStrings === true;
+  let note = '';
+  let outcome = await run(fixed);
   if (signal?.aborted) return 'Search cancelled.';
   if (outcome.failed || outcome.status === 127 || outcome.status === null) return null;
+  // Status 2 with no output is a pattern error (for example "foo(" ); with output it is an unreadable
+  // file next to real matches. A regex that matches nothing may have been meant literally ("foo(1)").
+  const invalidRegex = !fixed && outcome.status === 2 && !outcome.stdout.trim();
+  const literalMiss = !fixed && outcome.status === 1 && REGEX_META.test(query);
+  if (invalidRegex || literalMiss) {
+    const literal = await run(true);
+    if (literal.status === 0 || (literal.status === 2 && literal.stdout.trim())) {
+      outcome = literal;
+      fixed = true;
+      note = invalidRegex
+        ? `"${query}" is not a valid regex; searched it as literal text.\n`
+        : `No regex matches for "${query}"; these are literal-text matches.\n`;
+    } else if (invalidRegex) {
+      return `"${query}" is not a valid regex and does not occur as literal text. Escape special characters or set fixedStrings: true.`;
+    }
+  }
   if (outcome.status === 1) return `No matches for "${query}".`;
-  if (outcome.status !== 0) return null;
+  if (outcome.status !== 0 && !(outcome.status === 2 && outcome.stdout.trim())) return null;
+  // Defence in depth: the glob excludes above cannot express isSecretFilePath exactly, so drop any
+  // output line whose file is a secret by the same rule every other reader uses.
   const lines = outcome.stdout
     .trim()
     .split('\n')
-    .map((line) => line.replace(/^\.\//, ''));
+    .map((line) => line.replace(/^\.\//, ''))
+    .filter((line) => {
+      const file = line.match(/^(.*?)(?::\d+[:-]|-\d+-|:\d+$)/)?.[1];
+      return !file || !isSecretFilePath(file);
+    });
+  if (!lines.some((line) => line && line !== '--')) return `No matches for "${query}".`;
+  const capNote = `\n[at most ${MAX_SEARCH_MATCHES} matches are shown per file; narrow the query, or set path or glob]`;
   if (mode === 'files') {
     // rg --count prints "path:count"; match the fallback's "path (count)" format.
-    return lines.map((line) => line.replace(/:(\d+)$/, ' ($1)')).join('\n');
+    let capped = false;
+    const listing = lines.map((line) =>
+      line.replace(/:(\d+)$/, (_, count: string) => {
+        if (Number(count) >= MAX_SEARCH_MATCHES) capped = true;
+        return ` (${count}${Number(count) >= MAX_SEARCH_MATCHES ? '+' : ''})`;
+      }),
+    );
+    return `${note}${listing.join('\n')}${capped ? capNote : ''}`;
   }
-  return lines.join('\n');
+  const rx = searchRegex(query, caseSensitive, fixed);
+  const perFile = new Map<string, number>();
+  const rendered = lines.map((line) => {
+    const head = line.match(/^(.*?):(\d+):/);
+    if (head) perFile.set(head[1]!, (perFile.get(head[1]!) ?? 0) + 1);
+    if (line.length <= 400) return line;
+    const prefix = line.match(/^.*?(?::\d+:|-\d+-)/)?.[0] ?? '';
+    return prefix + windowLongLine(line.slice(prefix.length), rx);
+  });
+  const capped = [...perFile.values()].some((count) => count >= MAX_SEARCH_MATCHES);
+  return `${note}${rendered.join('\n')}${capped ? capNote : ''}`;
 }
 
 /** Files ripgrep must never read: the content search would otherwise echo their secrets to the model. */
@@ -856,6 +952,16 @@ export const RG_SECRET_EXCLUDES = [
   '!id_ecdsa*',
   '!.npmrc',
   '!.netrc',
+  '!secret.*',
+  '!secrets.*',
+  '!secret[-_]*',
+  '!secrets[-_]*',
+  '!service[-_]account*.json',
+  '!kubeconfig',
+  '!api-token',
+  '!.pgpass',
+  '!.htpasswd',
+  '!.codoptic-cache/**',
   '!.pypirc',
   '!.git-credentials',
   '!credentials',
