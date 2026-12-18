@@ -5,6 +5,7 @@ import {
   safeReadTextFile,
   describeUnreadableFile,
   listRepositoryFiles,
+  readLargeTextRange,
 } from '../repoMap';
 import { hashContent } from '../patchReview';
 import path from 'node:path';
@@ -110,6 +111,20 @@ export async function readFile(
   const proposed = ctx.proposedLedger.get(normalized);
   const content = proposed ? proposed.afterContent : await safeReadTextFile(ctx.root, target);
   if (content == null) {
+    // Too big to load whole: serve the requested line range by streaming instead of refusing.
+    const wantStart = typeof call.input.startLine === 'number' ? Math.max(1, Math.floor(call.input.startLine)) : 1;
+    const wantEnd = typeof call.input.endLine === 'number' ? Math.max(wantStart, Math.floor(call.input.endLine)) : wantStart + READ_DEFAULT_LINES - 1;
+    const range = await readLargeTextRange(ctx.root, target, wantStart, Math.min(wantEnd, wantStart + READ_DEFAULT_LINES * 5 - 1));
+    if (range) {
+      ctx.readFiles.add(normalized);
+      await ctx.emitRuntime('file.read', { path: target, range: [range.from, range.to] });
+      const numbered = range.text.split('\n').map((line, offset) => `${range.from + offset}: ${line}`).join('\n');
+      return {
+        content: clip(
+          `${normalized} is a large file, so only lines ${range.from}-${range.to} are shown${range.more ? `; pass startLine ${range.to + 1} for the next part, or use search_text to find a line` : ''}. It cannot be edited from a partial view: use a narrow command or tool.\n${redactSecretText(numbered)}`,
+        ),
+      };
+    }
     return {
       content: `Cannot read ${target}: ${await describeUnreadableFile(ctx.root, target)}.`,
       isError: true,

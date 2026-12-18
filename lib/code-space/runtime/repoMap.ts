@@ -1,4 +1,5 @@
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import fg from 'fast-glob';
 
@@ -140,13 +141,70 @@ export async function safeReadTextFile(root: string, relativePath: string): Prom
 }
 
 /** Why a workspace file cannot be read as text, for honest tool errors. */
+/** Text files above MAX_TEXT_FILE_BYTES can still be read by line range, up to this size. */
+export const MAX_RANGE_READ_BYTES = 512 * 1024 * 1024;
+
+export interface LineRange {
+  text: string;
+  from: number;
+  to: number;
+  /** True when lines exist after `to`. */
+  more: boolean;
+}
+
+/**
+ * Stream lines [start, end] from a large text file without loading it. Returns null for anything that is not
+ * a regular, non-secret, non-binary file inside the workspace and within MAX_RANGE_READ_BYTES.
+ */
+export async function readLargeTextRange(root: string, relativePath: string, start: number, end: number): Promise<LineRange | null> {
+  const normalized = normalizeContextPath(relativePath);
+  if (!normalized || isSecretFilePath(normalized)) return null;
+  const resolved = await resolveWorkspacePath(root, normalized);
+  if (!resolved) return null;
+  try {
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile() || stat.size > MAX_RANGE_READ_BYTES) return null;
+    const handle = await fs.open(resolved, 'r');
+    try {
+      const probe = Buffer.alloc(8192);
+      const { bytesRead } = await handle.read(probe, 0, probe.length, 0);
+      if (probe.subarray(0, bytesRead).includes(0)) return null;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+  const stream = createReadStream(resolved, { encoding: 'utf8' });
+  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  const picked: string[] = [];
+  let lineNo = 0;
+  let more = false;
+  try {
+    for await (const line of lines) {
+      lineNo += 1;
+      if (lineNo < start) continue;
+      if (lineNo > end) {
+        more = true;
+        break;
+      }
+      picked.push(line);
+    }
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+  if (!picked.length) return null;
+  return { text: picked.join('\n'), from: start, to: start + picked.length - 1, more };
+}
+
 export async function describeUnreadableFile(root: string, relativePath: string): Promise<string> {
   const resolved = await resolveWorkspacePath(root, normalizeContextPath(relativePath));
   if (!resolved) return 'not found, or outside the project';
   try {
     const stat = await fs.stat(resolved);
     if (stat.isDirectory()) return 'a directory (use list_files)';
-    if (stat.size > MAX_TEXT_FILE_BYTES) return `too large (${Math.round(stat.size / 1024)} KiB; limit ${MAX_TEXT_FILE_BYTES / 1024 / 1024} MiB)`;
+    if (stat.size > MAX_TEXT_FILE_BYTES) return `too large (${Math.round(stat.size / 1024)} KiB; limit ${MAX_TEXT_FILE_BYTES / 1024 / 1024} MiB to load whole)`;
     const handle = await fs.open(resolved, 'r');
     try {
       const probe = Buffer.alloc(8192);
