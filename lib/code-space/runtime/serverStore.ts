@@ -17,6 +17,7 @@ import type {
   ToolCallRecord,
   WorkGraphRecord,
 } from '@/lib/code-space/domain';
+import { writeFileAtomic } from './atomicWrite';
 
 export interface CodeSpaceServerData {
   projects: ProjectRecord[];
@@ -79,8 +80,7 @@ export class JsonCodeSpaceStore {
     this.writeQueue = this.writeQueue.then(async () => {
       const data = await this.read();
       mutator(data);
-      await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-      await fs.writeFile(this.filePath, JSON.stringify(data, null, 2), 'utf8');
+      await writeFileAtomic(this.filePath, JSON.stringify(data, null, 2));
     });
     await this.writeQueue;
     return this.read();

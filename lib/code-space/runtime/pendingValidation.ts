@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeFileAtomic } from './atomicWrite';
 
 /**
  * Pre-validation diff gate state.
@@ -51,8 +52,7 @@ let writeQueue: Promise<unknown> = Promise.resolve();
 
 async function writeAll(records: Record<string, PendingValidationRecord>): Promise<void> {
   writeQueue = writeQueue.then(async () => {
-    await fs.mkdir(path.dirname(storePath()), { recursive: true });
-    await fs.writeFile(storePath(), JSON.stringify(records, null, 2), 'utf8');
+    await writeFileAtomic(storePath(), JSON.stringify(records, null, 2));
   });
   await writeQueue;
 }
