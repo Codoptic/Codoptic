@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
 interface CodeSpaceTerminalProps {
   projectRoot?: string;
@@ -29,7 +30,7 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
     const sessionId = sessionIdRef.current;
     sessionIdRef.current = null;
     if (sessionId) {
-      await fetch(`/api/code-space/terminal/sessions/${sessionId}`, { method: 'DELETE' }).catch(() => undefined);
+      await fetchWithTimeout(`/api/code-space/terminal/sessions/${sessionId}`, { method: 'DELETE' }).catch(() => undefined);
     }
     terminalRef.current?.dispose();
     terminalRef.current = null;
@@ -39,7 +40,7 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
   const postResize = useCallback(async (sessionId: string) => {
     const term = terminalRef.current;
     if (!term) return;
-    await fetch(`/api/code-space/terminal/sessions/${sessionId}/resize`, {
+    await fetchWithTimeout(`/api/code-space/terminal/sessions/${sessionId}/resize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cols: term.cols, rows: term.rows }),
@@ -75,7 +76,7 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
     setStatusMessage(null);
 
     try {
-      const response = await fetch('/api/code-space/terminal/sessions', {
+      const response = await fetchWithTimeout('/api/code-space/terminal/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -117,7 +118,7 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
       term.onData((data) => {
         const activeSessionId = sessionIdRef.current;
         if (!activeSessionId) return;
-        void fetch(`/api/code-space/terminal/sessions/${activeSessionId}/input`, {
+        void fetchWithTimeout(`/api/code-space/terminal/sessions/${activeSessionId}/input`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ data }),
@@ -127,7 +128,7 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
       term.onResize(({ cols, rows }) => {
         const activeSessionId = sessionIdRef.current;
         if (!activeSessionId) return;
-        void fetch(`/api/code-space/terminal/sessions/${activeSessionId}/resize`, {
+        void fetchWithTimeout(`/api/code-space/terminal/sessions/${activeSessionId}/resize`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ cols, rows }),

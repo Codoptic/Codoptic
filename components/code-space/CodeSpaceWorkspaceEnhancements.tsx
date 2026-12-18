@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import { readCodeSpacePreferences, readCodeSpaceProjects } from '@/lib/code-space/persistence';
 import { useAppDialogs } from '@/components/shared/useAppDialogs';
+import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
 type ExplorerNodeType = 'file' | 'dir';
 
@@ -135,7 +136,7 @@ export async function postFileAction(
   refreshPath: string,
   options?: { onError?: (message: string) => void },
 ): Promise<boolean> {
-  const response = await fetch('/api/code-space/files', {
+  const response = await fetchWithTimeout('/api/code-space/files', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rootPath: target.rootPath, ...body }),

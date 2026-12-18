@@ -3,6 +3,8 @@ import type { AgentRunFeedEntry, PatchHistoryEntry } from '@/lib/code-space/core
 import { conciseValidationOutput, sanitizeAgentDetailText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 
 const MAX_FEED_ENTRIES = 220;
+/** Patch history is re-persisted with the session on every update, so it is bounded like the feed. */
+export const MAX_PATCH_HISTORY_ENTRIES = 220;
 
 export function appendRunFeedEvent(feed: AgentRunFeedEntry[] = [], event: AgentSSEEvent, now = Date.now()): AgentRunFeedEntry[] {
   const entry = runFeedEntryFromEvent(event, now);
@@ -18,7 +20,8 @@ export function appendPatchHistory(history: PatchHistoryEntry[] = [], event: Age
   if (event.type !== 'patch_history') return history;
   const existingIndex = history.findIndex((item) => item.patchId === event.patch.patchId);
   if (existingIndex >= 0) return history.map((item, index) => (index === existingIndex ? { ...item, ...event.patch } : item));
-  return [...history, event.patch];
+  const next = [...history, event.patch];
+  return next.length > MAX_PATCH_HISTORY_ENTRIES ? next.slice(next.length - MAX_PATCH_HISTORY_ENTRIES) : next;
 }
 
 export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): AgentRunFeedEntry | null {

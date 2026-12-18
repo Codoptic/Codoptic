@@ -272,6 +272,20 @@ export function FileMentionInput({
       lastSerialized.current = { text: '', mentions: [] };
       setActiveToken(null);
       setSuggestions([]);
+    } else if (value !== '' && value !== lastSerialized.current.text) {
+      // External restore (edit-prompt rewind, or a steer the server refused): the parent set a
+      // non-empty value the user did not type. Show it as plain text; any chips come back as their
+      // markdown, which is exactly what they serialise to.
+      root.textContent = value;
+      lastSerialized.current = { text: value, mentions: [] };
+      const selection = root.ownerDocument?.getSelection?.();
+      if (selection) {
+        const range = root.ownerDocument.createRange();
+        range.selectNodeContents(root);
+        range.collapse(false);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
     }
   });
 

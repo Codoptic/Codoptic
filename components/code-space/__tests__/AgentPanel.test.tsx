@@ -388,4 +388,64 @@ describe('AgentPanel', () => {
     expect(writeText).toHaveBeenCalledWith('Refactor this prompt');
     expect(onEditPrompt).toHaveBeenCalledWith('user-1');
   });
+
+  describe('while a run is active', () => {
+    const submit = (container: HTMLElement) =>
+      act(() => {
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+    const flush = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    const composerText = (container: HTMLElement) =>
+      container.querySelector('[data-agent-composer] [contenteditable]')?.textContent ?? '';
+
+    it('restores the draft and shows an alert when the steer is rejected', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: false, error: 'Run is no longer active' });
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'use the other API', draftPromptVersion: 1 });
+      submit(container);
+      expect(onSteer).toHaveBeenCalledWith('use the other API', 'queue');
+      await flush();
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe('Run is no longer active');
+      expect(composerText(container)).toContain('use the other API');
+    });
+
+    it('keeps the composer cleared when the steer is accepted (or the handler returns nothing)', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: true });
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'keep going', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(container.querySelector('[role="alert"][class*="5b1d1d"]')).toBeNull();
+      expect(composerText(container)).not.toContain('keep going');
+
+      const legacy = vi.fn();
+      act(() => root?.unmount());
+      container.remove();
+      const second = renderPanel(vi.fn(), { isRunning: true, onSteer: legacy, draftPrompt: 'again', draftPromptVersion: 1 });
+      submit(second.container);
+      await flush();
+      expect(legacy).toHaveBeenCalled();
+      expect(composerText(second.container)).not.toContain('again');
+    });
+
+    it('exposes an accessible 24px Stop control and a polite status region', () => {
+      const onCancelRun = vi.fn();
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onCancelRun });
+      const stop = container.querySelector<HTMLButtonElement>('button[aria-label="Stop the agent run"]')!;
+      expect(stop).toBeTruthy();
+      expect(stop.className).toContain('min-h-6');
+      expect(stop.className).toContain('min-w-6');
+      act(() => stop.click());
+      expect(onCancelRun).toHaveBeenCalledTimes(1);
+      const status = container.querySelector('[role="status"][aria-live="polite"]');
+      expect(status?.textContent).toBe('Agent is working.');
+    });
+
+    it('shows a distinct reconnecting state', () => {
+      const { container } = renderPanel(vi.fn(), { isRunning: true, reconnecting: { attempt: 2, max: 5 } });
+      expect(container.textContent).toContain('Connection lost. Reconnecting (2/5)');
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('Reconnecting, attempt 2 of 5');
+    });
+  });
 });

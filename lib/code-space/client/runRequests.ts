@@ -1,0 +1,74 @@
+import { fetchWithTimeout, isAbortError, type FetchWithTimeoutInit } from './fetchWithTimeout';
+
+type Fetcher = (input: RequestInfo | URL, init?: FetchWithTimeoutInit) => Promise<Response>;
+
+export interface RequestOutcome {
+  ok: boolean;
+  error?: string;
+}
+
+async function describeFailure(response: Response, fallback: string): Promise<string> {
+  try {
+    const payload = (await response.clone().json()) as { error?: unknown };
+    const error = payload.error;
+    if (typeof error === 'string' && error.trim()) return error;
+    if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
+      return (error as { message: string }).message;
+    }
+  } catch {
+    // Not JSON; fall through.
+  }
+  return `${fallback} (HTTP ${response.status}).`;
+}
+
+/** Steer / queue a message into a live run. Resolves ok=false (never throws) so the UI can restore the draft. */
+export async function sendSteerRequest(
+  runId: string,
+  text: string,
+  mode: 'queue' | 'steer' | 'interrupt',
+  fetcher: Fetcher = fetchWithTimeout,
+): Promise<RequestOutcome> {
+  try {
+    const response = await fetcher(`/api/code-space/runs/${encodeURIComponent(runId)}/steer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, mode }),
+    });
+    if (!response.ok) return { ok: false, error: await describeFailure(response, 'The agent did not accept the message') };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Cancel a run on the server. Callers still stop reading the stream when this fails. */
+export async function sendCancelRequest(runId: string, fetcher: Fetcher = fetchWithTimeout): Promise<RequestOutcome> {
+  try {
+    const response = await fetcher(`/api/code-space/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', timeoutMs: 10_000 });
+    if (!response.ok) return { ok: false, error: await describeFailure(response, 'The server did not confirm the cancellation') };
+    return { ok: true };
+  } catch (error) {
+    if (isAbortError(error)) return { ok: false, error: 'The cancel request was interrupted.' };
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Restore the files a run changed. Edit-prompt rewind must not drop chat history unless this
+ * succeeded, otherwise the chat says the change never happened while the files still carry it.
+ */
+export async function restoreCheckpointForRun(runId: string, fetcher: Fetcher = fetchWithTimeout): Promise<RequestOutcome> {
+  try {
+    const response = await fetcher(`/api/code-space/checkpoints/by-run/${encodeURIComponent(runId)}/restore`, { method: 'POST' });
+    // A run that changed no files has no checkpoint; there is nothing to undo, so the rewind may proceed.
+    if (response.status === 404 && /checkpoint not found/i.test(await describeFailure(response, ''))) return { ok: true };
+    if (!response.ok) return { ok: false, error: await describeFailure(response, 'Could not restore the checkpoint for this prompt') };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export function runStreamUrl(runId: string): string {
+  return `/api/code-space/runs/${encodeURIComponent(runId)}/stream`;
+}

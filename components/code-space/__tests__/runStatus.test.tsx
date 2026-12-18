@@ -1,0 +1,17 @@
+import { describe, expect, it } from 'vitest';
+import { describeRunStatus } from '../workspace/runStatus';
+
+describe('describeRunStatus', () => {
+  it('announces working, reconnecting and terminal states distinctly', () => {
+    expect(describeRunStatus({ isRunning: true })).toBe('Agent is working.');
+    expect(describeRunStatus({ isRunning: true, reconnecting: { attempt: 2, max: 5 } })).toMatch(/Reconnecting, attempt 2 of 5/);
+    expect(describeRunStatus({ isRunning: false, sessionStatus: 'cancelled' })).toBe('Run cancelled.');
+    expect(describeRunStatus({ isRunning: false, sessionStatus: 'blocked' })).toMatch(/error/);
+    expect(describeRunStatus({ isRunning: false, sessionStatus: 'verified' })).toBe('Run complete.');
+    expect(describeRunStatus({ isRunning: false, sessionStatus: 'idle' })).toBe('');
+  });
+
+  it('puts a steer failure ahead of everything else', () => {
+    expect(describeRunStatus({ isRunning: true, steerError: 'boom' })).toBe('Could not send your message: boom');
+  });
+});

@@ -1,0 +1,504 @@
+import type { Dispatch, SetStateAction } from 'react';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
+import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
+import { reduceToolApprovals, type PendingToolApproval } from '@/lib/code-space/toolApprovals';
+import { createDeltaCoalescer, type DeltaCoalescer, type FrameScheduler } from '@/lib/code-space/client/frameCoalescer';
+import { appendRunFeedEvent, appendPatchHistory } from '../agentRunFeed';
+import type { CodeSpacePendingDiff } from '../diffHunks';
+import { buildPendingDiffFromEvent, nowId, statusForRuntimePhase } from './helpers';
+import type { AgentChangeset, DiffConfirmationState, KnowledgeGraphSummary } from './types';
+
+type SessionPatcher = (sessionId: string, updater: (session: CodeSpaceAgentSession) => CodeSpaceAgentSession) => void;
+type ToolCallInput = Partial<CodeSpaceAgentSession['toolCalls'][number]> & { id: string; name: string };
+
+/** Everything the event handlers may touch, passed explicitly instead of closed over. */
+export interface AgentEventDeps {
+  sessionId: string;
+  /** The user message that started this run; run.created stamps its runId for checkpoint rewind. */
+  userMessageId?: string;
+  buildPlanPath: string | null;
+  projectId: string | null;
+
+  patchSession: SessionPatcher;
+  appendSessionMessage: (sessionId: string, message: { id: string; role: CodeSpaceMessage['role']; content: string; createdAt: number }) => void;
+  updateSessionMessage: (sessionId: string, messageId: string, updater: (message: CodeSpaceMessage) => CodeSpaceMessage) => void;
+  upsertSessionToolCall: (sessionId: string, toolCall: ToolCallInput) => void;
+
+  setPendingDiffs: Dispatch<SetStateAction<CodeSpacePendingDiff[]>>;
+  setAgentChangesets: Dispatch<SetStateAction<AgentChangeset[]>>;
+  setDiffConfirmation: (value: DiffConfirmationState | null) => void;
+  setActiveProjectKnowledgeGraph: (graph: KnowledgeGraphSummary) => void;
+  setAgentMode: (mode: CodeSpaceAgentMode) => void;
+  setPendingApprovals: Dispatch<SetStateAction<PendingToolApproval[]>>;
+  appendTerminal: (chunk: string) => void;
+  applyPendingDiff: (diff: CodeSpacePendingDiff, options: { removeOnFailure: boolean }) => void;
+  shouldAutoApplyDiff: (autoApplied: boolean | undefined) => boolean;
+  refreshGitStatus: () => void;
+  onRunId: (runId: string) => void;
+
+  /** Lifecycle hooks supplied by the run lifecycle. */
+  failRun: (message: string, options?: { buildFailed?: boolean }) => void;
+  markTerminal: () => void;
+  setPlanBuildStatus: (status: 'available' | 'running' | 'completed' | 'failed') => void;
+}
+
+export interface RunEventState {
+  liveAssistantMessageId: string | null;
+  liveReasoningMessageId: string | null;
+  liveToolMessageIds: Map<string, string>;
+  buildValidationFailed: boolean;
+  malformedCount: number;
+  assistantDeltas: DeltaCoalescer;
+  reasoningDeltas: DeltaCoalescer;
+  /** Flush buffered text so later events are ordered after it. */
+  flushDeltas: () => void;
+  /** Flush and release timers at run end. */
+  finish: () => void;
+}
+
+export function createRunEventState(
+  deps: Pick<AgentEventDeps, 'sessionId' | 'updateSessionMessage'>,
+  scheduler?: FrameScheduler,
+): RunEventState {
+  const state: RunEventState = {
+    liveAssistantMessageId: null,
+    liveReasoningMessageId: null,
+    liveToolMessageIds: new Map(),
+    buildValidationFailed: false,
+    malformedCount: 0,
+    assistantDeltas: createDeltaCoalescer((text) => {
+      if (state.liveAssistantMessageId) appendToMessage(deps, state.liveAssistantMessageId, text);
+    }, scheduler),
+    reasoningDeltas: createDeltaCoalescer((text) => {
+      if (state.liveReasoningMessageId) appendToMessage(deps, state.liveReasoningMessageId, text);
+    }, scheduler),
+    flushDeltas: () => {
+      state.assistantDeltas.flush();
+      state.reasoningDeltas.flush();
+    },
+    finish: () => state.flushDeltas(),
+  };
+  return state;
+}
+
+function appendToMessage(deps: Pick<AgentEventDeps, 'sessionId' | 'updateSessionMessage'>, messageId: string, text: string) {
+  deps.updateSessionMessage(deps.sessionId, messageId, (message) => ({ ...message, content: `${message.content}${text}` }));
+}
+
+export function stringifyPreview(value: unknown): string {
+  try {
+    const serialized = JSON.stringify(value, null, 1);
+    return serialized.length > 240 ? `${serialized.slice(0, 240)}…` : serialized;
+  } catch {
+    return String(value);
+  }
+}
+
+/** Token-level events never produce feed entries; skipping them avoids a whole-session clone per token. */
+function isDeltaEvent(event: AgentSSEEvent): boolean {
+  return event.type === 'text_delta' || event.type === 'agent_reasoning_delta';
+}
+
+function recordFeed(deps: AgentEventDeps, event: AgentSSEEvent) {
+  if (isDeltaEvent(event)) return;
+  deps.patchSession(deps.sessionId, (current) => ({
+    ...current,
+    runFeed: appendRunFeedEvent(current.runFeed ?? [], event),
+    patchHistory: appendPatchHistory(current.patchHistory ?? [], event),
+    coverageLedger: event.type === 'coverage_updated' ? event.contract : current.coverageLedger,
+    updatedAt: Date.now(),
+  }));
+}
+
+function pushDelta(
+  deps: AgentEventDeps,
+  state: RunEventState,
+  kind: 'assistant' | 'reasoning',
+  delta: string,
+) {
+  const idKey = kind === 'assistant' ? 'liveAssistantMessageId' : 'liveReasoningMessageId';
+  if (!state[idKey]) {
+    // Create the message synchronously so it keeps its place ahead of later tool/system messages.
+    const id = nowId('msg');
+    state[idKey] = id;
+    deps.appendSessionMessage(deps.sessionId, { id, role: kind, content: delta, createdAt: Date.now() });
+    return;
+  }
+  (kind === 'assistant' ? state.assistantDeltas : state.reasoningDeltas).push(delta);
+}
+
+function applyFinalSummary(deps: AgentEventDeps, state: RunEventState, summary: string) {
+  if (!summary) return;
+  if (!state.liveAssistantMessageId) {
+    deps.appendSessionMessage(deps.sessionId, { id: nowId('msg'), role: 'assistant', content: summary, createdAt: Date.now() });
+  } else {
+    deps.updateSessionMessage(deps.sessionId, state.liveAssistantMessageId, (message) => ({ ...message, content: summary }));
+  }
+}
+
+export function applyValidationResult(
+  deps: Pick<AgentEventDeps, 'patchSession' | 'sessionId'>,
+  event: Extract<AgentSSEEvent, { type: 'validation_result' }>,
+) {
+  deps.patchSession(deps.sessionId, (current) => ({
+    ...current,
+    verificationResults: [
+      ...current.verificationResults.filter((result) => result.id !== event.id),
+      { id: event.id, command: event.command, status: event.status, output: event.output },
+    ],
+    updatedAt: Date.now(),
+  }));
+}
+
+const RUNTIME_STATUSES = ['verified', 'needs_review', 'failed', 'cancelled'] as const;
+
+function applyRunCompleted(deps: Pick<AgentEventDeps, 'patchSession' | 'sessionId'>, payload: { status?: string; phase?: string }) {
+  deps.patchSession(deps.sessionId, (current) => ({
+    ...current,
+    runtimePhase: payload.phase ?? current.runtimePhase,
+    runtimeStatus: (RUNTIME_STATUSES as readonly string[]).includes(payload.status ?? '')
+      ? (payload.status as CodeSpaceAgentSession['runtimeStatus'])
+      : current.runtimeStatus,
+    status: payload.status === 'verified' ? 'verified' : payload.status === 'needs_review' ? 'needs_review' : current.status,
+    updatedAt: Date.now(),
+  }));
+}
+
+/** User cancel or server-side cancellation: a deliberate stop, not a failure. */
+export function applyRunCancelled(deps: Pick<AgentEventDeps, 'patchSession' | 'sessionId'>) {
+  deps.patchSession(deps.sessionId, (current) => ({
+    ...current,
+    status: 'cancelled',
+    runtimePhase: 'cancelled',
+    runtimeStatus: 'cancelled',
+    updatedAt: Date.now(),
+  }));
+}
+
+function handleStructuredEvent(
+  event: Extract<AgentSSEEvent, { type: 'structured_event' }>,
+  deps: AgentEventDeps,
+) {
+  deps.setPendingApprovals((current) => reduceToolApprovals(current, event.event));
+  const inner = event.event;
+  if (inner.type === 'run.created') {
+    if (inner.runId) deps.onRunId(inner.runId);
+    if (deps.userMessageId) {
+      const userMessageId = deps.userMessageId;
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        messages: current.messages.map((message) =>
+          message.id === userMessageId ? { ...message, metadata: { ...(message.metadata ?? {}), runId: inner.runId } } : message,
+        ),
+        updatedAt: Date.now(),
+      }));
+    }
+  } else if (inner.type === 'plan.updated') {
+    const payload = inner.payload as { phase?: string; state?: { status?: CodeSpaceAgentSession['runtimeStatus'] } };
+    deps.patchSession(deps.sessionId, (current) => ({
+      ...current,
+      runtimePhase: payload.phase ?? current.runtimePhase,
+      runtimeStatus: payload.state?.status ?? current.runtimeStatus,
+      status: statusForRuntimePhase(payload.phase, current.status),
+      updatedAt: Date.now(),
+    }));
+  } else if (inner.type === 'run.completed') {
+    deps.markTerminal();
+    applyRunCompleted(deps, inner.payload as { status?: string; phase?: string });
+  } else if (inner.type === 'run.failed') {
+    // Only seen on the resume stream; the live stream also sends agent_error. failRun is idempotent.
+    deps.markTerminal();
+    const payload = inner.payload as { message?: string } | undefined;
+    deps.failRun(payload?.message || 'The run failed.');
+  } else if (inner.type === 'run.cancelled') {
+    deps.markTerminal();
+    applyRunCancelled(deps);
+    deps.setPlanBuildStatus('available');
+  }
+}
+
+/** Applies one agent SSE event to workspace state. Order-sensitive: call once per event, in stream order. */
+export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, state: RunEventState): void {
+  if (!isDeltaEvent(event)) state.flushDeltas();
+  recordFeed(deps, event);
+
+  switch (event.type) {
+    case 'diff_proposed': {
+      const diff = buildPendingDiffFromEvent({
+        diffId: event.diffId,
+        filePath: event.filePath,
+        oldContent: event.oldContent,
+        newContent: event.newContent,
+        deleted: event.deleted,
+        explanation: event.explanation,
+        unifiedDiff: event.unifiedDiff,
+      });
+      if (deps.shouldAutoApplyDiff(event.autoApplied)) {
+        deps.applyPendingDiff(diff, { removeOnFailure: true });
+      } else {
+        // Upsert by stable diffId: a re-proposal for the same file carries the cumulative
+        // original→latest diff, so replace the prior card instead of stacking stale baselines.
+        deps.setPendingDiffs((prev) => [...prev.filter((item) => item.diffId !== diff.diffId), diff]);
+      }
+      return;
+    }
+    case 'file_applied': {
+      // The agent already wrote this file to disk during its loop. Do NOT re-apply;
+      // just record it into the change ledger for the "Code changes" card + revert, and refresh git.
+      const appliedAt = Date.now();
+      const entry: AgentChangeset = {
+        filePath: event.filePath,
+        beforeContent: event.beforeContent,
+        afterContent: event.afterContent,
+        deleted: event.deleted,
+        acceptedAt: appliedAt,
+      };
+      deps.setAgentChangesets((current) => [...current.filter((item) => item.filePath !== event.filePath), entry]);
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        filesChanged: Array.from(new Set([...current.filesChanged, event.filePath])),
+        agentChangesets: [...current.agentChangesets.filter((item) => item.filePath !== event.filePath), entry],
+        updatedAt: Date.now(),
+      }));
+      deps.refreshGitStatus();
+      return;
+    }
+    case 'agent_reasoning_delta':
+      pushDelta(deps, state, 'reasoning', event.delta);
+      return;
+    case 'tool_budget_warning':
+      deps.appendSessionMessage(deps.sessionId, {
+        id: nowId('msg'),
+        role: 'system',
+        content: `⚠ Approaching tool budget (${event.used}/${event.max}). The agent will try to converge.`,
+        createdAt: Date.now(),
+      });
+      return;
+    case 'plan_markdown_created':
+      deps.setAgentMode('code');
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        mode: 'code',
+        planMarkdown: { filePath: event.filePath, content: event.content, createdAt: Date.now() },
+        updatedAt: Date.now(),
+      }));
+      return;
+    case 'clarifying_questions_created':
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        clarifyingQuestions: event.questions,
+        clarifyingQuestionAnswers: {},
+        runtimePhase: 'awaiting_clarification',
+        status: 'waiting_review',
+        updatedAt: Date.now(),
+      }));
+      return;
+    case 'diff_confirmation_required':
+      if (!event.awaitingConfirmation) return;
+      // Pre-validation diff gate: surface the full change set and pause until the user
+      // confirms (run validation) or cancels (revert). Resolved via /api/code-space/runs/validate.
+      deps.setDiffConfirmation({
+        sessionId: deps.sessionId,
+        runId: event.runId,
+        files: event.files,
+        unifiedDiff: event.unifiedDiff,
+        isGit: event.isGit,
+        summary: event.summary,
+      });
+      return;
+    case 'knowledge_graph_ready': {
+      const graph: KnowledgeGraphSummary = {
+        projectId: deps.projectId ?? event.projectId,
+        nodeCount: event.nodeCount,
+        edgeCount: event.edgeCount,
+        viewUrl: event.viewUrl,
+        reportPath: event.reportPath,
+        createdAt: Date.now(),
+      };
+      deps.setActiveProjectKnowledgeGraph(graph);
+      deps.patchSession(deps.sessionId, (current) => ({ ...current, knowledgeGraph: graph, updatedAt: Date.now() }));
+      return;
+    }
+    case 'terminal_chunk':
+      deps.appendTerminal(event.chunk);
+      return;
+    case 'plan_created':
+      deps.patchSession(deps.sessionId, (current) => ({ ...current, plan: event.items, updatedAt: Date.now() }));
+      return;
+    case 'todo_created':
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        todos: current.todos.some((todo) => todo.id === event.todo.id) ? current.todos : [...current.todos, event.todo],
+        updatedAt: Date.now(),
+      }));
+      return;
+    case 'todo_updated':
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        todos: current.todos.map((todo) => (todo.id === event.todoId ? { ...todo, done: event.done } : todo)),
+        updatedAt: Date.now(),
+      }));
+      return;
+    case 'validation_result':
+      applyValidationResult(deps, event);
+      if (deps.buildPlanPath) {
+        if (event.status === 'failed') {
+          state.buildValidationFailed = true;
+          deps.setPlanBuildStatus('failed');
+        } else if (event.status === 'passed' || event.status === 'skipped') {
+          deps.setPlanBuildStatus('completed');
+        }
+      }
+      return;
+    case 'structured_event':
+      handleStructuredEvent(event, deps);
+      return;
+    case 'tool_start': {
+      const toolMessageId = nowId('msg');
+      state.liveToolMessageIds.set(event.toolCallId, toolMessageId);
+      deps.appendSessionMessage(deps.sessionId, {
+        id: toolMessageId,
+        role: 'tool',
+        content: `Started ${event.tool}: ${stringifyPreview(event.input)}`,
+        createdAt: Date.now(),
+      });
+      deps.upsertSessionToolCall(deps.sessionId, {
+        id: event.toolCallId,
+        name: event.tool,
+        status: 'running',
+        summary: 'Running…',
+        input: event.input,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      deps.patchSession(deps.sessionId, (current) => ({ ...current, toolCallCount: current.toolCallCount + 1, updatedAt: Date.now() }));
+      return;
+    }
+    case 'tool_result': {
+      const existingMessageId = state.liveToolMessageIds.get(event.toolCallId);
+      const toolContent = event.error
+        ? `Error in ${event.tool}: ${event.error}`
+        : `Finished ${event.tool}: ${stringifyPreview(event.output)}`;
+      if (existingMessageId) {
+        deps.updateSessionMessage(deps.sessionId, existingMessageId, (message) => ({ ...message, content: `${message.content}\n${toolContent}` }));
+      } else {
+        deps.appendSessionMessage(deps.sessionId, { id: nowId('msg'), role: 'tool', content: toolContent, createdAt: Date.now() });
+      }
+      deps.upsertSessionToolCall(deps.sessionId, {
+        id: event.toolCallId,
+        name: event.tool,
+        status: event.error ? 'error' : 'success',
+        summary: event.error ? event.error : `Completed in ${event.durationMs}ms`,
+        output: event.error ? { error: event.error } : event.output,
+        error: event.error,
+        durationMs: event.durationMs,
+      });
+      return;
+    }
+    case 'text_delta':
+      pushDelta(deps, state, 'assistant', event.delta);
+      return;
+    case 'agent_done':
+      deps.markTerminal();
+      applyFinalSummary(deps, state, event.summary.trim());
+      deps.patchSession(deps.sessionId, (current) => ({ ...current, status: 'finalized', updatedAt: Date.now() }));
+      if (deps.buildPlanPath && !state.buildValidationFailed) deps.setPlanBuildStatus('completed');
+      return;
+    case 'agent_error':
+      deps.markTerminal();
+      deps.failRun(event.message);
+      deps.setPlanBuildStatus(deps.buildPlanPath ? 'failed' : 'available');
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * Validation-phase stream (after the diff gate): a narrower event set than a full run. Kept separate
+ * so confirming a diff does not start rendering tool messages the original flow never showed.
+ */
+export function handleValidationEvent(event: AgentSSEEvent, deps: AgentEventDeps, state: RunEventState): void {
+  if (!isDeltaEvent(event)) state.flushDeltas();
+  recordFeed(deps, event);
+
+  switch (event.type) {
+    case 'validation_result':
+      applyValidationResult(deps, event);
+      return;
+    case 'file_applied': {
+      const appliedAt = Date.now();
+      deps.setAgentChangesets((cur) => [
+        ...cur.filter((item) => item.filePath !== event.filePath),
+        { filePath: event.filePath, beforeContent: event.beforeContent, afterContent: event.afterContent, deleted: event.deleted, acceptedAt: appliedAt },
+      ]);
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        filesChanged: Array.from(new Set([...current.filesChanged, event.filePath])),
+        updatedAt: Date.now(),
+      }));
+      deps.refreshGitStatus();
+      return;
+    }
+    case 'supervisor_verdict':
+      deps.patchSession(deps.sessionId, (current) => ({
+        ...current,
+        status: event.status === 'verified' ? 'verified' : 'needs_review',
+        updatedAt: Date.now(),
+      }));
+      return;
+    case 'structured_event': {
+      deps.setPendingApprovals((current) => reduceToolApprovals(current, event.event));
+      const inner = event.event;
+      if (inner.type === 'plan.updated') {
+        const payload = inner.payload as { phase?: string };
+        deps.patchSession(deps.sessionId, (current) => ({ ...current, runtimePhase: payload.phase ?? current.runtimePhase, updatedAt: Date.now() }));
+      } else if (inner.type === 'run.completed') {
+        deps.markTerminal();
+        applyRunCompleted(deps, inner.payload as { status?: string; phase?: string });
+      } else if (inner.type === 'run.failed') {
+        deps.markTerminal();
+        deps.failRun((inner.payload as { message?: string } | undefined)?.message || 'The run failed.');
+      } else if (inner.type === 'run.cancelled') {
+        deps.markTerminal();
+        applyRunCancelled(deps);
+      } else if (inner.type === 'file.reverted') {
+        const payload = inner.payload as { path?: string };
+        if (payload.path) {
+          const reverted = payload.path;
+          deps.setAgentChangesets((cur) => cur.filter((item) => item.filePath !== reverted));
+        }
+        deps.refreshGitStatus();
+      }
+      return;
+    }
+    case 'text_delta':
+      pushDelta(deps, state, 'assistant', event.delta);
+      return;
+    case 'agent_done':
+      deps.markTerminal();
+      applyFinalSummary(deps, state, event.summary.trim());
+      deps.patchSession(deps.sessionId, (current) => ({ ...current, status: 'finalized', updatedAt: Date.now() }));
+      deps.refreshGitStatus();
+      return;
+    case 'agent_error':
+      deps.markTerminal();
+      deps.failRun(event.message);
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * The resume endpoint streams raw stored AgentEvents; the live POST stream wraps them as
+ * `structured_event`. Normalise so one handler serves both.
+ */
+export function normalizeStreamPayload(data: unknown, source: 'initial' | 'resume'): AgentSSEEvent | null {
+  if (!data || typeof data !== 'object') return null;
+  const record = data as { type?: unknown };
+  if (typeof record.type !== 'string') return null;
+  if (source === 'resume') return { type: 'structured_event', event: data as Extract<AgentSSEEvent, { type: 'structured_event' }>['event'] };
+  return data as AgentSSEEvent;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendPatchHistory, appendRunFeedEvent } from '../agentRunFeed';
+import { MAX_PATCH_HISTORY_ENTRIES, appendPatchHistory, appendRunFeedEvent } from '../agentRunFeed';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AgentRunFeedEntry } from '@/lib/code-space/core';
 
@@ -100,5 +100,30 @@ describe('agentRunFeed', () => {
     expect(feed[0]?.title).toBe('Docs reader needs attention');
     expect(feed[0]?.detail).toBe('Docs reader could only inspect the repo; it could not make changes in this run.');
     expect(`${feed[0]?.title} ${feed[0]?.detail}`).not.toMatch(/attempt_completion|success=false|summary=/);
+  });
+
+  it('caps patch history, keeping the newest entries', () => {
+    const patchEvent = (n: number): AgentSSEEvent => ({
+      type: 'patch_history',
+      patch: {
+        patchId: `p${n}`,
+        batchId: 'b',
+        filePath: `f${n}.ts`,
+        mode: 'applied',
+        status: 'applied',
+        added: 1,
+        removed: 0,
+        hunks: 1,
+        diff: '',
+        createdAt: n,
+      },
+    });
+    let history: ReturnType<typeof appendPatchHistory> = [];
+    for (let n = 0; n < MAX_PATCH_HISTORY_ENTRIES + 25; n += 1) history = appendPatchHistory(history, patchEvent(n));
+    expect(history).toHaveLength(MAX_PATCH_HISTORY_ENTRIES);
+    expect(history[0]!.patchId).toBe('p25');
+    expect(history[history.length - 1]!.patchId).toBe(`p${MAX_PATCH_HISTORY_ENTRIES + 24}`);
+    // Updating an existing entry never grows or reorders the list.
+    expect(appendPatchHistory(history, patchEvent(100))).toHaveLength(MAX_PATCH_HISTORY_ENTRIES);
   });
 });

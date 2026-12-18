@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
+import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
 
 interface ToolApprovalCardProps {
   approvals: PendingToolApproval[];
@@ -12,16 +13,25 @@ interface ToolApprovalCardProps {
 
 type Decision = 'once' | 'session' | 'reject';
 
-async function sendDecision(toolCallId: string, decision: Decision): Promise<void> {
+/** The approval to focus once `resolvedId` is gone: the next card, else the previous, else none (composer). */
+export function pickNextApprovalId(approvals: PendingToolApproval[], resolvedId: string): string | null {
+  const index = approvals.findIndex((item) => item.toolCallId === resolvedId);
+  if (index < 0) return null;
+  return approvals[index + 1]?.toolCallId ?? approvals[index - 1]?.toolCallId ?? null;
+}
+
+async function sendDecision(toolCallId: string, decision: Decision, signal?: AbortSignal): Promise<void> {
   const id = encodeURIComponent(toolCallId);
   const res =
     decision === 'reject'
-      ? await fetch(`/api/code-space/tool-calls/${id}/reject`, {
+      ? await fetchWithTimeout(`/api/code-space/tool-calls/${id}/reject`, {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ reason: 'Rejected in Code Space' }),
         })
-      : await fetch(`/api/code-space/tool-calls/${id}/approve`, {
+      : await fetchWithTimeout(`/api/code-space/tool-calls/${id}/approve`, {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ scope: decision }),
@@ -40,16 +50,39 @@ async function sendDecision(toolCallId: string, decision: Decision): Promise<voi
 export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const itemRefs = useRef(new Map<string, HTMLLIElement>());
+  const pendingFocusRef = useRef<{ resolvedId: string; nextId: string | null } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Once a card disappears, keyboard focus would fall back to <body>; move it to the next
+  // actionable element (the next card, else the composer) so keyboard users keep their place.
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (approvals.some((item) => item.toolCallId === pending.resolvedId)) return;
+    pendingFocusRef.current = null;
+    if (pending.nextId) {
+      itemRefs.current.get(pending.nextId)?.focus();
+    } else {
+      document.querySelector<HTMLElement>('[data-agent-composer] [contenteditable="true"]')?.focus();
+    }
+  }, [approvals]);
 
   if (!approvals.length) return null;
 
   const decide = async (toolCallId: string, decision: Decision) => {
     setBusy(toolCallId);
     setError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      await sendDecision(toolCallId, decision);
+      await sendDecision(toolCallId, decision, controller.signal);
+      pendingFocusRef.current = { resolvedId: toolCallId, nextId: pickNextApprovalId(approvals, toolCallId) };
       onResolved(toolCallId);
     } catch (err) {
+      if (isAbortError(err) && controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
@@ -71,7 +104,28 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
         {approvals.map((item) => {
           const disabled = busy !== null;
           return (
-            <li key={item.toolCallId} className="flex flex-col gap-2">
+            <li
+              key={item.toolCallId}
+              ref={(node) => {
+                if (node) itemRefs.current.set(item.toolCallId, node);
+                else itemRefs.current.delete(item.toolCallId);
+              }}
+              tabIndex={0}
+              aria-keyshortcuts="Enter Escape"
+              aria-label={`${item.tool}: Enter approves, Escape rejects`}
+              onKeyDown={(event) => {
+                // Only the card itself: Enter on an inner button must keep activating that button.
+                if (event.target !== event.currentTarget || busy !== null) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void decide(item.toolCallId, 'once');
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  void decide(item.toolCallId, 'reject');
+                }
+              }}
+              className="flex flex-col gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
+            >
               <div className="text-xs text-[#e6edf3]">
                 <span className="font-semibold">{item.tool}</span>
                 <code className="mt-1 block max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9]">

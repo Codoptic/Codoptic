@@ -243,7 +243,7 @@ export interface CodeSpaceAgentSession {
   id: string;
   projectId: string | null;
   title: string;
-  status: 'idle' | 'planning' | 'applying' | 'reviewing' | 'checking' | 'finalized' | 'blocked' | 'running' | 'waiting_review' | 'verified' | 'needs_review';
+  status: 'idle' | 'planning' | 'applying' | 'reviewing' | 'checking' | 'finalized' | 'blocked' | 'running' | 'waiting_review' | 'verified' | 'needs_review' | 'cancelled';
   mode: CodeSpaceAgentMode | 'fresh-start';
   messages: CodeSpaceMessage[];
   toolCalls: CodeSpaceToolCall[];

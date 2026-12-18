@@ -16,6 +16,7 @@ import { SessionListSection } from './SessionListSection';
 import { FileMentionInput } from './FileMentionInput';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
+import { describeRunStatus } from './workspace/runStatus';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
 import type { CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
@@ -63,7 +64,10 @@ interface AgentPanelProps {
   onRenameSession: (session: CodeSpaceAgentSession) => void;
   onDeleteSession: (session: CodeSpaceAgentSession) => void;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
-  onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => void;
+  /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
+  onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string } | void> | void;
+  /** Set while the event stream is being re-established after a drop. */
+  reconnecting?: { attempt: number; max: number } | null;
   onClarifyingAnswersChange?: React.Dispatch<SetStateAction<Record<string, string[]>>>;
   onEditPrompt: (messageId: string) => void;
   onCancelRun: () => void;
@@ -225,6 +229,7 @@ function formatPhaseLabel(phase?: string) {
     repairing: 'Repairing',
     verified: 'Verified',
     needs_review: 'Needs review',
+    cancelled: 'Cancelled',
   };
   if (labels[phase]) return labels[phase];
   return phase.replace(/_/g, ' ');
@@ -337,6 +342,7 @@ export function AgentPanel({
   onDeleteSession,
   onSubmitPrompt,
   onSteer,
+  reconnecting = null,
   onClarifyingAnswersChange,
   onEditPrompt,
   onCancelRun,
@@ -359,6 +365,7 @@ export function AgentPanel({
   const [prompt, setPrompt] = useState('');
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [steerError, setSteerError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const prevMessageCountRef = useRef(0);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -410,14 +417,30 @@ export function AgentPanel({
     prevMessageCountRef.current = messages.length;
   }, [session?.messages, session?.id, providerSummary]);
 
+  // Clear the composer straight away (feels instant) but put the draft back if the server refuses
+  // the steer, so a failed send never silently loses what the user typed.
+  const sendSteer = (value: string, mentions: SelectedMention[]) => {
+    if (!onSteer) return;
+    setSteerError(null);
+    setPrompt('');
+    setPromptMentions([]);
+    void Promise.resolve(onSteer(value, 'queue'))
+      .then((outcome) => {
+        if (outcome && !outcome.ok) throw new Error(outcome.error || 'The run did not accept the message.');
+      })
+      .catch((err) => {
+        setPrompt((current) => (current ? current : value));
+        setPromptMentions((current) => (current.length ? current : mentions));
+        setSteerError(err instanceof Error ? err.message : String(err));
+      });
+  };
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const value = prompt.trim();
     if (!value) return;
     if (isRunning && onSteer) {
-      onSteer(value, 'queue');
-      setPrompt('');
-      setPromptMentions([]);
+      sendSteer(value, promptMentions);
       return;
     }
     if (isRunning) return;
@@ -729,7 +752,11 @@ export function AgentPanel({
               {isRunning && (
                 <div className="flex items-center gap-2 font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
                   <Loader2 size={18} className="animate-spin" />
-                  <span>{getWorkingLabel(agentMode)}</span>
+                  <span>
+                    {reconnecting
+                      ? `Connection lost. Reconnecting (${reconnecting.attempt}/${reconnecting.max})…`
+                      : getWorkingLabel(agentMode)}
+                  </span>
                 </div>
               )}
             </div>
@@ -738,9 +765,17 @@ export function AgentPanel({
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
+      <div role="status" aria-live="polite" className="sr-only">
+        {describeRunStatus({ isRunning, reconnecting, sessionStatus: session?.status })}
+      </div>
+      {steerError ? (
+        <div role="alert" className="flex-shrink-0 border-t border-[#5b1d1d] bg-[#2a1214] px-3 py-1.5 font-sans text-[11px] text-[#ffa198]">
+          {steerError}
+        </div>
+      ) : null}
+      <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
         <div className="rounded-xl border border-[#30363d] bg-[#161b22] px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
-          <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { onSteer(trimmed, 'queue'); setPrompt(''); setPromptMentions([]); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
+          <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
             <div className="flex shrink-0 items-center gap-1">
               <ExecutionPolicySelector policy={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
@@ -785,7 +820,7 @@ export function AgentPanel({
                 <Mic size={11} />
               </button>
               {isRunning ? (
-                <button type="button" onClick={onCancelRun} className="ml-0.5 rounded-full bg-[#b91c1c] px-1.5 py-1 font-sans text-[8.5px] font-medium leading-none text-white">
+                <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-[#b91c1c] px-1.5 py-1 font-sans text-[8.5px] font-medium leading-none text-white">
                   Stop
                 </button>
               ) : (
