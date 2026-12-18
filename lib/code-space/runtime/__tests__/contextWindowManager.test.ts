@@ -194,3 +194,38 @@ describe('compressMessageHistory', () => {
     expect(messages[1]?.content.length).toBe(5_000);
   });
 });
+
+describe('context window registry (audit C3/C5)', () => {
+  it('matches the most specific family: gpt-4.1 is not gpt-4', async () => {
+    const { contextWindowForModel } = await import('../contextWindowManager');
+    expect(contextWindowForModel('gpt-4.1-mini', {})).toBe(1_047_576);
+    expect(contextWindowForModel('gpt-4', {})).toBe(8_192);
+    expect(contextWindowForModel('gpt-4o', {})).toBe(128_000);
+    expect(contextWindowForModel('claude-sonnet-4-5', {})).toBe(200_000);
+    expect(contextWindowForModel('groq/openai/gpt-oss-120b', {})).toBe(128_000);
+  });
+
+  it('does not guess for an unknown model, and honours an operator override', async () => {
+    const { contextWindowForModel } = await import('../contextWindowManager');
+    expect(contextWindowForModel('fr-code', {})).toBe(32_000);
+    expect(contextWindowForModel('fr-code', { CODE_SPACE_CONTEXT_WINDOW: '131072' })).toBe(131_072);
+  });
+
+  it('learns the real limit from a provider overflow error, then uses it', async () => {
+    const { contextWindowForModel, learnContextWindow, resetLearnedContextWindows } = await import('../contextWindowManager');
+    resetLearnedContextWindows();
+    const learned = learnContextWindow('Mystery-Model', new Error("This model's maximum context length is 65,536 tokens. However, you requested 70000 tokens"));
+    expect(learned).toBe(65_536);
+    expect(contextWindowForModel('mystery-model', {})).toBe(65_536);
+    expect(learnContextWindow('other', new Error('rate limited, retry in 20 tokens'))).toBeNull();
+    resetLearnedContextWindows();
+  });
+
+  it('sets the compaction threshold from the window, never above 100k', async () => {
+    const { compactThresholdTokens } = await import('../compactionEngine');
+    expect(compactThresholdTokens({}, 'fr-code')).toBe(Math.floor(32_000 * 0.7) - 4_096);
+    expect(compactThresholdTokens({}, 'gpt-4.1')).toBe(100_000);
+    expect(compactThresholdTokens({ CODE_SPACE_COMPACT_TOKENS: '50000' }, 'fr-code')).toBe(50_000);
+    expect(compactThresholdTokens({})).toBe(100_000);
+  });
+});

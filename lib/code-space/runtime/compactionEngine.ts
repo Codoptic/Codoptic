@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@/lib/agent/providers';
+import { contextWindowForModel } from './contextWindowManager';
 import { isValidationCommand } from './completionEvidence';
 
 export interface CompactResult {
@@ -233,7 +234,12 @@ export function estimateThreadTokens(messages: ChatMessage[]): number {
 }
 
 /** Token level that triggers a summary compaction; old tool output is wiped from 60% of it. */
-export function compactThresholdTokens(env: Record<string, string | undefined> = process.env): number {
+export function compactThresholdTokens(env: Record<string, string | undefined> = process.env, model?: string): number {
   const raw = Number(env.CODE_SPACE_COMPACT_TOKENS);
-  return Number.isFinite(raw) && raw >= 8_000 ? raw : 100_000;
+  if (Number.isFinite(raw) && raw >= 8_000) return raw;
+  // A fixed 100k overflowed small-window models long before compaction fired. Stay at 100k for large
+  // windows (long contexts degrade anyway) and fit 70% of the window, less the reply reserve, for small ones.
+  if (!model) return 100_000;
+  const window = contextWindowForModel(model, env);
+  return Math.max(8_000, Math.min(100_000, Math.floor(window * 0.7) - 4_096));
 }

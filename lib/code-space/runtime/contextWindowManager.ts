@@ -13,10 +13,16 @@
 const CHARS_PER_TOKEN = 3.8;
 
 /**
- * Context windows (tokens) keyed by model name substring — longest key first so that
- * 'gpt-35-turbo-16k' matches before 'gpt-35-turbo', 'gemini-1.5-pro' before 'gemini-1.5'.
+ * Context windows (tokens) keyed by model-name substring, for families whose window is well known.
+ * Matching is longest-key-first (sorted below), so 'gpt-4.1' wins over 'gpt-4' and 'gemini-1.5-pro'
+ * over 'gemini-1.5'. A model that is not here is NOT guessed at: it gets the safe default until the
+ * provider's own overflow error tells us its real limit (learnContextWindow), or CODE_SPACE_CONTEXT_WINDOW
+ * sets it.
  */
-const CONTEXT_WINDOWS: ReadonlyArray<readonly [string, number]> = [
+const CONTEXT_WINDOW_ENTRIES: ReadonlyArray<readonly [string, number]> = [
+  ['gpt-4.1', 1_047_576],
+  ['gpt-5', 400_000],
+  ['gpt-oss', 128_000],
   ['gpt-4o-mini', 128_000],
   ['gpt-4o', 128_000],
   ['gpt-4-turbo', 128_000],
@@ -29,21 +35,33 @@ const CONTEXT_WINDOWS: ReadonlyArray<readonly [string, number]> = [
   ['o1-mini', 128_000],
   ['o1', 128_000],
   ['o3', 200_000],
-  ['claude-3-5', 200_000],
+  ['o4-mini', 200_000],
+  ['claude-opus-4', 200_000],
+  ['claude-sonnet-4', 200_000],
+  ['claude-haiku-4', 200_000],
+  ['claude-opus-5', 200_000],
+  ['claude-sonnet-5', 200_000],
+  ['claude-haiku-5', 200_000],
   ['claude-3', 200_000],
   ['claude-2', 100_000],
   ['gemini-1.5-pro', 2_000_000],
   ['gemini-1.5-flash', 1_000_000],
   ['gemini-1.5', 1_000_000],
+  ['gemini-2', 1_000_000],
   ['gemini-pro', 32_760],
-  ['gemini', 32_760],
   ['mistral-large', 128_000],
   ['mistral-small', 32_000],
   ['mistral', 32_000],
-  ['llama-3', 128_000],
+  ['llama-3.1', 128_000],
+  ['llama-3.3', 128_000],
+  ['llama-3', 8_192],
   ['llama', 8_192],
   ['deepseek', 64_000],
 ];
+const CONTEXT_WINDOWS = [...CONTEXT_WINDOW_ENTRIES].sort((a, b) => b[0].length - a[0].length);
+
+/** Limits reported by providers in their own overflow errors, keyed by lower-case model id. */
+const learnedWindows = new Map<string, number>();
 
 const SAFE_DEFAULT_CONTEXT_WINDOW = 32_000;
 
@@ -62,10 +80,36 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
-export function contextWindowForModel(model: string): number {
+export function contextWindowForModel(model: string, env: Record<string, string | undefined> = process.env): number {
+  const override = Number(env.CODE_SPACE_CONTEXT_WINDOW);
+  if (Number.isFinite(override) && override >= 4_096) return Math.floor(override);
   const lower = model.toLowerCase();
+  const learned = learnedWindows.get(lower);
+  if (learned) return learned;
   const match = CONTEXT_WINDOWS.find(([key]) => lower.includes(key));
   return match?.[1] ?? SAFE_DEFAULT_CONTEXT_WINDOW;
+}
+
+/**
+ * Read the real limit out of a provider's context-overflow message ("maximum context length is
+ * 131072 tokens", "context window of 65536") and remember it for this model. Returns the limit, or
+ * null when the message names none. Numbers outside 4k..4M are ignored as unrelated.
+ */
+export function learnContextWindow(model: string, err: unknown): number | null {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const match =
+    /(?:maximum|max|limit(?:ed)?)\s+(?:context\s+)?(?:length|window|size)?[^0-9]{0,40}?(\d[\d,]{3,8})\s*tokens?/i.exec(message) ??
+    /context\s+(?:length|window|size)[^0-9]{0,40}?(\d[\d,]{3,8})/i.exec(message);
+  if (!match) return null;
+  const value = Number(match[1]!.replace(/,/g, ''));
+  if (!Number.isFinite(value) || value < 4_096 || value > 4_000_000) return null;
+  learnedWindows.set(model.toLowerCase(), value);
+  return value;
+}
+
+/** Test hook. */
+export function resetLearnedContextWindows(): void {
+  learnedWindows.clear();
 }
 
 /**

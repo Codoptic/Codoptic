@@ -23,7 +23,7 @@ import {
   type ContextSufficiencyReport,
 } from './workflowPolicy';
 import { formatAutonomyToolGuidance } from './autonomyPolicy';
-import { allocateContextBudget, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
+import { allocateContextBudget, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { buildStablePrefix } from './contextAssembler';
@@ -214,7 +214,7 @@ export class CodeAgentLoop {
       // Size-based compaction (was: any thread over 16 messages, which erased the task brief and
       // early findings after ~8 tool turns). Wipe stale tool output first; summarise only when the
       // thread is still near the context budget.
-      const threshold = compactThresholdTokens();
+      const threshold = compactThresholdTokens(process.env, opts.session.model);
       if (estimateThreadTokens(this.messages) > threshold * 0.6) {
         const wiped = wipeOldToolResults(this.messages);
         this.messages.splice(0, this.messages.length, ...wiped);
@@ -257,6 +257,7 @@ export class CodeAgentLoop {
       try {
         turn = await this.streamTurn(ctx, opts, this.resolveTools(ctx, opts));
       } catch (err) {
+        learnContextWindow(opts.session.model, err);
         if (isReduciblePromptError(err) && this.contextPruneCount < 2) {
           this.contextPruneCount++;
           if (this.contextPruneCount === 1) {
