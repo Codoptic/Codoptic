@@ -97,7 +97,8 @@ interface TaskResult {
 }
 
 async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds: ReturnType<typeof resolveEvalCreds>): Promise<TaskResult> {
-  const root = path.join(FIXTURE_BASE, fixtureGroup, task.id);
+  // Repeats of one task run at the same time, so each attempt gets its own folder.
+  const root = path.join(FIXTURE_BASE, fixtureGroup, attempt > 1 ? `${task.id}-${attempt}` : task.id);
   createTaskFixture(task, root);
   const body: AgentRequestBody = {
     sessionId: `bench-${task.id}-${Date.now()}`,
@@ -123,7 +124,8 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
   const trace = Boolean(process.env.BENCH_TRACE);
   const result = await runAgent(body, {
     baseUrl,
-    timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 900_000,
+    // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
+    timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
     onEvent: (event) => {
       const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
       if (event.type === 'tool_start') {
