@@ -98,3 +98,39 @@ describe('fail-fast validation', () => {
     }
   });
 });
+
+describe('IntegrationVerifier missing_in_diff (audit L12)', () => {
+  /** A terminal that answers git status / check-ignore from a script. */
+  function gitTerminal(changed: string[], ignored: string[] = []): TerminalRunner {
+    return {
+      run: async (command: TerminalCommand) => {
+        const args = command.args ?? [];
+        if (args[0] === 'status') return { command: 'git status', status: 'passed' as const, output: changed.map((file) => ` M ${file}`).join('\n'), durationMs: 0 };
+        if (args[0] === 'check-ignore') return { command: 'git check-ignore', status: (ignored.includes(args[args.length - 1] ?? '') ? 'passed' : 'failed') as 'passed' | 'failed', output: '', durationMs: 0 };
+        return { command: 'git diff', status: 'passed' as const, output: '', durationMs: 0 };
+      },
+    } as unknown as TerminalRunner;
+  }
+
+  const edited = (): LedgerEntry => ({ beforeContent: 'a', afterContent: 'b', deleted: false, existedBefore: true });
+
+  it('flags an edited file that git does not report as changed', async () => {
+    const ctx = { ...makeContext(new Map([['src/a.ts', edited()]])), terminal: gitTerminal(['src/other.ts']) };
+    const report = await new IntegrationVerifier().reviewDiffCoherence(ctx);
+    expect(report.findings.map((finding) => finding.kind)).toContain('missing_in_diff');
+  });
+
+  it('is quiet when git lists the file, when the edit was reverted, or when the file is git-ignored', async () => {
+    const listed = { ...makeContext(new Map([['src/a.ts', edited()]])), terminal: gitTerminal(['src/a.ts']) };
+    expect((await new IntegrationVerifier().reviewDiffCoherence(listed)).findings).toEqual([]);
+    const reverted = { ...makeContext(new Map([['src/a.ts', { beforeContent: 'a', afterContent: 'a', deleted: false, existedBefore: true }]])), terminal: gitTerminal([]) };
+    expect((await new IntegrationVerifier().reviewDiffCoherence(reverted)).findings).toEqual([]);
+    const ignored = { ...makeContext(new Map([['dist/out.js', edited()]])), terminal: gitTerminal([], ['dist/out.js']) };
+    expect((await new IntegrationVerifier().reviewDiffCoherence(ignored)).findings).toEqual([]);
+  });
+
+  it('asserts nothing outside a usable git work tree', async () => {
+    const ctx = makeContext(new Map([['src/a.ts', edited()]]));
+    expect((await new IntegrationVerifier().reviewDiffCoherence(ctx)).findings).toEqual([]);
+  });
+});

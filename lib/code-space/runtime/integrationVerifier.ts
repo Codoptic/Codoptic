@@ -35,15 +35,17 @@ export class IntegrationVerifier {
     const gitResult = await ctx.terminal.run(command, ctx.root, ctx.signal);
     const diff = gitResult.status === 'failed' ? '' : gitResult.output;
 
+    // The set of paths git itself reports as modified or untracked. `git diff -- <path>` output always
+    // mentions <path> when it is non-empty (and is empty for an unchanged file), so testing the output
+    // for the path could never fire. null = not a usable git work tree: assert nothing.
+    const changed = await this.gitChangedPaths(ctx);
+
     for (const [path, entry] of ctx.ledger) {
       if (entry.deleted) continue;
       if (path.startsWith('.agent/tests/')) continue;
-      // Only assert presence-in-diff when git produced a usable diff (else we'd false-positive).
-      const pathCommand: TerminalCommand = { kind: 'explore', command: 'git', args: ['diff', '--', path], cwd: ctx.root, reason: `Integration review of ${path}.`, timeoutMs: 30_000 };
-      const pathDiffResult = await ctx.terminal.run(pathCommand, ctx.root, ctx.signal);
-      const pathDiff = pathDiffResult.status === 'failed' ? '' : pathDiffResult.output;
-      if (pathDiff.trim() && !pathDiff.includes(path)) {
-        findings.push({ path, kind: 'missing_in_diff', message: `Edited file ${path} is not present in the git diff — the change may be partial or out of sync with disk.` });
+      const actuallyChanged = entry.afterContent !== entry.beforeContent || !entry.existedBefore;
+      if (changed && actuallyChanged && !changed.has(path) && !(await this.isGitIgnored(ctx, path))) {
+        findings.push({ path, kind: 'missing_in_diff', message: `Edited file ${path} is not reported as changed by git — the change may be partial or out of sync with disk.` });
       }
       for (const diagnostic of validateSyntaxLightweight(path, entry.afterContent)) {
         findings.push({ path, kind: 'syntax', message: diagnostic.message });
@@ -51,6 +53,26 @@ export class IntegrationVerifier {
     }
 
     return { findings, diff };
+  }
+
+  private async gitChangedPaths(ctx: CodeAgentContext): Promise<Set<string> | null> {
+    const status: TerminalCommand = { kind: 'explore', command: 'git', args: ['status', '--porcelain', '-uall'], cwd: ctx.root, reason: 'List files git sees as changed.', timeoutMs: 30_000 };
+    const result = await ctx.terminal.run(status, ctx.root, ctx.signal);
+    if (result.status !== 'passed') return null;
+    const paths = new Set<string>();
+    for (const line of result.output.split('\n')) {
+      if (line.length < 4) continue;
+      const entry = line.slice(3).trim();
+      // Renames print "old -> new"; both ends count as touched.
+      for (const part of entry.split(' -> ')) paths.add(part.replace(/^"|"$/g, ''));
+    }
+    return paths;
+  }
+
+  private async isGitIgnored(ctx: CodeAgentContext, path: string): Promise<boolean> {
+    const check: TerminalCommand = { kind: 'explore', command: 'git', args: ['check-ignore', '-q', '--', path], cwd: ctx.root, reason: `Is ${path} git-ignored?`, timeoutMs: 15_000 };
+    const result = await ctx.terminal.run(check, ctx.root, ctx.signal);
+    return result.status === 'passed'; // exit 0 = ignored
   }
 
   /** Run validation commands in the progressive strategy order. */
