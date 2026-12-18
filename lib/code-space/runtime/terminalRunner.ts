@@ -123,6 +123,8 @@ export class TerminalRunner {
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
         env: scrubbedChildEnv(process.env, isGit ? HARDENED_GIT_ENV : {}),
+        // Nothing is ever written to a command's stdin; an open pipe made prompts (npm init, cat) hang to the timeout.
+        stdio: ['ignore', 'pipe', 'pipe'],
         // Own process group so timeout/Stop can signal every descendant at once.
         detached: process.platform !== 'win32',
       });

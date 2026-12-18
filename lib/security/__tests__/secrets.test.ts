@@ -32,3 +32,17 @@ describe('redactSecretText', () => {
       .toBe('FREE_ROUTER_API_KEY=[REDACTED] Authorization: Bearer [REDACTED]');
   });
 });
+
+describe('scrubbedChildEnv by value and by *_KEY names (audit T8)', () => {
+  it('drops a credential stored under an innocuous name, and FOO_KEY style names', async () => {
+    const { scrubbedChildEnv } = await import('../secrets');
+    const env = scrubbedChildEnv({
+      PATH: '/usr/bin',
+      FR_POOL_1: 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2',
+      NVIDIA_KEY_2: 'whatever-value',
+      SSH_AUTH_SOCK: '/tmp/agent.sock',
+      HOME: '/Users/x',
+    } as NodeJS.ProcessEnv);
+    expect(env).toEqual({ PATH: '/usr/bin', SSH_AUTH_SOCK: '/tmp/agent.sock', HOME: '/Users/x' });
+  });
+});

@@ -49,4 +49,23 @@ describe('terminal runner hardening', () => {
     expect(resolveCommandCwd('/a/b', '../c')).toBeNull();
     expect(resolveCommandCwd('/a/b', '/etc')).toBeNull();
   });
+
+  it('gives commands an empty stdin so a prompt or a read-until-EOF ends immediately (audit T7)', async () => {
+    const started = Date.now();
+    const result = await new TerminalRunner().runStreaming(
+      {
+        kind: 'test',
+        command: process.execPath,
+        args: ['-e', 'let n = 0; process.stdin.on("data", (d) => (n += d.length)); process.stdin.on("end", () => console.log("eof " + n));'],
+        cwd: tmpDir,
+        reason: 'stdin test',
+        timeoutMs: 20_000,
+      },
+      tmpDir,
+      () => {},
+    );
+    expect(result.status).toBe('passed');
+    expect(result.output).toContain('eof 0');
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
 });

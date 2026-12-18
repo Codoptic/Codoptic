@@ -8,7 +8,7 @@
  * values of every credential the server holds.
  */
 
-const SECRET_NAME = /(API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY|AUTH|COOKIE|SESSION|MONGO|DATABASE_URL|DSN|SMTP|IMAP|WEBHOOK)/i;
+const SECRET_NAME = /((?:^|_)KEYS?(?:_|$)|API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY|AUTH|COOKIE|SESSION|MONGO|DATABASE_URL|DSN|SMTP|IMAP|WEBHOOK)/i;
 
 /** Names a child process genuinely needs even though they match the secret pattern. */
 const ALLOW_NAMES = new Set(['SSH_AUTH_SOCK', 'GPG_TTY']);
@@ -26,6 +26,8 @@ export function scrubbedChildEnv(
   const out = {} as NodeJS.ProcessEnv;
   for (const [name, value] of Object.entries(base)) {
     if (value === undefined || isSecretEnvName(name)) continue;
+    // Scrub by value too: a credential under an innocuous name (FR_POOL_1, NIM_1) is still a credential.
+    if (KEY_SHAPES.some((shape) => new RegExp(shape.source).test(value))) continue;
     out[name] = value;
   }
   for (const [name, value] of Object.entries(extra)) {
