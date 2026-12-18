@@ -40,7 +40,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready';
+  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready';
 }
 
 const MAX_TOOL_CALLS_PER_TURN = 24;
@@ -539,7 +539,7 @@ export class CodeAgentLoop {
       const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
       if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
       if (repeatGuard.stuck && !completion) {
-        completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'completed' };
+        completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
       }
 
       updateRecoverableToolFailures(ctx, call.name, result);

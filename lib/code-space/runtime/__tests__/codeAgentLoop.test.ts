@@ -407,6 +407,7 @@ describe('repeated identical calls', () => {
     expect(result.completed).toBe(true);
     expect(result.success).toBe(false);
     expect(result.summary).toMatch(/repeated read_file/);
+    expect(result.stopReason).toBe('stuck');
     expect(mockedTurn.mock.calls.length).toBeLessThan(12);
   });
 });
