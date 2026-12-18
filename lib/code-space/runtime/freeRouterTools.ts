@@ -198,10 +198,15 @@ export async function executeResearchWeb(call: ToolCall, ctx: CodeAgentContext, 
 
 type Opts = { signal?: AbortSignal };
 
+const SEARCH_PROVIDERS: readonly string[] = ['exa', 'tavily', 'firecrawl'];
+
 async function runWebSearch(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost, opts: Opts): Promise<ToolExecutionResult> {
   const query = str(call.input.query).trim();
   if (!query) return { content: 'web_search requires "query".', isError: true, recoverable: true };
   const provider = str(call.input.provider);
+  if (provider && !SEARCH_PROVIDERS.includes(provider)) {
+    return { content: `web_search provider must be one of ${SEARCH_PROVIDERS.join(', ')}, got "${provider}".`, isError: true, recoverable: true };
+  }
   const model = (provider ? `${provider}/search` : undefined) as SearchModel | undefined;
   const readTop = clampInt(call.input.readTop, 0, 5, 0);
   const res = await webSearch(
@@ -361,12 +366,14 @@ async function runGenerateImage(call: ToolCall, ctx: CodeAgentContext, host: Fre
   if (!/\.jpe?g$/i.test(rel)) return { content: 'generate_image writes JPEG; use a .jpg or .jpeg path.', isError: true, recoverable: true };
   const parentRel = path.posix.dirname(rel);
   const parentAbs = await resolveWorkspacePath(ctx.root, parentRel === '.' ? '' : parentRel, { allowMissing: true });
-  if (!parentAbs) return { content: `generate_image path escapes the workspace: ${rel}`, isError: true, recoverable: true };
+  // Resolve the file itself too: an existing leaf symlink pointing outside the project must not be written through.
+  const targetAbs = await resolveWorkspacePath(ctx.root, rel, { allowMissing: true });
+  if (!parentAbs || !targetAbs) return { content: `generate_image path escapes the workspace: ${rel}`, isError: true, recoverable: true };
   const blocked = await host.gate(call, ctx, 'generate_image');
   if (blocked) return blocked;
   const model = (IMAGE_MODELS as readonly string[]).includes(str(call.input.model)) ? (str(call.input.model) as (typeof IMAGE_MODELS)[number]) : undefined;
   const image = await generateImage({ prompt, model, size: str(call.input.size) || undefined }, opts);
-  const target = path.join(parentAbs, path.posix.basename(rel));
+  const target = targetAbs;
   await fs.mkdir(parentAbs, { recursive: true });
   const bytes = Buffer.from(image.b64, 'base64');
   await fs.writeFile(target, bytes);
@@ -438,17 +445,21 @@ export function assertPublicUrl(raw: string): void {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`Only http(s) URLs are allowed, got ${url.protocol}`);
   if (url.username || url.password) throw new Error('URLs with credentials are not allowed.');
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  // "localhost." (trailing dot) is the same host as "localhost".
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+  const isIPv6 = host.includes(':');
   if (
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
     !host.includes('.') && !host.includes(':') ||
-    /^(127\.|10\.|0\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    (isIPv4 && /^(127\.|10\.|0\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host)) ||
+    (isIPv4 && /^172\.(1[6-9]|2\d|3[01])\./.test(host)) ||
     host === '::1' ||
-    /^(fc|fd|fe80)/.test(host) ||
+    // Only an IPv6 literal can be fc00::/7 or fe80::/10; a name such as fdic.gov must not match.
+    (isIPv6 && /^(fc|fd|fe[89ab])/.test(host)) ||
     host.startsWith('::ffff:')
   ) {
     throw new Error(`Refusing to fetch a private or local address: ${host}`);

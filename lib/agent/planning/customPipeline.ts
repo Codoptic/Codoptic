@@ -9,6 +9,7 @@
  */
 
 import { validateWithRetry, type ProviderSession } from '../providers';
+import { instructionFailureMarkdown } from './instructionTimeout';
 import { generateClarifyingQuestions, generateInstructionGuide, generatePlanFromPrompt, type ClarifyingQuestions, type CustomAnswer } from './customPrompt';
 import { planToDsl } from './dslCompiler';
 import { needsRepair, tryRepair } from './repair';
@@ -143,16 +144,23 @@ export async function runCustomPlan(
     let instructionMarkdown: string | undefined;
     if (input.instructionMode) {
       send({ type: 'stage', stage: 'instruction', status: 'start', message: 'Writing Instruction Mode guide…' });
-      instructionMarkdown = await generateInstructionGuide(
-        input.session,
-        {
-          prompt: input.prompt,
-          intentSummary: input.intentSummary,
-          answers: input.answers,
-          diagramStyle: 'single',
-        },
-        { signal: input.signal, onRetry: onRetry('instruction') },
-      );
+      try {
+        instructionMarkdown = await generateInstructionGuide(
+          input.session,
+          {
+            prompt: input.prompt,
+            intentSummary: input.intentSummary,
+            answers: input.answers,
+            diagramStyle: 'single',
+          },
+          { signal: input.signal, onRetry: onRetry('instruction') },
+        );
+      } catch (err) {
+        if (input.signal?.aborted) throw err;
+        const message = err instanceof Error ? err.message : String(err);
+        send({ type: 'log', stage: 'instruction', level: 'warn', message });
+        instructionMarkdown = instructionFailureMarkdown(message);
+      }
       send({ type: 'stage', stage: 'instruction', status: 'done', message: 'Instruction guide ready' });
     }
 

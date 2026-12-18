@@ -21,6 +21,7 @@ import { z } from 'zod';
 import type { ProviderSession, RetryListener } from '../providers';
 import { validateWithRetry } from '../providers';
 import { chatStructuredWithRetry } from './structuredOutput';
+import { instructionFailureMarkdown } from './instructionTimeout';
 import { generateInstructionGuide, generatePlanFromPrompt, formatAnswers, type CustomAnswer } from './customPrompt';
 import { planToDsl } from './dslCompiler';
 import { tryRepair } from './repair';
@@ -184,14 +185,19 @@ function edgeOp(kind: 'fwd' | 'bwd' | 'bi' | 'dashed' | 'thick'): string {
 export function promptOverviewDslFromCatalog(catalog: CustomLayerCatalog): string {
   const lines: string[] = ['// Overview — multi-layer diagram', ''];
   const layerDslNames = new Map<string, string>();
+  const dslNameByIndex: string[] = [];
   const usedLayerNames = new Set<string>();
 
-  for (const layer of catalog.layers) {
-    layerDslNames.set(layer.name, uniqueName(sanitizeDslName(layer.name, 'Layer'), usedLayerNames));
-  }
+  // Keyed by position as well as name: two layers called "Core" must stay two groups. Edges that name
+  // "Core" resolve to the first one, because the model gave no way to tell them apart.
+  catalog.layers.forEach((layer, index) => {
+    const dslName = uniqueName(sanitizeDslName(layer.name, 'Layer'), usedLayerNames);
+    dslNameByIndex[index] = dslName;
+    if (!layerDslNames.has(layer.name)) layerDslNames.set(layer.name, dslName);
+  });
 
-  for (const layer of catalog.layers) {
-    const layerDslName = layerDslNames.get(layer.name)!;
+  for (const [layerIndex, layer] of catalog.layers.entries()) {
+    const layerDslName = dslNameByIndex[layerIndex]!;
     lines.push(`${layerDslName} [color: ${layer.color}, icon: ${layer.icon}] {`);
     const usedElementNames = new Set<string>();
     for (const element of layer.key_elements.slice(0, 6)) {
@@ -388,16 +394,24 @@ export async function runCustomMultiLayerPlan(
     let instructionMarkdown: string | undefined;
     if (input.instructionMode) {
       send({ type: 'stage', stage: 'instruction', status: 'start', message: 'Writing Instruction Mode guide…' });
-      instructionMarkdown = await generateInstructionGuide(
-        input.session,
-        {
-          prompt: input.prompt,
-          intentSummary: input.intentSummary,
-          answers: input.answers,
-          diagramStyle: 'multi-layer',
-        },
-        { signal: input.signal, onRetry: onRetry('instruction') },
-      );
+      try {
+        instructionMarkdown = await generateInstructionGuide(
+          input.session,
+          {
+            prompt: input.prompt,
+            intentSummary: input.intentSummary,
+            answers: input.answers,
+            diagramStyle: 'multi-layer',
+          },
+          { signal: input.signal, onRetry: onRetry('instruction') },
+        );
+      } catch (err) {
+        if (input.signal?.aborted) throw err;
+        const message = err instanceof Error ? err.message : String(err);
+        send({ type: 'log', stage: 'instruction', level: 'warn', message });
+        // The diagram is finished; a failed Document Mode guide must not throw it away.
+        instructionMarkdown = instructionFailureMarkdown(message);
+      }
       send({ type: 'stage', stage: 'instruction', status: 'done', message: 'Instruction guide ready' });
     }
 

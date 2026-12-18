@@ -115,7 +115,11 @@ const PLAN_JSON_SCHEMA = {
 const ICON_GUIDANCE = `Available icons: ${knownIconNames().join(', ')}.`;
 const COLOR_GUIDANCE = `Color palette: ${COLOR_NAMES.join(', ')}. Preserve existing colors for unchanged elements; use distinct colors for newly added groups.`;
 
-function truncateDsl(dsl: string, maxChars = 6000): string {
+/**
+ * The model's reply replaces the whole diagram, so anything cut here is silently deleted from the result.
+ * Keep the limit far above a realistic diagram (a 900-line DSL is about 20k characters).
+ */
+function truncateDsl(dsl: string, maxChars = 120_000): string {
   if (dsl.length <= maxChars) return dsl;
   return dsl.slice(0, maxChars) + '\n… (truncated)';
 }

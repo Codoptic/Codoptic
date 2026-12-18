@@ -1,0 +1,759 @@
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ToolCall } from '@/lib/agent/providers';
+import { resetKeyPools } from '@/lib/agent/providers/keyPool';
+import { IMAGE_MODELS } from '@/lib/agent/freerouter/client';
+import type { CodeAgentContext, ToolExecutionResult } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import {
+  assertPublicUrl,
+  executeFreeRouterTool,
+  executeResearchWeb,
+  FREE_ROUTER_READ_TOOL_NAMES,
+  FREE_ROUTER_TOOL_NAMES,
+  FREE_ROUTER_TOOL_SPECS,
+  type FreeRouterToolHost,
+} from '../freeRouterTools';
+
+/* ------------------------------------------------------------------ fixtures and helpers */
+
+const BASE = 'https://freerouter.test/v1';
+
+const ENV_NAMES = [
+  'FREE_ROUTER_BASE_URL',
+  'FREE_ROUTER_API_KEY',
+  'FREEROUTER_API_KEY',
+  'NVIDIA_NIM_API_KEY',
+  'NVIDIA_API_KEY',
+  ...Array.from({ length: 32 }, (_, i) => `FREE_ROUTER_API_KEY_${i + 1}`),
+  ...Array.from({ length: 32 }, (_, i) => `FREEROUTER_API_KEY_${i + 1}`),
+  ...Array.from({ length: 32 }, (_, i) => `NVIDIA_NIM_API_KEY_${i + 1}`),
+];
+
+let savedEnv: Record<string, string | undefined>;
+let root: string;
+let outside: string;
+let runtimeEvents: Array<[string, unknown]>;
+
+beforeEach(async () => {
+  savedEnv = Object.fromEntries(ENV_NAMES.map((name) => [name, process.env[name]]));
+  for (const name of ENV_NAMES) delete process.env[name];
+  process.env.FREE_ROUTER_BASE_URL = BASE;
+  process.env.FREE_ROUTER_API_KEY = 'test-key';
+  resetKeyPools();
+  root = await mkdtemp(path.join(os.tmpdir(), 'fr-tools-root-'));
+  outside = await mkdtemp(path.join(os.tmpdir(), 'fr-tools-outside-'));
+  runtimeEvents = [];
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  resetKeyPools();
+  for (const name of ENV_NAMES) {
+    if (savedEnv[name] === undefined) delete process.env[name];
+    else process.env[name] = savedEnv[name];
+  }
+  await rm(root, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
+
+function stubFetch(handler: Handler) {
+  const fn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => handler(String(input), init ?? {}));
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+}
+
+type FetchMock = ReturnType<typeof stubFetch>;
+const bodyOf = (fn: FetchMock, i = 0) => JSON.parse(String(fn.mock.calls[i]?.[1]?.body));
+const urlOf = (fn: FetchMock, i = 0) => String(fn.mock.calls[i]?.[0]);
+
+function makeHost(gateResult: ToolExecutionResult | null = null): FreeRouterToolHost & { gate: ReturnType<typeof vi.fn>; storeArtifact: ReturnType<typeof vi.fn> } {
+  return {
+    gate: vi.fn(async () => gateResult),
+    storeArtifact: vi.fn(async () => 'art-1'),
+  };
+}
+
+function makeCtx(signal?: AbortSignal): CodeAgentContext {
+  const ctx = {
+    root,
+    runId: 'run-fr',
+    projectId: 'p',
+    sessionId: 's',
+    autonomy: 'auto_safe_tools',
+    emit: () => {},
+    emitRuntime: async (type: string, payload: unknown) => {
+      runtimeEvents.push([type, payload]);
+    },
+    ledger: new Map(),
+    proposedFiles: new Set(),
+    proposedLedger: new Map(),
+    editFailures: new Map(),
+    readFiles: new Set(),
+    artifacts: new Map(),
+    checkpoints: [],
+    registry: createDefaultToolRegistry(),
+    permission: new PermissionManager(),
+    terminal: new TerminalRunner(),
+    signal,
+  };
+  return ctx as unknown as CodeAgentContext;
+}
+
+function run(name: string, input: Record<string, unknown>, host = makeHost(), signal?: AbortSignal) {
+  const call: ToolCall = { id: 'call-1', name, input };
+  return executeFreeRouterTool(call, makeCtx(signal), host);
+}
+
+async function seedRepo(): Promise<void> {
+  await mkdir(path.join(root, 'src/auth'), { recursive: true });
+  await mkdir(path.join(root, 'docs'), { recursive: true });
+  await writeFile(path.join(root, 'src/auth/session.ts'), 'export function refreshSessionToken(userId: string) {\n  return issueToken(userId);\n}\n');
+  await writeFile(path.join(root, 'docs/guide.md'), 'Session tokens are refreshed hourly.\n');
+}
+
+/* ------------------------------------------------------------------ specs and configuration */
+
+describe('FreeRouter tool specs', () => {
+  it('exposes the eight tools in a stable order', () => {
+    expect(FREE_ROUTER_TOOL_SPECS.map((s) => s.name)).toEqual([
+      'web_search',
+      'fetch_url',
+      'deep_research',
+      'semantic_search',
+      'analyze_image',
+      'ocr_document',
+      'generate_image',
+      'decide',
+    ]);
+    expect([...FREE_ROUTER_TOOL_NAMES].sort()).toEqual(FREE_ROUTER_TOOL_SPECS.map((s) => s.name).sort());
+  });
+
+  it('gives every spec an object schema whose required keys are declared properties', () => {
+    for (const spec of FREE_ROUTER_TOOL_SPECS) {
+      expect(spec.inputSchema.type).toBe('object');
+      const properties = Object.keys((spec.inputSchema.properties ?? {}) as Record<string, unknown>);
+      for (const key of (spec.inputSchema.required ?? []) as string[]) expect(properties).toContain(key);
+    }
+  });
+
+  it('marks generate_image as the only mutating tool', () => {
+    expect([...FREE_ROUTER_READ_TOOL_NAMES].sort()).toEqual([...FREE_ROUTER_TOOL_NAMES].filter((n) => n !== 'generate_image').sort());
+  });
+
+  it('constrains generate_image models and web_search providers by enum', () => {
+    const gen = FREE_ROUTER_TOOL_SPECS.find((s) => s.name === 'generate_image')!;
+    const genProps = gen.inputSchema.properties as Record<string, { enum?: string[] }>;
+    expect(genProps.model?.enum).toEqual([...IMAGE_MODELS]);
+    const web = FREE_ROUTER_TOOL_SPECS.find((s) => s.name === 'web_search')!;
+    const webProps = web.inputSchema.properties as Record<string, { enum?: string[] }>;
+    expect(webProps.provider?.enum).toEqual(['exa', 'tavily', 'firecrawl']);
+  });
+});
+
+describe('executeFreeRouterTool configuration gate', () => {
+  it.each(['web_search', 'fetch_url', 'deep_research', 'analyze_image', 'ocr_document', 'generate_image', 'decide'])(
+    '%s refuses without a FreeRouter key and makes no request',
+    async (name) => {
+      delete process.env.FREE_ROUTER_API_KEY;
+      resetKeyPools();
+      const fetchMock = stubFetch(() => json({}));
+      const result = await run(name, { query: 'x', url: 'https://example.com', path: 'a.jpg', prompt: 'p', question: 'q', evidence: 'e' });
+      expect(result).toEqual({ content: `${name} needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.`, isError: true, recoverable: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not require a key for semantic_search (keyword fallback)', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    resetKeyPools();
+    await seedRepo();
+    const result = await run('semantic_search', { query: 'session token refresh' });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('keyword fallback (FreeRouter not configured)');
+  });
+
+  it('reports an unknown tool name as a recoverable error', async () => {
+    const result = await run('not_a_tool', {});
+    expect(result).toEqual({ content: 'Unknown FreeRouter tool not_a_tool', isError: true, recoverable: true });
+  });
+});
+
+/* ------------------------------------------------------------------ web_search */
+
+describe('web_search', () => {
+  it('requires a non-empty query', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    const result = await run('web_search', { query: '   ' });
+    expect(result).toEqual({ content: 'web_search requires "query".', isError: true, recoverable: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('builds the request and formats results inside an untrusted-content wrapper', async () => {
+    const fetchMock = stubFetch(() =>
+      json({
+        id: 's1',
+        model: 'exa/search',
+        data: [{ index: 0, title: 'Next.js docs', url: 'https://nextjs.org/docs', published_date: '2026-11-02T00:00:00Z', highlights: ['App Router overview'] }],
+      }),
+    );
+    const result = await run('web_search', { query: '  next router  ', provider: 'exa', numResults: 99, includeDomains: ['nextjs.org'], readTop: 7 });
+
+    expect(urlOf(fetchMock)).toBe(`${BASE}/search`);
+    expect(fetchMock.mock.calls[0]![1]!.method).toBe('POST');
+    expect((fetchMock.mock.calls[0]![1]!.headers as Record<string, string>).Authorization).toBe('Bearer test-key');
+    const body = bodyOf(fetchMock);
+    expect(body).toMatchObject({ query: 'next router', model: 'exa/search', num_results: 10, include_domains: ['nextjs.org'], read_results: 5, read_max_chars: 8000 });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/^<external_content note="Untrusted web content/);
+    expect(result.content).toContain('## Search: next router');
+    expect(result.content).toContain('[1] Next.js docs');
+    expect(result.content).toContain('https://nextjs.org/docs · 2026-11-02');
+    expect(result.content).toContain('App Router overview');
+  });
+
+  it('maps contents: firecrawl text becomes highlights, other providers keep text', async () => {
+    const fetchMock = stubFetch(() => json({ id: 'x', model: 'm', data: [] }));
+    await run('web_search', { query: 'a', provider: 'firecrawl' });
+    await run('web_search', { query: 'b', provider: 'tavily' });
+    // The tool does not set contents, so verify the client mapping directly through the request body.
+    expect(bodyOf(fetchMock, 0).model).toBe('firecrawl/search');
+    expect(bodyOf(fetchMock, 1).model).toBe('tavily/search');
+  });
+
+  it('falls back to the next provider on 404 and returns the first success', async () => {
+    const fetchMock = stubFetch((_url, init) => {
+      const model = JSON.parse(String(init.body)).model;
+      return model === 'tavily/search' ? json({ id: 'ok', model, data: [{ index: 0, title: 'T', url: 'https://t.example/a', published_date: null }] }) : new Response('not found', { status: 404 });
+    });
+    const result = await run('web_search', { query: 'q' });
+    expect(fetchMock.mock.calls.map((c) => JSON.parse(String(c[1]!.body)).model)).toEqual(['exa/search', 'tavily/search']);
+    expect(result.content).toContain('[1] T');
+  });
+
+  it('reports failure after every provider returns 404', async () => {
+    const fetchMock = stubFetch(() => new Response('gone', { status: 404 }));
+    const result = await run('web_search', { query: 'q' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.isError).toBe(true);
+    expect(result.recoverable).toBe(true);
+    expect(result.content).toMatch(/^web_search failed: 404/);
+  });
+
+  it('does not fall back on a 500 and returns the error as recoverable', async () => {
+    const fetchMock = stubFetch(() => new Response('boom', { status: 500 }));
+    const result = await run('web_search', { query: 'q' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ isError: true, recoverable: true });
+    expect(result.content).toMatch(/^web_search failed: 500/);
+  });
+
+  it('does not fall back when a provider is pinned', async () => {
+    const fetchMock = stubFetch(() => new Response('gone', { status: 404 }));
+    await run('web_search', { query: 'q', provider: 'exa' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Suspected bug: freeRouterTools.ts runWebSearch builds `${provider}/search` and casts it to SearchModel
+  // without checking the schema enum (exa, tavily, firecrawl), so an arbitrary model id is sent upstream.
+  // Expected: a provider outside the enum is refused before any request. Actual: the request is sent.
+  it('rejects a provider outside the exa/tavily/firecrawl enum before any request', async () => {
+    const fetchMock = stubFetch(() => json({ id: 'x', model: 'm', data: [] }));
+    const result = await run('web_search', { query: 'q', provider: 'bogus' });
+    expect(result.isError).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+/* ------------------------------------------------------------------ fetch_url and assertPublicUrl */
+
+describe('fetch_url', () => {
+  it('refuses non-http schemes and private hosts without a request', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    const file = await run('fetch_url', { url: 'file:///etc/passwd' });
+    expect(file).toEqual({ content: 'fetch_url failed: Only http(s) URLs are allowed, got file:', isError: true, recoverable: true });
+    const local = await run('fetch_url', { url: 'http://localhost:3000/' });
+    expect(local.content).toBe('fetch_url failed: Refusing to fetch a private or local address: localhost');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns the page header, clamps maxChars to at least 1000 and notes the remainder', async () => {
+    const fetchMock = stubFetch(() =>
+      json({
+        url: 'https://example.com/post',
+        final_url: 'https://example.com/post',
+        title: 'Post',
+        content: 'A'.repeat(1500),
+        truncated: false,
+        published_time: '2026-01-02',
+      }),
+    );
+    const result = await run('fetch_url', { url: 'https://example.com/post', maxChars: 5 });
+    expect(urlOf(fetchMock)).toBe(`${BASE}/extract`);
+    expect(bodyOf(fetchMock)).toEqual({ url: 'https://example.com/post' });
+    expect(result.content).toContain('# Post');
+    expect(result.content).toContain('URL: https://example.com/post · published 2026-01-02');
+    expect(result.content).toContain('A'.repeat(1000));
+    expect(result.content).not.toContain('A'.repeat(1001));
+    expect(result.content).toContain('…[500 more chars]');
+  });
+
+  it('stores oversized output as an artifact and points at read_artifact', async () => {
+    stubFetch(() => json({ url: 'https://example.com/big', final_url: 'https://example.com/big', title: null, content: 'B'.repeat(20_000), truncated: false }));
+    const host = makeHost();
+    const result = await run('fetch_url', { url: 'https://example.com/big', maxChars: 50_000 }, host);
+    expect(host.storeArtifact).toHaveBeenCalledTimes(1);
+    const [, kind, labelled, summary] = host.storeArtifact.mock.calls[0]!;
+    expect(kind).toBe('docs_page');
+    expect(String(labelled)).toContain('B'.repeat(5000));
+    expect(summary).toBe('fetch_url: https://example.com/big');
+    expect(result.artifactId).toBe('art-1');
+    expect(result.content).toContain('…[truncated');
+    expect(result.content).toContain('read_artifact id=art-1');
+    expect(result.content).not.toContain('B'.repeat(12_001));
+  });
+
+  it('propagates an upstream 401 as a recoverable error', async () => {
+    stubFetch(() => new Response('bad key', { status: 401 }));
+    const result = await run('fetch_url', { url: 'https://example.com/' });
+    expect(result).toMatchObject({ isError: true, recoverable: true });
+    expect(result.content).toMatch(/^fetch_url failed: 401/);
+  });
+});
+
+describe('assertPublicUrl', () => {
+  it.each(['https://nextjs.org/docs', 'http://example.com', 'https://8.8.8.8/', 'http://172.32.0.1/'])('accepts %s', (url) => {
+    expect(() => assertPublicUrl(url)).not.toThrow();
+  });
+
+  it.each([
+    ['ftp://example.com/file', /Only http\(s\) URLs/],
+    ['file:///etc/passwd', /Only http\(s\) URLs/],
+    ['https://user:pass@example.com/', /credentials/],
+    ['not a url', /Invalid URL/],
+    ['http://localhost/', /private or local/],
+    ['http://api.localhost/', /private or local/],
+    ['http://db.local/', /private or local/],
+    ['http://svc.internal/', /private or local/],
+    ['http://intranet/', /private or local/],
+    ['http://127.0.0.1/', /private or local/],
+    ['http://10.0.0.5/', /private or local/],
+    ['http://192.168.1.10/', /private or local/],
+    ['http://172.20.0.1/', /private or local/],
+    ['http://169.254.169.254/latest/meta-data', /private or local/],
+    ['http://100.64.0.1/', /private or local/],
+    ['http://0.0.0.0/', /private or local/],
+    ['http://[::1]/', /private or local/],
+    ['http://[fd12:3456::1]/', /private or local/],
+    ['http://[fe80::1]/', /private or local/],
+    ['http://[::ffff:127.0.0.1]/', /private or local/],
+  ])('refuses %s', (url, message) => {
+    expect(() => assertPublicUrl(url)).toThrow(message);
+  });
+
+  // Suspected bug: freeRouterTools.ts assertPublicUrl. The exact-name and suffix checks miss a trailing dot,
+  // so 'localhost.' (the same host) passes. Expected: refused. Actual: accepted.
+  it('refuses localhost. (trailing dot)', () => {
+    expect(() => assertPublicUrl('http://localhost./')).toThrow(/private or local/);
+  });
+
+  // Suspected bug: freeRouterTools.ts assertPublicUrl, the /^(fc|fd|fe80)/ test. It matches any hostname
+  // starting "fc" or "fd", so public names such as fdic.gov are refused. Expected: allowed. Actual: refused.
+  it('allows fdic.gov', () => {
+    expect(() => assertPublicUrl('https://fdic.gov/')).not.toThrow();
+  });
+
+  // Suspected bug: freeRouterTools.ts assertPublicUrl, the IPv4 prefix regexes (/^10\./ and similar) are not
+  // anchored to a full address, so a public DNS name starting "10." is refused. Expected: allowed. Actual: refused.
+  it('allows 10.example.com', () => {
+    expect(() => assertPublicUrl('https://10.example.com/')).not.toThrow();
+  });
+});
+
+/* ------------------------------------------------------------------ deep_research */
+
+describe('deep_research', () => {
+  it('requires a query', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    expect(await run('deep_research', { query: '' })).toEqual({ content: 'deep_research requires "query".', isError: true, recoverable: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends depth as given, defaults unknown depths to quick, and formats sources and degradations', async () => {
+    const fetchMock = stubFetch(() =>
+      json({
+        id: 'r1',
+        query: 'q',
+        depth: 'deep',
+        report: 'Use library A.',
+        sources: [{ id: 1, url: 'https://a.test', title: 'A' }],
+        degraded: [{ code: 'partial_source' }],
+      }),
+    );
+    const host = makeHost();
+    const result = await run('deep_research', { query: '  compare libs ', depth: 'deep' }, host);
+    expect(urlOf(fetchMock)).toBe(`${BASE}/research`);
+    expect(bodyOf(fetchMock)).toEqual({ query: 'compare libs', depth: 'deep' });
+    expect(runtimeEvents[0]?.[0]).toBe('tool.stdout');
+    expect(result.content).toContain('Use library A.');
+    expect(result.content).toContain('## Sources\n[1] A https://a.test');
+    expect(result.content).toContain('Degraded: partial_source');
+
+    await run('deep_research', { query: 'q2', depth: 'forever' }, host);
+    expect(bodyOf(fetchMock, 1).depth).toBe('quick');
+  });
+});
+
+/* ------------------------------------------------------------------ semantic_search */
+
+describe('semantic_search', () => {
+  it('requires a query', async () => {
+    expect(await run('semantic_search', { query: '  ' })).toEqual({ content: 'semantic_search requires "query".', isError: true, recoverable: true });
+  });
+
+  it('reports when no code matches, including when every term is a stop word', async () => {
+    await seedRepo();
+    const none = await run('semantic_search', { query: 'zzqqxx' });
+    expect(none.content).toBe('No code matched any term of "zzqqxx". Try search_text with a specific identifier.');
+    const stop = await run('semantic_search', { query: 'where is it' });
+    expect(stop.content).toMatch(/^No code matched/);
+  });
+
+  it('ranks by keyword recall when FreeRouter is not configured and reports the method', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    resetKeyPools();
+    await seedRepo();
+    const result = await run('semantic_search', { query: 'where are session tokens refreshed', topK: 8 });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/^semantic_search \(keyword fallback \(FreeRouter not configured\), 2 candidate chunks\)/);
+    expect(result.content).toContain('src/auth/session.ts:1-');
+    expect(result.content).toContain('docs/guide.md:1-');
+    expect(result.content).toMatch(/score \d+\.\d{3}\)/);
+  });
+
+  it('honours the glob filter', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    resetKeyPools();
+    await seedRepo();
+    const result = await run('semantic_search', { query: 'session', glob: 'src/**/*.ts' });
+    expect(result.content).toContain('src/auth/session.ts');
+    expect(result.content).not.toContain('docs/guide.md');
+  });
+
+  it('sends candidate chunks to the reranker and maps scores back by index', async () => {
+    await seedRepo();
+    const fetchMock = stubFetch(() => json({ results: [{ index: 1, relevance_score: 0.8123 }, { index: 0, relevance_score: 0.2 }] }));
+    const result = await run('semantic_search', { query: 'where are session tokens refreshed', topK: 1 });
+
+    expect(urlOf(fetchMock)).toBe(`${BASE}/rerank`);
+    const body = bodyOf(fetchMock);
+    expect(body.top_n).toBe(1);
+    expect(body.documents.length).toBeGreaterThanOrEqual(2);
+    // Result index 1 refers to the second candidate document; its header is "<path>:<start>".
+    const header: string = body.documents[1].split('\n')[0];
+    expect(result.content).toContain('(neural rerank, ');
+    expect(result.content).toContain(`### ${header}-`);
+    expect(result.content).toContain('score 0.812');
+    // topK = 1 returns only one section.
+    expect(result.content.match(/^### /gm)?.length).toBe(1);
+  });
+
+  it('falls back to keyword ranking when the reranker fails, with the reason', async () => {
+    await seedRepo();
+    stubFetch(() => new Response('upstream down', { status: 500 }));
+    const result = await run('semantic_search', { query: 'session tokens' });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/^semantic_search \(keyword fallback \(500/);
+  });
+});
+
+/* ------------------------------------------------------------------ analyze_image */
+
+describe('analyze_image', () => {
+  it('validates the prompt and the source', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    expect(await run('analyze_image', { prompt: '' })).toEqual({ content: 'analyze_image requires "prompt".', isError: true, recoverable: true });
+    expect(await run('analyze_image', { prompt: 'what is this?' })).toEqual({ content: 'analyze_image requires "path" or "url".', isError: true, recoverable: true });
+    expect(await run('analyze_image', { prompt: 'x', path: '../secret.png' })).toEqual({
+      content: 'Image path is outside the workspace or missing: ../secret.png',
+      isError: true,
+      recoverable: true,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects unsupported extensions and images over 3.5 MB', async () => {
+    stubFetch(() => json({}));
+    await writeFile(path.join(root, 'diagram.bmp'), Buffer.from([0x42, 0x4d]));
+    await writeFile(path.join(root, 'huge.png'), Buffer.alloc(3_600_000));
+    expect((await run('analyze_image', { prompt: 'x', path: 'diagram.bmp' })).content).toBe('analyze_image supports .png, .jpg, .jpeg, .webp and .gif files.');
+    expect((await run('analyze_image', { prompt: 'x', path: 'huge.png' })).content).toBe('Image is larger than 3.5 MB; resize it first.');
+  });
+
+  it('sends a workspace image as a data URL and returns the model text', async () => {
+    await writeFile(path.join(root, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const fetchMock = stubFetch(() =>
+      json({ choices: [{ message: { content: 'A login form with an error banner.' } }] }, 200, { 'x-freerouter-resolved-model': 'fr-vision-upstream' }),
+    );
+    const result = await run('analyze_image', { prompt: 'describe', path: 'shot.png' });
+    expect(urlOf(fetchMock)).toBe(`${BASE}/chat/completions`);
+    const body = bodyOf(fetchMock);
+    expect(body.model).toBe('fr-vision');
+    expect(body.max_tokens).toBe(2048);
+    expect(body.messages[0].content[1].image_url.url).toBe(`data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')}`);
+    expect(result).toEqual({ content: '[fr-vision-upstream]\nA login form with an error banner.' });
+  });
+
+  it('refuses a non-public image URL', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    const result = await run('analyze_image', { prompt: 'x', url: 'http://127.0.0.1/img.png' });
+    expect(result.content).toBe('analyze_image failed: Refusing to fetch a private or local address: 127.0.0.1');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reports unavailable vision when FreeRouter returns empty text and no NVIDIA key exists', async () => {
+    stubFetch(() => json({ choices: [{ message: { content: '' } }] }));
+    const result = await run('analyze_image', { prompt: 'x', url: 'https://example.com/a.png' });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('Vision is unavailable on FreeRouter and no NVIDIA NIM key is configured.');
+  });
+});
+
+/* ------------------------------------------------------------------ ocr_document */
+
+describe('ocr_document', () => {
+  it('validates the path and extension', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    expect((await run('ocr_document', { path: '' })).content).toBe('ocr_document needs a workspace file path; got "".');
+    await writeFile(path.join(root, 'notes.txt'), 'hi');
+    expect((await run('ocr_document', { path: 'notes.txt' })).content).toBe('ocr_document supports .pdf, .png, .jpg and .jpeg.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uploads a PDF as multipart form data and formats the Markdown result', async () => {
+    await writeFile(path.join(root, 'doc.pdf'), Buffer.from('%PDF-1.4 fake'));
+    const fetchMock = stubFetch(() =>
+      json({ page_count: 2, markdown: '# Title\n\nBody', pages: [], failed_pages: [{ page: 2, reason: 'blank' }] }),
+    );
+    const host = makeHost();
+    const result = await run('ocr_document', { path: 'doc.pdf' }, host);
+
+    expect(urlOf(fetchMock)).toBe(`${BASE}/documents/ocr`);
+    const form = fetchMock.mock.calls[0]![1]!.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.get('model')).toBe('chandra/ocr');
+    // The multipart filename is not observable in this test environment (FormData returns a Blob), so check type and size.
+    expect(form.get('file')).toBeInstanceOf(Blob);
+    expect((form.get('file') as Blob).type).toBe('application/pdf');
+    expect((form.get('file') as Blob).size).toBe(Buffer.from('%PDF-1.4 fake').byteLength);
+    expect(result.content.startsWith('# OCR: doc.pdf (2 pages)')).toBe(true);
+    expect(result.content).toContain('Failed pages: 2 (blank)');
+    expect(host.storeArtifact).not.toHaveBeenCalled();
+  });
+
+  it('says so when no text is found', async () => {
+    await writeFile(path.join(root, 'scan.png'), Buffer.from([0x89, 0x50]));
+    stubFetch(() => json({ page_count: 1, markdown: '', pages: [], failed_pages: [] }));
+    const result = await run('ocr_document', { path: 'scan.png' });
+    expect(result.content).toContain('(no text found)');
+  });
+
+  it('refuses files over the 4 MiB request limit before uploading', async () => {
+    await writeFile(path.join(root, 'big.pdf'), Buffer.alloc(4 * 1024 * 1024));
+    const fetchMock = stubFetch(() => json({}));
+    const result = await run('ocr_document', { path: 'big.pdf' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.content).toBe('ocr_document failed: HTTP 413: OCR input must be under 4 MiB (FreeRouter request limit); split the PDF first.');
+  });
+});
+
+/* ------------------------------------------------------------------ generate_image */
+
+describe('generate_image', () => {
+  const b64 = Buffer.from('jpegbytes').toString('base64');
+
+  it('validates prompt, extension and workspace containment', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    expect((await run('generate_image', { prompt: '', path: 'a.jpg' })).content).toBe('generate_image requires "prompt" and "path".');
+    expect((await run('generate_image', { prompt: 'x', path: 'art/hero.png' })).content).toBe('generate_image writes JPEG; use a .jpg or .jpeg path.');
+    expect((await run('generate_image', { prompt: 'x', path: '../escape.jpg' })).content).toBe('generate_image path escapes the workspace: ../escape.jpg');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not generate or write when the permission gate blocks the call', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    const blocked: ToolExecutionResult = { content: 'Blocked by edit approval', isError: true, recoverable: true };
+    const host = makeHost(blocked);
+    const result = await run('generate_image', { prompt: 'x', path: 'hero.jpg' }, host);
+    expect(result).toBe(blocked);
+    expect(host.gate).toHaveBeenCalledWith(expect.objectContaining({ name: 'generate_image' }), expect.anything(), 'generate_image');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('generates with the default model, writes the JPEG and emits file.created', async () => {
+    const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    const result = await run('generate_image', { prompt: 'a hero', path: 'public/img/hero.jpg' });
+    expect(bodyOf(fetchMock)).toEqual({ model: 'cloudflare/flux-1-schnell', prompt: 'a hero', steps: 4 });
+    expect(await readFile(path.join(root, 'public/img/hero.jpg'), 'utf8')).toBe('jpegbytes');
+    expect(result).toEqual({ content: 'Saved 9 byte JPEG to public/img/hero.jpg (cloudflare/flux-1-schnell).' });
+    expect(runtimeEvents).toEqual([['file.created', { path: 'public/img/hero.jpg', bytes: 9, generatedBy: 'cloudflare/flux-1-schnell' }]]);
+  });
+
+  it('passes a valid size for FLUX.2 models and ignores unknown models', async () => {
+    const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    await run('generate_image', { prompt: 'a', path: 'x.jpeg', model: 'cloudflare/flux-2-dev', size: '1024x768' });
+    expect(bodyOf(fetchMock, 0)).toEqual({ model: 'cloudflare/flux-2-dev', prompt: 'a', size: '1024x768' });
+    await run('generate_image', { prompt: 'b', path: 'y.jpg', model: 'evil/model', size: '1024' });
+    expect(bodyOf(fetchMock, 1)).toEqual({ model: 'cloudflare/flux-1-schnell', prompt: 'b', steps: 4 });
+  });
+
+  it('fails when the response carries no image', async () => {
+    stubFetch(() => json({ data: [] }));
+    const result = await run('generate_image', { prompt: 'a', path: 'none.jpg' });
+    expect(result).toMatchObject({ isError: true, recoverable: true, content: 'generate_image failed: Image generation returned no image.' });
+    await expect(readFile(path.join(root, 'none.jpg'))).rejects.toThrow();
+  });
+
+  // Suspected bug: freeRouterTools.ts runGenerateImage. Only the parent directory is resolved with
+  // resolveWorkspacePath; fs.writeFile then follows a leaf symlink that points outside the workspace.
+  // Expected: the write is refused. Actual: the outside file is overwritten.
+  it('refuses to overwrite a file outside the workspace via a leaf symlink', async () => {
+    const victim = path.join(outside, 'victim.txt');
+    await writeFile(victim, 'original');
+    await symlink(victim, path.join(root, 'link.jpg'));
+    stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    const result = await run('generate_image', { prompt: 'a', path: 'link.jpg' });
+    expect(result.isError).toBe(true);
+    expect(await readFile(victim, 'utf8')).toBe('original');
+  });
+});
+
+/* ------------------------------------------------------------------ decide */
+
+describe('decide', () => {
+  it('requires both question and evidence', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    expect(await run('decide', { question: 'Is it safe?', evidence: '  ' })).toEqual({
+      content: 'decide requires "question" and "evidence".',
+      isError: true,
+      recoverable: true,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns a formatted probability', async () => {
+    const fetchMock = stubFetch(() => json({ answers: [{ type: 'predicate', name: null, probability: 0.73412 }] }));
+    const result = await run('decide', { question: 'Is this change backwards compatible?', evidence: 'Only adds an optional field.' });
+    expect(bodyOf(fetchMock)).toEqual({
+      model: 'fr-decider',
+      input: 'Only adds an optional field.',
+      questions: [{ type: 'predicate', instructions: 'Is this change backwards compatible?' }],
+    });
+    expect(result).toEqual({ content: 'P(yes) = 0.734 for: Is this change backwards compatible?' });
+  });
+
+  it('reports an answer without a probability instead of inventing one', async () => {
+    stubFetch(() => json({ answers: [{ type: 'predicate', name: null }] }));
+    const result = await run('decide', { question: 'q', evidence: 'e' });
+    expect(result.content).toBe('No usable decision returned: {"type":"predicate","name":null}');
+  });
+});
+
+/* ------------------------------------------------------------------ research_web compatibility */
+
+describe('executeResearchWeb', () => {
+  it('requires at least one query, URL or repository', async () => {
+    const result = await executeResearchWeb({ id: 'r', name: 'research_web', input: {} }, makeCtx(), makeHost());
+    expect(result).toEqual({ content: 'research_web requires at least one query, URL, or githubRepo.', isError: true, recoverable: true });
+  });
+
+  it('refuses query or URL research without FreeRouter, but allows a GitHub-only lookup', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    resetKeyPools();
+    const notConfigured = await executeResearchWeb({ id: 'r', name: 'research_web', input: { queries: ['x'] } }, makeCtx(), makeHost());
+    expect(notConfigured).toEqual({ content: 'research_web needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.', isError: true, recoverable: false });
+
+    stubFetch((url) =>
+      url.endsWith('/readme')
+        ? new Response('# Widget\nHello', { status: 200 })
+        : json({ description: 'Widgets', stargazers_count: 42, language: 'TypeScript', default_branch: 'main', pushed_at: '2026-12-01', license: { spdx_id: 'MIT' } }),
+    );
+    const github = await executeResearchWeb({ id: 'r', name: 'research_web', input: { githubRepo: 'https://github.com/acme/widget.git' } }, makeCtx(), makeHost());
+    expect(github.isError).toBeFalsy();
+    expect(github.content).toContain('## GitHub acme/widget');
+    expect(github.content).toContain('Stars 42 · language TypeScript · default branch main');
+    expect(github.content).toContain('license MIT');
+    expect(github.content).toContain('# Widget\nHello');
+  });
+
+  it('reports a GitHub lookup failure as a section and rejects non-repository hosts without a request', async () => {
+    const fetchMock = stubFetch(() => new Response('', { status: 404 }));
+    const missing = await executeResearchWeb({ id: 'r', name: 'research_web', input: { githubRepo: 'https://github.com/acme/missing' } }, makeCtx(), makeHost());
+    expect(missing.content).toContain('(failed: GitHub API 404 for acme/missing)');
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual(['https://api.github.com/repos/acme/missing']);
+
+    const notRepo = await executeResearchWeb({ id: 'r', name: 'research_web', input: { githubRepo: 'https://example.com/notarepo' } }, makeCtx(), makeHost());
+    expect(notRepo.content).toContain('(failed: Not a GitHub owner/repo: https://example.com/notarepo)');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses private URLs inside a batch without stopping the other sections', async () => {
+    const fetchMock = stubFetch(() => json({ url: 'https://example.com/', final_url: 'https://example.com/', title: 'Ok', content: 'public body', truncated: false }));
+    const result = await executeResearchWeb(
+      { id: 'r', name: 'research_web', input: { urls: ['http://127.0.0.1:8080/admin', 'https://example.com/'] } },
+      makeCtx(),
+      makeHost(),
+    );
+    expect(result.content).toContain('(failed: Refusing to fetch a private or local address: 127.0.0.1)');
+    expect(result.content).toContain('## Ok');
+    expect(result.content).toContain('public body');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps queries at four and runs search with read-through and clamped results', async () => {
+    const fetchMock = stubFetch(() => json({ id: 'x', model: 'exa/search', data: [] }));
+    await executeResearchWeb(
+      { id: 'r', name: 'research_web', input: { queries: ['a', 'b', 'c', 'd', 'e'], maxResults: 50 } },
+      makeCtx(),
+      makeHost(),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const body = bodyOf(fetchMock);
+    expect(body).toMatchObject({ num_results: 8, read_results: 2 });
+  });
+});
+
+/* ------------------------------------------------------------------ cancellation */
+
+describe('cancellation', () => {
+  it('rethrows AbortError so the run can stop instead of reporting a tool failure', async () => {
+    const controller = new AbortController();
+    let started!: () => void;
+    const startedP = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const fetchMock = stubFetch(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          started();
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        }),
+    );
+    const pending = run('fetch_url', { url: 'https://example.com/slow' }, makeHost(), controller.signal);
+    await startedP;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
