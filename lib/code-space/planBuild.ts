@@ -27,9 +27,18 @@ export function buildPlanImplementationPrompt(filePath: string): string {
   ].join('\n');
 }
 
+/**
+ * The path in "Build from the approved plan at <path>". Only a file that looks like a plan artifact is
+ * accepted: relative, inside the project, with a .md/.markdown/.json/.txt extension. Ordinary prose such as
+ * "a plan at least for auth" or "plan at 5pm" used to yield "least" / "5pm?", which then blocked the run as
+ * a missing plan artifact, and "../../etc/passwd" was passed through as a candidate path.
+ */
 export function extractBuildPlanPath(prompt: string): string | null {
-  const match = prompt.match(/\bplan at\s+([^\s.][^\s]*|(?:\.{1,2}\/)?[^\s]+|\.agent\/plans\/[^\s]+)/i);
-  const candidate = match?.[1]?.replace(/[),.;:]+$/g, '');
+  const match = prompt.match(/\bplan at\s+([^\s]+)/i);
+  const candidate = match?.[1]?.replace(/^[`'"(]+/, '').replace(/[`'"),;:!?.]+$/g, '');
   if (!candidate) return null;
-  return candidate.replace(/\\/g, '/').replace(/^\/+/, '');
+  const normalized = candidate.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (normalized.split('/').some((segment) => segment === '..' || segment === '')) return null;
+  if (!/\.(md|markdown|json|txt)$/i.test(normalized)) return null;
+  return normalized;
 }
