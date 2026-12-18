@@ -76,6 +76,8 @@ export interface WorkState {
   validationPassed: boolean;
   /** Last tool errors the run has not yet visibly recovered from. */
   openErrors: string[];
+  /** Actions the user refused (or never approved). Losing these lets the model retry what was already declined. */
+  rejections: string[];
   /** The assistant's most recent narration: where it left off and what it meant to do next. */
   lastNote: string;
 }
@@ -89,7 +91,7 @@ export interface WorkState {
  * check has passed since the last edit, and what is still failing.
  */
 export function buildWorkState(messages: ChatMessage[]): WorkState {
-  const state: WorkState = { userMessages: [], editedFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], lastNote: '' };
+  const state: WorkState = { userMessages: [], editedFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '' };
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
   let seenFirstUser = false;
@@ -107,6 +109,12 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
       for (const result of message.toolResults ?? []) {
         const call = calls.get(result.toolCallId);
         if (!call) continue;
+        if (result.isError && /^User rejected |was not approved within/.test(result.content)) {
+          const target = pathsOfCall(call.name, call.input)[0] ?? (typeof call.input.command === 'string' ? clip(call.input.command, 100) : '');
+          const label = `${call.name}${target ? ` ${target}` : ''}`;
+          if (!state.rejections.includes(label)) state.rejections.push(label);
+          continue;
+        }
         const mutating = call.name === 'edit_file' || call.name === 'create_files' || call.name === 'apply_patch';
         if (mutating) {
           const targets = pathsOfCall(call.name, call.input);
@@ -141,6 +149,7 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
     }
   }
   state.openErrors = [...unresolved.values()].slice(-5);
+  state.rejections = state.rejections.slice(-8);
   state.commands = state.commands.slice(-8);
   state.readFiles = state.readFiles.slice(-15);
   state.userMessages = state.userMessages.length > 8 ? [...state.userMessages.slice(0, 2), ...state.userMessages.slice(-6)] : state.userMessages;
@@ -174,6 +183,7 @@ export function structuredCompactSummary(input: {
         : 'Verification: no edits yet.',
     );
     if (work.commands.length) lines.push(`Recent commands:\n${work.commands.map((c) => `- [${c.ok ? 'ok' : 'FAILED'}] ${c.command}${c.note ? ` → ${c.note}` : ''}`).join('\n')}`);
+    if (work.rejections.length) lines.push(`Declined by the user (do not retry unless they ask): ${work.rejections.join('; ')}`);
     if (work.openErrors.length) lines.push(`Unresolved problems:\n${work.openErrors.map((e) => `- ${e}`).join('\n')}`);
     if (work.readFiles.length) lines.push(`Recently read: ${work.readFiles.join(', ')}`);
     if (work.userMessages.length) lines.push(`User messages since the brief (verbatim, clipped):\n${work.userMessages.map((m) => `- ${m}`).join('\n')}`);

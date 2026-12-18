@@ -77,3 +77,28 @@ describe('buildWorkState', () => {
     expect(compacted.messages.some((m) => m.content.includes('Edited so far'))).toBe(true);
   });
 });
+
+describe('declined actions survive compaction (audit C8)', () => {
+  const thread: ChatMessage[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'Clean up the repo' },
+    call('1', 'run_command', { command: 'rm -rf dist coverage' }),
+    result('1', 'User rejected run_command.', true),
+    call('2', 'edit_file', { edits: [{ path: 'src/a.ts', search: 'a', replace: 'b', reason: 'r' }] }),
+    result('2', 'edit_file was not approved within 15 minutes, so it did not run. Continue without it or ask the user.', true),
+    call('3', 'run_command', { command: 'rm -rf dist coverage' }),
+    result('3', 'User rejected run_command.', true),
+  ];
+
+  it('records each refusal once and does not treat it as a failing command', () => {
+    const state = buildWorkState(thread);
+    expect(state.rejections).toEqual(['run_command rm -rf dist coverage', 'edit_file src/a.ts']);
+    expect(state.openErrors).toEqual([]);
+    expect(state.commands).toEqual([]);
+  });
+
+  it('tells the model not to retry them after the thread is compacted', () => {
+    const summary = structuredCompactSummary({ task: 'Clean up the repo', workState: buildWorkState(thread) });
+    expect(summary).toContain('Declined by the user (do not retry unless they ask): run_command rm -rf dist coverage; edit_file src/a.ts');
+  });
+});
