@@ -75,6 +75,12 @@ export function buildStrategyDocument({
   });
 }
 
+/** Upper bound on one run's wall-clock time (CODE_SPACE_MAX_RUN_MS, default 2h) now that a run outlives its request. */
+function maxRunMs(): number {
+  const value = Number(process.env.CODE_SPACE_MAX_RUN_MS);
+  return Number.isFinite(value) && value >= 60_000 ? value : 2 * 60 * 60 * 1000;
+}
+
 export async function POST(req: NextRequest) {
   const body = BodySchema.safeParse(await req.json().catch(() => null));
   if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
@@ -106,10 +112,14 @@ export async function POST(req: NextRequest) {
         writer.write(encodeSseEvent({ type: 'agent_status', status: { id: 'autonomy-clamped', title: 'Autonomy limited by server', detail: clampNote, status: 'warning', createdAt: Date.now() } }));
       }
       try {
+        // The run's lifetime is NOT the HTTP request's: a dropped connection (network blip, reload,
+        // laptop sleep) must not cancel the agent mid-edit. The client reattaches through
+        // /api/code-space/runs/{id}/stream with Last-Event-ID; only the cancel route (Stop) or the
+        // wall-clock cap below ends a run early.
         await agentRuntime.run(
           { ...runRequest, projectRoot: guarded.resolved },
           send,
-          req.signal,
+          AbortSignal.timeout(maxRunMs()),
         );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
