@@ -6,12 +6,13 @@ export const runtime = 'nodejs';
 
 export async function POST(_req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
   const params = await paramsPromise;
+  // `aborted` reports what actually happened: true only when a live run was signalled.
+  const aborted = abortRun(params.runId, 'Run cancelled.');
   try {
-    abortRun(params.runId, 'Run cancelled.');
-    return NextResponse.json({ run: await new RunManager().cancelRun(params.runId), aborted: true });
+    return NextResponse.json({ run: await new RunManager().cancelRun(params.runId), aborted });
   } catch (error) {
-    abortRun(params.runId, 'Run cancelled.');
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error), aborted: true }, { status: 404 });
+    // A live run that has no stored record was still stopped, so that is success; nothing live and nothing stored is a 404.
+    if (aborted) return NextResponse.json({ run: null, aborted });
+    return NextResponse.json({ error: error instanceof Error ? error.message : String(error), aborted }, { status: 404 });
   }
 }
-

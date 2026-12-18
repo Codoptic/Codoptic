@@ -55,6 +55,8 @@ export class RunManager {
   async cancelRun(runId: string): Promise<RunRecord> {
     const run = await this.getRun(runId);
     if (!run) throw new Error(`Run not found: ${runId}`);
+    // A Stop that lands just after the run finished must not rewrite a completed or failed run as cancelled.
+    if (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled') return run;
     const updated: RunRecord = { ...run, status: 'cancelled', completedAt: Date.now(), updatedAt: Date.now() };
     await this.store.upsert('runs', updated);
     await this.events.emit({ type: 'run.cancelled', projectId: run.projectId, sessionId: run.sessionId, runId: run.id, payload: { status: 'cancelled' } });
