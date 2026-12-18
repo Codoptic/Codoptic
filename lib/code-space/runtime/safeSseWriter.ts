@@ -9,6 +9,13 @@ export interface SafeSseWriter {
   readonly closed: boolean;
 }
 
+/**
+ * A comment line sent while a run is quiet (a long model call, a helper agent). Clients and proxies
+ * drop an idle connection: Node's fetch ends a body that is silent for 300 s with "terminated".
+ */
+export const SSE_KEEPALIVE_MS = 15_000;
+export const SSE_KEEPALIVE_FRAME = ': ping\n\n';
+
 export function createSafeSseWriter(controller: ReadableStreamDefaultController<Uint8Array>, signal?: AbortSignal): SafeSseWriter {
   const encoder = new TextEncoder();
   let closed = false;

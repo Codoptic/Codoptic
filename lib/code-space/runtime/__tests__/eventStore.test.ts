@@ -64,3 +64,27 @@ describe('event redaction keeps counts', () => {
     expect(out.accessToken).toBe('[REDACTED]');
   });
 });
+
+describe('JsonlEventStore keep-alive', () => {
+  it('sends a comment frame while a run is quiet and stops after the client leaves', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const store = new JsonlEventStore(tmpDir);
+    await store.append(createAgentEvent({ type: 'run.created', runId: 'run-ka', payload: {} }));
+    const { vi } = await import('vitest');
+    vi.useFakeTimers();
+    try {
+      const abort = new AbortController();
+      const reader = store.stream('run-ka', abort.signal).getReader();
+      const decoder = new TextDecoder();
+      const first = decoder.decode((await reader.read()).value);
+      expect(first).toContain('run.created');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(decoder.decode((await reader.read()).value)).toBe(': ping\n\n');
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await reader.read()).done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
 import type { StoredAgentEvent } from '@/lib/code-space/domain';
 import { createAgentEvent, encodeSseEvent, type AgentEvent, type AgentEventType } from './events';
+import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from './safeSseWriter';
 
 type EventSubscriber = (event: StoredAgentEvent) => void;
 
@@ -111,6 +112,7 @@ export class JsonlEventStore implements EventStore {
     return new ReadableStream({
       start: async (controller) => {
         let closed = false;
+        const timer: { keepAlive?: ReturnType<typeof setInterval> } = {};
         let unsubscribe = () => {};
         // Subscribers run inside append(): a closed client stream must never make an append throw.
         const send = (event: StoredAgentEvent) => {
@@ -119,6 +121,7 @@ export class JsonlEventStore implements EventStore {
             controller.enqueue(encoder.encode(encodeSseEvent(event, String(event.sequence))));
           } catch {
             closed = true;
+            clearInterval(timer.keepAlive);
             unsubscribe();
           }
         };
@@ -128,7 +131,18 @@ export class JsonlEventStore implements EventStore {
         }
         if (closed) return;
         unsubscribe = this.subscribe(runId, send);
+        timer.keepAlive = setInterval(() => {
+          if (closed) return clearInterval(timer.keepAlive);
+          try {
+            controller.enqueue(encoder.encode(SSE_KEEPALIVE_FRAME));
+          } catch {
+            closed = true;
+            clearInterval(timer.keepAlive);
+            unsubscribe();
+          }
+        }, SSE_KEEPALIVE_MS);
         const close = () => {
+          clearInterval(timer.keepAlive);
           unsubscribe();
           if (closed) return;
           closed = true;

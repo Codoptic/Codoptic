@@ -10,7 +10,7 @@ import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { encodeSseEvent } from '@/lib/code-space/runtime/events';
 import { guardPath } from '@/lib/security/pathGuard';
 import { buildPlanImplementationPrompt, extractBuildPlanPath } from '@/lib/code-space/planBuild';
-import { createSafeSseWriter } from '@/lib/code-space/runtime/safeSseWriter';
+import { createSafeSseWriter, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from '@/lib/code-space/runtime/safeSseWriter';
 import { redactSecretText } from '@/lib/security/secrets';
 import { redactOutgoing } from '@/lib/code-space/runtime/redactOutgoing';
 
@@ -100,6 +100,7 @@ export async function POST(req: NextRequest) {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const writer = createSafeSseWriter(controller, req.signal);
+      const keepAlive = setInterval(() => writer.write(SSE_KEEPALIVE_FRAME), SSE_KEEPALIVE_MS);
       let terminalEventSeen = false;
       const send = (raw: AgentSSEEvent) => {
         const event = redactOutgoing(raw);
@@ -131,6 +132,7 @@ export async function POST(req: NextRequest) {
           writer.write(encodeSseEvent({ type: 'agent_error', message: redactSecretText(message), recoverable: true }));
         }
       } finally {
+        clearInterval(keepAlive);
         if (!terminalEventSeen) {
           writer.write(
             encodeSseEvent({
