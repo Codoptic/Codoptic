@@ -1,11 +1,35 @@
 import { getEventStore } from '@/lib/code-space/runtime';
+import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 
 export const runtime = 'nodejs';
+
+const TERMINAL = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.paused']);
 
 export async function GET(req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
   const params = await paramsPromise;
   const lastEventId = req.headers.get('Last-Event-ID') ?? new URL(req.url).searchParams.get('lastEventId') ?? undefined;
-  return new Response(getEventStore().stream(params.runId, req.signal, lastEventId ?? undefined), {
+  const store = getEventStore();
+
+  const events = await store.list(params.runId);
+  const live = getRunAbortSignal(params.runId);
+  const isLive = Boolean(live && !live.aborted);
+  if (!events.length && !isLive) {
+    // Without this an unknown id answered 200 with a stream that never closed, so a client could not tell a typo from a quiet run.
+    return Response.json({ error: `Run not found: ${params.runId}` }, { status: 404 });
+  }
+  const last = events[events.length - 1];
+  if (!isLive && last && !TERMINAL.has(last.type)) {
+    // The server stopped (restart, crash) before this run wrote its ending. Record one so every viewer, now and
+    // later, sees a finished run rather than a stream that stays open and silent.
+    await store.emit({
+      type: 'run.failed',
+      runId: params.runId,
+      projectId: last.projectId,
+      sessionId: last.sessionId,
+      payload: { message: 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.' },
+    });
+  }
+  return new Response(store.stream(params.runId, req.signal, lastEventId ?? undefined), {
     headers: {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -13,4 +37,3 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
     },
   });
 }
-
