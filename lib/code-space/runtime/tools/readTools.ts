@@ -230,7 +230,21 @@ export async function listFiles(
   if (dir !== ctx.root && !dir.startsWith(`${ctx.root}${path.sep}`))
     return { content: 'Path escapes workspace root.', isError: true, recoverable: true };
   const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => null);
-  if (!entries) return { content: `Directory not found: ${rel}`, isError: true, recoverable: true };
+  if (!entries) {
+    // Say where things are instead of a bare miss: models guess "root", "home/user" or "/app" and then
+    // spend turns probing. The top level of the project costs one directory read.
+    const top = await fs.readdir(ctx.root, { withFileTypes: true }).catch(() => []);
+    const shown = top
+      .filter((entry) => !['node_modules', '.git', '.next', 'dist', 'build'].includes(entry.name))
+      .slice(0, 40)
+      .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
+      .join(', ');
+    return {
+      content: `Directory not found: ${rel}. Paths are relative to the project root ("."), which contains: ${shown || '(empty)'}`,
+      isError: true,
+      recoverable: true,
+    };
+  }
   const listing = entries
     .filter((entry) => !['node_modules', '.git', '.next', 'dist', 'build'].includes(entry.name))
     .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
