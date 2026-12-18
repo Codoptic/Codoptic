@@ -63,6 +63,7 @@ import {
 import { createPullRequest, gitCommit } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import type { ToolHost } from './tools/host';
+import { blockedByMode } from './tools/modePolicy';
 
 export {
   type CheckpointSink,
@@ -146,6 +147,8 @@ export class ToolExecutor implements ToolHost {
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     try {
+      const modeBlock = blockedByMode(call.name, ctx.permissionMode);
+      if (modeBlock) return { content: modeBlock, isError: true, recoverable: true };
       switch (call.name) {
         case 'read_file':
           return await readFile(this, call, ctx);

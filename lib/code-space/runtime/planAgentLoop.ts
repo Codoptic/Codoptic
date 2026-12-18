@@ -72,9 +72,8 @@ const PLAN_TERMINAL_TOOL_SPECS: ToolSpec[] = [
 
 /** Read-only Code-mode tools (single-sourced) plus the two Plan terminal tools. */
 export const PLAN_MODE_TOOL_SPECS: ToolSpec[] = [
-  ...CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name)),
+  ...CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name) && spec.name !== 'exit_plan_mode'),
   ...PLAN_TERMINAL_TOOL_SPECS,
-  CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'exit_plan_mode'),
 ].filter((spec): spec is ToolSpec => Boolean(spec));
 
 export function buildPlanSystemPrompt(projectName: string, instructionFiles: string[]): string {

@@ -21,9 +21,7 @@ import {
 } from '../planAgentLoop';
 import { formatConstitution } from '../contextAssembler';
 import { takePausedPlanThread, savePausedPlanThread } from '../planThreadStore';
-import { SubagentRunner } from '../subagentRunner';
-import { tightenAgentSummary, buildPlanFinalResponse } from '../responsePolicy';
-import { runValidationPhase } from './validationPhase';
+import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import { emitTool, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
@@ -178,58 +176,6 @@ export async function finishPlan(
       filesChanged: [],
     });
     emit({ type: 'agent_done', summary: answer, filesChanged: [] });
-    return;
-  }
-
-  if (ctx.planArtifactRequest && ctx.permissionMode === 'code') {
-    const artifact = await emitTool(
-      emit,
-      emitRuntime,
-      'write_plan_artifact',
-      { inspectedFiles: ctx.planArtifactRequest.inspectedFiles },
-      async () =>
-        host.planning.writePlanContent(
-          root,
-          request.sessionId,
-          ctx.planArtifactRequest!.planMarkdown,
-        ),
-    );
-    emit({ type: 'plan_markdown_created', filePath: artifact.filePath, content: artifact.content });
-    loopOptions.tools = (await import('../toolExecutor')).CODE_MODE_TOOL_SPECS;
-    const implemented = await loop.continueWith(
-      'Plan permission released. Implement the accepted plan on this same thread.',
-      ctx,
-      loopOptions,
-    );
-    if (ctx.ledger.size) {
-      const subagentRunner = new SubagentRunner(ctx, session, request.projectName);
-      await runValidationPhase(host, {
-        projectName: request.projectName,
-        root,
-        prompt,
-        runId,
-        todos,
-        validationCommands,
-        ctx,
-        loop,
-        loopOptions,
-        subagentRunner,
-        loopSummary: implemented.summary,
-        emit,
-        emitRuntime,
-        signal,
-      });
-      return;
-    }
-    const answer =
-      tightenAgentSummary(implemented.summary) || `Plan written to ${artifact.filePath}.`;
-    await streamAnswer(answer, emit, emitRuntime);
-    await emitRuntime('run.completed', {
-      status: 'needs_review',
-      phase: 'needs_review',
-      filesChanged: [artifact.filePath],
-    });
-    emit({ type: 'agent_done', summary: answer, filesChanged: [artifact.filePath] });
     return;
   }
 
