@@ -18,7 +18,13 @@ describe('verification helper policy', () => {
     expect(onlyCommentsChanged([])).toBe(false);
   });
 
-  it('runs helpers for ordinary code changes', () => {
-    expect(shouldRunVerificationHelpers('Fix the bug', [{ beforeContent: 'a()', afterContent: 'b()', deleted: false }])).toEqual({ run: true });
+  it('skips helpers for a small change, runs them for a large one or when a review is asked for', () => {
+    const small = [{ beforeContent: 'a()', afterContent: 'b()', deleted: false }];
+    expect(shouldRunVerificationHelpers('Fix the bug', small)).toEqual({ run: false, reason: 'small change (1 file(s), 2 changed line(s))' });
+    expect(shouldRunVerificationHelpers('Fix the bug and review it', small)).toEqual({ run: true });
+    const big = Array.from({ length: 160 }, (_, i) => `line ${i}`).join('\n');
+    expect(shouldRunVerificationHelpers('Add the feature', [{ beforeContent: '', afterContent: big, deleted: false }])).toEqual({ run: true });
+    const many = Array.from({ length: 4 }, () => small[0]!);
+    expect(shouldRunVerificationHelpers('Rename it', many)).toEqual({ run: true });
   });
 });

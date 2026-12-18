@@ -30,8 +30,34 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { loadNestedInstructions } from '../instructionLoader';
 import type { ToolHost } from './host';
 
-/** read_file window when the model gives no range (Claude Code reads up to 2000 lines; we page sooner). */
-export const READ_DEFAULT_LINES = 400;
+/** read_file window when the model gives no range (Claude Code and OpenCode read up to 2000 lines). */
+export const READ_DEFAULT_LINES = 2_000;
+
+/**
+ * read_file output cap in characters (about 12k tokens). Larger than the generic tool cap because a
+ * whole file in one read saves a turn per page; the window still ends on a line boundary and says
+ * where to continue.
+ */
+export const READ_MAX_OUTPUT = 48_000;
+
+const num = (value: unknown): number | undefined => {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+};
+
+/**
+ * Accept the range names models actually send: startLine/endLine, line_start/line_end,
+ * start_line/end_line, and Claude Code's offset (first line) plus limit (line count).
+ * Root Cause vs Logic: unrecognised names were ignored, so a model asking for lines 900-960 got
+ * lines 1-400 and paid another turn.
+ */
+export function normaliseReadRange(input: Record<string, unknown>): { startLine?: number; endLine?: number } {
+  const startLine = num(input.startLine) ?? num(input.line_start) ?? num(input.start_line) ?? num(input.offset) ?? num(input.start);
+  let endLine = num(input.endLine) ?? num(input.line_end) ?? num(input.end_line) ?? num(input.end);
+  const limit = num(input.limit) ?? num(input.lines);
+  if (endLine === undefined && limit !== undefined) endLine = (startLine ?? 1) + Math.max(1, limit) - 1;
+  return { startLine, endLine };
+}
 
 export const READ_MAX_LINE_CHARS = 2_000;
 
@@ -94,8 +120,9 @@ export async function readFile(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const target = str(call.input.path);
+  const target = str(call.input.path) || str(call.input.file_path) || str(call.input.file);
   if (!target) return { content: 'read_file requires "path".', isError: true, recoverable: true };
+  call = { ...call, input: { ...call.input, ...normaliseReadRange(call.input) } };
   const normalized = normalizeContextPath(target);
   if (isSecretFilePath(normalized)) {
     // Root Cause vs Logic: reading .env or key files sent live secrets into the model prompt and
@@ -113,8 +140,10 @@ export async function readFile(
   if (content == null) {
     // Too big to load whole: serve the requested line range by streaming instead of refusing.
     const wantStart = typeof call.input.startLine === 'number' ? Math.max(1, Math.floor(call.input.startLine)) : 1;
-    const wantEnd = typeof call.input.endLine === 'number' ? Math.max(wantStart, Math.floor(call.input.endLine)) : wantStart + READ_DEFAULT_LINES - 1;
-    const range = await readLargeTextRange(ctx.root, target, wantStart, Math.min(wantEnd, wantStart + READ_DEFAULT_LINES * 5 - 1));
+    // Files too big to load whole are streamed in smaller pages that fit the generic output cap.
+    const LARGE_FILE_WINDOW = 400;
+    const wantEnd = typeof call.input.endLine === 'number' ? Math.max(wantStart, Math.floor(call.input.endLine)) : wantStart + LARGE_FILE_WINDOW - 1;
+    const range = await readLargeTextRange(ctx.root, target, wantStart, Math.min(wantEnd, wantStart + LARGE_FILE_WINDOW * 5 - 1));
     if (range) {
       ctx.readFiles.add(normalized);
       await ctx.emitRuntime('file.read', { path: target, range: [range.from, range.to] });
@@ -159,7 +188,7 @@ export async function readFile(
         ? `${raw.slice(0, READ_MAX_LINE_CHARS)}…[line truncated]`
         : raw;
     const entry = `${line}\t${text}`;
-    if (used + entry.length + 1 > MAX_TOOL_OUTPUT - 400 && rendered.length) {
+    if (used + entry.length + 1 > READ_MAX_OUTPUT - 400 && rendered.length) {
       end = line - 1;
       break;
     }

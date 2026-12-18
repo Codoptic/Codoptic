@@ -7,13 +7,14 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'read_file',
     description:
-      'Read a UTF-8 text file from the workspace. Defaults to a 100-line window. Pass startLine/endLine to page. Always read a file before editing it.',
+      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. Read a file before editing it. Call it for several files in one turn when you need them all.',
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string' },
-        startLine: { type: 'number' },
-        endLine: { type: 'number' },
+        path: { type: 'string', description: 'Path relative to the repository root.' },
+        startLine: { type: 'number', description: 'First line to read, 1-based (alias: offset).' },
+        endLine: { type: 'number', description: 'Last line to read (or pass limit, a line count).' },
+        limit: { type: 'number', description: 'How many lines to read from startLine.' },
       },
       required: ['path'],
     },
@@ -622,3 +623,120 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
     'research_web',
   ].includes(spec.name),
 );
+
+/**
+ * Code mode offers a lean core set every turn and loads the rest on demand (Claude Code's deferred
+ * tools, OpenCode's lean core). Fifty tool schemas in every request cost tokens and attention, and a
+ * model picks the right tool more often from a short list. Every registered tool still runs if called;
+ * load_tools only adds its schema to later turns.
+ */
+export const CODE_CORE_TOOL_NAMES: readonly string[] = [
+  'read_file',
+  'glob',
+  'search_text',
+  'list_files',
+  'edit_file',
+  'create_files',
+  'run_command',
+  'job_output',
+  'job_kill',
+  'run_validation_matrix',
+  'todo_write',
+  'ask_clarifying_questions',
+  'spawn_subagent',
+  'research_web',
+  'load_tools',
+  'attempt_completion',
+];
+
+export const ASK_USER_TOOL_SPEC: ToolSpec = {
+  name: 'ask_clarifying_questions',
+  description:
+    'Ask the user 1-4 multiple-choice questions and pause until they answer; the conversation then continues with their answers. Use it only when the request is genuinely ambiguous and a wrong guess would waste real work (which behaviour, which of several plausible targets, a product decision). Do not ask what you can find out by reading the code or decide from its conventions. Ask before editing, not after. Each question has 2-4 options; the user can always type their own answer.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      questions: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 4,
+        items: {
+          type: 'object',
+          properties: {
+            question: { type: 'string', description: 'The complete question, ending with a question mark.' },
+            header: { type: 'string', description: 'A chip label of at most 12 characters, e.g. "Cache store".' },
+            rationale: { type: 'string', description: 'One sentence on why the answer changes the work.' },
+            options: {
+              type: 'array',
+              minItems: 2,
+              maxItems: 4,
+              items: {
+                type: 'object',
+                properties: { label: { type: 'string', description: '1-5 words.' }, description: { type: 'string' } },
+                required: ['label'],
+              },
+            },
+            allowMultiple: { type: 'boolean', description: 'True when several options can apply together.' },
+          },
+          required: ['question', 'options'],
+        },
+      },
+    },
+    required: ['questions'],
+  },
+};
+
+export const LOAD_TOOLS_SPEC: ToolSpec = {
+  name: 'load_tools',
+  description:
+    'Load more tools by name (listed under "More tools" in your instructions) so their full schemas are available from your next turn.',
+  inputSchema: {
+    type: 'object',
+    properties: { names: { type: 'array', items: { type: 'string' } } },
+    required: ['names'],
+  },
+};
+
+const ALL_CODE_SPECS = (): ToolSpec[] => [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL_SPEC, LOAD_TOOLS_SPEC];
+
+/** The specs a Code-mode turn offers: the core set plus any tools loaded so far, in a stable order. */
+export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set()): ToolSpec[] {
+  const wanted = new Set([...CODE_CORE_TOOL_NAMES, ...loaded]);
+  return ALL_CODE_SPECS().filter((spec) => wanted.has(spec.name));
+}
+
+/** True when `name` is a Code-mode tool that load_tools can add. */
+export function isLoadableTool(name: string): boolean {
+  return CODE_MODE_TOOL_SPECS.some((spec) => spec.name === name) && !CODE_CORE_TOOL_NAMES.includes(name);
+}
+
+const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }> = [
+  { label: 'Git and pull requests', match: (name) => name.startsWith('git_') || name === 'create_pull_request' },
+  { label: 'Browser preview (Playwright)', match: (name) => name.startsWith('browser_') },
+  { label: 'Interactive PTY terminal (prompts, REPLs)', match: (name) => name.startsWith('terminal_') },
+  { label: 'Project memory', match: (name) => /memor/.test(name) },
+  { label: 'Saved tool output', match: (name) => name.endsWith('_artifact') },
+];
+
+function firstSentence(text: string): string {
+  const guarded = text.replace(/\b(e\.g|i\.e|etc)\./g, '$1\u2024');
+  const first = (guarded.split(/(?<=[.!?])\s/)[0] ?? guarded).replace(/\u2024/g, '.');
+  return first.length > 120 ? `${first.slice(0, 119)}…` : first;
+}
+
+/** The on-demand tools for the system prompt: families by name, the rest with their first sentence. */
+export function formatOnDemandToolCatalog(): string {
+  const specs = CODE_MODE_TOOL_SPECS.filter(
+    (spec) => !CODE_CORE_TOOL_NAMES.includes(spec.name) && spec.name !== 'read_skill' && spec.name !== 'exit_plan_mode',
+  );
+  const lines: string[] = [];
+  const grouped = new Set<string>();
+  for (const group of CATALOG_GROUPS) {
+    const names = specs.filter((spec) => group.match(spec.name)).map((spec) => spec.name);
+    if (!names.length) continue;
+    names.forEach((name) => grouped.add(name));
+    lines.push(`- ${group.label}: ${names.join(', ')}`);
+  }
+  for (const spec of specs) if (!grouped.has(spec.name)) lines.push(`- ${spec.name}: ${firstSentence(spec.description)}`);
+  return lines.join('\n');
+}

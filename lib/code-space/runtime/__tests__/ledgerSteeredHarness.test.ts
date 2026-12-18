@@ -112,13 +112,18 @@ describe('ledger-steered harness', () => {
     }));
   });
 
-  it('defaults read_file to a 400-line window', async () => {
-    await writeFile(path.join(tmpDir, 'big.ts'), Array.from({ length: 1000 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
+  it('defaults read_file to a 2000-line window and accepts offset/limit and line_start/line_end', async () => {
+    await writeFile(path.join(tmpDir, 'big.ts'), Array.from({ length: 2500 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
     const executor = new ToolExecutor();
+    const lines = (content: string) => content.split('\n').filter((line) => /^\d+\t/.test(line));
     const result = await executor.execute({ id: 'r1', name: 'read_file', input: { path: 'big.ts' } }, context());
-    const numbered = result.content.split('\n').filter((line) => /^\d+\t/.test(line));
-    expect(numbered.length).toBe(400);
-    expect(result.content).toContain('continue with startLine=401');
+    expect(lines(result.content).length).toBe(2000);
+    expect(result.content).toContain('continue with startLine=2001');
+    const window = await executor.execute({ id: 'r2', name: 'read_file', input: { path: 'big.ts', offset: 900, limit: 61 } }, context());
+    expect(lines(window.content)[0]).toBe('900\tline 900');
+    expect(lines(window.content)).toHaveLength(61);
+    const snake = await executor.execute({ id: 'r3', name: 'read_file', input: { path: 'big.ts', line_start: '10', line_end: 12 } }, context());
+    expect(lines(snake.content)).toEqual(['10\tline 10', '11\tline 11', '12\tline 12']);
   });
 
   it('fails closed on stale hash apply', async () => {

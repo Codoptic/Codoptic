@@ -1,3 +1,4 @@
+import { CODE_CORE_TOOL_NAMES, isLoadableTool } from './tools/specs';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
   executeResearchWeb,
@@ -105,13 +106,33 @@ export const SHELL_ALIASES = new Set([
 /** Name the tool the model almost certainly meant, instead of telling it only that its guess was wrong. */
 export function unknownToolMessage(name: string): string {
   if (SHELL_ALIASES.has(name.toLowerCase())) {
-    return `Unknown tool "${name}". There is no shell tool: run one program with run_command {command, args} (for example command "npm", args ["test"]). Other tools: read_file, search_text, list_files, edit_file, create_files.`;
+    return `Unknown tool "${name}". The shell tool is run_command {command: "<a bash command line>"}, e.g. "npm test 2>&1 | tail -40". Read, search and edit files with read_file, search_text, glob and edit_file.`;
   }
-  return `Unknown tool "${name}". Use one of the provided tools; the common ones are read_file, search_text, list_files, edit_file, create_files, run_command.`;
+  return `Unknown tool "${name}". Use one of the provided tools (read_file, glob, search_text, edit_file, create_files, run_command), or load_tools for one listed under "More tools".`;
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'read_artifact', 'grep_artifact', 'job_output']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools']);
+
+/** Code mode: add on-demand tools' schemas to the following turns. */
+function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
+  const names = (Array.isArray(call.input.names) ? call.input.names : [call.input.names])
+    .filter((name): name is string => typeof name === 'string')
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const loaded = names.filter(isLoadableTool);
+  const unknown = names.filter((name) => !isLoadableTool(name) && !CODE_CORE_TOOL_NAMES.includes(name));
+  ctx.loadedTools ??= new Set();
+  for (const name of loaded) ctx.loadedTools.add(name);
+  if (!loaded.length) {
+    return {
+      content: unknown.length ? `No such tool: ${unknown.join(', ')}. Pick names from the "More tools" list.` : 'Those tools are already available.',
+      isError: unknown.length > 0,
+      recoverable: true,
+    };
+  }
+  return { content: `Loaded ${loaded.join(', ')}; available from your next turn.${unknown.length ? ` Unknown: ${unknown.join(', ')}.` : ''}` };
+}
 
 export class ToolExecutor implements ToolHost {
   constructor(
@@ -251,6 +272,8 @@ export class ToolExecutor implements ToolHost {
           return await spawnSubagentTool(this, call, ctx);
         case 'ask_clarifying_questions':
           return askClarifyingQuestions(this, call, ctx);
+        case 'load_tools':
+          return loadTools(call, ctx);
         case 'write_plan_artifact':
           return writePlanArtifactTool(this, call, ctx);
         case 'todo_write':

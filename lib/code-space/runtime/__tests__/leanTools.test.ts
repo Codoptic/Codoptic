@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { buildCodeSystemPrompt } from '../codeAgentLoop';
+import { ToolExecutor } from '../toolExecutor';
+import { CODE_CORE_TOOL_NAMES, codeModeToolSpecs, formatOnDemandToolCatalog } from '../tools/specs';
+import type { CodeAgentContext } from '../tools/context';
+
+describe('lean core tools with on-demand loading', () => {
+  it('offers the core set, then adds tools that load_tools loaded', async () => {
+    const core = codeModeToolSpecs().map((spec) => spec.name);
+    expect(core).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'run_command', 'ask_clarifying_questions', 'load_tools']));
+    expect(core).not.toContain('browser_open');
+    expect(core.length).toBe(CODE_CORE_TOOL_NAMES.length);
+
+    const ctx = { loadedTools: undefined } as unknown as CodeAgentContext;
+    const result = await new ToolExecutor().execute({ id: 'l1', name: 'load_tools', input: { names: ['browser_open', 'git_diff', 'nope'] } }, ctx);
+    expect(result.content).toMatch(/Loaded browser_open, git_diff/);
+    expect(result.content).toMatch(/Unknown: nope/);
+    const next = codeModeToolSpecs(ctx.loadedTools).map((spec) => spec.name);
+    expect(next).toEqual(expect.arrayContaining(['browser_open', 'git_diff']));
+  });
+
+  it('lists every on-demand tool in the prompt, and gives one identity without the skill catalogue', () => {
+    const catalog = formatOnDemandToolCatalog();
+    expect(catalog).toMatch(/Git and pull requests: .*git_diff/);
+    expect(catalog).toMatch(/- semantic_search: Find the code most relevant to a natural-language question \(e\.g\. /);
+    const prompt = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local');
+    expect(prompt.match(/You are /g)).toHaveLength(1);
+    expect(prompt).not.toMatch(/read_skill|Skill catalog|v3\.2/);
+    expect(prompt).toContain('ask_clarifying_questions');
+    expect(prompt).toContain('AGENTS.md');
+  });
+});

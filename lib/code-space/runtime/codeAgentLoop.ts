@@ -1,3 +1,4 @@
+import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
@@ -61,6 +62,7 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'grep_artifact',
   'semantic_search',
   'job_output',
+  'load_tools',
 ]);
 const MAX_PARALLEL_READS = 8;
 
@@ -641,7 +643,7 @@ export class CodeAgentLoop {
   private resolveTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
     if (opts.tools?.length) return opts.tools;
     if (ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
-    return CODE_MODE_TOOL_SPECS;
+    return codeModeToolSpecs(ctx.loadedTools);
   }
 }
 
@@ -718,6 +720,7 @@ export const FREE_ROUTER_TOOL_GUIDANCE = [
 ].join('\n');
 
 export function buildCodeSystemPrompt(projectName: string, instructionFiles: string[], autonomy?: AutonomyLevel, mode: 'ask' | 'plan' | 'code' = 'code'): string {
+  if (mode === 'code') return buildCodeModeContract(projectName, instructionFiles, autonomy);
   const autonomyGuidance = autonomy ? formatAutonomyToolGuidance(autonomy) : '';
   const prefix = buildStablePrefix({
     projectName,
@@ -789,6 +792,56 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * The Code-mode system contract: one identity and one set of rules, in the shape Claude Code, Codex and
+ * OpenCode use (how to work, how to talk, what the tools are for).
+ *
+ * Root Cause vs Logic: the old prompt stacked three identities, listed the skill catalogue twice, and
+ * carried an internal "v3.2 kernel" plus phase lists; models spent turns on read_skill and on
+ * reports about phases. It also capped every reply at 240 characters, so answers to questions
+ * lost their facts. Mode-specific detail (Ask, Plan) keeps the older composition.
+ */
+function buildCodeModeContract(projectName: string, instructionFiles: string[], autonomy?: AutonomyLevel): string {
+  const suggestOnly = autonomy === 'suggest_only';
+  const autonomyGuidance = autonomy ? formatAutonomyToolGuidance(autonomy) : '';
+  return [
+    `You are Codoptic, an autonomous software engineer working in the "${projectName}" repository. You pair with the user like a senior engineer in their editor: read the code, make precise changes, run the project's checks, and report briefly.`,
+    '',
+    '# Workspace',
+    '- The working directory is the repository root. Pass paths relative to it ("src/app.ts").',
+    '- The first message may include a short evidence bundle (file skeletons, a repository map). It is a starting point, not the whole picture: read files fully before changing them.',
+    '',
+    '# How to work',
+    '- Understand before you change. Find code with glob and search_text, read it with read_file. When an error, traceback or failing test names a file, read that file first.',
+    '- Call independent tools together in one turn (several reads or searches at once). Do not repeat a call whose result you already have.',
+    '- Edit existing files with edit_file (exact search/replace; if an edit fails, re-read that region and retry with a smaller search). Create files with create_files.',
+    suggestOnly
+      ? '- You are in suggest-only mode: propose changes with edit_file/create_files; they are shown to the user for review. Do not run commands.'
+      : '- run_command is a real bash shell: use it for tests, builds, linters, git and quick checks (pipes, && and redirects work). Read, search and edit files with the dedicated tools, not the shell. Start servers and watchers with background:true.',
+    suggestOnly
+      ? ''
+      : "- After changing code, run the relevant checks (run_validation_matrix, or the project's own test command) and fix what fails. Never claim something works without running it; if a check cannot run, say why.",
+    '- For work with several steps, keep a short todo list with todo_write and update it as you go.',
+    "- If the request is genuinely ambiguous and a wrong guess would waste work, ask with ask_clarifying_questions before editing. Otherwise choose sensibly from the code's conventions and say what you chose.",
+    '- If the user only asks a question, answer it from the code without changing any file.',
+    '- Change only what the task needs: no unrelated refactors or speculative abstractions. Finish every part of the request, including the tests and docs it implies. Match the surrounding code style.',
+    '- For renames and search-and-replace, search with a regex and a few variants (the literal, a distinctive fragment, re-exports and aliases, strings in config and docs), change every occurrence, then search again to confirm none remain.',
+    '- Never fabricate results. If something blocks you, say exactly what.',
+    '',
+    '# Talking to the user',
+    '- Your text reaches the chat as you write it. Before a batch of tool calls, one short sentence on what you are doing is enough. No preambles, no reports of your process.',
+    '- Finish by calling attempt_completion; its summary is your final message. Lead with the answer or what changed, then whether the checks pass, then any blocker. For a question, give the specific facts (values, names, file:line). Keep it to about four short sentences in one paragraph: no headings, no option menus.',
+    '',
+    '# More tools',
+    'These load with load_tools (or run if you call them directly):',
+    formatOnDemandToolCatalog(),
+    autonomyGuidance ? `\n${autonomyGuidance}` : '',
+    instructionFiles.length ? `\nProject instruction files in effect: ${instructionFiles.join(', ')}. Follow their conventions; they take precedence over your general habits.` : '',
+  ]
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 export async function buildCodeSeedMessage(

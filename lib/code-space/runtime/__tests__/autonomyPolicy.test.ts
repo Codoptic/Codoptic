@@ -40,6 +40,7 @@ describe('buildCodeSystemPrompt autonomy guidance', () => {
   it('embeds confirm-mode tool policy in the code system prompt', () => {
     const prompt = buildCodeSystemPrompt('demo', [], 'suggest_only');
     expect(prompt).toContain('Autonomy policy (Confirm / suggest_only');
-    expect(prompt).toContain('Propose source edits and file creations with edit_file/create_files only');
+    expect(prompt).toContain('propose changes with edit_file/create_files');
+    expect(prompt).not.toContain('run_command is a real bash shell');
   });
 });

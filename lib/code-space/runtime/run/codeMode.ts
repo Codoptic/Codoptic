@@ -39,7 +39,6 @@ import { SubagentRunner } from '../subagentRunner';
 import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
 import { RunWorker } from '../runWorker';
 import { addWorktree, removeWorktree } from '../worktreeManager';
-import { resolveExposedToolSpecs } from '../mcpRuntime';
 import { recordRewindSnapshot } from '../rewindStore';
 import { type DelegationReport } from '../delegationPlanner';
 import { savePendingValidation } from '../pendingValidation';
@@ -258,10 +257,7 @@ async function runCode(
     return `Persisted ${persisted.packages.length} package(s); worker completed ${results.length}.`;
   };
   // MCP servers are not offered until a real transport exists (a repo's mcp.json is untrusted).
-  loopOptions.tools = resolveExposedToolSpecs(
-    (await import('../toolExecutor')).CODE_MODE_TOOL_SPECS,
-    [],
-  );
+  // Code mode leaves loopOptions.tools unset: each turn offers the lean core set plus loaded tools.
   recordRewindSnapshot({
     id: `rewind:${runId}:start`,
     runId,
@@ -341,8 +337,31 @@ async function runCode(
 
   let loopResult = await loop.run(ctx, loopOptions);
 
+  // The model asked the user (ask_clarifying_questions): pause here. The thread is saved when this run
+  // ends, and the answer arrives as the next message in the same conversation.
+  if (loopResult.stopReason === 'awaiting_user' && ctx.planClarification?.questions.length) {
+    const changed = Array.from(ledger.keys());
+    await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
+    emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
+    const answer = 'Pick an answer below (or type your own) and I will carry on from here.';
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', { status: 'awaiting_review', phase: 'awaiting_clarification', filesChanged: changed });
+    emit({ type: 'agent_done', summary: answer, filesChanged: changed });
+    return;
+  }
+
+  // The model finished cleanly without touching files: a question answered, or nothing to change.
+  // Claude Code-style: trust that, show the model's answer in full, and do not push it back into
+  // "recall more files" loops or report it as a failed implementation.
+  const answeredWithoutEdits = () =>
+    loopResult.completed &&
+    loopResult.success !== false &&
+    ctx.editFailures.size === 0 &&
+    ledger.size === 0 &&
+    ctx.proposedFiles.size === 0;
   const MAX_CONTEXT_RECALL_ESCALATIONS = 2;
   for (let attempt = 0; attempt < MAX_CONTEXT_RECALL_ESCALATIONS; attempt += 1) {
+    if (answeredWithoutEdits()) break;
     if (
       ledger.size > 0 ||
       ctx.proposedFiles.size > 0 ||
@@ -468,6 +487,16 @@ async function runCode(
       filesChanged: directoriesChanged,
     });
     emit({ type: 'agent_done', summary: answer, filesChanged: directoriesChanged });
+    return;
+  }
+
+  if (ledger.size === 0 && answeredWithoutEdits()) {
+    const answer = sanitizeAgentDisplayText(loopResult.summary.trim()) || loopResult.summary.trim() || 'Done; no files needed changing.';
+    contextLedger.add({ kind: 'decision', summary: 'answered without file changes', status: 'passed' });
+    await host.coworking.persistLedger(runId, contextLedger);
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', { status: 'verified', phase: 'answered', filesChanged: [] });
+    emit({ type: 'agent_done', summary: answer, filesChanged: [] });
     return;
   }
 

@@ -92,6 +92,8 @@ export interface CodeAgentContext {
   checkpoints: FileCheckpoint[];
   /** Plan mode: clarifying questions the model asked (terminal — pauses the run). */
   planClarification?: { questions: CodeSpaceClarifyingQuestion[] };
+  /** Code mode: on-demand tools whose schemas load_tools added to later turns. */
+  loadedTools?: Set<string>;
   /** Plan mode: the finalized plan artifact the model authored (terminal). */
   planArtifactRequest?: {
     planMarkdown: string;

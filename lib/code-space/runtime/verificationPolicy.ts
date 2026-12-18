@@ -1,9 +1,14 @@
 /**
  * Decides whether a Code run spawns its verification helpers (the test-writer and the clean-context
- * critic) after validation. They cost minutes, so they are skipped when the user asked for no helpers
- * or the change cannot alter behaviour (only comments and blank lines changed). Repository validation
- * still runs either way.
+ * critic) after validation. Each costs several model turns (minutes on a slow provider), and the agent
+ * already ran the project's checks itself, so they run only for large changes or when the user asks for
+ * a review. Claude Code, Codex and Cursor do not add a second agent to every small edit either.
+ * Repository validation still runs either way.
  */
+const ASKED_FOR_REVIEW = /\b(?:review|double[- ]check|second opinion|critique|audit)\b/i;
+/** A change touching this many files, or this many changed lines, is large enough to earn a second look. */
+export const LARGE_CHANGE_FILES = 4;
+export const LARGE_CHANGE_LINES = 150;
 const OPT_OUT = /\b(?:do not|don't|dont|no|without)\s+(?:spawn(?:ing)?\s+|use\s+|using\s+|any\s+)*(?:helpers?|sub-?agents?)\b/i;
 const COMMENT_LINE = /^\s*(?:$|\/\/|#|\/\*|\*|<!--|--\s|;)/;
 
@@ -33,11 +38,24 @@ export function onlyCommentsChanged(files: ChangedFile[]): boolean {
 export function shouldRunVerificationHelpers(prompt: string, files: ChangedFile[]): { run: boolean; reason?: string } {
   if (userOptedOutOfHelpers(prompt)) return { run: false, reason: 'the request asked for no helpers' };
   if (onlyCommentsChanged(files)) return { run: false, reason: 'only comments or blank lines changed' };
-  return { run: true };
+  if (ASKED_FOR_REVIEW.test(prompt)) return { run: true };
+  const lines = files.reduce((total, file) => total + changedLineCount(file), 0);
+  if (files.length >= LARGE_CHANGE_FILES || lines >= LARGE_CHANGE_LINES) return { run: true };
+  return { run: false, reason: `small change (${files.length} file(s), ${lines} changed line(s))` };
 }
 
 function countLines(text: string): Map<string, number> {
   const counts = new Map<string, number>();
   for (const line of text.split(/\r?\n/)) counts.set(line, (counts.get(line) ?? 0) + 1);
   return counts;
+}
+
+/** Added plus removed lines (multiset line diff). */
+export function changedLineCount(file: ChangedFile): number {
+  const before = countLines(file.beforeContent);
+  const after = countLines(file.deleted ? '' : file.afterContent);
+  let changed = 0;
+  for (const [line, n] of after) changed += Math.max(0, n - (before.get(line) ?? 0));
+  for (const [line, n] of before) changed += Math.max(0, n - (after.get(line) ?? 0));
+  return changed;
 }

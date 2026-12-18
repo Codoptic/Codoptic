@@ -198,6 +198,56 @@ describe('AgentRuntime workflow contracts', () => {
     expect(seenMessages()[0] ?? '').not.toContain('ZEBRA-ANSWER');
   });
 
+  it('code mode pauses on a question and continues the same thread with the answer', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-ask-user-'));
+    await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ scripts: {} }), 'utf8');
+    const base = {
+      sessionId: 'session-ask-user',
+      projectRoot: tmpDir,
+      projectName: 'demo',
+      mode: 'code' as const,
+      model: 'test',
+      providerId: 'openai' as const,
+      apiKey: 'test-key',
+      openTabs: [],
+      toolBudget: 20,
+      autonomy: 'auto_safe_tools' as const,
+      attachments: [],
+    };
+    mockedTurn.mockResolvedValueOnce(
+      turn({
+        toolCalls: [{
+          id: 'q1',
+          name: 'ask_clarifying_questions',
+          input: { questions: [{ question: 'Which cache store?', header: 'Cache', options: [{ label: 'In memory' }, { label: 'Redis' }] }] },
+        }],
+      }),
+    );
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run({ ...base, messages: [{ role: 'user', content: 'Add caching.' }] }, (event) => {
+      events.push(event);
+    });
+    expect(events.some((event) => event.type === 'clarifying_questions_created')).toBe(true);
+    expect(events.find((event) => event.type === 'agent_done')).toBeTruthy();
+
+    mockedTurn.mockReset();
+    mockedTurn.mockResolvedValue(turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Nothing to cache yet.' } }] }));
+    await new AgentRuntime().run(
+      {
+        ...base,
+        messages: [
+          { role: 'user', content: 'Add caching.' },
+          { role: 'assistant', content: 'Pick an answer below.' },
+          { role: 'user', content: 'Plan clarification answers:\n\n1. Which cache store?\nAnswer: In memory' },
+        ],
+      },
+      () => {},
+    );
+    const thread = JSON.stringify(mockedTurn.mock.calls[0]?.[1] ?? []);
+    expect(thread).toContain('Which cache store?');
+    expect(thread).toContain('Answer: In memory');
+  });
+
   it('plan mode requires a provider key and reports needs_review when none is configured', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-nokey-'));
     await writeFile(path.join(tmpDir, 'app.ts'), 'export function run() { return true; }\n', 'utf8');

@@ -691,9 +691,9 @@ describe('read_file limits', () => {
     const bin = await new ToolExecutor().execute(call('read_file', { path: 'img.bin' }), makeContext([]));
     expect(bin.isError).toBe(true);
     expect(bin.content).toMatch(/binary/);
-    await writeFile(path.join(tmpDir, 'long.ts'), Array.from({ length: 1000 }, (_, i) => `const v${i} = ${i};`).join('\n'), 'utf8');
+    await writeFile(path.join(tmpDir, 'long.ts'), Array.from({ length: 2400 }, (_, i) => `const v${i} = ${i};`).join('\n'), 'utf8');
     const page = await new ToolExecutor().execute(call('read_file', { path: 'long.ts' }), makeContext([]));
-    expect(page.content).toMatch(/continue with startLine=401/);
+    expect(page.content).toMatch(/continue with startLine=2001/);
   });
 });
 
