@@ -26,6 +26,7 @@ import { finishAsk } from './run/askMode';
 import { finishPlan } from './run/planMode';
 import { finishCode } from './run/codeMode';
 import { resumeValidation } from './run/validationPhase';
+import { ensureAgentStateExcluded } from './localGitExclude';
 import type { RuntimeHost } from './run/host';
 
 export {
@@ -123,6 +124,7 @@ export class AgentRuntime implements RuntimeHost {
       return;
     }
 
+    await ensureAgentStateExcluded(root);
     const emitRuntime = async (type: AgentEventType, payload: unknown) => {
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
