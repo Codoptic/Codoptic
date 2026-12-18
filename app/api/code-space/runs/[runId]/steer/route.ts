@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
-import { abortRun } from '@/lib/code-space/runtime/runAbortRegistry';
+import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { getEventStore } from '@/lib/code-space/runtime';
 
 export const runtime = 'nodejs';
@@ -15,6 +15,12 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   const params = await paramsPromise;
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
+  // Steering a run that is not live used to return 200 and park the text in memory forever, so the UI
+  // believed the agent had heard it. Only an active run can be steered.
+  const live = getRunAbortSignal(params.runId);
+  if (!live || live.aborted) {
+    return NextResponse.json({ error: 'This run is not active, so it cannot be steered. Send your message as a new task.' }, { status: 404 });
+  }
   const message = enqueueSteer(params.runId, parsed.data.text, parsed.data.mode);
   if (parsed.data.mode === 'interrupt') abortRun(params.runId, parsed.data.text);
   await getEventStore().emit({ type: 'user.steering', runId: params.runId, payload: message });

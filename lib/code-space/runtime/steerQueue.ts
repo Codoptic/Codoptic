@@ -28,6 +28,11 @@ export function drainSteerQueue(runId: string): SteerMessage[] {
   return items.filter((item) => item.text);
 }
 
+/** Drop anything still queued for a run that has ended, so it cannot leak or reach a later run. */
+export function clearSteerQueue(runId: string): void {
+  queues.delete(runId);
+}
+
 export function peekSteerQueue(runId: string): SteerMessage[] {
   return [...(queues.get(runId) ?? [])];
 }

@@ -27,6 +27,7 @@ import { finishPlan } from './run/planMode';
 import { finishCode } from './run/codeMode';
 import { resumeValidation } from './run/validationPhase';
 import { ensureAgentStateExcluded } from './localGitExclude';
+import { clearSteerQueue } from './steerQueue';
 import type { RuntimeHost } from './run/host';
 
 export {
@@ -283,6 +284,7 @@ export class AgentRuntime implements RuntimeHost {
     } finally {
       releaseWorkspaceLock(root, runId);
       clearRunAbort(runId);
+      clearSteerQueue(runId);
       clearSessionApprovals(runId);
     }
   }
