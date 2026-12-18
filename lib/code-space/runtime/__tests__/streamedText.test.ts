@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { streamAnswer } from '../run/shared';
-import { noteShownText } from '../streamedText';
+import { noteShownText, unshownRemainder } from '../streamedText';
 
 describe('final answer is not printed twice', () => {
   it('skips the text the model already streamed, and prints a different answer as a new message', async () => {
@@ -17,5 +17,21 @@ describe('final answer is not printed twice', () => {
     const deltas = events.filter((e): e is Extract<AgentSSEEvent, { type: 'text_delta' }> => e.type === 'text_delta');
     expect(deltas[0]?.newMessage).toBe(true);
     expect(deltas.map((d) => d.delta).join('')).toBe('Changed 2 files; 14 tests pass.');
+  });
+});
+
+describe('unshownRemainder', () => {
+  it('keeps only the sentences the model did not already say', () => {
+    const emit = {};
+    noteShownText(emit, 'Fixed the stacked discount bug in `src/discounts.mjs`. Tests pass.');
+    const answer = 'Fixed the stacked discount bug in `src/discounts.mjs`. Tests pass. Updated 1 file in shop: `src/discounts.mjs`. Validation: 1 passed.';
+    expect(unshownRemainder(emit, answer)).toBe('Updated 1 file in shop: `src/discounts.mjs`. Validation: 1 passed.');
+  });
+
+  it('returns the whole answer when nothing was shown, and nothing when all of it was', () => {
+    expect(unshownRemainder({}, 'Done. Validation: 1 passed.')).toBe('Done. Validation: 1 passed.');
+    const emit = {};
+    noteShownText(emit, 'Done. Validation: 1 passed.');
+    expect(unshownRemainder(emit, 'Done.\n\nValidation: 1 passed.')).toBe('');
   });
 });

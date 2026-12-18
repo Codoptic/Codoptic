@@ -59,7 +59,7 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
     const fileList = input.files.slice(0, 3).map((file) => `\`${file.path}\``);
     const suffix = input.files.length > fileList.length ? `, and ${input.files.length - fileList.length} more` : '';
     lines.push(
-      `Updated ${input.files.length} file${input.files.length === 1 ? '' : 's'} in ${input.projectName}: ${formatList(fileList)}${suffix}. Code changes are written through the checkpointed patch pipeline when accepted or auto-apply succeeds.`,
+      `Updated ${input.files.length} file${input.files.length === 1 ? '' : 's'} in ${input.projectName}: ${formatList(fileList)}${suffix}.`,
     );
   } else {
     lines.push(

@@ -8,7 +8,7 @@ import { GitManager } from '../gitManager';
 import { createHash } from 'node:crypto';
 import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schemas';
 import type { CodeAgentContext } from '../tools/context';
-import { noteShownText, wasAlreadyShown } from '../streamedText';
+import { noteShownText, unshownRemainder, wasAlreadyShown } from '../streamedText';
 
 export async function emitTool<T>(
   emit: AgentRuntimeEmit,
@@ -47,9 +47,11 @@ export async function streamAnswer(
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
 ) {
   // Skip re-printing words the model already streamed as its last turn; agent_done still carries them.
-  if (!wasAlreadyShown(emit, answer)) {
+  // Print only the sentences it did not say (files changed, validation), as Claude Code would.
+  const remainder = wasAlreadyShown(emit, answer) ? '' : unshownRemainder(emit, answer);
+  if (remainder) {
     let first = true;
-    for (const chunk of chunkText(answer)) {
+    for (const chunk of chunkText(remainder)) {
       emit({ type: 'text_delta', delta: chunk, newMessage: first || undefined });
       first = false;
       await emitRuntime('message.assistant.delta', { text: chunk });
