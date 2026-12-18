@@ -150,6 +150,21 @@ describe('analyzeRelevantFiles', () => {
     expect(mockedChat).toHaveBeenCalledTimes(9);
   });
 
+  it('keeps going when one file never produces valid output, using a signature summary for it', async () => {
+    vi.useFakeTimers();
+    mockedChat.mockImplementation(async (_session, messages) =>
+      JSON.stringify(messages).includes('lib/a/bad.ts') ? '{"role": 42}' : validSummary,
+    );
+
+    const pending = analyzeRelevantFiles(input([relevance('lib/a/good.ts'), relevance('lib/a/bad.ts')]));
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(result.summaries.map((s) => s.path).sort()).toEqual(['lib/a/bad.ts', 'lib/a/good.ts']);
+    expect(result.summaries.find((s) => s.path === 'lib/a/bad.ts')?.depth).toBe('signature');
+    expect(events.some((e) => e.type === 'log' && e.level === 'warn' && /Could not summarise lib\/a\/bad\.ts/.test(e.message))).toBe(true);
+  });
+
   it('propagates a non-retryable provider failure and emits no completion stage', async () => {
     mockedChat.mockRejectedValue(new Error('invalid api key'));
 

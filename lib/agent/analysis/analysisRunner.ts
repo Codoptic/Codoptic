@@ -107,6 +107,8 @@ export async function analyzeRelevantFiles(input: AnalyzeRelevantFilesInput): Pr
 
   const planned = assignments.filter((assignment) => isAnalyzedDepth(assignment.depth));
   let done = 0;
+  let fallbacks = 0;
+  let firstFailure: unknown;
   const summaries = (
     await adaptiveMap(
       planned,
@@ -136,10 +138,32 @@ export async function analyzeRelevantFiles(input: AnalyzeRelevantFilesInput): Pr
       async (assignment, _index, control) => {
         if (input.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const retry = input.onRetry(`summarize:${formatDepth(assignment.depth)}`);
-        const result = await summarizeAssignment(input, budget, assignment, (notice) => {
-          retry(notice);
-          control.onRetry(notice);
-        });
+        let result: AnalyzedSummary | null;
+        try {
+          result = await summarizeAssignment(input, budget, assignment, (notice) => {
+            retry(notice);
+            control.onRetry(notice);
+          });
+        } catch (error) {
+          if (input.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+          // One file the model cannot summarise (output that never validates, a persistent provider error on
+          // that request) must not fail the whole analysis: fall back to the model-free signature summary.
+          const file = assignment.relevance.file;
+          fallbacks += 1;
+          firstFailure ??= error;
+          input.send({
+            type: 'log',
+            stage: 'summarize',
+            level: 'warn',
+            message: `Could not summarise ${file.path} (${error instanceof Error ? error.message : String(error)}); using a signature summary instead.`,
+          });
+          const text = await readRepoFile(input.repoMap.root, file.path, 48_000).catch(() => '');
+          result = {
+            path: file.path,
+            depth: 'signature',
+            summary: createSignatureSummary(file, text, input.importGraph, input.repoContext),
+          };
+        }
         done++;
         input.send({
           type: 'stage',
@@ -152,6 +176,9 @@ export async function analyzeRelevantFiles(input: AnalyzeRelevantFilesInput): Pr
       },
     )
   ).filter((summary): summary is AnalyzedSummary => Boolean(summary));
+
+  // Every file failing is a systemic fault (bad key, provider down), not one awkward file: surface it.
+  if (planned.length > 0 && fallbacks === planned.length) throw firstFailure;
 
   const digest = buildAnalysisDigest({
     budget,

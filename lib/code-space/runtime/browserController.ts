@@ -1,3 +1,4 @@
+import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/artifacts';
@@ -47,6 +48,14 @@ export class BrowserController {
     page.on('requestfailed', (request) => {
       session.networkErrors.push(`${request.method()} ${request.url()} ${request.failure()?.errorText ?? 'failed'}`);
       session.lastActiveAt = Date.now();
+    });
+    // Vet every request the page makes, not only the first URL: a redirect or a subresource can point at
+    // file: or a cloud-metadata address. data:, blob: and about: carry no network or disk access.
+    await page.route('**/*', async (route) => {
+      const target = route.request().url();
+      if (/^(data|blob|about):/i.test(target) || checkOutboundModelUrl(target).ok) return route.continue();
+      session.networkErrors.push(`BLOCKED ${target}`);
+      return route.abort('blockedbyclient');
     });
     this.sessions.set(id, session);
     try {
