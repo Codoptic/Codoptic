@@ -24,6 +24,11 @@ export interface SessionThread {
    * same number or fewer means the user rewound or edited an earlier prompt, so the thread is stale.
    */
   userMessageCount?: number;
+  /**
+   * Files a run changed before it paused to ask the user. The answer starts a new run, which reloads
+   * them so its changed-file list and completion checks still cover them.
+   */
+  pendingChanges?: Array<{ path: string; beforeContent: string; existedBefore: boolean }>;
 }
 
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -38,9 +43,15 @@ function threadPath(sessionId: string): string {
 }
 
 export async function saveSessionThread(thread: SessionThread): Promise<void> {
-  // Keep the last few tool results verbatim; older ones become one-line stubs the model can re-fetch.
-  let messages = wipeOldToolResults(thread.messages, 6);
+  // Keep the thread whole when it fits (a pause to ask the user must not forget the files already
+  // read); only a large one has its older tool results shortened to stubs the model can re-fetch.
+  // The loop fits the thread to the model's window when it resumes.
+  let messages = thread.messages;
   let body = JSON.stringify({ ...thread, messages });
+  if (Buffer.byteLength(body) > MAX_BYTES) {
+    messages = wipeOldToolResults(thread.messages, 6);
+    body = JSON.stringify({ ...thread, messages });
+  }
   if (Buffer.byteLength(body) > MAX_BYTES) {
     messages = wipeOldToolResults(thread.messages, 1);
     body = JSON.stringify({ ...thread, messages });

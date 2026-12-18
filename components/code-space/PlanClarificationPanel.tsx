@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, HelpCircle, Send } from 'lucide-react';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 
@@ -13,9 +13,15 @@ interface PlanClarificationPanelProps {
   onSubmitAnswers: (prompt: string) => void;
 }
 
-function formatAnswerPrompt(questions: CodeSpaceClarifyingQuestion[], answers: Record<string, string[]>): string {
+export function formatAnswerPrompt(
+  questions: CodeSpaceClarifyingQuestion[],
+  answers: Record<string, string[]>,
+  other: Record<string, string> = {},
+): string {
   const lines = questions.map((question, index) => {
-    const selected = answers[question.id]?.join(', ') || '(no answer selected)';
+    const typed = other[question.id]?.trim();
+    const picked = [...(answers[question.id] ?? []), ...(typed ? [`Other: ${typed}`] : [])];
+    const selected = picked.join(', ') || '(no answer selected)';
     return `${index + 1}. ${question.question}\nAnswer: ${selected}`;
   });
   return ['Plan clarification answers:', '', ...lines].join('\n');
@@ -29,9 +35,13 @@ export function PlanClarificationPanel({
   disabled = false,
   onSubmitAnswers,
 }: PlanClarificationPanelProps) {
+  // A free-text answer per question, as Claude Code's AskUserQuestion always offers "Other".
+  const [other, setOther] = useState<Record<string, string>>({});
   const allAnswered = useMemo(
-    () => questions.length > 0 && questions.every((question) => (answers[question.id]?.length ?? 0) > 0),
-    [answers, questions],
+    () =>
+      questions.length > 0 &&
+      questions.every((question) => (answers[question.id]?.length ?? 0) > 0 || Boolean(other[question.id]?.trim())),
+    [answers, other, questions],
   );
 
   if (!questions.length) return null;
@@ -48,6 +58,15 @@ export function PlanClarificationPanel({
         ? []
         : [choice];
     onAnswersChange((current) => ({ ...current, [question.id]: nextChoices }));
+    // Picking an option for a single-answer question replaces a typed answer.
+    if (!question.allowMultiple && nextChoices.length) setOther((current) => ({ ...current, [question.id]: '' }));
+  };
+
+  const typeOther = (question: CodeSpaceClarifyingQuestion, text: string) => {
+    if (disabled) return;
+    setOther((current) => ({ ...current, [question.id]: text }));
+    // A typed answer to a single-answer question replaces the picked option.
+    if (!question.allowMultiple && text.trim() && onAnswersChange) onAnswersChange((current) => ({ ...current, [question.id]: [] }));
   };
 
   return (
@@ -103,6 +122,15 @@ export function PlanClarificationPanel({
                     </button>
                   );
                 })}
+                <input
+                  type="text"
+                  value={other[question.id] ?? ''}
+                  disabled={disabled}
+                  onChange={(event) => typeOther(question, event.target.value)}
+                  placeholder="Other: type your own answer"
+                  aria-label={`Other answer for question ${index + 1}`}
+                  className="min-h-10 rounded border border-[#30363d] bg-[#111111] px-3 py-2 text-[12px] leading-5 text-[#c9d1d9] placeholder:text-[#6e7681] focus:border-[#58a6ff] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                />
               </div>
             </div>
           );
@@ -111,7 +139,7 @@ export function PlanClarificationPanel({
       <button
         type="button"
         disabled={disabled || !allAnswered}
-        onClick={() => onSubmitAnswers(formatAnswerPrompt(questions, answers))}
+        onClick={() => onSubmitAnswers(formatAnswerPrompt(questions, answers, other))}
         className="mt-4 flex w-full shrink-0 items-center justify-center gap-1.5 rounded bg-[#8957e5] px-3 py-2 text-[12px] text-white hover:bg-[#a371f7] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Send size={13} />

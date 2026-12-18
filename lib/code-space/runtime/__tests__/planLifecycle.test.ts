@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findOriginalPlanPrompt } from '../agentRuntime';
-import { savePausedPlanThread, takePausedPlanThread } from '../planThreadStore';
+import { pausedPlanPrompt, savePausedPlanThread, takePausedPlanThread } from '../planThreadStore';
 import { parseClarifyingQuestion, validateClarifyingQuestions } from '../tools/planTools';
 
 const user = (content: string) => ({ role: 'user' as const, content });
@@ -69,5 +69,13 @@ describe('paused plan thread store (P5)', () => {
     await savePausedPlanThread(thread('plan A'));
     expect(await takePausedPlanThread('s1', 'plan B')).toBeNull();
     expect((await takePausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
+  });
+
+  it('names the paused prompt without consuming the thread, so a typed answer can resume it', async () => {
+    expect(await pausedPlanPrompt('s1')).toBeNull();
+    await savePausedPlanThread(thread('plan A'));
+    expect(await pausedPlanPrompt('s1')).toBe('plan A');
+    expect((await takePausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
+    expect(await pausedPlanPrompt('s1')).toBeNull();
   });
 });

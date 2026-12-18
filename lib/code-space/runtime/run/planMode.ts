@@ -20,7 +20,7 @@ import {
   buildPlanFinalizationDirective,
 } from '../planAgentLoop';
 import { formatConstitution } from '../contextAssembler';
-import { takePausedPlanThread, savePausedPlanThread } from '../planThreadStore';
+import { pausedPlanPrompt, takePausedPlanThread, savePausedPlanThread } from '../planThreadStore';
 import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import { emitTool, finishCancelled, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
@@ -59,7 +59,18 @@ export async function finishPlan(
   // Answers belong to the questions just asked only when they are the user's latest message. Searching
   // the whole history made every later plan look "already clarified" and consume the paused thread.
   const latestUser = [...request.messages].reverse().find((message) => message.role === 'user');
-  const clarificationAnswers = latestUser?.content.includes('Plan clarification answers:') ? latestUser.content : undefined;
+  let clarificationAnswers = latestUser?.content.includes('Plan clarification answers:') ? latestUser.content : undefined;
+  // An answer typed in the message box instead of the question panel is still the answer: when this
+  // session has a plan paused on questions and the latest message follows that plan's request, resume
+  // it rather than planning the typed answer as a new request (ask-user audit D2).
+  if (!clarificationAnswers && latestUser && request.sessionId) {
+    const asked = await pausedPlanPrompt(request.sessionId);
+    const earlier = request.messages.filter((message) => message.role === 'user').slice(0, -1);
+    if (asked && asked !== latestUser.content && earlier.some((message) => message.content === asked)) {
+      clarificationAnswers = `Plan clarification answers:\n\n${latestUser.content}`;
+      prompt = asked;
+    }
+  }
 
   const ambiguity = assessPromptAmbiguity({
     prompt,

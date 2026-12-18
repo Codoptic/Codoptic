@@ -21,7 +21,7 @@ const PLAN_TERMINAL_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'ask_clarifying_questions',
     description:
-      'Ask the user 1-3 LLM-authored, high-level multiple-choice questions only after repository exploration shows a genuinely user-owned product, architecture, data-model, migration, compatibility, or safety decision remains unresolved. Do not ask generic depth, verification, implementation-approach-label, or preference questions the agent can choose from repo conventions. Each question MUST include a short `rationale` and 2-4 labeled `options` ({label, description}). Calling this pauses the run for the user to answer; do not also call write_plan_artifact in the same turn.',
+      'Ask the user 1-4 LLM-authored, high-level multiple-choice questions only after repository exploration shows a genuinely user-owned product, architecture, data-model, migration, compatibility, or safety decision remains unresolved. Do not ask generic depth, verification, implementation-approach-label, or preference questions the agent can choose from repo conventions. Each question MUST include a short `rationale` and 2-4 labeled `options` ({label, description}); the user can also type their own answer. Calling this pauses the run for the user to answer; do not also call write_plan_artifact in the same turn.',
     inputSchema: {
       type: 'object',
       properties: {

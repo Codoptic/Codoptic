@@ -25,11 +25,21 @@ function thread(): ChatMessage[] {
 }
 
 describe('sessionThreadStore', () => {
-  it('round-trips a thread for the same session and project, wiping old tool output', async () => {
-    await saveSessionThread({ sessionId: 's/1', root: '/proj', messages: thread(), savedAt: Date.now(), turns: 1 });
+  it('round-trips a thread whole, so files read before a pause are still there', async () => {
+    const pendingChanges = [{ path: 'src/a.ts', beforeContent: 'old', existedBefore: true }];
+    await saveSessionThread({ sessionId: 's/1', root: '/proj', messages: thread(), savedAt: Date.now(), turns: 1, pendingChanges });
     const loaded = await loadSessionThread('s/1', '/proj');
     expect(loaded?.turns).toBe(1);
     const results = loaded!.messages.flatMap((m) => m.toolResults ?? []);
+    expect(results[0]!.content).not.toMatch(/prior tool result wiped/);
+    expect(results.at(-1)!.content).toMatch(/result 9$/);
+    expect(loaded?.pendingChanges).toEqual(pendingChanges);
+  });
+
+  it('shortens old tool output only when the thread is too large to keep whole', async () => {
+    const big = thread().map((m) => (m.toolResults ? { ...m, toolResults: m.toolResults.map((r) => ({ ...r, content: `${'z'.repeat(800_000)} ${r.content}` })) } : m));
+    await saveSessionThread({ sessionId: 's6', root: '/proj', messages: big, savedAt: Date.now(), turns: 1 });
+    const results = (await loadSessionThread('s6', '/proj'))!.messages.flatMap((m) => m.toolResults ?? []);
     expect(results[0]!.content).toMatch(/prior tool result wiped/);
     expect(results.at(-1)!.content).toMatch(/result 9$/);
   });

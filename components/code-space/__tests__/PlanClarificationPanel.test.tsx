@@ -86,3 +86,25 @@ describe('PlanClarificationPanel', () => {
     expect(onSubmitAnswers).toHaveBeenCalledWith(expect.stringContaining('Full build and browser verification'));
   });
 });
+
+describe('PlanClarificationPanel free-text answers', () => {
+  it('accepts a typed Other answer and sends it with the question', async () => {
+    const onSubmitAnswers = vi.fn();
+    renderPanel({ onSubmitAnswers });
+    const inputs = Array.from(container!.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    expect(inputs).toHaveLength(2);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(inputs[0], 'Only the export path');
+      inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const choice = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Typecheck and unit tests'))!;
+    await act(async () => choice.click());
+    const send = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Send answers'))!;
+    expect(send.disabled).toBe(false);
+    await act(async () => send.click());
+    const prompt = onSubmitAnswers.mock.calls[0]![0] as string;
+    expect(prompt).toContain('What scope should the implementation plan optimize for?\nAnswer: Other: Only the export path');
+    expect(prompt).toContain('Answer: Typecheck and unit tests');
+  });
+});

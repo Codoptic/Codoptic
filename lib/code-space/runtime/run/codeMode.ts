@@ -1,3 +1,4 @@
+import { safeReadTextFile } from '../repoMap';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type ContextGraphResult } from '../contextGraphEngine';
@@ -84,9 +85,28 @@ export async function finishCode(...args: CodeRunArgs) {
           savedAt: Date.now(),
           turns: (previous?.turns ?? 0) + 1,
           userMessageCount,
+          pendingChanges: holder.pendingChanges,
         }).catch(() => undefined);
       }
     }
+  }
+}
+
+/**
+ * Put the files a paused run had changed back into the ledger of the run that continues it, with the
+ * content from before the pause as their before-state. Files now back to that state are left out.
+ */
+export async function restorePendingChanges(
+  ledger: Map<string, LedgerEntry>,
+  root: string,
+  pending: Array<{ path: string; beforeContent: string; existedBefore: boolean }> = [],
+): Promise<void> {
+  for (const change of pending) {
+    if (ledger.has(change.path)) continue;
+    const now = await safeReadTextFile(root, change.path);
+    const deleted = now == null && change.existedBefore;
+    if (!deleted && (now ?? '') === change.beforeContent) continue;
+    ledger.set(change.path, { beforeContent: change.beforeContent, afterContent: now ?? '', deleted, existedBefore: change.existedBefore });
   }
 }
 
@@ -95,6 +115,8 @@ interface CodeRunHolder {
   loop?: CodeAgentLoop;
   /** Removes what this run left in the repository (the helper test scripts). */
   cleanup?: () => Promise<void>;
+  /** Files changed before the run paused to ask the user, carried into the run the answer starts. */
+  pendingChanges?: Array<{ path: string; beforeContent: string; existedBefore: boolean }>;
 }
 
 /** Delete this run's helper test folder, then .agent/tests and .agent themselves if nothing else is left. */
@@ -326,6 +348,9 @@ async function runCode(
     // contract (autonomy may have changed), and add the new message as the next user turn.
     loop.importThread(priorThread.messages);
     loop.replaceSystemPrompt(systemPrompt);
+    // A run that paused to ask had already changed files; this run owns them now, so they are
+    // reported and checked with its own changes (the before-state is the one from before the pause).
+    await restorePendingChanges(ledger, root, priorThread.pendingChanges);
     loop.appendUserMessage(
       `${prompt}\n\n(Next message in the same conversation. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)`,
     );
@@ -362,6 +387,7 @@ async function runCode(
   // ends, and the answer arrives as the next message in the same conversation.
   if (loopResult.stopReason === 'awaiting_user' && ctx.planClarification?.questions.length) {
     const changed = Array.from(ledger.keys());
+    holder.pendingChanges = Array.from(ledger.entries()).map(([path, entry]) => ({ path, beforeContent: entry.beforeContent, existedBefore: entry.existedBefore }));
     await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
     emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     const answer = 'Pick an answer below (or type your own) and I will carry on from here.';

@@ -37,6 +37,17 @@ export async function savePausedPlanThread(thread: PausedPlanThread): Promise<vo
   await fs.rename(temp, target);
 }
 
+/** The prompt of the session's paused, unexpired plan thread, without consuming it. */
+export async function pausedPlanPrompt(sessionId: string): Promise<string | null> {
+  try {
+    const thread = JSON.parse(await fs.readFile(threadPath(sessionId), 'utf8')) as PausedPlanThread;
+    if (thread.sessionId !== sessionId || Date.now() - thread.savedAt > MAX_AGE_MS) return null;
+    return thread.prompt;
+  } catch {
+    return null;
+  }
+}
+
 /** Take (read and delete) the paused thread for a session if it matches the original prompt. */
 export async function takePausedPlanThread(sessionId: string, prompt: string): Promise<PausedPlanThread | null> {
   const target = threadPath(sessionId);
