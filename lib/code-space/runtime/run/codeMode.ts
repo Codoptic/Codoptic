@@ -36,6 +36,7 @@ import {
 } from '../codeAgentLoop';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
+import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
 import { RunWorker } from '../runWorker';
 import { addWorktree, removeWorktree } from '../worktreeManager';
 import { resolveExposedToolSpecs } from '../mcpRuntime';
@@ -57,7 +58,39 @@ import {
 } from './shared';
 import type { RuntimeHost } from './host';
 
-export async function finishCode(
+/**
+ * Code mode keeps one conversation per session: the thread a run ends with is saved, and the next
+ * message in the same session continues it instead of starting a model that never saw the earlier turns.
+ */
+export async function finishCode(...args: CodeRunArgs) {
+  const holder: { loop?: CodeAgentLoop } = {};
+  const [, request, root] = args;
+  const userMessageCount = request.messages.filter((message) => message.role === 'user').length;
+  try {
+    await runCode(holder, ...args);
+  } finally {
+    const loop = holder.loop;
+    if (loop && request.sessionId) {
+      const messages = loop.exportThread();
+      if (messages.length > 2) {
+        const previous = await loadSessionThread(request.sessionId, root).catch(() => null);
+        await saveSessionThread({
+          sessionId: request.sessionId,
+          root,
+          messages,
+          savedAt: Date.now(),
+          turns: (previous?.turns ?? 0) + 1,
+          userMessageCount,
+        }).catch(() => undefined);
+      }
+    }
+  }
+}
+
+type CodeRunArgs = Parameters<typeof runCode> extends [unknown, ...infer Rest] ? Rest : never;
+
+async function runCode(
+  holder: { loop?: CodeAgentLoop },
   host: RuntimeHost,
   request: AgentRuntimeRequest,
   root: string,
@@ -258,29 +291,53 @@ export async function finishCode(
   }
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
-  loop.seed(
-    buildCodeSystemPrompt(
-      request.projectName,
-      loadedInstructions.map((item) => item.path),
-      request.autonomy,
-    ),
-    await buildCodeSeedMessage(
-      root,
-      prompt,
-      context,
-      validationCommands.map((command) => ({
-        command: command.command,
-        args: command.args,
-        reason: command.reason,
-      })),
-      sufficiency,
-      request.model,
-      memoryContext,
-      delegationReport,
-      contextLedger.summarize(),
-      request.autonomy,
-    ),
+  holder.loop = loop;
+  const systemPrompt = buildCodeSystemPrompt(
+    request.projectName,
+    loadedInstructions.map((item) => item.path),
+    request.autonomy,
   );
+  const priorThread = request.sessionId
+    ? await loadSessionThread(
+        request.sessionId,
+        root,
+        request.messages.filter((message) => message.role === 'user').length,
+      ).catch(() => null)
+    : null;
+  if (priorThread) {
+    // Same conversation: keep everything the model already read, said and did, refresh the system
+    // contract (autonomy may have changed), and add the new message as the next user turn.
+    loop.importThread(priorThread.messages);
+    loop.replaceSystemPrompt(systemPrompt);
+    loop.appendUserMessage(
+      `${prompt}\n\n(Next message in the same conversation. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)`,
+    );
+    await emitRuntime('plan.updated', {
+      phase: 'conversation_resumed',
+      restoredMessages: priorThread.messages.length,
+      turns: priorThread.turns,
+    });
+  } else {
+    loop.seed(
+      systemPrompt,
+      await buildCodeSeedMessage(
+        root,
+        prompt,
+        context,
+        validationCommands.map((command) => ({
+          command: command.command,
+          args: command.args,
+          reason: command.reason,
+        })),
+        sufficiency,
+        request.model,
+        memoryContext,
+        delegationReport,
+        contextLedger.summarize(),
+        request.autonomy,
+      ),
+    );
+  }
 
   let loopResult = await loop.run(ctx, loopOptions);
 

@@ -152,6 +152,52 @@ describe('AgentRuntime workflow contracts', () => {
     expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toContain('answer = 2');
   });
 
+  it('code mode continues one conversation per session, and drops it after a rewind', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-thread-'));
+    await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ scripts: {} }), 'utf8');
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const answer = 1;\n', 'utf8');
+    const base = {
+      sessionId: 'session-thread',
+      projectRoot: tmpDir,
+      projectName: 'demo',
+      mode: 'code' as const,
+      model: 'test',
+      providerId: 'openai' as const,
+      apiKey: 'test-key',
+      openTabs: [],
+      toolBudget: 20,
+      autonomy: 'auto_safe_tools' as const,
+      attachments: [],
+    };
+    const answer = (text: string) =>
+      turn({ toolCalls: [{ id: `done-${text}`, name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: text } }] });
+    const seenMessages = () => mockedTurn.mock.calls.map((call) => JSON.stringify(call[1]));
+
+    mockedTurn.mockResolvedValue(answer('answer is 1'));
+    await new AgentRuntime().run({ ...base, messages: [{ role: 'user', content: 'What is ZEBRA-ANSWER in src.ts?' }] }, () => {});
+    mockedTurn.mockClear();
+
+    await new AgentRuntime().run(
+      {
+        ...base,
+        messages: [
+          { role: 'user', content: 'What is ZEBRA-ANSWER in src.ts?' },
+          { role: 'assistant', content: 'answer is 1' },
+          { role: 'user', content: 'And double it?' },
+        ],
+      },
+      () => {},
+    );
+    const second = seenMessages()[0] ?? '';
+    expect(second).toContain('ZEBRA-ANSWER');
+    expect(second).toContain('And double it?');
+    mockedTurn.mockClear();
+
+    // Edit-and-resend of the first prompt: the client sends one user message again, so the thread is stale.
+    await new AgentRuntime().run({ ...base, messages: [{ role: 'user', content: 'Explain src.ts' }] }, () => {});
+    expect(seenMessages()[0] ?? '').not.toContain('ZEBRA-ANSWER');
+  });
+
   it('plan mode requires a provider key and reports needs_review when none is configured', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-nokey-'));
     await writeFile(path.join(tmpDir, 'app.ts'), 'export function run() { return true; }\n', 'utf8');

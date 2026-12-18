@@ -167,6 +167,18 @@ export class CodeAgentLoop {
     this.messages.push(...messages.map((message) => ({ ...message })));
   }
 
+  /** Swap the system contract of an imported thread for the current one. */
+  replaceSystemPrompt(systemPrompt: string): void {
+    const first = this.messages[0];
+    if (first?.role === 'system') first.content = systemPrompt;
+    else this.messages.unshift({ role: 'system', content: systemPrompt });
+  }
+
+  /** Add the next user turn to the thread without running it (run() continues from here). */
+  appendUserMessage(content: string): void {
+    this.messages.push({ role: 'user', content });
+  }
+
   /** Inject feedback (e.g. validation failures) and continue the live thread. */
   async continueWith(feedback: string, ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.messages.push({ role: 'user', content: feedback });

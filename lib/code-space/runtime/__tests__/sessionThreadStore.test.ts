@@ -1,0 +1,56 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ChatMessage } from '@/lib/agent/providers';
+import { clearSessionThread, loadSessionThread, saveSessionThread } from '../sessionThreadStore';
+
+let dir = '';
+beforeEach(() => {
+  dir = mkdtempSync(path.join(os.tmpdir(), 'session-threads-'));
+  process.env.CODE_SPACE_SESSION_THREAD_DIR = dir;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function thread(): ChatMessage[] {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'fix the bug' },
+  ];
+  for (let i = 0; i < 10; i += 1) {
+    messages.push({ role: 'assistant', content: '', toolCalls: [{ id: `c${i}`, name: 'read_file', input: { path: `f${i}.ts` } }] });
+    messages.push({ role: 'tool', content: '', toolResults: [{ toolCallId: `c${i}`, content: `${'x'.repeat(400)} result ${i}` }] });
+  }
+  return messages;
+}
+
+describe('sessionThreadStore', () => {
+  it('round-trips a thread for the same session and project, wiping old tool output', async () => {
+    await saveSessionThread({ sessionId: 's/1', root: '/proj', messages: thread(), savedAt: Date.now(), turns: 1 });
+    const loaded = await loadSessionThread('s/1', '/proj');
+    expect(loaded?.turns).toBe(1);
+    const results = loaded!.messages.flatMap((m) => m.toolResults ?? []);
+    expect(results[0]!.content).toMatch(/prior tool result wiped/);
+    expect(results.at(-1)!.content).toMatch(/result 9$/);
+  });
+
+  it('ignores a thread saved for another project, and expired threads', async () => {
+    await saveSessionThread({ sessionId: 's2', root: '/a', messages: thread(), savedAt: Date.now(), turns: 1 });
+    expect(await loadSessionThread('s2', '/b')).toBeNull();
+    await saveSessionThread({ sessionId: 's3', root: '/a', messages: thread(), savedAt: Date.now() - 8 * 24 * 3600_000, turns: 1 });
+    expect(await loadSessionThread('s3', '/a')).toBeNull();
+  });
+
+  it('drops a thread when the client conversation was rewound past it', async () => {
+    await saveSessionThread({ sessionId: 's5', root: '/a', messages: thread(), savedAt: Date.now(), turns: 2, userMessageCount: 3 });
+    expect(await loadSessionThread('s5', '/a', 4)).not.toBeNull();
+    expect(await loadSessionThread('s5', '/a', 3)).toBeNull();
+    expect(await loadSessionThread('s5', '/a', 4)).toBeNull();
+  });
+
+  it('clears a thread', async () => {
+    await saveSessionThread({ sessionId: 's4', root: '/a', messages: thread(), savedAt: Date.now(), turns: 2 });
+    await clearSessionThread('s4');
+    expect(await loadSessionThread('s4', '/a')).toBeNull();
+  });
+});
