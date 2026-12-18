@@ -780,3 +780,56 @@ describe('run_command shell lines', () => {
     expect(again.content).toMatch(/no new output/);
   });
 });
+
+describe('ToolExecutor.edit_file robustness (edit audit)', () => {
+  const run = (edits: unknown[]) => new ToolExecutor().execute(call('edit_file', { edits }), makeContext([]));
+
+  it('refuses an edit with no replace or no path instead of deleting or dropping it', async () => {
+    await writeFile(path.join(tmpDir, 'a.txt'), 'keep me\nremove me\n');
+    const noReplace = await run([{ path: 'a.txt', search: 'remove me\n' }]);
+    expect(noReplace.isError).toBe(true);
+    expect(noReplace.content).toContain('edit #1 has no "replace"');
+    const noPath = await run([
+      { path: 'a.txt', search: 'keep me', replace: 'kept', reason: 'x' },
+      { search: 'remove me', replace: '', reason: 'y' },
+    ]);
+    expect(noPath.isError).toBe(true);
+    expect(noPath.content).toContain('edit #2 has no "path"');
+    await expect(readFile(path.join(tmpDir, 'a.txt'), 'utf8')).resolves.toBe('keep me\nremove me\n');
+  });
+
+  it('accepts valid Python with docstrings that contain colons or sit at column 0', async () => {
+    await writeFile(path.join(tmpDir, 'mod.py'), 'def f(x):\n    return x\n');
+    const body = 'def f(x):\n    """Do it.\n\n    Args:\n    x: input value\n    """\n    return x\n\n\nHELP = """\nusage: tool\n  run it\n"""\n';
+    const result = await run([{ path: 'mod.py', search: 'def f(x):\n    return x\n', replace: body, reason: 'doc' }]);
+    expect(result.isError, result.content).toBeFalsy();
+    await expect(readFile(path.join(tmpDir, 'mod.py'), 'utf8')).resolves.toBe(body);
+  });
+
+  it('accepts JSON with comments in tsconfig and edits to an already-invalid JSON file', async () => {
+    await writeFile(path.join(tmpDir, 'tsconfig.json'), '{\n  // strict mode\n  "compilerOptions": { "strict": true, },\n}\n');
+    const tsconfig = await run([{ path: 'tsconfig.json', search: '"strict": true', replace: '"strict": false', reason: 'x' }]);
+    expect(tsconfig.isError, tsconfig.content).toBeFalsy();
+    await writeFile(path.join(tmpDir, 'data.json'), '{"a": 1,}\n');
+    const broken = await run([{ path: 'data.json', search: '"a": 1', replace: '"a": 2', reason: 'x' }]);
+    expect(broken.isError, broken.content).toBeFalsy();
+    await writeFile(path.join(tmpDir, 'ok.json'), '{"a": 1}\n');
+    const breaking = await run([{ path: 'ok.json', search: '"a": 1', replace: '"a": 1,', reason: 'x' }]);
+    expect(breaking.isError).toBe(true);
+  });
+
+  it('keeps an executable file executable', async () => {
+    const script = path.join(tmpDir, 'run.sh');
+    await writeFile(script, '#!/bin/sh\necho one\n', { mode: 0o755 });
+    const result = await run([{ path: 'run.sh', search: 'echo one', replace: 'echo two', reason: 'x' }]);
+    expect(result.isError, result.content).toBeFalsy();
+    expect((await stat(script)).mode & 0o777).toBe(0o755);
+  });
+
+  it('says a binary file exists instead of calling it missing', async () => {
+    await writeFile(path.join(tmpDir, 'blob.bin'), Buffer.from([0, 1, 2, 0, 3]));
+    const result = await run([{ path: 'blob.bin', search: 'x', replace: 'y', reason: 'x' }]);
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('exists but is binary or too large');
+  });
+});

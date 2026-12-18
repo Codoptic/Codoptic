@@ -219,6 +219,26 @@ export async function editFile(
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
   const rawEdits = Array.isArray(call.input.edits) ? call.input.edits : [];
+  // Root Cause vs Logic: a missing "replace" became "" (the matched text was deleted and the call
+  // reported success) and an edit with no "path" was dropped silently. Both are malformed calls.
+  for (const [index, edit] of rawEdits.entries()) {
+    if (!edit || typeof edit !== 'object') continue;
+    const record = edit as Record<string, unknown>;
+    const problem = !str(record.path)
+      ? 'has no "path"'
+      : typeof record.replace !== 'string'
+        ? 'has no "replace" string (use "" to delete the matched text)'
+        : typeof record.search !== 'string'
+          ? 'has no "search" string (use "" only to create a new file)'
+          : '';
+    if (problem) {
+      return {
+        content: `edit_file edit #${index + 1} ${problem}. Nothing was changed; resend the edits with every field.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
+  }
   const edits: EditBlock[] = rawEdits
     .filter((edit): edit is Record<string, unknown> => Boolean(edit) && typeof edit === 'object')
     .map((edit) => ({
@@ -273,6 +293,18 @@ export async function editFile(
       continue;
     }
     const disk = await safeReadTextFile(ctx.root, filePath);
+    if (disk == null) {
+      // safeReadTextFile also returns null for binary and oversized files; saying "does not exist"
+      // sent models into recreating a file that was there.
+      const info = await fs.stat(path.join(ctx.root, filePath)).catch(() => null);
+      if (info?.isFile()) {
+        return {
+          content: `${filePath} exists but is binary or too large to edit as text (${info.size} bytes). Leave it unchanged or change it another way.`,
+          isError: true,
+          recoverable: true,
+        };
+      }
+    }
     currentFiles[filePath] = disk ?? '';
     existedBefore[filePath] = disk != null;
     // A file that no longer exists cannot be stale: an `rm` through run_command left the earlier read

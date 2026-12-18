@@ -463,16 +463,18 @@ export function parseSearchReplaceBlocks(raw: string): EditBlock[] {
 export function validateSyntaxLightweight(path: string, content: string, beforeContent?: string): EditBlockDiagnostic[] {
   const diagnostics: EditBlockDiagnostic[] = [];
   const ext = path.split('.').pop()?.toLowerCase();
+  // As for scripts below, a file that was already broken before the edit cannot be blamed on it.
   if (ext === 'json') {
-    try {
-      JSON.parse(content);
-    } catch (error) {
-      diagnostics.push({ path, code: 'SYNTAX_ERROR', message: error instanceof Error ? error.message : String(error) });
+    const jsonc = isJsoncPath(path);
+    const after = jsonError(content, jsonc);
+    if (after && (beforeContent === undefined || !jsonError(beforeContent, jsonc))) {
+      diagnostics.push({ path, code: 'SYNTAX_ERROR', message: after });
     }
   }
 
   if (ext === 'py') {
-    diagnostics.push(...validatePythonIndentation(path, content));
+    const after = validatePythonIndentation(path, content);
+    if (after.length && (beforeContent === undefined || !validatePythonIndentation(path, beforeContent).length)) diagnostics.push(...after);
   }
 
   if (isScriptPath(path)) {
@@ -490,6 +492,82 @@ export function validateSyntaxLightweight(path: string, content: string, beforeC
   return diagnostics;
 }
 
+/** tsconfig, jsconfig and editor settings are JSON with comments and trailing commas. */
+function isJsoncPath(filePath: string): boolean {
+  const name = filePath.split('/').pop()?.toLowerCase() ?? '';
+  return /^(ts|js)config(\..*)?\.json$/.test(name) || filePath.includes('.vscode/') || name.endsWith('.jsonc');
+}
+
+/** Remove // and block comments and trailing commas outside strings. */
+function stripJsonc(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === '\\') {
+        out += text[i + 1] ?? '';
+        i += 1;
+      } else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      out += '\n';
+    } else if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i += 1;
+    } else out += ch;
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
+}
+
+function jsonError(text: string, jsonc: boolean): string {
+  try {
+    JSON.parse(jsonc ? stripJsonc(text) : text);
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Where a line leaves an open triple-quoted string: the delimiter still open after scanning it, or
+ * null. Text inside a docstring is not code, so its colons and indentation must not be judged.
+ */
+function tripleQuoteAfter(line: string, open: '"""' | "'''" | null): '"""' | "'''" | null {
+  let state = open;
+  let i = 0;
+  while (i < line.length) {
+    if (state) {
+      const end = line.indexOf(state, i);
+      if (end < 0) return state;
+      i = end + 3;
+      state = null;
+      continue;
+    }
+    const ch = line[i]!;
+    if (ch === '#') return null;
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
+      state = line.slice(i, i + 3) as '"""' | "'''";
+      i += 3;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const close = line.indexOf(ch, i + 1);
+      i = close < 0 ? line.length : close + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return state;
+}
+
 function validatePythonIndentation(path: string, content: string): EditBlockDiagnostic[] {
   const diagnostics: EditBlockDiagnostic[] = [];
   const indentStack = [0];
@@ -497,11 +575,17 @@ function validatePythonIndentation(path: string, content: string): EditBlockDiag
   let bracketDepth = 0;
   let backslashContinuation = false;
   const lines = content.split(/\r?\n/);
+  let openString: '"""' | "'''" | null = null;
 
   for (let index = 0; index < lines.length; index += 1) {
     const rawLine = lines[index] ?? '';
     const trimmed = rawLine.trim();
     const lineNumber = index + 1;
+    if (openString) {
+      // Inside a docstring or multi-line string: only look for where it ends.
+      openString = tripleQuoteAfter(rawLine, openString);
+      continue;
+    }
     if (!trimmed || trimmed.startsWith('#')) continue;
 
     const leading = rawLine.match(/^[\t ]*/)?.[0] ?? '';
@@ -547,7 +631,8 @@ function validatePythonIndentation(path: string, content: string): EditBlockDiag
     // the statement's brackets are balanced and it is not a backslash continuation. Using the
     // start-of-line continuation flag (the old code) cleared this requirement and falsely rejected
     // the valid indented body that followed.
-    previousRequiresIndent = newBracketDepth === 0 && !endsWithBackslash && pythonLineRequiresIndent(trimmed);
+    openString = tripleQuoteAfter(rawLine, null);
+    previousRequiresIndent = !openString && newBracketDepth === 0 && !endsWithBackslash && pythonLineRequiresIndent(trimmed);
     bracketDepth = newBracketDepth;
     backslashContinuation = newBracketDepth === 0 && endsWithBackslash;
   }

@@ -82,8 +82,11 @@ export async function assertWritableTarget(root: string, target: string, display
 async function atomicWrite(target: string, content: string): Promise<void> {
   await fs.mkdir(path.dirname(target), { recursive: true });
   const temp = `${target}.codoptic-${randomBytes(4).toString('hex')}.tmp`;
+  // Keep the file's permissions (an executable script stays executable after an edit).
+  const mode = await fs.stat(target).then((info) => info.mode & 0o7777).catch(() => undefined);
   try {
-    await fs.writeFile(temp, content, 'utf8');
+    await fs.writeFile(temp, content, mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
+    if (mode !== undefined) await fs.chmod(temp, mode);
     await fs.rename(temp, target);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
