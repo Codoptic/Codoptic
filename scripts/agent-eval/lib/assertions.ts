@@ -53,18 +53,22 @@ export function planHasSections(result: RunResult, sections: string[]): CheckOut
   };
 }
 
-const REAL_VALIDATION = /\b(npm|pnpm|yarn|bun|node|python3|go|cargo|tsc|vitest|pytest|jest)\b/;
+/** Commands that really exercise a project: a test/typecheck/lint/build script or a known runner. A bare `node` or `go` does not count. */
+const REAL_VALIDATION =
+  /^\s*(?:npx\s+|pnpm\s+exec\s+|yarn\s+)?(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|typecheck|lint|build|check|verify)\b|(?:tsc|vitest|pytest|jest|mocha|eslint)\b|node\s+--test\b|go\s+(?:test|vet|build)\b|cargo\s+(?:test|check|build|clippy)\b|python3?\s+-m\s+(?:pytest|unittest|compileall)\b)/;
+/** `node -e "process.exit(0)"` passes anything; inline code is never validation. */
+const INLINE_CODE = /\s(-e|--eval|-p|--print|-c)\s/;
 
 export function ranRealValidation(result: RunResult): CheckOutcome {
   const validations = result.events.filter((event) => event.type === 'validation_result');
   const real = validations.filter((event) => {
     const command = String(event.command ?? '');
     const status = String(event.status ?? '');
-    return REAL_VALIDATION.test(command) && status !== 'skipped';
+    return REAL_VALIDATION.test(command) && !INLINE_CODE.test(command) && (status === 'passed' || status === 'failed');
   });
   return {
     ok: real.length > 0,
-    detail: `${real.length}/${validations.length} validation result(s) ran a real command (non-skipped)`,
+    detail: `${real.length}/${validations.length} validation result(s) ran a real command that completed (passed or failed)`,
   };
 }
 
