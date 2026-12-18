@@ -507,8 +507,6 @@ export function FileMentionInput({
         aria-multiline="true"
         aria-disabled={disabled || undefined}
         aria-controls={expanded ? listboxId : undefined}
-        aria-expanded={expanded}
-        aria-haspopup="listbox"
         aria-label={placeholder}
         data-placeholder={placeholder}
         data-testid="mention-editor"
