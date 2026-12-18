@@ -126,13 +126,20 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
 
 /** Programs that only read: they print what they find and change no file, process or repository state. */
 const READ_ONLY_PROGRAMS = new Set([
-  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'pwd', 'echo', 'printf', 'which', 'file', 'stat',
+  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'pwd', 'echo', 'printf', 'which', 'stat',
   'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'basename', 'dirname', 'realpath', 'true', 'test', 'nl', 'tr',
-  'jq', 'cd', 'date', 'column', 'less', 'more', 'cmp', 'comm', 'md5sum', 'shasum', 'sha256sum',
+  'jq', 'cd', 'column', 'cmp', 'comm', 'md5sum', 'shasum', 'sha256sum',
 ]);
 /** git subcommands that only read. */
 const READ_ONLY_GIT = new Set(['log', 'show', 'diff', 'status', 'blame', 'rev-parse', 'ls-files', 'grep', 'shortlog', 'describe', 'cat-file', 'rev-list', 'ls-tree', 'whatchanged', 'merge-base', 'name-rev']);
 const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls']);
+/** Options that make a reading program run another program or write a file. */
+const UNSAFE_OPTIONS: Record<string, RegExp> = {
+  rg: /^--pre(-glob)?(=|$)/,
+  // Short flags combine ("-ro out"), so any short cluster containing o counts.
+  sort: /^(-[A-Za-z]*o|--output|--compress-program)/,
+  tree: /^(-[A-Za-z]*o|--output)/,
+};
 
 function isReadOnlyCommand(cmd: SimpleCommand): boolean {
   if (cmd.dynamicName || cmd.assignments.length || !cmd.argv.length) return false;
@@ -146,13 +153,16 @@ function isReadOnlyCommand(cmd: SimpleCommand): boolean {
   const name = path.basename(program!);
   if (name === 'git') {
     const sub = args.find((arg) => !arg.startsWith('-'));
-    if (args.some((arg) => arg === '--output' || arg.startsWith('--output='))) return false;
+    if (args.some((arg) => arg === '--output' || arg.startsWith('--output=') || /^(-O|--open-files-in-pager|--ext-diff|--textconv)/.test(arg))) return false;
     if (sub === 'branch' || sub === 'tag') return args.slice(args.indexOf(sub) + 1).every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--show-current|--contains|--merged)$/.test(arg));
     if (sub === 'reflog') return args.slice(args.indexOf(sub) + 1).every((arg) => arg === 'show' || arg.startsWith('-'));
     return !!sub && READ_ONLY_GIT.has(sub);
   }
   if (name === 'find') return !args.some((arg) => FIND_ACTIONS.has(arg));
-  if (name === 'sort') return !args.some((arg) => arg === '-o' || arg.startsWith('--output'));
+  // uniq IN OUT writes OUT.
+  if (name === 'uniq') return args.filter((arg) => !arg.startsWith('-')).length <= 1;
+  const unsafe = UNSAFE_OPTIONS[name];
+  if (unsafe && args.some((arg) => unsafe.test(arg))) return false;
   if ((name === 'node' || name === 'python3' || name === 'python' || name === 'npm') && args.length === 1) return args[0] === '--version' || args[0] === '-v';
   return READ_ONLY_PROGRAMS.has(name);
 }

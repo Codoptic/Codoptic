@@ -156,6 +156,16 @@ describe('isReadOnlyShellLine', () => {
       'FOO=1 ls',
       'ls; rm -rf build',
       'git reflog expire --all',
+      'rg --pre=./evil.sh foo',
+      'rg --pre ./evil.sh foo',
+      'sort --compress-program=./evil.sh big.txt',
+      'sort -ro out.txt in.txt',
+      'tree -o out.txt',
+      'git grep -Ovim foo',
+      'git diff --ext-diff',
+      'uniq in.txt out.txt',
+      'less README.md',
+      'file -C -m magic',
     ]) {
       expect(isReadOnlyShellLine(line), line).toBe(false);
     }
