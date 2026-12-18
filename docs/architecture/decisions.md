@@ -51,6 +51,23 @@ Short records of decisions made during the architecture revision. Each states th
 - **Agent shells.** PTY sessions an agent run opens are closed when that run ends (L15). A dev server started that way stops with the run; user-opened terminal-panel sessions are unaffected. Reverse this if agents should leave servers running for the user.
 - **Verification.** Reload-mid-run was exercised in the built app in a browser: the session showed "Reconnected to the running task" and settled when the run finished.
 
+## ADR-9: The Code agent works like Claude Code (one contract, lean tools, one conversation)
+
+- **Context.** Measured against Claude Code, OpenCode and Cursor, the agent was slow and noisy. Three stacked prompts, about 40 tools in every turn, a new conversation for every message, and runtime gates that turned a plain question into a failed "implementation" (benchmark `answer-question`).
+- **Decision.** Code mode has one system contract (`buildCodeModeContract`). The model sees a lean core of tools (read, glob, grep, list, edit, create, shell, background jobs, validation, todo, ask, subagent, web, load_tools, completion), and the rest are named in the contract and loaded with `load_tools`. `ask_clarifying_questions` pauses the run, and the answer continues the same thread. A session keeps one model conversation, saved per session; a rewound or edited prompt drops it. A question answered without edits finishes as an answer. The test-writer and critic helpers run only for large changes (4+ files or 150+ lines) or when the user asks for a review.
+- **Reverse if.** A benchmark shows a model that needs the full tool list each turn, or helpers catching defects on small changes often enough to pay for their turns.
+
+## ADR-10: The chat shows the model's words and compact tool lines; plumbing is collapsed
+
+- **Decision.** Each model turn streams as its own message. Consecutive tool calls between messages show as one line ("Read 3 files, ran 1 command") that expands to each call and its output. Edits keep their patch cards. Runtime set-up steps and progress statuses go into a collapsed "Run details" panel instead of the conversation.
+- **Reverse if.** Users need the progress statuses inline to trust a long run.
+
+## ADR-11: The agent's own state lives outside the repository
+
+- **Context.** Run plans, logs, todos, worktrees, screenshots and memory backups were written to `<repo>/.agent/`. Git ignored them, but grep and file listings did not, so a rename left the old name in saved run plans (benchmark `rename-everywhere`).
+- **Decision.** Runtime state goes to `~/.codoptic/projects/<folder>-<hash>/` (`CODOPTIC_STATE_DIR` overrides), as Claude Code does with `~/.claude/projects`. Helper test scripts must import the project, so they stay under `.agent/tests/<run>/` while the run lasts and are deleted when it ends. Files the user writes (`.agent/hooks.json`, `.agent/environment.json`, `.agent/skills`, `.agent/plans`) stay in the repository.
+- **Reverse if.** Users want run history to travel with the repository.
+
 ## Open items (not decided or not verified)
 
 - The UI was exercised for one flow only (open project, run, review patch, reload mid-run). Other panels have not been clicked through.
