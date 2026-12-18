@@ -1,0 +1,613 @@
+import { type TerminalCommand } from '../terminalPolicy';
+import {
+  createRunRevertCheckpoint,
+  formatUnresolvedEditFailures,
+  ToolExecutor,
+  type CodeAgentContext,
+  type LedgerEntry,
+} from '../toolExecutor';
+import {
+  CodeAgentLoop,
+  buildCodeSystemPrompt,
+  buildCodeSeedMessage,
+  type CodeAgentLoopOptions,
+} from '../codeAgentLoop';
+import { SubagentRunner } from '../subagentRunner';
+import { type DelegationReport } from '../delegationPlanner';
+import { createAgentEvent, type AgentEventType } from '../events';
+import { getCodeSpaceStore } from '../serverStore';
+import { type FileCheckpoint } from '../checkpointManager';
+import { IntegrationVerifier } from '../integrationVerifier';
+import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
+import { shouldRunVerificationHelpers } from '../verificationPolicy';
+import { buildCleanCriticPrompt } from '../cleanCritic';
+import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
+import { HookRunner } from '../hookRunner';
+import { Supervisor } from '../supervisor';
+import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { buildCodeFinalResponse } from '../responsePolicy';
+import { buildSessionNoteProposal } from '../sessionNotes';
+import { evaluateUserHook } from '../userHooks';
+import { guardPath } from '@/lib/security/pathGuard';
+import {
+  loadPendingValidation,
+  removePendingValidation,
+  type PendingValidationRecord,
+} from '../pendingValidation';
+import { assessContextSufficiency } from '../workflowPolicy';
+import { createImplementationContract, addValidationCoverage } from '../implementationContract';
+import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
+import { ContextLedger } from '../contextLedger';
+import { BrowserController } from '../browserController';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { ToolBudget } from '../toolBudget';
+import { type ProviderSession } from '@/lib/agent/providers';
+import { AgentRuntimeEmit, AgentRuntimeRequest, ResumeValidationRequest } from './schemas';
+import {
+  buildAggregatedDiff,
+  readPlanMarkdown,
+  resolveMaxTurns,
+  resolveProviderCredentials,
+  streamAnswer,
+} from './shared';
+import type { RuntimeHost } from './host';
+
+export function requiresBrowserEvidence(prompt: string, filesChanged: string[]): boolean {
+  const haystack = `${prompt}\n${filesChanged.join('\n')}`;
+  return /\b(ui|ux|browser|preview|layout|responsive|click|scroll|screenshot|website|web app|frontend|css|tsx|jsx|page|component)\b/i.test(
+    haystack,
+  );
+}
+
+/**
+ * Validation + repair + supervisor phase. Extracted from finishCode so it can be invoked both
+ * inline and (now) by the resume endpoint after the user confirms the pre-validation diff gate.
+ */
+export async function runValidationPhase(
+  host: RuntimeHost,
+  params: {
+    projectName: string;
+    root: string;
+    prompt: string;
+    runId: string;
+    todos: string[];
+    validationCommands: TerminalCommand[];
+    ctx: CodeAgentContext;
+    loop: CodeAgentLoop;
+    loopOptions: CodeAgentLoopOptions;
+    subagentRunner: SubagentRunner;
+    delegationReport?: DelegationReport;
+    loopSummary?: string;
+    emit: AgentRuntimeEmit;
+    emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
+    signal?: AbortSignal;
+  },
+): Promise<void> {
+  const {
+    projectName,
+    root,
+    prompt,
+    runId,
+    todos,
+    validationCommands,
+    ctx,
+    loop,
+    loopOptions,
+    subagentRunner,
+    emit,
+    emitRuntime,
+    signal,
+  } = params;
+  const store = getCodeSpaceStore();
+  const persistCheckpoint = async (checkpoint: FileCheckpoint) => {
+    await store.upsert('checkpoints', {
+      id: checkpoint.id,
+      projectId: checkpoint.projectId,
+      runId: checkpoint.runId,
+      reason: checkpoint.reason,
+      snapshotRef: checkpoint.snapshotRef,
+      createdAt: checkpoint.createdAt,
+    });
+  };
+
+  await emitRuntime('plan.updated', { phase: 'validating' });
+  await host.coworking.transition(
+    runId,
+    'validating',
+    'Validation and supervisor reconciliation are running.',
+  );
+  await emitRuntime('coworking.phase.changed', { runId, phase: 'validating' });
+  const verifier = new IntegrationVerifier(host.validation, subagentRunner);
+
+  // Step 1: review the cumulative diff for integration coherence.
+  const coherence = await verifier.reviewDiffCoherence(ctx);
+  emit({ type: 'integration_review', findings: coherence.findings });
+  await emitRuntime('integration.reviewed', { findings: coherence.findings });
+
+  // Step 2: run validation progressively (syntax → typecheck → lint → test → e2e → build).
+  let validationRuns = await runAndEmitValidation(
+    host,
+    root,
+    runId,
+    progressiveOrder(validationCommands),
+    signal,
+    emit,
+    emitRuntime,
+    ctx,
+  );
+
+  // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/),
+  // then a clean-context critic, unless the request opted out or only comments changed.
+  const helperPolicy = shouldRunVerificationHelpers(prompt, Array.from(ctx.ledger.values()));
+  const testScripts = helperPolicy.run
+    ? await verifier.generateAndRunTestScripts(ctx, runId, prompt)
+    : { folder: '', scripts: [] as string[], result: undefined };
+  if (!helperPolicy.run)
+    await emitRuntime('review.completed', { skipped: true, reason: helperPolicy.reason });
+  if (helperPolicy.run)
+    try {
+      const criticPrompt = buildCleanCriticPrompt({
+        diff: (
+          await buildAggregatedDiff(
+            root,
+            Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
+              path: filePath,
+              beforeContent: entry.beforeContent,
+              afterContent: entry.afterContent,
+              deleted: entry.deleted,
+            })),
+          )
+        ).unifiedDiff,
+        acceptance: ctx.implementationContract?.requirements.map((item) => item.text) ?? [],
+        tests: validationRuns.map((run) => run.command),
+      });
+      await emitRuntime('review.started', { critic: 'clean-context' });
+      const critic = await subagentRunner.spawn({
+        role: 'critic',
+        task: criticPrompt,
+        readOnly: true,
+        maxToolCalls: 4,
+      });
+      await emitRuntime('review.completed', {
+        summary: critic.summary,
+        success: critic.success,
+        transcript: false,
+      });
+    } catch {
+      await emitRuntime('review.completed', { skipped: true });
+    }
+
+  if (host.repairLoop.shouldRepair(validationRuns) && ctx.ledger.size) {
+    await emitRuntime('plan.updated', { phase: 'repairing' });
+    const repair = await host.repairLoop.run({
+      loop,
+      ctx,
+      loopOptions,
+      initialResults: validationRuns,
+      runValidation: () => verifier.progressiveValidate(root, runId, validationCommands, signal),
+      emit,
+      emitRuntime,
+      runId,
+      maxAttempts: ctx.scaleProfile
+        ? runtimeScaleLimits(ctx.scaleProfile, 'code').maxRepairAttempts
+        : undefined,
+      repeatedFailureLimit: ctx.scaleProfile
+        ? runtimeScaleLimits(ctx.scaleProfile, 'code').repeatedFailureLimit
+        : undefined,
+    });
+    validationRuns = repair.results;
+  }
+
+  // Re-review coherence after any repair edits shifted the diff.
+  const finalCoherence = await verifier.reviewDiffCoherence(ctx);
+
+  const revertCheckpoint = await createRunRevertCheckpoint(ctx);
+  if (revertCheckpoint) await persistCheckpoint(revertCheckpoint);
+
+  const filesChanged = Array.from(ctx.ledger.keys());
+  const completionHooks = new HookRunner().runAll(ctx, filesChanged, validationRuns, [
+    ...finalCoherence.findings.map((finding) => `${finding.path}: ${finding.message}`),
+  ]);
+  const blockedHookSummaries = completionHooks
+    .filter((hook) => hook.status === 'blocked')
+    .map((hook) => hook.summary)
+    .filter((summary) => summary !== 'Unresolved edit failures remain.');
+  for (const hook of completionHooks) {
+    ctx.contextLedger?.add({
+      kind: 'decision',
+      summary: `${hook.hook}: ${hook.summary}`,
+      status:
+        hook.status === 'passed' ? 'passed' : hook.status === 'blocked' ? 'failed' : 'skipped',
+    });
+    await emitRuntime('coworking.hook.completed', hook);
+  }
+  if (ctx.contextLedger) {
+    await host.coworking.persistLedger(runId, ctx.contextLedger);
+    await emitRuntime('coworking.ledger.persisted', {
+      runId,
+      entries: ctx.contextLedger.list().length,
+    });
+  }
+
+  // Supervisor reconciles every gate before confirmation — verified only when all pass.
+  const verdict = new Supervisor().reconcile({
+    ledgerSize: ctx.ledger.size,
+    coherence: finalCoherence.findings,
+    validationRuns,
+    unresolvedEditFailures: [formatUnresolvedEditFailures(ctx), ...blockedHookSummaries]
+      .filter(Boolean)
+      .join('\n'),
+    subagentResults: [
+      ...(params.delegationReport?.results ?? []),
+      ...(testScripts.result ? [testScripts.result] : []),
+    ],
+    delegationRequired: params.delegationReport?.plan.required,
+    delegationReconciled: params.delegationReport ? params.delegationReport.reconciled : true,
+    implementationContract: ctx.implementationContract,
+    browserEvidenceRequired: requiresBrowserEvidence(prompt, filesChanged),
+    browserEvidenceCount: ctx.contextLedger?.list('browser').length ?? 0,
+  });
+  const sanitizedVerdictBlockers = verdict.blockers.map(
+    (blocker) => sanitizeAgentDisplayText(blocker) || blocker,
+  );
+  emit({ type: 'supervisor_verdict', status: verdict.status, blockers: sanitizedVerdictBlockers });
+  await emitRuntime('supervisor.verdict', {
+    status: verdict.status,
+    blockers: sanitizedVerdictBlockers,
+  });
+
+  const terminalPhase = verdict.status === 'verified' ? 'verified' : 'needs_review';
+  todos.forEach((_, index) =>
+    emit({
+      type: 'todo_updated',
+      todoId: `todo:${runId}:${index}`,
+      done: verdict.status === 'verified' || index < 3,
+    }),
+  );
+
+  const answer = [
+    buildCodeFinalResponse({
+      projectName,
+      files: filesChanged.map((filePath) => ({
+        path: filePath,
+        explanation: ctx.ledger.get(filePath)?.deleted ? 'Removed.' : 'Edited.',
+      })),
+      validationRuns,
+      summary: params.loopSummary ?? '',
+      checkpointRef: revertCheckpoint?.id,
+    }),
+    verdict.status === 'needs_review' && sanitizedVerdictBlockers.length
+      ? `Supervisor needs review: ${sanitizedVerdictBlockers.join(' ')}`
+      : '',
+    testScripts.scripts.length
+      ? `Generated ${testScripts.scripts.length} test script(s) under ${testScripts.folder}.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  await host.coworking.transition(
+    runId,
+    verdict.status === 'verified' ? 'complete' : 'syncing',
+    verdict.status === 'verified'
+      ? 'Supervisor verified all completion gates.'
+      : 'Supervisor requires user review before completion.',
+    sanitizedVerdictBlockers,
+  );
+  await emitRuntime('coworking.phase.changed', {
+    runId,
+    phase: verdict.status === 'verified' ? 'complete' : 'syncing',
+    blockers: sanitizedVerdictBlockers,
+  });
+  try {
+    const note = buildSessionNoteProposal({
+      runId,
+      decisions: ctx.contextLedger?.list('decision').map((entry) => entry.summary) ?? [],
+      pitfalls: sanitizedVerdictBlockers,
+      commands: validationRuns.map((run) => run.command),
+    });
+    ctx.memoryUpdateProposals = [...(ctx.memoryUpdateProposals ?? []), note];
+    await emitRuntime('memory.update.proposed', { path: note.path, reason: note.reason });
+  } catch {
+    /* session notes are advisory */
+  }
+  evaluateUserHook(ctx.userHooks, 'Stop');
+  await streamAnswer(answer, emit, emitRuntime);
+  await emitRuntime('run.completed', {
+    status: terminalPhase,
+    phase: terminalPhase,
+    filesChanged,
+    checkpointId: revertCheckpoint?.id,
+  });
+  emit({ type: 'agent_done', summary: answer, filesChanged });
+}
+
+/**
+ * Resume a code run after the user confirms (or cancels) the pre-validation diff gate.
+ * On confirm: reconstructs a minimal code context (ledger from the persisted snapshot +
+ * current disk content) and runs the validation/repair/supervisor phase. On cancel: reverts
+ * every applied change. Provider credentials come from the resume request, not from disk.
+ */
+export async function resumeValidation(
+  host: RuntimeHost,
+  request: ResumeValidationRequest,
+  emit: AgentRuntimeEmit,
+  signal?: AbortSignal,
+): Promise<void> {
+  const guarded = guardPath(request.projectRoot);
+  if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
+  const root = guarded.resolved;
+  const record = await loadPendingValidation(request.runId);
+  if (!record || record.projectRoot !== root) {
+    throw new Error(
+      'No pending diff confirmation was found for this run. It may have expired or already been processed.',
+    );
+  }
+  const runId = record.runId;
+  const projectId = request.projectName || record.projectName;
+  const emitRuntime = async (type: AgentEventType, payload: unknown) => {
+    const event = await host.events.append(
+      createAgentEvent({ type, projectId, sessionId: record.sessionId, runId, payload }),
+    );
+    await emit({ type: 'structured_event', event });
+  };
+
+  await emitRuntime('run.created', { mode: 'code', resumed: true, decision: request.decision });
+
+  if (request.decision === 'cancel') {
+    await revertPendingChanges(host, record, emit, emitRuntime);
+    await removePendingValidation(runId);
+    const answer = `Reverted ${record.files.length} change(s). Validation was not run.`;
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'cancelled',
+      phase: 'cancelled',
+      filesChanged: [],
+    });
+    emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    return;
+  }
+
+  const credentials = await resolveProviderCredentials(root, {
+    providerId: request.providerId,
+    apiKey: request.apiKey,
+    endpoint: request.endpoint,
+  } as AgentRuntimeRequest);
+  if (!credentials.apiKey && request.providerId !== 'local') {
+    throw new Error(
+      `The "${request.providerId}" provider is not configured; cannot run validation/repair.`,
+    );
+  }
+
+  const validationCommands = await host.validation.detectValidationCommands(root);
+  const context = await host.context.collectProjectContext(root, record.prompt, {
+    mode: 'code',
+    openTabs: [],
+    attachments: [],
+    limitHint: 50,
+  });
+  const sufficiency = assessContextSufficiency({
+    mode: 'code',
+    prompt: record.prompt,
+    context,
+    validationCommands,
+  });
+
+  const store = getCodeSpaceStore();
+  const persistCheckpoint = async (checkpoint: FileCheckpoint) => {
+    await store.upsert('checkpoints', {
+      id: checkpoint.id,
+      projectId: checkpoint.projectId,
+      runId: checkpoint.runId,
+      reason: checkpoint.reason,
+      snapshotRef: checkpoint.snapshotRef,
+      createdAt: checkpoint.createdAt,
+    });
+  };
+
+  const ctx: CodeAgentContext = {
+    root,
+    runId,
+    projectId,
+    sessionId: record.sessionId,
+    autonomy: 'auto_safe_tools',
+    emit,
+    emitRuntime,
+    ledger: new Map<string, LedgerEntry>(),
+    patchHistory: [],
+    implementationContract: createImplementationContract(
+      record.prompt,
+      await readPlanMarkdown(root, extractBuildPlanPath(record.prompt)),
+    ),
+    proposedFiles: new Set<string>(),
+    proposedLedger: new Map(),
+    editFailures: new Map(),
+    readFiles: new Set(context.files.map((file) => file.path)),
+    artifacts: new Map(),
+    checkpoints: [],
+    contextLedger: new ContextLedger(
+      runId,
+      normalizeRuntimeScaleProfile(request.toolBudget >= 600 ? 'massive' : 'deep', 'code'),
+    ),
+    scaleProfile: normalizeRuntimeScaleProfile(
+      request.toolBudget >= 600 ? 'massive' : 'deep',
+      'code',
+    ),
+    browser: new BrowserController(),
+    registry: createDefaultToolRegistry(),
+    permission: new PermissionManager(),
+    terminal: new TerminalRunner(),
+    onCheckpoint: persistCheckpoint,
+    signal,
+  };
+  emit({ type: 'coverage_updated', contract: ctx.implementationContract! });
+
+  // Rebuild the ledger from the persisted snapshot, refreshing afterContent from disk so the
+  // coherence/syntax review reflects exactly what is on disk right now.
+  for (const file of record.files) {
+    let after = file.afterContent;
+    try {
+      after = await fs.readFile(path.join(root, file.path), 'utf8');
+    } catch {
+      if (file.deleted) after = '';
+    }
+    ctx.ledger.set(file.path, {
+      beforeContent: file.beforeContent,
+      afterContent: after,
+      deleted: file.deleted,
+      existedBefore: file.existedBefore,
+    });
+  }
+
+  const budget = new ToolBudget(request.toolBudget, resolveMaxTurns(request.toolBudget));
+  const session: ProviderSession = {
+    id: request.providerId,
+    model: request.model,
+    endpoint: credentials.endpoint,
+    apiKey: credentials.apiKey || 'local',
+  };
+  const loopOptions: CodeAgentLoopOptions = { session, budget, signal };
+  const subagentRunner = new SubagentRunner(ctx, session, projectId);
+  ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
+
+  const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
+  loop.seed(
+    buildCodeSystemPrompt(projectId, record.instructionPaths),
+    await buildCodeSeedMessage(
+      root,
+      record.prompt,
+      context,
+      validationCommands.map((command) => ({
+        command: command.command,
+        args: command.args,
+        reason: command.reason,
+      })),
+      sufficiency,
+      request.model,
+    ),
+  );
+
+  const todos = host.planning.buildTodos('code', context);
+  await runValidationPhase(host, {
+    projectName: projectId,
+    root,
+    prompt: record.prompt,
+    runId,
+    todos,
+    validationCommands,
+    ctx,
+    loop,
+    loopOptions,
+    subagentRunner,
+    emit,
+    emitRuntime,
+    signal,
+  });
+  await removePendingValidation(runId);
+}
+
+/** Restore every file captured in a pending-validation record to its pre-run content. */
+export async function revertPendingChanges(
+  host: RuntimeHost,
+  record: PendingValidationRecord,
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+): Promise<void> {
+  for (const file of record.files) {
+    const absolute = path.join(record.projectRoot, file.path);
+    try {
+      if (file.existedBefore) {
+        await fs.mkdir(path.dirname(absolute), { recursive: true });
+        await fs.writeFile(absolute, file.beforeContent, 'utf8');
+      } else {
+        await fs.rm(absolute, { force: true });
+      }
+      await emitRuntime('file.reverted', { path: file.path });
+    } catch (error) {
+      await emitRuntime('file.revert.failed', {
+        path: file.path,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  void emit;
+}
+
+export async function runAndEmitValidation(
+  host: RuntimeHost,
+  root: string,
+  runId: string,
+  validationCommands: TerminalCommand[],
+  signal: AbortSignal | undefined,
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+  ctx?: CodeAgentContext,
+): Promise<ValidationRunResult[]> {
+  const validationRuns = await host.validation.runValidationCommands(
+    root,
+    runId,
+    validationCommands,
+    signal,
+    {
+      onStart: async (command) => {
+        const display = [command.command, ...command.args].join(' ');
+        emit({
+          type: 'agent_status',
+          status: {
+            id: `status:${runId}:validation:${command.kind}`,
+            title: `Running ${command.kind}`,
+            detail: display,
+            phase: 'validating',
+            status: 'running',
+            createdAt: Date.now(),
+          },
+        });
+        await emitRuntime('validation.started', { command: display, kind: command.kind });
+      },
+      onChunk: async (chunk) => {
+        emit({
+          type: 'terminal_chunk',
+          chunk: chunk.chunk,
+          stream: chunk.stream,
+          command: chunk.command,
+        });
+        await emitRuntime('terminal.output', {
+          command: chunk.command,
+          stream: chunk.stream,
+          chunk: chunk.chunk,
+        });
+      },
+    },
+  );
+  for (const result of validationRuns) {
+    if (ctx) {
+      ctx.implementationContract = addValidationCoverage(ctx.implementationContract, result);
+      if (result.artifact)
+        ctx.contextLedger?.addArtifact(
+          'validation',
+          result.artifact,
+          `${result.command}: ${result.status}`,
+        );
+      if (ctx.implementationContract)
+        emit({ type: 'coverage_updated', contract: ctx.implementationContract });
+    }
+    emit({
+      type: 'validation_result',
+      id: `validation:${runId}:${result.kind}`,
+      command: result.command,
+      status: result.status,
+      output: result.output,
+      durationMs: result.durationMs,
+      artifactId: result.artifact?.artifactId,
+    });
+    await emitRuntime(result.status === 'failed' ? 'validation.failed' : 'validation.completed', {
+      command: result.command,
+      status: result.status,
+      artifact: result.artifact,
+    });
+  }
+  return validationRuns;
+}

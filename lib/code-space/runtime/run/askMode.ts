@@ -1,0 +1,128 @@
+import { type ContextGraphResult } from '../contextGraphEngine';
+import { type AgentEventType } from '../events';
+import { transitionRunState, type CodeSpaceRunState } from '../runState';
+import { type LoadedInstruction } from '../instructionLoader';
+import { type ContextSufficiencyReport } from '../workflowPolicy';
+import { type MemoryContext } from '../memoryManager';
+import {
+  ToolExecutor,
+  ASK_MODE_TOOL_SPECS,
+  type CodeAgentContext,
+  type LedgerEntry,
+} from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import { TodoBoard } from '../todoBoard';
+import { loadUserHooks } from '../userHooks';
+import { ToolBudget } from '../toolBudget';
+import { type ProviderSession } from '@/lib/agent/providers';
+import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '../codeAgentLoop';
+import { formatConstitution } from '../contextAssembler';
+import { tightenAgentSummary } from '../responsePolicy';
+import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
+import { resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import type { RuntimeHost } from './host';
+
+export async function finishAsk(
+  host: RuntimeHost,
+  request: AgentRuntimeRequest,
+  root: string,
+  prompt: string,
+  context: ContextGraphResult,
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+  runId: string,
+  state: CodeSpaceRunState,
+  loadedInstructions: LoadedInstruction[],
+  sufficiency: ContextSufficiencyReport,
+  memoryContext: MemoryContext,
+  signal?: AbortSignal,
+) {
+  const credentials = await resolveProviderCredentials(root, request);
+  if (!credentials.apiKey && request.providerId !== 'local') {
+    const answer = `The "${request.providerId}" provider is not configured (no API key found), so Ask mode cannot inspect the repository. Add a provider key and retry.`;
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'needs_review',
+      phase: 'needs_review',
+      filesChanged: [],
+    });
+    emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    return;
+  }
+
+  const ctx: CodeAgentContext = {
+    root,
+    runId,
+    projectId: request.projectName,
+    sessionId: request.sessionId,
+    autonomy: 'suggest_only',
+    emit,
+    emitRuntime,
+    ledger: new Map<string, LedgerEntry>(),
+    proposedFiles: new Set<string>(),
+    proposedLedger: new Map(),
+    editFailures: new Map(),
+    readFiles: new Set(context.files.map((file) => file.path)),
+    artifacts: new Map(),
+    checkpoints: [],
+    registry: createDefaultToolRegistry(),
+    permission: new PermissionManager(),
+    terminal: new TerminalRunner(),
+    signal,
+    todoBoard: new TodoBoard(runId),
+    permissionMode: 'ask',
+    userHooks: await loadUserHooks(root),
+  };
+
+  const budget = new ToolBudget(request.toolBudget, resolveMaxTurns(request.toolBudget));
+  const session: ProviderSession = {
+    id: request.providerId,
+    model: request.model,
+    endpoint: credentials.endpoint,
+    apiKey: credentials.apiKey || 'local',
+  };
+  const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
+  loop.seed(
+    buildCodeSystemPrompt(
+      request.projectName,
+      loadedInstructions.map((item) => item.path),
+      'suggest_only',
+      'ask',
+    ),
+    await buildCodeSeedMessage(
+      root,
+      prompt,
+      context,
+      [],
+      sufficiency,
+      request.model,
+      memoryContext,
+      undefined,
+      undefined,
+      'suggest_only',
+    ),
+  );
+  const result = await loop.run(ctx, {
+    session,
+    budget,
+    signal,
+    tools: ASK_MODE_TOOL_SPECS,
+    constitution: formatConstitution(loadedInstructions),
+    task: prompt,
+  });
+  const answer = tightenAgentSummary(result.summary) || 'Ask mode finished without a summary.';
+  await streamAnswer(answer, emit, emitRuntime);
+  await emitRuntime('validation.completed', {
+    status: 'passed',
+    summary: 'Ask mode completed read-only.',
+  });
+  await emitRuntime('run.completed', {
+    status: 'verified',
+    phase: 'verified',
+    filesChanged: [],
+    state: transitionRunState(state, 'verified'),
+  });
+  emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+}

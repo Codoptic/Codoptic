@@ -1,0 +1,558 @@
+import { type ContextGraphResult } from '../contextGraphEngine';
+import { type TerminalCommand } from '../terminalPolicy';
+import { type AgentEventType } from '../events';
+import { type LoadedInstruction } from '../instructionLoader';
+import { buildRecallDirective, type ContextSufficiencyReport } from '../workflowPolicy';
+import { type MemoryContext } from '../memoryManager';
+import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
+import { normalizeRuntimeScaleProfile, runtimeScaleLimits } from '../scaleProfile';
+import { ContextLedger } from '../contextLedger';
+import { getCodeSpaceStore } from '../serverStore';
+import {
+  ToolExecutor,
+  buildEditEscalationDirective,
+  type LedgerEntry,
+  type CodeAgentContext,
+} from '../toolExecutor';
+import { type FileCheckpoint } from '../checkpointManager';
+import { createImplementationContract, summarizeContract } from '../implementationContract';
+import { BrowserController } from '../browserController';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import { TodoBoard } from '../todoBoard';
+import { runFolderName } from '../runFolderName';
+import { createRunSpendMeter } from '../spendMeter';
+import { loadUserHooks } from '../userHooks';
+import { createHash } from 'node:crypto';
+import { ToolBudget } from '../toolBudget';
+import { type ProviderSession } from '@/lib/agent/providers';
+import { loadEnvironmentContract } from '../environmentContract';
+import {
+  CodeAgentLoop,
+  buildCodeSystemPrompt,
+  buildCodeSeedMessage,
+  type CodeAgentLoopOptions,
+} from '../codeAgentLoop';
+import { formatConstitution } from '../contextAssembler';
+import { SubagentRunner } from '../subagentRunner';
+import { RunWorker } from '../runWorker';
+import { addWorktree, removeWorktree } from '../worktreeManager';
+import { resolveExposedToolSpecs } from '../mcpRuntime';
+import { recordRewindSnapshot } from '../rewindStore';
+import { type DelegationReport } from '../delegationPlanner';
+import { savePendingValidation } from '../pendingValidation';
+import { tightenAgentSummary, buildCodeProposalResponse } from '../responsePolicy';
+import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { HookRunner } from '../hookRunner';
+import { runValidationPhase } from './validationPhase';
+import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
+import {
+  buildAggregatedDiff,
+  readPlanMarkdown,
+  resolveMaxTurns,
+  resolveProviderCredentials,
+  streamAnswer,
+} from './shared';
+import type { RuntimeHost } from './host';
+
+export async function finishCode(
+  host: RuntimeHost,
+  request: AgentRuntimeRequest,
+  root: string,
+  prompt: string,
+  context: ContextGraphResult,
+  validationCommands: TerminalCommand[],
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+  runId: string,
+  todos: string[],
+  loadedInstructions: LoadedInstruction[],
+  sufficiency: ContextSufficiencyReport,
+  memoryContext: MemoryContext,
+  signal?: AbortSignal,
+) {
+  const credentials = await resolveProviderCredentials(root, request);
+  if (!credentials.apiKey && request.providerId !== 'local') {
+    const answer = `The "${request.providerId}" provider is not configured (no API key found), so Code mode cannot run autonomously. Add a provider key and retry.`;
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'needs_review',
+      phase: 'needs_review',
+      filesChanged: [],
+    });
+    emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    return;
+  }
+
+  await emitRuntime('plan.updated', { phase: 'proposing_patch' });
+  const buildPlanPath = extractBuildPlanPath(prompt);
+  const scaleProfile = normalizeRuntimeScaleProfile(request.scaleProfile, 'code');
+  const limits = runtimeScaleLimits(scaleProfile, 'code');
+  const contextLedger = new ContextLedger(runId, scaleProfile);
+  const coworkingRun = await host.coworking.create({
+    runId,
+    sessionId: request.sessionId,
+    projectId: request.projectName,
+    projectRoot: root,
+    prompt,
+    scaleProfile,
+  });
+  await emitRuntime('coworking.run.created', {
+    runId,
+    phase: coworkingRun.phase,
+    scaleProfile,
+    syncMode: coworkingRun.syncMode,
+    artifactsPath: `.agent/runs/${runId}`,
+  });
+  const store = getCodeSpaceStore();
+  const ledger = new Map<string, LedgerEntry>();
+  const persistCheckpoint = async (checkpoint: FileCheckpoint) => {
+    await store.upsert('checkpoints', {
+      id: checkpoint.id,
+      projectId: checkpoint.projectId,
+      runId: checkpoint.runId,
+      reason: checkpoint.reason,
+      snapshotRef: checkpoint.snapshotRef,
+      createdAt: checkpoint.createdAt,
+    });
+  };
+
+  const ctx: CodeAgentContext = {
+    root,
+    runId,
+    projectId: request.projectName,
+    sessionId: request.sessionId,
+    autonomy: request.autonomy,
+    emit,
+    emitRuntime,
+    ledger,
+    patchHistory: [],
+    implementationContract: createImplementationContract(
+      prompt,
+      await readPlanMarkdown(root, buildPlanPath),
+    ),
+    proposedFiles: new Set<string>(),
+    proposedLedger: new Map(),
+    editFailures: new Map(),
+    readFiles: new Set(context.files.map((file) => file.path)),
+    artifacts: new Map(),
+    checkpoints: [],
+    memoryUpdateProposals: [],
+    contextLedger,
+    scaleProfile,
+    browser: new BrowserController(),
+    registry: createDefaultToolRegistry(),
+    permission: new PermissionManager(),
+    terminal: new TerminalRunner(),
+    onCheckpoint: persistCheckpoint,
+    signal,
+    todoBoard: new TodoBoard(runId),
+    permissionMode: 'code',
+    frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
+    spendMeter: createRunSpendMeter(request.providerId),
+    userHooks: await loadUserHooks(root),
+    planSnapshotHash: createHash('sha256')
+      .update((await readPlanMarkdown(root, buildPlanPath)) || prompt)
+      .digest('hex'),
+    onBeforeCompact: async () => {
+      if (ctx.contextLedger) await host.coworking.persistLedger(runId, ctx.contextLedger);
+    },
+  };
+  emit({ type: 'coverage_updated', contract: ctx.implementationContract! });
+  emit({
+    type: 'agent_status',
+    status: {
+      id: `status:${runId}:contract`,
+      title: 'Tracking implementation contract',
+      detail: summarizeContract(ctx.implementationContract),
+      phase: 'proposing_patch',
+      status: 'running',
+      createdAt: Date.now(),
+    },
+  });
+
+  const budget = new ToolBudget(
+    Math.max(request.toolBudget, limits.maxSpendUnits),
+    resolveMaxTurns(Math.max(request.toolBudget, limits.maxSpendUnits)),
+  );
+  const session: ProviderSession = {
+    id: request.providerId,
+    model: request.model,
+    endpoint: credentials.endpoint,
+    apiKey: credentials.apiKey || 'local',
+  };
+  const env = await loadEnvironmentContract(root);
+  const loopOptions: CodeAgentLoopOptions = {
+    session,
+    budget,
+    signal,
+    spend: ctx.spendMeter,
+    constitution: formatConstitution(loadedInstructions),
+    task: prompt,
+  };
+
+  const subagentRunner = new SubagentRunner(ctx, session, request.projectName);
+  ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
+  ctx.persistWorkGraph = async (packages) => {
+    const graph = { runId, profile: scaleProfile, packages, createdAt: Date.now(), limits };
+    const persisted = await host.coworking.persistGraph(coworkingRun, graph);
+    await emitRuntime('coworking.workgraph.persisted', {
+      runId,
+      graphId: persisted.id,
+      packageCount: persisted.packages.length,
+    });
+    const worker = new RunWorker();
+    const results = await worker.drain(runId, {
+      executePackage: async (pkg) => {
+        const tree =
+          pkg.role === 'implementer'
+            ? addWorktree(root, pkg.id)
+            : { ok: false, path: root, output: '' };
+        try {
+          return await subagentRunner.spawn({
+            role: pkg.role,
+            task: pkg.task,
+            readOnly: pkg.readOnly,
+            maxToolCalls: pkg.maxToolCalls,
+          });
+        } finally {
+          if (tree.ok) removeWorktree(root, pkg.id);
+        }
+      },
+    });
+    return `Persisted ${persisted.packages.length} package(s); worker completed ${results.length}.`;
+  };
+  // MCP servers are not offered until a real transport exists (a repo's mcp.json is untrusted).
+  loopOptions.tools = resolveExposedToolSpecs(
+    (await import('../toolExecutor')).CODE_MODE_TOOL_SPECS,
+    [],
+  );
+  recordRewindSnapshot({
+    id: `rewind:${runId}:start`,
+    runId,
+    createdAt: Date.now(),
+    files: Object.fromEntries(context.files.slice(0, 12).map((file) => [file.path, file.content])),
+    conversationDigest: prompt.slice(0, 400),
+  });
+  const delegationReport = {
+    plan: { required: false, reasons: [], tasks: [] },
+    results: [],
+    reconciled: true,
+  } as DelegationReport;
+  await host.coworking.transition(
+    runId,
+    'executing',
+    'Parent agent owns writes; model-authored packages drain via worker.',
+  );
+  await emitRuntime('coworking.phase.changed', { runId, phase: 'executing' });
+  if (env?.test && !validationCommands.some((command) => command.kind === 'test')) {
+    validationCommands.push({
+      kind: 'test',
+      command: env.test.split(' ')[0] ?? 'npm',
+      args: env.test.split(' ').slice(1),
+      reason: 'environment.json test contract',
+      timeoutMs: 180_000,
+    });
+  }
+
+  const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
+  loop.seed(
+    buildCodeSystemPrompt(
+      request.projectName,
+      loadedInstructions.map((item) => item.path),
+      request.autonomy,
+    ),
+    await buildCodeSeedMessage(
+      root,
+      prompt,
+      context,
+      validationCommands.map((command) => ({
+        command: command.command,
+        args: command.args,
+        reason: command.reason,
+      })),
+      sufficiency,
+      request.model,
+      memoryContext,
+      delegationReport,
+      contextLedger.summarize(),
+      request.autonomy,
+    ),
+  );
+
+  let loopResult = await loop.run(ctx, loopOptions);
+
+  const MAX_CONTEXT_RECALL_ESCALATIONS = 2;
+  for (let attempt = 0; attempt < MAX_CONTEXT_RECALL_ESCALATIONS; attempt += 1) {
+    if (
+      ledger.size > 0 ||
+      ctx.proposedFiles.size > 0 ||
+      (ctx.createdDirectories?.size ?? 0) > 0 ||
+      sufficiency.status === 'ready'
+    )
+      break;
+    if (loopOptions.budget.turnsExhausted()) break;
+    loopResult = await loop.continueWith(buildRecallDirective(sufficiency), ctx, loopOptions);
+  }
+
+  // Motivation vs Logic: models surrender after recoverable edit_file diagnostics. Escalate back into
+  // the live thread when nothing was applied/proposed but unresolved edit failures remain.
+  const MAX_EDIT_ESCALATIONS = 3;
+  for (let attempt = 0; attempt < MAX_EDIT_ESCALATIONS; attempt += 1) {
+    if (loopResult.success !== false) break;
+    if (ledger.size > 0 || ctx.proposedFiles.size > 0 || (ctx.createdDirectories?.size ?? 0) > 0)
+      break;
+    if (ctx.editFailures.size === 0) break;
+    if (loopOptions.budget.turnsExhausted() || loopOptions.budget.mutationBudgetExhausted()) break;
+    loopResult = await loop.continueWith(buildEditEscalationDirective(ctx), ctx, loopOptions);
+  }
+
+  // Confirm mode (suggest_only): the loop proposed diffs but wrote nothing. Surface them for
+  // accept/reject instead of validating/fixing unchanged code or reporting an autonomy failure.
+  if (ledger.size === 0 && ctx.proposedFiles.size > 0) {
+    const proposed = Array.from(ctx.proposedFiles);
+    await host.coworking.persistLedger(runId, contextLedger);
+    await emitRuntime('coworking.ledger.persisted', {
+      runId,
+      entries: contextLedger.list().length,
+    });
+    await emitRuntime('plan.updated', { phase: 'awaiting_diff_confirmation' });
+    // Pre-validation diff confirmation gate (Confirm mode): surface the full proposed
+    // change set so the user reviews every change before accepting + validating. We persist
+    // a pending-validation record keyed off the proposed before/after so that, once the user
+    // accepts the patches (written to disk via /patches), POST /runs/validate can run the
+    // detected validation/repair phase against the now-applied workspace.
+    const proposalEntries = Array.from(ctx.proposedLedger.entries()).map(([filePath, entry]) => ({
+      path: filePath,
+      beforeContent: entry.beforeContent,
+      afterContent: entry.afterContent,
+      deleted: false,
+      existedBefore: entry.existedBefore,
+    }));
+    const diffReport = await buildAggregatedDiff(root, proposalEntries);
+    await savePendingValidation({
+      runId,
+      sessionId: request.sessionId,
+      projectRoot: root,
+      projectName: request.projectName,
+      prompt,
+      instructionPaths: loadedInstructions.map((item) => item.path),
+      isGit: diffReport.isGit,
+      unifiedDiff: diffReport.unifiedDiff,
+      createdAt: Date.now(),
+      files: proposalEntries.map((entry) => ({
+        path: entry.path,
+        beforeContent: entry.beforeContent,
+        afterContent: entry.afterContent,
+        deleted: false,
+        existedBefore: entry.existedBefore,
+      })),
+    });
+    // Concise-output guard: tighten the model summary so a verbose multi-section dump
+    // never leaks into the proposal chat reply (the rich diff is shown elsewhere in the UI).
+    const tightenedProposalSummary = tightenAgentSummary(loopResult.summary);
+    const proposalSummary = [
+      `Proposed ${proposed.length} change(s) to ${request.projectName}. Review the full diff, accept the patches, then confirm to run validation.`,
+      diffReport.isGit
+        ? '(diff source: git)'
+        : '(diff source: in-memory change ledger — no git repo detected)',
+      '',
+      tightenedProposalSummary,
+    ]
+      .filter((line) => line !== undefined && line !== '')
+      .join('\n');
+    emit({
+      type: 'diff_confirmation_required',
+      runId,
+      sessionId: request.sessionId,
+      awaitingConfirmation: true,
+      filesChanged: proposed,
+      files: diffReport.files,
+      unifiedDiff: diffReport.unifiedDiff,
+      isGit: diffReport.isGit,
+      summary: proposalSummary,
+    });
+    const proposalAnswer = buildCodeProposalResponse(
+      request.projectName,
+      proposed,
+      tightenedProposalSummary,
+    );
+    await streamAnswer(proposalAnswer, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'awaiting_review',
+      phase: 'awaiting_diff_confirmation',
+      filesChanged: proposed,
+    });
+    emit({ type: 'agent_done', summary: proposalAnswer, filesChanged: proposed });
+    return;
+  }
+
+  if (ledger.size === 0 && (ctx.createdDirectories?.size ?? 0) > 0) {
+    const directoriesChanged = Array.from(ctx.createdDirectories ?? []);
+    const answer =
+      tightenAgentSummary(loopResult.summary) ||
+      `Created ${directoriesChanged.length} director${directoriesChanged.length === 1 ? 'y' : 'ies'}.`;
+    await host.coworking.persistLedger(runId, contextLedger);
+    await emitRuntime('coworking.ledger.persisted', {
+      runId,
+      entries: contextLedger.list().length,
+    });
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'verified',
+      phase: 'verified',
+      filesChanged: directoriesChanged,
+    });
+    emit({ type: 'agent_done', summary: answer, filesChanged: directoriesChanged });
+    return;
+  }
+
+  if (ledger.size === 0) {
+    // Concise-output guard: blocked agents tend to dump multi-section reports here
+    // ("Summary of intent and actions", "DoD status vs checklist", "Options for you"). Tighten
+    // to a single short paragraph and only attach a brief blocker/warning suffix when present —
+    // never the full v3.2 boilerplate the runtime used to append.
+    const tightened =
+      sanitizeAgentDisplayText(tightenAgentSummary(loopResult.summary)) || 'No files were changed.';
+    const blocker = sufficiency.blockers[0];
+    const suffix = blocker
+      ? ` Blocker: ${sanitizeAgentDisplayText(blocker) || blocker}`
+      : sufficiency.warnings[0]
+        ? ` Note: ${sanitizeAgentDisplayText(sufficiency.warnings[0]) || sufficiency.warnings[0]}`
+        : '';
+    const answer =
+      sanitizeAgentDisplayText(`${tightened}${suffix}`) || `${tightened}${suffix}`.trim();
+    contextLedger.markContinuation(
+      'Code mode stopped without concrete changes after recall/repair gates.',
+      [],
+    );
+    await host.coworking.transition(
+      runId,
+      'blocked',
+      'Code mode stopped without concrete changes.',
+      [answer],
+    );
+    await host.coworking.persistLedger(runId, contextLedger);
+    await emitRuntime('coworking.phase.changed', { runId, phase: 'blocked', blockers: [answer] });
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'needs_review',
+      phase: 'needs_review',
+      filesChanged: [],
+    });
+    emit({
+      type: 'validation_result',
+      id: `validation:${runId}:no_changes`,
+      command: 'v3.2 implementation gate',
+      status: 'failed',
+      output: 'Code mode produced no applied files after recall/repair gates.',
+    });
+    emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    return;
+  }
+
+  // Surface the FULL aggregated diff of every applied change before validation starts. In the
+  // default auto-safe Code path this is an informational review event, not a terminal pause: the
+  // runtime continues into validation/repair and only completes after supervisor reconciliation.
+  // Review-gated autonomy still persists the pending record and pauses for /runs/validate.
+  const diffReport = await buildAggregatedDiff(
+    root,
+    Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
+      path: filePath,
+      beforeContent: entry.beforeContent,
+      afterContent: entry.afterContent,
+      deleted: entry.deleted,
+    })),
+  );
+  const filesChanged = Array.from(ctx.ledger.keys());
+  const editHooks = new HookRunner().runAll(ctx, filesChanged);
+  for (const hook of editHooks) {
+    contextLedger.add({
+      kind: 'decision',
+      summary: `${hook.hook}: ${hook.summary}`,
+      status:
+        hook.status === 'passed' ? 'passed' : hook.status === 'blocked' ? 'failed' : 'skipped',
+    });
+    await emitRuntime('coworking.hook.completed', hook);
+  }
+  await host.coworking.persistLedger(runId, contextLedger);
+  await emitRuntime('coworking.ledger.persisted', { runId, entries: contextLedger.list().length });
+  await emitRuntime('plan.updated', { phase: 'diff_review_emitted' });
+  const tightenedGateSummary = tightenAgentSummary(loopResult.summary);
+  const reviewSummary = [
+    `Applied ${filesChanged.length} change(s) to ${request.projectName}. Review event emitted; validation is running now.`,
+    diffReport.isGit
+      ? '(diff source: git)'
+      : '(diff source: in-memory change ledger — no git repo detected)',
+    '',
+    tightenedGateSummary,
+    '',
+    'Files changed:',
+    ...filesChanged.map((file) => `- ${file}`),
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
+  emit({
+    type: 'diff_confirmation_required',
+    runId,
+    sessionId: request.sessionId,
+    awaitingConfirmation: request.autonomy === 'approval_required',
+    filesChanged,
+    files: diffReport.files,
+    unifiedDiff: diffReport.unifiedDiff,
+    isGit: diffReport.isGit,
+    summary: reviewSummary,
+  });
+  if (request.autonomy === 'approval_required') {
+    await savePendingValidation({
+      runId,
+      sessionId: request.sessionId,
+      projectRoot: root,
+      projectName: request.projectName,
+      prompt,
+      instructionPaths: loadedInstructions.map((item) => item.path),
+      isGit: diffReport.isGit,
+      unifiedDiff: diffReport.unifiedDiff,
+      createdAt: Date.now(),
+      files: Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
+        path: filePath,
+        beforeContent: entry.beforeContent,
+        afterContent: entry.afterContent,
+        deleted: entry.deleted,
+        existedBefore: entry.existedBefore,
+      })),
+    });
+    await emitRuntime('plan.updated', { phase: 'awaiting_diff_confirmation' });
+    const gateSummary = reviewSummary.replace(
+      'Review event emitted; validation is running now.',
+      'Review the full diff below and confirm to run validation.',
+    );
+    await streamAnswer(gateSummary, emit, emitRuntime);
+    await emitRuntime('run.completed', {
+      status: 'awaiting_review',
+      phase: 'awaiting_diff_confirmation',
+      filesChanged,
+    });
+    emit({ type: 'agent_done', summary: gateSummary, filesChanged });
+    return;
+  }
+
+  await runValidationPhase(host, {
+    projectName: request.projectName,
+    root,
+    prompt,
+    runId,
+    todos,
+    validationCommands: await host.validation.detectValidationCommands(root, filesChanged),
+    ctx,
+    loop,
+    loopOptions,
+    subagentRunner,
+    delegationReport,
+    loopSummary: tightenedGateSummary,
+    emit,
+    emitRuntime,
+    signal,
+  });
+}

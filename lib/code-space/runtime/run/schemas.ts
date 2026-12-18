@@ -1,0 +1,64 @@
+import { z } from 'zod';
+import { ProviderIdSchema } from '@/lib/agent/providers/schema';
+import { AutonomyLevelSchema } from '@/lib/code-space/domain';
+import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
+
+export const ResumeValidationRequestSchema = z.object({
+  runId: z.string(),
+  projectRoot: z.string(),
+  projectName: z.string().optional().default(''),
+  model: z.string().optional().default(''),
+  providerId: ProviderIdSchema.optional().default('freerouter'),
+  apiKey: z.string().optional().default(''),
+  endpoint: z.string().optional(),
+  toolBudget: z.number().int().min(1).max(500).optional().default(50),
+  decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
+});
+
+export type ResumeValidationRequest = z.infer<typeof ResumeValidationRequestSchema>;
+
+export const RuntimeMessageSchema = z.object({
+  role: z.enum(['user', 'assistant', 'system', 'tool']),
+  content: z.string(),
+});
+
+export const RuntimeAttachmentSchema = z.object({
+  kind: z.enum(['file', 'folder']),
+  relativePath: z.string().min(1),
+  displayName: z.string().min(1).optional(),
+});
+
+export const AgentRuntimeRequestSchema = z.object({
+  sessionId: z.string(),
+  projectRoot: z.string(),
+  projectName: z.string(),
+  messages: z.array(RuntimeMessageSchema).min(1),
+  model: z.string().optional().default(''),
+  providerId: ProviderIdSchema.optional().default('freerouter'),
+  apiKey: z.string().optional().default(''),
+  endpoint: z.string().optional(),
+  openTabs: z.array(z.string()).default([]),
+  mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
+  toolBudget: z.number().int().min(1).max(500).default(50),
+  autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
+  scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
+  attachments: z.array(RuntimeAttachmentSchema).optional().default([]),
+});
+
+export type AgentRuntimeRequest = z.infer<typeof AgentRuntimeRequestSchema>;
+
+export type AgentRuntimeEmit = (event: AgentSSEEvent) => void | Promise<void>;
+
+/**
+ * Build the full aggregated diff of every applied change for the pre-validation gate.
+ * Prefers the real `git diff` when the repo is git-connected, and always appends a
+ * ledger-derived unified diff for files git omits (e.g. newly created untracked files),
+ * so the user reviews a complete picture. Falls back entirely to the change ledger when
+ * there is no git repository.
+ */
+export interface DiffLedgerEntry {
+  path: string;
+  beforeContent: string;
+  afterContent: string;
+  deleted: boolean;
+}

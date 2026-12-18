@@ -1,0 +1,140 @@
+import { type AgentEventType } from '../events';
+import { resolveProviderEndpoint, resolveProviderApiKey } from '@/lib/agent/providers/credentials';
+import { loadWorkspaceEnv, POOL_PREFIXES, collectPoolKeys } from '@/lib/agent/providers/keyPool';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { createUnifiedDiff } from '@/lib/code-space/agent/editBlocks';
+import { GitManager } from '../gitManager';
+import { createHash } from 'node:crypto';
+import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schemas';
+
+export async function emitTool<T>(
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+  tool: string,
+  input: unknown,
+  run: () => Promise<T>,
+): Promise<T> {
+  const toolCallId = `tool:${Date.now()}:${tool}:${Math.random().toString(36).slice(2, 6)}`;
+  const startedAt = Date.now();
+  emit({ type: 'tool_start', toolCallId, tool, input });
+  await emitRuntime('tool.started', { tool, input });
+  try {
+    const output = await run();
+    emit({ type: 'tool_result', toolCallId, tool, output, durationMs: Date.now() - startedAt });
+    await emitRuntime('tool.completed', { tool, output });
+    return output;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    emit({
+      type: 'tool_result',
+      toolCallId,
+      tool,
+      output: null,
+      durationMs: Date.now() - startedAt,
+      error: message,
+    });
+    await emitRuntime('tool.failed', { tool, message });
+    throw error;
+  }
+}
+
+export async function streamAnswer(
+  answer: string,
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+) {
+  for (const chunk of chunkText(answer)) {
+    emit({ type: 'text_delta', delta: chunk });
+    await emitRuntime('message.assistant.delta', { text: chunk });
+  }
+  await emitRuntime('message.assistant.completed', { content: answer });
+}
+
+export async function resolveProviderCredentials(
+  root: string,
+  request: AgentRuntimeRequest,
+): Promise<{ apiKey: string; endpoint?: string }> {
+  // Root Cause vs Logic: OPENAI_BASE_URL used to leak into every provider, sending FreeRouter or
+  // NIM traffic to the OpenAI endpoint. Only an explicit request endpoint overrides a provider.
+  const providerId = request.providerId ?? 'freerouter';
+  const endpointCheck = resolveProviderEndpoint(providerId, request.endpoint, request.apiKey);
+  if (!endpointCheck.ok) throw new Error(endpointCheck.error);
+  const endpoint = endpointCheck.endpoint;
+  if (request.apiKey) return { apiKey: request.apiKey, endpoint };
+  const fromApp = resolveProviderApiKey(providerId);
+  if (fromApp) return { apiKey: fromApp, endpoint };
+  // Last resort: keys stored in the edited workspace's own .env files.
+  const workspaceEnv = await loadWorkspaceEnv(root);
+  const prefixes =
+    POOL_PREFIXES[providerId === 'local' ? 'local' : (providerId as keyof typeof POOL_PREFIXES)] ??
+    [];
+  return { apiKey: collectPoolKeys(prefixes, workspaceEnv)[0] ?? '', endpoint };
+}
+
+export async function readPlanMarkdown(
+  root: string,
+  buildPlanPath?: string | null,
+): Promise<string> {
+  if (!buildPlanPath) return '';
+  try {
+    return await fs.readFile(path.join(root, buildPlanPath), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function chunkText(text: string): string[] {
+  const chunks: string[] = [];
+  for (let index = 0; index < text.length; index += 220)
+    chunks.push(text.slice(index, index + 220));
+  return chunks;
+}
+
+/**
+ * Hard cap on model round-trips. Read-only exploration is free against the mutation
+ * budget, so the turn cap (higher than the mutation budget) is what ultimately stops a
+ * runaway loop while still leaving generous room to read and search.
+ */
+export function resolveMaxTurns(toolBudget: number): number {
+  return Math.max(20, Math.min(160, Math.floor(Math.max(1, toolBudget) * 2) + 20));
+}
+
+export async function buildAggregatedDiff(
+  root: string,
+  entries: DiffLedgerEntry[],
+): Promise<{
+  isGit: boolean;
+  unifiedDiff: string;
+  files: Array<{ path: string; deleted: boolean; unifiedDiff: string }>;
+}> {
+  const files = entries.map((entry) => ({
+    path: entry.path,
+    deleted: entry.deleted,
+    unifiedDiff: createUnifiedDiff(
+      entry.path,
+      entry.beforeContent,
+      entry.deleted ? '' : entry.afterContent,
+    ),
+  }));
+
+  const git = await new GitManager().diff(root);
+  if (!git.unavailable) {
+    const combined = [git.stagedDiff, git.diff].filter(Boolean).join('\n');
+    const missing = files
+      .filter((file) => file.unifiedDiff && !combined.includes(file.path))
+      .map((file) => file.unifiedDiff);
+    const aggregate = [combined, ...missing].filter(Boolean).join('\n');
+    if (aggregate.trim()) return { isGit: true, unifiedDiff: aggregate, files };
+  }
+
+  const ledgerDiff = files
+    .map((file) => file.unifiedDiff)
+    .filter(Boolean)
+    .join('\n');
+  return { isGit: false, unifiedDiff: ledgerDiff, files };
+}
+
+export function runtimeSourceFingerprintForTests(): string {
+  return createHash('sha256').update('AgentRuntime').digest('hex');
+}
