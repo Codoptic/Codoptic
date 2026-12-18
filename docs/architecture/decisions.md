@@ -44,8 +44,16 @@ Short records of decisions made during the architecture revision. Each states th
 - **Decision.** Split each by moving code into modules without changing behaviour, keeping the original exports as re-exports. `toolExecutor.ts` is now about 320 lines over `runtime/tools/*`; `agentRuntime.ts` is about 275 over `runtime/run/*`; `CodeSpaceWorkspace.tsx` is 739 over `components/code-space/workspace/*` and `lib/code-space/client/*`.
 - **Verification.** Type check, lint and the full test suite pass before and after each split. The UI split was not exercised in a browser; see the open items below.
 
+## ADR-8: Run lifetime follows the run, not the page
+
+- **Context.** After ADR-4 a reload left the restored session on a stale "running" state, an unknown run id streamed forever, and a Stop clicked after completion rewrote the run as cancelled (L16).
+- **Decision.** On load the UI reattaches once per in-flight session through `Last-Event-ID` and settles on the terminal event. `GET /runs/{id}/stream` answers 404 for a run with no events that is not live, and records `run.failed` for a run whose server died mid-run, so a replay always ends. `cancelRun` never changes a finished run, and the cancel route reports `aborted` truthfully. A steer for a run that is not live is a 404.
+- **Agent shells.** PTY sessions an agent run opens are closed when that run ends (L15). A dev server started that way stops with the run; user-opened terminal-panel sessions are unaffected. Reverse this if agents should leave servers running for the user.
+- **Verification.** Reload-mid-run was exercised in the built app in a browser: the session showed "Reconnected to the running task" and settled when the run finished.
+
 ## Open items (not decided or not verified)
 
-- The UI decomposition has not been run in a browser.
+- The UI was exercised for one flow only (open project, run, review patch, reload mid-run). Other panels have not been clicked through.
 - A real process sandbox for the agent's shell remains opt-in and macOS-only (G17).
-- Model price tables and usage-based spend (R6/R7) still use flat default rates.
+- Model price tables still use flat default rates; usage counts are now the provider's own on every provider path (R6).
+- Reattach replays structured events only; streamed prose and the final summary are not restored after a reload.
