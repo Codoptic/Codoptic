@@ -510,7 +510,7 @@ describe('compaction safety', () => {
     mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', text: 'done' }));
     const loop = new CodeAgentLoop();
     loop.seed('system', 'Initial evidence already gathered for you\n--- FILE a.ts (1 lines) ---\nx');
-    const opts = { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40), constitution: '--- AGENTS.md ---\nNever skip tests.' };
+    const opts = { session: { id: 'openai' as const, model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40), constitution: '--- AGENTS.md ---\nNever skip tests.' };
     await loop.run(makeContext([]), opts);
     await loop.continueWith('more', makeContext([]), opts);
     const user = loop.exportThread().find((message) => message.role === 'user')!;
