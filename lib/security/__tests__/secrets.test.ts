@@ -42,7 +42,7 @@ describe('scrubbedChildEnv by value and by *_KEY names (audit T8)', () => {
       NVIDIA_KEY_2: 'whatever-value',
       SSH_AUTH_SOCK: '/tmp/agent.sock',
       HOME: '/Users/x',
-    } as NodeJS.ProcessEnv);
+    } as unknown as NodeJS.ProcessEnv);
     expect(env).toEqual({ PATH: '/usr/bin', SSH_AUTH_SOCK: '/tmp/agent.sock', HOME: '/Users/x' });
   });
 });
