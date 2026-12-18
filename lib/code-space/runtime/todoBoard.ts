@@ -13,7 +13,11 @@ export class TodoBoard {
   write(todos: Array<{ id?: string; text: string; done?: boolean }>): LiveTodo[] {
     const now = Date.now();
     const written: LiveTodo[] = [];
-    for (const [index, todo] of todos.entries()) {
+    // todo_write is documented as "create or replace": a rewritten list must not leave the old items
+    // behind (they were never cleared, so finished and stale tasks piled up and blocked nothing).
+    const incoming = todos.filter((todo) => typeof todo.text === 'string' && todo.text.trim());
+    if (incoming.length) this.items.clear();
+    for (const [index, todo] of incoming.entries()) {
       const id = todo.id?.trim() || `todo:${this.runId}:${index + 1}`;
       const item: LiveTodo = {
         id,
@@ -30,7 +34,13 @@ export class TodoBoard {
   update(id: string, patch: Partial<Pick<LiveTodo, 'text' | 'done'>>): LiveTodo | null {
     const current = this.items.get(id);
     if (!current) return null;
-    const next = { ...current, ...patch, updatedAt: Date.now() };
+    // An explicit `text: undefined` in the patch used to overwrite the text; only defined fields apply.
+    const next: LiveTodo = {
+      ...current,
+      ...(patch.text !== undefined ? { text: patch.text.trim() || current.text } : {}),
+      ...(patch.done !== undefined ? { done: patch.done } : {}),
+      updatedAt: Date.now(),
+    };
     this.items.set(id, next);
     return next;
   }
