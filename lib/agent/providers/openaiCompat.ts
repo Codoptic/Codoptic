@@ -21,6 +21,23 @@ interface OpenAIMessageOut {
   tool_call_id?: string;
 }
 
+/**
+ * True when any streamed tool call carries arguments that are not valid JSON: the connection
+ * dropped (or the output limit hit) mid-call. Such a turn must never run its tools, because the
+ * parsed input would silently become `{}` and a write tool would execute with no arguments.
+ */
+export function hasBrokenToolArguments(parts: Iterable<{ name: string; argumentsText: string }>): boolean {
+  for (const part of parts) {
+    if (!part.name || !part.argumentsText.trim()) continue;
+    try {
+      JSON.parse(part.argumentsText);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function safeParseJson(raw: string | undefined): Record<string, unknown> {
   if (!raw || !raw.trim()) return {};
   try {

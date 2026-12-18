@@ -12,6 +12,15 @@ import type {
 } from './types';
 import { resolveMaxTokens } from './maxTokens';
 
+/** The SDK has no timeout of its own, so a stalled call would hold a run past Stop. */
+const GEMINI_TIMEOUT_MS = 180_000;
+const VALIDATE_TIMEOUT_MS = 30_000;
+
+function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 export class GeminiProvider implements Provider {
   id = 'gemini' as const;
   private client: GoogleGenerativeAI;
@@ -23,7 +32,7 @@ export class GeminiProvider implements Provider {
   async validate(model: string): Promise<ValidationResult> {
     try {
       const m = this.client.getGenerativeModel({ model });
-      await m.generateContent('ping');
+      await m.generateContent('ping', { signal: AbortSignal.timeout(VALIDATE_TIMEOUT_MS) });
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -52,7 +61,7 @@ export class GeminiProvider implements Provider {
     const last = others[others.length - 1];
     if (!last) return '';
     const chat = model.startChat({ history });
-    const res = await chat.sendMessage(last.content);
+    const res = await chat.sendMessage(last.content, { signal: withTimeout(params.signal, GEMINI_TIMEOUT_MS) });
     return res.response.text();
   }
 
@@ -78,7 +87,7 @@ export class GeminiProvider implements Provider {
     }
     const model = this.client.getGenerativeModel(modelArgs);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = await model.generateContent({ contents } as any, { signal: params.signal });
+    const res = await model.generateContent({ contents } as any, { signal: withTimeout(params.signal, GEMINI_TIMEOUT_MS) });
 
     const calls = (typeof res.response.functionCalls === 'function' ? res.response.functionCalls() : undefined) ?? [];
     const toolCalls: ToolCall[] = calls.map((call, index) => ({

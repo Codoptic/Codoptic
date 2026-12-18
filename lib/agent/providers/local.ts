@@ -16,6 +16,9 @@ import { resolveMaxTokens, withMaxTokenKeyRetry } from './maxTokens';
 import { buildOpenAIToolMessages, buildOpenAIToolSpecs, parseOpenAIToolResponse } from './openaiCompat';
 import { runToolShimTurn } from './toolShim';
 
+/** One bounded wait per call: retries and key rotation live in withRetry, not in the SDK (which retried timeouts for up to 30 min). */
+const SDK_TIMEOUT_MS = 240_000;
+
 export class LocalModelProvider implements Provider {
   id = 'local' as const;
   private client: OpenAI;
@@ -25,6 +28,8 @@ export class LocalModelProvider implements Provider {
     this.client = new OpenAI({
       baseURL,
       apiKey: cfg.apiKey || 'local',
+      maxRetries: 0,
+      timeout: SDK_TIMEOUT_MS,
     });
   }
 

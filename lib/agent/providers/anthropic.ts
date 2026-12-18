@@ -13,12 +13,15 @@ import type {
 } from './types';
 import { resolveMaxTokens } from './maxTokens';
 
+/** One bounded wait per call: retries and key rotation live in withRetry, not in the SDK (which retried timeouts for up to 30 min). */
+const SDK_TIMEOUT_MS = 240_000;
+
 export class AnthropicProvider implements Provider {
   id = 'anthropic' as const;
   private client: Anthropic;
 
   constructor(cfg: ProviderConfig) {
-    this.client = new Anthropic({ apiKey: cfg.apiKey, baseURL: cfg.endpoint });
+    this.client = new Anthropic({ apiKey: cfg.apiKey, baseURL: cfg.endpoint, maxRetries: 0, timeout: SDK_TIMEOUT_MS });
   }
 
   async validate(model: string): Promise<ValidationResult> {

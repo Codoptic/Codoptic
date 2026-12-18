@@ -368,3 +368,37 @@ describe('FallbackProvider breaker scope', () => {
     expect(freeRouterToNimModel('fr-code', {})).toBe('nvidia/nemotron-3-ultra-550b-a55b');
   });
 });
+
+describe('streamed tool calls cut off mid-arguments', () => {
+  it('reports max_tokens (never tool_use) so half-written arguments are not executed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'create_files', arguments: '{"files":[{"path":"a.ts","con' } }] } }] }),
+          // connection drops here: no finish_reason, no [DONE]
+        ]),
+      ),
+    );
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    const final = events.find((event) => event.type === 'final');
+    expect(final && final.type === 'final' ? final.turn.stopReason : null).toBe('max_tokens');
+  });
+
+  it('still reports tool_use when the arguments are complete JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'git_status', arguments: '{}' } }] } }] }),
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    const final = events.find((event) => event.type === 'final');
+    expect(final && final.type === 'final' ? final.turn.stopReason : null).toBe('tool_use');
+  });
+});

@@ -16,6 +16,7 @@ import {
   mapFinishReason,
   parseOpenAIToolResponse,
   safeParseJson,
+  hasBrokenToolArguments,
 } from './openaiCompat';
 import { makeRetryError } from './retry';
 import { getKeyPool, isRotatableFailure, KeyPool, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
@@ -309,6 +310,8 @@ export abstract class OpenAICompatibleProvider implements Provider {
       .map(([, call]) => ({ id: call.id, name: call.name, input: safeParseJson(call.argumentsText) }));
     // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
     // loop never executes half-written arguments.
+    // A dropped connection leaves half-written JSON arguments: treat the turn as truncated too.
+    if (hasBrokenToolArguments(toolParts.values())) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     if (!text && !toolCalls.length && stopReason === 'max_tokens' && reasoningChars > 0) {
       yield { type: 'status', message: 'The model used its whole output budget on reasoning; raise max tokens.' };

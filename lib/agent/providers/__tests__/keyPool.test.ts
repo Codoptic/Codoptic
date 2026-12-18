@@ -146,3 +146,17 @@ describe('KeyPool rotation', () => {
     }
   });
 });
+
+describe('KeyPool.reconcile', () => {
+  it('keeps in-flight accounting correct when keys are reordered while a lease is held', async () => {
+    const pool = new KeyPool('t', ['k1', 'k2'], { maxConcurrencyPerKey: 1 });
+    const lease = await pool.acquire();
+    pool.reconcile(['k2', 'k1']);
+    lease.release();
+    expect(pool.snapshot().map((s) => s.inFlight)).toEqual([0, 0]);
+    // Both keys are immediately usable again (a stuck counter would leave one "busy").
+    const a = await pool.acquire({ maxWaitMs: 50 });
+    const b = await pool.acquire({ maxWaitMs: 50 });
+    expect(new Set([a.key, b.key])).toEqual(new Set(['k1', 'k2']));
+  });
+});

@@ -178,7 +178,12 @@ export class KeyPool {
     const byKey = new Map(this.slots.map((s) => [s.key, s]));
     this.slots = keys.map((key, index) => {
       const existing = byKey.get(key);
-      return existing ? { ...existing, index: index + 1 } : { key, index: index + 1, invalidUntil: 0, benchedUntil: 0, inFlight: 0 };
+      // Keep the same object: in-flight leases hold it, and a copy would leave inFlight stuck above zero.
+      if (existing) {
+        existing.index = index + 1;
+        return existing;
+      }
+      return { key, index: index + 1, invalidUntil: 0, benchedUntil: 0, inFlight: 0 };
     });
     this.cursor = this.cursor % Math.max(1, this.slots.length);
     this.wake();

@@ -9,15 +9,18 @@ import type {
   ValidationResult,
 } from './types';
 import { resolveMaxTokens, withMaxTokenKeyRetry } from './maxTokens';
-import { buildOpenAIToolMessages, buildOpenAIToolSpecs, parseOpenAIToolResponse } from './openaiCompat';
+import { buildOpenAIToolMessages, buildOpenAIToolSpecs, hasBrokenToolArguments, parseOpenAIToolResponse } from './openaiCompat';
 import { runToolShimTurn } from './toolShim';
+
+/** One bounded wait per call: retries and key rotation live in withRetry, not in the SDK (which retried timeouts for up to 30 min). */
+const SDK_TIMEOUT_MS = 240_000;
 
 export class OpenAIProvider implements Provider {
   id = 'openai' as const;
   private client: OpenAI;
 
   constructor(cfg: ProviderConfig) {
-    this.client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.endpoint });
+    this.client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.endpoint, maxRetries: 0, timeout: SDK_TIMEOUT_MS });
   }
 
   async validate(model: string): Promise<ValidationResult> {
@@ -173,6 +176,7 @@ export class OpenAIProvider implements Provider {
       .filter((call) => call.name);
     // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
     // loop never executes half-written arguments.
+    if (hasBrokenToolArguments(toolParts.values())) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     yield { type: 'final', turn: { text, toolCalls, stopReason } };
   }
