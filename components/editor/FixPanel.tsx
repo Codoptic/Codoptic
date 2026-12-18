@@ -93,7 +93,6 @@ export function FixPanel({ onFixApplied }: Props) {
     } else if (saved.step === 'complete') {
       setStep('complete');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Persist on every relevant state change

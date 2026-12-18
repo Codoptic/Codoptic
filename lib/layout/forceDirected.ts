@@ -13,7 +13,7 @@
  *   6. Early exit: Stop if movement < epsilon (converged)
  */
 
-import type { Diagram, Point } from '../ir/types';
+import type { Diagram } from '../ir/types';
 import type { LayoutResult, LayoutRect, LayoutEdge } from './elk';
 
 export interface ForceDirectedOptions {
@@ -65,7 +65,6 @@ export function layoutForceDirected(
   const epsilon = opts.epsilon ?? 0.01;
   const rng = new SeededRandom(opts.randomSeed ?? 42);
 
-  const nodeById = new Map(diagram.nodes.map((n) => [n.id, n]));
 
   // Default dimensions for nodes (fallback if not specified)
   const defaultNodeWidth = 120;

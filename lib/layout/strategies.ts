@@ -99,7 +99,6 @@ export async function runLayout(
     );
   } catch (elkErr) {
     throwIfAborted(control.signal);
-    // eslint-disable-next-line no-console
     console.warn(
       '[Layout] ELK exhausted all strategies; falling back to Graphviz Wasm.',
       elkErr instanceof Error ? elkErr.message : elkErr,
@@ -118,7 +117,6 @@ export async function runLayout(
       );
     } catch (gvErr) {
       throwIfAborted(control.signal);
-      // eslint-disable-next-line no-console
       console.warn(
         '[Layout] Graphviz also failed; falling back to Force-Directed approximation.',
         gvErr instanceof Error ? gvErr.message : gvErr,

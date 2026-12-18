@@ -54,7 +54,6 @@ export function assessContextSufficiency(input: {
   validationCommands?: TerminalCommand[];
 }): ContextSufficiencyReport {
   const { mode, prompt, context, buildPlanPath } = input;
-  const lowerPrompt = prompt.toLowerCase();
   const files = context.files;
   const requiredEvidence: string[] = [];
   const blockers: string[] = [];

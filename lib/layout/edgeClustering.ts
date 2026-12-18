@@ -68,7 +68,6 @@ export function clusterEdges(
 } {
   const edgeToCluster = new Map<string, string>();
   const clusters: EdgeCluster[] = [];
-  const seen = new Set<string>();
 
   if (aggressiveness === 'mild') {
     // Mild: cluster by (source, target) node pair

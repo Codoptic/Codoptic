@@ -296,12 +296,10 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
     try {
       laid = await tryElkLayout(elkGraph);
       if (i > 0) {
-        // eslint-disable-next-line no-console
         console.info(`[ELK] Escalated to strategy: ${strat.label} (attempt ${i + 1})`);
       }
       break; // success — stop escalating
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.info(
         `[ELK] Strategy ${strat.label} failed:`,
         err instanceof Error ? err.message : err,

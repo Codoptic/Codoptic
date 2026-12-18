@@ -30,7 +30,6 @@ import { MentionSuggestor } from './mentions/MentionSuggestor';
 import {
   createMentionChipNode,
   mentionChipMarkdown,
-  MENTION_CHIP_CLASS,
 } from './mentions/MentionChip';
 
 const MAX_SUGGESTIONS = 10;

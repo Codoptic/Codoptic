@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
+import { RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
 import { validateWithRetry, resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { tryRepair } from '@/lib/agent/planning/repair';
 import { makeSseStream } from '@/lib/util/stream';

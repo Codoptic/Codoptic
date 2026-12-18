@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CodeSpaceProject } from '@/lib/code-space/core';
 import { readCodeSpacePreferences, readCodeSpaceProjects } from '@/lib/code-space/persistence';
 import { useAppDialogs } from '@/components/shared/useAppDialogs';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';

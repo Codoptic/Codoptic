@@ -7,7 +7,6 @@
 // equivalence, and acronym subsequence so `cpanel` resolves to `controlPanel.tsx`.
 
 import { normalizeMentionPath, type FileMentionIndex } from './index';
-import { isImportantConfigBasename } from './ignorePolicy';
 import type {
   MentionEntry,
   MentionMatchRange,

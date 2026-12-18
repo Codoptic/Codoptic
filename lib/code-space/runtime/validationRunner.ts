@@ -134,13 +134,6 @@ async function findFirst(root: string, relativePaths: string[]): Promise<string 
   return null;
 }
 
-async function hasAny(root: string, relativePaths: string[]): Promise<boolean> {
-  for (const relativePath of relativePaths) {
-    if (await pathExists(root, relativePath)) return true;
-  }
-  return false;
-}
-
 async function detectPackageManager(rootPath: string, packageManager?: string): Promise<string> {
   if (packageManager?.startsWith('pnpm')) return 'pnpm';
   if (packageManager?.startsWith('yarn')) return 'yarn';

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { ProviderIdSchema, RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
+import { RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
 import { makeProvider, resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { methodNotAllowedResponse } from '@/lib/util/http';
 

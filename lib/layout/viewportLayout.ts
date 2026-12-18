@@ -6,7 +6,7 @@
  * quality refinement for off-screen elements.
  */
 
-import type { Diagram, IREdge } from '../ir/types';
+import type { Diagram } from '../ir/types';
 import type { LayoutResult, LayoutRect } from './elk';
 
 export interface ViewportInfo {

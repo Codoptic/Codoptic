@@ -70,7 +70,6 @@ export function BottomPanel({
   onToggleWordWrap,
   onTabChange,
   onHide,
-  projectName,
   projectRoot,
 }: BottomPanelProps) {
   const [clearedSignatures, setClearedSignatures] = useState<{

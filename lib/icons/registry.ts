@@ -13,7 +13,6 @@ export interface IconDef {
   viewBox: '0 0 24 24';
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 const REG: Record<string, IconDef> = {
   file: {
     viewBox: '0 0 24 24',
@@ -520,7 +519,6 @@ const REG: Record<string, IconDef> = {
     paths: ['<circle cx="12" cy="12" r="10"/>'],
   },
 };
-/* eslint-enable */
 
 export function getIcon(name: string | null | undefined): IconDef {
   if (!name) return REG.circle!;

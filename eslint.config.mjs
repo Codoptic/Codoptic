@@ -14,6 +14,8 @@ export default defineConfig([
       // warnings until each is refactored on its own, so a framework upgrade does not change behaviour.
       'react-hooks/set-state-in-effect': 'warn',
       'react-hooks/purity': 'warn',
+      // A leading underscore marks a deliberately unused parameter or binding (kept from the old .eslintrc).
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
     },
   },
   {

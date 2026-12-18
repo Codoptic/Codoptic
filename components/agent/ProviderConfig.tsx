@@ -126,8 +126,6 @@ export function ProviderConfig() {
       : provider.provider === 'openrouter'
       ? 'https://openrouter.ai/api/v1'
       : 'https://nvidia.com';
-  const summaryUsesCustomModel = CUSTOM_ENDPOINT_PROVIDERS.includes(provider.provider);
-  const summaryModel = summaryUsesCustomModel ? provider.customModel ?? '?' : provider.model;
 
   const onProviderChange = (id: typeof provider.provider) => {
     setProvider({ provider: id, model: getProviderDefaultModel(id) });

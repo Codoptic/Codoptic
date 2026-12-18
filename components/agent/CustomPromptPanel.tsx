@@ -135,7 +135,6 @@ export function CustomPromptPanel() {
       setAnswers(restored);
       setStep('questions');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

@@ -98,7 +98,6 @@ export class BrowserController {
     if (!session) return null;
     const value = await session.page.evaluate((source) => {
       // Browser QA runs model-authored snippets in the page context; stringify the bounded result.
-      // eslint-disable-next-line no-new-func
       return Function(`"use strict"; return (${source});`)();
     }, expression);
     session.lastActiveAt = Date.now();
