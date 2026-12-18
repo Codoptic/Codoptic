@@ -15,6 +15,8 @@ import {
   readArtifactRange,
   grepArtifact,
   type AgentArtifactKind,
+  artifactFileStem,
+  findSavedArtifact,
 } from '@/lib/code-space/agent/artifacts';
 import { traceDependencyEdges } from '../dependencyTrace';
 import { type TerminalCommand } from '../terminalPolicy';
@@ -673,15 +675,25 @@ export async function runValidationMatrix(
   );
 }
 
+/** This run's artifact by id, matching the file-name form too, else one an earlier run saved. */
+async function lookupArtifact(ctx: CodeAgentContext, id: string): Promise<{ artifactId: string; path: string } | null> {
+  if (!id) return null;
+  const direct = ctx.artifacts.get(id);
+  if (direct) return direct;
+  const stem = artifactFileStem(id);
+  for (const artifact of ctx.artifacts.values()) if (artifactFileStem(artifact.artifactId) === stem) return artifact;
+  return findSavedArtifact(ctx.root, id);
+}
+
 export async function readArtifact(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const artifact = ctx.artifacts.get(str(call.input.artifactId));
+  const artifact = await lookupArtifact(ctx, str(call.input.artifactId));
   if (!artifact)
     return {
-      content: `Unknown artifactId: ${str(call.input.artifactId)}`,
+      content: `Unknown artifactId: ${str(call.input.artifactId)}. Use the id exactly as a tool result printed it (artifact:...).`,
       isError: true,
       recoverable: true,
     };
@@ -702,10 +714,10 @@ export async function grepArtifactTool(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const artifact = ctx.artifacts.get(str(call.input.artifactId));
+  const artifact = await lookupArtifact(ctx, str(call.input.artifactId));
   if (!artifact)
     return {
-      content: `Unknown artifactId: ${str(call.input.artifactId)}`,
+      content: `Unknown artifactId: ${str(call.input.artifactId)}. Use the id exactly as a tool result printed it (artifact:...).`,
       isError: true,
       recoverable: true,
     };

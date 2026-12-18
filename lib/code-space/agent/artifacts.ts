@@ -103,3 +103,29 @@ export async function grepArtifact(artifactPath: string, pattern: string, contex
   }
   return { matches, truncated: matches.length >= 50 };
 }
+
+/** File-name form of an artifact id ("artifact:run-1:terminal_log:ab12" -> "artifact-run-1-terminal_log-ab12"). */
+export function artifactFileStem(artifactId: string): string {
+  return artifactId.trim().replace(/\.txt$/, '').replace(/[:/]/g, '-');
+}
+
+/**
+ * Find a saved artifact by id on disk, in any run of this project. Models quote ids in their file-name
+ * form, and a conversation that continues across runs refers to artifacts an earlier run saved.
+ */
+export async function findSavedArtifact(projectRoot: string, artifactId: string): Promise<{ artifactId: string; path: string } | null> {
+  const stem = artifactFileStem(artifactId);
+  if (!stem.startsWith('artifact-')) return null;
+  // artifactRoot is <runs>/<run>/artifacts for a project, or <tmp>/codoptic-artifacts/<run> as a fallback.
+  const probe = artifactRoot(projectRoot, 'probe');
+  const layouts =
+    path.basename(probe) === 'artifacts'
+      ? { runsDir: path.dirname(path.dirname(probe)), sub: 'artifacts' }
+      : { runsDir: path.dirname(probe), sub: '' };
+  const runs = await fs.readdir(layouts.runsDir).catch(() => [] as string[]);
+  for (const run of runs) {
+    const candidate = path.join(layouts.runsDir, run, layouts.sub, `${stem}.txt`);
+    if (await fs.stat(candidate).then((info) => info.isFile()).catch(() => false)) return { artifactId, path: candidate };
+  }
+  return null;
+}

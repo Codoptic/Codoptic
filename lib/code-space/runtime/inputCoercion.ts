@@ -57,7 +57,15 @@ export function rebasePath(value: string, root: string): string {
   if (trimmed === base) return '.';
   if (trimmed.startsWith(`${base}/`)) return trimmed.slice(base.length + 1);
   const stripped = trimmed.replace(INVENTED_ROOT, '').replace(/^\/+/, '');
-  return INVENTED_ROOT.test(trimmed) ? stripped || '.' : value;
+  if (INVENTED_ROOT.test(trimmed)) return stripped || '.';
+  // "/home/user/<project>/src/x.ts": the model guessed where the project lives. Keep what follows
+  // the project's own folder name.
+  const name = base.split('/').pop();
+  const marker = name ? `/${name}/` : '';
+  const at = marker ? trimmed.lastIndexOf(marker) : -1;
+  if (at >= 0) return trimmed.slice(at + marker.length) || '.';
+  if (marker && trimmed.endsWith(`/${name}`)) return '.';
+  return value;
 }
 
 /**
