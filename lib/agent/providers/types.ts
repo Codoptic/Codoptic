@@ -34,7 +34,8 @@ export interface ChatMessage {
   toolResults?: ToolResultMessage[];
 }
 
-export type ToolStopReason = 'tool_use' | 'end_turn' | 'max_tokens' | 'refusal';
+/** 'error': the provider ended the turn because it could not form a valid response (for example a malformed function call). */
+export type ToolStopReason = 'tool_use' | 'end_turn' | 'max_tokens' | 'refusal' | 'error';
 
 /** A tool the model may call during a tool-use loop. */
 export interface ToolSpec {

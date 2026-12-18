@@ -95,9 +95,23 @@ export function parseShimResponse(raw: string): AssistantTurn {
   return { text: final, toolCalls: [], stopReason: 'end_turn' };
 }
 
+/** True when `raw` is a JSON object that is either a tool call or a final answer. */
+export function isShimDecision(raw: string): boolean {
+  try {
+    const parsed = parseStructuredJson(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const decision = parsed as Record<string, unknown>;
+    return (typeof decision.tool === 'string' && decision.tool.length > 0) || typeof decision.final === 'string';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Drive one shim turn: flatten → complete (caller supplies the plain chat fn) → parse.
- * `complete` receives the flattened messages and must return raw model text.
+ * `complete` receives the flattened messages and must return raw model text. When tools are offered and the
+ * reply is neither a tool call nor a final answer (prose, truncated JSON), the model gets one chance to repair
+ * it; otherwise a rambling reply would end the run as if it were the finished answer.
  */
 export async function runToolShimTurn(
   messages: ChatMessage[],
@@ -105,6 +119,17 @@ export async function runToolShimTurn(
   complete: (flattened: ChatMessage[]) => Promise<string>,
 ): Promise<AssistantTurn> {
   const flattened = flattenToolMessages(messages, tools);
-  const raw = await complete(flattened);
+  let raw = await complete(flattened);
+  if (tools.length > 0 && !isShimDecision(raw)) {
+    raw = await complete([
+      ...flattened,
+      { role: 'assistant', content: raw },
+      {
+        role: 'user',
+        content:
+          'That reply was not valid. Respond with exactly one JSON object and nothing else: {"thought": "...", "tool": "<name>", "input": {...}} to call a tool, or {"thought": "...", "final": "<answer>"} to finish.',
+      },
+    ]);
+  }
   return parseShimResponse(raw);
 }

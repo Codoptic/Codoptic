@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { flattenToolMessages, parseShimResponse, runToolShimTurn } from '../toolShim';
 import type { ChatMessage, ToolSpec } from '../types';
 
@@ -144,5 +144,37 @@ describe('runToolShimTurn', () => {
     expect(received[0]?.role).toBe('system');
     expect(received[received.length - 1]).toEqual({ role: 'user', content: 'read a.ts' });
     expect(turn.toolCalls).toEqual([{ id: 'read_file#0', name: 'read_file', input: { path: 'a.ts' } }]);
+  });
+});
+
+describe('runToolShimTurn repair retry (audit R10)', () => {
+  const messages = [{ role: 'user' as const, content: 'go' }];
+
+  it('asks once for a valid JSON decision when the first reply is prose, then uses the repaired one', async () => {
+    const replies = ['Sure, let me look at the file first.', '{"thought":"x","tool":"read_file","input":{"path":"a.ts"}}'];
+    const complete = vi.fn(async () => replies.shift()!);
+    const turn = await runToolShimTurn(messages, tools, complete);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(turn.stopReason).toBe('tool_use');
+    expect(turn.toolCalls[0]?.input).toEqual({ path: 'a.ts' });
+    const second = (complete.mock.calls[1] as unknown as [ChatMessage[]])[0];
+    expect(second.at(-1)?.content).toMatch(/not valid/);
+  });
+
+  it('does not retry a valid decision, and falls back to the raw text if the repair is also invalid', async () => {
+    const ok = vi.fn(async () => '{"thought":"x","final":"done"}');
+    expect((await runToolShimTurn(messages, tools, ok)).text).toBe('done');
+    expect(ok).toHaveBeenCalledTimes(1);
+
+    const bad = vi.fn(async () => 'still just words');
+    const turn = await runToolShimTurn(messages, tools, bad);
+    expect(bad).toHaveBeenCalledTimes(2);
+    expect(turn).toMatchObject({ text: 'still just words', toolCalls: [], stopReason: 'end_turn' });
+  });
+
+  it('does not retry when no tools are offered', async () => {
+    const complete = vi.fn(async () => 'plain answer');
+    await runToolShimTurn(messages, [], complete);
+    expect(complete).toHaveBeenCalledTimes(1);
   });
 });

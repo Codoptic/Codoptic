@@ -87,7 +87,12 @@ export class GeminiProvider implements Provider {
     }
     const model = this.client.getGenerativeModel(modelArgs);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = await model.generateContent({ contents } as any, { signal: withTimeout(params.signal, GEMINI_TIMEOUT_MS) });
+    let res = await model.generateContent({ contents } as any, { signal: withTimeout(params.signal, GEMINI_TIMEOUT_MS) });
+    // The model sometimes emits an unparseable function call; it usually forms a valid one on a second try.
+    if (isMalformedCall(res.response.candidates?.[0]?.finishReason)) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      res = await model.generateContent({ contents } as any, { signal: withTimeout(params.signal, GEMINI_TIMEOUT_MS) });
+    }
 
     const calls = (typeof res.response.functionCalls === 'function' ? res.response.functionCalls() : undefined) ?? [];
     const toolCalls: ToolCall[] = calls.map((call, index) => ({
@@ -102,14 +107,31 @@ export class GeminiProvider implements Provider {
       text = '';
     }
     const finishReason = res.response.candidates?.[0]?.finishReason;
-    let stopReason: ToolStopReason = toolCalls.length ? 'tool_use' : mapGeminiFinish(finishReason);
+    // A cut-off turn must not run its calls: their arguments may be incomplete (same guard as Anthropic/OpenAI).
+    let stopReason: ToolStopReason =
+      finishReason === 'MAX_TOKENS' ? 'max_tokens' : toolCalls.length ? 'tool_use' : mapGeminiFinish(finishReason);
     if (stopReason === 'tool_use' && toolCalls.length === 0) stopReason = 'end_turn';
+    if (isMalformedCall(finishReason) && toolCalls.length === 0) {
+      return {
+        text: (text.trim() || 'The model returned a malformed function call twice and no usable answer.'),
+        toolCalls,
+        stopReason: 'error',
+        usage: res.response.usageMetadata
+          ? { promptTokens: res.response.usageMetadata.promptTokenCount, completionTokens: res.response.usageMetadata.candidatesTokenCount, totalTokens: res.response.usageMetadata.totalTokenCount }
+          : undefined,
+      };
+    }
     const meta = res.response.usageMetadata;
     const usage = meta
       ? { promptTokens: meta.promptTokenCount, completionTokens: meta.candidatesTokenCount, totalTokens: meta.totalTokenCount }
       : undefined;
     return { text: text.trim(), toolCalls, stopReason, usage };
   }
+}
+
+/** The installed SDK's FinishReason enum predates this value, so compare as a string. */
+function isMalformedCall(reason: string | undefined): boolean {
+  return reason === 'MALFORMED_FUNCTION_CALL';
 }
 
 function mapGeminiFinish(reason: string | undefined): ToolStopReason {

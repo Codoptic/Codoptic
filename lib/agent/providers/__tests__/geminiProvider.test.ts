@@ -311,3 +311,45 @@ describe('GeminiProvider.chat and validate', () => {
     expect(failed).toEqual({ ok: false, error: 'quota exceeded' });
   });
 });
+
+describe('GeminiProvider truncated and malformed turns (audit R13)', () => {
+  it('reports max_tokens, not tool_use, when a turn with function calls was cut off', async () => {
+    const provider = providerWith(
+      { text: () => '', functionCalls: () => [{ name: 'edit_file', args: { path: 'a.ts' } }], candidates: [{ finishReason: 'MAX_TOKENS' }] },
+      {},
+    );
+    const turn = await turnFor(provider);
+    expect(turn.stopReason).toBe('max_tokens');
+  });
+
+  it('retries once on MALFORMED_FUNCTION_CALL and uses the second answer', async () => {
+    let calls = 0;
+    const provider = new GeminiProvider({ apiKey: 'test-key' } as never);
+    (provider as unknown as { client: unknown }).client = {
+      getGenerativeModel: () => ({
+        generateContent: async () => {
+          calls += 1;
+          return {
+            response:
+              calls === 1
+                ? { text: () => '', functionCalls: () => undefined, candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] }
+                : { text: () => '', functionCalls: () => [{ name: 'list_files', args: {} }], candidates: [{ finishReason: 'STOP' }] },
+          };
+        },
+      }),
+    };
+    const turn = await turnFor(provider);
+    expect(calls).toBe(2);
+    expect(turn.toolCalls).toHaveLength(1);
+    expect(turn.stopReason).toBe('tool_use');
+  });
+
+  it('surfaces a persistent malformed function call as an error turn with a readable message', async () => {
+    const turn = await turnFor(
+      providerWith({ text: () => '', functionCalls: () => undefined, candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] }, {}),
+    );
+    expect(turn.stopReason).toBe('error');
+    expect(turn.text).toMatch(/malformed function call/);
+    expect(turn.toolCalls).toEqual([]);
+  });
+});
