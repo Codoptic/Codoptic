@@ -8,7 +8,7 @@
  *   {"thought": "...", "tool": "name", "input": { ... }}
  *   {"thought": "...", "final": "the user-facing answer"}
  */
-import { parseStructuredJson } from '../planning/structuredOutput';
+import { parseStructuredJson } from '../planning/parseStructuredJson';
 import type { AssistantTurn, ChatMessage, ToolCall, ToolSpec } from './types';
 
 const PROTOCOL = `You can use tools by responding with a single JSON object and nothing else.
