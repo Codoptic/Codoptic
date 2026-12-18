@@ -51,11 +51,15 @@ export function findOriginalPlanPrompt(
   messages: AgentRuntimeRequest['messages'],
   fallback: string,
 ): string {
+  // The LATEST non-answer user message: the first one in the session made a later "plan billing
+  // export" request plan the very first request again.
   return (
-    messages.find(
-      (message) =>
-        message.role === 'user' && !message.content.startsWith('Plan clarification answers:'),
-    )?.content ?? fallback
+    [...messages]
+      .reverse()
+      .find(
+        (message) =>
+          message.role === 'user' && !message.content.startsWith('Plan clarification answers:'),
+      )?.content ?? fallback
   );
 }
 

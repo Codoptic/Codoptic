@@ -77,25 +77,50 @@ export async function spawnSubagentTool(
   };
 }
 
-/** Plan-mode terminal tool: record up to 6 clarifying questions (rationale + labeled options) and pause. */
+const MAX_CLARIFYING_QUESTIONS = 4;
+const MIN_OPTIONS = 2;
+const MAX_OPTIONS = 4;
+
+/**
+ * Check a batch of model-written questions against the contract the UI renders (the same shape
+ * Claude Code's AskUserQuestion uses): 1-4 questions, each with text and 2-4 distinct options.
+ * Returns the problems so they can go back to the model, instead of dropping bad questions silently.
+ */
+export function validateClarifyingQuestions(questions: CodeSpaceClarifyingQuestion[], rawCount: number): string[] {
+  const problems: string[] = [];
+  if (rawCount === 0) problems.push('"questions" is empty.');
+  if (rawCount > MAX_CLARIFYING_QUESTIONS) problems.push(`Ask at most ${MAX_CLARIFYING_QUESTIONS} questions at once (you sent ${rawCount}); keep the ones that change the plan.`);
+  const seenQuestions = new Set<string>();
+  questions.forEach((entry, index) => {
+    const label = `Question ${index + 1}`;
+    if (!entry.question) problems.push(`${label} has no question text.`);
+    const key = entry.question.trim().toLowerCase();
+    if (key && seenQuestions.has(key)) problems.push(`${label} repeats an earlier question.`);
+    seenQuestions.add(key);
+    const unique = new Set(entry.choices.map((choice) => choice.trim().toLowerCase()));
+    if (entry.choices.length < MIN_OPTIONS) problems.push(`${label} needs at least ${MIN_OPTIONS} options (the user can always type their own answer).`);
+    else if (entry.choices.length > MAX_OPTIONS) problems.push(`${label} has ${entry.choices.length} options; offer at most ${MAX_OPTIONS}.`);
+    if (unique.size !== entry.choices.length) problems.push(`${label} has duplicate options.`);
+  });
+  return problems;
+}
+
+/** Plan-mode terminal tool: record 1-4 validated clarifying questions (rationale + labeled options) and pause. */
 export function askClarifyingQuestions(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,
 ): ToolExecutionResult {
-  const raw = Array.isArray(call.input.questions) ? call.input.questions : [];
-  const questions: CodeSpaceClarifyingQuestion[] = raw
-    .filter(
-      (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object',
-    )
-    .slice(0, 6)
-    .map((entry, index) => parseClarifyingQuestion(entry, `clarify:${ctx.runId}:${index}`))
-    .filter((entry) => entry.question && entry.choices.length >= 2);
-  if (!questions.length) {
+  const raw = (Array.isArray(call.input.questions) ? call.input.questions : []).filter(
+    (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object',
+  );
+  const questions = raw.map((entry, index) => parseClarifyingQuestion(entry, `clarify:${ctx.runId}:${index}`));
+  const problems = validateClarifyingQuestions(questions, raw.length);
+  if (problems.length) {
     return {
-      content:
-        'ask_clarifying_questions requires a non-empty "questions" array. Each item needs {question, rationale, options:[{label,description}]} with at least 2 options so the user can pick.',
+      content: `Questions not recorded. Fix these and call ask_clarifying_questions again:\n- ${problems.join('\n- ')}\nEach item is {question, rationale, options:[{label, description}]}.`,
       isError: true,
+      recoverable: true,
     };
   }
   ctx.planClarification = { questions };

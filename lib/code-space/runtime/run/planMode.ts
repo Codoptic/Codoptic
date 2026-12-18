@@ -56,12 +56,10 @@ export async function finishPlan(
     return;
   }
 
-  const clarificationAnswers = [...request.messages]
-    .reverse()
-    .find(
-      (message) =>
-        message.role === 'user' && message.content.includes('Plan clarification answers:'),
-    )?.content;
+  // Answers belong to the questions just asked only when they are the user's latest message. Searching
+  // the whole history made every later plan look "already clarified" and consume the paused thread.
+  const latestUser = [...request.messages].reverse().find((message) => message.role === 'user');
+  const clarificationAnswers = latestUser?.content.includes('Plan clarification answers:') ? latestUser.content : undefined;
 
   const ambiguity = assessPromptAmbiguity({
     prompt,
@@ -128,6 +126,13 @@ export async function finishPlan(
       loopOptions,
     );
   } else {
+    if (clarificationAnswers) {
+      // Resume without the earlier research is allowed, but never silently: the questions may differ.
+      await emitRuntime('plan.updated', {
+        phase: 'resumed_without_thread',
+        note: 'The paused planning thread was not found or had expired, so planning restarted with your answers.',
+      });
+    }
     loop.seed(
       buildPlanSystemPrompt(
         request.projectName,

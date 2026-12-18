@@ -46,8 +46,13 @@ export async function takePausedPlanThread(sessionId: string, prompt: string): P
   } catch {
     return null;
   }
+  const expired = Date.now() - thread.savedAt > MAX_AGE_MS || !Array.isArray(thread.messages) || !thread.messages.length;
+  // A thread for a different prompt belongs to another plan in this session: leave it for that plan
+  // instead of destroying it. Only a consumed or expired thread is removed.
+  if (thread.sessionId !== sessionId || thread.prompt !== prompt) {
+    if (expired) await fs.rm(target, { force: true });
+    return null;
+  }
   await fs.rm(target, { force: true });
-  if (thread.sessionId !== sessionId || thread.prompt !== prompt) return null;
-  if (Date.now() - thread.savedAt > MAX_AGE_MS || !Array.isArray(thread.messages) || !thread.messages.length) return null;
-  return thread;
+  return expired ? null : thread;
 }
