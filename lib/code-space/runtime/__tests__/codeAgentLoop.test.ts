@@ -5,6 +5,7 @@ import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
 import { ToolBudget } from '../toolBudget';
+import { TodoBoard } from '../todoBoard';
 import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -517,5 +518,46 @@ describe('compaction safety', () => {
     const user = loop.exportThread().find((message) => message.role === 'user')!;
     expect(user.content.startsWith('Project instructions')).toBe(true);
     expect(user.content.match(/Never skip tests/g)).toHaveLength(1);
+  });
+});
+
+describe('open todo items stay in front of the model', () => {
+  // The loop passes its (growing) message array as the second argument; the last call sees all of it.
+  const finalMessages = () => (mockedTurn.mock.calls.at(-1)?.[1] ?? []) as Array<{ role: string; content: string }>;
+  const seenUserText = () => finalMessages().filter((m) => m.role === 'user').map((m) => m.content);
+
+  it('states items carried over from an earlier run on the first turn', async () => {
+    const board = new TodoBoard('run-1');
+    board.write([{ id: 'a', text: 'finish the parser' }]);
+    (board as unknown as { carriedOver: number }).carriedOver = 1;
+    mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Continue');
+    await loop.run({ ...makeContext([]), todoBoard: board }, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+    expect(seenUserText().join('\n')).toMatch(/carried over from the earlier run[\s\S]*finish the parser/);
+  });
+
+  it('repeats the list every ten turns while items are open', async () => {
+    await writeFile(path.join(tmpDir, 'f.ts'), 'x', 'utf8');
+    const board = new TodoBoard('run-1');
+    board.write([{ id: 'a', text: 'long task' }]);
+    for (let i = 0; i < 22; i += 1) mockedTurn.mockResolvedValueOnce(turn({ toolCalls: [{ id: `l${i}`, name: 'read_file', input: { path: `f${i}.ts` } }] }));
+    mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'z', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Go');
+    await loop.run({ ...makeContext([]), todoBoard: board }, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(40, 80) });
+    const reminders = finalMessages().filter((m) => m.role === 'user' && /Reminder of your open task list/.test(m.content));
+    expect(reminders.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('adds nothing when every item is done', async () => {
+    const board = new TodoBoard('run-1');
+    board.write([{ id: 'a', text: 'already finished', done: true }]);
+    for (let i = 0; i < 12; i += 1) mockedTurn.mockResolvedValueOnce(turn({ toolCalls: [{ id: `l${i}`, name: 'read_file', input: { path: `g${i}.ts` } }] }));
+    mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'z', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Go');
+    await loop.run({ ...makeContext([]), todoBoard: board }, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(40, 80) });
+    expect(seenUserText().some((text) => /task list|carried over/.test(text))).toBe(false);
   });
 });

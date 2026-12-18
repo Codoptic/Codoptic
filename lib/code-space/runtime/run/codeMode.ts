@@ -148,7 +148,7 @@ export async function finishCode(
     terminal: new TerminalRunner(),
     onCheckpoint: persistCheckpoint,
     signal,
-    todoBoard: new TodoBoard(runId),
+    todoBoard: await TodoBoard.forSession(root, request.sessionId, runId),
     permissionMode: 'code',
     frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
     spendMeter: createRunSpendMeter(request.providerId),

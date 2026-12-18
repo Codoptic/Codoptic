@@ -86,6 +86,9 @@ export interface CodeAgentLoopOptions {
  * exploration is free; only mutating tools spend the budget. The same instance is
  * reused by the repair loop so failures feed back into the live thread.
  */
+/** How many turns pass between reminders of the open todo list. */
+const TODO_REMINDER_EVERY_TURNS = 10;
+
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
@@ -96,6 +99,8 @@ export class CodeAgentLoop {
   private contextPruneCount = 0;
 
   private readonly repeatGuard = new RepeatGuard();
+  private loopTurn = 0;
+  private lastTodoReminderTurn = 0;
   private readonly evidence = new CompletionEvidence();
   /** Successful file edits so far; a refusal only counts as stuck while this has not moved. */
   private mutationEpoch = 0;
@@ -205,6 +210,18 @@ export class CodeAgentLoop {
       if (opts.spend?.exhausted()) {
         await ctx.onBeforeCompact?.();
         return { completed: false, success: false, summary: 'Spend limit reached. Ledger flushed; wake from STATUS.md.', stopReason: 'spend_exhausted' };
+      }
+      this.loopTurn += 1;
+      if (ctx.todoBoard?.hasOpenItems()) {
+        const carried = this.loopTurn === 1 && ctx.todoBoard.carriedOver > 0;
+        // Open items drift out of view on a long run; restate them now and then (and once at the start if they were carried over).
+        if (carried || this.loopTurn - this.lastTodoReminderTurn >= TODO_REMINDER_EVERY_TURNS) {
+          this.lastTodoReminderTurn = this.loopTurn;
+          this.messages.push({
+            role: 'user',
+            content: `${carried ? 'Open items carried over from the earlier run in this session (drop any that no longer apply with todo_write):\n' : 'Reminder of your open task list:\n'}${ctx.todoBoard.format()}`,
+          });
+        }
       }
       const steered = drainSteerQueue(ctx.runId);
       if (steered.length) {
