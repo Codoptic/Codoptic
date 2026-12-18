@@ -56,6 +56,18 @@ import { useProjectTree } from './workspace/useProjectTree';
 import { useRequestScope } from './workspace/useRequestScope';
 import { useSessionStore } from './workspace/useSessionStore';
 
+/** Current window width, updated on resize. Starts wide so server and first client render agree. */
+function useViewportWidth(): number {
+  const [width, setWidth] = useState(1280);
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  return width;
+}
+
 export function CodeSpaceWorkspace() {
   const setMode = useDiagramStore((s) => s.setMode);
   const theme = useDiagramStore((s) => s.theme);
@@ -73,8 +85,25 @@ export function CodeSpaceWorkspace() {
   const [agentMode, setAgentMode] = useState<CodeSpaceAgentMode>(DEFAULT_CODE_SPACE_AGENT_MODE);
   const [promptDraft, setPromptDraft] = useState('');
   const [promptDraftVersion, setPromptDraftVersion] = useState(0);
-  const [leftVisible, setLeftVisible] = useState(true);
-  const [rightVisible, setRightVisible] = useState(true);
+  const [leftVisible, setLeftVisibleRaw] = useState(true);
+  const [rightVisible, setRightVisibleRaw] = useState(true);
+  const viewportWidth = useViewportWidth();
+  // Three side-by-side panes (explorer 304 + editor + agent 380) cannot share a phone; there one pane shows at a time.
+  const narrow = viewportWidth < 768;
+  const setLeftVisible = useCallback((next: boolean | ((value: boolean) => boolean)) => {
+    setLeftVisibleRaw((current) => {
+      const value = typeof next === 'function' ? next(current) : next;
+      if (value && narrow) setRightVisibleRaw(false);
+      return value;
+    });
+  }, [narrow]);
+  const setRightVisible = useCallback((next: boolean | ((value: boolean) => boolean)) => {
+    setRightVisibleRaw((current) => {
+      const value = typeof next === 'function' ? next(current) : next;
+      if (value && narrow) setLeftVisibleRaw(false);
+      return value;
+    });
+  }, [narrow]);
   const [leftWidth, setLeftWidth] = useState(304);
   const [rightWidth, setRightWidth] = useState(380);
   const [bottomVisible, setBottomVisible] = useState(true);
@@ -285,8 +314,8 @@ export function CodeSpaceWorkspace() {
     setActiveProjectId(preferences.activeProjectId ?? null);
     setActiveSessionId(preferences.activeSessionId ?? null);
     setAgentMode(normalizeCodeSpaceAgentMode(preferences.agentMode));
-    setLeftVisible(preferences.leftSidebarVisible ?? true);
-    setRightVisible(preferences.rightSidebarVisible ?? true);
+    setLeftVisibleRaw(preferences.leftSidebarVisible ?? true);
+    setRightVisibleRaw(preferences.rightSidebarVisible ?? true);
     setLeftWidth(preferences.leftWidth ?? 304);
     setRightWidth(preferences.rightWidth ?? 380);
     setBottomVisible(preferences.bottomPanelVisible ?? true);
@@ -494,7 +523,7 @@ export function CodeSpaceWorkspace() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [saveActiveFile]);
+  }, [saveActiveFile, setLeftVisible, setRightVisible]);
 
   const onEditorMount: OnMount = (editorInstance, monaco) => {
     editorRef.current = editorInstance as Monaco.editor.IStandaloneCodeEditor;
@@ -543,11 +572,37 @@ export function CodeSpaceWorkspace() {
   const activeProjectPreviewSnapshot = activeProjectPreviewNodes.slice(0, 5);
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 
+  // On a phone exactly one pane shows (agent first, then explorer, else the editor).
+  const showRight = rightVisible;
+  const showLeft = leftVisible && (!narrow || !rightVisible);
+  const showCenter = !narrow || (!showLeft && !showRight);
+
   return (
-    <main className="code-space-workbench flex min-h-0 flex-1 overflow-hidden bg-black text-ink-200">
-      {leftVisible && (
+    <main className="code-space-workbench flex min-h-0 flex-1 flex-col overflow-hidden bg-black text-ink-200 md:flex-row">
+      {narrow && (
+        <div role="tablist" aria-label="Workspace pane" className="flex shrink-0 border-b border-accent/15 bg-ink-950 text-xs">
+          {([
+            ['Files', showLeft, () => { setRightVisibleRaw(false); setLeftVisibleRaw(true); }],
+            ['Editor', showCenter, () => { setRightVisibleRaw(false); setLeftVisibleRaw(false); }],
+            ['Agent', showRight, () => { setLeftVisibleRaw(false); setRightVisibleRaw(true); }],
+          ] as const).map(([label, active, select]) => (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={select}
+              className={`flex-1 px-3 py-2 font-medium ${active ? 'border-b-2 border-accent text-accent' : 'text-ink-400 hover:text-ink-200'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      {showLeft && (
         <ExplorerSidebar
-          leftWidth={leftWidth}
+          leftWidth={narrow ? viewportWidth : leftWidth}
           projects={projects}
           activeProject={activeProject}
           activeProjectId={activeProjectId}
@@ -576,7 +631,7 @@ export function CodeSpaceWorkspace() {
         />
       )}
 
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className={`min-w-0 flex-1 flex-col ${showCenter ? 'flex' : 'hidden'}`}>
         <EditorTabStrip
           tabs={tabs}
           setTabs={setTabs}
@@ -640,8 +695,8 @@ export function CodeSpaceWorkspace() {
         )}
       </section>
 
-      {rightVisible && (
-        <aside className="flex min-h-0 shrink-0 flex-col border-l border-[#2a2a2a] bg-[#181818]" style={{ width: rightWidth }}>
+      {showRight && (
+        <aside className="flex min-h-0 shrink-0 flex-col border-l border-[#2a2a2a] bg-[#181818]" style={{ width: narrow ? viewportWidth : rightWidth }}>
           <AgentPanel
             session={activeSession}
             pendingApprovals={agentRun.pendingApprovals}
@@ -692,6 +747,7 @@ export function CodeSpaceWorkspace() {
           />
         </aside>
       )}
+      </div>
 
       {diffConfirmation && <DiffConfirmationDialog diffConfirmation={diffConfirmation} onDecision={(decision) => void agentRun.handleDiffDecision(decision)} />}
       {knowledgeGraphModalOpen && visibleKnowledgeGraph && (

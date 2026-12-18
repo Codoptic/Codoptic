@@ -173,7 +173,7 @@ export function ProviderConfig() {
               type="radio"
               name="provider"
               value={p.id}
-              aria-label={`${p.label} (${p.envVar})`}
+              aria-label={p.envVar ? `${p.label} (${p.envVar})` : p.label}
               checked={provider.provider === p.id}
               onChange={() => onProviderChange(p.id)}
               className="accent-accent"
