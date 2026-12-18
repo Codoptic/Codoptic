@@ -77,6 +77,7 @@ export class AnthropicProvider implements Provider {
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
     const sys = params.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const messages = toAnthropicMessages(params.messages.filter((m) => m.role !== 'system'));
+    if (this.promptCaching) markLastMessageCacheable(messages);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const body: any = {
       model: params.model,
@@ -123,6 +124,7 @@ export class AnthropicProvider implements Provider {
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
     const sys = params.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const messages = toAnthropicMessages(params.messages.filter((m) => m.role !== 'system'));
+    if (this.promptCaching) markLastMessageCacheable(messages);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const body: any = {
       model: params.model,
@@ -258,6 +260,24 @@ function cachedSystem(text: string): Array<{ type: 'text'; text: string; cache_c
 function markLastToolCacheable(tools: Array<Record<string, unknown>>): void {
   const last = tools[tools.length - 1];
   if (last) last.cache_control = { type: 'ephemeral' };
+}
+
+/**
+ * A breakpoint on the last block of the last message caches the whole conversation so far; the next turn
+ * appends to it and reads that prefix from the cache. Three breakpoints in use (tools, system, history) of the
+ * four the API allows.
+ */
+function markLastMessageCacheable(messages: Anthropic.MessageParam[]): void {
+  const last = messages[messages.length - 1];
+  if (!last) return;
+  if (typeof last.content === 'string') {
+    if (!last.content) return; // the API rejects cache_control on an empty text block
+    // The installed SDK's types predate cache_control; the API accepts it.
+    last.content = [{ type: 'text', text: last.content, cache_control: { type: 'ephemeral' } } as Anthropic.TextBlockParam];
+    return;
+  }
+  const block = last.content[last.content.length - 1] as { cache_control?: { type: 'ephemeral' } } | undefined;
+  if (block) block.cache_control = { type: 'ephemeral' };
 }
 
 function promptTokensOf(usage: { input_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined): number | undefined {

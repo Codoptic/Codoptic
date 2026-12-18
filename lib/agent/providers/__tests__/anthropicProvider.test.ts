@@ -83,7 +83,7 @@ describe('AnthropicProvider.chatWithTools request shape', () => {
         role: 'user',
         content: [
           { type: 'tool_result', tool_use_id: 't1', content: 'file body' },
-          { type: 'tool_result', tool_use_id: 't2', content: 'boom', is_error: true },
+          { type: 'tool_result', tool_use_id: 't2', content: 'boom', is_error: true, cache_control: { type: 'ephemeral' } },
         ],
       },
     ]);
@@ -103,7 +103,7 @@ describe('AnthropicProvider.chatWithTools request shape', () => {
 
     expect(seen.body?.messages).toEqual([
       { role: 'user', content: 'go' },
-      { role: 'assistant', content: [{ type: 'tool_use', id: 't9', name: 'list_dir', input: {} }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't9', name: 'list_dir', input: {}, cache_control: { type: 'ephemeral' } }] },
     ]);
     expect(seen.body).not.toHaveProperty('system');
   });
@@ -349,6 +349,23 @@ describe('AnthropicProvider.chatWithToolsStream', () => {
 });
 
 describe('AnthropicProvider prompt caching (audit R9)', () => {
+  it('puts the history breakpoint on the last block of the last message only, and skips empty text', async () => {
+    const seen: Seen = {};
+    await providerWith(seen).chatWithTools({
+      model: 'claude-test',
+      messages: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'second' }],
+      tools: [],
+    });
+    const sent = seen.body?.messages as Array<{ content: unknown }>;
+    expect(sent[0]?.content).toBe('first');
+    expect(sent[1]?.content).toBe('ok');
+    expect(sent[2]?.content).toEqual([{ type: 'text', text: 'second', cache_control: { type: 'ephemeral' } }]);
+
+    const empty: Seen = {};
+    await providerWith(empty).chatWithTools({ model: 'claude-test', messages: [{ role: 'user', content: '' }], tools: [] });
+    expect(JSON.stringify(empty.body?.messages)).not.toContain('cache_control');
+  });
+
   const tools = [
     { name: 'a', description: 'A', inputSchema: { type: 'object' } },
     { name: 'b', description: 'B', inputSchema: { type: 'object' } },
