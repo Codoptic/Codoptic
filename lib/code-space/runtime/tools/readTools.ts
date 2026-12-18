@@ -25,6 +25,7 @@ import { clipHeadTail } from '../outputClip';
 import { parseLintOutput } from '../lintService';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
+import { redactSecretText } from '@/lib/security/secrets';
 import type { ToolHost } from './host';
 
 /** read_file window when the model gives no range (Claude Code reads up to 2000 lines; we page sooner). */
@@ -184,6 +185,44 @@ export async function listFiles(
   return { content: clip(listing.join('\n') || '(empty)') };
 }
 
+/** Default and ceiling for a glob result page (Claude Code truncates at 100; we page instead). */
+const GLOB_DEFAULT_LIMIT = 200;
+const GLOB_MAX_LIMIT = 1000;
+
+/**
+ * Find files by name pattern, newest first, so the files a model has just touched or that a recent
+ * change produced surface before untouched ones. Secret files never appear in the listing.
+ */
+export async function globFiles(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  void host;
+  const pattern = str(call.input.pattern);
+  if (!pattern) return { content: 'glob requires "pattern", for example "src/**/*.test.ts".', isError: true, recoverable: true };
+  const base = normalizeContextPath(str(call.input.path) || '.');
+  const prefix = base === '.' || base === '' ? '' : `${base.replace(/\/+$/, '')}/`;
+  const limit = Math.max(1, Math.min(GLOB_MAX_LIMIT, Math.floor(Number(call.input.limit ?? GLOB_DEFAULT_LIMIT)) || GLOB_DEFAULT_LIMIT));
+  const offset = Math.max(0, Math.floor(Number(call.input.offset ?? 0)) || 0);
+  const all = await listRepositoryFiles(ctx.root);
+  const hits = all.filter(
+    (file) => (!prefix || file.startsWith(prefix)) && !isSecretFilePath(file) && matchesGlob(prefix ? file.slice(prefix.length) : file, pattern),
+  );
+  if (!hits.length) return { content: `No files match "${pattern}"${prefix ? ` under ${base}` : ''}.` };
+  const stamped = await Promise.all(
+    hits.map(async (file) => ({ file, mtime: (await fs.stat(path.join(ctx.root, file)).catch(() => null))?.mtimeMs ?? 0 })),
+  );
+  stamped.sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file));
+  const page = stamped.slice(offset, offset + limit).map((entry) => entry.file);
+  const more = stamped.length - offset - page.length;
+  return {
+    content: clip(
+      `${page.join('\n')}${more > 0 ? `\n…[${more} more; call glob again with offset=${offset + page.length}]` : ''}`,
+    ),
+  };
+}
+
 export async function searchText(
   host: ToolHost,
   call: ToolCall,
@@ -197,7 +236,11 @@ export async function searchText(
     typeof call.input.contextLines === 'number'
       ? Math.max(0, Math.min(6, Math.floor(call.input.contextLines)))
       : 1;
-  const rg = await searchWithRipgrep(host, ctx.root, query, glob, mode, contextLines);
+  const caseSensitive = call.input.caseSensitive === true;
+  const rgRaw = await searchWithRipgrep(host, ctx.root, query, glob, mode, contextLines, ctx.signal, caseSensitive);
+  // A value that matches the query must not carry a live key into the model thread, the event log
+  // or an artifact; the same redactor guards terminal output and persisted events.
+  const rg = rgRaw === null ? null : redactSecretText(rgRaw);
   if (rg !== null) {
     if (rg.length <= MAX_TOOL_OUTPUT) return { content: rg };
     const artifact = await writeAgentArtifact({
@@ -214,12 +257,12 @@ export async function searchText(
   }
   let rx: RegExp;
   try {
-    rx = new RegExp(query, 'i');
+    rx = new RegExp(query, caseSensitive ? '' : 'i');
   } catch {
-    rx = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    rx = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? '' : 'i');
   }
   const files = await listRepositoryFiles(ctx.root);
-  const candidates = glob ? files.filter((file) => matchesGlob(file, glob)) : files;
+  const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files).filter((file) => !isSecretFilePath(file));
   const fileHits = new Map<string, number>();
   const blocks: string[] = [];
   let matchCount = 0;
@@ -245,9 +288,9 @@ export async function searchText(
       const to = Math.min(lines.length, index + contextLines + 1);
       const snippet = lines
         .slice(from, to)
-        .map((line, offset) => `${from + offset + 1}: ${line}`)
+        .map((line, offset) => `${from + offset + 1}: ${line.length > 400 ? `${line.slice(0, 400)}…` : line}`)
         .join('\n');
-      blocks.push(`${file}:\n${snippet}`);
+      blocks.push(`${file}:\n${redactSecretText(snippet)}`);
     }
   }
   const partial = timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '';
@@ -635,11 +678,14 @@ export async function searchWithRipgrep(
   glob: string,
   mode: 'files' | 'content',
   contextLines = 0,
+  signal?: AbortSignal,
+  caseSensitive = false,
 ): Promise<string | null> {
-  const { spawnSync } = await import('node:child_process');
+  void host;
+  const { spawn } = await import('node:child_process');
   const args = [
     '--no-config',
-    '-i',
+    caseSensitive ? '-s' : '-i',
     '--max-columns',
     '400',
     '--max-filesize',
@@ -652,29 +698,39 @@ export async function searchWithRipgrep(
       ? ['--count']
       : ['-n', ...(contextLines ? ['-C', String(contextLines)] : [])]),
   );
-  for (const exclude of [
-    '!.env',
-    '!.env.*',
-    '!*.pem',
-    '!*.key',
-    '!id_rsa*',
-    '!.npmrc',
-    '!.netrc',
-    '!.git',
-  ])
-    args.push('-g', exclude);
+  for (const exclude of RG_SECRET_EXCLUDES) args.push('-g', exclude);
   if (glob) args.push('-g', glob);
   args.push('-e', query, '--', '.');
-  const result = spawnSync('rg', args, {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 30_000,
-    maxBuffer: 16 * 1024 * 1024,
+
+  // Async so a model-supplied pattern cannot freeze the server's event loop (spawnSync did for up to
+  // 30s), and tied to the run's signal so Stop kills ripgrep instead of waiting it out.
+  const outcome = await new Promise<{ status: number | null; stdout: string; failed: boolean }>((resolve) => {
+    let stdout = '';
+    let overflow = false;
+    const child = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > 16 * 1024 * 1024) {
+        overflow = true;
+        child.kill('SIGKILL');
+      }
+    });
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve({ status: null, stdout: '', failed: true });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ status: overflow ? 0 : code, stdout, failed: false });
+    });
   });
-  if (result.error || result.status === 127 || result.status === null) return null;
-  if (result.status === 1) return `No matches for "${query}".`;
-  if (result.status !== 0) return null;
-  const lines = (result.stdout ?? '')
+  if (signal?.aborted) return 'Search cancelled.';
+  if (outcome.failed || outcome.status === 127 || outcome.status === null) return null;
+  if (outcome.status === 1) return `No matches for "${query}".`;
+  if (outcome.status !== 0) return null;
+  const lines = outcome.stdout
     .trim()
     .split('\n')
     .map((line) => line.replace(/^\.\//, ''));
@@ -684,3 +740,27 @@ export async function searchWithRipgrep(
   }
   return lines.join('\n');
 }
+
+/** Files ripgrep must never read: the content search would otherwise echo their secrets to the model. */
+export const RG_SECRET_EXCLUDES = [
+  '!.env',
+  '!.env.*',
+  '!*.pem',
+  '!*.key',
+  '!*.p12',
+  '!*.pfx',
+  '!*.keystore',
+  '!*.jks',
+  '!id_rsa*',
+  '!id_ed25519*',
+  '!id_ecdsa*',
+  '!.npmrc',
+  '!.netrc',
+  '!.pypirc',
+  '!.git-credentials',
+  '!credentials',
+  '!credentials.*',
+  '!.aws/**',
+  '!.ssh/**',
+  '!.git',
+];

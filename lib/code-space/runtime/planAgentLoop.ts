@@ -183,7 +183,7 @@ export async function buildPlanSeedMessage(
     fileIndex || '(empty)',
     '',
     'Initial evidence already gathered for you (read more precise ranges as needed):',
-    evidence || '(none — start by exploring with list_files / search_text)',
+    evidence || '(none — start by exploring with list_files / glob / search_text)',
   ]
     .filter(Boolean)
     .join('\n');

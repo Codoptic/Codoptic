@@ -497,6 +497,84 @@ describe('ToolExecutor.search_text hardening', () => {
   });
 });
 
+describe('ToolExecutor.search_text secret handling', () => {
+  const planted = 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4';
+
+  it('redacts a key-shaped value that matches in a source file', async () => {
+    await writeFile(path.join(tmpDir, 'cfg.ts'), `const apiKey = "${planted}"; // needle\n`, 'utf8');
+    const result = await new ToolExecutor().execute(call('search_text', { query: 'needle', mode: 'content' }), makeContext([]));
+    expect(result.content).toContain('cfg.ts');
+    expect(result.content).not.toContain(planted);
+  });
+
+  it('skips credential files such as credentials.json and private keys', async () => {
+    await writeFile(path.join(tmpDir, 'credentials.json'), '{"needle":"x"}\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'deploy.pem'), 'needle\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'ok.ts'), '// needle\n', 'utf8');
+    const result = await new ToolExecutor().execute(call('search_text', { query: 'needle' }), makeContext([]));
+    expect(result.content).toContain('ok.ts');
+    expect(result.content).not.toContain('credentials.json');
+    expect(result.content).not.toContain('deploy.pem');
+  });
+
+  it('stops promptly when the run is aborted', async () => {
+    await writeFile(path.join(tmpDir, 'a.ts'), 'needle\n', 'utf8');
+    const controller = new AbortController();
+    controller.abort();
+    const ctx = { ...makeContext([]), signal: controller.signal };
+    const result = await new ToolExecutor().execute(call('search_text', { query: 'needle' }), ctx);
+    expect(result.content).toMatch(/cancelled|aborted/i);
+  });
+});
+
+describe('ToolExecutor.glob', () => {
+  it('finds files by pattern, newest first, and never lists secret files', async () => {
+    await mkdir(path.join(tmpDir, 'src'), { recursive: true });
+    await writeFile(path.join(tmpDir, 'src', 'old.test.ts'), 'a\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'src', 'new.test.ts'), 'b\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'src', 'skip.ts'), 'c\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'credentials.json'), '{}\n', 'utf8');
+    const { utimes } = await import('node:fs/promises');
+    await utimes(path.join(tmpDir, 'src', 'old.test.ts'), new Date(2020, 0, 1), new Date(2020, 0, 1));
+    const result = await new ToolExecutor().execute(call('glob', { pattern: 'src/**/*.test.ts' }), makeContext([]));
+    expect(result.isError).toBeFalsy();
+    const lines = result.content.split('\n');
+    expect(lines).toEqual(['src/new.test.ts', 'src/old.test.ts']);
+    const secrets = await new ToolExecutor().execute(call('glob', { pattern: '*.json' }), makeContext([]));
+    expect(secrets.content).not.toContain('credentials.json');
+  });
+
+  it('pages with limit and offset and explains how to continue', async () => {
+    for (const name of ['a', 'b', 'c']) await writeFile(path.join(tmpDir, `${name}.md`), `${name}\n`, 'utf8');
+    const first = await new ToolExecutor().execute(call('glob', { pattern: '*.md', limit: 2 }), makeContext([]));
+    expect(first.content).toContain('offset=2');
+    const second = await new ToolExecutor().execute(call('glob', { pattern: '*.md', limit: 2, offset: 2 }), makeContext([]));
+    expect(second.content.split('\n').filter((line) => line.endsWith('.md'))).toHaveLength(1);
+  });
+
+  it('is allowed in Ask and Plan modes and requires a pattern', async () => {
+    await writeFile(path.join(tmpDir, 'x.ts'), 'x\n', 'utf8');
+    for (const permissionMode of ['ask', 'plan'] as const) {
+      const ctx = { ...makeContext([]), permissionMode };
+      const result = await new ToolExecutor().execute(call('glob', { pattern: '*.ts' }), ctx);
+      expect(result.isError).toBeFalsy();
+      expect(result.content).toContain('x.ts');
+    }
+    const bad = await new ToolExecutor().execute(call('glob', {}), makeContext([]));
+    expect(bad.isError).toBe(true);
+  });
+});
+
+describe('ToolExecutor.search_text caseSensitive', () => {
+  it('is case-insensitive by default and honours caseSensitive', async () => {
+    await writeFile(path.join(tmpDir, 'a.ts'), 'const Needle = 1;\n', 'utf8');
+    const loose = await new ToolExecutor().execute(call('search_text', { query: 'needle' }), makeContext([]));
+    expect(loose.content).toContain('a.ts');
+    const strict = await new ToolExecutor().execute(call('search_text', { query: 'needle', caseSensitive: true }), makeContext([]));
+    expect(strict.content).toMatch(/No matches/);
+  });
+});
+
 describe('Code mode tool exposure', () => {
   it('keeps every built-in tool when the catalog is large', async () => {
     const { resolveExposedToolSpecs } = await import('../mcpRuntime');

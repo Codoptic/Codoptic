@@ -27,6 +27,21 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'glob',
+    description:
+      'Find files by name pattern (for example "src/**/*.test.ts" or "*.py"), newest first. Use it to locate files by name; use search_text to search inside them. Pass path to scope to a folder and offset to page.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string' },
+        path: { type: 'string' },
+        limit: { type: 'number' },
+        offset: { type: 'number' },
+      },
+      required: ['pattern'],
+    },
+  },
+  {
     name: 'search_text',
     description:
       'Search the workspace. Default mode=files returns matching paths only. Set mode=content for snippets. Prefer ripgrep when available.',
@@ -37,6 +52,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         glob: { type: 'string' },
         contextLines: { type: 'number' },
         mode: { type: 'string' },
+        caseSensitive: { type: 'boolean' },
       },
       required: ['query'],
     },
@@ -584,6 +600,7 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
   [
     'read_file',
     'list_files',
+    'glob',
     'search_text',
     'repo_map',
     'dependency_trace',

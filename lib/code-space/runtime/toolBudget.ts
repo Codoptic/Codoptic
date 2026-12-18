@@ -22,6 +22,7 @@ const READ_ONLY_TOOLS = new Set([
   'ocr_document',
   'decide',
   'harness_context',
+  'glob',
   'scan_code_quality',
   'read_artifact',
   'grep_artifact',

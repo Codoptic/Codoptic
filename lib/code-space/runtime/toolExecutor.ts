@@ -28,6 +28,7 @@ import {
   runValidationMatrix,
   scanCodeQuality,
   searchText,
+  globFiles,
 } from './tools/readTools';
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
 import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
@@ -154,6 +155,8 @@ export class ToolExecutor implements ToolHost {
           return await readFile(this, call, ctx);
         case 'list_files':
           return await listFiles(this, call, ctx);
+        case 'glob':
+          return await globFiles(this, call, ctx);
         case 'search_text':
           return await searchText(this, call, ctx);
         case 'repo_map':

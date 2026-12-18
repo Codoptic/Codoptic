@@ -2,7 +2,7 @@ import type { SubagentRole } from './subagentRunner';
 import type { GovernedWorkPackage, RolePolicy, SubagentDeliverable } from './coworkingTypes';
 import type { WorkGraph, WorkPackage } from './agentOrchestrator';
 
-const READ_TOOLS = ['read_file', 'list_files', 'search_text', 'semantic_search', 'repo_map', 'dependency_trace', 'git_status', 'git_diff', 'read_artifact', 'grep_artifact'];
+const READ_TOOLS = ['read_file', 'list_files', 'glob', 'search_text', 'semantic_search', 'repo_map', 'dependency_trace', 'git_status', 'git_diff', 'read_artifact', 'grep_artifact'];
 const WEB_TOOLS = ['research_web', 'web_search', 'fetch_url'];
 const REVIEW_TOOLS = [...READ_TOOLS, 'run_command', 'browser_open', 'browser_screenshot', 'browser_console'];
 

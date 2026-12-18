@@ -95,6 +95,15 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'glob',
+      description: 'Find files by name pattern (for example "src/**/*.test.ts"), newest first.',
+      inputSchema: objectSchema({ pattern: { type: 'string' }, path: { type: 'string' }, limit: { type: 'number' }, offset: { type: 'number' } }, ['pattern']),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'search_text',
       description: 'Search text across files in the active workspace, returning match locations and nearby context. Use this before refactors to find file names, imports, exports, call sites, and other references that must be updated.',
       inputSchema: objectSchema({ query: { type: 'string' }, glob: { type: 'string' }, contextLines: { type: 'number' } }, ['query']),
