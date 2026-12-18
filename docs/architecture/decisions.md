@@ -64,6 +64,8 @@ Short records of decisions made during the architecture revision. Each states th
 - Plan hash verification before a build (P11) is not done: it would only flag edits the user makes deliberately.
 - Browser pages are vetted per request (redirects and subresources), but DNS names that resolve to link-local addresses are not (only literal hosts are checked).
 - Prompt caching (R9/R14) marks the system prompt and tools only; the growing message history is not yet given a cache breakpoint.
+- The production build prints 20 Turbopack 'dynamic filesystem access' warnings. Every one is a deliberate runtime read of a directory the user chose (project tree, repo map, validation, directory picker, key-pool state), which cannot be statically scoped. They only affect serverless bundle size; Codoptic runs as a local server. If it is ever deployed serverless, those routes need to move to a Node-only runtime or take `turbopackIgnore`.
+- React-hooks lint warnings remain (23 set-state-in-effect, 13 exhaustive-deps): each is an effect-driven state reset in the UI that needs its own refactor and a UI check; none is a known defect.
 
 ## Closed since the first audit (verified by tests)
 
