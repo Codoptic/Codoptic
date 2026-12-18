@@ -9,17 +9,19 @@ const Body = z.object({
 export const runtime = 'nodejs';
 
 interface RouteContext {
-  params: { sessionId: string };
+  // Next 15+ delivers route params as a Promise; reading them synchronously yields undefined.
+  params: Promise<{ sessionId: string }>;
 }
 
 export async function POST(req: Request, context: RouteContext) {
+  const { sessionId } = await context.params;
   const json = await req.json().catch(() => ({}));
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
 
-  const ok = writePtySession(context.params.sessionId, parsed.data.data);
+  const ok = writePtySession(sessionId, parsed.data.data);
   if (!ok) {
     return NextResponse.json({ error: 'Session not found' }, { status: 404 });
   }

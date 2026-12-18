@@ -159,7 +159,7 @@ export function ProviderConfig() {
     <div className="space-y-3 rounded-xl border border-accent/15 bg-black/42 p-4 text-xs">
       <div className="text-[10px] uppercase tracking-widest text-ink-400">AI Provider</div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="AI Provider">
         {PROVIDERS.map((p) => (
           <label
             key={p.id}
@@ -172,6 +172,8 @@ export function ProviderConfig() {
             <input
               type="radio"
               name="provider"
+              value={p.id}
+              aria-label={`${p.label} (${p.envVar})`}
               checked={provider.provider === p.id}
               onChange={() => onProviderChange(p.id)}
               className="accent-accent"

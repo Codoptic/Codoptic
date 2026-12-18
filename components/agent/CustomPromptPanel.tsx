@@ -515,7 +515,7 @@ export function CustomPromptPanel() {
   // -------------------------------------------------------------------------
   return (
     <>
-      <div className="grid h-full grid-cols-[1fr] gap-4 overflow-y-auto p-6 lg:grid-cols-2">
+      <div className="grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-2">
         <ProviderConfig />
 
         <div className="space-y-2 rounded-xl border border-accent/15 bg-black/42 p-4 text-xs">

@@ -53,12 +53,12 @@ const KEY_SHAPES: RegExp[] = [
 const ASSIGNMENT = /\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|authorization|cookie|private[_-]?key)[A-Za-z0-9_]*)(\s*[=:]\s*)("?)(?!(?:Bearer|Basic)\s)[^\s"',;]+\3/gi;
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/g;
 
-let literalCache: { size: number; values: string[] } | null = null;
-
-/** Literal credential values held in process.env (cached until the env changes size). */
+/**
+ * Literal credential values held in the environment, longest first. Recomputed on every call: a cache keyed on
+ * the number of variables went stale when a secret changed without the count changing, leaving the new value
+ * unredacted. About a hundred variables cost microseconds.
+ */
 function serverSecretValues(env: NodeJS.ProcessEnv = process.env): string[] {
-  const size = Object.keys(env).length;
-  if (literalCache && literalCache.size === size) return literalCache.values;
   const values = new Set<string>();
   for (const [name, raw] of Object.entries(env)) {
     if (!raw || !isSecretEnvName(name)) continue;
@@ -66,8 +66,7 @@ function serverSecretValues(env: NodeJS.ProcessEnv = process.env): string[] {
     if (value.length >= 12) values.add(value);
   }
   // Longest first so a key that contains another key is replaced whole.
-  literalCache = { size, values: [...values].sort((a, b) => b.length - a.length) };
-  return literalCache.values;
+  return [...values].sort((a, b) => b.length - a.length);
 }
 
 export function redactSecretText(text: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -82,7 +81,5 @@ export function redactSecretText(text: string, env: NodeJS.ProcessEnv = process.
   return out;
 }
 
-/** Test hook: forget cached literal values. */
-export function resetSecretCache(): void {
-  literalCache = null;
-}
+/** Kept for existing callers and tests; there is no cache to reset any more. */
+export function resetSecretCache(): void {}

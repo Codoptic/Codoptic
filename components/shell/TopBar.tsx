@@ -39,8 +39,8 @@ export function TopBar({
   const mode = useDiagramStore((s) => s.mode);
 
   return (
-    <header className="glass-panel z-20 flex min-h-[84px] items-center justify-between border-b border-accent/15 px-4 py-3">
-      <div className="flex min-w-0 items-center gap-5">
+    <header className="glass-panel z-20 flex min-h-[84px] flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-accent/15 px-4 py-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex items-center gap-3">
           {/* Motivation vs Logic: keep the app identity on the shared logo asset so the header stays in sync with the browser icon without duplicating artwork. */}
           <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-accent/25 bg-black shadow-[0_0_0_1px_rgba(216,196,154,0.12),0_16px_38px_rgba(0,0,0,0.5)]">
@@ -56,11 +56,11 @@ export function TopBar({
             <div className="luxury-kicker mt-1 text-[9px] text-ink-400">Local Studio</div>
           </div>
         </div>
-        <span className="h-9 w-px bg-accent/15" />
+        <span className="hidden h-9 w-px bg-accent/15 sm:block" />
         <ModeToggle />
       </div>
 
-      <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
         {mode === 'editor' && (
           <>
             <button

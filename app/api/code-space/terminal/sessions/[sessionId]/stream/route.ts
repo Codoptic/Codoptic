@@ -4,13 +4,14 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 interface RouteContext {
-  params: { sessionId: string };
+  // Next 15+ delivers route params as a Promise; reading them synchronously yields undefined.
+  params: Promise<{ sessionId: string }>;
 }
 
 // Motivation vs Logic: Interactive shells need a long-lived byte stream; SSE keeps us inside the
 // App Router without a separate WebSocket server while xterm.js renders a real TTY session.
 export async function GET(req: Request, context: RouteContext) {
-  const sessionId = context.params.sessionId;
+  const { sessionId } = await context.params;
   const session = getPtySession(sessionId);
   if (!session) {
     return new Response('Session not found', { status: 404 });

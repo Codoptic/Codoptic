@@ -68,6 +68,7 @@ function RadioChoice({
         onChange={() => onChange(value)}
         type="radio"
         value={value}
+        aria-label={label}
       />
       <span>{label}</span>
     </label>

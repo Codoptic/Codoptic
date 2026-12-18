@@ -169,7 +169,7 @@ export function AgentPanel() {
 
   return (
     <>
-      <div className="grid h-full grid-cols-[1fr] gap-4 overflow-y-auto p-6 lg:grid-cols-2">
+      <div className="grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-2">
         <ProviderConfig />
         <RepoInput
           maxMode={maxMode}

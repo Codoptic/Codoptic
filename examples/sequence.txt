@@ -16,12 +16,12 @@ AuthServer > DB: lookup user by email
 DB < AuthServer: user record + hashed password
 AuthServer > AuthServer: verify password + sign JWT
 Browser < AuthServer: access_token + refresh_token (httpOnly cookie)
-Browser > API: GET /me (Authorization: Bearer token)
+Browser > API: GET /me with Bearer token
 API > Cache: check token blacklist
 Cache < API: not blacklisted
 API > AuthServer: introspect token
-AuthServer < API: claims { sub, roles, exp }
+AuthServer < API: claims for subject and roles
 API > DB: SELECT profile WHERE id = sub
 DB < API: profile row
-Browser < API: 200 { name, email, avatar }
+Browser < API: 200 with profile data
 User < Browser: dashboard rendered

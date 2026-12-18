@@ -1,11 +1,23 @@
 'use client';
 
+import { useEffect } from 'react';
 import { ChevronLeft, File, Folder, Plus, Sparkles, Upload, X } from 'lucide-react';
 import { ProviderConfig } from '@/components/agent/ProviderConfig';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { DiffConfirmationState, FolderBrowserEntry, KnowledgeGraphSummary } from './types';
 
 // Modal dialogs for the Code Space workspace. Each is a pure view over props; the workspace keeps the state.
+
+/** Escape closes a dialog, as it does everywhere else in the app. */
+function useEscapeKey(onClose: () => void): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+}
 
 export function DiffConfirmationDialog({
   diffConfirmation,
@@ -102,6 +114,7 @@ export function KnowledgeGraphDialog({
   graph: KnowledgeGraphSummary;
   onClose: () => void;
 }) {
+  useEscapeKey(onClose);
   return (
 
     <div
@@ -163,6 +176,7 @@ export function FolderBrowserDialog({
   closeFolderBrowser: () => void;
   handleFolderBrowserSelect: (absolutePath: string) => Promise<void>;
 }) {
+  useEscapeKey(closeFolderBrowser);
   return (
 
     <div
@@ -310,6 +324,7 @@ export function FreshStartDialog({
   onUploadZip: (file: File) => void;
   onBrainstorm: () => void;
 }) {
+  useEscapeKey(onClose);
   return (
 
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -352,6 +367,7 @@ export function DeleteProjectDialog({
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  useEscapeKey(onClose);
   return (
 
     <div
@@ -407,6 +423,7 @@ export function ProviderConfigDialog({
   onClose: () => void;
   onAddPlugin: () => void;
 }) {
+  useEscapeKey(onClose);
   return (
 
     <div
