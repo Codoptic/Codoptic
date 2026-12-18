@@ -118,6 +118,18 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
   ].filter(Boolean).join('\n');
 }
 
+/**
+ * A file the parent already tracks keeps its ORIGINAL before-content (so revert still restores the
+ * true original) but takes the child's latest after-content; dropping it left the supervisor and
+ * checkpoint looking at stale text.
+ */
+export function mergeChildLedger(parent: Map<string, LedgerEntry>, child: Map<string, LedgerEntry>): void {
+  for (const [path, entry] of child) {
+    const existing = parent.get(path);
+    parent.set(path, existing ? { ...existing, afterContent: entry.afterContent, deleted: entry.deleted } : entry);
+  }
+}
+
 function buildSubagentSeedMessage(task: string): string {
   return ['Subtask:', task, '', 'Use your tools to complete this subtask, then call attempt_completion.'].join('\n');
 }
@@ -167,6 +179,8 @@ export class SubagentRunner {
       terminal: new TerminalRunner(),
       onCheckpoint: this.parentCtx.onCheckpoint,
       signal: this.parentCtx.signal,
+      // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
+      spendMeter: this.parentCtx.spendMeter,
       writeAllowlist: role === 'test-writer' ? ['.agent/tests/'] : undefined,
       frozenTestRoots: role === 'test-writer' ? undefined : this.parentCtx.frozenTestRoots,
       // No nested spawning — subagents cannot recursively spawn.
@@ -185,7 +199,7 @@ export class SubagentRunner {
       // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
       model: modelForRole(role === 'test-writer' ? 'explore' : lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
-    const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false });
+    const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
     const success = result.success !== false;
     const summary = success
       ? sanitizeAgentDisplayText(result.summary) || result.summary
@@ -193,7 +207,7 @@ export class SubagentRunner {
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary });
 
     // Merge subagent contributions into the parent context for supervisor reconciliation.
-    for (const [path, entry] of childCtx.ledger) if (!this.parentCtx.ledger.has(path)) this.parentCtx.ledger.set(path, entry);
+    mergeChildLedger(this.parentCtx.ledger, childCtx.ledger);
     for (const path of childCtx.proposedFiles) this.parentCtx.proposedFiles.add(path);
     for (const [path, entry] of childCtx.proposedLedger) this.parentCtx.proposedLedger.set(path, entry);
     if (childCtx.createdDirectories?.size) {

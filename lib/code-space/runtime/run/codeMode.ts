@@ -53,6 +53,7 @@ import {
   resolveMaxTurns,
   resolveProviderCredentials,
   streamAnswer,
+  finishCancelled,
 } from './shared';
 import type { RuntimeHost } from './host';
 
@@ -306,6 +307,11 @@ export async function finishCode(
     if (ctx.editFailures.size === 0) break;
     if (loopOptions.budget.turnsExhausted() || loopOptions.budget.mutationBudgetExhausted()) break;
     loopResult = await loop.continueWith(buildEditEscalationDirective(ctx), ctx, loopOptions);
+  }
+
+  if (loopResult.stopReason === 'aborted' || signal?.aborted) {
+    await finishCancelled(ctx, emit, emitRuntime);
+    return;
   }
 
   // Confirm mode (suggest_only): the loop proposed diffs but wrote nothing. Surface them for

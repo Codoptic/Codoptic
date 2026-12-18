@@ -93,7 +93,23 @@ export class CodeAgentLoop {
 
   /** Run the loop from the current thread state until the model is quiescent. */
   async run(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
-    return this.continueUntilQuiescent(ctx, opts);
+    return this.drive(ctx, opts);
+  }
+
+  /**
+   * A user Stop reaches the loop as an AbortError from the model stream or a tool. Returning it as
+   * `stopReason: 'aborted'` (instead of throwing) lets the runtime checkpoint the partial edits and
+   * report a cancelled run, rather than recording a failure with unrevertable changes on disk.
+   */
+  private async drive(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
+    try {
+      return await this.continueUntilQuiescent(ctx, opts);
+    } catch (error) {
+      if ((error as { name?: string })?.name === 'AbortError' || opts.signal?.aborted) {
+        return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
+      }
+      throw error;
+    }
   }
 
   /** Serialisable copy of the thread, used to resume after the user answers questions. */
@@ -111,7 +127,7 @@ export class CodeAgentLoop {
   /** Inject feedback (e.g. validation failures) and continue the live thread. */
   async continueWith(feedback: string, ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.messages.push({ role: 'user', content: feedback });
-    return this.continueUntilQuiescent(ctx, opts);
+    return this.drive(ctx, opts);
   }
 
   /**
@@ -245,7 +261,8 @@ export class CodeAgentLoop {
         }
         return {
           completed: false,
-          success: turn.stopReason === 'end_turn',
+          // A reply with no text and no tool call is not a finished answer.
+          success: turn.stopReason === 'end_turn' && Boolean(turn.text.trim()),
           summary: turn.text || 'The model ended its turn without calling a tool or producing a summary.',
           stopReason: 'provider_end',
         };

@@ -7,6 +7,7 @@ import { createUnifiedDiff } from '@/lib/code-space/agent/editBlocks';
 import { GitManager } from '../gitManager';
 import { createHash } from 'node:crypto';
 import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schemas';
+import type { CodeAgentContext } from '../tools/context';
 
 export async function emitTool<T>(
   emit: AgentRuntimeEmit,
@@ -137,4 +138,25 @@ export async function buildAggregatedDiff(
 
 export function runtimeSourceFingerprintForTests(): string {
   return createHash('sha256').update('AgentRuntime').digest('hex');
+}
+
+
+/**
+ * End a run the user stopped. Partial edits stay on disk, so snapshot them first (the run's revert
+ * checkpoint) and say so; validation and the supervisor are skipped because they would judge, and
+ * could mark as verified, work the user never let finish.
+ */
+export async function finishCancelled(
+  ctx: CodeAgentContext,
+  emit: AgentRuntimeEmit,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+): Promise<void> {
+  const { createRunRevertCheckpoint } = await import('../tools/shared');
+  const checkpoint = await createRunRevertCheckpoint(ctx).catch(() => null);
+  const filesChanged = Array.from(ctx.ledger.keys());
+  await emitRuntime('run.cancelled', { status: 'cancelled', filesChanged, revertCheckpointId: checkpoint?.id });
+  const summary = filesChanged.length
+    ? `Run stopped. ${filesChanged.length} file(s) were already changed; rewind to restore them.`
+    : 'Run stopped. No files were changed.';
+  emit({ type: 'agent_done', summary, filesChanged });
 }

@@ -21,8 +21,9 @@ import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '../c
 import { formatConstitution } from '../contextAssembler';
 import { tightenAgentSummary } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
-import { resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import { finishCancelled, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
+import { createRunSpendMeter } from '../spendMeter';
 
 export async function finishAsk(
   host: RuntimeHost,
@@ -73,6 +74,7 @@ export async function finishAsk(
     signal,
     todoBoard: new TodoBoard(runId),
     permissionMode: 'ask',
+    spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),
   };
 
@@ -108,10 +110,15 @@ export async function finishAsk(
     session,
     budget,
     signal,
+    spend: ctx.spendMeter,
     tools: ASK_MODE_TOOL_SPECS,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
   });
+  if (result.stopReason === 'aborted' || signal?.aborted) {
+    await finishCancelled(ctx, emit, emitRuntime);
+    return;
+  }
   const answer = tightenAgentSummary(result.summary) || 'Ask mode finished without a summary.';
   await streamAnswer(answer, emit, emitRuntime);
   await emitRuntime('validation.completed', {

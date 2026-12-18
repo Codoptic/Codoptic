@@ -23,8 +23,9 @@ import { formatConstitution } from '../contextAssembler';
 import { takePausedPlanThread, savePausedPlanThread } from '../planThreadStore';
 import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
-import { emitTool, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import { emitTool, finishCancelled, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
+import { createRunSpendMeter } from '../spendMeter';
 
 export async function finishPlan(
   host: RuntimeHost,
@@ -89,6 +90,7 @@ export async function finishPlan(
     signal,
     todoBoard: new TodoBoard(runId),
     permissionMode: 'plan',
+    spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),
   };
 
@@ -103,6 +105,7 @@ export async function finishPlan(
     session,
     budget,
     signal,
+    spend: ctx.spendMeter,
     tools: PLAN_MODE_TOOL_SPECS,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
@@ -157,6 +160,11 @@ export async function finishPlan(
     if (ctx.planClarification || ctx.planArtifactRequest) break;
     if (loopOptions.budget.turnsExhausted()) break;
     await loop.continueWith(buildPlanFinalizationDirective(sufficiency), ctx, loopOptions);
+  }
+
+  if (signal?.aborted) {
+    await finishCancelled(ctx, emit, emitRuntime);
+    return;
   }
 
   if (ctx.planClarification && !ctx.planArtifactRequest) {

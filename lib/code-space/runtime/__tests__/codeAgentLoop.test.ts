@@ -446,4 +446,21 @@ describe('compaction safety', () => {
       expect(out.some((m) => m.content === 'TASK BRIEF')).toBe(true);
     }
   });
+
+  it('turns a Stop (AbortError from the model call) into stopReason "aborted" instead of throwing', async () => {
+    mockedTurn.mockRejectedValueOnce(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+    const ctx = makeContext([]);
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Do work');
+    const controller = new AbortController();
+    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40), signal: controller.signal });
+    expect(result).toMatchObject({ completed: false, success: false, stopReason: 'aborted' });
+  });
+
+  it('still throws genuine provider failures', async () => {
+    mockedTurn.mockRejectedValueOnce(new Error('upstream exploded'));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Do work');
+    await expect(loop.run(makeContext([]), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) })).rejects.toThrow(/upstream exploded/);
+  });
 });

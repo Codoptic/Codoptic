@@ -160,3 +160,17 @@ describe('minAutonomy', () => {
     expect(minAutonomy('auto_safe_tools', 'suggest_only')).toBe('suggest_only');
   });
 });
+
+describe('mergeChildLedger', () => {
+  it('keeps the parent original before-content but takes the child latest after-content', async () => {
+    const { mergeChildLedger } = await import('../subagentRunner');
+    const parent = new Map([['a.ts', { beforeContent: 'orig', afterContent: 'parent edit', deleted: false, existedBefore: true }]]);
+    const child = new Map([
+      ['a.ts', { beforeContent: 'parent edit', afterContent: 'child edit', deleted: false, existedBefore: true }],
+      ['b.ts', { beforeContent: '', afterContent: 'new', deleted: false, existedBefore: false }],
+    ]);
+    mergeChildLedger(parent, child);
+    expect(parent.get('a.ts')).toMatchObject({ beforeContent: 'orig', afterContent: 'child edit' });
+    expect(parent.get('b.ts')).toMatchObject({ afterContent: 'new', existedBefore: false });
+  });
+});
