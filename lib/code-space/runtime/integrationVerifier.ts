@@ -61,8 +61,11 @@ export class IntegrationVerifier {
     if (result.status !== 'passed') return null;
     const paths = new Set<string>();
     for (const line of result.output.split('\n')) {
-      if (line.length < 4) continue;
-      const entry = line.slice(3).trim();
+      // Terminal output is trimmed, so the first line loses the leading space of its status column
+      // (" M README.md" arrives as "M README.md"); a fixed slice(3) then read "EADME.md" and flagged
+      // the file as missing from the diff. Strip the one- or two-letter status instead.
+      const entry = line.replace(/^[ MADRCUT?!]{1,2}\s/, '').trim();
+      if (!entry || entry === line.trim()) continue;
       // Renames print "old -> new"; both ends count as touched.
       for (const part of entry.split(' -> ')) paths.add(part.replace(/^"|"$/g, ''));
     }
@@ -103,6 +106,11 @@ export class IntegrationVerifier {
       });
     } catch {
       result = { role: 'test-writer', summary: 'Test-writer subagent failed; continuing with repository validation.', success: false, toolCalls: 0 };
+    }
+    // The test-writer is an extra check spawned by the runtime. Running out of turns says nothing about
+    // the change (repository validation still runs), so it is advisory; failing tests it reports are not.
+    if (result && !result.success && /maximum number of agent turns|tool budget|subagent failed; continuing/i.test(result.summary)) {
+      result = { ...result, advisory: true };
     }
     const scripts = (await listRepositoryFiles(ctx.root)).filter((file) => file.startsWith('.agent/tests/'));
     return { folder, scripts, result };

@@ -55,13 +55,15 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
   const cleanSummary = input.files.length ? normalizeSummary(input.summary, true) : normalizeSummary(input.summary, false);
   if (cleanSummary) lines.push(cleanSummary);
 
-  if (input.files.length) {
+  // The chat already shows each edit and the changed-files list; repeat the files only when the model
+  // gave no summary of its own.
+  if (input.files.length && !cleanSummary) {
     const fileList = input.files.slice(0, 3).map((file) => `\`${file.path}\``);
     const suffix = input.files.length > fileList.length ? `, and ${input.files.length - fileList.length} more` : '';
     lines.push(
       `Updated ${input.files.length} file${input.files.length === 1 ? '' : 's'} in ${input.projectName}: ${formatList(fileList)}${suffix}.`,
     );
-  } else {
+  } else if (!input.files.length) {
     lines.push(
       `No code changes were applied in ${input.projectName}. The agent could not complete the task autonomously — see the summary above for what it found and why it stopped.`,
     );
@@ -78,10 +80,6 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
       skipped.length ? `${skipped.length} skipped` : null,
     ].filter(Boolean);
     lines.push(`Validation: ${validationBits.join(', ')}.`);
-  }
-
-  if (input.checkpointRef) {
-    lines.push('Checkpoint created before the edit.');
   }
 
   return lines.join(' ');

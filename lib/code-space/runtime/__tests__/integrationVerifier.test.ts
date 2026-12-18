@@ -129,6 +129,18 @@ describe('IntegrationVerifier missing_in_diff (audit L12)', () => {
     expect((await new IntegrationVerifier().reviewDiffCoherence(ignored)).findings).toEqual([]);
   });
 
+  it('reads the first status line even after the terminal trimmed its leading space', async () => {
+    const trimmed = {
+      run: async (command: TerminalCommand) =>
+        command.args?.[0] === 'status'
+          ? { command: 'git status', status: 'passed' as const, output: 'M README.md\n M bin/report.mjs\n?? test/new.test.mjs', durationMs: 0 }
+          : { command: 'git', status: 'failed' as const, output: '', durationMs: 0 },
+    } as unknown as TerminalRunner;
+    const ledger = new Map([['README.md', edited()], ['bin/report.mjs', edited()], ['test/new.test.mjs', { ...edited(), existedBefore: false }]]);
+    const ctx = { ...makeContext(ledger), terminal: trimmed };
+    expect((await new IntegrationVerifier().reviewDiffCoherence(ctx)).findings).toEqual([]);
+  });
+
   it('asserts nothing outside a usable git work tree', async () => {
     const ctx = makeContext(new Map([['src/a.ts', edited()]]));
     expect((await new IntegrationVerifier().reviewDiffCoherence(ctx)).findings).toEqual([]);

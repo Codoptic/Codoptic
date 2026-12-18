@@ -117,3 +117,20 @@ describe('Supervisor.reconcile', () => {
     expect(verdict.blockers.join(' ')).toMatch(/delegation/i);
   });
 });
+
+describe('Supervisor helper failures', () => {
+  const base = { ledgerSize: 2, coherence: [], validationRuns: [{ command: 'npm test', status: 'passed' } as ValidationRunResult], unresolvedEditFailures: '' };
+
+  it('does not block on a test-writer that ran out of turns, but does on one that found failing tests', () => {
+    const outOfTurns = new Supervisor().reconcile({
+      ...base,
+      subagentResults: [{ role: 'test-writer', success: false, advisory: true, toolCalls: 10, summary: 'Test writer reported: Reached the maximum number of agent turns before completing the task.' }],
+    });
+    expect(outOfTurns.status).toBe('verified');
+    const failing = new Supervisor().reconcile({
+      ...base,
+      subagentResults: [{ role: 'test-writer', success: false, toolCalls: 6, summary: 'formatJson returns the wrong row count: 2 tests fail.' }],
+    });
+    expect(failing.status).toBe('needs_review');
+  });
+});

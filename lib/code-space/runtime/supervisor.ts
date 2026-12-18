@@ -85,5 +85,5 @@ export class Supervisor {
 
 function isNonBlockingAdvisoryFailure(result: SubagentResult): boolean {
   if (!result.advisory) return false;
-  return /not a git repository|not git-managed|policy[- ]blocked|read[- ]only|do not edit|cannot modify|forbids tool execution|requires explicit approval|unavailable|not installed|missing optional/i.test(result.summary);
+  return /maximum number of agent turns|tool budget|subagent failed; continuing|not a git repository|not git-managed|policy[- ]blocked|read[- ]only|do not edit|cannot modify|forbids tool execution|requires explicit approval|unavailable|not installed|missing optional/i.test(result.summary);
 }

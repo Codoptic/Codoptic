@@ -221,10 +221,6 @@ export async function runValidationPhase(
   const completionHooks = new HookRunner().runAll(ctx, filesChanged, validationRuns, [
     ...finalCoherence.findings.map((finding) => `${finding.path}: ${finding.message}`),
   ]);
-  const blockedHookSummaries = completionHooks
-    .filter((hook) => hook.status === 'blocked')
-    .map((hook) => hook.summary)
-    .filter((summary) => summary !== 'Unresolved edit failures remain.');
   for (const hook of completionHooks) {
     ctx.contextLedger?.add({
       kind: 'decision',
@@ -247,9 +243,10 @@ export async function runValidationPhase(
     ledgerSize: ctx.ledger.size,
     coherence: finalCoherence.findings,
     validationRuns,
-    unresolvedEditFailures: [formatUnresolvedEditFailures(ctx), ...blockedHookSummaries]
-      .filter(Boolean)
-      .join('\n'),
+    // Root Cause vs Logic: blocked completion hooks were added here, and the completion hook repeats the
+    // integration findings, so every integration finding also appeared as "Unresolved edit_file
+    // failures". Each hook condition already has its own supervisor gate.
+    unresolvedEditFailures: formatUnresolvedEditFailures(ctx),
     subagentResults: [
       ...(params.delegationReport?.results ?? []),
       ...(testScripts.result ? [testScripts.result] : []),
@@ -289,13 +286,13 @@ export async function runValidationPhase(
       summary: params.loopSummary ?? '',
       checkpointRef: revertCheckpoint?.id,
     }),
+    // One blocker at most, in the user's terms (the rest are in the run details); helper test scripts
+    // are removed when the run ends, so their folder is not worth naming.
     verdict.status === 'needs_review' && sanitizedVerdictBlockers.length
-      ? `Supervisor needs review: ${sanitizedVerdictBlockers.join(' ')}`
-      : '',
-    criticConcern ? `Independent reviewer concern (not verified by a test): ${criticConcern}` : '',
-    testScripts.scripts.length
-      ? `Generated ${testScripts.scripts.length} test script(s) under ${testScripts.folder}.`
-      : '',
+      ? `Needs review: ${sanitizedVerdictBlockers[0]}`
+      : criticConcern
+        ? `Independent reviewer concern (not verified by a test): ${criticConcern}`
+        : '',
   ]
     .filter(Boolean)
     .join('\n\n');

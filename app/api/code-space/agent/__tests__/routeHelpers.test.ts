@@ -236,9 +236,12 @@ describe('Code Space agent route mode helpers', () => {
     });
 
     expect(response).toContain('Refined the sidebar completion message so it reflects the actual patch.');
-    expect(response).toContain('Updated 2 files in demo: `components/code-space/AgentPanel.tsx` and `app/api/code-space/agent/route.ts`.');
+    // The chat shows the changed files; with a summary of its own the reply does not list them again.
+    expect(response).not.toContain('Updated 2 files');
     expect(response).toContain('Validation still needs attention: `npm test`.');
-    expect(response).toContain('Checkpoint created before the edit.');
+    expect(response).not.toContain('Checkpoint created');
+    const bare = buildCodeCompletionResponse({ projectName: 'demo', files: [{ path: 'a.ts', explanation: '' }], validationRuns: [], summary: '' });
+    expect(bare).toContain('Updated 1 file in demo: `a.ts`.');
     expect(response).not.toContain('Done — I updated');
   });
 });
