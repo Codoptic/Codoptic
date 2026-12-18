@@ -49,7 +49,14 @@ export class BrowserController {
       session.lastActiveAt = Date.now();
     });
     this.sessions.set(id, session);
-    await page.goto(input.url, { waitUntil: 'networkidle', timeout: 30_000 });
+    try {
+      await page.goto(input.url, { waitUntil: 'networkidle', timeout: 30_000 });
+    } catch (error) {
+      // A failed navigation left a headless Chromium running with a session nobody holds the id of.
+      this.sessions.delete(id);
+      await browser.close().catch(() => undefined);
+      throw error;
+    }
     return this.snapshot(input.root, input.runId, id, true);
   }
 

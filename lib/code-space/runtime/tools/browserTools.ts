@@ -1,5 +1,6 @@
 import { BrowserController } from '../browserController';
 import { type ToolCall } from '@/lib/agent/providers';
+import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 import { type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { clip, str } from './shared';
@@ -46,6 +47,10 @@ export async function browserOpen(
   if (gated) return gated;
   const url = str(call.input.url);
   if (!url) return { content: `${toolName} requires url.`, isError: true, recoverable: true };
+  // Only plain http(s) pages: file: would read local files into the screenshot and page text, javascript: runs
+  // script, and link-local / cloud-metadata hosts are the usual SSRF target. Loopback stays for dev previews.
+  const allowed = checkOutboundModelUrl(url);
+  if (!allowed.ok) return { content: `${toolName} refused ${url}: ${allowed.error}`, isError: true, recoverable: true };
   await ctx.emitRuntime('browser.preview.started', { url, scenario: str(call.input.scenario) });
   const snapshot = await browser(host, ctx).open({
     root: ctx.root,
@@ -119,7 +124,7 @@ export async function browserScroll(
   const snapshot = await browser(host, ctx).scroll(
     str(call.input.sessionId),
     Number(call.input.x) || 0,
-    Number(call.input.y) || 600,
+    call.input.y === undefined || call.input.y === null || call.input.y === '' || Number.isNaN(Number(call.input.y)) ? 600 : Number(call.input.y),
   );
   return snapshot
     ? { content: formatBrowserSnapshot(host, snapshot) }
