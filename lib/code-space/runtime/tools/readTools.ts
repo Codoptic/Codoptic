@@ -413,6 +413,7 @@ export async function git(
   host: ToolHost,
   args: string[],
   ctx: CodeAgentContext,
+  options: { allowRisky?: boolean; requireRepo?: boolean } = {},
 ): Promise<ToolExecutionResult> {
   const probe: TerminalCommand = {
     kind: 'explore',
@@ -424,6 +425,8 @@ export async function git(
   };
   const probeResult = await ctx.terminal.run(probe, ctx.root, ctx.signal);
   if (probeResult.status === 'failed' || !/\btrue\b/i.test(probeResult.output)) {
+    // A read (status, diff) can fall back to the change ledger; a write has nothing to act on and must say so.
+    if (options.requireRepo) return { content: 'Workspace is not a git repository, so nothing was done. Run `git init` first if you want version control.', isError: true, recoverable: true };
     return { content: 'Workspace is not git-managed; using Code Space change ledger for diffs.' };
   }
 
@@ -452,6 +455,7 @@ export async function git(
       });
     },
     ctx.signal,
+    { allowRisky: options.allowRisky },
   );
   return { content: clip(result.output || '(no output)'), isError: result.status !== 'passed' };
 }

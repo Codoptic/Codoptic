@@ -22,8 +22,9 @@ export async function gitCommit(
     const parked = await host.parkApproval(call, ctx, 'git_commit', decision.reason);
     if (parked) return parked;
   }
-  await git(host, ['add', '-A'], ctx);
-  return git(host, ['commit', '-m', message], ctx);
+  const staged = await git(host, ['add', '-A'], ctx, { requireRepo: true });
+  if (staged.isError) return staged;
+  return git(host, ['commit', '-m', message], ctx, { requireRepo: true });
 }
 
 export async function createPullRequest(
@@ -41,11 +42,18 @@ export async function createPullRequest(
       ),
       isError: true,
     };
-  if (decision.permission === 'approval_required') {
-    const parked = await host.parkApproval(call, ctx, 'create_pull_request', decision.reason);
+  // Publishing is high risk (spec: approval gated). Only full access skips the question; every other level
+  // needs the user to approve this exact call, and that approval is what authorises the push below.
+  if (ctx.autonomy !== 'full_access_local' || decision.permission === 'approval_required') {
+    const parked = await host.parkApproval(
+      call,
+      ctx,
+      'create_pull_request',
+      decision.permission === 'approval_required' ? decision.reason : 'Pushing the branch and opening a pull request publishes your work.',
+    );
     if (parked) return parked;
   }
-  return git(host, ['push', '-u', 'origin', 'HEAD'], ctx).then(async (push) => {
+  return git(host, ['push', '-u', 'origin', 'HEAD'], ctx, { allowRisky: true, requireRepo: true }).then(async (push) => {
     if (push.isError) return push;
     const title = str(call.input.title);
     const body = str(call.input.body);
