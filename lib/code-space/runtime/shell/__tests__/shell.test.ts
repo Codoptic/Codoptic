@@ -134,6 +134,11 @@ describe('isReadOnlyShellLine', () => {
       'cat package.json 2>/dev/null',
       'git branch -a',
       'node --version',
+      "rg -n 'foo.*bar' src",
+      'ls src/*.ts',
+      'sort -u names.txt | uniq -c',
+      "git log --format='%h %s' -5",
+      'git log -p -3 -- src/a.ts',
     ]) {
       expect(isReadOnlyShellLine(line), line).toBe(true);
     }
@@ -166,6 +171,30 @@ describe('isReadOnlyShellLine', () => {
       'uniq in.txt out.txt',
       'less README.md',
       'file -C -m magic',
+      // Found by an independent bypass review:
+      'echo hi >&evil.txt',
+      'cat README.md >& out.txt',
+      'echo $(( $(touch pwned) ))',
+      'echo "$(( $(touch pwned) ))"',
+      'cat <<EOF\n$(touch pwned)\nEOF',
+      'cat <<EOF\n`touch pwned`\nEOF',
+      './ls /etc/hosts',
+      '/tmp/evil/cat README.md',
+      "sort $'-o' out.txt in.txt",
+      "rg $'--pre=sh' x .",
+      'sort --out=out.txt in.txt',
+      'sort --comp=sh in.txt',
+      'sort {-o,}out.txt in.txt',
+      'uniq -- -in out.txt',
+      'tree -R -H . .',
+      'git grep -nOsh pattern',
+      'git grep --open=sh pattern',
+      "printf -v 'a[$(touch pwned)]' x",
+      'echo $((touch pwned) ; echo 1)',
+      'sort -? out.txt',
+      'git -c core.pager=sh log',
+      'git --git-dir=/tmp/x log',
+      'echo $HOME',
     ]) {
       expect(isReadOnlyShellLine(line), line).toBe(false);
     }

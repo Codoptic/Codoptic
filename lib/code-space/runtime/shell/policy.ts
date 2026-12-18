@@ -126,55 +126,113 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
 
 /** Programs that only read: they print what they find and change no file, process or repository state. */
 const READ_ONLY_PROGRAMS = new Set([
-  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'pwd', 'echo', 'printf', 'which', 'stat',
+  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'pwd', 'echo', 'which', 'stat',
   'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'basename', 'dirname', 'realpath', 'true', 'test', 'nl', 'tr',
-  'jq', 'cd', 'column', 'cmp', 'comm', 'md5sum', 'shasum', 'sha256sum',
+  'jq', 'cd', 'column', 'cmp', 'comm', 'md5sum', 'shasum', 'sha256sum', 'find', 'git',
 ]);
 /** git subcommands that only read. */
 const READ_ONLY_GIT = new Set(['log', 'show', 'diff', 'status', 'blame', 'rev-parse', 'ls-files', 'grep', 'shortlog', 'describe', 'cat-file', 'rev-list', 'ls-tree', 'whatchanged', 'merge-base', 'name-rev']);
 const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls']);
-/** Options that make a reading program run another program or write a file. */
-const UNSAFE_OPTIONS: Record<string, RegExp> = {
-  rg: /^--pre(-glob)?(=|$)/,
-  // Short flags combine ("-ro out"), so any short cluster containing o counts.
-  sort: /^(-[A-Za-z]*o|--output|--compress-program)/,
-  tree: /^(-[A-Za-z]*o|--output)/,
+
+/**
+ * Options that make a reading program run another program or write a file. Long options are matched
+ * by prefix as well, because getopt and git accept unambiguous abbreviations (--out for --output).
+ * Short letters are matched anywhere in a cluster (-ro is -r -o).
+ */
+const UNSAFE_FLAGS: Record<string, { long: string[]; short: string }> = {
+  sort: { long: ['output', 'compress-program', 'temporary-directory'], short: 'oT' },
+  tree: { long: ['output'], short: 'oRH' },
+  rg: { long: ['pre', 'pre-glob'], short: '' },
+  git: { long: ['output', 'ext-diff', 'textconv', 'open-files-in-pager', 'exec-path', 'git-dir', 'work-tree', 'paginate', 'config-env'], short: 'O' },
 };
 
-function isReadOnlyCommand(cmd: SimpleCommand): boolean {
+function hasUnsafeFlag(program: string, args: string[]): boolean {
+  const rules = UNSAFE_FLAGS[program];
+  if (!rules) return false;
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (arg.startsWith('--')) {
+      const name = arg.slice(2).split('=')[0]!;
+      if (name && rules.long.some((option) => option.startsWith(name))) return true;
+    } else if (arg.startsWith('-') && arg.length > 1 && /^-[A-Za-z]+/.test(arg)) {
+      const cluster = arg.slice(1).match(/^[A-Za-z]+/)?.[0] ?? '';
+      if ([...rules.short].some((letter) => cluster.includes(letter))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The parts of shell syntax this check refuses to reason about. Outside single quotes: any `$`
+ * (variables, $(...), $((...)), $'...'), backticks, braces (brace expansion) and here-documents.
+ * Also reports whether an unquoted glob character appears, which can expand to an option.
+ */
+function scanRawLine(line: string): { ok: boolean; unquotedGlob: boolean } {
+  let quote: "'" | '"' | null = null;
+  let unquotedGlob = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === '$' || ch === '`') return { ok: false, unquotedGlob };
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '{' || ch === '}') return { ok: false, unquotedGlob };
+    else if (ch === '<' && line[i + 1] === '<' && line[i + 2] !== '<') return { ok: false, unquotedGlob };
+    else if (ch === '*' || ch === '?' || ch === '[') unquotedGlob = true;
+  }
+  return { ok: quote === null, unquotedGlob };
+}
+
+function isReadOnlyCommand(cmd: SimpleCommand, unquotedGlob: boolean): boolean {
   if (cmd.dynamicName || cmd.assignments.length || !cmd.argv.length) return false;
-  // Reading input or sending output to a descriptor or /dev/null writes nothing.
   for (const redirect of cmd.redirects) {
-    if (redirect.op.endsWith('<') || redirect.op === '<<<') continue;
-    if (/^\d*>&$/.test(redirect.op) || /^&\d$|^\d$/.test(redirect.target) || redirect.target === '/dev/null') continue;
+    // Input, a duplicated descriptor (2>&1, >&2) or /dev/null writes nothing. ">&file" is a file write.
+    if (redirect.op === '<' || redirect.op === '<<<') continue;
+    if (/^\d*>&$/.test(redirect.op) && /^(\d+|-)$/.test(redirect.target)) continue;
+    if (/^\d*>{1,2}$/.test(redirect.op) && redirect.target === '/dev/null') continue;
     return false;
   }
   const [program, ...args] = cmd.argv;
-  const name = path.basename(program!);
-  if (name === 'git') {
-    const sub = args.find((arg) => !arg.startsWith('-'));
-    if (args.some((arg) => arg === '--output' || arg.startsWith('--output=') || /^(-O|--open-files-in-pager|--ext-diff|--textconv)/.test(arg))) return false;
-    if (sub === 'branch' || sub === 'tag') return args.slice(args.indexOf(sub) + 1).every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--show-current|--contains|--merged)$/.test(arg));
-    if (sub === 'reflog') return args.slice(args.indexOf(sub) + 1).every((arg) => arg === 'show' || arg.startsWith('-'));
-    return !!sub && READ_ONLY_GIT.has(sub);
+  // "./ls" or "/tmp/x/cat" is whatever that file is, not the system tool.
+  if (!program || program.includes('/')) return false;
+  if (!READ_ONLY_PROGRAMS.has(program)) {
+    return (program === 'node' || program === 'python3' || program === 'python' || program === 'npm') && args.length === 1 && (args[0] === '--version' || args[0] === '-v');
   }
-  if (name === 'find') return !args.some((arg) => FIND_ACTIONS.has(arg));
-  // uniq IN OUT writes OUT.
-  if (name === 'uniq') return args.filter((arg) => !arg.startsWith('-')).length <= 1;
-  const unsafe = UNSAFE_OPTIONS[name];
-  if (unsafe && args.some((arg) => unsafe.test(arg))) return false;
-  if ((name === 'node' || name === 'python3' || name === 'python' || name === 'npm') && args.length === 1) return args[0] === '--version' || args[0] === '-v';
-  return READ_ONLY_PROGRAMS.has(name);
+  if (unquotedGlob && program in UNSAFE_FLAGS) return false;
+  if (hasUnsafeFlag(program, args)) return false;
+  if (program === 'git') {
+    const sub = args.find((arg) => !arg.startsWith('-'));
+    if (!sub || args.indexOf(sub) !== 0) return false; // no global options before the subcommand
+    const rest = args.slice(1);
+    if (sub === 'branch' || sub === 'tag') return rest.every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--show-current)$/.test(arg));
+    return READ_ONLY_GIT.has(sub);
+  }
+  if (program === 'find') return !args.some((arg) => FIND_ACTIONS.has(arg));
+  // uniq IN OUT writes OUT; as a filter in a pipe it only reads.
+  if (program === 'uniq') return args.every((arg) => arg.startsWith('-') && arg !== '--');
+  return true;
 }
 
 /**
  * True when every command in the line only reads (git log, ls, rg, cat ... | head). Confirm mode and
- * read-only helper agents may run these: Claude Code's read-only explorers can inspect history and
- * the tree the same way. Substitutions, background jobs and anything the parser cannot read are not
- * read-only.
+ * read-only helper agents may run these without approval, as Claude Code's read-only explorers do.
+ * This is an allow-list: anything it cannot read with certainty (substitutions, variables, brace
+ * expansion, here-documents, path-qualified programs, unknown options) is not read-only.
  */
 export function isReadOnlyShellLine(line: string): boolean {
+  const raw = scanRawLine(line);
+  if (!raw.ok) return false;
   const analysis = analyzeShellCommand(line);
   if (!analysis.ok || analysis.background || analysis.substitutions.length || !analysis.commands.length) return false;
-  return analysis.commands.every(isReadOnlyCommand);
+  return analysis.commands.every((cmd) => isReadOnlyCommand(cmd, raw.unquotedGlob));
 }
