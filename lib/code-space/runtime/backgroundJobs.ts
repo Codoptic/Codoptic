@@ -1,5 +1,3 @@
-import { spawn } from 'node:child_process';
-
 export interface BackgroundJob {
   jobId: string;
   pid?: number;
@@ -7,9 +5,26 @@ export interface BackgroundJob {
   startedAt: number;
   output: string;
   done: boolean;
+  finishedAt?: number;
 }
 
 const jobs = new Map<string, BackgroundJob>();
+
+/** Finished jobs are kept this long (and at most this many), so a long session does not hold every job's output forever. */
+const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;
+const MAX_FINISHED_JOBS = 50;
+
+function pruneFinishedJobs(now = Date.now()): void {
+  const finished = [...jobs.values()].filter((job) => job.done).sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
+  const expired = finished.filter((job) => now - (job.finishedAt ?? now) > FINISHED_JOB_TTL_MS);
+  const overflow = finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_JOBS));
+  for (const job of new Set([...expired, ...overflow])) jobs.delete(job.jobId);
+}
+
+/** Test hook. */
+export function resetBackgroundJobs(): void {
+  jobs.clear();
+}
 
 export function startBackgroundJob(command: string, pid?: number): BackgroundJob {
   const job: BackgroundJob = {
@@ -20,6 +35,7 @@ export function startBackgroundJob(command: string, pid?: number): BackgroundJob
     output: '',
     done: false,
   };
+  pruneFinishedJobs();
   jobs.set(job.jobId, job);
   return job;
 }
@@ -35,6 +51,7 @@ export function completeJob(jobId: string): BackgroundJob | undefined {
   const job = jobs.get(jobId);
   if (!job) return undefined;
   job.done = true;
+  job.finishedAt = Date.now();
   return job;
 }
 
@@ -49,10 +66,4 @@ export function matchNotifyPattern(output: string, pattern?: string): boolean {
 
 export function getBackgroundJob(jobId: string): BackgroundJob | undefined {
   return jobs.get(jobId);
-}
-
-export function startDetachedWorker(command: string, cwd: string): BackgroundJob {
-  const child = spawn(command, { cwd, detached: true, stdio: 'ignore', shell: true });
-  child.unref();
-  return startBackgroundJob(command, child.pid);
 }
