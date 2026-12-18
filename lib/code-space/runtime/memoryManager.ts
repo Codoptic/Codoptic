@@ -180,7 +180,7 @@ export function formatMemoryContext(context: MemoryContext): string {
 }
 
 function toMemoryEntry(memoryPath: string, rawContent: string, score: number, reasons: string[]): MemoryEntry {
-  const redacted = redactSecrets(rawContent.trim());
+  const redacted = redactSecretText(rawContent.trim());
   const title = redacted.split(/\r?\n/).find((line) => line.trim())?.replace(/^#+\s*/, '').slice(0, 120) || path.basename(memoryPath);
   const truncated = redacted.length > MAX_MEMORY_CHARS;
   return {
@@ -218,8 +218,3 @@ function isRecommendedMemory(memoryPath: string): boolean {
   return RECOMMENDED_MEMORY_FILES.some((file) => memoryPath === `${PROJECT_MEMORY_DIR}/${file}`);
 }
 
-function redactSecrets(content: string): string {
-  return content
-    .replace(/(api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*\S+/gi, '$1=[REDACTED]')
-    .replace(/\b(sk-[a-z0-9_-]{12,}|ghp_[a-z0-9_]{20,}|xox[baprs]-[a-z0-9-]{20,})\b/gi, '[REDACTED]');
-}

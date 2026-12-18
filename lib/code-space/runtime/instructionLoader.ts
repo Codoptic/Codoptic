@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { redactSecretText } from '@/lib/security/secrets';
 import { safeReadTextFile } from './repoMap';
 
 export interface LoadedInstruction {
@@ -66,7 +67,7 @@ export async function loadNestedInstructions(root: string, relativePath: string,
 }
 
 function toInstruction(filePath: string, precedence: number, content: string): LoadedInstruction {
-  const redacted = redactSecrets(content.slice(0, 20_000));
+  const redacted = redactSecretText(content.slice(0, 20_000));
   const summary = redacted.split(/\r?\n/).find((line) => line.trim())?.slice(0, 220) ?? 'Project instruction file';
   return {
     path: filePath,
@@ -78,10 +79,4 @@ function toInstruction(filePath: string, precedence: number, content: string): L
 
 export function instructionCatalog(instructions: LoadedInstruction[]): string {
   return instructions.map((item) => `- ${item.path}: ${item.summary}`).join('\n');
-}
-
-function redactSecrets(content: string): string {
-  return content
-    .replace(/(api[_-]?key|token|secret|password|authorization|cookie)=\S+/gi, '$1=[REDACTED]')
-    .replace(/\b(sk-[a-z0-9_-]{12,}|ghp_[a-z0-9_]{20,}|xox[baprs]-[a-z0-9-]{20,})\b/gi, '[REDACTED]');
 }
