@@ -246,6 +246,7 @@ export async function editFile(
       search: str(edit.search),
       replace: str(edit.replace),
       reason: str(edit.reason) || 'Code edit',
+      replaceAll: edit.replaceAll === true || edit.replace_all === true,
     }))
     .filter((edit) => edit.path);
   if (!edits.length) {

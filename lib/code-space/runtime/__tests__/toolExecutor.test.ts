@@ -826,6 +826,25 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     expect((await stat(script)).mode & 0o777).toBe(0o755);
   });
 
+  it('replaces every occurrence with replaceAll and otherwise asks for a unique match', async () => {
+    await writeFile(path.join(tmpDir, 'r.ts'), 'oldName();\noldName();\n');
+    const unique = await run([{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x' }]);
+    expect(unique.isError).toBe(true);
+    expect(unique.content).toContain('replaceAll');
+    const all = await run([{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x', replaceAll: true }]);
+    expect(all.isError, all.content).toBeFalsy();
+    await expect(readFile(path.join(tmpDir, 'r.ts'), 'utf8')).resolves.toBe('newName();\nnewName();\n');
+  });
+
+  it('keeps a space-indented file space-indented when the search used tabs', async () => {
+    await writeFile(path.join(tmpDir, 'w.ts'), 'function f() {\n    const a = 1;\n    return a;\n}\n');
+    const result = await run([{ path: 'w.ts', search: 'function f() {\n\tconst a = 1;\n\treturn  a;\n}', replace: 'function f() {\n\tconst a = 2;\n\treturn a;\n}', reason: 'x' }]);
+    expect(result.isError, result.content).toBeFalsy();
+    const after = await readFile(path.join(tmpDir, 'w.ts'), 'utf8');
+    expect(after).not.toContain('\t');
+    expect(after).toContain('    const a = 2;');
+  });
+
   it('says a binary file exists instead of calling it missing', async () => {
     await writeFile(path.join(tmpDir, 'blob.bin'), Buffer.from([0, 1, 2, 0, 3]));
     const result = await run([{ path: 'blob.bin', search: 'x', replace: 'y', reason: 'x' }]);

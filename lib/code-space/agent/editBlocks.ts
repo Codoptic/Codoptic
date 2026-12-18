@@ -6,6 +6,8 @@ export interface EditBlock {
   search: string;
   replace: string;
   reason: string;
+  /** Replace every occurrence of search instead of requiring exactly one (Claude Code's replace_all). */
+  replaceAll?: boolean;
 }
 
 export interface EditBlockPreview {
@@ -135,6 +137,29 @@ export function findFuzzySearch(haystack: string, needle: string): FuzzyMatch | 
   const whitespace = unique((slice) => normalizeWs(slice.join('\n')) === normalizedNeedle);
   if (whitespace === null || whitespace === -1) return null;
   return { slice: window(whitespace).join('\n'), tier: 'whitespace' };
+}
+
+/** The indent unit a file uses: a tab, or the smallest step of leading spaces (default two). */
+function indentUnit(content: string): string {
+  const lines = content.split(/\r?\n/).filter((line) => /^[\t ]+\S/.test(line));
+  if (lines.filter((line) => line.startsWith('\t')).length > lines.length / 2) return '\t';
+  const widths = lines.map((line) => line.match(/^ +/)?.[0].length ?? 0).filter((width) => width > 0);
+  return ' '.repeat(widths.length ? Math.min(...widths) : 2);
+}
+
+/** Rewrite the replacement's leading tabs or spaces in the style of the matched region. */
+function matchIndentStyle(replacement: string, matched: string, file: string): string {
+  const usesTabs = /^\t/m.test(matched);
+  const usesSpaces = /^ +\S/m.test(matched);
+  if (usesSpaces && !usesTabs && /^\t/m.test(replacement)) {
+    const unit = indentUnit(file);
+    return replacement.replace(/^\t+/gm, (tabs) => unit.repeat(tabs.length));
+  }
+  if (usesTabs && !usesSpaces && /^ +\S/m.test(replacement)) {
+    const unit = indentUnit(replacement).length || 2;
+    return replacement.replace(/^ +/gm, (spaces) => '\t'.repeat(Math.floor(spaces.length / unit)) + ' '.repeat(spaces.length % unit));
+  }
+  return replacement;
 }
 
 function reindent(text: string, fromIndent: string, toIndent: string): string {
@@ -300,6 +325,8 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
         search = fuzzy.slice.endsWith('\r') ? fuzzy.slice.slice(0, -1) : fuzzy.slice;
         occurrences = countOccurrences(nextContent, search);
         if (fuzzy.tier === 'indentation') replacement = reindent(replacement.replace(/\r\n/g, '\n'), fuzzy.fromIndent ?? '', fuzzy.toIndent ?? '');
+        // A looser match must not bring the model's tabs into a space-indented file (or the reverse).
+        if (fuzzy.tier === 'whitespace') replacement = matchIndentStyle(replacement, search, nextContent);
         // The matched window has no trailing newline; drop one the model added so lines do not merge or double.
         if (/\n$/.test(edit.search) && !search.endsWith('\n')) replacement = replacement.replace(/\r?\n$/, '');
       }
@@ -328,11 +355,15 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
       });
       continue;
     }
+    if (occurrences > 1 && edit.replaceAll) {
+      nextContent = nextContent.split(search).join(replacement);
+      continue;
+    }
     if (occurrences > 1) {
       diagnostics.push({
         path: normalizedPath,
         code: 'SEARCH_NOT_UNIQUE',
-        message: `SEARCH block matched ${occurrences} times (at lines ${lineNumbersOf(nextContent, search).join(', ')}). Add surrounding lines until it matches exactly once.`,
+        message: `SEARCH block matched ${occurrences} times (at lines ${lineNumbersOf(nextContent, search).join(', ')}). Add surrounding lines until it matches exactly once, or set replaceAll: true to change every occurrence.`,
       });
       continue;
     }

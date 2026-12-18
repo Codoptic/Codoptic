@@ -214,6 +214,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               search: { type: 'string' },
               replace: { type: 'string' },
               reason: { type: 'string' },
+              replaceAll: { type: 'boolean', description: 'Replace every occurrence of search (for renames); default false requires exactly one match.' },
             },
             required: ['path', 'search', 'replace', 'reason'],
           },
