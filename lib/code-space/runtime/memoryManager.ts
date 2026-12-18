@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isRealPathInside } from './filePaths';
 import { redactSecretText } from '@/lib/security/secrets';
 import { normalizeContextPath, safeReadTextFile } from './repoMap';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 export const PROJECT_MEMORY_DIR = 'memories';
 export const RECOMMENDED_MEMORY_FILES = [
@@ -129,10 +130,10 @@ export async function applyMemoryProposal(root: string, proposal: { path: string
   if (!(await isRealPathInside(root, path.dirname(absolute)))) throw new Error('Memory path resolves outside the project.');
   // Memories are committed text and are re-read into prompts, so never persist a live key.
   const next = redactSecretText(proposal.content);
-  // A proposal replaces the whole file, so keep the previous text where a user can recover it (agent state is git-excluded).
+  // A proposal replaces the whole file, so keep the previous text where a user can recover it (the project's agent state folder).
   const previous = await fs.readFile(absolute, 'utf8').catch(() => null);
   if (previous !== null && previous !== next) {
-    const backup = path.join(root, '.agent', 'memory-backups', `${normalized.replace(/[\\/]/g, '__')}.prev`);
+    const backup = projectStatePath(root, 'memory-backups', `${normalized.replace(/[\\/]/g, '__')}.prev`);
     await fs.mkdir(path.dirname(backup), { recursive: true });
     await fs.writeFile(backup, previous, 'utf8');
   }

@@ -2,6 +2,7 @@ import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/artifacts';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 export interface BrowserSessionSnapshot {
   sessionId: string;
@@ -129,7 +130,7 @@ export class BrowserController {
     let screenshotArtifact: AgentArtifact | undefined;
     if (capture && root && runId) {
       const png = await session.page.screenshot({ fullPage: true, type: 'png' });
-      const dir = path.join(root, '.agent', 'artifacts', runId, 'browser');
+      const dir = projectStatePath(root, 'runs', runId.replace(/[^a-zA-Z0-9_.-]+/g, '-'), 'browser');
       await fs.mkdir(dir, { recursive: true });
       const screenshotPath = path.join(dir, `${safeLabel(label)}-${Date.now()}.png`);
       await fs.writeFile(screenshotPath, png);

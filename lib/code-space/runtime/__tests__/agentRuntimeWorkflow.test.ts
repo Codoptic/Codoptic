@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers';
@@ -188,6 +188,8 @@ describe('AgentRuntime workflow contracts', () => {
       },
       () => {},
     );
+    // The agent's own state lives outside the repository.
+    await expect(stat(path.join(tmpDir, '.agent', 'runs'))).rejects.toThrow(/ENOENT/);
     const second = seenMessages()[0] ?? '';
     expect(second).toContain('ZEBRA-ANSWER');
     expect(second).toContain('And double it?');

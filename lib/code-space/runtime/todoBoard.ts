@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 export interface LiveTodo {
   id: string;
@@ -26,7 +27,7 @@ export class TodoBoard {
    */
   static async forSession(root: string, sessionId: string, runId: string): Promise<TodoBoard> {
     const board = new TodoBoard(runId);
-    board.persistFile = path.join(root, '.agent', 'todos', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80)}.json`);
+    board.persistFile = projectStatePath(root, 'todos', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80)}.json`);
     try {
       const saved = JSON.parse(await fs.readFile(board.persistFile, 'utf8')) as { items?: LiveTodo[] };
       const now = Date.now();

@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 export function worktreePath(root: string, packageId: string): string {
   const safe = packageId.replace(/[^a-zA-Z0-9._-]+/g, '-');
-  return path.join(root, '.agent', 'worktrees', safe);
+  return projectStatePath(root, 'worktrees', safe);
 }
 
 export function addWorktree(root: string, packageId: string): { ok: boolean; path: string; output: string } {

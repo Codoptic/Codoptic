@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { guardPath } from '@/lib/security/pathGuard';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 export type AgentArtifactKind = 'terminal_log' | 'grep_result' | 'test_report' | 'lsp_trace' | 'docs_page' | 'large_file' | 'validation_report' | 'browser_screenshot';
 
@@ -21,7 +22,7 @@ export interface AgentArtifact {
 function artifactRoot(projectRoot: string, runId: string): string {
   const guarded = guardPath(projectRoot);
   const safeRun = runId.replace(/[^a-zA-Z0-9_.-]+/g, '-');
-  if (guarded.ok) return path.join(guarded.resolved, '.agent', 'runs', safeRun, 'artifacts');
+  if (guarded.ok) return projectStatePath(guarded.resolved, 'runs', safeRun, 'artifacts');
   return path.join(os.tmpdir(), 'codoptic-artifacts', safeRun);
 }
 

@@ -17,6 +17,7 @@ import type {
   SubagentDeliverable,
 } from './coworkingTypes';
 import { assertPersistableWorkGraph } from './workGraphPolicy';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 export interface CoworkingRunCreateInput {
   runId: string;
@@ -133,7 +134,7 @@ export class CoworkingRunManager {
     graph?: PersistedWorkGraph | null,
     ledgerEntries: Array<{ kind: string; summary: string; status?: string; artifactId?: string }> = [],
   ): Promise<void> {
-    const dir = path.join(run.projectRoot, '.agent', 'runs', sanitizeRunId(run.runId));
+    const dir = projectStatePath(run.projectRoot, 'runs', sanitizeRunId(run.runId));
     await fs.mkdir(dir, { recursive: true });
     const packages = graph?.packages ?? [];
     await fs.writeFile(
@@ -189,7 +190,7 @@ export class CoworkingRunManager {
   async appendDecision(runId: string, decision: string): Promise<void> {
     const run = await this.get(runId);
     if (!run) return;
-    const filePath = path.join(run.projectRoot, '.agent', 'runs', sanitizeRunId(run.runId), 'DECISIONS.md');
+    const filePath = projectStatePath(run.projectRoot, 'runs', sanitizeRunId(run.runId), 'DECISIONS.md');
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.appendFile(filePath, `- ${new Date().toISOString()} ${decision}\n`, 'utf8');
   }

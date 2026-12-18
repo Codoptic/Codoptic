@@ -1,3 +1,4 @@
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,20 +34,20 @@ describe('TodoBoard.forSession', () => {
     const old = await TodoBoard.forSession(root, 's', 'r');
     old.write([{ id: 'x', text: 'stale' }]);
     await old.flush();
-    const file = path.join(root, '.agent', 'todos', 's.json');
+    const file = projectStatePath(root, 'todos', 's.json');
     const saved = JSON.parse(await readFile(file, 'utf8'));
     saved.items[0].updatedAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
     await writeFile(file, JSON.stringify(saved));
     expect((await TodoBoard.forSession(root, 's', 'r2')).carriedOver).toBe(0);
 
-    await mkdir(path.join(root, '.agent', 'todos'), { recursive: true });
-    await writeFile(path.join(root, '.agent', 'todos', 'bad.json'), '{not json');
+    await mkdir(projectStatePath(root, 'todos'), { recursive: true });
+    await writeFile(projectStatePath(root, 'todos', 'bad.json'), '{not json');
     expect((await TodoBoard.forSession(root, 'bad', 'r3')).carriedOver).toBe(0);
 
     const traversal = await TodoBoard.forSession(root, '../../escape', 'r4');
     traversal.write([{ text: 'x' }]);
     await traversal.flush();
-    await expect(readFile(path.join(root, '.agent', 'todos', '.._.._escape.json'), 'utf8')).resolves.toContain('x');
+    await expect(readFile(projectStatePath(root, 'todos', '.._.._escape.json'), 'utf8')).resolves.toContain('x');
   });
 
   it('a board made without a session never touches disk', async () => {

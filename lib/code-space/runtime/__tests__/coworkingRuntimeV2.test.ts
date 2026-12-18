@@ -1,3 +1,4 @@
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,8 +51,8 @@ describe('coworking runtime v2', () => {
     expect(data.scheduledWork.map((entry) => entry.status)).toEqual(['queued', 'sleeping']);
     expect(data.contextLedgerEntries).toHaveLength(1);
     expect(persistedGraph.packages[0]?.acceptanceCriteria.length).toBeGreaterThan(0);
-    await expect(fs.stat(path.join(projectRoot, '.agent', 'runs', 'run:test:1', 'PLAN.md'))).resolves.toBeTruthy();
-    await expect(fs.stat(path.join(projectRoot, '.agent', 'runs', 'run:test:1', 'STATUS.md'))).resolves.toBeTruthy();
+    await expect(fs.stat(projectStatePath(projectRoot, 'runs', 'run:test:1', 'PLAN.md'))).resolves.toBeTruthy();
+    await expect(fs.stat(projectStatePath(projectRoot, 'runs', 'run:test:1', 'STATUS.md'))).resolves.toBeTruthy();
   });
 
   it('schedules only profile-bounded ready packages', async () => {

@@ -1,3 +1,5 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
@@ -56,18 +58,20 @@ import {
   finishCancelled,
 } from './shared';
 import type { RuntimeHost } from './host';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 /**
  * Code mode keeps one conversation per session: the thread a run ends with is saved, and the next
  * message in the same session continues it instead of starting a model that never saw the earlier turns.
  */
 export async function finishCode(...args: CodeRunArgs) {
-  const holder: { loop?: CodeAgentLoop } = {};
+  const holder: CodeRunHolder = {};
   const [, request, root] = args;
   const userMessageCount = request.messages.filter((message) => message.role === 'user').length;
   try {
     await runCode(holder, ...args);
   } finally {
+    await holder.cleanup?.().catch(() => undefined);
     const loop = holder.loop;
     if (loop && request.sessionId) {
       const messages = loop.exportThread();
@@ -87,9 +91,24 @@ export async function finishCode(...args: CodeRunArgs) {
 }
 
 type CodeRunArgs = Parameters<typeof runCode> extends [unknown, ...infer Rest] ? Rest : never;
+interface CodeRunHolder {
+  loop?: CodeAgentLoop;
+  /** Removes what this run left in the repository (the helper test scripts). */
+  cleanup?: () => Promise<void>;
+}
+
+/** Delete this run's helper test folder, then .agent/tests and .agent themselves if nothing else is left. */
+async function removeRunTestScripts(root: string, runId: string): Promise<void> {
+  const testsDir = path.join(root, '.agent', 'tests');
+  await fs.rm(path.join(testsDir, runFolderName(runId)), { recursive: true, force: true });
+  for (const dir of [testsDir, path.join(root, '.agent')]) {
+    const left = await fs.readdir(dir).catch(() => null);
+    if (left && left.length === 0) await fs.rmdir(dir).catch(() => undefined);
+  }
+}
 
 async function runCode(
-  holder: { loop?: CodeAgentLoop },
+  holder: CodeRunHolder,
   host: RuntimeHost,
   request: AgentRuntimeRequest,
   root: string,
@@ -136,7 +155,7 @@ async function runCode(
     phase: coworkingRun.phase,
     scaleProfile,
     syncMode: coworkingRun.syncMode,
-    artifactsPath: `.agent/runs/${runId}`,
+    artifactsPath: projectStatePath(root, 'runs', runId.replace(/[^a-zA-Z0-9_.-]+/g, '-')),
   });
   const store = getCodeSpaceStore();
   const ledger = new Map<string, LedgerEntry>();
@@ -288,6 +307,8 @@ async function runCode(
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   holder.loop = loop;
+  // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
+  holder.cleanup = () => removeRunTestScripts(root, runId);
   const systemPrompt = buildCodeSystemPrompt(
     request.projectName,
     loadedInstructions.map((item) => item.path),

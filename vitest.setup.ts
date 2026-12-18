@@ -8,4 +8,5 @@ const cacheRoot = mkdtempSync(path.join(os.tmpdir(), 'codoptic-test-cache-'));
 process.env.CODE_SPACE_EVENT_STORE_DIR ??= path.join(cacheRoot, 'events');
 process.env.CODE_SPACE_PLAN_THREAD_DIR ??= path.join(cacheRoot, 'plan-threads');
 process.env.CODE_SPACE_SESSION_THREAD_DIR ??= path.join(cacheRoot, 'session-threads');
+process.env.CODOPTIC_STATE_DIR ??= path.join(cacheRoot, 'project-state');
 afterAll(() => rmSync(cacheRoot, { recursive: true, force: true }));

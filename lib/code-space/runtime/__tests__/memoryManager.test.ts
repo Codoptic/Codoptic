@@ -1,3 +1,4 @@
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -60,13 +61,13 @@ describe('MemoryManager', () => {
     await writeFile(file, '# Decisions\nUser wrote this by hand.\n', 'utf8');
     await applyMemoryProposal(tmpDir, { path: 'decisions.md', content: '# Decisions\nAgent rewrite.\n' });
     expect(await readFile(file, 'utf8')).toContain('Agent rewrite.');
-    expect(await readFile(path.join(tmpDir, '.agent', 'memory-backups', 'memories__decisions.md.prev'), 'utf8')).toContain('User wrote this by hand.');
+    expect(await readFile(projectStatePath(tmpDir, 'memory-backups', 'memories__decisions.md.prev'), 'utf8')).toContain('User wrote this by hand.');
     expect((await readdir(path.join(tmpDir, PROJECT_MEMORY_DIR))).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
   it('does not write a backup for a brand new memory or an unchanged one', async () => {
     await applyMemoryProposal(tmpDir, { path: 'new.md', content: 'one' });
     await applyMemoryProposal(tmpDir, { path: 'new.md', content: 'one' });
-    await expect(readdir(path.join(tmpDir, '.agent', 'memory-backups'))).rejects.toThrow();
+    await expect(readdir(projectStatePath(tmpDir, 'memory-backups'))).rejects.toThrow();
   });
 });
