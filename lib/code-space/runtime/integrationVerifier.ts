@@ -71,10 +71,13 @@ export class IntegrationVerifier {
           `Write focused, runnable test scripts under ${folder}/ that exercise the changes made for this task: ${task}.`,
           `Changed files: ${changed}.`,
           `Create each script with edit_file (path under ${folder}/, search "" and the whole file as replace); do not create files with shell commands.`,
-          'Prefer one small node:test file. Run it with run_command (command "node", args ["--test", "<path>"]), fix the test if it is wrong, and report any source failures honestly. Do not modify source files.',
+          'Prefer one small node:test file. Run it with run_command (command "node", args ["--test", "<path>"]), fix the test if it is wrong, and report any source failures honestly. Do not modify source files. Inline scripts (node -e, heredocs) are blocked: put every check in the test file instead.',
         ].join('\n'),
         readOnly: false,
         maxToolCalls: 16,
+        // One small test needs a write, a run and a fix or two. A 36-turn allowance let a weak model
+        // spend six minutes rewording a blocked `node -e` command after the real work was done.
+        maxTurns: 10,
       });
     } catch {
       result = { role: 'test-writer', summary: 'Test-writer subagent failed; continuing with repository validation.', success: false, toolCalls: 0 };

@@ -23,6 +23,8 @@ export interface FixtureOptions {
   git: boolean;
   /** Seed a deliberate failing-test bug into the inventory module. */
   withBug: boolean;
+  /** Extra or replacement files written before the seed commit (scenario-specific code). */
+  overlay?: Record<string, string>;
 }
 
 const FILES = (withBug: boolean): Record<string, string> => ({
@@ -131,7 +133,7 @@ export function createFixture(options: FixtureOptions): string {
   rmSync(options.root, { recursive: true, force: true });
   mkdirSync(options.root, { recursive: true });
 
-  for (const [relative, content] of Object.entries(FILES(options.withBug))) {
+  for (const [relative, content] of Object.entries({ ...FILES(options.withBug), ...(options.overlay ?? {}) })) {
     const target = path.join(options.root, relative);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, content, 'utf8');

@@ -344,6 +344,27 @@ describe('CodeAgentLoop', () => {
     expect(ctx.recoverableFailures?.size ?? 0).toBe(0);
   });
 
+  it('lets a completion through after two refusals when no edit could clear the failure', async () => {
+    await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ scripts: { verify: 'node check.js' } }), 'utf8');
+    await writeFile(path.join(tmpDir, 'check.js'), "console.error('pytest: command not found');\nprocess.exit(1);\n", 'utf8');
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const status = "old";\n', 'utf8');
+    const done = (id: string) => turn({ toolCalls: [{ id, name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Fixed; the verify script cannot run here.' } }] });
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'edit_file', input: { edits: [{ path: 'src.ts', search: '"old"', replace: '"new"', reason: 'change' }] } }] }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't2', name: 'run_command', input: { command: 'npm', args: ['run', 'verify'], reason: 'verify' } }] }))
+      .mockResolvedValueOnce(done('t3'))
+      .mockResolvedValueOnce(done('t4'))
+      .mockResolvedValueOnce(done('t5'));
+    const events: AgentSSEEvent[] = [];
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Change status');
+    const result = await loop.run(makeContext(events), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40), evidenceGate: false });
+    const refused = loop.messages.flatMap((m) => m.toolResults ?? []).filter((r) => r.isError && r.content.includes('a validation or verification command failed'));
+    expect(refused).toHaveLength(2);
+    expect(result.completed).toBe(true);
+    expect(result.success).toBe(true);
+  });
+
   it('does not charge mutation budget for failed edit_file', async () => {
     await writeFile(path.join(tmpDir, 'a.ts'), 'export const x = 1;\n', 'utf8');
 

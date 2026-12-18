@@ -52,6 +52,7 @@ import { readSkillBody } from './skills';
 import { assertPersistableWorkPackage } from './workGraphPolicy';
 import { buildAdvisorPacket } from './roleRouting';
 import { parseLintOutput } from './lintService';
+import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
 import { clipHeadTail } from './outputClip';
 import { invokeMcpTool, parseMcpToolName } from './mcpRuntime';
 import { startBackgroundJob, appendJobOutput, completeJob, matchNotifyPattern } from './backgroundJobs';
@@ -769,7 +770,7 @@ export class ToolExecutor {
         default:
           if (FREE_ROUTER_TOOL_NAMES.has(call.name)) return await executeFreeRouterTool(call, ctx, this.freeRouterHost);
           if (call.name.startsWith('mcp__')) return this.invokeMcp(call, ctx);
-          return { content: `Unknown tool "${call.name}". Use one of the provided tools.`, isError: true, recoverable: true };
+          return { content: unknownToolMessage(call.name), isError: true, recoverable: true };
       }
     } catch (error) {
       // M9: an abort must stop the run, and disk-level failures cannot be fixed by the model.
@@ -1354,7 +1355,12 @@ export class ToolExecutor {
     const windows = grouped.previews
       .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
       .map((preview) => windowAroundChange(preview.path, preview.afterContent, preview.beforeContent));
-    return { content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}`) };
+    const typeNotes = grouped.previews
+      .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+      .map((preview) => formatTypeIssues(normalizeContextPath(preview.path), newTypeErrors(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent)))
+      .filter(Boolean);
+    const typeBlock = typeNotes.length ? `\n\n${typeNotes.join('\n')}` : '';
+    return { content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`) };
   }
 
   private async createFiles(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
@@ -1491,7 +1497,7 @@ export class ToolExecutor {
     }
     if (ctx.autonomy !== 'full_access_local' && isRiskyTerminalCommand(command, { modelIssued: true })) {
       return {
-        content: `Command "${commandName} ${args.join(' ')}" is gated by terminal policy (shell interpreters, inline scripts, recursive or forced deletes, installs, pushes and uploads) and was not run. Use a direct command, or ask the user to run it.`,
+        content: gatedCommandMessage(commandName, args),
         isError: true,
         recoverable: true,
       };
@@ -2120,4 +2126,26 @@ export function matchesGlob(file: string, glob: string): boolean {
   } catch {
     return target.includes(pattern.replace(/[*?]/g, ''));
   }
+}
+
+const SHELL_ALIASES = new Set(['bash', 'shell', 'sh', 'zsh', 'terminal', 'exec', 'execute', 'cmd', 'command', 'run', 'powershell']);
+
+/** Name the tool the model almost certainly meant, instead of telling it only that its guess was wrong. */
+export function unknownToolMessage(name: string): string {
+  if (SHELL_ALIASES.has(name.toLowerCase())) {
+    return `Unknown tool "${name}". There is no shell tool: run one program with run_command {command, args} (for example command "npm", args ["test"]). Other tools: read_file, search_text, list_files, edit_file, create_files.`;
+  }
+  return `Unknown tool "${name}". Use one of the provided tools; the common ones are read_file, search_text, list_files, edit_file, create_files, run_command.`;
+}
+
+const INLINE_SCRIPT = /^(?:node|python3?|ruby|perl|php|deno|bun)$/i;
+
+/** Say what to do instead of a gated command; "ask the user" sent models into a dozen rewordings of the same one-liner. */
+export function gatedCommandMessage(commandName: string, args: string[]): string {
+  const shown = `${commandName} ${args.join(' ')}`.slice(0, 200);
+  const inline = INLINE_SCRIPT.test(commandName) && args.some((arg) => /^(?:-e|-c|--eval|--print|-p)$/.test(arg));
+  if (inline) {
+    return `Command "${shown}" is an inline script, which terminal policy does not run, and rewording it will not help. To try code, write it to a file with create_files (for example .agent/scratch/check.mjs) and run it with run_command {command: "${commandName}", args: [".agent/scratch/check.mjs"]}; to check behaviour that should stay checked, add a test to the project's test files and run that.`;
+  }
+  return `Command "${shown}" is gated by terminal policy (shell interpreters, inline scripts, recursive or forced deletes, installs, pushes and uploads) and was not run. Use a direct command that does not need those, or ask the user to run it.`;
 }

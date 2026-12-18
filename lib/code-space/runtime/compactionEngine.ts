@@ -50,7 +50,7 @@ function asArray(value: unknown): unknown[] {
   return [];
 }
 
-function pathsOfCall(name: string, input: Record<string, unknown>): string[] {
+export function pathsOfCall(name: string, input: Record<string, unknown>): string[] {
   const out: string[] = [];
   const add = (value: unknown) => {
     if (typeof value === 'string' && value) out.push(value);

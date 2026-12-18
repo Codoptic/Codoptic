@@ -39,6 +39,8 @@ export interface SubagentSpawnRequest {
   allowedTools?: string[];
   readOnly?: boolean;
   maxToolCalls?: number;
+  /** Model round-trips allowed; defaults to twice the tool budget plus four. */
+  maxTurns?: number;
 }
 
 export interface SubagentResult {
@@ -170,7 +172,7 @@ export class SubagentRunner {
       // No nested spawning — subagents cannot recursively spawn.
     };
 
-    const budget = new ToolBudget(maxToolCalls, maxToolCalls * 2 + 4);
+    const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
     loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly), buildSubagentSeedMessage(request.task));
 

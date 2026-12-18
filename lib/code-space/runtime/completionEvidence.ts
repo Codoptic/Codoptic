@@ -44,9 +44,35 @@ export async function workspaceHasValidation(root: string): Promise<boolean> {
   return false;
 }
 
+const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|specs?)\/|\.(?:test|spec)\.[a-z]+$|_test\.[a-z]+$|(?:^|\/)test_[^/]+$/i;
+/** The request asks for tests to be written ("add a regression test"), not merely run. */
+const ASKS_FOR_TESTS = /\b(?:add|write|create|include|extend|cover)\b[^.\n]{0,80}\b(?:tests?|specs?|test cases?)\b/i;
+
+export function requestAsksForTests(task: string): boolean {
+  return ASKS_FOR_TESTS.test(task);
+}
+
+export function isTestPath(file: string): boolean {
+  return TEST_PATH.test(file.replace(/\\/g, '/'));
+}
+
 export class CompletionEvidence {
   private editsSinceValidation = 0;
   private nudged = false;
+  private testsRequested = false;
+  private editedAny = false;
+  private editedTest = false;
+  private testNudged = false;
+
+  /** Record the request so completion can be held until an explicitly requested deliverable exists. */
+  noteTask(task: string): void {
+    this.testsRequested = requestAsksForTests(task);
+  }
+
+  noteEditedPath(file: string): void {
+    this.editedAny = true;
+    if (isTestPath(file)) this.editedTest = true;
+  }
   private hasValidation: boolean | null = null;
 
   noteEdit(): void {
@@ -59,6 +85,10 @@ export class CompletionEvidence {
 
   /** The reason to hold a successful completion back, or null to accept it. Nudges at most once. */
   async check(root: string): Promise<string | null> {
+    if (this.testsRequested && this.editedAny && !this.editedTest && !this.testNudged) {
+      this.testNudged = true;
+      return 'Cannot complete yet: the request asks you to add tests, and no test file has been created or edited. Add the test to the project\'s existing test file or directory (match its framework and naming), run it, and only then call attempt_completion. If a test genuinely cannot be added, say why in the summary.';
+    }
     if (this.editsSinceValidation === 0 || this.nudged) return null;
     this.hasValidation ??= await workspaceHasValidation(root);
     if (!this.hasValidation) return null;

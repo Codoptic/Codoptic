@@ -29,7 +29,7 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { buildStablePrefix } from './contextAssembler';
 import { listSkillCatalog } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
-import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults, buildWorkState } from './compactionEngine';
+import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { evaluateUserHook } from './userHooks';
 
@@ -77,6 +77,9 @@ export class CodeAgentLoop {
 
   private readonly repeatGuard = new RepeatGuard();
   private readonly evidence = new CompletionEvidence();
+  /** Successful file edits so far; a refusal only counts as stuck while this has not moved. */
+  private mutationEpoch = 0;
+  private readonly completionRefusals = new Map<string, number>();
 
   constructor(private readonly executor: ToolExecutor = new ToolExecutor()) {}
 
@@ -142,6 +145,7 @@ export class CodeAgentLoop {
 
   private async continueUntilQuiescent(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     const tools = this.resolveTools(ctx, opts);
+    this.evidence.noteTask(opts.task || '');
 
     while (true) {
       if (opts.signal?.aborted) return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
@@ -372,7 +376,15 @@ export class CodeAgentLoop {
         }
 
         const recoverableDetail = formatRecoverableToolFailures(ctx);
-        if (recoverableDetail && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+        // A failure that no edit can clear (a test runner that is not installed, a command the policy
+        // gates) used to refuse every completion until the turn budget ran out: ~500s of the same worry
+        // on a run that had finished its work. After two refusals with no edit in between, the model
+        // has seen the output twice and chose not to change anything, so let it complete and say so.
+        // The supervisor re-runs validation on its own, so a failure that is real still blocks verification.
+        const refusalKey = `${this.mutationEpoch}:${recoverableDetail}`;
+        const refusals = this.completionRefusals.get(refusalKey) ?? 0;
+        if (recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+          this.completionRefusals.set(refusalKey, refusals + 1);
           toolResults.push({
             toolCallId: call.id,
             isError: true,
@@ -440,12 +452,15 @@ export class CodeAgentLoop {
         result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
       } else {
         result = await this.executor.execute(call, ctx);
-        if (mutating && !result.isError) opts.budget.charge(call.name);
+        if (mutating && !result.isError) {
+          opts.budget.charge(call.name);
+          if (['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
+        }
         evaluateUserHook(ctx.userHooks, 'PostToolUse');
       }
 
       if (!repeatBlocked && !result.isError) {
-        if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.evidence.noteEdit();
+        if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
         else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) this.evidence.noteValidationPassed();
       }
       // A blocked call did not run: recording its message would reset the streak it is blocking.

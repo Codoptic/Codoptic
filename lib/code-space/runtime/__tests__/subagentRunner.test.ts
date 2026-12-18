@@ -99,6 +99,17 @@ describe('SubagentRunner', () => {
     expect(parent.ledger.has('.agent/tests/run-1/t.ts')).toBe(true);
   });
 
+  it('stops a helper that keeps calling tools once its turn cap is reached', async () => {
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const x = 1;\n', 'utf8');
+    let n = 0;
+    mockedTurn.mockImplementation(async () => turn({ toolCalls: [{ id: `t${(n += 1)}`, name: 'read_file', input: { path: 'src.ts', startLine: n, endLine: n + 1 } }] }));
+    const parent = makeParent();
+    const runner = new SubagentRunner(parent, { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    const result = await runner.spawn({ role: 'test-writer', task: 'loop forever', maxTurns: 3 });
+    expect(result.success).toBe(false);
+    expect(mockedTurn.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
   it('gives verifier run_command access without source editing tools', async () => {
     mockedTurn.mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 't1', name: 'attempt_completion', input: { success: true, summary: 'Validation reviewed.' } }] }));
 

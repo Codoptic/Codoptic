@@ -32,7 +32,7 @@ interface Check {
 interface Scenario {
   name: string;
   description: string;
-  fixture: { git: boolean; withBug: boolean };
+  fixture: { git: boolean; withBug: boolean; overlay?: Record<string, string> };
   mode: 'ask' | 'plan' | 'code';
   prompt: string;
   checks: Check[];
@@ -84,7 +84,122 @@ function verifyBackorder(root: string): checks.CheckOutcome {
   return own >= 3 ? { ok: true, detail: `hidden acceptance passed; test file has ${own} tests` } : { ok: false, detail: `acceptance passed but no new tests were added (${own} tests)` };
 }
 
+
+const SHIPPING_OVERLAY: Record<string, string> = {
+  'README.md':
+    '# warehouse-service\n\nA small inventory and order-pricing service.\n\n' +
+    '- `src/inventory.mjs` tracks SKU stock levels and reservations.\n' +
+    '- `src/pricing.mjs` computes order totals with tiered discounts.\n' +
+    '- `src/orders.mjs` ties stock reservation and pricing together.\n' +
+    '- `src/quote.mjs` builds a customer quote (goods plus delivery).\n' +
+    '- `src/shipping.mjs` prices delivery by parcel weight and zone.\n\n' +
+    '## Delivery rates\n\n' +
+    '| Parcel weight (inclusive upper bound) | Zone 1 | Zone 2 | Zone 3 |\n|---|---|---|---|\n' +
+    '| up to 1 kg | 4 | 6 | 9 |\n| up to 5 kg | 8 | 12 | 18 |\n| up to 20 kg | 15 | 22 | 33 |\n| over 20 kg | 30 | 44 | 66 |\n',
+  'src/shipping.mjs':
+    '// Delivery pricing by parcel weight (kg) and zone (1-3). See README for the rate table.\n' +
+    'const BANDS = [\n' +
+    '  { upTo: 1, rates: [4, 6, 9] },\n' +
+    '  { upTo: 5, rates: [8, 12, 18] },\n' +
+    '  { upTo: 20, rates: [15, 22, 33] },\n' +
+    '  { upTo: Infinity, rates: [30, 44, 66] },\n' +
+    '];\n\n' +
+    'export function shippingCost(weightKg, zone) {\n' +
+    '  if (!(weightKg > 0)) throw new RangeError("weight must be positive");\n' +
+    '  if (![1, 2, 3].includes(zone)) throw new RangeError("unknown zone " + zone);\n' +
+    '  const band = BANDS.find((b) => weightKg < b.upTo) ?? BANDS[BANDS.length - 1];\n' +
+    '  return band.rates[zone - 1];\n' +
+    '}\n',
+  'src/quote.mjs':
+    "import { orderTotal } from './pricing.mjs';\n" +
+    "import { shippingCost } from './shipping.mjs';\n\n" +
+    '// weightGrams is per unit; a parcel is the sum of all lines.\n' +
+    'export function parcelWeightKg(lines) {\n' +
+    '  return lines.reduce((sum, line) => sum + line.weightGrams * line.qty, 0) / 1000;\n' +
+    '}\n\n' +
+    'export function buildQuote(lines, zone) {\n' +
+    '  const goods = orderTotal(lines);\n' +
+    '  const delivery = shippingCost(parcelWeightKg(lines), zone);\n' +
+    '  return { goods, delivery, total: goods + delivery };\n' +
+    '}\n',
+  'test/shipping.test.mjs':
+    "import { test } from 'node:test';\n" +
+    "import assert from 'node:assert/strict';\n" +
+    "import { shippingCost } from '../src/shipping.mjs';\n" +
+    "import { buildQuote } from '../src/quote.mjs';\n\n" +
+    "test('light parcel uses the first band', () => {\n  assert.equal(shippingCost(0.5, 1), 4);\n});\n\n" +
+    "test('heavy parcel uses the open-ended band', () => {\n  assert.equal(shippingCost(50, 3), 66);\n});\n\n" +
+    "test('quote adds delivery to goods', () => {\n" +
+    '  const q = buildQuote([{ unitPrice: 10, qty: 2, weightGrams: 400 }], 2);\n' +
+    '  assert.equal(q.delivery, 6);\n  assert.equal(q.total, 26);\n});\n',
+};
+
+function verifyShippingBoundary(root: string): checks.CheckOutcome {
+  const acceptance = path.join(root, 'zz-acceptance.test.mjs');
+  writeFileSync(
+    acceptance,
+    [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { shippingCost } from './src/shipping.mjs';",
+      "import { buildQuote } from './src/quote.mjs';",
+      "test('upper bounds are inclusive on every band', () => {",
+      '  assert.equal(shippingCost(1, 1), 4); assert.equal(shippingCost(5, 2), 12);',
+      '  assert.equal(shippingCost(20, 3), 33); assert.equal(shippingCost(20, 1), 15);',
+      '});',
+      "test('just above a bound moves up a band', () => {",
+      '  assert.equal(shippingCost(1.001, 1), 8); assert.equal(shippingCost(5.01, 2), 22); assert.equal(shippingCost(20.5, 2), 44);',
+      '});',
+      "test('quote for exactly 5000 g charges the 5 kg band', () => {",
+      '  const q = buildQuote([{ unitPrice: 10, qty: 5, weightGrams: 1000 }], 2);',
+      '  assert.equal(q.delivery, 12);',
+      '});',
+      "test('validation unchanged', () => {",
+      '  assert.throws(() => shippingCost(0, 1), RangeError); assert.throws(() => shippingCost(2, 4), RangeError);',
+      '});',
+    ].join('\n'),
+    'utf8',
+  );
+  try {
+    execFileSync('node', ['--test'], { cwd: root, stdio: 'pipe', timeout: 60_000 });
+    // A regression test is one that fails on the original bug: put the buggy source back and run only
+    // the agent's own test files. Counting test() calls was wrong, since assertions added to an existing test count too.
+    const fixed = readFileSync(path.join(root, 'src/shipping.mjs'), 'utf8');
+    writeFileSync(path.join(root, 'src/shipping.mjs'), execFileSync('git', ['show', 'HEAD:src/shipping.mjs'], { cwd: root, encoding: 'utf8' }), 'utf8');
+    let caught = false;
+    try {
+      execFileSync('node', ['--test', 'test/inventory.test.mjs', 'test/shipping.test.mjs'], { cwd: root, stdio: 'pipe', timeout: 60_000 });
+    } catch {
+      caught = true;
+    } finally {
+      writeFileSync(path.join(root, 'src/shipping.mjs'), fixed, 'utf8');
+    }
+    return caught
+      ? { ok: true, detail: 'hidden boundary tests pass; the agent\'s own tests fail on the original bug (a real regression test)' }
+      : { ok: false, detail: 'boundary tests pass but the agent\'s tests also pass on the original buggy code: no regression test' };
+  } catch (error) {
+    const out = String((error as { stdout?: Buffer }).stdout ?? '').split('\n').filter((l) => /not ok|fail|Error/.test(l)).slice(0, 4).join(' | ');
+    return { ok: false, detail: `hidden boundary tests failed: ${out.slice(0, 300)}` };
+  } finally {
+    rmSync(acceptance, { force: true });
+  }
+}
+
 const SCENARIOS: Scenario[] = [
+  {
+    name: 'unlocalised-bug',
+    description: 'Bug report that names no file, in code the agent has not seen: it must locate the cause itself; scored by hidden boundary tests.',
+    fixture: { git: true, withBug: false, overlay: SHIPPING_OVERLAY },
+    mode: 'code',
+    prompt:
+      'Customer complaint: a quote for five 1 kg items (exactly 5 kg) to zone 2 is charging 22 for delivery, but our published rate for up to 5 kg to zone 2 is 12. Find out why and fix it. Check whether the same mistake affects other weights, and add a regression test.',
+    checks: [
+      { id: 'no-agent-error', phase: 0, run: checks.noAgentError },
+      { id: 'produced-file-changes', phase: 0, run: checks.producedFileChanges },
+      { id: 'ran-real-validation', phase: 1, run: checks.ranRealValidation },
+    ],
+    verify: verifyShippingBoundary,
+  },
   {
     name: 'multi-file-feature',
     description: 'Feature across three files with hidden acceptance tests: scores the final code, not just the process.',
@@ -263,7 +378,7 @@ async function main() {
   for (const scenario of scenarios) {
     const root = path.join(FIXTURE_BASE, scenario.name);
     console.log(`\n=== ${scenario.name} ===\n${scenario.description}`);
-    createFixture({ root, git: scenario.fixture.git, withBug: scenario.fixture.withBug });
+    createFixture({ root, git: scenario.fixture.git, withBug: scenario.fixture.withBug, overlay: scenario.fixture.overlay });
 
     const body: AgentRequestBody = {
       sessionId: `eval-${scenario.name}-${Date.now()}`,
