@@ -120,7 +120,7 @@ describe('CodeAgentLoop', () => {
     await expect(readdir(path.join(tmpDir, '.agent'))).rejects.toThrow();
   });
 
-  it('rejects successful completion in a mutating run when no edit was applied or proposed', async () => {
+  it('questions a successful completion that changed no files', async () => {
     mockedTurn
       .mockResolvedValueOnce(turn({
         stopReason: 'end_turn',
@@ -140,7 +140,28 @@ describe('CodeAgentLoop', () => {
 
     expect(result.completed).toBe(true);
     expect(result.success).toBe(false);
-    expect(loop.messages.some((message) => message.role === 'tool' && message.toolResults?.some((entry) => entry.isError && entry.content.includes('Cannot complete successfully')))).toBe(true);
+    expect(loop.messages.some((message) => message.role === 'tool' && message.toolResults?.some((entry) => entry.isError && entry.content.includes('No files were changed in this run')))).toBe(true);
+  });
+
+  it('accepts a no-edit completion the second time, as the answer to a question', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(turn({
+        stopReason: 'end_turn',
+        toolCalls: [{ id: 't1', name: 'attempt_completion', input: { success: true, summary: 'The retry cap is 2400 ms.' } }],
+      }))
+      .mockResolvedValueOnce(turn({
+        stopReason: 'end_turn',
+        toolCalls: [{ id: 't2', name: 'attempt_completion', input: { success: true, summary: 'The longest wait is 2400 ms; 5 attempts.' } }],
+      }));
+
+    const events: AgentSSEEvent[] = [];
+    const ctx = makeContext(events);
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'How long is the longest retry wait?');
+
+    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+
+    expect(result).toMatchObject({ completed: true, success: true, summary: 'The longest wait is 2400 ms; 5 attempts.' });
   });
 
   it('rejects successful completion after edits until the original request is explicitly checked', async () => {

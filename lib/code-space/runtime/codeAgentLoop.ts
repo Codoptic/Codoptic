@@ -109,6 +109,8 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
   private overBudgetTurns = 0;
+  /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
+  private noEditCompletionQuestioned = false;
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
   private constitutionSeeded = false;
   private budgetWarned = false;
@@ -129,6 +131,7 @@ export class CodeAgentLoop {
     this.messages.length = 0;
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
+    this.noEditCompletionQuestioned = false;
     this.constitutionSeeded = false;
     this.messages.push({ role: 'system', content: systemPrompt });
     this.messages.push({ role: 'user', content: userPrompt });
@@ -533,16 +536,21 @@ export class CodeAgentLoop {
           }
         }
         const summary = typeof call.input?.summary === 'string' ? call.input.summary : '';
-        if (success && canMutateSource && ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0) {
+        const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0;
+        // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
+        // rejected, including the answer to a plain question; the model then ended with bare text and
+        // the run was reported as blocked. Ask once (it may have forgotten the edit), then accept.
+        if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned) {
+          this.noEditCompletionQuestioned = true;
           toolResults.push({
             toolCallId: call.id,
             isError: true,
             content:
-              'Cannot complete successfully: this is a mutating implementation run but no source edits, file creations, or directory creations were applied or proposed. Read the target files, call edit_file/create_files/create_directory as required, or call attempt_completion with success=false and the exact blocker.',
+              'No files were changed in this run. If the task needs changes, make them now with edit_file/create_files. If it was a question, or nothing needs changing, call attempt_completion again with the full answer as the summary.',
           });
           continue;
         }
-        if (success && canMutateSource && call.input?.completedOriginalRequest !== true) {
+        if (success && canMutateSource && !changedNothing && call.input?.completedOriginalRequest !== true) {
           toolResults.push({
             toolCallId: call.id,
             isError: true,

@@ -374,8 +374,9 @@ async function runCode(
   // The model finished cleanly without touching files: a question answered, or nothing to change.
   // Claude Code-style: trust that, show the model's answer in full, and do not push it back into
   // "recall more files" loops or report it as a failed implementation.
+  // A reply that ends with text and no tool call is the answer, as in Claude Code.
   const answeredWithoutEdits = () =>
-    loopResult.completed &&
+    (loopResult.completed || (loopResult.stopReason === 'provider_end' && Boolean(loopResult.summary.trim()))) &&
     loopResult.success !== false &&
     ctx.editFailures.size === 0 &&
     ledger.size === 0 &&
@@ -528,14 +529,10 @@ async function runCode(
     // never the full v3.2 boilerplate the runtime used to append.
     const tightened =
       sanitizeAgentDisplayText(tightenAgentSummary(loopResult.summary)) || 'No files were changed.';
-    const blocker = sufficiency.blockers[0];
-    const suffix = blocker
-      ? ` Blocker: ${sanitizeAgentDisplayText(blocker) || blocker}`
-      : sufficiency.warnings[0]
-        ? ` Note: ${sanitizeAgentDisplayText(sufficiency.warnings[0]) || sufficiency.warnings[0]}`
-        : '';
-    const answer =
-      sanitizeAgentDisplayText(`${tightened}${suffix}`) || `${tightened}${suffix}`.trim();
+    // The evidence-sufficiency checks ("context graph confidence is low") are retrieval heuristics
+    // for the runtime, not blockers a user can act on; they stay in the run details. The model's
+    // own summary states any real blocker.
+    const answer = tightened;
     contextLedger.markContinuation(
       'Code mode stopped without concrete changes after recall/repair gates.',
       [],
