@@ -56,4 +56,6 @@ Short records of decisions made during the architecture revision. Each states th
 - The UI was exercised for one flow only (open project, run, review patch, reload mid-run). Other panels have not been clicked through.
 - A real process sandbox for the agent's shell remains opt-in and macOS-only (G17).
 - Model price tables still use flat default rates; usage counts are now the provider's own on every provider path (R6).
+- No per-route rate limiting (A10). The API binds to loopback and needs the per-launch token, so the only caller is the user's own browser; concurrent runs are bounded by the per-workspace lock. Revisit if the app is ever served beyond loopback.
+- Error bodies are not one envelope (A13): the proxy answers `{error:{code,message}}`, routes answer `{error:string}`. The client reads both; unifying them is a cosmetic change with no safety benefit.
 - Reattach replays structured events only; streamed prose and the final summary are not restored after a reload.
