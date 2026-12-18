@@ -6,6 +6,8 @@ export const runtime = 'nodejs';
 
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_FILES = 300;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_TOTAL_CONTEXT_BYTES = 4 * 1024 * 1024;
 
 interface ZipEntry {
   path: string;
@@ -68,7 +70,7 @@ function readZipEntryContent(buffer: Buffer, entry: ZipEntry): string | null {
     entry.compressionMethod === 0
       ? compressed
       : entry.compressionMethod === 8
-        ? inflateRawSync(compressed)
+        ? inflateRawSync(compressed, { maxOutputLength: MAX_FILE_BYTES })
         : null;
   if (!content || content.includes(0)) return null;
   return content.toString('utf8');
@@ -79,6 +81,10 @@ export async function POST(req: Request) {
   const file = formData?.get('file');
   if (!(file instanceof File)) {
     return NextResponse.json({ error: 'Upload a planning zip file.' }, { status: 400 });
+  }
+
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return NextResponse.json({ error: `Planning zip is too large (limit ${MAX_UPLOAD_BYTES / 1024 / 1024} MB).` }, { status: 413 });
   }
 
   try {
@@ -102,12 +108,15 @@ export async function POST(req: Request) {
     }
 
     const contextFiles = [];
+    let totalBytes = 0;
     for (const entry of entries) {
       const normalized = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
       if (!safeFiles.includes(normalized)) continue;
       if (![...validation.planningFiles, ...validation.dslOrCodeFiles].includes(normalized)) continue;
       const content = readZipEntryContent(buffer, entry);
       if (!content) continue;
+      totalBytes += content.length;
+      if (totalBytes > MAX_TOTAL_CONTEXT_BYTES) break;
       contextFiles.push({ path: normalized, content });
     }
 
