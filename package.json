@@ -12,7 +12,6 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
     "test:visual": "vitest run tests/visual",
     "format": "prettier --write .",
     "render:example": "tsx scripts/render-example.ts",
