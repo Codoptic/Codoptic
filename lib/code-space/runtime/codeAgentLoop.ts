@@ -1,11 +1,11 @@
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
-import type { AssistantTurn, ChatMessage, ProviderSession, ToolSpec } from '@/lib/agent/providers';
+import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
-import { coerceToolInput, rebaseToolPaths } from './inputCoercion';
+import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { CompletionEvidence, isValidationCommand } from './completionEvidence';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -92,6 +92,18 @@ export interface CodeAgentLoopOptions {
  */
 /** How many turns pass between reminders of the open todo list. */
 const TODO_REMINDER_EVERY_TURNS = 10;
+
+/**
+ * Repair a model's tool call before it runs: foreign tool names and shapes are mapped onto ours,
+ * JSON-encoded arguments are parsed, and guessed paths are made relative to the project. The schema
+ * comes from the full catalogue, not only the tools shown this turn: helper agents call on-demand
+ * tools (create_files) that still run, and their arguments need the same repair.
+ */
+function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string): ToolCall {
+  const mapped = mapForeignToolCall(rawCall.name, rawCall.input ?? {});
+  const schema = (tools.find((tool) => tool.name === mapped.name) ?? CODE_MODE_TOOL_SPECS.find((tool) => tool.name === mapped.name))?.inputSchema;
+  return { ...rawCall, name: mapped.name, input: rebaseToolPaths(coerceToolInput(mapped.input, schema as never), root) };
+}
 
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
@@ -444,7 +456,7 @@ export class CodeAgentLoop {
 
     for (const [index, rawCall] of turn.toolCalls.entries()) {
       // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
-      const call = { ...rawCall, input: rebaseToolPaths(coerceToolInput(rawCall.input, tools.find((tool) => tool.name === rawCall.name)?.inputSchema as never), ctx.root) };
+      const call = prepareToolCall(rawCall, tools, ctx.root);
       // M6: nothing runs after an accepted completion or a pause in the same turn.
       if (paused || completion) {
         toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
@@ -632,7 +644,7 @@ export class CodeAgentLoop {
     // PreToolUse hooks are synchronous gates evaluated per call; keep hooked runs strictly serial.
     if (ctx.userHooks) return started;
     for (const rawCall of eligible.slice(0, MAX_PARALLEL_READS)) {
-      const call = { ...rawCall, input: rebaseToolPaths(coerceToolInput(rawCall.input, tools.find((tool) => tool.name === rawCall.name)?.inputSchema as never), ctx.root) };
+      const call = prepareToolCall(rawCall, tools, ctx.root);
       const promise = this.executor.execute(call, ctx);
       promise.catch(() => undefined); // the loop awaits it and handles the error; never leave it unhandled
       started.set(call.id, promise);

@@ -79,7 +79,7 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   const completion = specByName('attempt_completion');
   const specs: ToolSpec[] = [...readSpecs];
   if (!readOnly && (role === 'test-writer' || role === 'implementer')) {
-    for (const name of ['edit_file', 'run_command']) {
+    for (const name of ['edit_file', 'create_files', 'run_command']) {
       const spec = specByName(name);
       if (spec) specs.push(spec);
     }

@@ -92,7 +92,7 @@ export class IntegrationVerifier {
         task: [
           `Write focused, runnable test scripts under ${folder}/ that exercise the changes made for this task: ${task}.`,
           `Changed files: ${changed}.`,
-          `Create each script with edit_file (path under ${folder}/, search "" and the whole file as replace); do not create files with shell commands.`,
+          `Create each script with create_files (path under ${folder}/); do not create files with shell commands.`,
           'Prefer one small node:test file. Run it with run_command (command "node", args ["--test", "<path>"]), fix the test if it is wrong, and report any source failures honestly. Do not modify source files. Inline scripts (node -e, heredocs) are blocked: put every check in the test file instead.',
         ].join('\n'),
         readOnly: false,

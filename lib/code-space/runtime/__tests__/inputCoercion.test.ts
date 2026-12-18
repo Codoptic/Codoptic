@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coerceToolInput, rebasePath, rebaseToolPaths } from '../inputCoercion';
+import { coerceToolInput, mapForeignToolCall, rebasePath, rebaseToolPaths } from '../inputCoercion';
 
 const schema = { properties: { edits: { type: 'array' }, path: { type: 'string' }, startLine: { type: 'number' }, force: { type: 'boolean' }, opts: { type: 'object' } } };
 
@@ -50,5 +50,32 @@ describe('rebaseToolPaths', () => {
   it('returns the same object when nothing changes', () => {
     const input = { path: 'src/a.ts' };
     expect(rebaseToolPaths(input, root)).toBe(input);
+  });
+});
+
+describe('mapForeignToolCall', () => {
+  it('maps tool names from other agents onto ours', () => {
+    expect(mapForeignToolCall('write', { path: 'a.mjs', content: 'x' })).toEqual({
+      name: 'create_files',
+      input: { files: [{ path: 'a.mjs', content: 'x', reason: undefined }] },
+    });
+    expect(mapForeignToolCall('Bash', { command: 'npm test' })).toMatchObject({ name: 'run_command', input: { command: 'npm test' } });
+    expect(mapForeignToolCall('Read', { file_path: 'src/a.ts' })).toMatchObject({ name: 'read_file', input: { path: 'src/a.ts' } });
+    expect(mapForeignToolCall('Edit', { file_path: 'a.ts', old_string: 'x', new_string: 'y' })).toEqual({
+      name: 'edit_file',
+      input: { edits: [{ path: 'a.ts', search: 'x', replace: 'y', reason: 'Code edit' }] },
+    });
+    expect(mapForeignToolCall('Grep', { pattern: 'foo' })).toMatchObject({ name: 'search_text', input: { query: 'foo' } });
+    expect(mapForeignToolCall('LS', {})).toMatchObject({ name: 'list_files', input: { path: '.' } });
+  });
+
+  it('wraps a flat create_files call and leaves our own calls alone', () => {
+    expect(mapForeignToolCall('create_files', { path: 't.mjs', content: 'ok' })).toEqual({
+      name: 'create_files',
+      input: { files: [{ path: 't.mjs', content: 'ok', reason: undefined }] },
+    });
+    const own = { edits: [{ path: 'a', search: 'b', replace: 'c' }] };
+    expect(mapForeignToolCall('edit_file', own)).toEqual({ name: 'edit_file', input: own });
+    expect(mapForeignToolCall('read_file', { path: 'a' })).toEqual({ name: 'read_file', input: { path: 'a' } });
   });
 });

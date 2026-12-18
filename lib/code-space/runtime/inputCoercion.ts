@@ -93,3 +93,62 @@ export function rebaseToolPaths(input: Record<string, unknown>, root: string): R
   const out = visit(input) as Record<string, unknown>;
   return changed ? out : input;
 }
+
+const pick = (input: Record<string, unknown>, ...keys: string[]): unknown => {
+  for (const key of keys) if (input[key] !== undefined) return input[key];
+  return undefined;
+};
+
+/**
+ * Map tool calls written for another agent's tool set onto ours. Models trained on Claude Code and
+ * OpenCode call `write`, `bash`, `Read`, `Edit` or `Grep` from habit, and a flat `{path, content}`
+ * sent to create_files is the same mistake. Each of these used to cost a turn ("Unknown tool").
+ * Names that are ours, or that are not recognised, pass through unchanged.
+ */
+export function mapForeignToolCall(name: string, input: Record<string, unknown>): { name: string; input: Record<string, unknown> } {
+  const key = name.toLowerCase().replace(/[-\s]/g, '_');
+  const path = pick(input, 'path', 'file_path', 'filePath', 'file', 'filename');
+  switch (key) {
+    case 'write':
+    case 'write_file':
+    case 'create_file':
+      return { name: 'create_files', input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason }] } };
+    case 'create_files':
+      if (input.files === undefined && path !== undefined) {
+        return { name, input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason }] } };
+      }
+      return { name, input };
+    case 'bash':
+    case 'shell':
+    case 'run_shell_command':
+    case 'execute_command':
+      return { name: 'run_command', input: { ...input, command: pick(input, 'command', 'cmd', 'script') } };
+    case 'read':
+    case 'view':
+    case 'cat':
+      return { name: 'read_file', input: { ...input, path } };
+    case 'edit':
+    case 'str_replace':
+    case 'str_replace_editor':
+    case 'replace': {
+      if (Array.isArray(input.edits)) return { name: 'edit_file', input };
+      const search = pick(input, 'old_string', 'old_str', 'oldString', 'search');
+      const replace = pick(input, 'new_string', 'new_str', 'newString', 'replace');
+      return { name: 'edit_file', input: { edits: [{ path, search: search ?? '', replace: replace ?? '', reason: input.reason ?? 'Code edit' }] } };
+    }
+    case 'grep':
+    case 'search':
+    case 'rg':
+      return { name: 'search_text', input: { ...input, query: pick(input, 'query', 'pattern', 'regex') } };
+    case 'ls':
+    case 'list':
+    case 'list_dir':
+    case 'list_directory':
+      return { name: 'list_files', input: { ...input, path: path ?? '.' } };
+    case 'todowrite':
+    case 'todo':
+      return { name: 'todo_write', input };
+    default:
+      return { name, input };
+  }
+}
