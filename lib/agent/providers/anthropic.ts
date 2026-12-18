@@ -108,9 +108,10 @@ export class AnthropicProvider implements Provider {
       toolCalls,
       stopReason,
       usage: {
-        promptTokens: res.usage?.input_tokens,
+        // Cached input still counts toward the prompt (the streaming path already did this).
+        promptTokens: promptTokensOf(res.usage),
         completionTokens: res.usage?.output_tokens,
-        totalTokens: (res.usage?.input_tokens ?? 0) + (res.usage?.output_tokens ?? 0),
+        totalTokens: (promptTokensOf(res.usage) ?? 0) + (res.usage?.output_tokens ?? 0),
       },
     };
   }
@@ -184,6 +185,8 @@ export class AnthropicProvider implements Provider {
       .map(([, call]) => ({ id: call.id, name: call.name, input: parseAnthropicToolInput(call.inputJson) }));
     // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
     // loop never executes half-written arguments.
+    // Arguments that never finished arriving must not run as an empty call.
+    if ([...toolParts.values()].some((call) => hasBrokenInput(call.inputJson))) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     const usage =
       promptTokens !== undefined || completionTokens !== undefined
@@ -236,6 +239,22 @@ function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageParam[] 
     out.push({ role: message.role as 'user' | 'assistant', content: message.content });
   }
   return out;
+}
+
+function promptTokensOf(usage: { input_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined): number | undefined {
+  if (!usage || usage.input_tokens === undefined) return undefined;
+  return usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+}
+
+/** True when a streamed tool call carried arguments that do not parse to an object: the stream was cut mid-JSON. */
+function hasBrokenInput(value: string): boolean {
+  if (!value.trim()) return false;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return !(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return true;
+  }
 }
 
 function parseAnthropicToolInput(value: string): Record<string, unknown> {

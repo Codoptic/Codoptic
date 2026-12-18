@@ -63,6 +63,15 @@ export function flattenToolMessages(messages: ChatMessage[], tools: ToolSpec[]):
 }
 
 function coerceInput(value: unknown): Record<string, unknown> {
+  // Small models often write the arguments as a JSON string: "input": "{\"path\":\"a.ts\"}".
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 

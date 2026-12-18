@@ -1,0 +1,349 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import { AnthropicProvider } from '../anthropic';
+import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent } from '../types';
+
+interface Seen {
+  body?: Record<string, unknown>;
+}
+
+const EMPTY_RESPONSE = { content: [], stop_reason: 'end_turn', usage: { input_tokens: 0, output_tokens: 0 } };
+
+/** Builds a provider whose SDK client is replaced by a fake; records the request body it receives. */
+function providerWith(seen: Seen, response: unknown = EMPTY_RESPONSE, events: unknown[] = []): AnthropicProvider {
+  const provider = new AnthropicProvider({ apiKey: 'test-key' });
+  (provider as unknown as { client: unknown }).client = {
+    messages: {
+      create: async (body: Record<string, unknown>) => {
+        seen.body = body;
+        return response;
+      },
+      stream: (body: Record<string, unknown>) => {
+        seen.body = body;
+        return (async function* () {
+          for (const event of events) yield event;
+        })();
+      },
+    },
+  };
+  return provider;
+}
+
+const baseParams: ChatWithToolsParams = { model: 'claude-test', messages: [{ role: 'user', content: 'hi' }], tools: [] };
+
+async function collect(provider: AnthropicProvider, params: ChatWithToolsParams = baseParams): Promise<ChatWithToolsStreamEvent[]> {
+  const events: ChatWithToolsStreamEvent[] = [];
+  for await (const event of provider.chatWithToolsStream(params)) events.push(event);
+  return events;
+}
+
+function finalTurnOf(events: ChatWithToolsStreamEvent[]): AssistantTurn {
+  const finals = events.filter((e): e is Extract<ChatWithToolsStreamEvent, { type: 'final' }> => e.type === 'final');
+  expect(finals).toHaveLength(1);
+  const last = events[events.length - 1];
+  expect(last).toBe(finals[0]);
+  if (!finals[0]) throw new Error('no final turn');
+  return finals[0].turn;
+}
+
+describe('AnthropicProvider.chatWithTools request shape', () => {
+  it('moves system text out of messages and maps tool turns to tool_use and tool_result blocks', async () => {
+    const seen: Seen = {};
+    const provider = providerWith(seen);
+    await provider.chatWithTools({
+      model: 'claude-test',
+      messages: [
+        { role: 'system', content: 'sys A' },
+        { role: 'system', content: 'sys B' },
+        { role: 'user', content: 'fix it' },
+        { role: 'assistant', content: 'looking', toolCalls: [{ id: 't1', name: 'read_file', input: { path: 'a.ts' } }] },
+        {
+          role: 'tool',
+          content: '',
+          toolResults: [
+            { toolCallId: 't1', content: 'file body' },
+            { toolCallId: 't2', content: 'boom', isError: true },
+          ],
+        },
+      ],
+      tools: [],
+    });
+
+    expect(seen.body?.system).toBe('sys A\n\nsys B');
+    expect(seen.body?.messages).toEqual([
+      { role: 'user', content: 'fix it' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'looking' },
+          { type: 'tool_use', id: 't1', name: 'read_file', input: { path: 'a.ts' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: 'file body' },
+          { type: 'tool_result', tool_use_id: 't2', content: 'boom', is_error: true },
+        ],
+      },
+    ]);
+  });
+
+  it('omits the text block for an assistant tool turn with no text', async () => {
+    const seen: Seen = {};
+    const provider = providerWith(seen);
+    await provider.chatWithTools({
+      model: 'claude-test',
+      messages: [
+        { role: 'user', content: 'go' },
+        { role: 'assistant', content: '', toolCalls: [{ id: 't9', name: 'list_dir', input: {} }] },
+      ],
+      tools: [],
+    });
+
+    expect(seen.body?.messages).toEqual([
+      { role: 'user', content: 'go' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't9', name: 'list_dir', input: {} }] },
+    ]);
+    expect(seen.body).not.toHaveProperty('system');
+  });
+
+  it('sends tools as name, description and input_schema with tool_choice auto by default', async () => {
+    const seen: Seen = {};
+    const provider = providerWith(seen);
+    const schema = { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] };
+    await provider.chatWithTools({
+      ...baseParams,
+      tools: [{ name: 'read_file', description: 'Read a file', inputSchema: schema }],
+    });
+
+    expect(seen.body?.tools).toEqual([{ name: 'read_file', description: 'Read a file', input_schema: schema }]);
+    expect(seen.body?.tool_choice).toEqual({ type: 'auto' });
+  });
+
+  it('maps toolChoice required to any and none to none', async () => {
+    const tool = { name: 'read_file', description: 'Read', inputSchema: { type: 'object' } };
+
+    const requiredSeen: Seen = {};
+    await providerWith(requiredSeen).chatWithTools({ ...baseParams, tools: [tool], toolChoice: 'required' });
+    expect(requiredSeen.body?.tool_choice).toEqual({ type: 'any' });
+
+    const noneSeen: Seen = {};
+    await providerWith(noneSeen).chatWithTools({ ...baseParams, tools: [tool], toolChoice: 'none' });
+    expect(noneSeen.body?.tool_choice).toEqual({ type: 'none' });
+  });
+
+  it('sends no tools or tool_choice when the tool list is empty', async () => {
+    const seen: Seen = {};
+    await providerWith(seen).chatWithTools({ ...baseParams, tools: [], toolChoice: 'required' });
+
+    expect(seen.body).not.toHaveProperty('tools');
+    expect(seen.body).not.toHaveProperty('tool_choice');
+  });
+
+  it('uses the requested max_tokens when one is given', async () => {
+    const seen: Seen = {};
+    await providerWith(seen).chatWithTools({ ...baseParams, maxTokens: 123 });
+
+    expect(seen.body?.max_tokens).toBe(123);
+  });
+});
+
+describe('AnthropicProvider.chatWithTools response parsing', () => {
+  it('joins text blocks, maps tool_use blocks to toolCalls and reports usage', async () => {
+    const provider = providerWith(
+      {},
+      {
+        content: [
+          { type: 'text', text: 'Hello ' },
+          { type: 'tool_use', id: 'toolu_1', name: 'read_file', input: { path: 'a.ts' } },
+          { type: 'text', text: 'world' },
+        ],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 10, output_tokens: 5 },
+      },
+    );
+    const turn = await provider.chatWithTools(baseParams);
+
+    expect(turn).toEqual({
+      text: 'Hello world',
+      toolCalls: [{ id: 'toolu_1', name: 'read_file', input: { path: 'a.ts' } }],
+      stopReason: 'tool_use',
+      usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+    });
+  });
+
+  it.each([
+    ['end_turn', 'end_turn'],
+    ['stop_sequence', 'end_turn'],
+    ['max_tokens', 'max_tokens'],
+    ['refusal', 'refusal'],
+  ])('maps stop_reason %s to %s', async (apiReason, expected) => {
+    const provider = providerWith({}, { content: [{ type: 'text', text: 'x' }], stop_reason: apiReason, usage: { input_tokens: 1, output_tokens: 1 } });
+    const turn = await provider.chatWithTools(baseParams);
+
+    expect(turn.stopReason).toBe(expected);
+  });
+
+  it('downgrades tool_use stop_reason to end_turn when no tool_use block came back', async () => {
+    const provider = providerWith({}, { content: [{ type: 'text', text: 'done' }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } });
+    const turn = await provider.chatWithTools(baseParams);
+
+    expect(turn.stopReason).toBe('end_turn');
+    expect(turn.toolCalls).toEqual([]);
+  });
+
+  it('counts cache read and creation tokens in promptTokens, as the streaming path does', async () => {
+    // Currently fails: non-streaming reports promptTokens 10 (cache tokens dropped), while streaming reports 105.
+    const provider = providerWith(
+      {},
+      {
+        content: [{ type: 'text', text: 'x' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 90, cache_creation_input_tokens: 5 },
+      },
+    );
+    const turn = await provider.chatWithTools(baseParams);
+
+    expect(turn.usage?.promptTokens).toBe(105);
+  });
+});
+
+describe('AnthropicProvider.chatWithToolsStream', () => {
+  it('yields text_delta events and a single final turn with usage', async () => {
+    const provider = providerWith(
+      {},
+      undefined,
+      [
+        { type: 'message_start', message: { usage: { input_tokens: 100, output_tokens: 1 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'lo' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 7 } },
+        { type: 'message_stop' },
+      ],
+    );
+    const events = await collect(provider);
+
+    expect(events.filter((e) => e.type === 'text_delta')).toEqual([
+      { type: 'text_delta', delta: 'Hel' },
+      { type: 'text_delta', delta: 'lo' },
+    ]);
+    expect(finalTurnOf(events)).toEqual({
+      text: 'Hello',
+      toolCalls: [],
+      stopReason: 'end_turn',
+      usage: { promptTokens: 100, completionTokens: 7, totalTokens: 107 },
+    });
+  });
+
+  it('accumulates input_json_delta fragments into one parsed tool call', async () => {
+    const provider = providerWith(
+      {},
+      undefined,
+      [
+        { type: 'message_start', message: { usage: { input_tokens: 50, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Let me check.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'edit_file', input: {} } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":"' } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'src/a.ts", "x"' } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: ':1}' } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } },
+      ],
+    );
+    const events = await collect(provider);
+
+    expect(events).toContainEqual({ type: 'tool_call_delta', toolCallId: 'toolu_1', name: 'edit_file' });
+    expect(events.filter((e) => e.type === 'tool_call_delta' && e.inputDelta !== undefined)).toHaveLength(3);
+    expect(finalTurnOf(events)).toEqual({
+      text: 'Let me check.',
+      toolCalls: [{ id: 'toolu_1', name: 'edit_file', input: { path: 'src/a.ts', x: 1 } }],
+      stopReason: 'tool_use',
+      usage: { promptTokens: 50, completionTokens: 20, totalTokens: 70 },
+    });
+  });
+
+  it('orders tool calls by content block index, not arrival order', async () => {
+    const provider = providerWith(
+      {},
+      undefined,
+      [
+        { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'second', name: 'b', input: {} } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'first', name: 'a', input: {} } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{}' } },
+        { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"n":2}' } },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } },
+      ],
+    );
+    const turn = finalTurnOf(await collect(provider));
+
+    expect(turn.toolCalls.map((c) => c.id)).toEqual(['first', 'second']);
+    expect(turn.toolCalls[1]?.input).toEqual({ n: 2 });
+  });
+
+  it('adds cache read and creation tokens into promptTokens', async () => {
+    const provider = providerWith(
+      {},
+      undefined,
+      [
+        {
+          type: 'message_start',
+          message: { usage: { input_tokens: 10, output_tokens: 0, cache_read_input_tokens: 200, cache_creation_input_tokens: 40 } },
+        },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
+      ],
+    );
+    const turn = finalTurnOf(await collect(provider));
+
+    expect(turn.usage).toEqual({ promptTokens: 250, completionTokens: 3, totalTokens: 253 });
+  });
+
+  it('keeps a tool call cut off at max_tokens as max_tokens, so it is not runnable', async () => {
+    const provider = providerWith(
+      {},
+      undefined,
+      [
+        { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_x', name: 'edit_file', input: {} } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"edits":[{"path":"a' } },
+        { type: 'message_delta', delta: { stop_reason: 'max_tokens', stop_sequence: null }, usage: { output_tokens: 8192 } },
+      ],
+    );
+    const turn = finalTurnOf(await collect(provider));
+
+    expect(turn.stopReason).toBe('max_tokens');
+    expect(turn.toolCalls).toHaveLength(1);
+  });
+
+  it('does not report a tool call with unparseable JSON as runnable when the stop_reason is tool_use', async () => {
+    // Currently fails: parseAnthropicToolInput (anthropic.ts catch block) turns the bad JSON into {},
+    // and stopReason is promoted to 'tool_use', so the loop would execute edit_file with empty input.
+    const provider = providerWith(
+      {},
+      undefined,
+      [
+        { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_y', name: 'edit_file', input: {} } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"edits":[{"path":"a' } },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 10 } },
+      ],
+    );
+    const turn = finalTurnOf(await collect(provider));
+
+    expect(turn.stopReason === 'tool_use' && turn.toolCalls.length > 0).toBe(false);
+  });
+
+  it('sends no tools when the tool list is empty', async () => {
+    const seen: Seen = {};
+    const provider = providerWith(seen, undefined, [
+      { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+    ]);
+    await collect(provider, { ...baseParams, tools: [], toolChoice: 'required' });
+
+    expect(seen.body).not.toHaveProperty('tools');
+    expect(seen.body).not.toHaveProperty('tool_choice');
+  });
+});
