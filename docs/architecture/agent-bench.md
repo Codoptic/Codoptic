@@ -1,0 +1,75 @@
+# Code agent benchmark: baseline and gap matrix
+
+`scripts/agent-bench` runs ten fixed tasks against a running Codoptic server and grades each with hidden checks (tests the agent never sees, or a behaviour check). Results are written to `scripts/agent-bench/results/<label>.json`.
+
+```bash
+FREE_ROUTER_MODEL=fr-code npx tsx scripts/agent-bench/run.ts --base-url http://127.0.0.1:3201 --concurrency 3 --label <name>
+```
+
+Set `BENCH_TRACE=1` to print every tool call and error. Compare runs only when the model is the same: `fr-code` is a FreeRouter routing alias to heavy models, and a run without it uses `FREE_ROUTER_MODEL` from `.env.local`.
+
+## Results
+
+| Run | Model | Passed | Median time | Mean tool calls | Tool errors |
+|---|---|---|---|---|---|
+| baseline-089a843 (before the overhaul) | fr-code | 7/10 | 636 s | 37 | 39 |
+| main-79de9b5 | `.env.local` model (Nemotron 3 Ultra) | 9/10 | 109 s | 16 | 16 |
+| main-b7a59ba-frcode | fr-code | 8/10 | 176 s | 12.9 | 7 |
+| main-4b233f5-frcode | fr-code | 7/10 | 168 s | 12.7 | 11 |
+| main-c49eb54-frcode | fr-code | 8/10 | 180 s | 13.9 | 18 |
+| main-0782f0d-frcode | fr-code | 10/10 | 179 s | 17.9 | 18 |
+| main-0782f0d-frcode repeats (answer-question, rename-everywhere, feature-json-format ×3) | fr-code | 6/9 | 460 s | 28.4 | 27 |
+| next run (after the repeat fixes) | fr-code | _pending_ | | | |
+
+The second row used a different model from the baseline, so it shows the direction, not a like-for-like gain. The third row repeats the baseline's model: 3.6 times faster at the median, a third of the tool calls and a fifth of the tool errors.
+
+### Per task
+
+| Task | Baseline (fr-code) | main-79de9b5 (Nemotron) | main-b7a59ba (fr-code) |
+|---|---|---|---|
+| js-unlocalised | pass, 636 s, 30 tools | pass, 87 s, 8 tools | pass, 113 s, 9 |
+| py-traceback | pass, 664 s, 45 | pass, 109 s, 15 | pass, 221 s, 14 |
+| feature-json-format | pass, 892 s, 46 | pass, 314 s, 37 (5 failed edits) | **fail** at 0 s: run store read mid-write ("Unexpected end of JSON input"); fixed |
+| large-file-edit | pass, 454 s, 34 | pass, 98 s, 7 | pass, 103 s, 5 |
+| answer-question | **fail**: answer replaced by "read-only question ... Blocker: context graph confidence is low" | pass, 137 s, 2 | pass, 168 s, 6 |
+| rename-everywhere | **fail**: old name left in `.agent/runs/.../PLAN.md` | **fail**: old name left in `.codoptic-cache/knowledge-graph/graph.json` | pass, 282 s, 38 |
+| red-ci | pass, 429 s, 30 | pass, 62 s, 9 | pass, 75 s, 7 |
+| git-archaeology | pass, 552 s, 36 | pass, 88 s, 11 | pass, 176 s, 10 |
+| ambiguous-ask | **fail**: edited 6 files instead of asking | pass, 51 s: asked with the question tool | **fail**: edited 3 files instead of asking |
+| from-scratch-cli | pass, 678 s, 39 | pass, 387 s, 25 (3 failed edits) | pass, 650 s, 26 |
+
+## Gap matrix
+
+Each gap observed in the baseline, its cause, and the change that addresses it.
+
+| Gap (evidence) | Cause | Fix |
+|---|---|---|
+| Wall time 7–15 min per task; first tool call at 434 s on the rename task | About 12 s per provider call; runtime set-up steps, stacked prompts and helper subagents added many model turns | One system contract, lean core tools with `load_tools`, helpers only for large or review-requested changes (ADR-9) |
+| A question became a failed implementation (answer-question) | Implementation gates and recall escalation ran on a run with no edits | A run that answers without edits finishes as an answer (ADR-9) |
+| Agent edited when it should ask (ambiguous-ask) | No pause on a clarifying question in Code mode | `ask_clarifying_questions` pauses the run; the answer continues the same thread (ADR-9) |
+| Rename left the old name in agent files (rename-everywhere) | Run plans, logs, todos and the knowledge graph were written inside the repository | Agent state and the graph cache live in `~/.codoptic/projects/<project>` (ADR-11) |
+| Read-only helpers could not run `git log` or `ls` (7 errors) | Read-only subagents run in Confirm mode, which blocked every shell command | Read-only commands are allowed in Confirm mode by a strict allow-list (`isReadOnlyShellLine`) |
+| `Unknown artifactId` (4 errors) | Models quoted ids in their file-name form, or ids from an earlier run | Lookup accepts the file-name form and searches saved runs |
+| `Cannot read /home/user/<project>/...`, `Directory not found: root` (5 errors) | Models guessed where the project lives | Guessed paths map onto the project by folder name; a missing folder answer shows the project's top level |
+| Shell operators refused (`>`, `&&`) | `run_command` ran one program without a shell | Real shell with per-segment policy (earlier commit ef1e85d) |
+| Rename left the old name in the knowledge graph cache | The graph was cached in `<repo>/.codoptic-cache/` | Graph cache moved to the project state folder (ADR-11) |
+| A run failed at 0 s with "Unexpected end of JSON input" | The run store was rewritten in place while another run read it | Atomic writes (temp file, then rename) for the run and pending-validation stores |
+| Helper called `write`; `create_files` arrived flat or as a JSON string | Habits from other agents' tool sets; argument repair only knew the tools shown that turn | Foreign tool names and shapes map onto ours; repair uses the full catalogue |
+| fr-code edited "Add caching." instead of asking | The contract's ambiguity rule was abstract | The contract names the pattern (a short ask that says neither where nor what) |
+| A question's answer was rejected and reported as blocked (answer-question, main-4b233f5) | Every Code run can edit, so a completion with no edits was always refused; the model then ended with text, which the run treated as unfinished, and an internal heuristic was appended as "Blocker" | A no-edit completion is questioned once, then accepted; a text ending is the answer; retrieval heuristics stay out of the reply |
+| Repeats failed at 0 s; a slow task was cut at 900 s | Repeats of one task shared a fixture folder; the bench timeout was shorter than the slowest baseline pass | One folder per attempt; 30-minute timeout |
+| A finished, tested change reported "needs review" (feature-json-format, every run) | The terminal trims output, so the first `git status` line lost its leading space and a fixed `slice(3)` read `EADME.md`; the completion hook repeated that finding as "unresolved edit failures"; a test-writer helper that ran out of turns counted as a failure | Status letters parsed by pattern; each gate reported once; a helper that runs out of turns is advisory |
+| Final reply padded with runtime lines | File list, checkpoint note and helper test-script folder were appended to the model's summary | The reply is the model's summary, validation and at most one blocker |
+| A run ended with "terminated" (rename-everywhere) | Node's fetch ends a response body that is silent for 300 s; a long model call sends nothing | Agent and run streams send a keep-alive comment every 15 s |
+| A question answered from the default, not the caller's value (answer-question) | The model read the helper but not the caller that passes `attempts: 5` | The contract says to trace values to callers and config and to work arithmetic step by step |
+| Audit findings in tools and memory | Edit: missing replace deleted text, a missing path was dropped, Python docstrings and tsconfig comments were rejected, file mode was lost. Search: secrets file contents via ripgrep, .gitignore ignored by glob, no path scope, silent caps. Compaction: a short oversized thread was never reduced and gained a copy of the rules each turn | All fixed with regression tests (commits 26e1771 onwards) |
+| Edit refused 3 times, then 3 identical search misses (feature-json-format, main-0782f0d) | The model named the file once at the top level, not in each edit; a `join('\n')` search arrived with a real newline where the file has backslash-n | A top-level path applies to edits that name none, and a flat edit is one edit; a newline inside a string literal is re-escaped when that makes the search match |
+| User data overwritten with test data (feature-json-format repeat, main-0782f0d) | `echo ... > data/sales.csv` to "create test data" replaced a tracked file the model never read | `run_command` refuses `>` or `tee` onto a tracked file the run has not read, as Claude Code's Write tool does |
+| Question answered from a default (answer-question repeats, 1/3) | The model read `retry.mjs` only and did not look for the caller that passes `attempts: 5` | `read_file` lists a file's importers (from the knowledge graph) the first time it is read |
+| Chat full of runtime statuses | Progress titles were shown as assistant text | Compact tool lines; statuses in a collapsed Run details panel (ADR-10) |
+
+## Open
+
+- A traced run of feature-json-format showed the remaining edit errors come from the test-writer helper (a foreign `write` tool, flat `create_files` arguments, and one syntax pre-validation rejection). The first two are fixed; the third is feedback the helper acted on.
+- Final answers ran past the 240-character limit in `AGENTS.md`: the model's closing text was followed by the runtime's summary, which repeated it. The runtime now adds only sentences the model did not say; the model's own closing text can still be long.
+- One repetition per task: pass rates on ten tasks move by 10 points with a single flaky run. Use `--repeat 3` before drawing conclusions from a one-task difference.
