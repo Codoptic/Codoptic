@@ -894,7 +894,9 @@ export async function buildCodeSeedMessage(
   const budget = allocateContextBudget(model);
   const mentioned = selectEvidenceFiles(context, prompt, 3).map((file) => {
     const body = formatEvidenceBody(file.path, file.content, { ...budget, maxCharsPerFile: Math.min(budget.maxCharsPerFile, 800), useSkeleton: true });
-    return [`--- FILE ${file.path} (skeleton) ---`, body].join('\n');
+    // Say which it is: a skeleton leaves out function bodies, so values inside them need read_file.
+    const label = body === file.content ? 'full content' : 'skeleton: bodies omitted, read_file for values inside them';
+    return [`--- FILE ${file.path} (${label}) ---`, body].join('\n');
   });
 
   const repositoryFiles = await listRepositoryFiles(root);

@@ -9,6 +9,7 @@ import {
   isContextLimitError,
   isReduciblePromptError,
   skeletonizeFileContent,
+  formatEvidenceBody,
 } from '../contextWindowManager';
 
 describe('estimateTokens', () => {
@@ -227,5 +228,13 @@ describe('context window registry (audit C3/C5)', () => {
     expect(compactThresholdTokens({}, 'gpt-4.1')).toBe(100_000);
     expect(compactThresholdTokens({ CODE_SPACE_COMPACT_TOKENS: '50000' }, 'fr-code')).toBe(50_000);
     expect(compactThresholdTokens({})).toBe(100_000);
+  });
+});
+
+describe('formatEvidenceBody', () => {
+  it('shows a file that fits whole, so values inside function bodies are not hidden', () => {
+    const content = "import { withRetry } from './retry.mjs';\n\nexport function get(url) {\n  return withRetry(() => fetch(url), { attempts: 5 });\n}\n";
+    const body = formatEvidenceBody('src/http/client.mjs', content, { maxFiles: 3, maxCharsPerFile: 800, maxIndexEntries: 50, useSkeleton: true });
+    expect(body).toBe(content);
   });
 });

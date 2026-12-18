@@ -177,9 +177,10 @@ export function skeletonizeFileContent(filePath: string, content: string): strin
  * faithful API surface rather than an arbitrary prefix.
  */
 export function formatEvidenceBody(filePath: string, content: string, budget: ContextBudget): string {
-  if (content.length <= budget.maxCharsPerFile) {
-    return budget.useSkeleton ? skeletonizeFileContent(filePath, content) : content;
-  }
+  // A file that fits is shown whole. A skeleton of a five-line file hid the one argument that mattered
+  // (`withRetry(fn, { attempts: 5 })` became `get(url) { ... }`), and the model, believing it had seen
+  // the file, answered from the callee's default instead of reading it.
+  if (content.length <= budget.maxCharsPerFile) return content;
   const skeleton = skeletonizeFileContent(filePath, content);
   if (skeleton.length <= budget.maxCharsPerFile) return skeleton;
   return `${skeleton.slice(0, budget.maxCharsPerFile)}\n// [skeleton truncated — use read_file for the rest]`;
