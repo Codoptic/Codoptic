@@ -128,7 +128,18 @@ export async function applyMemoryProposal(root: string, proposal: { path: string
   // A symlinked /memories folder must not turn a memory write into a write outside the project.
   if (!(await isRealPathInside(root, path.dirname(absolute)))) throw new Error('Memory path resolves outside the project.');
   // Memories are committed text and are re-read into prompts, so never persist a live key.
-  await fs.writeFile(absolute, redactSecretText(proposal.content), 'utf8');
+  const next = redactSecretText(proposal.content);
+  // A proposal replaces the whole file, so keep the previous text where a user can recover it (agent state is git-excluded).
+  const previous = await fs.readFile(absolute, 'utf8').catch(() => null);
+  if (previous !== null && previous !== next) {
+    const backup = path.join(root, '.agent', 'memory-backups', `${normalized.replace(/[\\/]/g, '__')}.prev`);
+    await fs.mkdir(path.dirname(backup), { recursive: true });
+    await fs.writeFile(backup, previous, 'utf8');
+  }
+  // Write-then-rename so a crash mid-write cannot leave a half-written memory file.
+  const temp = `${absolute}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(temp, next, 'utf8');
+  await fs.rename(temp, absolute);
   return normalized;
 }
 
@@ -200,7 +211,7 @@ function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
 
 function memoryTerms(prompt: string): string[] {
   const stop = new Set(['the', 'and', 'for', 'with', 'this', 'that', 'code', 'space', 'please', 'implement', 'review']);
-  return Array.from(new Set(prompt.toLowerCase().split(/[^a-z0-9_/-]+/).filter((term) => term.length > 2 && !stop.has(term)))).slice(0, 32);
+  return Array.from(new Set(prompt.toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}_/-]+/u).filter((term) => term.length > 2 && !stop.has(term)))).slice(0, 32);
 }
 
 function isRecommendedMemory(memoryPath: string): boolean {
