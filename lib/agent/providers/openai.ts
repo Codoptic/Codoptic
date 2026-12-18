@@ -124,6 +124,8 @@ export class OpenAIProvider implements Provider {
       model: params.model,
       messages: buildOpenAIToolMessages(params.messages),
       stream: true,
+      // Ask for real token counts; the final chunk then carries `usage` (with empty choices).
+      stream_options: { include_usage: true },
     };
     if (params.tools.length) {
       baseBody.tools = buildOpenAIToolSpecs(params.tools);
@@ -139,7 +141,11 @@ export class OpenAIProvider implements Provider {
     let stopReason: AssistantTurn['stopReason'] = 'end_turn';
     const toolParts = new Map<number, { id: string; name: string; argumentsText: string }>();
 
+    let usage: AssistantTurn['usage'];
     for await (const chunk of stream) {
+      if (chunk.usage) {
+        usage = { promptTokens: chunk.usage.prompt_tokens, completionTokens: chunk.usage.completion_tokens, totalTokens: chunk.usage.total_tokens };
+      }
       const choice = chunk.choices[0];
       const delta = choice?.delta;
       if (!delta) continue;
@@ -178,7 +184,7 @@ export class OpenAIProvider implements Provider {
     // loop never executes half-written arguments.
     if (hasBrokenToolArguments(toolParts.values())) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
-    yield { type: 'final', turn: { text, toolCalls, stopReason } };
+    yield { type: 'final', turn: { text, toolCalls, stopReason, usage } };
   }
 }
 

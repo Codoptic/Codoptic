@@ -104,7 +104,11 @@ export class GeminiProvider implements Provider {
     const finishReason = res.response.candidates?.[0]?.finishReason;
     let stopReason: ToolStopReason = toolCalls.length ? 'tool_use' : mapGeminiFinish(finishReason);
     if (stopReason === 'tool_use' && toolCalls.length === 0) stopReason = 'end_turn';
-    return { text: text.trim(), toolCalls, stopReason };
+    const meta = res.response.usageMetadata;
+    const usage = meta
+      ? { promptTokens: meta.promptTokenCount, completionTokens: meta.candidatesTokenCount, totalTokens: meta.totalTokenCount }
+      : undefined;
+    return { text: text.trim(), toolCalls, stopReason, usage };
   }
 }
 
