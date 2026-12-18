@@ -1,3 +1,4 @@
+import { loadKnowledgeGraph } from '../knowledgeGraph';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
   normalizeContextPath,
@@ -211,7 +212,33 @@ export async function readFile(
   const rules = nested.length
     ? `\n\n[Project rules that apply to files under this folder; follow them]\n${nested.map((item) => `--- ${item.path} ---\n${item.content.slice(0, 4_000)}`).join('\n\n')}`
     : '';
-  return { content: `${header}\n${rendered.join('\n')}${more}${rules}` };
+  return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}` };
+}
+
+/**
+ * The files that import this one, listed the first time it is read, from the project's knowledge graph.
+ * A value set in a module is often overridden by its caller (a default of 3 attempts called with 5);
+ * naming the callers puts them one read away, as an editor's "find references" does.
+ */
+async function importersNote(ctx: CodeAgentContext, file: string): Promise<string> {
+  ctx.importersShown ??= new Set();
+  if (ctx.importersShown.has(file)) return '';
+  ctx.importersShown.add(file);
+  ctx.importersByFile ??= loadKnowledgeGraph(ctx.root)
+    .then((graph) => {
+      if (!graph) return null;
+      const map = new Map<string, string[]>();
+      for (const edge of graph.edges) {
+        if (edge.type !== 'imports' || edge.from === edge.to) continue;
+        map.set(edge.to, [...(map.get(edge.to) ?? []), edge.from]);
+      }
+      return map;
+    })
+    .catch(() => null);
+  const importers = (await ctx.importersByFile)?.get(file);
+  if (!importers?.length) return '';
+  const shown = importers.slice(0, 8).join(', ');
+  return `\n\n[Imported by: ${shown}${importers.length > 8 ? ` and ${importers.length - 8} more` : ''}]`;
 }
 
 export async function listFiles(

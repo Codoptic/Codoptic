@@ -121,6 +121,9 @@ export interface CodeAgentContext {
   readHashes?: Map<string, string>;
   /** Nested AGENTS.md/CLAUDE.md files already shown to the model this run (each is surfaced once). */
   surfacedInstructions?: Set<string>;
+  /** Files whose importers read_file has already listed, and the import map it read them from. */
+  importersShown?: Set<string>;
+  importersByFile?: Promise<Map<string, string[]> | null>;
   permissionMode?: 'ask' | 'plan' | 'code';
   persistWorkGraph?: (packages: import('../agentOrchestrator').WorkPackage[]) => Promise<string>;
   writeAllowlist?: string[];

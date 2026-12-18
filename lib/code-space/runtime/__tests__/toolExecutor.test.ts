@@ -895,3 +895,53 @@ describe('ToolExecutor.run_command working directory (terminal audit)', () => {
     expect(back.content).not.toMatch(/\/sub$/m);
   });
 });
+
+describe('ToolExecutor.read_file importers', () => {
+  it('lists the files that import a file the first time it is read', async () => {
+    const { knowledgeGraphPaths } = await import('../knowledgeGraph');
+    await mkdir(path.join(tmpDir, 'src'), { recursive: true });
+    await writeFile(path.join(tmpDir, 'src', 'retry.mjs'), 'export const attempts = 3;\n');
+    const { dir, jsonPath } = knowledgeGraphPaths(tmpDir);
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      jsonPath,
+      JSON.stringify({ generatedAt: Date.now(), root: tmpDir, nodes: [], godNodes: [], metrics: {}, edges: [{ from: 'src/client.mjs', to: 'src/retry.mjs', type: 'imports' }] }),
+    );
+    const ctx = makeContext([]);
+    const executor = new ToolExecutor();
+    const first = await executor.execute(call('read_file', { path: 'src/retry.mjs' }), ctx);
+    expect(first.content).toContain('[Imported by: src/client.mjs]');
+    const again = await executor.execute(call('read_file', { path: 'src/retry.mjs' }), ctx);
+    expect(again.content).not.toContain('Imported by');
+  });
+});
+
+describe('ToolExecutor.run_command overwrite guard (bench: test data written over the user data)', () => {
+  it('names only plain overwrites as targets', async () => {
+    const { overwriteTargets } = await import('../tools/terminalTools');
+    expect(overwriteTargets('echo a > data/x.csv')).toEqual(['data/x.csv']);
+    expect(overwriteTargets('cat > "my file.txt" <<EOF')).toEqual(['my file.txt']);
+    expect(overwriteTargets('echo a >> log.txt; cmd 2> err.log; cmd 2>&1; cmd > /dev/null')).toEqual(['/dev/null']);
+    expect(overwriteTargets('npm test | tee out.txt && echo x | tee -a keep.txt')).toEqual(['out.txt']);
+  });
+
+  it('refuses to overwrite a tracked file the run has not read, and allows it once read', async () => {
+    const { execFileSync } = await import('node:child_process');
+    await mkdir(path.join(tmpDir, 'data'), { recursive: true });
+    await writeFile(path.join(tmpDir, 'data', 'sales.csv'), 'region,amount\nnorth,150\n');
+    execFileSync('git', ['init', '-q'], { cwd: tmpDir });
+    execFileSync('git', ['add', '-A'], { cwd: tmpDir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-qm', 'init'], { cwd: tmpDir });
+    const ctx = makeContext([], 'full_access_local');
+    const executor = new ToolExecutor();
+    const refused = await executor.execute(call('run_command', { command: 'mkdir -p data && echo "a,1" > data/sales.csv' }), ctx);
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toContain('data/sales.csv');
+    expect(await readFile(path.join(tmpDir, 'data', 'sales.csv'), 'utf8')).toContain('north,150');
+    const scratch = await executor.execute(call('run_command', { command: 'echo "a,1" > data/test.csv && echo ok >> data/sales.csv.log' }), ctx);
+    expect(scratch.isError, scratch.content).toBeFalsy();
+    await executor.execute(call('read_file', { path: 'data/sales.csv' }), ctx);
+    const allowed = await executor.execute(call('run_command', { command: 'echo "a,1" > data/sales.csv' }), ctx);
+    expect(allowed.isError, allowed.content).toBeFalsy();
+  });
+});

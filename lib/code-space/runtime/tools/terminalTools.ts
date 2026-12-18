@@ -4,6 +4,8 @@ import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import {
   formatAutonomyBlockedToolMessage,
   isAutonomyPolicyFailureRecoverable,
@@ -110,6 +112,14 @@ export async function runCommand(
   if (shellDecision.verdict === 'deny') {
     return {
       content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  const clobbered = await unreadOverwrites(line, cwd, ctx);
+  if (clobbered.length) {
+    return {
+      content: `Command refused: it would overwrite ${clobbered.join(', ')}, a tracked project file this run has not read, and its current content would be lost. Read it first; change it with edit_file; for scratch or test data write a new file instead.`,
       isError: true,
       recoverable: true,
     };
@@ -431,3 +441,43 @@ export async function terminalClose(
   await ctx.emitRuntime('terminal.exited', { sessionId, closedByAgent: true });
   return { content: `Closed terminal session ${sessionId}.` };
 }
+
+/**
+ * Files a shell line overwrites outright: the target of a plain ">" redirect (not ">>", "2>" or
+ * ">&") and of "tee" without -a. A target in quotes is unquoted; anything else stays a raw word.
+ */
+export function overwriteTargets(line: string): string[] {
+  const unquote = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2');
+  const targets: string[] = [];
+  for (const match of line.matchAll(/(?:^|[^<>&0-9])>(?![>&|])\s*("[^"]+"|'[^']+'|[^\s;&|<>()]+)/g)) targets.push(unquote(match[1]!));
+  for (const match of line.matchAll(/\btee\s+((?:-[a-zA-Z-]+\s+)*)("[^"]+"|'[^']+'|[^\s;&|<>()-][^\s;&|<>()]*)/g)) {
+    if (!/(^|\s)-(a|-append)\b/.test(match[1] ?? '')) targets.push(unquote(match[2]!));
+  }
+  return targets;
+}
+
+/**
+ * A redirect onto a tracked project file the run has never read replaces the user's content unseen
+ * (bench: `echo ... > data/sales.csv` to "create test data" wiped the real data). Claude Code's Write
+ * tool refuses to overwrite a file that was not read first; the shell gets the same rule.
+ */
+async function unreadOverwrites(line: string, cwd: string, ctx: CodeAgentContext): Promise<string[]> {
+  const found: string[] = [];
+  for (const target of overwriteTargets(line)) {
+    if (/^[$~]|^\/dev\//.test(target)) continue;
+    const abs = path.resolve(cwd, target);
+    if (!isInsideRoot(ctx.root, abs)) continue;
+    const rel = path.relative(ctx.root, abs).split(path.sep).join('/');
+    if (ctx.readFiles.has(rel) || ctx.ledger.has(rel)) continue;
+    const stat = await fs.stat(abs).catch(() => null);
+    if (!stat?.isFile() || stat.size === 0) continue;
+    const tracked = await execFileAsync('git', ['ls-files', '--error-unmatch', '--', rel], { cwd: ctx.root }).then(
+      () => true,
+      () => false,
+    );
+    if (tracked) found.push(rel);
+  }
+  return found;
+}
+
+const execFileAsync = promisify(execFile);
