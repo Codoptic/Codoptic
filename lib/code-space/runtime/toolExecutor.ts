@@ -34,6 +34,8 @@ import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryToo
 import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
 import {
   runCommand,
+  jobOutput,
+  jobKill,
   terminalClose,
   terminalRead,
   terminalSignal,
@@ -109,7 +111,7 @@ export function unknownToolMessage(name: string): string {
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'read_artifact', 'grep_artifact']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'read_artifact', 'grep_artifact', 'job_output']);
 
 export class ToolExecutor implements ToolHost {
   constructor(
@@ -208,6 +210,10 @@ export class ToolExecutor implements ToolHost {
           return await createFiles(this, call, ctx);
         case 'create_directory':
           return await createDirectory(this, call, ctx);
+        case 'job_output':
+          return await jobOutput(this, call);
+        case 'job_kill':
+          return await jobKill(this, call);
         case 'run_command':
           return await runCommand(this, call, ctx);
         case 'terminal_start':

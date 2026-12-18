@@ -4,6 +4,8 @@ export interface BackgroundJob {
   command: string;
   startedAt: number;
   output: string;
+  /** Characters ever appended; output keeps only the tail, so readers track position against this. */
+  totalChars?: number;
   done: boolean;
   finishedAt?: number;
 }
@@ -43,6 +45,7 @@ export function startBackgroundJob(command: string, pid?: number): BackgroundJob
 export function appendJobOutput(jobId: string, chunk: string): BackgroundJob | undefined {
   const job = jobs.get(jobId);
   if (!job) return undefined;
+  job.totalChars = (job.totalChars ?? job.output.length) + chunk.length;
   job.output = `${job.output}${chunk}`.slice(-64_000);
   return job;
 }

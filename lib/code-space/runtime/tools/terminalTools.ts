@@ -1,6 +1,8 @@
 import { type ToolCall } from '@/lib/agent/providers';
-import { splitAndChain, splitCommandLine, shellOperatorAdvice } from '../commandLine';
-import { isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
+import { existsSync } from 'node:fs';
+import { type TerminalCommand } from '../terminalPolicy';
+import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
+import { decideShellCommand } from '../shell/policy';
 import path from 'node:path';
 import {
   formatAutonomyBlockedToolMessage,
@@ -11,6 +13,7 @@ import {
   appendJobOutput,
   matchNotifyPattern,
   completeJob,
+  getBackgroundJob,
 } from '../backgroundJobs';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { clipHeadTail } from '../outputClip';
@@ -58,58 +61,40 @@ export function gatedCommandMessage(commandName: string, args: string[]): string
   return `Command "${shown}" is gated by terminal policy (shell interpreters, inline scripts, recursive or forced deletes, installs, pushes and uploads) and was not run. Use a direct command that does not need those, or ask the user to run it.`;
 }
 
+/** The shell model-written command lines run in. bash when present (its syntax is what models write), else sh. */
+export function agentShell(): string {
+  return existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
+}
+
+/** Quote one argv word for a POSIX shell (legacy calls that still pass command + args separately). */
+function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+function formatSeconds(ms: number): string {
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+/**
+ * Run a shell command line (bash -c). Pipes, &&, ||, ;, redirects, globs, substitutions and
+ * here-documents all work. Each simple command in the line, including substitutions, is judged by
+ * shell/policy.ts: denied commands never run; "ask" commands run under full access and park for
+ * approval at lower autonomy levels; the rest run directly. Output comes back with the exit code and
+ * wall time; long output keeps its head and tail and the full log is saved as an artifact.
+ */
 export async function runCommand(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  let commandName = str(call.input.command).trim();
-  if (!commandName) return { content: 'run_command requires "command".', isError: true };
-  let args = Array.isArray(call.input.args)
-    ? call.input.args.filter((a): a is string => typeof a === 'string')
-    : [];
-  // Models often send a whole line as the command ("npm test"), with or without separate args;
-  // without a shell that would spawn a program literally named "npm test".
-  if (/\s|[|&;<>`]/.test(commandName)) {
-    // "a && b": run each part as its own command (each policy-checked), stopping at the first failure.
-    const chain = args.length === 0 ? splitAndChain(commandName) : null;
-    if (chain) {
-      const sections: string[] = [];
-      let last: ToolExecutionResult | null = null;
-      for (const [index, part] of chain.entries()) {
-        const step = await runCommand(
-          host,
-          { ...call, input: { ...call.input, command: part, args: [], background: false } },
-          ctx,
-        );
-        sections.push(`--- step ${index + 1}/${chain.length}: ${part} ---\n${step.content}`);
-        last = step;
-        if (step.isError || step.parked) break;
-      }
-      return { ...last!, content: sections.join('\n\n') };
-    }
-    const split = splitCommandLine(commandName);
-    if (!split.ok) {
-      return {
-        content: `run_command runs one program without a shell, so ${split.reason} is not supported. Run a single program with its arguments (for example command "npm", args ["test"]). ${shellOperatorAdvice(split.reason)}`,
-        isError: true,
-        recoverable: true,
-      };
-    }
-    commandName = split.command;
-    args = [...split.args, ...args];
-  }
-  const command: TerminalCommand = {
-    kind: 'shell',
-    command: commandName,
-    args,
-    cwd: str(call.input.cwd) ? path.resolve(ctx.root, str(call.input.cwd)) : ctx.root,
-    reason: str(call.input.reason) || 'Agent-requested command.',
-    timeoutMs: typeof call.input.timeoutMs === 'number' ? call.input.timeoutMs : 120_000,
-  };
+  const raw = str(call.input.command).trim();
+  if (!raw) return { content: 'run_command requires "command" (a shell command line, e.g. "npm test 2>&1 | tail -40").', isError: true, recoverable: true };
+  const args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
+  // Older callers pass a program plus argv; quote the argv so it means exactly what it meant before.
+  const line = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
+  const cwdInput = str(call.input.cwd);
+  const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.root;
 
-  // A path-scoped child (test-writer) can run code it wrote, so its write allowlist is a guardrail
-  // for edit_file only. The real bound is autonomy: subagents never exceed the parent's level.
   const decision = host.decide('run_command', ctx.autonomy);
   if (decision.permission === 'blocked') {
     return {
@@ -118,27 +103,43 @@ export async function runCommand(
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
     };
   }
-  if (decision.permission === 'approval_required') {
-    const parked = await host.parkApproval(call, ctx, 'run_command', decision.reason);
-    if (parked) return parked;
-  }
-  if (
-    ctx.autonomy !== 'full_access_local' &&
-    isRiskyTerminalCommand(command, { modelIssued: true })
-  ) {
+  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd });
+  if (shellDecision.verdict === 'deny') {
     return {
-      content: gatedCommandMessage(commandName, args),
+      content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
       isError: true,
       recoverable: true,
     };
   }
+  const needsApproval =
+    decision.permission === 'approval_required' || (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local');
+  if (needsApproval) {
+    const reason = shellDecision.verdict === 'ask' ? shellDecision.reasons.join('; ') : decision.reason;
+    const parked = await host.parkApproval(call, ctx, 'run_command', reason);
+    if (parked) return parked;
+  }
 
-  if (call.input.background === true) {
-    const job = startBackgroundJob([commandName, ...args].join(' '));
+  const timeoutMs = typeof call.input.timeoutMs === 'number' ? call.input.timeoutMs : typeof call.input.timeout === 'number' ? call.input.timeout : 120_000;
+  const command: TerminalCommand = {
+    kind: 'shell',
+    command: agentShell(),
+    args: ['-c', line],
+    cwd,
+    reason: str(call.input.description) || str(call.input.reason) || 'Agent-requested command.',
+    timeoutMs,
+    display: line,
+  };
+
+  if (call.input.background === true || call.input.run_in_background === true) {
+    const job = startBackgroundJob(line);
+    const controller = new AbortController();
+    jobControllers.set(job.jobId, controller);
+    const stop = () => controller.abort();
+    ctx.signal?.addEventListener('abort', stop, { once: true });
     const notify = str(call.input.notifyOnOutput);
     void ctx.terminal
       .runStreaming(
-        command,
+        { ...command, timeoutMs: Math.max(timeoutMs, 3_600_000) },
         ctx.root,
         (chunk) => {
           const next = appendJobOutput(job.jobId, chunk.chunk);
@@ -146,20 +147,22 @@ export async function runCommand(
             void ctx.emitRuntime('job.notify', { jobId: job.jobId, command: next.command });
           }
         },
-        ctx.signal,
-        { allowRisky: ctx.autonomy === 'full_access_local' },
+        controller.signal,
+        { allowRisky: true },
       )
-      .then(() => {
+      .then((result) => {
+        jobResults.set(job.jobId, result);
         completeJob(job.jobId);
+        jobControllers.delete(job.jobId);
+        ctx.signal?.removeEventListener('abort', stop);
       });
     return {
-      content: `Started background job ${job.jobId}. Notify pattern: ${notify || '(none)'}.`,
+      content: `Started background job ${job.jobId}: ${line}\nRead its output with job_output {"jobId":"${job.jobId}"}; stop it with job_kill. It stops when this run ends.`,
     };
   }
 
-  const result = await ctx.terminal.run(command, ctx.root, ctx.signal, {
-    allowRisky: ctx.autonomy === 'full_access_local',
-  });
+  // The policy above already decided; the runner keeps its own circuit breaker on the whole line.
+  const result = await ctx.terminal.run(command, ctx.root, ctx.signal, { allowRisky: true });
   const artifact = await writeAgentArtifact({
     projectRoot: ctx.root,
     runId: ctx.runId,
@@ -170,10 +173,15 @@ export async function runCommand(
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact, `${result.command}: ${result.status}`);
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
+  const exit =
+    result.status === 'skipped'
+      ? 'Not run'
+      : result.timedOut
+        ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs))} (killed)`
+        : `Exit code ${result.exitCode ?? 'unknown'}`;
   return {
-    content: `[${result.status}] ${result.command}\nartifactId: ${artifact.artifactId}\n\n${preview || 'Command succeeded with no output (exit 0).'}`,
-    // A skipped command never ran (circuit breaker, needs approval, bad cwd, cancelled); reporting it
-    // as a success let the model assume the work had been done.
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}`,
+    // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed',
     recoverable:
       result.status === 'skipped' ||
@@ -181,6 +189,47 @@ export async function runCommand(
     command: result.command,
     artifactId: artifact.artifactId,
   };
+}
+
+const jobControllers = new Map<string, AbortController>();
+const jobResults = new Map<string, TerminalRunResult>();
+const jobReadOffsets = new Map<string, number>();
+
+/** New output from a background job since the last read, plus whether it is still running. */
+export async function jobOutput(_host: ToolHost, call: ToolCall): Promise<ToolExecutionResult> {
+  const jobId = str(call.input.jobId) || str(call.input.id);
+  const job = getBackgroundJob(jobId);
+  if (!job) return { content: `No background job "${jobId}". Jobs started with run_command background:true return their id.`, isError: true, recoverable: true };
+  const total = job.totalChars ?? job.output.length;
+  const offset = jobReadOffsets.get(jobId) ?? 0;
+  const unread = total - offset;
+  const dropped = unread > job.output.length ? unread - job.output.length : 0;
+  const fresh = (dropped ? `[${dropped} earlier characters dropped]\n` : '') + job.output.slice(Math.max(0, job.output.length - unread));
+  jobReadOffsets.set(jobId, total);
+  const filter = str(call.input.filter);
+  let text = fresh;
+  if (filter) {
+    try {
+      const re = new RegExp(filter, 'i');
+      text = fresh.split('\n').filter((l) => re.test(l)).join('\n');
+    } catch {
+      return { content: `Invalid filter regex: ${filter}`, isError: true, recoverable: true };
+    }
+  }
+  const result = jobResults.get(jobId);
+  const state = !job.done ? 'running' : `finished (${result?.timedOut ? 'timed out' : `exit code ${result?.exitCode ?? 'unknown'}`})`;
+  return { content: `Job ${jobId} ${state}: ${job.command}\n${clipHeadTail(text, MAX_TOOL_OUTPUT, jobId) || '(no new output)'}` };
+}
+
+export async function jobKill(_host: ToolHost, call: ToolCall): Promise<ToolExecutionResult> {
+  const jobId = str(call.input.jobId) || str(call.input.id);
+  const controller = jobControllers.get(jobId);
+  if (!controller) {
+    const job = getBackgroundJob(jobId);
+    return job ? { content: `Job ${jobId} already finished.` } : { content: `No running job "${jobId}".`, isError: true, recoverable: true };
+  }
+  controller.abort();
+  return { content: `Stopping job ${jobId} (SIGTERM, then SIGKILL after 3s).` };
 }
 
 export async function ensureTerminalDecision(

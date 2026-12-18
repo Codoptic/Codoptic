@@ -10,6 +10,9 @@ export interface TerminalRunResult {
   status: 'passed' | 'failed' | 'skipped';
   output: string;
   durationMs: number;
+  /** Process exit code when it ran to completion; null when killed by a signal or never started. */
+  exitCode?: number | null;
+  timedOut?: boolean;
 }
 
 export interface TerminalChunk {
@@ -67,7 +70,7 @@ export class TerminalRunner {
     options: { allowRisky?: boolean } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
-    const displayCommand = formatCommand(command);
+    const displayCommand = command.display ?? formatCommand(command);
     if (isCircuitBreakerTerminalCommand(command)) {
       return {
         command: displayCommand,
@@ -178,6 +181,8 @@ export class TerminalRunner {
           status: signal?.aborted ? 'skipped' : code === 0 && !timedOut ? 'passed' : 'failed',
           output,
           durationMs: Date.now() - startedAt,
+          exitCode: code,
+          timedOut,
         });
       });
     });

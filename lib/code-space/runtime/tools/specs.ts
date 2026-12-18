@@ -1,3 +1,4 @@
+import { RUN_COMMAND_DESCRIPTION } from '../toolRegistry';
 import { type ToolSpec } from '@/lib/agent/providers';
 import { FREE_ROUTER_TOOL_SPECS } from '../freeRouterTools';
 
@@ -257,27 +258,28 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'run_command',
-    description:
-      'Run a workspace command (tests, typecheck, build, lint, grep, ls, etc.) and capture output. Destructive or network-mutating commands are gated and require approval.',
+    description: RUN_COMMAND_DESCRIPTION,
     inputSchema: {
       type: 'object',
       properties: {
-        command: {
-          type: 'string',
-          description:
-            'Program to run, e.g. "npm" or "node". No shell: pipes, redirects and && are not supported.',
-        },
-        args: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Arguments, e.g. ["test"] or ["--test", "test/a.test.mjs"].',
-        },
-        cwd: { type: 'string' },
-        reason: { type: 'string' },
-        timeoutMs: { type: 'number' },
+        command: { type: 'string', description: 'The shell command line, e.g. "npm test 2>&1 | tail -40".' },
+        description: { type: 'string', description: 'Five to ten words on what this does, shown to the user.' },
+        cwd: { type: 'string', description: 'Folder to run in, relative to the project root.' },
+        timeoutMs: { type: 'number', description: 'Default 120000, max 600000.' },
+        background: { type: 'boolean', description: 'Run without waiting (dev servers, watchers); read output with job_output.' },
       },
-      required: ['command', 'reason'],
+      required: ['command'],
     },
+  },
+  {
+    name: 'job_output',
+    description: 'Read new output from a background job started with run_command background:true, and whether it is still running.',
+    inputSchema: { type: 'object', properties: { jobId: { type: 'string' }, filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' } }, required: ['jobId'] },
+  },
+  {
+    name: 'job_kill',
+    description: 'Stop a background job started with run_command background:true.',
+    inputSchema: { type: 'object', properties: { jobId: { type: 'string' } }, required: ['jobId'] },
   },
   {
     name: 'terminal_start',

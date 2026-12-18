@@ -16,6 +16,8 @@ export interface TerminalCommand {
   cwd?: string;
   reason: string;
   timeoutMs?: number;
+  /** What to show for this command (a shell line run through bash -c shows as the line itself). */
+  display?: string;
 }
 
 const RISKY_COMMAND_PATTERN = /\b(rm\s+-rf|git\s+push|npm\s+install|pnpm\s+add|yarn\s+add|bun\s+add|prisma\s+migrate|drop\s+database|curl\s+.*\|\s*sh)\b/i;

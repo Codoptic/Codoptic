@@ -697,37 +697,70 @@ describe('read_file limits', () => {
   });
 });
 
-describe('run_command command lines', () => {
-  it('runs a whole command line, gates a split shell, and explains pipes', async () => {
+describe('run_command shell lines', () => {
+  it('runs real shell lines: pipes, &&, redirects inside the project, and reports exit code and duration', async () => {
     const executor = new ToolExecutor();
-    const ok = await executor.execute(call('run_command', { command: 'node --version', reason: 'check' }), makeContext([]));
+    const ok = await executor.execute(call('run_command', { command: 'node --version' }), makeContext([]));
     expect(ok.isError).toBeFalsy();
+    expect(ok.content).toMatch(/^Exit code 0 · /);
     expect(ok.content).toMatch(/v\d+\./);
-    const gated = await executor.execute(call('run_command', { command: "sh -c 'echo hi'", reason: 'x' }), makeContext([]));
-    expect(gated.content).toMatch(/gated by terminal policy/);
-    const piped = await executor.execute(call('run_command', { command: 'ls | wc -l', reason: 'x' }), makeContext([]));
-    expect(piped.recoverable).toBe(true);
-    expect(piped.content).toMatch(/without a shell/);
-    // "node -e" as the command plus separate args: split the command and keep the args after it.
-    const mixed = await executor.execute(call('run_command', { command: 'node --no-warnings', args: ['--version'], reason: 'x' }), makeContext([]));
-    expect(mixed.content).not.toMatch(/ENOENT/);
-    expect(mixed.isError, mixed.content).toBeFalsy();
-    expect(mixed.content).toMatch(/v\d+\./);
+
+    const piped = await executor.execute(call('run_command', { command: 'printf "a\\nb\\nc\\n" | wc -l' }), makeContext([]));
+    expect(piped.isError, piped.content).toBeFalsy();
+    expect(piped.content).toMatch(/\b3\b/);
+
+    const redirect = await executor.execute(call('run_command', { command: 'echo hi > out.txt && cat out.txt' }), makeContext([]));
+    expect(redirect.isError, redirect.content).toBeFalsy();
+    expect(redirect.content).toMatch(/hi/);
+
+    const failed = await executor.execute(call('run_command', { command: 'node --no-warnings --definitely-not-a-flag && echo never' }), makeContext([]));
+    expect(failed.isError).toBe(true);
+    expect(failed.content).toMatch(/^Exit code [1-9]/);
+    expect(failed.content.split('\n').slice(2)).not.toContain('never');
+
+    // Legacy callers that still send program + args get the same meaning, safely quoted.
+    const legacy = await executor.execute(call('run_command', { command: 'node', args: ['-p', '"a b".length'] }), makeContext([], 'full_access_local'));
+    expect(legacy.content).toMatch(/\b3\b/);
   });
 
-  it('runs an && chain step by step, stops at the first failure, and ignores 2>&1', async () => {
+  it('refuses catastrophic commands at every autonomy level', async () => {
     const executor = new ToolExecutor();
-    const chain = await executor.execute(call('run_command', { command: 'node --no-warnings --version && node --no-warnings --version 2>&1', reason: 'x' }), makeContext([]));
-    expect(chain.isError, chain.content).toBeFalsy();
-    expect(chain.content).toMatch(/--- step 1\/2: node --no-warnings --version ---/);
-    expect(chain.content).toMatch(/--- step 2\/2/);
+    for (const autonomy of ['auto_safe_tools', 'full_access_local'] as const) {
+      const res = await executor.execute(call('run_command', { command: 'npm test && rm -rf ~' }), makeContext([], autonomy));
+      expect(res.isError).toBe(true);
+      expect(res.content).toMatch(/refused/);
+    }
+  });
 
-    const stopped = await executor.execute(call('run_command', { command: 'node --no-warnings --definitely-not-a-flag && node --no-warnings --version', reason: 'x' }), makeContext([]));
-    expect(stopped.isError).toBe(true);
-    expect(stopped.content).toMatch(/step 1\/2/);
-    expect(stopped.content).not.toMatch(/step 2\/2/);
+  it('parks risky segments for approval below full access, and runs them once approved', async () => {
+    const { resolveApproval } = await import('../pendingToolApproval');
+    const executor = new ToolExecutor();
+    const ctx = makeContext([]);
+    const required: string[] = [];
+    ctx.emitRuntime = async (type, payload) => {
+      const data = payload as Record<string, unknown> | undefined;
+      if (type === 'tool.approval.required') {
+        required.push(String(data?.reason));
+        setTimeout(() => resolveApproval(String(data?.toolCallId), 'approved'), 5);
+      }
+    };
+    const res = await executor.execute(call('run_command', { command: "echo ok && sh -c 'echo inner'" }), ctx);
+    expect(required.join(' ')).toMatch(/needs approval: sh -c/);
+    expect(res.isError, res.content).toBeFalsy();
+    expect(res.content).toMatch(/inner/);
+  });
 
-    const redirect = await executor.execute(call('run_command', { command: 'echo hi > out.txt', reason: 'x' }), makeContext([]));
-    expect(redirect.content).toMatch(/edit_file/);
+  it('runs background jobs and reads their output incrementally', async () => {
+    const executor = new ToolExecutor();
+    const ctx = makeContext([], 'full_access_local');
+    const started = await executor.execute(call('run_command', { command: 'echo first; sleep 0.2; echo second', background: true }), ctx);
+    const jobId = /job:\d+:\w+/.exec(started.content)?.[0] ?? '';
+    expect(jobId).not.toBe('');
+    await new Promise((r) => setTimeout(r, 600));
+    const out = await executor.execute(call('job_output', { jobId }), ctx);
+    expect(out.content).toMatch(/finished \(exit code 0\)/);
+    expect(out.content).toMatch(/first[\s\S]*second/);
+    const again = await executor.execute(call('job_output', { jobId }), ctx);
+    expect(again.content).toMatch(/no new output/);
   });
 });

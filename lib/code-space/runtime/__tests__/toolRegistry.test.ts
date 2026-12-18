@@ -20,16 +20,15 @@ describe('createDefaultToolRegistry', () => {
     expect(registry.get('run_validation_matrix')?.riskLevel).toBe('medium');
   });
 
-  it('describes run_command as one program with args and no shell', () => {
+  it('describes run_command as a real shell with policy-checked segments', () => {
     const runCommand = createDefaultToolRegistry().get('run_command');
 
     expect(runCommand?.inputSchema.properties).toHaveProperty('cwd');
     expect(runCommand?.inputSchema.properties).toHaveProperty('timeoutMs');
-    expect(runCommand?.description).toContain('without a shell');
-    expect(runCommand?.description).toContain('ls');
-    expect(runCommand?.description).toContain('npm');
-    expect(runCommand?.description).toContain('python3');
-    expect(runCommand?.description).toContain('mkdir');
+    expect(runCommand?.inputSchema.properties).toHaveProperty('background');
+    expect(runCommand?.description).toContain('bash -c');
+    expect(runCommand?.description).toMatch(/Pipes, &&/);
+    expect(runCommand?.description).toContain('read_file');
   });
 
   it('exposes JSON schemas for model/tool callers', () => {

@@ -7,6 +7,7 @@
  */
 const READ_ONLY_TOOLS = new Set([
   'read_file',
+  'job_output',
   'list_files',
   'search_text',
   'repo_map',

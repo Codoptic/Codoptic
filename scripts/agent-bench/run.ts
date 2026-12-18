@@ -1,0 +1,250 @@
+/**
+ * Outcome benchmark for the Code Space agent.
+ *
+ *   npx tsx scripts/agent-bench/run.ts --selfcheck                 # prove every grader fails before / passes after
+ *   npx tsx scripts/agent-bench/run.ts --base-url http://127.0.0.1:3200 [--task id[,id]] [--repeat N] [--label name]
+ *
+ * Needs a running Codoptic server and CODOPTIC_API_TOKEN (or the token file). Results are written as JSON
+ * to scripts/agent-bench/results/<label>.json so runs can be compared over time.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveEvalCreds } from '../agent-eval/lib/env';
+import { runAgent, type AgentRequestBody } from '../agent-eval/lib/sse';
+import { TASKS, type BenchRun, type BenchTask, type Grade } from './tasks';
+
+const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
+const FIXTURE_BASE = path.join(os.homedir(), 'Downloads', 'codoptic-agent-bench');
+/** Steps the runtime emits as tool events before the model's first turn; not model tool calls. */
+const INTERNAL_STEPS = new Set(['classify_task', 'load_project_rules', 'load_project_memories', 'context_graph', 'validation_strategy', 'knowledge_graph', 'build_context', 'plan_validation']);
+
+function git(root: string, args: string[]): string {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'bench', GIT_AUTHOR_EMAIL: 'bench@example.invalid', GIT_COMMITTER_NAME: 'bench', GIT_COMMITTER_EMAIL: 'bench@example.invalid' } });
+}
+
+function writeFiles(root: string, files: Record<string, string>): void {
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = path.join(root, rel);
+    mkdirSync(path.dirname(abs), { recursive: true });
+    writeFileSync(abs, content);
+  }
+}
+
+export function createTaskFixture(task: BenchTask, root: string): void {
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+  writeFiles(root, task.files);
+  git(root, ['init', '-q', '-b', 'main']);
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'Initial commit']);
+  for (const commit of task.history ?? []) {
+    writeFiles(root, commit.files);
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-q', '-m', commit.message]);
+  }
+}
+
+/** Files changed relative to the fixture's last commit, ignoring the agent's own bookkeeping. */
+function changedFiles(root: string): string[] {
+  return git(root, ['status', '--porcelain', '--untracked-files=all'])
+    .split('\n')
+    .map((line) => line.slice(3).trim())
+    .filter((file) => file && !file.startsWith('.codoptic') && !/^(STATUS|DECISIONS|PLAN)\.md$/.test(file) && !file.includes('__pycache__'));
+}
+
+function selfcheck(): number {
+  let failures = 0;
+  for (const task of TASKS) {
+    const root = path.join(FIXTURE_BASE, `selfcheck-${task.id}`);
+    createTaskFixture(task, root);
+    const emptyRun: BenchRun = { text: '', tools: [], changedFiles: [], askedUser: false };
+    if (!task.solution) {
+      console.log(`  skip  ${task.id} (graded on behaviour)`);
+      rmSync(root, { recursive: true, force: true });
+      continue;
+    }
+    const before = task.grade(root, emptyRun);
+    writeFiles(root, task.solution);
+    const after = task.grade(root, { ...emptyRun, changedFiles: changedFiles(root) });
+    const ok = !before.ok && after.ok;
+    if (!ok) failures += 1;
+    console.log(`  ${ok ? 'ok   ' : 'FAIL '} ${task.id}  before=${before.ok ? 'PASS(bad)' : 'fail'}  after=${after.ok ? 'pass' : `FAIL: ${after.detail}`}`);
+    rmSync(root, { recursive: true, force: true });
+  }
+  return failures;
+}
+
+interface TaskResult {
+  task: string;
+  attempt: number;
+  grade: Grade;
+  seconds: number;
+  toolCalls: number;
+  toolErrors: number;
+  editFailures: number;
+  turns: number;
+  tools: Record<string, number>;
+  stop: string;
+  costUsd?: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  answer: string;
+}
+
+async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds: ReturnType<typeof resolveEvalCreds>): Promise<TaskResult> {
+  const root = path.join(FIXTURE_BASE, task.id);
+  createTaskFixture(task, root);
+  const body: AgentRequestBody = {
+    sessionId: `bench-${task.id}-${Date.now()}`,
+    projectRoot: root,
+    projectName: task.id,
+    messages: [{ role: 'user', content: task.prompt }],
+    model: creds.model,
+    providerId: creds.providerId,
+    apiKey: creds.apiKey,
+    ...(creds.endpoint ? { endpoint: creds.endpoint } : {}),
+    mode: task.mode,
+    toolBudget: 60,
+    autonomy: process.env.BENCH_AUTONOMY || 'full_access_local',
+  };
+  const started = Date.now();
+  const tools: string[] = [];
+  let toolErrors = 0;
+  let editFailures = 0;
+  let turns = 0;
+  let stop = '';
+  let spend: Record<string, unknown> = {};
+  let askedUser = false;
+  const trace = Boolean(process.env.BENCH_TRACE);
+  const result = await runAgent(body, {
+    baseUrl,
+    timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 900_000,
+    onEvent: (event) => {
+      const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
+      if (event.type === 'tool_start') {
+        const name = String(event.tool);
+        if (INTERNAL_STEPS.has(name)) return;
+        tools.push(name);
+        if (/ask|clarif|question/.test(name)) askedUser = true;
+        if (trace) console.log(`   ${t}s ${name} ${JSON.stringify(event.input ?? {}).slice(0, 140)}`);
+      } else if (event.type === 'tool_result') {
+        if (INTERNAL_STEPS.has(String(event.tool))) return;
+        const failed = Boolean(event.error || event.recoverable);
+        if (failed) {
+          toolErrors += 1;
+          if (/edit|create|write/.test(String(event.tool))) editFailures += 1;
+        }
+        if (trace) console.log(`   ${t}s   ${failed ? 'ERR' : '-> '} ${String(event.output ?? '').replace(/\s+/g, ' ').slice(0, 140)}`);
+      } else if (event.type === 'structured_event') {
+        const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
+        if (inner?.type === 'spend.updated' && inner.payload) spend = inner.payload;
+        if (inner?.type === 'model.turn' || inner?.type === 'model.request') turns += 1;
+        if (inner?.type && /clarif|question|awaiting_user/.test(inner.type)) askedUser = true;
+        if (inner?.type === 'run.completed' || inner?.type === 'run.failed' || inner?.type === 'run.cancelled') stop = inner.type;
+      } else if (event.type === 'agent_error') {
+        stop = `agent_error: ${String(event.message).slice(0, 120)}`;
+      }
+    },
+  });
+  if (/awaiting|clarif/i.test(JSON.stringify(result.structured.slice(-5)))) askedUser = true;
+  const run: BenchRun = { text: result.text, tools, changedFiles: changedFiles(root), askedUser };
+  let grade: Grade;
+  try {
+    grade = task.grade(root, run);
+  } catch (error) {
+    grade = { ok: false, detail: `grader crashed: ${(error as Error).message.slice(0, 200)}` };
+  }
+  const toolCounts: Record<string, number> = {};
+  for (const name of tools) toolCounts[name] = (toolCounts[name] ?? 0) + 1;
+  return {
+    task: task.id,
+    attempt,
+    grade,
+    seconds: Math.round((Date.now() - started) / 1000),
+    toolCalls: tools.length,
+    toolErrors,
+    editFailures,
+    turns,
+    tools: toolCounts,
+    stop,
+    costUsd: typeof spend.costUsd === 'number' ? spend.costUsd : undefined,
+    tokensIn: typeof spend.inputTokens === 'number' ? spend.inputTokens : undefined,
+    tokensOut: typeof spend.outputTokens === 'number' ? spend.outputTokens : undefined,
+    answer: result.text.slice(-600),
+  };
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const flag = (name: string) => {
+    const i = argv.indexOf(name);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  if (argv.includes('--selfcheck')) {
+    const failures = selfcheck();
+    console.log(failures ? `\n${failures} grader(s) are broken.` : '\nAll graders fail on the fixture and pass on the reference solution.');
+    process.exit(failures ? 1 : 0);
+  }
+  const baseUrl = flag('--base-url') ?? 'http://127.0.0.1:3200';
+  const wanted = flag('--task')?.split(',');
+  const repeat = Number(flag('--repeat') ?? '1');
+  const label = flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-');
+  const creds = resolveEvalCreds(REPO_ROOT, flag('--provider') ?? 'freerouter');
+  const tasks = wanted ? TASKS.filter((task) => wanted.includes(task.id)) : TASKS;
+  const concurrency = Math.max(1, Number(flag('--concurrency') ?? '1'));
+  console.log(`agent-bench: model=${creds.model} tasks=${tasks.length} repeat=${repeat} concurrency=${concurrency}`);
+
+  const queue: Array<{ task: BenchTask; attempt: number }> = [];
+  for (let attempt = 1; attempt <= repeat; attempt += 1) for (const task of tasks) queue.push({ task, attempt });
+  const results: TaskResult[] = [];
+  async function worker() {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      try {
+        const res = await runTask(item.task, item.attempt, baseUrl, creds);
+        results.push(res);
+        console.log(`${res.grade.ok ? 'PASS' : 'FAIL'} ${res.task}#${res.attempt} ${res.seconds}s tools=${res.toolCalls} errs=${res.toolErrors} editErr=${res.editFailures} :: ${res.grade.detail}`);
+      } catch (error) {
+        results.push({ task: item.task.id, attempt: item.attempt, grade: { ok: false, detail: `run crashed: ${(error as Error).message}` }, seconds: 0, toolCalls: 0, toolErrors: 0, editFailures: 0, turns: 0, tools: {}, stop: 'crash', answer: '' });
+        console.log(`FAIL ${item.task.id}#${item.attempt} run crashed: ${(error as Error).message}`);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, worker));
+
+  const passed = results.filter((r) => r.grade.ok).length;
+  const outDir = path.join(REPO_ROOT, 'scripts', 'agent-bench', 'results');
+  mkdirSync(outDir, { recursive: true });
+  const summary = {
+    label,
+    model: creds.model,
+    at: new Date().toISOString(),
+    passRate: results.length ? passed / results.length : 0,
+    passed,
+    total: results.length,
+    medianSeconds: median(results.map((r) => r.seconds)),
+    meanToolCalls: mean(results.map((r) => r.toolCalls)),
+    totalToolErrors: results.reduce((s, r) => s + r.toolErrors, 0),
+    results,
+  };
+  writeFileSync(path.join(outDir, `${label}.json`), JSON.stringify(summary, null, 2));
+  console.log(`\npass ${passed}/${results.length} (${Math.round(summary.passRate * 100)}%)  median ${summary.medianSeconds}s  mean tools ${summary.meanToolCalls.toFixed(1)}  tool errors ${summary.totalToolErrors}`);
+  if (!existsSync(outDir)) mkdirSync(outDir);
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+}
+
+function mean(values: number[]): number {
+  return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(2);
+});

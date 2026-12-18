@@ -1,6 +1,16 @@
 export type ToolRiskLevel = 'safe' | 'medium' | 'high' | 'blocked';
 export type ToolPermission = 'auto' | 'approval_required' | 'blocked';
 
+/** Shared model-facing description of run_command (registry and code-mode spec). */
+export const RUN_COMMAND_DESCRIPTION = [
+  'Run a shell command (bash -c) in the project and return its exit code, duration and output.',
+  'Pipes, &&, ||, ;, redirects, globs, $(...) and here-documents all work. The working directory is the project root unless cwd is given; prefer cwd or paths over cd.',
+  'Use it for git, package scripts, tests, builds, linters, and quick checks (e.g. "npm test 2>&1 | tail -40", "git log --oneline -20 -- src/x.ts", "python3 -m pytest -q").',
+  'Do not use it to read, search or edit files: read_file, search_text, glob and edit_file are faster and show the user what changed.',
+  'Long output keeps its head and tail; the full log is saved and readable with read_artifact. Default timeout 2 minutes, max 10; use background:true for servers and watchers, then job_output.',
+  'Each part of a compound command is checked by policy: catastrophic or credential-touching commands are refused; installs, publishes, pushes, history rewrites and writes outside the project need approval unless the user granted full access.',
+].join(' ');
+
 export interface RuntimeToolDefinition {
   name: string;
   description: string;
@@ -335,21 +345,41 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register(
     baseTool({
       name: 'run_command',
-      description: 'Run one program in the workspace without a shell: put the program in command and its arguments in args (command "npm", args ["test"]). Use cwd instead of cd; make separate calls instead of pipes, redirects or &&. Suitable for git status/diff, npm/pnpm/yarn/bun scripts, node, python3, ls, mkdir and stack-specific test/build commands. Destructive, install, push and network-mutating commands are gated by terminal policy.',
+      description: RUN_COMMAND_DESCRIPTION,
       inputSchema: objectSchema(
         {
-          command: { type: 'string', description: 'Program name only, e.g. "npm".' },
-          args: { type: 'array', items: { type: 'string' }, description: 'Arguments, e.g. ["test"].' },
-          cwd: { type: 'string' },
-          reason: { type: 'string' },
-          timeoutMs: { type: 'number' },
+          command: { type: 'string', description: 'The shell command line, e.g. "npm test 2>&1 | tail -40" or "git log --oneline -15".' },
+          description: { type: 'string', description: 'Five to ten words on what this does, shown to the user.' },
+          cwd: { type: 'string', description: 'Folder to run in, relative to the project root (default: root).' },
+          timeoutMs: { type: 'number', description: 'Default 120000, max 600000.' },
+          background: { type: 'boolean', description: 'Run without waiting (dev servers, watchers); read output with job_output.' },
         },
-        ['command', 'reason'],
+        ['command'],
       ),
       riskLevel: 'medium',
       permission: 'approval_required',
       timeoutMs: 120_000,
       logPolicy: 'redacted',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'job_output',
+      description: 'Read new output from a background job started with run_command background:true, and whether it is still running.',
+      inputSchema: objectSchema({ jobId: { type: 'string' }, filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' } }, ['jobId']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      timeoutMs: 10_000,
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'job_kill',
+      description: 'Stop a background job started with run_command background:true.',
+      inputSchema: objectSchema({ jobId: { type: 'string' } }, ['jobId']),
+      riskLevel: 'medium',
+      permission: 'auto',
+      timeoutMs: 10_000,
     }),
   );
   for (const tool of [

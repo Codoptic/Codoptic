@@ -59,6 +59,7 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'read_artifact',
   'grep_artifact',
   'semantic_search',
+  'job_output',
 ]);
 const MAX_PARALLEL_READS = 8;
 

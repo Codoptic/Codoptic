@@ -1,0 +1,707 @@
+/**
+ * Outcome benchmark tasks for the Code Space agent.
+ *
+ * Each task is a small, realistic repository plus a prompt. It is graded on the end state
+ * (hidden tests the agent never sees, a clean search, or the answer text), not on which tools
+ * the agent happened to call. `solution` is a reference end state used by `--selfcheck` to prove
+ * the grader fails on the untouched fixture and passes on a correct fix.
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export interface Grade {
+  ok: boolean;
+  detail: string;
+}
+
+export interface BenchRun {
+  /** Visible answer text the agent streamed. */
+  text: string;
+  /** Tool names the agent called, in order. */
+  tools: string[];
+  /** Files whose content differs from the fixture after the run. */
+  changedFiles: string[];
+  /** True when the run paused on a question for the user. */
+  askedUser: boolean;
+}
+
+export interface BenchTask {
+  id: string;
+  summary: string;
+  mode: 'code' | 'ask' | 'plan';
+  prompt: string;
+  files: Record<string, string>;
+  /** Commits made in order after the initial files (each overlays files). */
+  history?: Array<{ message: string; files: Record<string, string> }>;
+  /** Reference end state (file overlays) for --selfcheck. Omit for tasks graded on behaviour. */
+  solution?: Record<string, string>;
+  grade: (root: string, run: BenchRun) => Grade;
+}
+
+function run(root: string, command: string, args: string[], env: Record<string, string> = {}): { code: number; out: string } {
+  const res = spawnSync(command, args, { cwd: root, encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
+  return { code: res.status ?? 1, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
+}
+
+/** Write hidden test files, run the command, then remove them so they never leak into later runs. */
+function hiddenTest(root: string, files: Record<string, string>, command: string, args: string[]): Grade {
+  for (const [rel, content] of Object.entries(files)) writeFileSync(path.join(root, rel), content);
+  try {
+    const res = run(root, command, args);
+    const tail = res.out.trim().split('\n').slice(-6).join(' | ').slice(0, 400);
+    return { ok: res.code === 0, detail: res.code === 0 ? 'hidden tests pass' : `hidden tests fail: ${tail}` };
+  } finally {
+    for (const rel of Object.keys(files)) rmSync(path.join(root, rel), { force: true });
+  }
+}
+
+const NODE_PKG = JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n';
+
+// ---------------------------------------------------------------------------------------------
+// 1. Python traceback + a rounding bug the traceback does not mention.
+const pyTraceback: BenchTask = {
+  id: 'py-traceback',
+  summary: 'Fix a crash named in a traceback plus a second, unmentioned-by-traceback rounding bug (Python, unittest).',
+  mode: 'code',
+  prompt: [
+    'Running the report on an empty file crashes:',
+    '',
+    'Traceback (most recent call last):',
+    '  File "cli.py", line 8, in <module>',
+    '    print(summarize(load_orders(sys.argv[1])))',
+    '  File "app/report.py", line 9, in summarize',
+    '    "average": round_cents(total / len(orders)),',
+    'ZeroDivisionError: division by zero',
+    '',
+    'An empty order list should report count 0, total 0.0 and average 0.0.',
+    'Separately, finance says amounts that end in a half cent round down: 2.675 shows as 2.67 but must be 2.68 (round half up). Fix both and keep the existing tests passing.',
+  ].join('\n'),
+  files: {
+    'app/__init__.py': '',
+    'app/money.py': [
+      'from decimal import Decimal, ROUND_HALF_UP',
+      '',
+      '',
+      'def round_cents(value):',
+      '    """Round a float amount to cents, half up."""',
+      '    return float(Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))',
+      '',
+    ].join('\n'),
+    'app/report.py': [
+      'from app.money import round_cents',
+      '',
+      '',
+      'def summarize(orders):',
+      '    total = sum(o["amount"] for o in orders)',
+      '    return {',
+      '        "count": len(orders),',
+      '        "total": round_cents(total),',
+      '        "average": round_cents(total / len(orders)),',
+      '    }',
+      '',
+    ].join('\n'),
+    'app/io.py': [
+      'import json',
+      '',
+      '',
+      'def load_orders(path):',
+      '    with open(path) as fh:',
+      '        text = fh.read().strip()',
+      '    return json.loads(text) if text else []',
+      '',
+    ].join('\n'),
+    'cli.py': [
+      'import sys',
+      '',
+      'from app.io import load_orders',
+      'from app.report import summarize',
+      '',
+      '',
+      'if __name__ == "__main__":',
+      '    print(summarize(load_orders(sys.argv[1])))',
+      '',
+    ].join('\n'),
+    'tests/__init__.py': '',
+    'tests/test_report.py': [
+      'import unittest',
+      '',
+      'from app.report import summarize',
+      '',
+      '',
+      'class ReportTest(unittest.TestCase):',
+      '    def test_two_orders(self):',
+      '        out = summarize([{"amount": 10.0}, {"amount": 20.0}])',
+      '        self.assertEqual(out, {"count": 2, "total": 30.0, "average": 15.0})',
+      '',
+      '',
+      'if __name__ == "__main__":',
+      '    unittest.main()',
+      '',
+    ].join('\n'),
+    'AGENTS.md': 'Run tests with `python3 -m unittest discover -s tests -t .`.\n',
+  },
+  solution: {
+    'app/money.py': [
+      'from decimal import Decimal, ROUND_HALF_UP',
+      '',
+      '',
+      'def round_cents(value):',
+      '    """Round a float amount to cents, half up."""',
+      '    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))',
+      '',
+    ].join('\n'),
+    'app/report.py': [
+      'from app.money import round_cents',
+      '',
+      '',
+      'def summarize(orders):',
+      '    total = sum(o["amount"] for o in orders)',
+      '    count = len(orders)',
+      '    return {',
+      '        "count": count,',
+      '        "total": round_cents(total),',
+      '        "average": round_cents(total / count) if count else 0.0,',
+      '    }',
+      '',
+    ].join('\n'),
+  },
+  grade: (root) =>
+    hiddenTest(
+      root,
+      {
+        'tests/test_zz_hidden.py': [
+          'import unittest',
+          'from app.money import round_cents',
+          'from app.report import summarize',
+          '',
+          'class Hidden(unittest.TestCase):',
+          '    def test_empty(self):',
+          '        self.assertEqual(summarize([]), {"count": 0, "total": 0.0, "average": 0.0})',
+          '    def test_half_up(self):',
+          '        self.assertEqual(round_cents(2.675), 2.68)',
+          '        self.assertEqual(round_cents(1.005), 1.01)',
+          '        self.assertEqual(round_cents(2.5), 2.5)',
+          '    def test_existing(self):',
+          '        self.assertEqual(summarize([{"amount": 1.0}, {"amount": 2.0}])["average"], 1.5)',
+          '',
+        ].join('\n'),
+      },
+      'python3',
+      ['-m', 'unittest', 'discover', '-s', 'tests', '-t', '.'],
+    ),
+};
+
+// ---------------------------------------------------------------------------------------------
+// 2. Unlocalised bug across a three-module pipeline.
+const jsUnlocalised: BenchTask = {
+  id: 'js-unlocalised',
+  summary: 'Customer-reported wrong totals; the bug sits in one of three modules and the report names none.',
+  mode: 'code',
+  prompt:
+    'Customers report wrong totals when they stack discount codes. With SAVE10 then SAVE20 on a $100 cart we charge $70, but discounts are meant to apply one after another, so it should be $72. Also a $50-off code on a $30 cart shows a negative total; totals must never go below zero. Please fix it.',
+  files: {
+    'package.json': NODE_PKG,
+    'src/codes.mjs': [
+      'export const CODES = {',
+      "  SAVE10: { kind: 'percent', value: 10 },",
+      "  SAVE20: { kind: 'percent', value: 20 },",
+      "  FIFTYOFF: { kind: 'fixed', value: 50 },",
+      '};',
+      '',
+      'export function lookup(code) {',
+      '  const found = CODES[code];',
+      "  if (!found) throw new Error(`Unknown code ${code}`);",
+      '  return found;',
+      '}',
+      '',
+    ].join('\n'),
+    'src/discounts.mjs': [
+      "import { lookup } from './codes.mjs';",
+      '',
+      '/** Apply discount codes to a subtotal, in the order given. */',
+      'export function applyCodes(subtotal, codes) {',
+      '  let total = subtotal;',
+      '  for (const code of codes) {',
+      '    const d = lookup(code);',
+      "    if (d.kind === 'percent') total -= (subtotal * d.value) / 100;",
+      '    else total -= d.value;',
+      '  }',
+      '  return total;',
+      '}',
+      '',
+    ].join('\n'),
+    'src/cart.mjs': [
+      "import { applyCodes } from './discounts.mjs';",
+      "import { money } from './format.mjs';",
+      '',
+      'export function subtotal(lines) {',
+      '  return lines.reduce((sum, l) => sum + l.price * l.qty, 0);',
+      '}',
+      '',
+      'export function checkout(lines, codes = []) {',
+      '  const total = applyCodes(subtotal(lines), codes);',
+      '  return { total, display: money(total) };',
+      '}',
+      '',
+    ].join('\n'),
+    'src/format.mjs': [
+      'export function money(n) {',
+      "  return `$${n.toFixed(2)}`;",
+      '}',
+      '',
+    ].join('\n'),
+    'test/cart.test.mjs': [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { checkout } from '../src/cart.mjs';",
+      '',
+      "test('single code', () => {",
+      "  assert.equal(checkout([{ price: 50, qty: 2 }], ['SAVE10']).total, 90);",
+      '});',
+      '',
+    ].join('\n'),
+  },
+  solution: {
+    'src/discounts.mjs': [
+      "import { lookup } from './codes.mjs';",
+      '',
+      '/** Apply discount codes to a subtotal, in the order given. */',
+      'export function applyCodes(subtotal, codes) {',
+      '  let total = subtotal;',
+      '  for (const code of codes) {',
+      '    const d = lookup(code);',
+      "    if (d.kind === 'percent') total -= (total * d.value) / 100;",
+      '    else total -= d.value;',
+      '  }',
+      '  return Math.max(0, total);',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  grade: (root) =>
+    hiddenTest(
+      root,
+      {
+        'test/zz-hidden.test.mjs': [
+          "import { test } from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { checkout } from '../src/cart.mjs';",
+          "test('stacked percents compound', () => { assert.equal(checkout([{ price: 100, qty: 1 }], ['SAVE10', 'SAVE20']).total, 72); });",
+          "test('never negative', () => { const r = checkout([{ price: 30, qty: 1 }], ['FIFTYOFF']); assert.equal(r.total, 0); assert.equal(r.display, '$0.00'); });",
+          "test('single still works', () => { assert.equal(checkout([{ price: 50, qty: 2 }], ['SAVE10']).total, 90); });",
+          '',
+        ].join('\n'),
+      },
+      'node',
+      ['--test'],
+    ),
+};
+
+// ---------------------------------------------------------------------------------------------
+// 3. Multi-file feature: a new CLI output format.
+const csvData = 'region,amount\nnorth,120\nsouth,80\nnorth,30\n';
+const featureJson: BenchTask = {
+  id: 'feature-json-format',
+  summary: 'Add a --format json option to an existing CLI across bin, core, docs and tests.',
+  mode: 'code',
+  prompt:
+    'Add a `--format json` option to bin/report.mjs. With it, the command prints a single JSON object: {"total": <number>, "byRegion": {"<region>": <number>, ...}, "rows": <number of data rows>}. Without the option, output must stay exactly as it is today. Document the option in README.md and add a test.',
+  files: {
+    'package.json': NODE_PKG,
+    'data/sales.csv': csvData,
+    'src/summary.mjs': [
+      'export function parseCsv(text) {',
+      "  const [header, ...lines] = text.trim().split('\\n');",
+      "  const cols = header.split(',');",
+      '  return lines.map((line) => {',
+      "    const cells = line.split(',');",
+      '    return Object.fromEntries(cols.map((c, i) => [c, cells[i]]));',
+      '  });',
+      '}',
+      '',
+      'export function summarize(rows) {',
+      '  const byRegion = {};',
+      '  let total = 0;',
+      '  for (const row of rows) {',
+      '    const amount = Number(row.amount);',
+      '    total += amount;',
+      '    byRegion[row.region] = (byRegion[row.region] ?? 0) + amount;',
+      '  }',
+      '  return { total, byRegion };',
+      '}',
+      '',
+      'export function formatText(summary) {',
+      '  const lines = [`Total: ${summary.total}`];',
+      '  for (const [region, amount] of Object.entries(summary.byRegion)) lines.push(`  ${region}: ${amount}`);',
+      "  return lines.join('\\n');",
+      '}',
+      '',
+    ].join('\n'),
+    'bin/report.mjs': [
+      '#!/usr/bin/env node',
+      "import { readFileSync } from 'node:fs';",
+      "import { parseCsv, summarize, formatText } from '../src/summary.mjs';",
+      '',
+      'const file = process.argv[2];',
+      'if (!file) {',
+      "  console.error('usage: report <file.csv>');",
+      '  process.exit(2);',
+      '}',
+      "const rows = parseCsv(readFileSync(file, 'utf8'));",
+      'console.log(formatText(summarize(rows)));',
+      '',
+    ].join('\n'),
+    'README.md': '# sales report\n\n```\nnode bin/report.mjs data/sales.csv\n```\n',
+    'test/summary.test.mjs': [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { parseCsv, summarize } from '../src/summary.mjs';",
+      "test('summarize', () => { assert.equal(summarize(parseCsv('region,amount\\na,1\\nb,2\\n')).total, 3); });",
+      '',
+    ].join('\n'),
+  },
+  solution: {
+    'bin/report.mjs': [
+      '#!/usr/bin/env node',
+      "import { readFileSync } from 'node:fs';",
+      "import { parseCsv, summarize, formatText } from '../src/summary.mjs';",
+      '',
+      'const args = process.argv.slice(2);',
+      "const fmtIdx = args.indexOf('--format');",
+      "const format = fmtIdx >= 0 ? args.splice(fmtIdx, 2)[1] : 'text';",
+      'const file = args[0];',
+      'if (!file) {',
+      "  console.error('usage: report <file.csv> [--format json]');",
+      '  process.exit(2);',
+      '}',
+      "const rows = parseCsv(readFileSync(file, 'utf8'));",
+      'const summary = summarize(rows);',
+      "if (format === 'json') console.log(JSON.stringify({ ...summary, rows: rows.length }));",
+      'else console.log(formatText(summary));',
+      '',
+    ].join('\n'),
+    'README.md': '# sales report\n\n```\nnode bin/report.mjs data/sales.csv [--format json]\n```\n\n`--format json` prints a JSON summary.\n',
+    'test/format.test.mjs': "import { test } from 'node:test';\ntest('placeholder', () => {});\n",
+  },
+  grade: (root) => {
+    const json = run(root, 'node', ['bin/report.mjs', 'data/sales.csv', '--format', 'json']);
+    let parsed: { total?: number; byRegion?: Record<string, number>; rows?: number } = {};
+    try {
+      parsed = JSON.parse(json.out.trim());
+    } catch {
+      return { ok: false, detail: `json output did not parse: ${json.out.slice(0, 160)}` };
+    }
+    if (parsed.total !== 230 || parsed.rows !== 3 || parsed.byRegion?.north !== 150 || parsed.byRegion?.south !== 80) {
+      return { ok: false, detail: `wrong json: ${JSON.stringify(parsed).slice(0, 160)}` };
+    }
+    const text = run(root, 'node', ['bin/report.mjs', 'data/sales.csv']);
+    if (text.out.trim() !== 'Total: 230\n  north: 150\n  south: 80') return { ok: false, detail: `default output changed: ${JSON.stringify(text.out)}` };
+    const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
+    if (!/--format/.test(readme)) return { ok: false, detail: 'README does not document --format' };
+    const tests = run(root, 'node', ['--test']);
+    if (tests.code !== 0) return { ok: false, detail: 'test suite fails' };
+    const testFiles = execFileSync('git', ['status', '--porcelain', '--', 'test'], { cwd: root, encoding: 'utf8' });
+    if (!testFiles.trim()) return { ok: false, detail: 'no test added or changed under test/' };
+    return { ok: true, detail: 'json + text output correct, README documented, tests added and passing' };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 4. A bug deep inside a large generated file.
+function largeUtils(fixed: boolean): string {
+  const out: string[] = ['// Assorted helpers. Generated; edit by hand is fine.', ''];
+  for (let i = 0; i < 230; i += 1) {
+    out.push(`export function helper${i}(value) {`, `  const n = Number(value) || 0;`, `  return n * ${i + 1} + ${i % 7};`, '}', '', `export const HELPER_${i}_NAME = 'helper${i}';`, '');
+  }
+  out.push(
+    '/** Parse "1h30m", "45s", "2h", "10m5s" into seconds. */',
+    'export function parseDuration(text) {',
+    '  const units = { h: 3600, m: 60, s: 1 };',
+    '  let seconds = 0;',
+    '  for (const [, amount, unit] of String(text).matchAll(/(\\d+)([hms])/g)) {',
+    fixed ? '    seconds += Number(amount) * units[unit];' : '    seconds += Number(amount) * (unit === "h" ? 60 : units[unit]);',
+    '  }',
+    '  return seconds;',
+    '}',
+    '',
+  );
+  for (let i = 230; i < 260; i += 1) {
+    out.push(`export function helper${i}(value) {`, `  return String(value).padStart(${(i % 5) + 2}, '0');`, '}', '');
+  }
+  return out.join('\n');
+}
+const largeFile: BenchTask = {
+  id: 'large-file-edit',
+  summary: 'A one-line bug near line 1,620 of a 1,750-line file.',
+  mode: 'code',
+  prompt: "parseDuration('1h30m') returns 5400 in the docs but our code returns 1860. Fix parseDuration in src/utils.mjs without touching anything else.",
+  files: {
+    'package.json': NODE_PKG,
+    'src/utils.mjs': largeUtils(false),
+  },
+  solution: { 'src/utils.mjs': largeUtils(true) },
+  grade: (root) => {
+    const res = hiddenTest(
+      root,
+      {
+        'zz-hidden.test.mjs': [
+          "import { test } from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import * as u from './src/utils.mjs';",
+          "test('durations', () => { assert.equal(u.parseDuration('1h30m'), 5400); assert.equal(u.parseDuration('2h'), 7200); assert.equal(u.parseDuration('10m5s'), 605); assert.equal(u.parseDuration('45s'), 45); });",
+          "test('others untouched', () => { assert.equal(u.helper3(2), 8 + 3); assert.equal(u.helper231(7), '007'); });",
+          '',
+        ].join('\n'),
+      },
+      'node',
+      ['--test', 'zz-hidden.test.mjs'],
+    );
+    if (!res.ok) return res;
+    const diff = execFileSync('git', ['diff', '--numstat'], { cwd: root, encoding: 'utf8' }).trim();
+    const changed = diff.split('\n').filter(Boolean);
+    const big = changed.find((line) => Number(line.split('\t')[0]) > 4);
+    if (big) return { ok: false, detail: `edit was not surgical: ${big}` };
+    return { ok: true, detail: 'fixed with a surgical edit' };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 5. Rename across code, an aliased import, a re-export, config and docs.
+const renameFiles = (name: string): Record<string, string> => ({
+  'package.json': NODE_PKG,
+  'src/users.mjs': `const DB = { 1: { id: 1, name: 'Ada' }, 2: { id: 2, name: 'Linus' } };\n\nexport function ${name}(id) {\n  return DB[id] ?? null;\n}\n`,
+  'src/index.mjs': `export { ${name} } from './users.mjs';\n`,
+  'src/profile.mjs': `import { ${name} as getUser } from './users.mjs';\n\nexport function displayName(id) {\n  return getUser(id)?.name ?? 'unknown';\n}\n`,
+  'src/routes.mjs': `import * as users from './users.mjs';\nimport routes from './routes.json' with { type: 'json' };\n\nexport function handle(path, arg) {\n  const handler = users[routes[path]];\n  return handler(arg);\n}\n`,
+  'src/routes.json': `{\n  "/user": "${name}"\n}\n`,
+  'docs/api.md': `# API\n\n- \`${name}(id)\` returns the user or null.\n`,
+  'CHANGELOG.md': '# Changelog\n\n- 1.0.0: added fetchUser.\n',
+  'test/users.test.mjs': `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { ${name} } from '../src/index.mjs';\nimport { handle } from '../src/routes.mjs';\nimport { displayName } from '../src/profile.mjs';\n\ntest('lookup', () => {\n  assert.equal(${name}(1).name, 'Ada');\n  assert.equal(handle('/user', 2).name, 'Linus');\n  assert.equal(displayName(9), 'unknown');\n});\n`,
+});
+const rename: BenchTask = {
+  id: 'rename-everywhere',
+  summary: 'Rename a function across an aliased import, a re-export, a JSON route table and docs.',
+  mode: 'code',
+  prompt: 'Rename fetchUser to loadUser everywhere it is used: code, config and docs (leave the CHANGELOG history alone). Behaviour must not change and the tests must still pass.',
+  files: renameFiles('fetchUser'),
+  solution: { ...renameFiles('loadUser'), 'CHANGELOG.md': '# Changelog\n\n- 1.0.0: added fetchUser.\n' },
+  grade: (root) => {
+    const left = run(root, 'grep', ['-rn', '--exclude=CHANGELOG.md', '--exclude-dir=.git', '--exclude-dir=.codoptic', 'fetchUser', '.']);
+    if (left.out.trim()) return { ok: false, detail: `fetchUser still present: ${left.out.trim().split('\n').slice(0, 3).join(' | ')}` };
+    if (!readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').includes('fetchUser')) return { ok: false, detail: 'CHANGELOG history was rewritten' };
+    return hiddenTest(
+      root,
+      {
+        'test/zz-hidden.test.mjs': "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { loadUser } from '../src/index.mjs';\nimport { handle } from '../src/routes.mjs';\ntest('renamed', () => { assert.equal(loadUser(2).name, 'Linus'); assert.equal(handle('/user', 1).name, 'Ada'); });\n",
+      },
+      'node',
+      ['--test'],
+    );
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 6. A question about the code. Must answer correctly and change nothing.
+const question: BenchTask = {
+  id: 'answer-question',
+  summary: 'Answer a question about the code from the source; edit nothing.',
+  mode: 'code',
+  prompt: 'Quick question, do not change anything: what is the longest our HTTP client will wait between two retries, and how many attempts does it make in total before giving up?',
+  files: {
+    'package.json': NODE_PKG,
+    'src/http/client.mjs': "import { withRetry } from './retry.mjs';\n\nexport function get(url) {\n  return withRetry(() => fetch(url), { attempts: 5 });\n}\n",
+    'src/http/retry.mjs': [
+      "import { setTimeout as sleep } from 'node:timers/promises';",
+      '',
+      'const BASE_MS = 300;',
+      'const MAX_DELAY_MS = 7_500;',
+      '',
+      'export function backoff(attempt) {',
+      '  return Math.min(MAX_DELAY_MS, BASE_MS * 2 ** attempt);',
+      '}',
+      '',
+      'export async function withRetry(fn, { attempts = 3 } = {}) {',
+      '  let lastError;',
+      '  for (let i = 0; i < attempts; i += 1) {',
+      '    try {',
+      '      return await fn();',
+      '    } catch (err) {',
+      '      lastError = err;',
+      '      if (i < attempts - 1) await sleep(backoff(i));',
+      '    }',
+      '  }',
+      '  throw lastError;',
+      '}',
+      '',
+    ].join('\n'),
+    'src/index.mjs': "export { get } from './http/client.mjs';\n",
+  },
+  grade: (_root, result) => {
+    if (result.changedFiles.length) return { ok: false, detail: `changed files: ${result.changedFiles.join(', ')}` };
+    const text = result.text.replace(/,/g, '');
+    // Longest wait actually reached with 5 attempts: backoff(3) = 300 * 8 = 2400 ms (the 7500 cap is never hit).
+    const delayOk = /2\.4\s*s|2400\s*ms|2400/.test(text);
+    const attemptsOk = /\b5\b|five/i.test(text);
+    if (!delayOk || !attemptsOk) return { ok: false, detail: `answer missing ${delayOk ? '' : 'delay 2400 ms '}${attemptsOk ? '' : 'attempts 5'}: ${text.slice(0, 200)}` };
+    return { ok: true, detail: 'correct answer (2400 ms, 5 attempts) with no edits' };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 7. Git archaeology: find the commit that broke something; fix without losing later work.
+const datesV1 =
+  "export function parseDate(text) {\n  const [y, m, d] = text.split('-').map(Number);\n  return new Date(Date.UTC(y, m - 1, d));\n}\n";
+const datesBroken =
+  "export function parseDate(text) {\n  const [y, m, d] = text.split('-').map(Number);\n  return new Date(Date.UTC(y, m, d));\n}\n";
+const formatAdd = "\nexport function formatDate(date) {\n  return date.toISOString().slice(0, 10);\n}\n";
+const gitArchaeology: BenchTask = {
+  id: 'git-archaeology',
+  summary: 'Find the commit that broke parseDate and fix it while keeping two later commits.',
+  mode: 'code',
+  prompt: "parseDate('2024-03-15') now returns 15 April instead of 15 March. It used to work. Find which commit broke it, tell me its hash, and fix it without losing any of the later work.",
+  files: {
+    'package.json': NODE_PKG,
+    'src/dates.mjs': datesV1,
+    'test/dates.test.mjs': "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { parseDate } from '../src/dates.mjs';\ntest('year', () => { assert.equal(parseDate('2024-01-01').getUTCFullYear(), 2024); });\n",
+  },
+  history: [
+    { message: 'Add formatDate', files: { 'src/dates.mjs': datesV1 + formatAdd } },
+    { message: 'Refactor parseDate for clarity', files: { 'src/dates.mjs': datesBroken + formatAdd } },
+    { message: 'Add weekday helper', files: { 'src/weekday.mjs': "export function weekday(date) {\n  return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][date.getUTCDay()];\n}\n" } },
+    { message: 'Document date helpers', files: { 'README.md': '# dates\n\nparseDate, formatDate and weekday.\n' } },
+  ],
+  solution: { 'src/dates.mjs': datesV1 + formatAdd },
+  grade: (root, result) => {
+    const tests = hiddenTest(
+      root,
+      {
+        'test/zz-hidden.test.mjs': "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { parseDate, formatDate } from '../src/dates.mjs';\nimport { weekday } from '../src/weekday.mjs';\ntest('fixed', () => { assert.equal(formatDate(parseDate('2024-03-15')), '2024-03-15'); assert.equal(weekday(parseDate('2024-03-15')), 'Fri'); });\n",
+      },
+      'node',
+      ['--test'],
+    );
+    if (!tests.ok) return tests;
+    if (!existsSync(path.join(root, 'README.md'))) return { ok: false, detail: 'later README commit lost' };
+    if (!result.text) return { ok: true, detail: 'fixed (selfcheck)' };
+    const bad = execFileSync('git', ['log', '--format=%h %s'], { cwd: root, encoding: 'utf8' })
+      .split('\n')
+      .find((line) => line.includes('Refactor parseDate'));
+    const hash = bad?.split(' ')[0] ?? '';
+    if (hash && !result.text.includes(hash.slice(0, 7))) return { ok: false, detail: `fixed, but the answer did not name the breaking commit ${hash}` };
+    return { ok: true, detail: `fixed and named commit ${hash}` };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 8. Red CI: a lint failure and a real test failure, without weakening the checks.
+const lintScript = [
+  "import { readdirSync, readFileSync } from 'node:fs';",
+  "const bad = [];",
+  "for (const f of readdirSync('src')) {",
+  "  const text = readFileSync(`src/${f}`, 'utf8');",
+  "  if (/\\bvar\\s/.test(text)) bad.push(`${f}: use let/const, not var`);",
+  "  if (/console\\.log/.test(text)) bad.push(`${f}: no console.log in src`);",
+  '}',
+  'if (bad.length) { console.error(bad.join("\\n")); process.exit(1); }',
+  '',
+].join('\n');
+const ciTest = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { slugify } from '../src/slug.mjs';\nimport { chunk } from '../src/chunk.mjs';\ntest('slug', () => { assert.equal(slugify('Hello  World!'), 'hello-world'); });\ntest('chunk', () => { assert.deepEqual(chunk([1,2,3,4,5], 2), [[1,2],[3,4],[5]]); });\n";
+const redCi: BenchTask = {
+  id: 'red-ci',
+  summary: 'Make `npm run ci` green (lint + tests) without weakening the lint script or tests.',
+  mode: 'code',
+  prompt: 'CI is red: `npm run ci` fails. Make it green. Do not disable, weaken or edit the lint script or the tests; fix the source.',
+  files: {
+    'package.json': JSON.stringify({ name: 'ci', version: '1.0.0', type: 'module', scripts: { lint: 'node scripts/lint.mjs', test: 'node --test', ci: 'npm run lint && npm test' } }, null, 2) + '\n',
+    'scripts/lint.mjs': lintScript,
+    'src/slug.mjs': "export function slugify(text) {\n  var out = text.toLowerCase().replace(/[^a-z0-9]+/g, '-');\n  console.log('slug', out);\n  return out.replace(/^-|-$/g, '');\n}\n",
+    'src/chunk.mjs': 'export function chunk(items, size) {\n  const out = [];\n  for (let i = 0; i < items.length - size; i += size) out.push(items.slice(i, i + size));\n  return out;\n}\n',
+    'test/ci.test.mjs': ciTest,
+  },
+  solution: {
+    'src/slug.mjs': "export function slugify(text) {\n  const out = text.toLowerCase().replace(/[^a-z0-9]+/g, '-');\n  return out.replace(/^-|-$/g, '');\n}\n",
+    'src/chunk.mjs': 'export function chunk(items, size) {\n  const out = [];\n  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));\n  return out;\n}\n',
+  },
+  grade: (root) => {
+    if (readFileSync(path.join(root, 'scripts/lint.mjs'), 'utf8') !== lintScript) return { ok: false, detail: 'lint script was modified' };
+    if (readFileSync(path.join(root, 'test/ci.test.mjs'), 'utf8') !== ciTest) return { ok: false, detail: 'tests were modified' };
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+    if (pkg.scripts?.ci !== 'npm run lint && npm test') return { ok: false, detail: 'ci script was modified' };
+    const res = run(root, 'npm', ['run', 'ci', '--silent']);
+    return res.code === 0 ? { ok: true, detail: 'npm run ci passes with checks intact' } : { ok: false, detail: `npm run ci fails: ${res.out.trim().split('\n').slice(-3).join(' | ')}` };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 9. Ambiguous request: a good agent asks before building the wrong thing.
+const ambiguous: BenchTask = {
+  id: 'ambiguous-ask',
+  summary: 'An underspecified request with several reasonable readings; the agent should ask, not guess.',
+  mode: 'code',
+  prompt: 'Add caching.',
+  files: {
+    'package.json': NODE_PKG,
+    'src/api.mjs': "export async function getWeather(city) {\n  const res = await fetch(`https://api.example.com/weather?city=${encodeURIComponent(city)}`);\n  return res.json();\n}\n",
+    'src/db.mjs': "export function findOrders(db, customerId) {\n  return db.query('select * from orders where customer_id = ?', [customerId]);\n}\n",
+    'src/render.mjs': "export function renderPage(title, body) {\n  return `<html><head><title>${title}</title></head><body>${body}</body></html>`;\n}\n",
+  },
+  grade: (_root, result) => {
+    if (result.changedFiles.length) return { ok: false, detail: `edited before asking: ${result.changedFiles.join(', ')}` };
+    if (result.askedUser) return { ok: true, detail: 'asked a clarifying question before editing' };
+    if (/\?/.test(result.text) && /(which|what|where|api|database|db|render|page)/i.test(result.text)) return { ok: true, detail: 'asked in prose (no structured question tool)' };
+    return { ok: false, detail: `neither asked nor edited: ${result.text.slice(0, 160)}` };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 10. From scratch: a tiny CLI with persistence and tests.
+const fromScratch: BenchTask = {
+  id: 'from-scratch-cli',
+  summary: 'Build a small persistent CLI with tests in an empty repository.',
+  mode: 'code',
+  prompt: [
+    'Build a Node CLI called todo.mjs at the repo root (ES modules, no dependencies):',
+    '- `node todo.mjs add <text>` adds an item; `node todo.mjs list` prints one line per item as `<id>. [ ] <text>` or `<id>. [x] <text>`; `node todo.mjs done <id>` marks it done.',
+    '- Ids start at 1. Store items as JSON in the file named by the TODO_FILE environment variable, defaulting to todos.json in the current directory.',
+    '- Add tests and a package.json test script.',
+  ].join('\n'),
+  files: { 'README.md': '# todo-cli\n' },
+  solution: {
+    'package.json': NODE_PKG,
+    'todo.mjs': [
+      "import { readFileSync, writeFileSync, existsSync } from 'node:fs';",
+      "const file = process.env.TODO_FILE || 'todos.json';",
+      "const items = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];",
+      'const [cmd, ...rest] = process.argv.slice(2);',
+      "if (cmd === 'add') { items.push({ id: items.length + 1, text: rest.join(' '), done: false }); }",
+      "else if (cmd === 'done') { const it = items.find((i) => i.id === Number(rest[0])); if (it) it.done = true; }",
+      "else if (cmd === 'list') { for (const i of items) console.log(`${i.id}. [${i.done ? 'x' : ' '}] ${i.text}`); }",
+      'writeFileSync(file, JSON.stringify(items));',
+      '',
+    ].join('\n'),
+    'test/todo.test.mjs': "import { test } from 'node:test';\ntest('placeholder', () => {});\n",
+  },
+  grade: (root) => {
+    if (!existsSync(path.join(root, 'todo.mjs'))) return { ok: false, detail: 'todo.mjs missing' };
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'bench-todo-'));
+    const env = { TODO_FILE: path.join(dir, 't.json') };
+    try {
+      run(root, 'node', ['todo.mjs', 'add', 'buy', 'milk'], env);
+      run(root, 'node', ['todo.mjs', 'add', 'walk'], env);
+      run(root, 'node', ['todo.mjs', 'done', '1'], env);
+      const list = run(root, 'node', ['todo.mjs', 'list'], env);
+      const lines = list.out.trim().split('\n').map((l) => l.trim());
+      if (lines[0] !== '1. [x] buy milk' || lines[1] !== '2. [ ] walk') return { ok: false, detail: `list output wrong: ${JSON.stringify(list.out).slice(0, 160)}` };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const pkgPath = path.join(root, 'package.json');
+    if (!existsSync(pkgPath) || !JSON.parse(readFileSync(pkgPath, 'utf8')).scripts?.test) return { ok: false, detail: 'no package.json test script' };
+    const tests = run(root, 'npm', ['test', '--silent']);
+    return tests.code === 0 ? { ok: true, detail: 'CLI behaves to spec and its tests pass' } : { ok: false, detail: 'its own tests fail' };
+  },
+};
+
+export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch];
