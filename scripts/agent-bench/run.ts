@@ -18,6 +18,8 @@ import { TASKS, type BenchRun, type BenchTask, type Grade } from './tasks';
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
 const FIXTURE_BASE = path.join(os.homedir(), 'Downloads', 'codoptic-agent-bench');
+/** Runs with different labels get their own fixture folders, so two benches can run at once. */
+let fixtureGroup = '';
 /** Steps the runtime emits as tool events before the model's first turn; not model tool calls. */
 const INTERNAL_STEPS = new Set(['classify_task', 'load_project_rules', 'load_project_memories', 'context_graph', 'validation_strategy', 'knowledge_graph', 'build_context', 'plan_validation']);
 
@@ -95,7 +97,7 @@ interface TaskResult {
 }
 
 async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds: ReturnType<typeof resolveEvalCreds>): Promise<TaskResult> {
-  const root = path.join(FIXTURE_BASE, task.id);
+  const root = path.join(FIXTURE_BASE, fixtureGroup, task.id);
   createTaskFixture(task, root);
   const body: AgentRequestBody = {
     sessionId: `bench-${task.id}-${Date.now()}`,
@@ -192,6 +194,7 @@ async function main() {
   const wanted = flag('--task')?.split(',');
   const repeat = Number(flag('--repeat') ?? '1');
   const label = flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-');
+  fixtureGroup = label.replace(/[^A-Za-z0-9._-]+/g, '-');
   const creds = resolveEvalCreds(REPO_ROOT, flag('--provider') ?? 'freerouter');
   const tasks = wanted ? TASKS.filter((task) => wanted.includes(task.id)) : TASKS;
   const concurrency = Math.max(1, Number(flag('--concurrency') ?? '1'));
