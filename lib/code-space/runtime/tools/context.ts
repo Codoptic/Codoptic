@@ -1,0 +1,124 @@
+import { type FileCheckpoint } from '../checkpointManager';
+import { type AutonomyLevel } from '@/lib/code-space/domain';
+import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { type AgentEventType } from '../events';
+import {
+  type PatchHistoryEntry,
+  type ImplementationContract,
+  type CodeSpaceClarifyingQuestion,
+} from '@/lib/code-space/core';
+import { type AgentArtifact } from '@/lib/code-space/agent/artifacts';
+import { type SubagentSpawnRequest, type SubagentResult } from '../subagentRunner';
+import { type ContextLedger } from '../contextLedger';
+import { type RuntimeScaleProfile } from '../scaleProfile';
+import { BrowserController } from '../browserController';
+import { ToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+
+export interface LedgerEntry {
+  beforeContent: string;
+  afterContent: string;
+  deleted: boolean;
+  existedBefore: boolean;
+}
+
+export interface ToolExecutionResult {
+  content: string;
+  isError?: boolean;
+  /** Failed validation/test/lint commands are feedback for the agent, not terminal user errors. */
+  recoverable?: boolean;
+  command?: string;
+  artifactId?: string;
+  parked?: boolean;
+}
+
+export interface RecoverableToolFailure {
+  tool: string;
+  command: string;
+  artifactId?: string;
+  output: string;
+  at: number;
+}
+
+export type EditFailureCode =
+  | 'SEARCH_NOT_FOUND'
+  | 'SEARCH_NOT_UNIQUE'
+  | 'SYNTAX_ERROR'
+  | 'AST_PREVALIDATION_FAILED';
+
+export interface EditFailure {
+  code: EditFailureCode;
+  message: string;
+  line?: number;
+  at: number;
+}
+
+/** Persisted checkpoint plus a hook so the runtime can record it to the store. */
+export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void>;
+
+export interface CodeAgentContext {
+  root: string;
+  runId: string;
+  projectId: string;
+  sessionId: string;
+  autonomy: AutonomyLevel;
+  emit: (event: AgentSSEEvent) => void | Promise<void>;
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
+  /** Original → latest content per touched path; powers the final cumulative diff. */
+  ledger: Map<string, LedgerEntry>;
+  /** Immutable per-edit history for Cursor-like live patch cards. */
+  patchHistory?: PatchHistoryEntry[];
+  /** Requirement coverage ledger for build-from-plan and large implementation runs. */
+  implementationContract?: ImplementationContract;
+  /** Paths proposed (but NOT written) under suggest_only autonomy — pending user accept/reject. */
+  proposedFiles: Set<string>;
+  /** Directories intentionally created without tracked file content during this run. */
+  createdDirectories?: Set<string>;
+  /** Latest proposed before/after per path (suggest_only); used for final pre-completion validation. */
+  proposedLedger: Map<
+    string,
+    Pick<LedgerEntry, 'beforeContent' | 'afterContent' | 'existedBefore'>
+  >;
+  /** Recoverable edit_file failures per path — cleared when a working edit lands. */
+  editFailures: Map<string, EditFailure[]>;
+  /** Recoverable failed validation/terminal commands that must be fixed and re-run before completion. */
+  recoverableFailures?: Map<string, RecoverableToolFailure>;
+  /** Files the model has read this run. */
+  readFiles: Set<string>;
+  /** Artifacts produced during the run, keyed by artifactId. */
+  artifacts: Map<string, AgentArtifact>;
+  /** Checkpoints captured during the run (per edit_file apply). */
+  checkpoints: FileCheckpoint[];
+  /** Plan mode: clarifying questions the model asked (terminal — pauses the run). */
+  planClarification?: { questions: CodeSpaceClarifyingQuestion[] };
+  /** Plan mode: the finalized plan artifact the model authored (terminal). */
+  planArtifactRequest?: {
+    planMarkdown: string;
+    summary: string;
+    inspectedFiles: string[];
+    status: 'ready' | 'needs_review';
+  };
+  /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */
+  spawnSubagent?: (request: SubagentSpawnRequest) => Promise<SubagentResult>;
+  /** Durable memory update proposals captured during this run; never written directly. */
+  memoryUpdateProposals?: Array<{ path: string; content: string; reason: string }>;
+  contextLedger?: ContextLedger;
+  scaleProfile?: RuntimeScaleProfile;
+  browser?: BrowserController;
+  registry: ToolRegistry;
+  permission: PermissionManager;
+  terminal: TerminalRunner;
+  onCheckpoint?: CheckpointSink;
+  signal?: AbortSignal;
+  todoBoard?: import('../todoBoard').TodoBoard;
+  readHashes?: Map<string, string>;
+  permissionMode?: 'ask' | 'plan' | 'code';
+  persistWorkGraph?: (packages: import('../agentOrchestrator').WorkPackage[]) => Promise<string>;
+  writeAllowlist?: string[];
+  frozenTestRoots?: string[];
+  spendMeter?: import('../spendMeter').SpendMeter;
+  onBeforeCompact?: () => Promise<void>;
+  userHooks?: import('../userHooks').UserHooksConfig;
+  planSnapshotHash?: string;
+}

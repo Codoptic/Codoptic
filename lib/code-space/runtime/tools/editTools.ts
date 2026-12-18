@@ -1,0 +1,740 @@
+import {
+  applyGroupedEditBlocks,
+  validateSyntaxLightweight,
+  createUnifiedDiff,
+  type EditBlockDiagnostic,
+  type EditBlock,
+} from '@/lib/code-space/agent/editBlocks';
+import { normalizeContextPath, isUnderPath, safeReadTextFile } from '../repoMap';
+import { type PatchHistoryEntry } from '@/lib/code-space/core';
+import { addPatchCoverage } from '../implementationContract';
+import { type ToolCall } from '@/lib/agent/providers';
+import { hashContent } from '../patchReview';
+import {
+  isSuggestOnlySelectiveWritePath,
+  formatAutonomyBlockedToolMessage,
+  isAutonomyPolicyFailureRecoverable,
+} from '../autonomyPolicy';
+import { applyPatchFiles, PatchApplyError } from '../patchApply';
+import { parseLintOutput } from '../lintService';
+import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { loadFileCheckpoint, restoreFileCheckpoint } from '../checkpointManager';
+import { CodeAgentContext, EditFailure, EditFailureCode, ToolExecutionResult } from './context';
+import { clip, locateSearchAnchor, str } from './shared';
+import type { ToolHost } from './host';
+
+export function formatEditDiagnostics(diagnostics: EditBlockDiagnostic[]): string {
+  return diagnostics
+    .map(
+      (diagnostic) =>
+        `- ${diagnostic.path} [${diagnostic.code}]${diagnostic.line ? ` line ${diagnostic.line}` : ''}: ${diagnostic.message}`,
+    )
+    .join('\n');
+}
+
+export function toEditFailureCode(code: EditBlockDiagnostic['code']): EditFailureCode | null {
+  if (code === 'SEARCH_NOT_FOUND' || code === 'SEARCH_NOT_UNIQUE' || code === 'SYNTAX_ERROR')
+    return code;
+  return null;
+}
+
+export function recordEditFailures(
+  ctx: CodeAgentContext,
+  filePath: string,
+  failures: EditFailure[],
+): void {
+  if (!failures.length) return;
+  const normalized = normalizeContextPath(filePath);
+  const existing = ctx.editFailures.get(normalized) ?? [];
+  ctx.editFailures.set(normalized, [...existing, ...failures]);
+}
+
+export function clearEditFailures(ctx: CodeAgentContext, filePath: string): void {
+  ctx.editFailures.delete(normalizeContextPath(filePath));
+}
+
+export function buildReadWindow(
+  content: string,
+  centerLine: number,
+  radius = 12,
+): { start: number; end: number; text: string } {
+  const lines = content.split('\n');
+  const safeCenter = Math.max(1, Math.min(centerLine, lines.length || 1));
+  const start = Math.max(1, safeCenter - radius);
+  const end = Math.min(lines.length || 1, safeCenter + radius);
+  const numbered = lines
+    .slice(start - 1, end)
+    .map((line, index) => `${start + index}\t${line}`)
+    .join('\n');
+  return { start, end, text: numbered };
+}
+
+export function buildRepairProtocol(filePath: string, allowFullFileFallback = false): string {
+  const steps = [
+    'Repair protocol:',
+    '1. Use a smaller SEARCH that copies these lines exactly.',
+    '2. Match existing indentation depth (Python: keep block-relative indent).',
+    `3. Re-issue edit_file on ${filePath}. Do NOT call attempt_completion until this file's edit succeeds.`,
+  ];
+  if (allowFullFileFallback) {
+    steps.push(
+      '4. Repeated exact-match failures detected: you may replace the entire current file content as SEARCH and the complete corrected file as REPLACE.',
+    );
+  }
+  return steps.join('\n');
+}
+
+export function inferFailureCenterLine(
+  content: string,
+  failure: EditFailure,
+  search?: string,
+): number {
+  if (failure.line) return failure.line;
+  if (search && (failure.code === 'SEARCH_NOT_FOUND' || failure.code === 'SEARCH_NOT_UNIQUE')) {
+    const anchor = locateSearchAnchor(content, search);
+    if (anchor) return anchor;
+  }
+  const lines = content.split('\n');
+  return Math.max(1, Math.ceil(lines.length / 2));
+}
+
+export function buildEditFailureResponse(
+  headline: string,
+  diagnostics: EditBlockDiagnostic[],
+  currentFiles: Record<string, string>,
+  edits: EditBlock[],
+  repeatedFailureCount = 0,
+): string {
+  const detail = formatEditDiagnostics(diagnostics);
+  const primary = diagnostics[0];
+  if (!primary) return `${headline}\n${detail}`;
+
+  const normalized = normalizeContextPath(primary.path);
+  const content = currentFiles[normalized] ?? '';
+  const relatedEdit = edits.find((edit) => normalizeContextPath(edit.path) === normalized);
+  const failureCode = toEditFailureCode(primary.code) ?? 'SYNTAX_ERROR';
+  const failure: EditFailure = {
+    code: failureCode,
+    message: primary.message,
+    line: primary.line,
+    at: Date.now(),
+  };
+  const center = inferFailureCenterLine(content, failure, relatedEdit?.search);
+  const window = buildReadWindow(content, center);
+  return clip(
+    [
+      headline,
+      detail,
+      '',
+      `Current state of ${normalized} around the failing region (lines ${window.start}-${window.end}):`,
+      window.text,
+      '',
+      buildRepairProtocol(
+        normalized,
+        repeatedFailureCount >= 2 &&
+          (failureCode === 'SEARCH_NOT_FOUND' || failureCode === 'SEARCH_NOT_UNIQUE'),
+      ),
+    ].join('\n'),
+  );
+}
+
+export function diffStats(diff: string): { added: number; removed: number; hunks: number } {
+  let added = 0;
+  let removed = 0;
+  let hunks = 0;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('@@')) hunks += 1;
+    else if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
+    else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
+  }
+  return { added, removed, hunks: Math.max(1, hunks) };
+}
+
+export function createPatchHistoryEntry(
+  ctx: CodeAgentContext,
+  input: Omit<PatchHistoryEntry, 'patchId' | 'batchId' | 'createdAt'>,
+): PatchHistoryEntry {
+  const createdAt = Date.now();
+  const index = (ctx.patchHistory?.length ?? 0) + 1;
+  return {
+    ...input,
+    patchId: `patch:${ctx.runId}:${index}`,
+    batchId: `batch:${ctx.runId}:${index}`,
+    createdAt,
+  };
+}
+
+export async function recordPatchHistory(
+  ctx: CodeAgentContext,
+  patch: PatchHistoryEntry,
+): Promise<void> {
+  if (!ctx.patchHistory) ctx.patchHistory = [];
+  ctx.patchHistory.push(patch);
+  ctx.implementationContract = addPatchCoverage(ctx.implementationContract, patch);
+  await ctx.emit({ type: 'patch_history', patch });
+  if (ctx.implementationContract) {
+    await ctx.emit({ type: 'coverage_updated', contract: ctx.implementationContract });
+  }
+  await ctx.emitRuntime('patch.proposed', {
+    patchId: patch.patchId,
+    batchId: patch.batchId,
+    path: patch.filePath,
+    mode: patch.mode,
+    status: patch.status,
+    added: patch.added,
+    removed: patch.removed,
+    hunks: patch.hunks,
+  });
+}
+
+export function windowAroundChange(filePath: string, after: string, before: string): string {
+  const afterLines = after.split('\n');
+  const beforeLines = before.split('\n');
+  let start = 0;
+  while (
+    start < afterLines.length &&
+    start < beforeLines.length &&
+    afterLines[start] === beforeLines[start]
+  )
+    start += 1;
+  const from = Math.max(0, start - 8);
+  const to = Math.min(afterLines.length, start + 92);
+  const numbered = afterLines
+    .slice(from, to)
+    .map((line, offset) => `${from + offset + 1}: ${line}`)
+    .join('\n');
+  return `${filePath} (window ${from + 1}-${to}):\n${numbered}`;
+}
+
+export function writeThisMode(applyToDisk: boolean, filePath: string): PatchHistoryEntry['mode'] {
+  if (filePath.startsWith('.agent/tests/')) return 'repaired';
+  return applyToDisk ? 'applied' : 'proposed';
+}
+
+export async function editFile(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const rawEdits = Array.isArray(call.input.edits) ? call.input.edits : [];
+  const edits: EditBlock[] = rawEdits
+    .filter((edit): edit is Record<string, unknown> => Boolean(edit) && typeof edit === 'object')
+    .map((edit) => ({
+      path: str(edit.path),
+      search: str(edit.search),
+      replace: str(edit.replace),
+      reason: str(edit.reason) || 'Code edit',
+    }))
+    .filter((edit) => edit.path);
+  if (!edits.length) {
+    // A string that is not valid JSON (usually a replace body with unescaped quotes or newlines) reached
+    // here as an empty list and the model was told only that the array was missing, so it resent the
+    // same broken string. Say what actually arrived.
+    const detail =
+      typeof call.input.edits === 'string'
+        ? ' The "edits" value arrived as a string that is not valid JSON: send it as a real array of objects, not a JSON-encoded string.'
+        : '';
+    return {
+      content: `edit_file requires a non-empty "edits" array of {path, search, replace, reason}.${detail}`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+
+  // Build current content per file. Overlay: when this run already proposed (but did not write)
+  // changes to a file, baseline new edits off the latest proposed content so sequential proposals
+  // to the same file stack cumulatively instead of each baselining off the original disk.
+  const uniquePaths = Array.from(new Set(edits.map((edit) => normalizeContextPath(edit.path))));
+  const currentFiles: Record<string, string> = {};
+  const existedBefore: Record<string, boolean> = {};
+  for (const filePath of uniquePaths) {
+    if (
+      ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath)) &&
+      !ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed))
+    ) {
+      return {
+        content: `Frozen test path ${filePath} cannot be edited by the implementer. Amend the spec instead.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
+    if (
+      ctx.writeAllowlist?.length &&
+      !ctx.writeAllowlist.some((allowed) => isUnderPath(filePath, allowed))
+    ) {
+      return { content: `Write allowlist rejected ${filePath}.`, isError: true, recoverable: true };
+    }
+    const proposed = ctx.proposedLedger.get(filePath);
+    if (proposed) {
+      currentFiles[filePath] = proposed.afterContent;
+      existedBefore[filePath] = true;
+      continue;
+    }
+    const disk = await safeReadTextFile(ctx.root, filePath);
+    currentFiles[filePath] = disk ?? '';
+    existedBefore[filePath] = disk != null;
+    // A file that no longer exists cannot be stale: an `rm` through run_command left the earlier read
+    // hash behind, and every attempt to recreate the file then failed STALE_FILE against the hash of ''.
+    if (disk == null) ctx.readHashes?.delete(filePath);
+    try {
+      const { assertFreshHash } = await import('../fileFreshness');
+      assertFreshHash(ctx.readHashes?.get(filePath), hashContent(disk ?? ''), filePath);
+    } catch (error) {
+      return {
+        content: error instanceof Error ? error.message : String(error),
+        isError: true,
+        recoverable: true,
+      };
+    }
+  }
+
+  const grouped = applyGroupedEditBlocks(currentFiles, edits, { existingFiles: existedBefore });
+  if (!grouped.ok) {
+    for (const diagnostic of grouped.diagnostics) {
+      const code = toEditFailureCode(diagnostic.code);
+      if (!code) continue;
+      recordEditFailures(ctx, diagnostic.path, [
+        {
+          code,
+          message: diagnostic.message,
+          line: diagnostic.line,
+          at: Date.now(),
+        },
+      ]);
+    }
+    const primaryPath = normalizeContextPath(grouped.diagnostics[0]?.path ?? '');
+    const repeatedFailureCount = primaryPath ? (ctx.editFailures.get(primaryPath)?.length ?? 0) : 0;
+    return {
+      content: buildEditFailureResponse(
+        'edit_file could not apply cleanly. Fix and retry:',
+        grouped.diagnostics,
+        currentFiles,
+        edits,
+        repeatedFailureCount,
+      ),
+      isError: true,
+      recoverable: true,
+    };
+  }
+
+  // Root Cause vs Logic: suggest_only used to emit diff_proposed without the same syntax gate as
+  // applyPatchFiles, so users hit AST_PREVALIDATION_FAILED on accept. Validate every preview here
+  // (auto-apply and propose paths) before surfacing or writing.
+  const syntaxDiagnostics = grouped.previews.flatMap((preview) =>
+    validateSyntaxLightweight(
+      preview.path,
+      preview.afterContent,
+      preview.beforeExists === false ? undefined : preview.beforeContent,
+    ),
+  );
+  if (syntaxDiagnostics.length) {
+    for (const diagnostic of syntaxDiagnostics) {
+      recordEditFailures(ctx, diagnostic.path, [
+        {
+          code: 'SYNTAX_ERROR',
+          message: diagnostic.message,
+          line: diagnostic.line,
+          at: Date.now(),
+        },
+      ]);
+    }
+    return {
+      content: buildEditFailureResponse(
+        'edit_file rejected: proposed content failed syntax pre-validation. Re-read the file, fix indentation/structure, and retry:',
+        syntaxDiagnostics,
+        Object.fromEntries(
+          grouped.previews.map((preview) => [
+            normalizeContextPath(preview.path),
+            preview.beforeContent,
+          ]),
+        ),
+        edits,
+      ),
+      isError: true,
+      recoverable: true,
+    };
+  }
+
+  const decision = host.decide('edit_file', ctx.autonomy);
+  let applyToDisk = decision.permission === 'auto';
+  if (!applyToDisk && decision.approvalRequired && ctx.autonomy !== 'suggest_only') {
+    const parked = await host.parkApproval(call, ctx, 'edit_file', decision.reason);
+    if (parked) return parked;
+    applyToDisk = true;
+  }
+
+  // Root Cause vs Logic (H8): each file used to be written by its own applyPatchFiles call, so a
+  // conflict on the second file returned an error after the first was already on disk. Every
+  // file this call writes now goes through one all-or-nothing apply before any bookkeeping.
+  const writePreviews = grouped.previews.filter((preview) => {
+    const normalized = normalizeContextPath(preview.path);
+    return applyToDisk || isSuggestOnlySelectiveWritePath(normalized);
+  });
+  if (writePreviews.length) {
+    const writePaths = writePreviews.map((preview) => normalizeContextPath(preview.path));
+    try {
+      const result = await applyPatchFiles({
+        root: ctx.root,
+        projectId: ctx.projectId,
+        runId: ctx.runId,
+        patchId: `patch:${ctx.runId}:${writePaths.join(',')}`,
+        files: writePreviews.map((preview) => ({
+          path: normalizeContextPath(preview.path),
+          beforeContent: preview.beforeContent,
+          afterContent: preview.afterContent,
+          existedBefore: preview.beforeExists,
+        })),
+      });
+      if (result.checkpoint) {
+        ctx.checkpoints.push(result.checkpoint);
+        await ctx.onCheckpoint?.(result.checkpoint);
+        await ctx.emitRuntime('checkpoint.created', {
+          checkpointId: result.checkpoint.id,
+          files: result.checkpoint.files.map((file) => file.path),
+        });
+      }
+    } catch (error) {
+      if (error instanceof PatchApplyError) {
+        const label = writePaths.join(', ');
+        if (error.code === 'AST_PREVALIDATION_FAILED') {
+          const details = error.details as { diagnostics?: EditBlockDiagnostic[] } | undefined;
+          const patchDiagnostics = details?.diagnostics ?? [];
+          for (const diagnostic of patchDiagnostics) {
+            recordEditFailures(ctx, diagnostic.path || writePaths[0]!, [
+              {
+                code: 'AST_PREVALIDATION_FAILED',
+                message: diagnostic.message,
+                line: diagnostic.line,
+                at: Date.now(),
+              },
+            ]);
+          }
+          if (patchDiagnostics.length) {
+            return {
+              content: buildEditFailureResponse(
+                `edit_file write rejected for ${label} [${error.code}]: ${error.message} Nothing was written. Re-read the file and regenerate the edit.`,
+                patchDiagnostics,
+                currentFiles,
+                edits,
+              ),
+              isError: true,
+            };
+          }
+        }
+        for (const filePath of writePaths) {
+          recordEditFailures(ctx, filePath, [
+            { code: 'AST_PREVALIDATION_FAILED', message: error.message, at: Date.now() },
+          ]);
+        }
+        return {
+          content: `edit_file write rejected for ${label} [${error.code}]: ${error.message} No file from this call was written. Re-read the files and regenerate the edit.`,
+          isError: true,
+          recoverable: error.code !== 'INVALID_PATH',
+        };
+      }
+      throw error;
+    }
+  }
+
+  const applied: string[] = [];
+  for (const preview of grouped.previews) {
+    const normalized = normalizeContextPath(preview.path);
+    const stats = diffStats(preview.unifiedDiff);
+    const patch = createPatchHistoryEntry(ctx, {
+      filePath: normalized,
+      mode: writeThisMode(applyToDisk, normalized),
+      status: applyToDisk || isSuggestOnlySelectiveWritePath(normalized) ? 'applied' : 'pending',
+      diff: preview.unifiedDiff,
+      explanation: preview.explanation,
+      added: stats.added,
+      removed: stats.removed,
+      hunks: stats.hunks,
+    });
+    // The verifier/test-writer may always write ephemeral test scripts under .agent/tests/, even
+    // under suggest_only — they are throwaway artifacts, never user source files.
+    const writeThisFile = applyToDisk || isSuggestOnlySelectiveWritePath(normalized);
+    if (!writeThisFile) {
+      await recordPatchHistory(ctx, patch);
+      // suggest_only / approval_required → propose, do not write. Keep one cumulative proposal per
+      // file: baseline against the true disk original (the first proposal's beforeContent), and
+      // record the latest cumulative afterContent. The stable diffId lets the UI replace the prior
+      // card instead of stacking, so applying it sends original→cumulative and never conflicts.
+      const existing = ctx.proposedLedger.get(normalized);
+      const originalBefore = existing ? existing.beforeContent : preview.beforeContent;
+      const originalExisted = existing ? existing.existedBefore : preview.beforeExists;
+      const cumulativeDiff = createUnifiedDiff(normalized, originalBefore, preview.afterContent);
+      await ctx.emit({
+        type: 'diff_proposed',
+        diffId: `patch:${ctx.runId}:${normalized}`,
+        patchId: patch.patchId,
+        batchId: patch.batchId,
+        filePath: normalized,
+        oldContent: originalBefore,
+        newContent: preview.afterContent,
+        explanation: preview.explanation,
+        unifiedDiff: cumulativeDiff,
+        autoApplied: false,
+        added: stats.added,
+        removed: stats.removed,
+        hunks: stats.hunks,
+      });
+      ctx.proposedFiles.add(normalized);
+      ctx.proposedLedger.set(normalized, {
+        beforeContent: originalBefore,
+        afterContent: preview.afterContent,
+        existedBefore: originalExisted,
+      });
+      clearEditFailures(ctx, normalized);
+      if (decision.approvalRequired)
+        await ctx.emitRuntime('tool.approval.required', {
+          tool: 'edit_file',
+          path: normalized,
+          reason: decision.reason,
+        });
+      continue;
+    }
+
+    clearEditFailures(ctx, normalized);
+
+    const existing = ctx.ledger.get(normalized);
+    const original = existing ? existing.beforeContent : preview.beforeContent;
+    ctx.ledger.set(normalized, {
+      beforeContent: original,
+      afterContent: preview.afterContent,
+      deleted: false,
+      existedBefore: existing ? existing.existedBefore : preview.beforeExists,
+    });
+    // M5: the agent's own write is fresh content; without this the next edit failed STALE_FILE.
+    ctx.readHashes ??= new Map();
+    ctx.readHashes.set(normalized, hashContent(preview.afterContent));
+    applied.push(normalized);
+    await recordPatchHistory(ctx, patch);
+    await ctx.emit({
+      type: 'file_applied',
+      filePath: normalized,
+      beforeContent: original,
+      afterContent: preview.afterContent,
+      explanation: preview.explanation,
+      unifiedDiff: preview.unifiedDiff,
+      hash: hashContent(preview.afterContent),
+      patchId: patch.patchId,
+      batchId: patch.batchId,
+      added: patch.added,
+      removed: patch.removed,
+      hunks: patch.hunks,
+    });
+    await ctx.emitRuntime(existedBefore[normalized] ? 'file.updated' : 'file.created', {
+      path: normalized,
+    });
+    await ctx.emit({
+      type: 'lint_errors',
+      filePath: normalized,
+      errors: parseLintOutput(preview.afterContent, normalized),
+    });
+  }
+
+  if (!applied.length) {
+    return {
+      content: `Proposed ${grouped.previews.length} edit(s) for review (autonomy "${ctx.autonomy}" does not auto-apply source files). Not written to disk — use read_file to see pending proposed content.`,
+    };
+  }
+  const windows = grouped.previews
+    .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+    .map((preview) =>
+      windowAroundChange(preview.path, preview.afterContent, preview.beforeContent),
+    );
+  const typeNotes = grouped.previews
+    .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+    .map((preview) =>
+      formatTypeIssues(
+        normalizeContextPath(preview.path),
+        newTypeErrors(
+          ctx.root,
+          normalizeContextPath(preview.path),
+          preview.beforeExists === false ? undefined : preview.beforeContent,
+          preview.afterContent,
+        ),
+      ),
+    )
+    .filter(Boolean);
+  const typeBlock = typeNotes.length ? `\n\n${typeNotes.join('\n')}` : '';
+  return {
+    content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
+  };
+}
+
+export async function createFiles(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const rawFiles = Array.isArray(call.input.files) ? call.input.files : [];
+  const files = rawFiles
+    .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
+    .map((file) => ({
+      path: normalizeContextPath(str(file.path)),
+      content: str(file.content),
+      reason: str(file.reason) || 'Create file',
+    }))
+    .filter((file) => file.path);
+  if (!files.length)
+    return {
+      content: 'create_files requires a non-empty "files" array of {path, content, reason}.',
+      isError: true,
+      recoverable: true,
+    };
+
+  const seen = new Set<string>();
+  for (const file of files) {
+    if (seen.has(file.path))
+      return {
+        content: `create_files received duplicate path: ${file.path}`,
+        isError: true,
+        recoverable: true,
+      };
+    seen.add(file.path);
+    if (
+      ctx.proposedLedger.has(file.path) ||
+      (await safeReadTextFile(ctx.root, file.path)) != null
+    ) {
+      return {
+        content: `create_files refused to overwrite existing file: ${file.path}. Change it with edit_file: a SEARCH block that is a few exact lines from the current file, and a REPLACE with the new lines. Do not delete the file to recreate it.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
+  }
+
+  return editFile(
+    host,
+    {
+      ...call,
+      name: 'edit_file',
+      input: {
+        edits: files.map((file) => ({
+          path: file.path,
+          search: '',
+          replace: file.content,
+          reason: file.reason,
+        })),
+      },
+    },
+    ctx,
+  );
+}
+
+export async function createDirectory(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const target = normalizeContextPath(str(call.input.path));
+  if (!target || target === '.')
+    return {
+      content: 'create_directory requires a non-root workspace-relative path.',
+      isError: true,
+      recoverable: true,
+    };
+  const trackInGit = call.input.trackInGit !== false;
+  const reason = str(call.input.reason) || 'Create directory';
+  if (trackInGit) {
+    return createFiles(
+      host,
+      {
+        ...call,
+        name: 'create_files',
+        input: {
+          files: [
+            {
+              path: `${target}/.gitkeep`,
+              content: '',
+              reason: `${reason} (track directory in git)`,
+            },
+          ],
+        },
+      },
+      ctx,
+    );
+  }
+
+  const decision = host.decide('create_directory', ctx.autonomy);
+  if (decision.permission === 'blocked') {
+    return {
+      content: formatAutonomyBlockedToolMessage('create_directory', ctx.autonomy, decision.reason),
+      isError: true,
+      recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
+    };
+  }
+  if (decision.permission === 'approval_required') {
+    const parked = await host.parkApproval(call, ctx, 'create_directory', decision.reason);
+    if (parked) return parked;
+  }
+
+  const dir = path.resolve(ctx.root, target);
+  if (dir !== ctx.root && !dir.startsWith(`${ctx.root}${path.sep}`)) {
+    return {
+      content: 'create_directory path escapes workspace root.',
+      isError: true,
+      recoverable: true,
+    };
+  }
+  await fs.mkdir(dir, { recursive: true });
+  ctx.createdDirectories ??= new Set<string>();
+  ctx.createdDirectories.add(target);
+  await ctx.emitRuntime('directory.created', { path: target, trackedInGit: false });
+  return { content: `Created untracked directory: ${target}` };
+}
+
+export async function restoreCheckpoint(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const ref = str(call.input.checkpointRef);
+  const checkpoint = ctx.checkpoints.find((entry) => entry.id === ref);
+  if (!checkpoint) return { content: `Unknown checkpointRef: ${ref}`, isError: true };
+  const decision = host.decide('restore_checkpoint', ctx.autonomy);
+  if (decision.permission === 'blocked') {
+    return {
+      content: formatAutonomyBlockedToolMessage(
+        'restore_checkpoint',
+        ctx.autonomy,
+        decision.reason,
+      ),
+      isError: true,
+      recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
+    };
+  }
+  if (decision.permission === 'approval_required') {
+    const parked = await host.parkApproval(call, ctx, 'restore_checkpoint', decision.reason);
+    if (parked) return parked;
+  }
+  const loaded = await loadFileCheckpoint(checkpoint.snapshotRef);
+  const files = await restoreFileCheckpoint(ctx.root, loaded);
+  for (const file of files) {
+    const normalized = normalizeContextPath(file);
+    const snapshot = loaded.files.find((entry) => normalizeContextPath(entry.path) === normalized);
+    const existing = ctx.ledger.get(normalized);
+    if (existing) {
+      // Roll the ledger's "latest" back to this checkpoint's snapshot content.
+      ctx.ledger.set(normalized, {
+        ...existing,
+        afterContent: snapshot?.content ?? existing.beforeContent,
+        deleted: snapshot ? !snapshot.existed : existing.deleted,
+      });
+    }
+    await ctx.emit({
+      type: 'file_applied',
+      filePath: normalized,
+      beforeContent: existing?.beforeContent ?? '',
+      afterContent: snapshot?.content ?? '',
+      explanation: `Restored from checkpoint ${ref}`,
+      unifiedDiff: '',
+      hash: hashContent(snapshot?.content ?? ''),
+    });
+  }
+  await ctx.emitRuntime('checkpoint.restored', { checkpointId: ref, files });
+  return { content: `Restored ${files.length} file(s) from ${ref}: ${files.join(', ')}` };
+}

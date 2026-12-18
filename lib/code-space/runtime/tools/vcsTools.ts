@@ -1,0 +1,70 @@
+import { type ToolCall } from '@/lib/agent/providers';
+import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
+import { git } from './readTools';
+import { CodeAgentContext, ToolExecutionResult } from './context';
+import { str } from './shared';
+import type { ToolHost } from './host';
+
+export async function gitCommit(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const message = str(call.input.message);
+  if (!message) return { content: 'git_commit requires message.', isError: true };
+  const decision = host.decide('run_command', ctx.autonomy);
+  if (decision.permission === 'blocked')
+    return {
+      content: formatAutonomyBlockedToolMessage('git_commit', ctx.autonomy, decision.reason),
+      isError: true,
+    };
+  if (decision.permission === 'approval_required') {
+    const parked = await host.parkApproval(call, ctx, 'git_commit', decision.reason);
+    if (parked) return parked;
+  }
+  await git(host, ['add', '-A'], ctx);
+  return git(host, ['commit', '-m', message], ctx);
+}
+
+export async function createPullRequest(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const decision = host.decide('run_command', ctx.autonomy);
+  if (decision.permission === 'blocked')
+    return {
+      content: formatAutonomyBlockedToolMessage(
+        'create_pull_request',
+        ctx.autonomy,
+        decision.reason,
+      ),
+      isError: true,
+    };
+  if (decision.permission === 'approval_required') {
+    const parked = await host.parkApproval(call, ctx, 'create_pull_request', decision.reason);
+    if (parked) return parked;
+  }
+  return git(host, ['push', '-u', 'origin', 'HEAD'], ctx).then(async (push) => {
+    if (push.isError) return push;
+    const title = str(call.input.title);
+    const body = str(call.input.body);
+    return ctx.terminal
+      .run(
+        {
+          kind: 'shell',
+          command: 'gh',
+          args: ['pr', 'create', '--title', title, '--body', body || title],
+          cwd: ctx.root,
+          reason: 'Create pull request.',
+          timeoutMs: 60_000,
+        },
+        ctx.root,
+        ctx.signal,
+      )
+      .then((result) => ({
+        content: result.output || 'gh pr create completed.',
+        isError: result.status === 'failed',
+      }));
+  });
+}

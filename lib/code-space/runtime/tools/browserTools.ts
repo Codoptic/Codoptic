@@ -1,0 +1,244 @@
+import { BrowserController } from '../browserController';
+import { type ToolCall } from '@/lib/agent/providers';
+import { type AgentArtifact } from '@/lib/code-space/agent/artifacts';
+import { CodeAgentContext, ToolExecutionResult } from './context';
+import { clip, str } from './shared';
+import type { ToolHost } from './host';
+
+export function formatBrowserDiagnostics(
+  consoleMessages: string[],
+  networkErrors: string[],
+): string {
+  return [
+    `consoleMessages: ${consoleMessages.length}`,
+    ...consoleMessages.slice(-10).map((message) => `console: ${message}`),
+    `networkErrors: ${networkErrors.length}`,
+    ...networkErrors.slice(-10).map((message) => `network: ${message}`),
+  ].join('\n');
+}
+
+export function browser(host: ToolHost, ctx: CodeAgentContext): BrowserController {
+  if (!ctx.browser) ctx.browser = new BrowserController();
+  return ctx.browser;
+}
+
+export function browserDecision(
+  host: ToolHost,
+  toolName: string,
+  ctx: CodeAgentContext,
+): ToolExecutionResult | null {
+  const decision = host.decide(toolName, ctx.autonomy);
+  if (decision.permission !== 'auto')
+    return {
+      content: `${toolName} requires approval under autonomy "${ctx.autonomy}". ${decision.reason}`,
+      isError: true,
+    };
+  return null;
+}
+
+export async function browserOpen(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const toolName = call.name === 'browser_preview_check' ? 'browser_preview_check' : 'browser_open';
+  const gated = browserDecision(host, toolName, ctx);
+  if (gated) return gated;
+  const url = str(call.input.url);
+  if (!url) return { content: `${toolName} requires url.`, isError: true, recoverable: true };
+  await ctx.emitRuntime('browser.preview.started', { url, scenario: str(call.input.scenario) });
+  const snapshot = await browser(host, ctx).open({
+    root: ctx.root,
+    runId: ctx.runId,
+    url,
+    viewport: {
+      width: Number(call.input.width) || 1440,
+      height: Number(call.input.height) || 1000,
+    },
+  });
+  if (snapshot.screenshotArtifact) {
+    ctx.artifacts.set(snapshot.screenshotArtifact.artifactId, snapshot.screenshotArtifact);
+    ctx.contextLedger?.addArtifact('browser', snapshot.screenshotArtifact);
+    await ctx.emitRuntime('browser.screenshot.created', {
+      artifact: snapshot.screenshotArtifact,
+      url: snapshot.url,
+      title: snapshot.title,
+    });
+  }
+  return { content: formatBrowserSnapshot(host, snapshot) };
+}
+
+export async function browserClick(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const gated = browserDecision(host, 'browser_click', ctx);
+  if (gated) return gated;
+  const snapshot = await browser(host, ctx).click(
+    str(call.input.sessionId),
+    str(call.input.selector),
+  );
+  return snapshot
+    ? { content: formatBrowserSnapshot(host, snapshot) }
+    : {
+        content: `Unknown browser session: ${str(call.input.sessionId)}`,
+        isError: true,
+        recoverable: true,
+      };
+}
+
+export async function browserType(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const gated = browserDecision(host, 'browser_type', ctx);
+  if (gated) return gated;
+  const snapshot = await browser(host, ctx).type(
+    str(call.input.sessionId),
+    str(call.input.selector),
+    str(call.input.text),
+  );
+  return snapshot
+    ? { content: formatBrowserSnapshot(host, snapshot) }
+    : {
+        content: `Unknown browser session: ${str(call.input.sessionId)}`,
+        isError: true,
+        recoverable: true,
+      };
+}
+
+export async function browserScroll(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const gated = browserDecision(host, 'browser_scroll', ctx);
+  if (gated) return gated;
+  const snapshot = await browser(host, ctx).scroll(
+    str(call.input.sessionId),
+    Number(call.input.x) || 0,
+    Number(call.input.y) || 600,
+  );
+  return snapshot
+    ? { content: formatBrowserSnapshot(host, snapshot) }
+    : {
+        content: `Unknown browser session: ${str(call.input.sessionId)}`,
+        isError: true,
+        recoverable: true,
+      };
+}
+
+export async function browserScreenshot(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const gated = browserDecision(host, 'browser_screenshot', ctx);
+  if (gated) return gated;
+  const snapshot = await browser(host, ctx).screenshot(
+    ctx.root,
+    ctx.runId,
+    str(call.input.sessionId),
+    str(call.input.label) || 'screenshot',
+  );
+  if (!snapshot)
+    return {
+      content: `Unknown browser session: ${str(call.input.sessionId)}`,
+      isError: true,
+      recoverable: true,
+    };
+  if (snapshot.screenshotArtifact) {
+    ctx.artifacts.set(snapshot.screenshotArtifact.artifactId, snapshot.screenshotArtifact);
+    ctx.contextLedger?.addArtifact('browser', snapshot.screenshotArtifact);
+    await ctx.emitRuntime('browser.screenshot.created', {
+      artifact: snapshot.screenshotArtifact,
+      url: snapshot.url,
+      title: snapshot.title,
+    });
+  }
+  return { content: formatBrowserSnapshot(host, snapshot) };
+}
+
+export async function browserEval(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const gated = browserDecision(host, 'browser_eval', ctx);
+  if (gated) return gated;
+  const output = await browser(host, ctx).eval(
+    str(call.input.sessionId),
+    str(call.input.expression),
+  );
+  return output == null
+    ? {
+        content: `Unknown browser session: ${str(call.input.sessionId)}`,
+        isError: true,
+        recoverable: true,
+      }
+    : { content: clip(output) };
+}
+
+export async function browserConsole(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const snapshot = browser(host, ctx).console(str(call.input.sessionId));
+  if (!snapshot)
+    return {
+      content: `Unknown browser session: ${str(call.input.sessionId)}`,
+      isError: true,
+      recoverable: true,
+    };
+  for (const message of snapshot.consoleMessages.slice(-20))
+    await ctx.emitRuntime('browser.console.message', { message });
+  for (const message of snapshot.networkErrors.slice(-20))
+    await ctx.emitRuntime('browser.network.error', { message });
+  return {
+    content: clip(formatBrowserDiagnostics(snapshot.consoleMessages, snapshot.networkErrors)),
+  };
+}
+
+export async function browserClose(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const ok = await browser(host, ctx).close(str(call.input.sessionId));
+  return ok
+    ? { content: `Closed browser session ${str(call.input.sessionId)}.` }
+    : {
+        content: `Unknown browser session: ${str(call.input.sessionId)}`,
+        isError: true,
+        recoverable: true,
+      };
+}
+
+export function formatBrowserSnapshot(
+  host: ToolHost,
+  snapshot: {
+    sessionId: string;
+    url: string;
+    title: string;
+    consoleMessages: string[];
+    networkErrors: string[];
+    screenshotArtifact?: AgentArtifact;
+  },
+): string {
+  return clip(
+    [
+      `browserSessionId: ${snapshot.sessionId}`,
+      `title: ${snapshot.title || '(untitled)'}`,
+      `url: ${snapshot.url}`,
+      snapshot.screenshotArtifact
+        ? `screenshotArtifactId: ${snapshot.screenshotArtifact.artifactId}`
+        : '',
+      formatBrowserDiagnostics(snapshot.consoleMessages, snapshot.networkErrors),
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
+}

@@ -1,0 +1,258 @@
+import { type CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
+import { type ToolCall } from '@/lib/agent/providers';
+import { planContainsRequiredSections, REQUIRED_PLAN_SECTIONS } from '../planningEngine';
+import { readSkillBody } from '../skills';
+import { assertPersistableWorkPackage } from '../workGraphPolicy';
+import { buildAdvisorPacket } from '../roleRouting';
+import { clip, str } from './shared';
+import { CodeAgentContext, ToolExecutionResult } from './context';
+import type { ToolHost } from './host';
+
+/**
+ * Normalize a model-supplied clarifying question into the richer schema.
+ *
+ * Motivation vs Logic: industry-standard agents ask MCQs with a rationale and labeled
+ * options, not bare strings. We accept either `options:[{label,description}]` or legacy
+ * `choices:string[]`, and always populate `choices` (option labels) so older renderers and
+ * answer-parsing keep working.
+ */
+export function parseClarifyingQuestion(
+  entry: Record<string, unknown>,
+  id: string,
+): CodeSpaceClarifyingQuestion {
+  const rawOptions = Array.isArray(entry.options) ? entry.options : [];
+  const options = rawOptions
+    .map((option) => {
+      if (option && typeof option === 'object') {
+        const record = option as Record<string, unknown>;
+        const label = str(record.label) || str(record.value) || str(record.title);
+        return label ? { label, description: str(record.description) || undefined } : null;
+      }
+      return typeof option === 'string' && option ? { label: option } : null;
+    })
+    .filter((option): option is { label: string; description?: string } => Boolean(option));
+
+  const legacyChoices = Array.isArray(entry.choices)
+    ? entry.choices.filter((choice): choice is string => typeof choice === 'string')
+    : [];
+  const choices = options.length ? options.map((option) => option.label) : legacyChoices;
+
+  return {
+    id,
+    question: str(entry.question),
+    choices,
+    allowMultiple: entry.allowMultiple === true,
+    rationale: str(entry.rationale) || undefined,
+    options: options.length ? options : undefined,
+  };
+}
+
+/** Code-mode: delegate a subtask to an isolated subagent (wired by the runtime). */
+export async function spawnSubagentTool(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  if (!ctx.spawnSubagent)
+    return { content: 'Subagent spawning is not available in this run.', isError: true };
+  const role = str(call.input.role);
+  const task = str(call.input.task);
+  if (!role || !task)
+    return { content: 'spawn_subagent requires "role" and "task".', isError: true };
+  const allowedTools = Array.isArray(call.input.allowedTools)
+    ? call.input.allowedTools.filter((tool): tool is string => typeof tool === 'string')
+    : undefined;
+  const result = await ctx.spawnSubagent({
+    role,
+    task,
+    readOnly: call.input.readOnly === true ? true : undefined,
+    maxToolCalls: typeof call.input.maxToolCalls === 'number' ? call.input.maxToolCalls : undefined,
+    allowedTools,
+  });
+  return {
+    content: clip(
+      `[subagent:${result.role}] ${result.success ? 'completed' : 'incomplete'} (${result.toolCalls} turns)\n${result.summary}`,
+    ),
+    isError: !result.success,
+  };
+}
+
+/** Plan-mode terminal tool: record up to 6 clarifying questions (rationale + labeled options) and pause. */
+export function askClarifyingQuestions(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): ToolExecutionResult {
+  const raw = Array.isArray(call.input.questions) ? call.input.questions : [];
+  const questions: CodeSpaceClarifyingQuestion[] = raw
+    .filter(
+      (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object',
+    )
+    .slice(0, 6)
+    .map((entry, index) => parseClarifyingQuestion(entry, `clarify:${ctx.runId}:${index}`))
+    .filter((entry) => entry.question && entry.choices.length >= 2);
+  if (!questions.length) {
+    return {
+      content:
+        'ask_clarifying_questions requires a non-empty "questions" array. Each item needs {question, rationale, options:[{label,description}]} with at least 2 options so the user can pick.',
+      isError: true,
+    };
+  }
+  ctx.planClarification = { questions };
+  return {
+    content: `Recorded ${questions.length} clarifying question(s). Stop now — the run will pause for the user to answer.`,
+  };
+}
+
+/** Plan-mode terminal tool: validate and record the model-authored plan artifact. */
+export function writePlanArtifactTool(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): ToolExecutionResult {
+  const planMarkdown = str(call.input.planMarkdown);
+  if (!planMarkdown.trim())
+    return { content: 'write_plan_artifact requires non-empty "planMarkdown".', isError: true };
+  if (!planContainsRequiredSections(planMarkdown)) {
+    const missing = REQUIRED_PLAN_SECTIONS.filter(
+      (section) => !planMarkdown.includes(`## ${section}`),
+    );
+    return {
+      content: `Plan artifact is missing required sections: ${missing.join(', ')}. Add every required "## <section>" heading (grounded in the evidence you read) and call write_plan_artifact again.`,
+      isError: true,
+    };
+  }
+  const inspectedFiles = Array.isArray(call.input.inspectedFiles)
+    ? call.input.inspectedFiles.filter((file): file is string => typeof file === 'string')
+    : [];
+  ctx.planArtifactRequest = {
+    planMarkdown,
+    summary: str(call.input.summary) || 'Implementation plan ready.',
+    inspectedFiles,
+    status: call.input.status === 'needs_review' ? 'needs_review' : 'ready',
+  };
+  return { content: 'Plan artifact recorded. Stop now — do not call any more tools.' };
+}
+
+export function todoWrite(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): ToolExecutionResult {
+  const todos = Array.isArray(call.input.todos) ? call.input.todos : [];
+  const written =
+    ctx.todoBoard?.write(
+      todos
+        .filter((item): item is { text: string; id?: string; done?: boolean } =>
+          Boolean(item && typeof item === 'object' && 'text' in item),
+        )
+        .map((item) => ({
+          id: typeof item.id === 'string' ? item.id : undefined,
+          text: String(item.text),
+          done: Boolean(item.done),
+        })),
+    ) ?? [];
+  for (const todo of written) {
+    void ctx.emit({
+      type: 'todo_created',
+      todo: { id: todo.id, text: todo.text, done: todo.done },
+    });
+  }
+  return { content: ctx.todoBoard?.format() || 'todo_write requires a live todo board.' };
+}
+
+export function todoUpdate(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): ToolExecutionResult {
+  const updated = ctx.todoBoard?.update(str(call.input.id), {
+    text: str(call.input.text) || undefined,
+    done: typeof call.input.done === 'boolean' ? call.input.done : undefined,
+  });
+  if (!updated)
+    return { content: `Unknown todo ${str(call.input.id)}`, isError: true, recoverable: true };
+  void ctx.emit({ type: 'todo_updated', todoId: updated.id, done: updated.done });
+  return { content: ctx.todoBoard?.format() || updated.text };
+}
+
+export function readSkill(host: ToolHost, call: ToolCall): ToolExecutionResult {
+  const body = readSkillBody(str(call.input.id));
+  return body
+    ? { content: body }
+    : { content: `Unknown skill ${str(call.input.id)}`, isError: true, recoverable: true };
+}
+
+export async function proposeWorkGraph(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const packages = Array.isArray(call.input.packages) ? call.input.packages : [];
+  try {
+    for (const [index, raw] of packages.entries()) {
+      const pkg = raw as {
+        id?: string;
+        role?: string;
+        task?: string;
+        independent?: boolean;
+        dependencies?: string[];
+      };
+      assertPersistableWorkPackage({
+        id: pkg.id || `work:${ctx.runId}:${index + 1}`,
+        role: (pkg.role || 'explorer') as import('../subagentRunner').SubagentRole,
+        title: pkg.task || 'package',
+        task: pkg.task || '',
+        readOnly: true,
+        maxToolCalls: 20,
+        dependencies: pkg.dependencies ?? [],
+        independent: pkg.independent,
+        depth: 0,
+        reason: 'model-authored',
+      });
+    }
+    const graphPackages = packages.map((raw, index) => {
+      const pkg = raw as {
+        id?: string;
+        role?: string;
+        task?: string;
+        independent?: boolean;
+        dependencies?: string[];
+      };
+      return {
+        id: pkg.id || `work:${ctx.runId}:${index + 1}`,
+        role: (pkg.role || 'explorer') as import('../subagentRunner').SubagentRole,
+        title: pkg.task || 'package',
+        task: pkg.task || '',
+        readOnly: true,
+        maxToolCalls: 20,
+        dependencies: pkg.dependencies ?? [],
+        independent: pkg.independent,
+        depth: 0,
+        reason: 'model-authored',
+      };
+    });
+    const persisted = ctx.persistWorkGraph
+      ? await ctx.persistWorkGraph(graphPackages)
+      : `${packages.length} package(s) accepted in-memory`;
+    return { content: `Accepted ${packages.length} model-authored work package(s). ${persisted}` };
+  } catch (error) {
+    return {
+      content: error instanceof Error ? error.message : String(error),
+      isError: true,
+      recoverable: true,
+    };
+  }
+}
+
+export function consultAdvisor(host: ToolHost, call: ToolCall): ToolExecutionResult {
+  return {
+    content: buildAdvisorPacket({
+      goal: str(call.input.goal),
+      recentTools: Array.isArray(call.input.recentTools) ? call.input.recentTools.map(String) : [],
+      failingTests: Array.isArray(call.input.failingTests)
+        ? call.input.failingTests.map(String)
+        : [],
+    }),
+  };
+}

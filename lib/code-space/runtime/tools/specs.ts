@@ -1,0 +1,605 @@
+import { type ToolSpec } from '@/lib/agent/providers';
+import { FREE_ROUTER_TOOL_SPECS } from '../freeRouterTools';
+
+/** Tool specs advertised to the model for Code mode. */
+export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
+  {
+    name: 'read_file',
+    description:
+      'Read a UTF-8 text file from the workspace. Defaults to a 100-line window. Pass startLine/endLine to page. Always read a file before editing it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        startLine: { type: 'number' },
+        endLine: { type: 'number' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'list_files',
+    description:
+      'List files and folders under a workspace directory (default: repo root). Set recursive=true to list the full subtree.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' }, recursive: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'search_text',
+    description:
+      'Search the workspace. Default mode=files returns matching paths only. Set mode=content for snippets. Prefer ripgrep when available.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        glob: { type: 'string' },
+        contextLines: { type: 'number' },
+        mode: { type: 'string' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'repo_map',
+    description:
+      'Summarize the repository: file count, top-level directories, detected languages, package manager, and available validation commands.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'dependency_trace',
+    description:
+      'Trace direct imports and reverse importers around the given paths. Use after a rename/move to find every file that must be updated.',
+    inputSchema: {
+      type: 'object',
+      properties: { paths: { type: 'array', items: { type: 'string' } } },
+      required: ['paths'],
+    },
+  },
+  {
+    name: 'git_status',
+    description: 'Show the current git branch and changed-file state.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'git_diff',
+    description: 'Show the current uncommitted workspace diff, optionally scoped to a path.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
+  },
+  {
+    name: 'research_web',
+    description:
+      'Fetch and summarize current web pages or GitHub repository metadata for up-to-date docs, best practices, and OSS research. Use only when current external context is useful.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        queries: { type: 'array', items: { type: 'string' } },
+        urls: { type: 'array', items: { type: 'string' } },
+        githubRepo: { type: 'string' },
+        useBrowser: { type: 'boolean' },
+        maxResults: { type: 'number' },
+        maxChars: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'harness_context',
+    description:
+      'Audit AGENTS.md/context files, pack repo context with Repomix if installed, or fetch library docs with Context7 if installed. Use before large unfamiliar changes or API-heavy work.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string' },
+        library: { type: 'string' },
+        query: { type: 'string' },
+        maxChars: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'scan_code_quality',
+    description:
+      'Run optional quality scanners via Semgrep, ast-grep, jscpd/cpd, and Gitleaks when installed. Missing tools return install hints.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string' },
+        pattern: { type: 'string' },
+        lang: { type: 'string' },
+        maxChars: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'run_validation_matrix',
+    description:
+      'Detect and run stack-specific validation commands across Node, Python, Go, and Rust. Use after edits, or dryRun=true to inspect what would run.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string' },
+        changedPaths: { type: 'array', items: { type: 'string' } },
+        dryRun: { type: 'boolean' },
+        timeoutMs: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'read_artifact',
+    description:
+      'Read a line range from a stored artifact (e.g. full command output) by artifactId instead of pulling the whole thing into context.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        artifactId: { type: 'string' },
+        startLine: { type: 'number' },
+        endLine: { type: 'number' },
+      },
+      required: ['artifactId', 'startLine', 'endLine'],
+    },
+  },
+  {
+    name: 'grep_artifact',
+    description:
+      'Search inside a stored artifact by artifactId without loading it fully into context.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        artifactId: { type: 'string' },
+        pattern: { type: 'string' },
+        contextLines: { type: 'number' },
+      },
+      required: ['artifactId', 'pattern'],
+    },
+  },
+  {
+    name: 'list_memories',
+    description:
+      'List durable project memory files under /memories. These store user preferences, project context, research notes, and decisions across conversations.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'read_memory',
+    description: 'Read one durable project memory file from /memories.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+  },
+  {
+    name: 'propose_memory_update',
+    description:
+      'Propose a durable memory update. This records an approval-gated proposal and never writes memory files directly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        content: { type: 'string' },
+        reason: { type: 'string' },
+      },
+      required: ['path', 'content', 'reason'],
+    },
+  },
+  {
+    name: 'edit_file',
+    description:
+      'Apply exact SEARCH/REPLACE edit blocks to existing files on disk. Each edit\'s "search" must match current file content exactly and uniquely. The server checkpoints, conflict-checks, syntax-validates, and writes. Returns diffs or actionable diagnostics to fix and retry. Prefer create_files for new files and scratch-project scaffolds.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              search: { type: 'string' },
+              replace: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['path', 'search', 'replace', 'reason'],
+          },
+        },
+      },
+      required: ['edits'],
+    },
+  },
+  {
+    name: 'create_files',
+    description:
+      'Create one or more missing text files, including parent directories, through the same checkpointed diff pipeline as edit_file. Fails if any target file already exists. Use this for new files, scaffolds, and projects built from scratch.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              content: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['path', 'content', 'reason'],
+          },
+        },
+      },
+      required: ['files'],
+    },
+  },
+  {
+    name: 'create_directory',
+    description:
+      'Create an intentionally empty directory. By default trackInGit=true creates <path>/.gitkeep through the reviewable patch pipeline; trackInGit=false creates only the local directory and records it in the run ledger.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        reason: { type: 'string' },
+        trackInGit: { type: 'boolean' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'run_command',
+    description:
+      'Run a workspace command (tests, typecheck, build, lint, grep, ls, etc.) and capture output. Destructive or network-mutating commands are gated and require approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: {
+          type: 'string',
+          description:
+            'Program to run, e.g. "npm" or "node". No shell: pipes, redirects and && are not supported.',
+        },
+        args: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Arguments, e.g. ["test"] or ["--test", "test/a.test.mjs"].',
+        },
+        cwd: { type: 'string' },
+        reason: { type: 'string' },
+        timeoutMs: { type: 'number' },
+      },
+      required: ['command', 'reason'],
+    },
+  },
+  {
+    name: 'terminal_start',
+    description: 'Start an interactive PTY terminal session in the workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: { cwd: { type: 'string' }, cols: { type: 'number' }, rows: { type: 'number' } },
+    },
+  },
+  {
+    name: 'terminal_write',
+    description: 'Write stdin bytes to an interactive terminal session.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' }, data: { type: 'string' } },
+      required: ['sessionId', 'data'],
+    },
+  },
+  {
+    name: 'terminal_read',
+    description: 'Read buffered output from an interactive terminal session.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        maxChars: { type: 'number' },
+        clear: { type: 'boolean' },
+      },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'terminal_wait',
+    description: 'Wait for an interactive terminal session to exit or match a regex pattern.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        pattern: { type: 'string' },
+        timeoutMs: { type: 'number' },
+      },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'terminal_signal',
+    description: 'Send SIGINT, SIGTERM, or SIGKILL to an interactive terminal session.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' }, signal: { type: 'string' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'terminal_close',
+    description: 'Close an interactive terminal session.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'browser_preview_check',
+    description:
+      'Open a Playwright browser preview, collect console/network output, and capture a screenshot artifact.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        scenario: { type: 'string' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+      },
+      required: ['url', 'scenario'],
+    },
+  },
+  {
+    name: 'browser_open',
+    description: 'Open a Playwright browser session for a URL and capture a screenshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'browser_click',
+    description: 'Click an element in a browser session by selector.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' }, selector: { type: 'string' } },
+      required: ['sessionId', 'selector'],
+    },
+  },
+  {
+    name: 'browser_type',
+    description: 'Fill an input element in a browser session by selector.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        selector: { type: 'string' },
+        text: { type: 'string' },
+      },
+      required: ['sessionId', 'selector', 'text'],
+    },
+  },
+  {
+    name: 'browser_scroll',
+    description: 'Scroll a browser session by pixel delta.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'browser_screenshot',
+    description: 'Capture and persist a screenshot artifact from a browser session.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' }, label: { type: 'string' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'browser_eval',
+    description: 'Evaluate a bounded JavaScript expression in the page context.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' }, expression: { type: 'string' } },
+      required: ['sessionId', 'expression'],
+    },
+  },
+  {
+    name: 'browser_console',
+    description: 'Read collected console messages and network errors from a browser session.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'browser_close',
+    description: 'Close a browser session.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'restore_checkpoint',
+    description:
+      'Revert all files captured by a previously created checkpoint (checkpointRef is the checkpoint id returned by an earlier edit_file).',
+    inputSchema: {
+      type: 'object',
+      properties: { checkpointRef: { type: 'string' }, reason: { type: 'string' } },
+      required: ['checkpointRef'],
+    },
+  },
+  {
+    name: 'spawn_subagent',
+    description:
+      "Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: explorer, critic, docs-reader, test-writer, verifier. Returns the subagent's factual summary. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. Read-only roles cannot edit files.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        role: { type: 'string' },
+        task: { type: 'string' },
+        readOnly: { type: 'boolean' },
+        maxToolCalls: { type: 'number' },
+        allowedTools: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['role', 'task'],
+    },
+  },
+  {
+    name: 'attempt_completion',
+    description:
+      'Signal that the task is finished. For success=true, first compare the final diff and validation against the complete original request, then set completedOriginalRequest=true. Set success=false if you could not complete it; never fabricate a result. Provide a concise summary of what changed (or why it could not be done).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean' },
+        summary: { type: 'string' },
+        completedOriginalRequest: {
+          type: 'boolean',
+          description:
+            'Required true when success=true after checking the final diff against the complete original user request.',
+        },
+      },
+      required: ['success', 'summary'],
+    },
+  },
+  {
+    name: 'todo_write',
+    description:
+      'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        todos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              text: { type: 'string' },
+              done: { type: 'boolean' },
+            },
+            required: ['text'],
+          },
+        },
+      },
+      required: ['todos'],
+    },
+  },
+  {
+    name: 'todo_update',
+    description: 'Mark a live TODO done or rewrite its text.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, text: { type: 'string' }, done: { type: 'boolean' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'read_skill',
+    description: 'Load the full body of a skill from the catalog before applying it.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  },
+  {
+    name: 'propose_work_graph',
+    description:
+      'Propose a model-authored work ledger. Each package must have dependencies or independent=true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        packages: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              role: { type: 'string' },
+              title: { type: 'string' },
+              task: { type: 'string' },
+              independent: { type: 'boolean' },
+              dependencies: { type: 'array', items: { type: 'string' } },
+              readOnly: { type: 'boolean' },
+            },
+            required: ['role', 'task'],
+          },
+        },
+      },
+      required: ['packages'],
+    },
+  },
+  {
+    name: 'consult_advisor',
+    description:
+      'Ask a stronger model for advice using a bounded packet (goal, recent tools, failing tests). Not the full transcript.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string' },
+        recentTools: { type: 'array', items: { type: 'string' } },
+        failingTests: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['goal'],
+    },
+  },
+  {
+    name: 'read_lints',
+    description: 'Parse lint/typecheck output into diagnostics for recently edited files.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        output: { type: 'string' },
+        files: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'git_commit',
+    description:
+      'Create a git commit from the current diff using a HEREDOC-style message. Never skip hooks or force-push.',
+    inputSchema: {
+      type: 'object',
+      properties: { message: { type: 'string' } },
+      required: ['message'],
+    },
+  },
+  {
+    name: 'create_pull_request',
+    description: 'Open a pull request with gh after status/diff/log. High risk; approval gated.',
+    inputSchema: {
+      type: 'object',
+      properties: { title: { type: 'string' }, body: { type: 'string' } },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'exit_plan_mode',
+    description:
+      'Leave plan permission mode on the same thread so implementation tools become available.',
+    inputSchema: { type: 'object', properties: { summary: { type: 'string' } } },
+  },
+  ...FREE_ROUTER_TOOL_SPECS,
+];
+
+export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec) =>
+  [
+    'read_file',
+    'list_files',
+    'search_text',
+    'repo_map',
+    'dependency_trace',
+    'git_status',
+    'git_diff',
+    'read_memory',
+    'list_memories',
+    'read_skill',
+    'todo_write',
+    'todo_update',
+    'attempt_completion',
+    'web_search',
+    'fetch_url',
+    'semantic_search',
+    'analyze_image',
+    'ocr_document',
+    'research_web',
+  ].includes(spec.name),
+);
