@@ -32,7 +32,33 @@ export function isPathInside(root: string, relativePath: string): boolean {
   return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
+const FILE_LIST_TTL_MS = 2_000;
+const fileListCache = new Map<string, { at: number; files: Promise<string[]> }>();
+
+/** Forget the cached file list for a workspace; call after anything that can add or remove files. */
+export function invalidateRepositoryFileCache(root?: string): void {
+  if (root) fileListCache.delete(root);
+  else fileListCache.clear();
+}
+
+/**
+ * Every file the agent may see. The tree walk is the expensive part on a large repository and one turn asks
+ * for it several times (search, glob, repo map, context), so concurrent and back-to-back calls share one walk
+ * for a couple of seconds. The executor invalidates it after any tool that is not read-only.
+ */
 export async function listRepositoryFiles(root: string): Promise<string[]> {
+  const cached = fileListCache.get(root);
+  if (cached && Date.now() - cached.at < FILE_LIST_TTL_MS) return [...(await cached.files)];
+  const files = walkRepositoryFiles(root);
+  fileListCache.set(root, { at: Date.now(), files });
+  // A failed walk must not be remembered.
+  files.catch(() => {
+    if (fileListCache.get(root)?.files === files) fileListCache.delete(root);
+  });
+  return [...(await files)];
+}
+
+async function walkRepositoryFiles(root: string): Promise<string[]> {
   return (
     await fg(CODE_SPACE_CONTEXT_GLOBS, {
       cwd: root,

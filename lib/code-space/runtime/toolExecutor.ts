@@ -64,6 +64,7 @@ import {
 import { createPullRequest, gitCommit } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import type { ToolHost } from './tools/host';
+import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
 
 export {
@@ -107,6 +108,9 @@ export function unknownToolMessage(name: string): string {
   return `Unknown tool "${name}". Use one of the provided tools; the common ones are read_file, search_text, list_files, edit_file, create_files, run_command.`;
 }
 
+/** Tools that never change the file set, so the cached file list stays valid after them. */
+const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'read_artifact', 'grep_artifact']);
+
 export class ToolExecutor implements ToolHost {
   constructor(
     registry: ToolRegistry = createDefaultToolRegistry(),
@@ -147,6 +151,15 @@ export class ToolExecutor implements ToolHost {
 
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    try {
+      return await this.executeCall(call, ctx);
+    } finally {
+      // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
+      if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
+    }
+  }
+
+  private async executeCall(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     try {
       const modeBlock = blockedByMode(call.name, ctx.permissionMode);
       if (modeBlock) return { content: modeBlock, isError: true, recoverable: true };
