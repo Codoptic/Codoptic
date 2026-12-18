@@ -23,13 +23,39 @@ export const VALIDATION_STREAM_LABELS: RunStreamLabels = {
   endedWithoutTerminal: 'The validation stream ended without a terminal completion event.',
 };
 
+export const INTERRUPTED_NOTICE = 'Run was interrupted; the server no longer has it.';
+export const REATTACH_EMPTY_REPLAY_MS = 5000;
+
+/**
+ * Reattach to a run that was in flight when the page unloaded. The server replays STRUCTURED events
+ * after the cursor (run/plan/tool-approval lifecycle) and then keeps the stream open, so the terminal
+ * event is what ends it. Text deltas and the final summary are not stored server-side and are not
+ * replayed: the session keeps whatever prose was persisted before the reload.
+ */
+export interface ReattachOptions {
+  /** Last stored event sequence for this run, or null when unknown (replays from the start). */
+  initialLastEventId: string | null;
+  /**
+   * When nothing at all is replayed within this window and there was no cursor, the server does not
+   * know the run (an unknown run id yields an empty, never-closing stream rather than a 404).
+   */
+  emptyReplayTimeoutMs?: number;
+  abortCtrl: AbortController;
+  setTimer?: (callback: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
 export interface ExecuteRunStreamParams {
   lifecycle: RunLifecycle;
   deps: AgentEventDeps;
   state: RunEventState;
   handler?: (event: AgentSSEEvent, deps: AgentEventDeps, state: RunEventState) => void;
   /** Starts the run (POST). Never retried. */
-  openInitial: (signal: AbortSignal) => Promise<Response>;
+  openInitial?: (signal: AbortSignal) => Promise<Response>;
+  /** Reattach mode: skips the POST and resumes straight away. */
+  reattach?: ReattachOptions;
+  /** Called with each structured event's server sequence so the session can persist a resume cursor. */
+  onSequence?: (sequence: number, runId: string | undefined) => void;
   /** Resumes via GET /runs/{runId}/stream with the last seen event id. */
   openResume: (runId: string, lastEventId: string | null, signal: AbortSignal) => Promise<Response>;
   getRunId: () => string | null;
@@ -48,9 +74,30 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
   const { lifecycle, deps, state, signal } = params;
   const labels = params.labels ?? AGENT_STREAM_LABELS;
   const handler = params.handler ?? handleAgentEvent;
+  const reattach = params.reattach;
+  const setTimer = reattach?.setTimer ?? ((cb: () => void, ms: number) => setTimeout(cb, ms));
+  const clearTimer = reattach?.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  let emptyReplayTimedOut = false;
+  let emptyTimer: unknown = null;
+  const disarmEmptyTimer = () => {
+    if (emptyTimer == null) return;
+    clearTimer(emptyTimer);
+    emptyTimer = null;
+  };
+  // Only a run with no stored cursor can be judged "unknown to the server" by silence: with a cursor,
+  // silence is indistinguishable from a quiet live run.
+  if (reattach && !reattach.initialLastEventId && reattach.emptyReplayTimeoutMs) {
+    emptyTimer = setTimer(() => {
+      emptyTimer = null;
+      emptyReplayTimedOut = true;
+      reattach.abortCtrl.abort();
+    }, reattach.emptyReplayTimeoutMs);
+  }
   try {
     const result = await streamWithReconnect({
-      openInitial: () => params.openInitial(signal),
+      openInitial: params.openInitial ? () => params.openInitial!(signal) : undefined,
+      resumeFirst: Boolean(reattach),
+      initialLastEventId: reattach?.initialLastEventId ?? null,
       assertInitialOk: async (response) => {
         if (!response.ok) throw new Error(await params.readError(response));
         if (!response.body) throw new Error(labels.noBody);
@@ -59,9 +106,14 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
       canResume: () => Boolean(params.getRunId()),
       isTerminal: () => lifecycle.terminalSeen,
       onEvent: (data, _frame, source) => {
+        disarmEmptyTimer();
         if (!lifecycle.isCurrent()) return;
         const event = normalizeStreamPayload(data, source);
-        if (event) handler(event, deps, state);
+        if (!event) return;
+        handler(event, deps, state);
+        if (event.type === 'structured_event' && typeof event.event.sequence === 'number') {
+          params.onSequence?.(event.event.sequence, event.event.runId);
+        }
       },
       onMalformed: () => {
         state.malformedCount += 1;
@@ -72,7 +124,11 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
       sleep: params.sleep,
       random: params.random,
     });
-    if (result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
+    if (reattach && result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
+      // 404 or an exhausted retry budget: the run cannot be followed any more, so say so instead of
+      // leaving the session looking live.
+      lifecycle.interruptRun(INTERRUPTED_NOTICE);
+    } else if (result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
       const reason = result.lastError instanceof Error ? ` (${result.lastError.message})` : '';
       lifecycle.failRun(
         `Lost the connection to the agent and could not reconnect after ${result.reconnectAttempts} attempt${result.reconnectAttempts === 1 ? '' : 's'}${reason}. The run may still be active on the server.`,
@@ -81,12 +137,15 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
   } catch (err) {
     if (lifecycle.cancelledByUser) {
       // A deliberate Stop surfaces as 'cancelled', never as a red error.
+    } else if (emptyReplayTimedOut) {
+      lifecycle.interruptRun(INTERRUPTED_NOTICE);
     } else if (isAbortError(err)) {
       if (lifecycle.isCurrent()) lifecycle.failRun(params.abortedBuildMessage ?? labels.aborted);
     } else if (err instanceof Error) {
       lifecycle.failRun(err.message);
     }
   } finally {
+    disarmEmptyTimer();
     lifecycle.clearWatchdog();
     state.finish();
     if (lifecycle.isCurrent()) {
@@ -99,7 +158,8 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
         });
       }
       if (!lifecycle.terminalSeen && !lifecycle.failureRecorded && !lifecycle.cancelledByUser) {
-        lifecycle.failRun(labels.endedWithoutTerminal);
+        if (reattach) lifecycle.interruptRun(INTERRUPTED_NOTICE);
+        else lifecycle.failRun(labels.endedWithoutTerminal);
       }
     }
     lifecycle.releaseOwnership();

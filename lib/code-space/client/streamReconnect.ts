@@ -20,8 +20,15 @@ export type StreamConnectionState =
   | { kind: 'reconnecting'; attempt: number; maxAttempts: number; delayMs: number };
 
 export interface StreamWithReconnectOptions {
-  /** First connection (the POST that starts the run). Its failure is never retried: that would start a second run. */
-  openInitial: () => Promise<Response>;
+  /** First connection (the POST that starts the run). Its failure is never retried: that would start a second run. Not used with `resumeFirst`. */
+  openInitial?: () => Promise<Response>;
+  /**
+   * Reattach mode: there is no POST to make because the run already exists, so the first connection is
+   * a resume (immediately, without backoff) and the resume-only "stop at terminal" rule applies to it.
+   */
+  resumeFirst?: boolean;
+  /** Cursor to resume from when nothing has been received yet (reattach after a page reload). */
+  initialLastEventId?: string | null;
   /** Resume connection (GET /runs/{id}/stream with Last-Event-ID). */
   openResume: (lastEventId: string | null) => Promise<Response>;
   /** False until a run id is known: without one there is nothing to resume. */
@@ -78,7 +85,7 @@ function isAbort(error: unknown): boolean {
 export async function streamWithReconnect(options: StreamWithReconnectOptions): Promise<StreamWithReconnectResult> {
   const policy = options.policy ?? DEFAULT_RECONNECT_POLICY;
   const sleep = options.sleep ?? abortableSleep;
-  let lastEventId: string | null = null;
+  let lastEventId: string | null = options.initialLastEventId ?? null;
   let malformedCount = 0;
   let reconnectAttempts = 0;
   let consecutiveFailures = 0;
@@ -116,10 +123,15 @@ export async function streamWithReconnect(options: StreamWithReconnectOptions): 
     }
   };
 
-  const initial = await options.openInitial();
-  if (options.assertInitialOk) await options.assertInitialOk(initial);
-  let outcome = await read(initial, 'initial');
-  if (outcome.progressed) consecutiveFailures = 0;
+  let immediateResume = Boolean(options.resumeFirst);
+  let outcome: { progressed: boolean } = { progressed: false };
+  if (!immediateResume) {
+    if (!options.openInitial) throw new Error('openInitial is required unless resumeFirst is set.');
+    const initial = await options.openInitial();
+    if (options.assertInitialOk) await options.assertInitialOk(initial);
+    outcome = await read(initial, 'initial');
+    if (outcome.progressed) consecutiveFailures = 0;
+  }
 
   while (true) {
     if (options.isTerminal()) {
@@ -129,13 +141,18 @@ export async function streamWithReconnect(options: StreamWithReconnectOptions): 
     if (!options.canResume()) {
       return { outcome: 'ended_without_terminal', lastEventId, malformedCount, reconnectAttempts, lastError };
     }
-    consecutiveFailures += 1;
-    if (consecutiveFailures > policy.maxAttempts) {
-      return { outcome: 'resume_failed', lastEventId, malformedCount, reconnectAttempts, lastError };
+    if (immediateResume) {
+      // First reattach connection: no failure to back off from yet.
+      immediateResume = false;
+    } else {
+      consecutiveFailures += 1;
+      if (consecutiveFailures > policy.maxAttempts) {
+        return { outcome: 'resume_failed', lastEventId, malformedCount, reconnectAttempts, lastError };
+      }
+      const delayMs = backoffDelayMs(consecutiveFailures, policy, options.random);
+      options.onConnectionState?.({ kind: 'reconnecting', attempt: consecutiveFailures, maxAttempts: policy.maxAttempts, delayMs });
+      await sleep(delayMs, options.signal);
     }
-    const delayMs = backoffDelayMs(consecutiveFailures, policy, options.random);
-    options.onConnectionState?.({ kind: 'reconnecting', attempt: consecutiveFailures, maxAttempts: policy.maxAttempts, delayMs });
-    await sleep(delayMs, options.signal);
     reconnectAttempts += 1;
     try {
       const response = await options.openResume(lastEventId);

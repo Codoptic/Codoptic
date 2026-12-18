@@ -22,6 +22,8 @@ type NewMessage = { id: string; role: CodeSpaceMessage['role']; content: string;
 export function useSessionStore() {
   const [sessions, setSessionsState] = useState<CodeSpaceAgentSession[]>([]);
   const sessionsRef = useRef<CodeSpaceAgentSession[]>([]);
+  /** True once persisted sessions were merged in (the signal for page-load work such as run reattach). */
+  const [hydrated, setHydrated] = useState(false);
   const [writer] = useState(() =>
     createDebouncedWriter<CodeSpaceAgentSession>({
       write: (_key, session) => saveCodeSpaceSession(session),
@@ -151,12 +153,14 @@ export function useSessionStore() {
   const hydrate = useCallback(
     (stored: CodeSpaceAgentSession[]) => {
       commit(mergeCodeSpaceSessions(sessionsRef.current, stored));
+      setHydrated(true);
     },
     [commit],
   );
 
   return {
     sessions,
+    hydrated,
     sessionsRef,
     updateSession,
     patchSession,

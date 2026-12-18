@@ -1,0 +1,51 @@
+import type { CodeSpaceAgentSession } from '@/lib/code-space/core';
+import { IN_FLIGHT_SESSION_STATUSES } from './agentEvents';
+
+const SETTLED_STATUSES: ReadonlyArray<CodeSpaceAgentSession['status']> = ['idle', 'verified', 'needs_review', 'cancelled', 'blocked', 'interrupted', 'waiting_review'];
+
+/** The newest run the session started: the user message that carries the runId stamped by run.created. */
+export function latestRunId(session: CodeSpaceAgentSession): string | null {
+  for (let index = session.messages.length - 1; index >= 0; index -= 1) {
+    const message = session.messages[index];
+    if (message?.role === 'user' && message.metadata?.runId) return message.metadata.runId;
+  }
+  return session.runCursor?.runId ?? null;
+}
+
+/**
+ * True when a persisted session still claims to be mid-run. Terminal and parked states (verified,
+ * needs review, cancelled, blocked, interrupted, waiting on a patch review) are left alone, unless the
+ * runtime status still says 'running' with a finalised-looking status (agent_done arrived but the
+ * page unloaded before run.completed).
+ */
+export function isInFlightSession(session: CodeSpaceAgentSession): boolean {
+  if (session.archived) return false;
+  if (IN_FLIGHT_SESSION_STATUSES.includes(session.status)) return true;
+  if (SETTLED_STATUSES.includes(session.status)) return false;
+  return session.runtimeStatus === 'running';
+}
+
+export interface ReattachCandidate {
+  session: CodeSpaceAgentSession;
+  runId: string;
+  /** Stored event cursor for that run; '0' (replay everything) when unknown. */
+  lastEventId: string;
+}
+
+/** Sessions to reattach on page load: in flight, with a run id, and not already attempted this page load. */
+export function selectReattachCandidates(sessions: CodeSpaceAgentSession[], attempted: ReadonlySet<string>): ReattachCandidate[] {
+  const candidates: ReattachCandidate[] = [];
+  for (const session of sessions) {
+    if (attempted.has(session.id) || !isInFlightSession(session)) continue;
+    const runId = latestRunId(session);
+    if (!runId) continue;
+    const cursor = session.runCursor?.runId === runId ? session.runCursor.sequence : 0;
+    candidates.push({ session, runId, lastEventId: String(Math.max(0, cursor)) });
+  }
+  return candidates;
+}
+
+/** In flight but with no run id: the page unloaded before run.created was stored, so there is nothing to follow. */
+export function selectOrphanedInFlightSessions(sessions: CodeSpaceAgentSession[], attempted: ReadonlySet<string>): CodeSpaceAgentSession[] {
+  return sessions.filter((session) => !attempted.has(session.id) && isInFlightSession(session) && !latestRunId(session));
+}

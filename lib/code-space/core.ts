@@ -243,7 +243,7 @@ export interface CodeSpaceAgentSession {
   id: string;
   projectId: string | null;
   title: string;
-  status: 'idle' | 'planning' | 'applying' | 'reviewing' | 'checking' | 'finalized' | 'blocked' | 'running' | 'waiting_review' | 'verified' | 'needs_review' | 'cancelled';
+  status: 'idle' | 'planning' | 'applying' | 'reviewing' | 'checking' | 'finalized' | 'blocked' | 'running' | 'waiting_review' | 'verified' | 'needs_review' | 'cancelled' | 'interrupted';
   mode: CodeSpaceAgentMode | 'fresh-start';
   messages: CodeSpaceMessage[];
   toolCalls: CodeSpaceToolCall[];
@@ -281,6 +281,8 @@ export interface CodeSpaceAgentSession {
     deleted?: boolean;
     acceptedAt: number;
   }>;
+  /** Last server event sequence seen for `runId`; lets a reloaded page reattach and replay only newer events. */
+  runCursor?: { runId: string; sequence: number };
   runtimePhase?: string;
   runtimeStatus?: 'running' | 'verified' | 'needs_review' | 'failed' | 'cancelled';
   knowledgeGraph?: {

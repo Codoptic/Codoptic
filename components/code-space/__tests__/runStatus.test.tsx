@@ -14,4 +14,9 @@ describe('describeRunStatus', () => {
   it('puts a steer failure ahead of everything else', () => {
     expect(describeRunStatus({ isRunning: true, steerError: 'boom' })).toBe('Could not send your message: boom');
   });
+
+  it('announces a reattached run and an interrupted one', () => {
+    expect(describeRunStatus({ isRunning: true, reattached: true })).toBe('Reconnected to the running task.');
+    expect(describeRunStatus({ isRunning: false, sessionStatus: 'interrupted' })).toBe('Run was interrupted.');
+  });
 });

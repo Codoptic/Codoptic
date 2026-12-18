@@ -68,6 +68,8 @@ interface AgentPanelProps {
   onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string } | void> | void;
   /** Set while the event stream is being re-established after a drop. */
   reconnecting?: { attempt: number; max: number } | null;
+  /** The page reloaded mid-run and re-attached to the server-side run. */
+  reattached?: boolean;
   onClarifyingAnswersChange?: React.Dispatch<SetStateAction<Record<string, string[]>>>;
   onEditPrompt: (messageId: string) => void;
   onCancelRun: () => void;
@@ -230,6 +232,7 @@ function formatPhaseLabel(phase?: string) {
     verified: 'Verified',
     needs_review: 'Needs review',
     cancelled: 'Cancelled',
+    interrupted: 'Interrupted',
   };
   if (labels[phase]) return labels[phase];
   return phase.replace(/_/g, ' ');
@@ -343,6 +346,7 @@ export function AgentPanel({
   onSubmitPrompt,
   onSteer,
   reconnecting = null,
+  reattached = false,
   onClarifyingAnswersChange,
   onEditPrompt,
   onCancelRun,
@@ -755,7 +759,9 @@ export function AgentPanel({
                   <span>
                     {reconnecting
                       ? `Connection lost. Reconnecting (${reconnecting.attempt}/${reconnecting.max})…`
-                      : getWorkingLabel(agentMode)}
+                      : reattached
+                        ? 'Reconnected to the running task'
+                        : getWorkingLabel(agentMode)}
                   </span>
                 </div>
               )}
@@ -766,7 +772,7 @@ export function AgentPanel({
       </div>
 
       <div role="status" aria-live="polite" className="sr-only">
-        {describeRunStatus({ isRunning, reconnecting, sessionStatus: session?.status })}
+        {describeRunStatus({ isRunning, reconnecting, reattached, sessionStatus: session?.status })}
       </div>
       {steerError ? (
         <div role="alert" className="flex-shrink-0 border-t border-[#5b1d1d] bg-[#2a1214] px-3 py-1.5 font-sans text-[11px] text-[#ffa198]">

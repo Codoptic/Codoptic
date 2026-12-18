@@ -153,16 +153,49 @@ export function applyValidationResult(
 
 const RUNTIME_STATUSES = ['verified', 'needs_review', 'failed', 'cancelled'] as const;
 
+// Statuses that mean "a run is still going" for a session; shared with the reattach selection.
+export const IN_FLIGHT_SESSION_STATUSES: ReadonlyArray<CodeSpaceAgentSession['status']> = ['running', 'planning', 'applying', 'reviewing', 'checking'];
+
 function applyRunCompleted(deps: Pick<AgentEventDeps, 'patchSession' | 'sessionId'>, payload: { status?: string; phase?: string }) {
-  deps.patchSession(deps.sessionId, (current) => ({
+  deps.patchSession(deps.sessionId, (current) => {
+    // A completed run must never leave an in-flight status behind (that is the stale "running" badge
+    // after a reload), so an unrecognised completion status settles to 'finalized'.
+    const settled: CodeSpaceAgentSession['status'] =
+      payload.status === 'verified'
+        ? 'verified'
+        : payload.status === 'needs_review'
+          ? 'needs_review'
+          : payload.status === 'failed'
+            ? 'blocked'
+            : payload.status === 'cancelled'
+              ? 'cancelled'
+              : IN_FLIGHT_SESSION_STATUSES.includes(current.status) || current.runtimeStatus === 'running'
+                ? 'finalized'
+                : current.status;
+    return {
+      ...current,
+      runtimePhase: payload.phase ?? current.runtimePhase,
+      runtimeStatus: (RUNTIME_STATUSES as readonly string[]).includes(payload.status ?? '')
+        ? (payload.status as CodeSpaceAgentSession['runtimeStatus'])
+        : current.runtimeStatus === 'running'
+          ? undefined
+          : current.runtimeStatus,
+      status: settled,
+      updatedAt: Date.now(),
+    };
+  });
+}
+
+/** The server no longer has the run a reloaded page tried to reattach to. Clears every in-flight marker. */
+export function applyRunInterrupted(current: CodeSpaceAgentSession): CodeSpaceAgentSession {
+  return {
     ...current,
-    runtimePhase: payload.phase ?? current.runtimePhase,
-    runtimeStatus: (RUNTIME_STATUSES as readonly string[]).includes(payload.status ?? '')
-      ? (payload.status as CodeSpaceAgentSession['runtimeStatus'])
-      : current.runtimeStatus,
-    status: payload.status === 'verified' ? 'verified' : payload.status === 'needs_review' ? 'needs_review' : current.status,
+    status: 'interrupted',
+    runtimePhase: 'interrupted',
+    runtimeStatus: undefined,
+    runFeed: current.runFeed?.map((entry) => (entry.status === 'running' ? { ...entry, status: 'warning' as const } : entry)),
     updatedAt: Date.now(),
-  }));
+  };
 }
 
 /** User cancel or server-side cancellation: a deliberate stop, not a failure. */
@@ -215,6 +248,10 @@ function handleStructuredEvent(
     deps.markTerminal();
     applyRunCancelled(deps);
     deps.setPlanBuildStatus('available');
+  } else if (inner.type === 'run.paused') {
+    // Parked on a human decision: the stream has nothing more to say until someone acts.
+    deps.markTerminal();
+    deps.patchSession(deps.sessionId, (current) => ({ ...current, status: 'waiting_review', updatedAt: Date.now() }));
   }
 }
 

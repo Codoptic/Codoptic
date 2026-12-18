@@ -248,6 +248,9 @@ export function CodeSpaceWorkspace() {
     scaleProfileRef,
     sessionStore,
     ensureSession,
+    sessions,
+    activeSessionId,
+    getProject: (projectId) => (projectId ? projectsRef.current.find((project) => project.id === projectId) ?? null : null),
     setActiveSessionId,
     setPendingDiffs,
     setAgentChangesets,
@@ -258,7 +261,17 @@ export function CodeSpaceWorkspace() {
     refreshGitStatus,
     request,
   });
-  const { agentRunning } = agentRun;
+  const { reattachedSessionIds, reattachInFlightSessions } = agentRun;
+  const sessionReattached = !!activeSession && reattachedSessionIds.includes(activeSession.id);
+  // A reattached run is live on the server even though this tab did not start it.
+  const agentRunning = agentRun.agentRunning || sessionReattached;
+
+  // Page load: a reload no longer cancels a run server-side, so follow any run a restored session still
+  // claims is in flight (once per session; see useAgentRun.reattachInFlightSessions).
+  const sessionsHydrated = sessionStore.hydrated;
+  useEffect(() => {
+    if (sessionsHydrated) reattachInFlightSessions();
+  }, [sessionsHydrated, reattachInFlightSessions]);
 
   // ---- preferences + hydration ------------------------------------------------------------------
 
@@ -637,6 +650,7 @@ export function CodeSpaceWorkspace() {
             projectKnowledgeGraph={activeProjectKnowledgeGraph}
             activeProjectName={activeProject?.name}
             isRunning={agentRunning}
+            reattached={sessionReattached}
             reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}
             toolBudget={activeSession?.toolBudget ?? 50}
             pendingDiffs={pendingDiffs}

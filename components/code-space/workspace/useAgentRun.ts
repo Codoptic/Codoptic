@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import type { useDiagramStore } from '@/lib/state/store';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -16,7 +16,9 @@ import { restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequ
 import { buildAgentRuntimeHistory } from '../agentRuntimeHistory';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { handleValidationEvent, createRunEventState, type AgentEventDeps } from './agentEvents';
-import { AGENT_STREAM_LABELS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
+import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
+import { applyRunInterrupted } from './agentEvents';
+import { selectOrphanedInFlightSessions, selectReattachCandidates } from './reattach';
 import { BUILD_RUN_WATCHDOG_MS, getApiKey, nowId, readAgentErrorResponse } from './helpers';
 import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
 import type { SessionStore } from './useSessionStore';
@@ -35,8 +37,13 @@ export interface UseAgentRunParams {
   diffConfirmation: DiffConfirmationState | null;
   executionPolicyRef: { readonly current: CodeSpaceExecutionPolicy };
   scaleProfileRef: { readonly current: RuntimeScaleProfile };
-  sessionStore: Pick<SessionStore, 'updateSession' | 'patchSession' | 'appendSessionMessage' | 'updateSessionMessage' | 'upsertSessionToolCall'>;
+  sessionStore: Pick<SessionStore, 'sessionsRef' | 'updateSession' | 'patchSession' | 'appendSessionMessage' | 'updateSessionMessage' | 'upsertSessionToolCall'>;
   ensureSession: () => CodeSpaceAgentSession;
+  /** All sessions (state), so a reattached run can be dropped when its session is deleted. */
+  sessions: CodeSpaceAgentSession[];
+  /** Session the user is looking at: Stop and steer target a reattached run through it. */
+  activeSessionId: string | null;
+  getProject: (projectId: string | null) => CodeSpaceProject | null;
   setActiveSessionId: (id: string) => void;
   setPendingDiffs: Dispatch<SetStateAction<CodeSpacePendingDiff[]>>;
   setAgentChangesets: Dispatch<SetStateAction<AgentChangeset[]>>;
@@ -59,10 +66,11 @@ function resolveApiKey(provider: ProviderSettings): string {
 }
 
 interface ActiveRun {
+  /** Set for reattached runs, which never populate lastRunIdRef. */
+  runId?: string;
   lifecycle: RunLifecycle;
   abortCtrl: AbortController;
   sessionId: string;
-  stopping: boolean;
 }
 
 /**
@@ -82,6 +90,12 @@ export function useAgentRun(params: UseAgentRunParams) {
   const [pendingApprovals, setPendingApprovals] = useState<PendingToolApproval[]>([]);
   const [connection, setConnection] = useState<StreamConnectionState | null>(null);
 
+  const [reattachedSessionIds, setReattachedSessionIds] = useState<string[]>([]);
+  const reattachedRunsRef = useRef(new Map<string, ActiveRun>());
+  /** Sessions already handled this page load: reattach happens at most once per session. */
+  const reattachAttemptedRef = useRef(new Set<string>());
+
+  const stoppingRef = useRef(new WeakSet<ActiveRun>());
   const lastRunIdRef = useRef<string | null>(null);
   const runningSessionIdRef = useRef<string | null>(null);
   const activeRunTokenRef = useRef<string | null>(null);
@@ -95,14 +109,14 @@ export function useAgentRun(params: UseAgentRunParams) {
   };
 
   const buildEventDeps = useCallback(
-    (args: { sessionId: string; userMessageId?: string; buildPlanPath: string | null; project: CodeSpaceProject; lifecycle: RunLifecycle }): AgentEventDeps => {
+    (args: { sessionId: string; userMessageId?: string; buildPlanPath: string | null; project: CodeSpaceProject | null; lifecycle: RunLifecycle; reattached?: boolean }): AgentEventDeps => {
       const p = paramsRef.current;
       const { sessionStore } = p;
       return {
         sessionId: args.sessionId,
         userMessageId: args.userMessageId,
         buildPlanPath: args.buildPlanPath,
-        projectId: args.project.id,
+        projectId: args.project?.id ?? null,
         patchSession: sessionStore.patchSession,
         appendSessionMessage: sessionStore.appendSessionMessage,
         updateSessionMessage: sessionStore.updateSessionMessage,
@@ -116,9 +130,12 @@ export function useAgentRun(params: UseAgentRunParams) {
         appendTerminal: (chunk) => setTerminalStream((prev) => appendCapped(prev, chunk)),
         applyPendingDiff: (diff, options) => void paramsRef.current.applyPendingDiff(diff, options),
         shouldAutoApplyDiff: (autoApplied) => shouldAutoApplyCodeSpaceDiffs(paramsRef.current.executionPolicyRef.current, autoApplied),
-        refreshGitStatus: () => void paramsRef.current.refreshGitStatus(args.project),
+        refreshGitStatus: () => {
+          if (args.project) void paramsRef.current.refreshGitStatus(args.project);
+        },
+        // A reattached run replays run.created too; it must not steal the global id used by steer/cancel of a live run.
         onRunId: (runId) => {
-          lastRunIdRef.current = runId;
+          if (!args.reattached) lastRunIdRef.current = runId;
         },
         failRun: args.lifecycle.failRun,
         markTerminal: args.lifecycle.markTerminal,
@@ -127,6 +144,14 @@ export function useAgentRun(params: UseAgentRunParams) {
     },
     [],
   );
+
+  /** Persist the newest server event sequence on the session so a reload can resume from it. */
+  const recordCursor = useCallback((sessionId: string, runId: string | undefined, sequence: number) => {
+    if (!runId) return;
+    paramsRef.current.sessionStore.patchSession(sessionId, (current) =>
+      current.runCursor?.runId === runId && current.runCursor.sequence >= sequence ? current : { ...current, runCursor: { runId, sequence } },
+    );
+  }, []);
 
   const handleRunAgent = useCallback(
     async (userPrompt: string, attachments: SelectedMention[] = [], options: CodeSpacePromptOptions = {}) => {
@@ -192,7 +217,7 @@ export function useAgentRun(params: UseAgentRunParams) {
         buildPlanPath,
         watchdogMs: BUILD_RUN_WATCHDOG_MS,
       });
-      activeRunRef.current = { lifecycle, abortCtrl, sessionId: sessionWithPrompt.id, stopping: false };
+      activeRunRef.current = { lifecycle, abortCtrl, sessionId: sessionWithPrompt.id };
       lifecycle.armWatchdog();
 
       const openTabs = p.tabs.map((tab) => tab.path).filter((path): path is string => Boolean(path));
@@ -235,6 +260,7 @@ export function useAgentRun(params: UseAgentRunParams) {
         deps,
         state,
         signal: abortCtrl.signal,
+        onSequence: (sequence, runId) => recordCursor(sessionWithPrompt.id, runId ?? lastRunIdRef.current ?? undefined, sequence),
         getRunId: () => lastRunIdRef.current,
         readError: readAgentErrorResponse,
         abortedBuildMessage: buildPlanPath ? 'Build was aborted before completion.' : undefined,
@@ -321,7 +347,7 @@ export function useAgentRun(params: UseAgentRunParams) {
         patchSession: sessionStore.patchSession,
         appendSessionMessage: sessionStore.appendSessionMessage,
       });
-      activeRunRef.current = { lifecycle, abortCtrl, sessionId: gate.sessionId, stopping: false };
+      activeRunRef.current = { lifecycle, abortCtrl, sessionId: gate.sessionId };
 
       const deps = buildEventDeps({ sessionId: gate.sessionId, buildPlanPath: null, project, lifecycle });
       const state = createRunEventState(deps);
@@ -361,22 +387,25 @@ export function useAgentRun(params: UseAgentRunParams) {
   );
 
   const handleSteer = useCallback(async (text: string, mode: 'queue' | 'steer' | 'interrupt' = 'queue'): Promise<RequestOutcome> => {
-    const runId = lastRunIdRef.current;
+    const sessionId = paramsRef.current.activeSessionId;
+    const reattachedRunId = sessionId ? reattachedRunsRef.current.get(sessionId)?.runId : undefined;
+    const runId = reattachedRunId ?? lastRunIdRef.current;
     if (!runId) return { ok: false, error: 'The run has not started yet, so your message could not be delivered.' };
     return sendSteerRequest(runId, text, mode, paramsRef.current.request);
   }, []);
 
   /** Stop: ask the server to cancel, then stop reading, then record 'cancelled' (not blocked/failed). */
   const handleCancelRun = useCallback(async () => {
-    const active = activeRunRef.current;
+    const reattached = paramsRef.current.activeSessionId ? reattachedRunsRef.current.get(paramsRef.current.activeSessionId) : undefined;
+    const active = activeRunRef.current ?? reattached;
     if (!active) {
       setAgentRunning(false);
       return;
     }
-    if (active.stopping) return;
-    active.stopping = true;
+    if (stoppingRef.current.has(active)) return;
+    stoppingRef.current.add(active);
     active.lifecycle.markCancelledByUser();
-    const runId = lastRunIdRef.current;
+    const runId = active.runId ?? lastRunIdRef.current;
     if (runId) {
       const outcome = await sendCancelRequest(runId, paramsRef.current.request);
       if (!outcome.ok && active.lifecycle.isCurrent()) {
@@ -391,6 +420,87 @@ export function useAgentRun(params: UseAgentRunParams) {
     active.abortCtrl.abort();
     active.lifecycle.finishCancelled();
     if (activeRunRef.current === active) activeRunRef.current = null;
+    if (reattached === active) reattachedRunsRef.current.delete(active.sessionId);
+  }, []);
+
+  /**
+   * Page-load reattach: a reload, network drop or sleep no longer cancels a run server-side, so a
+   * persisted session that still says it is running is followed again via the resume stream and the
+   * replayed structured events settle it into its real terminal state. Idempotent per session.
+   */
+  const reattachInFlightSessions = useCallback(() => {
+    const p = paramsRef.current;
+    const sessions = p.sessionStore.sessionsRef.current;
+    const attempted = reattachAttemptedRef.current;
+
+    for (const orphan of selectOrphanedInFlightSessions(sessions, attempted)) {
+      attempted.add(orphan.id);
+      p.sessionStore.patchSession(orphan.id, (current) => applyRunInterrupted(current));
+      p.sessionStore.appendSessionMessage(orphan.id, { id: nowId('msg'), role: 'system', content: `⚠ ${INTERRUPTED_NOTICE}`, createdAt: Date.now() });
+    }
+
+    for (const candidate of selectReattachCandidates(sessions, attempted)) {
+      const { session, runId, lastEventId } = candidate;
+      attempted.add(session.id);
+      const abortCtrl = new AbortController();
+      const token = `reattach:${session.id}:${Date.now()}`;
+      // Per-run ownership refs: a reattached run must not contend with (or be cancelled by) the single live-run slot.
+      const refs = { token: { current: token as string | null }, sessionId: { current: session.id as string | null }, abort: { current: abortCtrl as AbortController | null } };
+      const lifecycle = createRunLifecycle({
+        token,
+        sessionId: session.id,
+        abortCtrl,
+        refs,
+        setAgentRunning: (running) =>
+          setReattachedSessionIds((current) => (running ? (current.includes(session.id) ? current : [...current, session.id]) : current.filter((id) => id !== session.id))),
+        setConnection: () => undefined,
+        patchSession: p.sessionStore.patchSession,
+        appendSessionMessage: p.sessionStore.appendSessionMessage,
+      });
+      const active: ActiveRun = { runId, lifecycle, abortCtrl, sessionId: session.id };
+      reattachedRunsRef.current.set(session.id, active);
+      setReattachedSessionIds((current) => (current.includes(session.id) ? current : [...current, session.id]));
+
+      const project = p.getProject(session.projectId);
+      const deps = buildEventDeps({ sessionId: session.id, buildPlanPath: null, project, lifecycle, reattached: true });
+      const state = createRunEventState(deps);
+      void executeRunStream({
+        lifecycle,
+        deps,
+        state,
+        signal: abortCtrl.signal,
+        getRunId: () => runId,
+        readError: readAgentErrorResponse,
+        labels: AGENT_STREAM_LABELS,
+        reattach: { initialLastEventId: lastEventId, emptyReplayTimeoutMs: REATTACH_EMPTY_REPLAY_MS, abortCtrl },
+        onSequence: (sequence, eventRunId) => recordCursor(session.id, eventRunId ?? runId, sequence),
+        openResume: (id, cursor, signal) =>
+          fetch(runStreamUrl(id), { headers: { 'Last-Event-ID': cursor ?? lastEventId }, signal }),
+      }).finally(() => {
+        if (reattachedRunsRef.current.get(session.id) === active) reattachedRunsRef.current.delete(session.id);
+        if (project) void paramsRef.current.refreshGitStatus(project);
+      });
+    }
+  }, [buildEventDeps, recordCursor]);
+
+  // A session deleted while its run was being followed must not keep a stream open.
+  const sessionsForGuard = params.sessions;
+  useEffect(() => {
+    for (const [sessionId, run] of reattachedRunsRef.current) {
+      if (!sessionsForGuard.some((session) => session.id === sessionId)) {
+        run.abortCtrl.abort();
+        reattachedRunsRef.current.delete(sessionId);
+      }
+    }
+  }, [sessionsForGuard]);
+
+  // Unmount: stop following everything.
+  useEffect(() => {
+    const runs = reattachedRunsRef.current;
+    return () => {
+      for (const run of runs.values()) run.abortCtrl.abort();
+      runs.clear();
+    };
   }, []);
 
   /** Restore files for a run before an Edit-prompt rewind; the caller must not truncate chat on failure. */
@@ -410,5 +520,7 @@ export function useAgentRun(params: UseAgentRunParams) {
     handleSteer,
     handleCancelRun,
     restoreRunCheckpoint,
+    reattachInFlightSessions,
+    reattachedSessionIds,
   };
 }

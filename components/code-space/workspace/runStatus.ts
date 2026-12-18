@@ -4,6 +4,7 @@
 export interface RunStatusInput {
   isRunning: boolean;
   reconnecting?: { attempt: number; max: number } | null;
+  reattached?: boolean;
   sessionStatus?: string | null;
   steerError?: string | null;
 }
@@ -13,10 +14,13 @@ export function describeRunStatus(input: RunStatusInput): string {
   if (input.isRunning && input.reconnecting) {
     return `Connection lost. Reconnecting, attempt ${input.reconnecting.attempt} of ${input.reconnecting.max}.`;
   }
+  if (input.isRunning && input.reattached) return 'Reconnected to the running task.';
   if (input.isRunning) return 'Agent is working.';
   switch (input.sessionStatus) {
     case 'cancelled':
       return 'Run cancelled.';
+    case 'interrupted':
+      return 'Run was interrupted.';
     case 'blocked':
       return 'Run stopped with an error.';
     case 'needs_review':

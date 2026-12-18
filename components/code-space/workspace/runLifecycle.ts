@@ -1,7 +1,7 @@
 import type { MutableRefObject } from 'react';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
 import type { StreamConnectionState } from '@/lib/code-space/client/streamReconnect';
-import { applyRunCancelled } from './agentEvents';
+import { applyRunCancelled, applyRunInterrupted } from './agentEvents';
 import { nowId } from './helpers';
 
 export interface RunOwnershipRefs {
@@ -39,6 +39,8 @@ export interface RunLifecycle {
   isCurrent: () => boolean;
   markTerminal: () => void;
   failRun: (message: string, options?: { buildFailed?: boolean }) => void;
+  /** A reattached run the server no longer has: a clear non-running state, never a stale 'running'. */
+  interruptRun: (message: string) => void;
   setPlanBuildStatus: (status: 'available' | 'running' | 'completed' | 'failed') => void;
   setConnection: (state: StreamConnectionState | null) => void;
   armWatchdog: () => void;
@@ -96,6 +98,13 @@ export function createRunLifecycle(options: RunLifecycleOptions): RunLifecycle {
       }
       options.patchSession(sessionId, (current) => ({ ...current, status: 'blocked', updatedAt: Date.now() }));
       if (buildPlanPath && failOptions.buildFailed !== false) lifecycle.setPlanBuildStatus('failed');
+    },
+    interruptRun(message) {
+      if (!isCurrent() || failureRecorded || terminalSeen) return;
+      failureRecorded = true;
+      options.appendSessionMessage(sessionId, { id: nowId('msg'), role: 'system', content: `⚠ ${message}`, createdAt: Date.now() });
+      options.patchSession(sessionId, (current) => applyRunInterrupted(current));
+      if (buildPlanPath) lifecycle.setPlanBuildStatus('available');
     },
     armWatchdog() {
       if (!buildPlanPath || !options.watchdogMs) return;

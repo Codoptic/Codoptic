@@ -163,4 +163,31 @@ describe('streamWithReconnect', () => {
     expect(malformed).toEqual(['{bad']);
     expect(result.malformedCount).toBe(1);
   });
+
+  describe('resumeFirst (reattach after a page reload)', () => {
+    it('skips the initial POST, resumes at once from the given cursor and stops at the terminal event', async () => {
+      const h = harness({
+        openInitial: undefined,
+        resumeFirst: true,
+        initialLastEventId: '5',
+        openResume: async (id: string | null) => {
+          h.resumeIds.push(id);
+          return sseResponse(['id: 6\ndata: {"n":6}\n\n', 'id: 7\ndata: {"type":"done"}\n\n'], { hang: true });
+        },
+      });
+      const result = await streamWithReconnect(h.options);
+      expect(h.resumeIds).toEqual(['5']);
+      expect(h.events.map((e) => e.source)).toEqual(['resume', 'resume']);
+      expect(h.states).toEqual([{ kind: 'live' }]); // no "reconnecting" flash for the first attach
+      expect(result).toMatchObject({ outcome: 'terminal', lastEventId: '7' });
+    });
+
+    it('a failing first attach counts against the retry budget like any resume', async () => {
+      const open = vi.fn(async () => new Response('x', { status: 503 }));
+      const h = harness({ openInitial: undefined, resumeFirst: true, openResume: open, policy: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 1 } });
+      const result = await streamWithReconnect(h.options);
+      expect(result.outcome).toBe('resume_failed');
+      expect(open).toHaveBeenCalledTimes(3);
+    });
+  });
 });

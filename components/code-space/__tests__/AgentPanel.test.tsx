@@ -442,6 +442,12 @@ describe('AgentPanel', () => {
       expect(status?.textContent).toBe('Agent is working.');
     });
 
+    it('says "Reconnected to the running task" for a reattached run', () => {
+      const { container } = renderPanel(vi.fn(), { isRunning: true, reattached: true });
+      expect(container.textContent).toContain('Reconnected to the running task');
+      expect(container.querySelector('[role="status"]')?.textContent).toBe('Reconnected to the running task.');
+    });
+
     it('shows a distinct reconnecting state', () => {
       const { container } = renderPanel(vi.fn(), { isRunning: true, reconnecting: { attempt: 2, max: 5 } });
       expect(container.textContent).toContain('Connection lost. Reconnecting (2/5)');
