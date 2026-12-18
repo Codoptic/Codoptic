@@ -19,7 +19,9 @@ Set `BENCH_TRACE=1` to print every tool call and error. Compare runs only when t
 | main-c49eb54-frcode | fr-code | 8/10 | 180 s | 13.9 | 18 |
 | main-0782f0d-frcode | fr-code | 10/10 | 179 s | 17.9 | 18 |
 | main-0782f0d-frcode repeats (answer-question, rename-everywhere, feature-json-format ×3) | fr-code | 6/9 | 460 s | 28.4 | 27 |
-| next run (after the repeat fixes) | fr-code | _pending_ | | | |
+| main-b55467b-frcode | fr-code | 9/10 | 214 s | 16.1 | 14 |
+| main-b55467b-frcode repeats (×3) | fr-code | 7/9 (feature-json-format 3/3, rename-everywhere 3/3, answer-question 1/3) | 402 s | 29.8 | 20 |
+| next run (after the evidence fix) | fr-code | _pending_ | | | |
 
 The second row used a different model from the baseline, so it shows the direction, not a like-for-like gain. The third row repeats the baseline's model: 3.6 times faster at the median, a third of the tool calls and a fifth of the tool errors.
 
@@ -66,6 +68,7 @@ Each gap observed in the baseline, its cause, and the change that addresses it.
 | Edit refused 3 times, then 3 identical search misses (feature-json-format, main-0782f0d) | The model named the file once at the top level, not in each edit; a `join('\n')` search arrived with a real newline where the file has backslash-n | A top-level path applies to edits that name none, and a flat edit is one edit; a newline inside a string literal is re-escaped when that makes the search match |
 | User data overwritten with test data (feature-json-format repeat, main-0782f0d) | `echo ... > data/sales.csv` to "create test data" replaced a tracked file the model never read | `run_command` refuses `>` or `tee` onto a tracked file the run has not read, as Claude Code's Write tool does |
 | Question answered from a default (answer-question repeats, 1/3) | The model read `retry.mjs` only and did not look for the caller that passes `attempts: 5` | `read_file` lists a file's importers (from the knowledge graph) the first time it is read |
+| Question still answered from a default after the importer note (answer-question, main-b55467b, 2/4) | The first message showed the 5-line caller as a skeleton (`get(url) { ... }`), so the model believed it had seen the file; `attempts: 5` was in the omitted body | A file that fits its budget is shown whole, and each file is labelled whole or skeleton |
 | Chat full of runtime statuses | Progress titles were shown as assistant text | Compact tool lines; statuses in a collapsed Run details panel (ADR-10) |
 
 ## Open
