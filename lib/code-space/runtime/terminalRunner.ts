@@ -44,11 +44,14 @@ export function resolveCommandCwd(root: string, cwd?: string): string | null {
  * child.kill only reached npm and left the workers running after a timeout or Stop.
  */
 function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (child.pid === undefined) return;
+  // The group can outlive the shell (`server & echo started`), so signal it even after the shell exited.
+  if (process.platform === 'win32' && (child.exitCode !== null || child.signalCode !== null)) return;
   try {
     if (process.platform !== 'win32') process.kill(-child.pid, signal);
     else child.kill(signal);
   } catch {
+    if (child.exitCode !== null || child.signalCode !== null) return;
     try {
       child.kill(signal);
     } catch {
@@ -56,6 +59,16 @@ function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
     }
   }
 }
+
+/** Colour and cursor escape sequences: useful in a terminal, noise (and tokens) for the model. */
+const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_PATTERN, '');
+}
+
+/** How long to wait for output after the shell exits before treating an open pipe as a background job. */
+const ORPHAN_PIPE_GRACE_MS = 500;
 
 export class TerminalRunner {
   async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean } = {}): Promise<TerminalRunResult> {
@@ -156,7 +169,52 @@ export class TerminalRunner {
         void appendOutput('stderr', chunk);
       });
 
+      let settled = false;
+      let orphanTimer: NodeJS.Timeout | undefined;
+      const seconds = () => ((Date.now() - startedAt) / 1000).toFixed(1);
+      const finish = (code: number | null, orphaned: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (orphanTimer) clearTimeout(orphanTimer);
+        if (escalation && !orphaned) clearTimeout(escalation);
+        signal?.removeEventListener('abort', abort);
+        if (orphaned) {
+          // Stop reading so the run is not held by a process that may run for hours.
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        }
+        const timeoutMessage = timedOut ? `\nCommand timed out after ${timeoutMs}ms.` : '';
+        const cancelledMessage = signal?.aborted ? `\nCommand cancelled after ${seconds()}s (the run was stopped).` : '';
+        const orphanMessage = orphaned
+          ? '\n[The command left a background process running; its later output is not shown. Start long-running servers with run_in_background.]'
+          : '';
+        const clippedMessage = collectedBytes > maxBuffer ? '\n[Output exceeded terminal buffer and was truncated.]' : '';
+        const body = stripAnsi(outputParts.join('')).trim();
+        const output = redactTerminalOutput(
+          `${body}${timeoutMessage}${cancelledMessage}${orphanMessage}${clippedMessage}`.trim() || (signal?.aborted ? 'Command cancelled (the run was stopped).' : command.reason),
+        );
+        resolve({
+          command: displayCommand,
+          status: signal?.aborted ? 'skipped' : code === 0 && !timedOut ? 'passed' : 'failed',
+          output,
+          durationMs: Date.now() - startedAt,
+          exitCode: code,
+          timedOut,
+        });
+      };
+
+      // Root Cause vs Logic: 'close' waits for every holder of the output pipes, so `server & echo ok`
+      // blocked the call until the timeout and was then labelled a timeout. The shell's own exit is
+      // the end of the command; a pipe still open shortly after it belongs to a background job.
+      child.on('exit', (code) => {
+        orphanTimer = setTimeout(() => finish(code, true), ORPHAN_PIPE_GRACE_MS);
+        orphanTimer.unref?.();
+      });
+
       child.on('error', (error) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timeout);
         if (escalation) clearTimeout(escalation);
         signal?.removeEventListener('abort', abort);
@@ -169,22 +227,7 @@ export class TerminalRunner {
         });
       });
 
-      child.on('close', (code) => {
-        clearTimeout(timeout);
-        if (escalation) clearTimeout(escalation);
-        signal?.removeEventListener('abort', abort);
-        const timeoutMessage = timedOut ? `\nCommand timed out after ${timeoutMs}ms.` : '';
-        const clippedMessage = collectedBytes > maxBuffer ? '\n[Output exceeded terminal buffer and was truncated.]' : '';
-        const output = redactTerminalOutput(`${outputParts.join('').trim()}${timeoutMessage}${clippedMessage}`.trim() || command.reason);
-        resolve({
-          command: displayCommand,
-          status: signal?.aborted ? 'skipped' : code === 0 && !timedOut ? 'passed' : 'failed',
-          output,
-          durationMs: Date.now() - startedAt,
-          exitCode: code,
-          timedOut,
-        });
-      });
+      child.on('close', (code) => finish(code, false));
     });
   }
 }

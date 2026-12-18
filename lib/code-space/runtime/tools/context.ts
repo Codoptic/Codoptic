@@ -59,6 +59,8 @@ export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void
 
 export interface CodeAgentContext {
   root: string;
+  /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
+  shellCwd?: string;
   runId: string;
   projectId: string;
   sessionId: string;

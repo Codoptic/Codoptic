@@ -69,3 +69,30 @@ describe('terminal runner hardening', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 });
+
+describe('TerminalRunner from the terminal audit', () => {
+  const sh = (script: string, timeoutMs = 10_000) => ({ kind: 'test' as const, command: '/bin/sh', args: ['-c', script], cwd: tmpDir, reason: 'audit', timeoutMs });
+
+  it('returns when the shell exits even if a background process keeps the output open', async () => {
+    const started = Date.now();
+    const result = await new TerminalRunner().run(sh('sleep 30 & echo started'), tmpDir, undefined, { allowRisky: true });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.status).toBe('passed');
+    expect(result.timedOut).toBe(false);
+    expect(result.output).toContain('started');
+    expect(result.output).toContain('background process');
+  });
+
+  it('strips colour codes from the output the model sees', async () => {
+    const result = await new TerminalRunner().run(sh("printf '\\033[31mred\\033[0m plain'"), tmpDir, undefined, { allowRisky: true });
+    expect(result.output).toBe('red plain');
+  });
+
+  it('says a stopped command was cancelled', async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 300);
+    const result = await new TerminalRunner().run(sh('sleep 30'), tmpDir, controller.signal, { allowRisky: true });
+    expect(result.status).toBe('skipped');
+    expect(result.output).toMatch(/cancelled/);
+  });
+});

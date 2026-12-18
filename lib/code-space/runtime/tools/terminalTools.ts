@@ -1,5 +1,5 @@
 import { type ToolCall } from '@/lib/agent/providers';
-import { existsSync } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
@@ -93,7 +93,7 @@ export async function runCommand(
   // Older callers pass a program plus argv; quote the argv so it means exactly what it meant before.
   const line = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
   const cwdInput = str(call.input.cwd);
-  const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.root;
+  const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.shellCwd && isInsideRoot(ctx.root, ctx.shellCwd) ? ctx.shellCwd : ctx.root;
 
   const readOnlyLine = ctx.autonomy === 'suggest_only' && isReadOnlyShellLine(line);
   const decision = readOnlyLine
@@ -165,7 +165,25 @@ export async function runCommand(
   }
 
   // The policy above already decided; the runner keeps its own circuit breaker on the whole line.
-  const result = await ctx.terminal.run(command, ctx.root, ctx.signal, { allowRisky: true });
+  // A trailer reports where the shell ended so a `cd` carries over to the next command; it keeps the
+  // line's own exit status. A line that exits early (exit, exec) leaves the directory unchanged.
+  const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n__codoptic_status=$?; printf '\\n${CWD_MARKER}%s\\n' "$(pwd -P)"; exit $__codoptic_status`] };
+  const ran = await ctx.terminal.run(tracked, ctx.root, ctx.signal, { allowRisky: true });
+  const { output: cleaned, cwd: endCwd } = takeCwdMarker(ran.output);
+  const result = { ...ran, output: cleaned || (ran.output.includes(CWD_MARKER) ? '' : ran.output) };
+  let cwdNote = '';
+  if (endCwd) {
+    const realRoot = await fs.realpath(ctx.root).catch(() => ctx.root);
+    if (isInsideRoot(realRoot, endCwd)) {
+      const relative = path.relative(realRoot, endCwd);
+      const next = relative ? path.join(ctx.root, relative) : ctx.root;
+      if (next !== cwd) cwdNote = `\n[shell is now in ${relative || '.'}]`;
+      ctx.shellCwd = next;
+    } else {
+      ctx.shellCwd = ctx.root;
+      cwdNote = '\n[the shell left the project; the next command starts at the project root]';
+    }
+  }
   const artifact = await writeAgentArtifact({
     projectRoot: ctx.root,
     runId: ctx.runId,
@@ -183,7 +201,7 @@ export async function runCommand(
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs))} (killed)`
         : `Exit code ${result.exitCode ?? 'unknown'}`;
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed',
     recoverable:
@@ -192,6 +210,23 @@ export async function runCommand(
     command: result.command,
     artifactId: artifact.artifactId,
   };
+}
+
+const CWD_MARKER = '__CODOPTIC_CWD__:';
+
+/** Remove the trailer's line from the output and return the directory it reported. */
+export function takeCwdMarker(output: string): { output: string; cwd?: string } {
+  const at = output.lastIndexOf(CWD_MARKER);
+  if (at < 0) return { output };
+  const end = output.indexOf('\n', at);
+  const cwd = output.slice(at + CWD_MARKER.length, end < 0 ? undefined : end).trim();
+  const before = output.slice(0, at).replace(/\n$/, '');
+  const after = end < 0 ? '' : output.slice(end + 1);
+  return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined };
+}
+
+function isInsideRoot(root: string, target: string): boolean {
+  return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
 const jobControllers = new Map<string, AbortController>();

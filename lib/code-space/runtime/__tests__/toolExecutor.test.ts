@@ -852,3 +852,26 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     expect(result.content).toContain('exists but is binary or too large');
   });
 });
+
+describe('ToolExecutor.run_command working directory (terminal audit)', () => {
+  it('keeps a cd for the next command, keeps the exit code, and resets after leaving the project', async () => {
+    await mkdir(path.join(tmpDir, 'sub'), { recursive: true });
+    // Leaving the project is an "ask" command, which runs without approval only under full access.
+    const ctx = makeContext([], 'full_access_local');
+    const executor = new ToolExecutor();
+    const first = await executor.execute(call('run_command', { command: 'cd sub && echo moved' }), ctx);
+    expect(first.content).toContain('moved');
+    expect(first.content).not.toContain('__CODOPTIC_CWD__');
+    expect(first.content).toContain('shell is now in sub');
+    const second = await executor.execute(call('run_command', { command: 'pwd' }), ctx);
+    expect(second.content).toMatch(/\/sub$/m);
+    const failing = await executor.execute(call('run_command', { command: 'exit 3' }), ctx);
+    expect(failing.content).toContain('Exit code 3');
+    const status = await executor.execute(call('run_command', { command: 'false' }), ctx);
+    expect(status.content).toContain('Exit code 1');
+    const away = await executor.execute(call('run_command', { command: 'cd / && echo out' }), ctx);
+    expect(away.content).toContain('next command starts at the project root');
+    const back = await executor.execute(call('run_command', { command: 'pwd' }), ctx);
+    expect(back.content).not.toMatch(/\/sub$/m);
+  });
+});
