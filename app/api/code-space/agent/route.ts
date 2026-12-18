@@ -11,6 +11,8 @@ import { encodeSseEvent } from '@/lib/code-space/runtime/events';
 import { guardPath } from '@/lib/security/pathGuard';
 import { buildPlanImplementationPrompt, extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { createSafeSseWriter } from '@/lib/code-space/runtime/safeSseWriter';
+import { redactSecretText } from '@/lib/security/secrets';
+import { redactOutgoing } from '@/lib/code-space/runtime/redactOutgoing';
 
 export { buildPlanImplementationPrompt, extractBuildPlanPath };
 
@@ -99,7 +101,8 @@ export async function POST(req: NextRequest) {
     async start(controller) {
       const writer = createSafeSseWriter(controller, req.signal);
       let terminalEventSeen = false;
-      const send = (event: AgentSSEEvent) => {
+      const send = (raw: AgentSSEEvent) => {
+        const event = redactOutgoing(raw);
         if (event.type === 'agent_done' || event.type === 'agent_error') {
           terminalEventSeen = true;
         } else if (event.type === 'structured_event' && event.event.type === 'run.completed') {
@@ -125,7 +128,7 @@ export async function POST(req: NextRequest) {
         const message = error instanceof Error ? error.message : String(error);
         if (!terminalEventSeen) {
           terminalEventSeen = true;
-          writer.write(encodeSseEvent({ type: 'agent_error', message, recoverable: true }));
+          writer.write(encodeSseEvent({ type: 'agent_error', message: redactSecretText(message), recoverable: true }));
         }
       } finally {
         if (!terminalEventSeen) {
