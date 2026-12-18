@@ -437,7 +437,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register(
     baseTool({
       name: 'propose_memory_update',
-      description: 'Record a proposed durable memory update. This does not write files; it emits an approval-gated proposal for the user/parent workflow.',
+      description: 'Save a durable project memory under /memories. Follows the autonomy gate (may ask the user first) and the result says whether it was saved; read-only modes only record a proposal.',
       inputSchema: objectSchema({ path: { type: 'string' }, content: { type: 'string' }, reason: { type: 'string' } }, ['path', 'content', 'reason']),
       riskLevel: 'safe',
       permission: 'auto',

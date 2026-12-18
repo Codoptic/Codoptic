@@ -1,5 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { isRealPathInside } from './filePaths';
+import { redactSecretText } from '@/lib/security/secrets';
 import { normalizeContextPath, safeReadTextFile } from './repoMap';
 
 export const PROJECT_MEMORY_DIR = 'memories';
@@ -123,7 +125,10 @@ export async function applyMemoryProposal(root: string, proposal: { path: string
   if (!normalized) throw new Error('Invalid memory path.');
   const absolute = path.join(root, normalized);
   await fs.mkdir(path.dirname(absolute), { recursive: true });
-  await fs.writeFile(absolute, proposal.content, 'utf8');
+  // A symlinked /memories folder must not turn a memory write into a write outside the project.
+  if (!(await isRealPathInside(root, path.dirname(absolute)))) throw new Error('Memory path resolves outside the project.');
+  // Memories are committed text and are re-read into prompts, so never persist a live key.
+  await fs.writeFile(absolute, redactSecretText(proposal.content), 'utf8');
   return normalized;
 }
 

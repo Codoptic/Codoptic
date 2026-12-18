@@ -1,4 +1,5 @@
-import { MemoryManager, normalizeMemoryPath } from '../memoryManager';
+import { MemoryManager, applyMemoryProposal, normalizeMemoryPath } from '../memoryManager';
+import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { type ToolCall } from '@/lib/agent/providers';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { clip, str } from './shared';
@@ -65,7 +66,26 @@ export async function proposeMemoryUpdate(
   ctx.memoryUpdateProposals ??= [];
   ctx.memoryUpdateProposals.push({ path: normalized, content, reason });
   await ctx.emitRuntime('memory.update.proposed', { path: normalized, reason });
-  return {
-    content: `Proposed memory update for ${normalized}. No files were written; the parent/user approval gate must apply it later.`,
-  };
+
+  // The tool used to report "proposed" while nothing ever consumed the proposal, so the agent told the
+  // user about a memory that was never saved. A memory is a project file write: it follows the same
+  // autonomy gate as edit_file and says plainly whether it was saved.
+  // Read-only modes and Confirm (suggest_only) mode propose changes; they never write them.
+  const proposalOnly = ctx.permissionMode === 'plan' || ctx.permissionMode === 'ask' ? `${ctx.permissionMode} mode is read-only` : ctx.autonomy === 'suggest_only' ? 'this run only proposes changes' : '';
+  if (proposalOnly) {
+    return { content: `Memory update for ${normalized} was recorded as a proposal but NOT saved: ${proposalOnly}. Tell the user it is not stored.` };
+  }
+  const decision = host.decide('edit_file', ctx.autonomy);
+  if (decision.permission === 'blocked') {
+    return {
+      content: `Memory update for ${normalized} was recorded as a proposal but NOT saved: ${formatAutonomyBlockedToolMessage('propose_memory_update', ctx.autonomy, decision.reason)} Tell the user it is not stored.`,
+    };
+  }
+  if (decision.permission === 'approval_required') {
+    const parked = await host.parkApproval(call, ctx, 'propose_memory_update', decision.reason);
+    if (parked) return parked;
+  }
+  await applyMemoryProposal(ctx.root, { path: normalized, content, reason });
+  await ctx.emitRuntime('memory.update.applied', { path: normalized });
+  return { content: `Saved memory ${normalized}.` };
 }

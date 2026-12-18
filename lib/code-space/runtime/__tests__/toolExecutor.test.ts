@@ -608,6 +608,28 @@ describe('nested project rules', () => {
   });
 });
 
+describe('ToolExecutor.propose_memory_update (audit C6)', () => {
+  it('saves the memory under /memories when autonomy allows, redacting keys', async () => {
+    const key = 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4';
+    const result = await new ToolExecutor().execute(
+      call('propose_memory_update', { path: 'notes.md', content: `Use pnpm. key=${key}`, reason: 'learned' }),
+      makeContext([], 'full_access_local'),
+    );
+    expect(result.content).toMatch(/^Saved memory/);
+    const saved = await readFile(path.join(tmpDir, 'memories', 'notes.md'), 'utf8');
+    expect(saved).toContain('Use pnpm');
+    expect(saved).not.toContain(key);
+  });
+
+  it('says plainly that nothing was saved in suggest-only and plan modes', async () => {
+    const suggest = await new ToolExecutor().execute(call('propose_memory_update', { path: 'a.md', content: 'x', reason: 'r' }), makeContext([], 'suggest_only'));
+    expect(suggest.content).toMatch(/NOT saved/);
+    const plan = await new ToolExecutor().execute(call('propose_memory_update', { path: 'a.md', content: 'x', reason: 'r' }), { ...makeContext([]), permissionMode: 'plan' });
+    expect(plan.content).toMatch(/NOT saved/);
+    await expect(stat(path.join(tmpDir, 'memories', 'a.md'))).rejects.toThrow();
+  });
+});
+
 describe('Code mode tool exposure', () => {
   it('keeps every built-in tool when the catalog is large', async () => {
     const { resolveExposedToolSpecs } = await import('../mcpRuntime');

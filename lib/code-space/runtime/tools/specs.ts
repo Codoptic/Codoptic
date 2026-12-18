@@ -183,7 +183,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'propose_memory_update',
     description:
-      'Propose a durable memory update. This records an approval-gated proposal and never writes memory files directly.',
+      'Save a durable project memory (a .md/.txt/.json file under /memories). Subject to the autonomy approval gate; the result states whether it was saved. Do not tell the user a memory was stored unless the result says Saved.',
     inputSchema: {
       type: 'object',
       properties: {

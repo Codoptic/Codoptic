@@ -72,6 +72,7 @@ export type AgentEventType =
   | 'memory.loaded'
   | 'memory.read'
   | 'memory.update.proposed'
+  | 'memory.update.applied'
   | 'artifact.created'
   | 'coworking.run.created'
   | 'coworking.phase.changed'
