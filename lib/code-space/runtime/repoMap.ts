@@ -43,7 +43,10 @@ export async function listRepositoryFiles(root: string): Promise<string[]> {
       // Never index through symlinks: a link to ~/.ssh would surface in search and list_files.
       followSymbolicLinks: false,
     })
-  ).map(normalizeContextPath);
+  )
+    .map(normalizeContextPath)
+    // Secret files never enter the index, so ranking, the repo map and glob cannot surface or read them.
+    .filter((file) => !isSecretFilePath(file));
 }
 
 /**
@@ -93,6 +96,9 @@ export function isSecretFilePath(relativePath: string): boolean {
 export async function safeReadTextFile(root: string, relativePath: string): Promise<string | null> {
   const normalized = normalizeContextPath(relativePath);
   if (!normalized) return null;
+  // The one reader every context path goes through: a traceback or @-mention naming config/secrets.json
+  // must not put its contents in the prompt (audit C4).
+  if (isSecretFilePath(normalized)) return null;
   const resolved = await resolveWorkspacePath(root, normalized);
   if (!resolved) return null;
   try {

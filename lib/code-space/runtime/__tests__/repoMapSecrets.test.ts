@@ -13,3 +13,24 @@ describe('isSecretFilePath', () => {
     expect(isSecretFilePath(file)).toBe(false);
   });
 });
+
+describe('context readers refuse secret files (audit C4)', () => {
+  it('safeReadTextFile and listRepositoryFiles never return a secret file', async () => {
+    const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+    const path = await import('node:path');
+    const { safeReadTextFile, listRepositoryFiles } = await import('../repoMap');
+    const root = await mkdtemp(path.join(process.cwd(), '.tmp-secret-read-'));
+    try {
+      await mkdir(path.join(root, 'config'), { recursive: true });
+      await writeFile(path.join(root, 'config', 'secrets.json'), '{"token":"hunter2"}', 'utf8');
+      await writeFile(path.join(root, 'config', 'app.json'), '{"name":"x"}', 'utf8');
+      expect(await safeReadTextFile(root, 'config/secrets.json')).toBeNull();
+      expect(await safeReadTextFile(root, 'config/app.json')).toContain('"name"');
+      const files = await listRepositoryFiles(root);
+      expect(files).toContain('config/app.json');
+      expect(files).not.toContain('config/secrets.json');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
