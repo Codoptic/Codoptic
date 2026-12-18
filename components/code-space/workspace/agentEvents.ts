@@ -116,8 +116,15 @@ function pushDelta(
   state: RunEventState,
   kind: 'assistant' | 'reasoning',
   delta: string,
+  newMessage = false,
 ) {
   const idKey = kind === 'assistant' ? 'liveAssistantMessageId' : 'liveReasoningMessageId';
+  if (newMessage && state[idKey]) {
+    // Each model turn is its own message, in order with the tool calls around it.
+    state.flushDeltas();
+    state[idKey] = null;
+    state.liveReasoningMessageId = null;
+  }
   if (!state[idKey]) {
     // Create the message synchronously so it keeps its place ahead of later tool/system messages.
     const id = nowId('msg');
@@ -434,7 +441,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
       return;
     }
     case 'text_delta':
-      pushDelta(deps, state, 'assistant', event.delta);
+      pushDelta(deps, state, 'assistant', event.delta, event.newMessage);
       return;
     case 'agent_done':
       deps.markTerminal();
@@ -511,7 +518,7 @@ export function handleValidationEvent(event: AgentSSEEvent, deps: AgentEventDeps
       return;
     }
     case 'text_delta':
-      pushDelta(deps, state, 'assistant', event.delta);
+      pushDelta(deps, state, 'assistant', event.delta, event.newMessage);
       return;
     case 'agent_done':
       deps.markTerminal();

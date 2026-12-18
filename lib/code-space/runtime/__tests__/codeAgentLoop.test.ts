@@ -93,7 +93,8 @@ describe('CodeAgentLoop', () => {
     expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toContain('answer = 42');
     expect(ctx.ledger.get('src.ts')?.afterContent).toContain('answer = 42');
     expect(events.some((event) => event.type === 'file_applied' && event.filePath === 'src.ts')).toBe(true);
-    expect(events.some((event) => event.type === 'agent_reasoning_delta')).toBe(true);
+    expect(events.some((event) => event.type === 'text_delta' && event.newMessage === true)).toBe(true);
+    expect(events.some((event) => event.type === 'agent_reasoning_delta')).toBe(false);
 
     const recoveryDir = path.join(tmpDir, '.agent', 'recovery');
     await expect(readdir(recoveryDir)).rejects.toThrow();

@@ -8,6 +8,7 @@ import { GitManager } from '../gitManager';
 import { createHash } from 'node:crypto';
 import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schemas';
 import type { CodeAgentContext } from '../tools/context';
+import { noteShownText, wasAlreadyShown } from '../streamedText';
 
 export async function emitTool<T>(
   emit: AgentRuntimeEmit,
@@ -45,10 +46,16 @@ export async function streamAnswer(
   emit: AgentRuntimeEmit,
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
 ) {
-  for (const chunk of chunkText(answer)) {
-    emit({ type: 'text_delta', delta: chunk });
-    await emitRuntime('message.assistant.delta', { text: chunk });
+  // Skip re-printing words the model already streamed as its last turn; agent_done still carries them.
+  if (!wasAlreadyShown(emit, answer)) {
+    let first = true;
+    for (const chunk of chunkText(answer)) {
+      emit({ type: 'text_delta', delta: chunk, newMessage: first || undefined });
+      first = false;
+      await emitRuntime('message.assistant.delta', { text: chunk });
+    }
   }
+  noteShownText(emit, answer);
   await emitRuntime('message.assistant.completed', { content: answer });
 }
 

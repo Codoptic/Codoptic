@@ -99,6 +99,8 @@ export interface CodeAgentContext {
     inspectedFiles: string[];
     status: 'ready' | 'needs_review';
   };
+  /** True inside a helper subagent: its text is shown as a status line, not as chat messages. */
+  isSubagent?: boolean;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */
   spawnSubagent?: (request: SubagentSpawnRequest) => Promise<SubagentResult>;
   /** Durable memory update proposals captured during this run; never written directly. */

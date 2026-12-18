@@ -163,6 +163,7 @@ export class SubagentRunner {
       autonomy,
       emit: this.parentCtx.emit,
       emitRuntime: this.parentCtx.emitRuntime,
+      isSubagent: true,
       ledger: new Map<string, LedgerEntry>(),
       patchHistory: [],
       implementationContract: this.parentCtx.implementationContract,

@@ -15,7 +15,8 @@ export interface AgentStatusEvent {
 }
 
 export type AgentSSEEvent =
-  | { type: 'text_delta'; delta: string }
+  /** `newMessage` starts a new assistant message (one per model turn) instead of extending the current one. */
+  | { type: 'text_delta'; delta: string; newMessage?: boolean }
   | { type: 'agent_reasoning_delta'; delta: string }
   | { type: 'agent_status'; status: AgentStatusEvent }
   | { type: 'run_feed_entry'; entry: AgentRunFeedEntry }

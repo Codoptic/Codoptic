@@ -31,6 +31,7 @@ import { listSkillCatalog } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { applyLayeredCompact, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
+import { noteShownText } from './streamedText';
 import { evaluateUserHook } from './userHooks';
 
 export interface CodeAgentLoopResult {
@@ -305,7 +306,8 @@ export class CodeAgentLoop {
         }
       }
 
-      await this.recordAssistantTurn(turn, ctx);
+      // The turn's text was already streamed to the chat in streamTurn.
+      this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
       if (opts.spend) {
         // Tool messages carry their output in toolResults (content is ''), so count both (H14).
         const fallbackIn = Math.ceil(this.messages.reduce((sum, message) => sum + messageChars(message), 0) / 4);
@@ -374,20 +376,23 @@ export class CodeAgentLoop {
           },
         });
       } else if (event.type === 'text_delta') {
+        const first = !streamedText;
         streamedText += event.delta;
-        const sentence = latestProgressSentence(streamedText);
-        if (sentence) {
-          await ctx.emit({
-            type: 'agent_status',
-            status: {
-              id: `status:${ctx.runId}:model:text`,
-              title: sentence,
-              phase: 'model_turn',
-              status: 'running',
-              createdAt: Date.now(),
-            },
-          });
+        if (ctx.isSubagent) {
+          // A helper's narration is not the conversation: show it as a status line only.
+          const sentence = latestProgressSentence(streamedText);
+          if (sentence) {
+            await ctx.emit({
+              type: 'agent_status',
+              status: { id: `status:${ctx.runId}:model:text`, title: sentence, phase: 'model_turn', status: 'running', createdAt: Date.now() },
+            });
+          }
+        } else {
+          // Claude Code style: the model's words reach the chat as it writes them, one message per turn.
+          await ctx.emit({ type: 'text_delta', delta: first ? event.delta.trimStart() : event.delta, newMessage: first || undefined });
         }
+      } else if (event.type === 'reasoning_delta') {
+        if (!ctx.isSubagent) await ctx.emit({ type: 'agent_reasoning_delta', delta: event.delta });
       } else if (event.type === 'tool_call_delta') {
         await ctx.emit({
           type: 'agent_status',
@@ -405,14 +410,14 @@ export class CodeAgentLoop {
       }
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
-    return finalTurn;
-  }
-
-  private async recordAssistantTurn(turn: AssistantTurn, ctx: CodeAgentContext): Promise<void> {
-    this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
-    if (turn.text.trim()) {
-      await ctx.emit({ type: 'agent_reasoning_delta', delta: turn.text });
+    if (!ctx.isSubagent) {
+      // A provider that does not stream deltas still gets its text shown once.
+      if (!streamedText.trim() && finalTurn.text.trim()) {
+        await ctx.emit({ type: 'text_delta', delta: finalTurn.text.trim(), newMessage: true });
+      }
+      noteShownText(ctx.emit, streamedText.trim() ? streamedText : finalTurn.text);
     }
+    return finalTurn;
   }
 
   private async executeToolCalls(
