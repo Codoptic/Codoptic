@@ -100,21 +100,12 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
   // Repeats of one task run at the same time, so each attempt gets its own folder.
   const root = path.join(FIXTURE_BASE, fixtureGroup, attempt > 1 ? `${task.id}-${attempt}` : task.id);
   createTaskFixture(task, root);
-  const body: AgentRequestBody = {
-    sessionId: `bench-${task.id}-${Date.now()}`,
-    projectRoot: root,
-    projectName: task.id,
-    messages: [{ role: 'user', content: task.prompt }],
-    model: creds.model,
-    providerId: creds.providerId,
-    apiKey: creds.apiKey,
-    ...(creds.endpoint ? { endpoint: creds.endpoint } : {}),
-    mode: task.mode,
-    toolBudget: 60,
-    autonomy: process.env.BENCH_AUTONOMY || 'full_access_local',
-  };
+  // Every turn of one attempt shares a session and the conversation so far, as the app sends it.
+  const sessionId = `bench-${task.id}-${Date.now()}`;
+  const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   const started = Date.now();
   const tools: string[] = [];
+  const texts: string[] = [];
   let toolErrors = 0;
   let editFailures = 0;
   let turns = 0;
@@ -122,39 +113,68 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
   let spend: Record<string, unknown> = {};
   let askedUser = false;
   const trace = Boolean(process.env.BENCH_TRACE);
-  const result = await runAgent(body, {
-    baseUrl,
-    // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
-    timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
-    onEvent: (event) => {
-      const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
-      if (event.type === 'tool_start') {
-        const name = String(event.tool);
-        if (INTERNAL_STEPS.has(name)) return;
-        tools.push(name);
-        if (/ask|clarif|question/.test(name)) askedUser = true;
-        if (trace) console.log(`   ${t}s ${name} ${JSON.stringify(event.input ?? {}).slice(0, 140)}`);
-      } else if (event.type === 'tool_result') {
-        if (INTERNAL_STEPS.has(String(event.tool))) return;
-        const failed = Boolean(event.error || event.recoverable);
-        if (failed) {
-          toolErrors += 1;
-          if (/edit|create|write/.test(String(event.tool))) editFailures += 1;
+  const turnList: Array<{ mode: 'ask' | 'plan' | 'code'; prompt: string }> = [
+    { mode: task.mode, prompt: task.prompt },
+    ...(task.followUps ?? []).map((followUp) => ({
+      mode: followUp.mode,
+      // A function prompt is built from the folder as the earlier turns left it.
+      prompt: typeof followUp.prompt === 'function' ? followUp.prompt(root) : followUp.prompt,
+    })),
+  ];
+  for (const turn of turnList) {
+    history.push({ role: 'user', content: turn.prompt });
+    const body: AgentRequestBody = {
+      sessionId,
+      projectRoot: root,
+      projectName: task.id,
+      messages: [...history],
+      model: creds.model,
+      providerId: creds.providerId,
+      apiKey: creds.apiKey,
+      ...(creds.endpoint ? { endpoint: creds.endpoint } : {}),
+      mode: turn.mode,
+      toolBudget: 60,
+      autonomy: process.env.BENCH_AUTONOMY || 'full_access_local',
+    };
+    stop = '';
+    const result = await runAgent(body, {
+      baseUrl,
+      // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
+      timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
+      onEvent: (event) => {
+        const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
+        if (event.type === 'tool_start') {
+          const name = String(event.tool);
+          if (INTERNAL_STEPS.has(name)) return;
+          tools.push(name);
+          if (/ask|clarif|question/.test(name)) askedUser = true;
+          if (trace) console.log(`   ${t}s ${name} ${JSON.stringify(event.input ?? {}).slice(0, 140)}`);
+        } else if (event.type === 'tool_result') {
+          if (INTERNAL_STEPS.has(String(event.tool))) return;
+          const failed = Boolean(event.error || event.recoverable);
+          if (failed) {
+            toolErrors += 1;
+            if (/edit|create|write/.test(String(event.tool))) editFailures += 1;
+          }
+          if (trace) console.log(`   ${t}s   ${failed ? 'ERR' : '-> '} ${String(event.output ?? '').replace(/\s+/g, ' ').slice(0, 140)}`);
+        } else if (event.type === 'structured_event') {
+          const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
+          if (inner?.type === 'spend.updated' && inner.payload) spend = inner.payload;
+          if (inner?.type === 'model.turn' || inner?.type === 'model.request') turns += 1;
+          if (inner?.type && /clarif|question|awaiting_user/.test(inner.type)) askedUser = true;
+          if (inner?.type === 'run.completed' || inner?.type === 'run.failed' || inner?.type === 'run.cancelled') stop = inner.type;
+        } else if (event.type === 'agent_error') {
+          stop = `agent_error: ${String(event.message).slice(0, 120)}`;
         }
-        if (trace) console.log(`   ${t}s   ${failed ? 'ERR' : '-> '} ${String(event.output ?? '').replace(/\s+/g, ' ').slice(0, 140)}`);
-      } else if (event.type === 'structured_event') {
-        const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
-        if (inner?.type === 'spend.updated' && inner.payload) spend = inner.payload;
-        if (inner?.type === 'model.turn' || inner?.type === 'model.request') turns += 1;
-        if (inner?.type && /clarif|question|awaiting_user/.test(inner.type)) askedUser = true;
-        if (inner?.type === 'run.completed' || inner?.type === 'run.failed' || inner?.type === 'run.cancelled') stop = inner.type;
-      } else if (event.type === 'agent_error') {
-        stop = `agent_error: ${String(event.message).slice(0, 120)}`;
-      }
-    },
-  });
-  if (/awaiting|clarif/i.test(JSON.stringify(result.structured.slice(-5)))) askedUser = true;
-  const run: BenchRun = { text: result.text, tools, changedFiles: changedFiles(root), askedUser };
+      },
+    });
+    if (/awaiting|clarif/i.test(JSON.stringify(result.structured.slice(-5)))) askedUser = true;
+    texts.push(result.text);
+    history.push({ role: 'assistant', content: result.text.slice(-4_000) || '(no reply)' });
+    // A failed turn ends the session: a later turn cannot build on work that never finished. Grading decides.
+    if (stop.startsWith('agent_error') || stop === 'run.failed' || stop === 'run.cancelled') break;
+  }
+  const run: BenchRun = { text: texts.join('\n'), tools, changedFiles: changedFiles(root), askedUser };
   let grade: Grade;
   try {
     grade = task.grade(root, run);
@@ -177,7 +197,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
     costUsd: typeof spend.costUsd === 'number' ? spend.costUsd : undefined,
     tokensIn: typeof spend.inputTokens === 'number' ? spend.inputTokens : undefined,
     tokensOut: typeof spend.outputTokens === 'number' ? spend.outputTokens : undefined,
-    answer: result.text.slice(-600),
+    answer: (texts.at(-1) ?? '').slice(-600),
   };
 }
 

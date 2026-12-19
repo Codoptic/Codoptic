@@ -8,9 +8,10 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { buildPlanImplementationPrompt } from '../../lib/code-space/planBuild';
 
 export interface Grade {
   ok: boolean;
@@ -38,6 +39,11 @@ export interface BenchTask {
   history?: Array<{ message: string; files: Record<string, string> }>;
   /** Reference end state (file overlays) for --selfcheck. Omit for tasks graded on behaviour. */
   solution?: Record<string, string>;
+  /**
+   * Further user turns, sent in the same session after the first answer. A prompt given as a function is built
+   * from the project folder as it stands after the earlier turns (for example, to name the plan they wrote).
+   */
+  followUps?: Array<{ mode: 'code' | 'ask' | 'plan'; prompt: string | ((root: string) => string) }>;
   grade: (root: string, run: BenchRun) => Grade;
 }
 
@@ -829,5 +835,192 @@ const extractModule: BenchTask = {
   },
 };
 
-export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch, terminalBuild, searchLarge, extractModule];
+// ---------------------------------------------------------------------------------------------
+// 14. Long session: a second turn builds on the first turn's own work (multi-turn).
+const longSession: BenchTask = {
+  id: 'long-session-followup',
+  summary: 'Two turns in one session: the second refines the function the first turn added (multi-turn, Node test).',
+  mode: 'code',
+  prompt: [
+    'Add a `slugify(text)` function, exported from src/slug.mjs. It lowercases the text, turns each run of characters that are not letters or digits into one hyphen, and trims hyphens from both ends.',
+    "Make postUrl in src/posts.mjs use it, so postUrl({ title: 'Hello, World!' }) returns '/blog/hello-world'. Add tests for both.",
+  ].join('\n'),
+  files: {
+    'package.json': NODE_PKG,
+    'src/posts.mjs': 'export function postUrl(post) {\n  return `/blog/${post.title}`;\n}\n',
+    'test/posts.test.mjs': [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { postUrl } from '../src/posts.mjs';",
+      '',
+      "test('postUrl prefixes the blog path', () => {",
+      "  assert.equal(postUrl({ title: 'intro' }), '/blog/intro');",
+      '});',
+      '',
+    ].join('\n'),
+  },
+  followUps: [
+    {
+      mode: 'code',
+      prompt:
+        'Good. One more rule for the same function: a title with no letters or digits (empty, or only punctuation) must slug to "untitled", not an empty string, and postUrl must follow the same rule. Keep the tests passing.',
+    },
+  ],
+  solution: {
+    'src/slug.mjs': [
+      'export function slugify(text) {',
+      "  const slug = String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');",
+      "  return slug || 'untitled';",
+      '}',
+      '',
+    ].join('\n'),
+    'src/posts.mjs': "import { slugify } from './slug.mjs';\n\nexport function postUrl(post) {\n  return `/blog/${slugify(post.title)}`;\n}\n",
+  },
+  grade: (root) =>
+    hiddenTest(
+      root,
+      {
+        'test/hidden.test.mjs': [
+          "import { test } from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { slugify } from '../src/slug.mjs';",
+          "import { postUrl } from '../src/posts.mjs';",
+          "test('slugify follows the rules', () => {",
+          "  assert.equal(slugify('Hello, World!'), 'hello-world');",
+          "  assert.equal(slugify('a   b--c'), 'a-b-c');",
+          "  assert.equal(slugify('  --Trim me--  '), 'trim-me');",
+          "  assert.equal(slugify(''), 'untitled');",
+          "  assert.equal(slugify('!!! ???'), 'untitled');",
+          '});',
+          "test('postUrl uses the slug', () => {",
+          "  assert.equal(postUrl({ title: 'Hello, World!' }), '/blog/hello-world');",
+          "  assert.equal(postUrl({ title: '!!!' }), '/blog/untitled');",
+          '});',
+          '',
+        ].join('\n'),
+      },
+      'node',
+      ['--test'],
+    ),
+};
+
+// ---------------------------------------------------------------------------------------------
+// 15. Plan, then build: a plan-mode turn writes the plan artifact; a second turn builds from it (multi-turn).
+/** The first implementation plan the planning turn wrote, as the path the Build action would send. */
+function planArtifactPath(root: string): string | null {
+  const dir = path.join(root, '.agent', 'plans');
+  if (!existsSync(dir)) return null;
+  const file = readdirSync(dir).find((name) => name.endsWith('.md'));
+  return file ? `.agent/plans/${file}` : null;
+}
+
+const planThenBuild: BenchTask = {
+  id: 'plan-then-build',
+  summary: 'Plan mode writes an implementation plan, then Build implements it from that plan (multi-turn, Node test).',
+  mode: 'plan',
+  prompt: [
+    'Plan a per-client rate limit for handle() in src/handler.mjs. Requirements:',
+    '- At most 5 requests per clientId in any rolling 60 seconds. The sixth gets status 429 and a retry-after header in whole seconds.',
+    '- /health is never limited.',
+    '- handle(request, options) takes options.now (milliseconds since the epoch) so tests can control time; keep that signature.',
+    'Write the implementation plan as the plan artifact. Do not change any code in this turn.',
+  ].join('\n'),
+  files: {
+    'package.json': NODE_PKG,
+    'README.md': '# handler\n\nSmall request handler.\n',
+    'src/handler.mjs': [
+      'export function handle(request, options = {}) {',
+      "  if (request.path === '/health') return { status: 200, body: 'ok', headers: {} };",
+      '  return { status: 200, body: `hello ${request.clientId}`, headers: {} };',
+      '}',
+      '',
+    ].join('\n'),
+    'test/handler.test.mjs': [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { handle } from '../src/handler.mjs';",
+      '',
+      "test('health answers ok', () => {",
+      "  assert.equal(handle({ clientId: 'x', path: '/health' }).body, 'ok');",
+      '});',
+      '',
+    ].join('\n'),
+  },
+  followUps: [
+    {
+      mode: 'code',
+      prompt: (root) =>
+        planArtifactPath(root)
+          ? buildPlanImplementationPrompt(planArtifactPath(root)!)
+          : 'Build the rate limit described in the plan.',
+    },
+  ],
+  solution: {
+    '.agent/plans/reference-plan.md': [
+      '# Rate limit for handle()',
+      '',
+      'Count requests per clientId in a rolling 60 second window using options.now. The sixth request in the window returns status 429 with a retry-after header in whole seconds. /health is exempt.',
+      '',
+    ].join('\n'),
+    'src/handler.mjs': [
+      'const WINDOW_MS = 60_000;',
+      'const LIMIT = 5;',
+      'const hits = new Map();',
+      '',
+      'export function handle(request, options = {}) {',
+      "  if (request.path === '/health') return { status: 200, body: 'ok', headers: {} };",
+      '  const now = options.now ?? Date.now();',
+      '  const recent = (hits.get(request.clientId) ?? []).filter((t) => now - t < WINDOW_MS);',
+      '  if (recent.length >= LIMIT) {',
+      '    hits.set(request.clientId, recent);',
+      '    const retryAfter = Math.max(1, Math.ceil((recent[0] + WINDOW_MS - now) / 1000));',
+      "    return { status: 429, body: 'too many requests', headers: { 'retry-after': String(retryAfter) } };",
+      '  }',
+      '  recent.push(now);',
+      '  hits.set(request.clientId, recent);',
+      '  return { status: 200, body: `hello ${request.clientId}`, headers: {} };',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  grade: (root) => {
+    const plan = planArtifactPath(root);
+    if (!plan) return { ok: false, detail: 'no plan artifact was written under .agent/plans' };
+    const hidden = hiddenTest(
+      root,
+      {
+        'test/hidden.test.mjs': [
+          "import { test } from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { handle } from '../src/handler.mjs';",
+          "const req = (clientId, path = '/') => ({ clientId, path });",
+          "test('five requests a minute, then 429 with a retry-after in seconds', () => {",
+          '  for (let i = 0; i < 5; i += 1) assert.equal(handle(req("a"), { now: 1000 }).status, 200);',
+          '  const limited = handle(req("a"), { now: 1000 });',
+          '  assert.equal(limited.status, 429);',
+          "  const retry = Number(limited.headers['retry-after']);",
+          "  assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 60, `retry-after was ${limited.headers['retry-after']}`);",
+          '});',
+          "test('limits are per client', () => {",
+          '  for (let i = 0; i < 5; i += 1) handle(req("b"), { now: 2000 });',
+          '  assert.equal(handle(req("c"), { now: 2000 }).status, 200);',
+          '});',
+          "test('the window rolls: a client is allowed again after 60 seconds', () => {",
+          '  for (let i = 0; i < 5; i += 1) handle(req("d"), { now: 3000 });',
+          '  assert.equal(handle(req("d"), { now: 3000 + 60_000 }).status, 200);',
+          '});',
+          "test('health is never limited', () => {",
+          '  for (let i = 0; i < 10; i += 1) assert.equal(handle(req("e", "/health"), { now: 4000 }).status, 200);',
+          '});',
+          '',
+        ].join('\n'),
+      },
+      'node',
+      ['--test'],
+    );
+    return hidden.ok ? { ok: true, detail: `plan at ${plan}; ${hidden.detail}` } : hidden;
+  },
+};
+
+export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch, terminalBuild, searchLarge, extractModule, longSession, planThenBuild];
 
