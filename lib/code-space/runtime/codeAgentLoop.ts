@@ -60,6 +60,7 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'search_text',
   'repo_map',
   'dependency_trace',
+  'lsp',
   'git_status',
   'git_diff',
   'read_artifact',

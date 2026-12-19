@@ -14,6 +14,7 @@ const READ_ONLY_TOOLS = new Set([
   'search_text',
   'repo_map',
   'dependency_trace',
+  'lsp',
   'git_status',
   'git_diff',
   'research_web',

@@ -135,6 +135,16 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'lsp',
+      description: 'Ask the language server for a symbol\'s definition, references, hover text or a file\'s symbols (positions are 1-based).',
+      inputSchema: objectSchema({ operation: { type: 'string' }, path: { type: 'string' }, line: { type: 'number' }, column: { type: 'number' } }, ['operation', 'path']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      observationCompression: 'summarize',
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'validation_strategy',
       description: 'Detect typecheck, lint, test, build, format, and preview commands for the current stack before implementation starts.',
       inputSchema: objectSchema({ changedPaths: { type: 'array', items: { type: 'string' } } }),

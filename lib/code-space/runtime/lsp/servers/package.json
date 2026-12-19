@@ -1,0 +1,11 @@
+{
+  "name": "codoptic-language-servers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Language servers Codoptic installs on demand into its own folder. Exact versions; the lockfile pins every file by hash. Installed with npm ci --ignore-scripts.",
+  "dependencies": {
+    "pyright": "1.1.414",
+    "typescript": "5.9.3",
+    "typescript-language-server": "6.1.0"
+  }
+}

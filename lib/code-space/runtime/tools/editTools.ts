@@ -19,6 +19,7 @@ import {
 } from '../autonomyPolicy';
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
 import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
+import { lspNoteForEdit } from '../lsp/postEdit';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { loadFileCheckpoint, restoreFileCheckpoint } from '../checkpointManager';
@@ -632,7 +633,23 @@ export async function editFile(
       ),
     )
     .filter(Boolean);
-  const typeBlock = typeNotes.length ? `\n\n${typeNotes.join('\n')}` : '';
+  // Errors a language server reports for the files just changed (Python, Go, Rust, JavaScript). TypeScript has its own
+  // in-process check above, so the server skips those files. A missing or slow server adds nothing.
+  const languageNotes = (
+    await Promise.all(
+      grouped.previews
+        .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+        .map((preview) =>
+          lspNoteForEdit(
+            ctx.root,
+            normalizeContextPath(preview.path),
+            preview.beforeExists === false ? undefined : preview.beforeContent,
+            preview.afterContent,
+          ),
+        ),
+    )
+  ).filter(Boolean);
+  const typeBlock = [...typeNotes, ...languageNotes].length ? `\n\n${[...typeNotes, ...languageNotes].join('\n')}` : '';
   return {
     content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
   };

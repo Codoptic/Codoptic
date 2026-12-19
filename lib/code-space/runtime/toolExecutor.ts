@@ -1,3 +1,4 @@
+import { lspQuery } from './tools/lspTools';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
 import { CODE_CORE_TOOL_NAMES, isLoadableTool } from './tools/specs';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -115,7 +116,7 @@ export function unknownToolMessage(name: string): string {
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools']);
 
 /** Code mode: add on-demand tools' schemas to the following turns. */
 function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
@@ -281,6 +282,8 @@ export class ToolExecutor implements ToolHost {
           return await searchText(this, call, ctx);
         case 'repo_map':
           return await repoMap(this, ctx);
+        case 'lsp':
+          return await lspQuery(this, call, ctx);
         case 'dependency_trace':
           return await dependencyTrace(this, call, ctx);
         case 'git_status':
