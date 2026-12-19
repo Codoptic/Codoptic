@@ -43,7 +43,8 @@ export interface FileMentionInputProps {
   /** Structured mentions parallel to `value`. */
   mentions?: SelectedMention[];
   onChange: (value: string, mentions: SelectedMention[]) => void;
-  onSubmit: (value: string, mentions: SelectedMention[]) => void;
+  /** `options.now` is true for Ctrl+Enter or Cmd+Enter: a message typed during a run that should reach the agent now. */
+  onSubmit: (value: string, mentions: SelectedMention[], options?: { now?: boolean }) => void;
   mentionIndex: FileMentionIndex;
   indexStatus?: MentionIndexStatus;
   indexError?: string;
@@ -384,7 +385,7 @@ export function FileMentionInput({
         const root = editorRef.current;
         if (!root) return;
         const { text, mentions } = serializeEditor(root);
-        if (text.trim()) onSubmit(text, mentions);
+        if (text.trim()) onSubmit(text, mentions, { now: event.metaKey || event.ctrlKey });
       }
     },
     [activeIndex, activeToken, disabled, insertMention, onSubmit, suggestions],

@@ -411,6 +411,21 @@ describe('AgentPanel', () => {
       expect(composerText(container)).toContain('use the other API');
     });
 
+    it('Send now steers the run immediately instead of queueing the message', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: true });
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'switch to postgres', draftPromptVersion: 1 });
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Send now');
+      expect(button).toBeTruthy();
+      act(() => button!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      expect(onSteer).toHaveBeenCalledWith('switch to postgres', 'steer');
+      await flush();
+    });
+
+    it('offers no Send now button when nothing is typed', () => {
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn() });
+      expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Send now')).toBe(false);
+    });
+
     it('keeps the composer cleared when the steer is accepted (or the handler returns nothing)', async () => {
       const onSteer = vi.fn().mockResolvedValue({ ok: true });
       const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'keep going', draftPromptVersion: 1 });

@@ -33,7 +33,7 @@ import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
-import { drainSteerQueue, formatSteerInjection } from './steerQueue';
+import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { runPreToolUseHooks } from './userHooks';
 import { reloadNestedRules } from './instructionLoader';
@@ -115,6 +115,9 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string): To
  * Rejects as soon as the run's signal aborts, even when the provider never answers (audit F3). A provider that honours
  * the signal ends its own stream; one that does not used to hold the run open for ever.
  */
+/** Thrown inside the loop when a `steer` message cut a model reply short. Never leaves the loop. */
+class SteerPreempt extends Error {}
+
 function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work;
   if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
@@ -464,10 +467,21 @@ export class CodeAgentLoop {
       // Each overflow shrinks the thread and tries again, until a step fits or the four steps are spent (audit H5).
       let turn: AssistantTurn | undefined;
       let attemptTools: ToolSpec[] = this.resolveTools(ctx, opts);
+      // A `steer` message cuts the model reply off at once: nothing has run yet, so dropping it loses no work. A tool
+      // that is already running is never cut off; the calls after it are skipped instead (see the batch below).
+      const preempt = new AbortController();
+      const stopListening = onSteerArrival(ctx.runId, () => preempt.abort());
+      if (hasPendingSteer(ctx.runId)) preempt.abort();
+      const turnSignal = opts.signal ? AbortSignal.any([opts.signal, preempt.signal]) : preempt.signal;
+      let preempted = false;
       while (turn === undefined) {
         try {
-          turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools), opts.signal);
+          turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
         } catch (err) {
+          if (preempt.signal.aborted && !opts.signal?.aborted) {
+            preempted = true;
+            break;
+          }
           learnContextWindow(opts.session.model, err);
           if (!isReduciblePromptError(err)) throw err;
           // The first step compresses history and skeletonises the seed evidence; from the third, the seed evidence
@@ -488,6 +502,11 @@ export class CodeAgentLoop {
           opts.budget.recordTurn();
           attemptTools = tools;
         }
+      }
+      stopListening();
+      if (preempted || !turn) {
+        await ctx.emitRuntime('turn.preempted', { reason: 'steer' });
+        continue;
       }
 
       // The turn's text was already streamed to the chat in streamTurn.
@@ -542,11 +561,11 @@ export class CodeAgentLoop {
     }
   }
 
-  private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[]): Promise<AssistantTurn> {
+  private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal): Promise<AssistantTurn> {
     let finalTurn: AssistantTurn | null = null;
     let streamedText = '';
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
-          signal: opts.signal,
+          signal,
           toolChoice: 'auto',
           maxTokens: opts.maxTokens,
     })) {
@@ -644,6 +663,11 @@ export class CodeAgentLoop {
         // M7: honour Stop between tool calls, not only at the top of a turn.
         if (opts.signal?.aborted) {
           toolResults.push({ toolCallId: call.id, content: 'Not run: the run was stopped.', isError: true });
+          continue;
+        }
+        // A `steer` message arrived: do not start another call. What already ran stays; the rest wait for the new instruction.
+        if (hasPendingSteer(ctx.runId)) {
+          toolResults.push({ toolCallId: call.id, content: 'Not run: the user sent a new instruction first, shown to you next. Re-plan with it, and issue this call again only if it is still needed.', isError: true });
           continue;
         }
         // M13: one assistant turn may not fan out without bound.

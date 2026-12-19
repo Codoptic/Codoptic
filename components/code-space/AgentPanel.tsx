@@ -466,12 +466,12 @@ export function AgentPanel({
 
   // Clear the composer straight away (feels instant) but put the draft back if the server refuses
   // the steer, so a failed send never silently loses what the user typed.
-  const sendSteer = (value: string, mentions: SelectedMention[]) => {
+  const sendSteer = (value: string, mentions: SelectedMention[], mode: 'queue' | 'steer' = 'queue') => {
     if (!onSteer) return;
     setSteerError(null);
     setPrompt('');
     setPromptMentions([]);
-    void Promise.resolve(onSteer(value, 'queue'))
+    void Promise.resolve(onSteer(value, mode))
       .then((outcome) => {
         if (outcome && !outcome.ok) throw new Error(outcome.error || 'The run did not accept the message.');
       })
@@ -841,7 +841,7 @@ export function AgentPanel({
       ) : null}
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
         <div className="rounded-xl border border-[#30363d] bg-[#161b22] px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
-          <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
+          <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
             <div className="flex shrink-0 items-center gap-1">
               <ExecutionPolicySelector policy={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
@@ -885,6 +885,11 @@ export function AgentPanel({
               >
                 <Mic size={11} />
               </button>
+              {isRunning && onSteer && prompt.trim() ? (
+                <button type="button" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} aria-label="Send now, without waiting for the agent's current step" title="Send now (Ctrl or Cmd+Enter). Enter sends it after the current step." className="ml-0.5 inline-flex min-h-6 items-center justify-center rounded-full border border-[#30363d] px-1.5 py-1 font-sans text-[8.5px] font-medium leading-none text-[#c9d1d9] hover:bg-[#21262d]">
+                  Send now
+                </button>
+              ) : null}
               {isRunning ? (
                 <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-[#b91c1c] px-1.5 py-1 font-sans text-[8.5px] font-medium leading-none text-white">
                   Stop

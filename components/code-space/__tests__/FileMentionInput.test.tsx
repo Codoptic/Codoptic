@@ -252,6 +252,17 @@ describe('FileMentionInput (contenteditable)', () => {
     expect(call[1]).toEqual([]);
   });
 
+  it('Ctrl+Enter and Cmd+Enter submit with now=true; plain Enter does not', () => {
+    const onSubmit = vi.fn();
+    renderInput({ onSubmit, filePaths: ['lib/utils.ts'] });
+    typeIntoEditor('hello there');
+    const press = (init: KeyboardEventInit) => act(() => { editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })); });
+    press({});
+    press({ ctrlKey: true });
+    press({ metaKey: true });
+    expect(onSubmit.mock.calls.map((c) => Boolean((c[2] as { now?: boolean } | undefined)?.now))).toEqual([false, true, true]);
+  });
+
   it('clears the editor when the parent transitions value from non-empty back to empty', () => {
     // Drive the component as a real controlled parent would: onChange writes back to `value`
     // each render. Then the post-submit clear path drops the prop back to ''.
