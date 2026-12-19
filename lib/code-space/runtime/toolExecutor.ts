@@ -300,7 +300,7 @@ export class ToolExecutor implements ToolHost {
         case 'todo_update':
           return todoUpdate(this, call, ctx);
         case 'read_skill':
-          return readSkill(this, call);
+          return readSkill(this, call, ctx);
         case 'propose_work_graph':
           return proposeWorkGraph(this, call, ctx);
         case 'consult_advisor':

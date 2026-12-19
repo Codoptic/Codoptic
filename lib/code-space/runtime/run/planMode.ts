@@ -1,4 +1,6 @@
 import { type ContextGraphResult } from '../contextGraphEngine';
+import { instructionPaths } from '../instructionLoader';
+import { resolveRunSkills } from '../skillLoader';
 import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
 import { type LoadedInstruction } from '../instructionLoader';
@@ -80,7 +82,9 @@ export async function finishPlan(
     hasClarificationAnswers: Boolean(clarificationAnswers),
   });
 
+  const diskSkills = await resolveRunSkills(root, loadedInstructions);
   const ctx: CodeAgentContext = {
+    diskSkills,
     root,
     runId,
     projectId: request.projectName,
@@ -149,7 +153,8 @@ export async function finishPlan(
     loop.seed(
       buildPlanSystemPrompt(
         request.projectName,
-        loadedInstructions.map((item) => item.path),
+        instructionPaths(loadedInstructions),
+        diskSkills,
       ),
       await buildPlanSeedMessage(
         root,

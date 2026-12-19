@@ -19,13 +19,15 @@ describe('lean core tools with on-demand loading', () => {
     expect(next).toEqual(expect.arrayContaining(['browser_open', 'git_diff']));
   });
 
-  it('lists every on-demand tool in the prompt, and gives one identity without the skill catalogue', () => {
+  it('lists every on-demand tool in the prompt, gives one identity, and offers the skill index once', () => {
     const catalog = formatOnDemandToolCatalog();
     expect(catalog).toMatch(/Git and pull requests: .*git_diff/);
     expect(catalog).toMatch(/- semantic_search: Find the code most relevant to a natural-language question \(e\.g\. /);
     const prompt = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local');
     expect(prompt.match(/You are /g)).toHaveLength(1);
-    expect(prompt).not.toMatch(/read_skill|Skill catalog|v3\.2/);
+    expect(prompt.match(/Skill catalog/g) ?? []).toHaveLength(1);
+    expect(prompt).toContain('read_skill');
+    expect(prompt).not.toMatch(/v3\.2/);
     expect(prompt).toContain('ask_clarifying_questions');
     expect(prompt).toContain('AGENTS.md');
   });

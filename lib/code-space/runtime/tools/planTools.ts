@@ -231,8 +231,8 @@ export function todoUpdate(
   return { content: ctx.todoBoard?.format() || updated.text };
 }
 
-export function readSkill(host: ToolHost, call: ToolCall): ToolExecutionResult {
-  const body = readSkillBody(str(call.input.id));
+export function readSkill(host: ToolHost, call: ToolCall, ctx?: CodeAgentContext): ToolExecutionResult {
+  const body = readSkillBody(str(call.input.id), ctx?.diskSkills ?? []);
   return body
     ? { content: body }
     : { content: `Unknown skill ${str(call.input.id)}`, isError: true, recoverable: true };

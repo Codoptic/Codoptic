@@ -1,3 +1,4 @@
+import type { DiskSkill } from './skills';
 import type { ToolSpec } from '@/lib/agent/providers';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
@@ -76,9 +77,9 @@ export const PLAN_MODE_TOOL_SPECS: ToolSpec[] = [
   ...PLAN_TERMINAL_TOOL_SPECS,
 ].filter((spec): spec is ToolSpec => Boolean(spec));
 
-export function buildPlanSystemPrompt(projectName: string, instructionFiles: string[]): string {
+export function buildPlanSystemPrompt(projectName: string, instructionFiles: string[], diskSkills: DiskSkill[] = []): string {
   return [
-    buildWorkflowKernelPrompt('plan'),
+    buildWorkflowKernelPrompt('plan', diskSkills),
     '',
     `You are Code Space's planning agent for the "${projectName}" repository. You produce an implementation-grade plan that a separate coding agent will execute.`,
     'Behave like a senior engineer scoping a change: resolve intent, read the exact files and line ranges that matter, and only then author the plan. Do NOT write code and do NOT edit source files — your only mutation is the plan artifact.',

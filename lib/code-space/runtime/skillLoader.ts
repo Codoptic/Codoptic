@@ -1,0 +1,209 @@
+import { constants, promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SUPERPOWERS_SKILLS } from './skills';
+import {
+  MAX_SKILL_FILE_BYTES,
+  SKILL_NAME_PATTERN,
+  indexDescription,
+  parseSkillDocument,
+  type DiskSkill,
+} from './skillFormat';
+
+/**
+ * Loads skills from `.codoptic/skills` (the repository, trusted workspaces only) and `~/.codoptic/skills` (the user).
+ * Every path is opened without following a symlink, read through its descriptor, and checked against the size and
+ * binary limits before parsing (skills.md R1 to R5).
+ */
+
+export const PROJECT_SKILL_DIR = '.codoptic/skills';
+
+/** The user's own skills, outside any repository. */
+export function userSkillsRoot(): string {
+  return path.join(os.homedir(), '.codoptic', 'skills');
+}
+export const MAX_SKILL_FOLDER_ENTRIES = 32;
+export const MAX_SKILLS_PER_ORIGIN = 32;
+
+/** A project skill file, with its content, as the instruction loader needs it for the trust hash. */
+export interface ProjectSkillFile {
+  id: string;
+  path: string;
+  content: string;
+  description: string;
+  body: string;
+}
+
+export interface SkillScan {
+  files: ProjectSkillFile[];
+  findings: string[];
+}
+
+async function isRealDirectory(target: string): Promise<'directory' | 'absent' | 'other'> {
+  try {
+    const stat = await fs.lstat(target);
+    return stat.isDirectory() ? 'directory' : 'other';
+  } catch {
+    return 'absent';
+  }
+}
+
+type BoundedRead = { ok: true; text: string } | { ok: false; reason: string };
+
+/** Opens without following a final symlink, then checks the descriptor's own size and content. */
+async function readSkillFileBounded(filePath: string): Promise<BoundedRead> {
+  let handle: Awaited<ReturnType<typeof fs.open>>;
+  try {
+    handle = await fs.open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') return { ok: false, reason: 'not a regular file (a symlink is refused)' };
+    return { ok: false, reason: 'cannot be read' };
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return { ok: false, reason: 'not a regular file' };
+    if (stat.size > MAX_SKILL_FILE_BYTES) return { ok: false, reason: `larger than ${MAX_SKILL_FILE_BYTES} bytes` };
+    const buffer = Buffer.alloc(stat.size);
+    const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
+    const bytes = buffer.subarray(0, bytesRead);
+    if (bytes.subarray(0, 8192).includes(0)) return { ok: false, reason: 'binary (a NUL byte in the first 8 KiB)' };
+    return { ok: true, text: bytes.toString('utf8') };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function scanSkillRoot(baseDir: string, label: string, findings: string[]): Promise<ProjectSkillFile[]> {
+  const kind = await isRealDirectory(baseDir);
+  if (kind === 'absent') return [];
+  if (kind === 'other') {
+    findings.push(`${label}: not a real folder (a symlink is refused)`);
+    return [];
+  }
+  const entries = (await fs.readdir(baseDir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const skills: ProjectSkillFile[] = [];
+  for (const entry of entries) {
+    // Underscore folders hold agent-written skills awaiting approval (quarantine); dot folders are not skills.
+    if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue;
+    const folderLabel = `${label}/${entry.name}`;
+    if (!SKILL_NAME_PATTERN.test(entry.name)) {
+      findings.push(`${folderLabel}: folder name is not a valid skill name`);
+      continue;
+    }
+    const folder = path.join(baseDir, entry.name);
+    if ((await isRealDirectory(folder)) !== 'directory') {
+      findings.push(`${folderLabel}: not a real folder (a symlink is refused)`);
+      continue;
+    }
+    const folderEntries = await fs.readdir(folder);
+    if (folderEntries.length > MAX_SKILL_FOLDER_ENTRIES) {
+      findings.push(`${folderLabel}: has ${folderEntries.length} files; the limit is ${MAX_SKILL_FOLDER_ENTRIES}`);
+      continue;
+    }
+    const read = await readSkillFileBounded(path.join(folder, 'SKILL.md'));
+    if (!read.ok) {
+      findings.push(`${folderLabel}/SKILL.md: ${read.reason}`);
+      continue;
+    }
+    const parsed = parseSkillDocument(read.text);
+    if (!parsed.ok) {
+      findings.push(`${folderLabel}/SKILL.md: ${parsed.reason}`);
+      continue;
+    }
+    if (parsed.name !== entry.name) {
+      findings.push(`${folderLabel}/SKILL.md: name "${parsed.name}" does not match the folder "${entry.name}"`);
+      continue;
+    }
+    if (skills.length >= MAX_SKILLS_PER_ORIGIN) {
+      findings.push(`${label}: more than ${MAX_SKILLS_PER_ORIGIN} skills; the rest are ignored`);
+      break;
+    }
+    skills.push({
+      id: parsed.name,
+      path: `${folderLabel}/SKILL.md`,
+      content: read.text,
+      description: indexDescription(parsed.description),
+      body: parsed.body,
+    });
+  }
+  return skills;
+}
+
+/** The repository's skill files. Used both to build the trust hash and, once trusted, to load the skills. */
+export async function scanProjectSkills(projectRoot: string): Promise<SkillScan> {
+  const findings: string[] = [];
+  const parentKind = await isRealDirectory(path.join(projectRoot, '.codoptic'));
+  if (parentKind === 'other') {
+    findings.push('.codoptic: not a real folder (a symlink is refused)');
+    return { files: [], findings };
+  }
+  const files = await scanSkillRoot(path.join(projectRoot, PROJECT_SKILL_DIR), PROJECT_SKILL_DIR, findings);
+  return { files, findings };
+}
+
+export async function scanUserSkills(userRoot: string, label = '~/.codoptic/skills'): Promise<{ skills: DiskSkill[]; findings: string[] }> {
+  const findings: string[] = [];
+  const files = await scanSkillRoot(userRoot, label, findings);
+  return {
+    skills: files.map((file) => ({ id: file.id, origin: 'user', description: file.description, body: file.body, path: file.path })),
+    findings,
+  };
+}
+
+/**
+ * The skills the model may use. Built-in skills always win by name; a trusted project skill shadows a user skill
+ * of the same name; an untrusted workspace contributes no project skills. Every shadowed or refused skill is reported.
+ */
+export async function resolveDiskSkills(options: {
+  projectRoot: string;
+  projectTrusted: boolean;
+  userRoot: string;
+}): Promise<{ skills: DiskSkill[]; findings: string[] }> {
+  const builtin = new Set(SUPERPOWERS_SKILLS.map((skill) => skill.id));
+  const findings: string[] = [];
+  const projectScan = options.projectTrusted ? await scanProjectSkills(options.projectRoot) : { files: [], findings: [] };
+  findings.push(...projectScan.findings);
+  const project: DiskSkill[] = projectScan.files.map((file) => ({
+    id: file.id,
+    origin: 'project',
+    description: file.description,
+    body: file.body,
+    path: file.path,
+  }));
+  const userScan = await scanUserSkills(options.userRoot);
+  const user = userScan.skills;
+  findings.push(...userScan.findings);
+
+  const projectIds = new Set<string>();
+  const kept: DiskSkill[] = [];
+  for (const skill of project.sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (builtin.has(skill.id)) {
+      findings.push(`${skill.id}: project skill is shadowed by the built-in skill of the same name`);
+      continue;
+    }
+    projectIds.add(skill.id);
+    kept.push(skill);
+  }
+  for (const skill of user.sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (builtin.has(skill.id)) {
+      findings.push(`${skill.id}: user skill is shadowed by the built-in skill of the same name`);
+      continue;
+    }
+    if (projectIds.has(skill.id)) {
+      findings.push(`${skill.id}: user skill is shadowed by the project skill of the same name`);
+      continue;
+    }
+    kept.push(skill);
+  }
+  return { skills: kept, findings };
+}
+
+/**
+ * The skills for one run. A workspace is trusted when its instruction trust unit (instruction files plus project
+ * skill files) is trusted, so the same flag gates both (skills.md section 2).
+ */
+export async function resolveRunSkills(projectRoot: string, loaded: Array<{ trusted?: boolean }>): Promise<DiskSkill[]> {
+  const projectTrusted = loaded.some((item) => item.trusted === true);
+  return (await resolveDiskSkills({ projectRoot, projectTrusted, userRoot: userSkillsRoot() })).skills;
+}

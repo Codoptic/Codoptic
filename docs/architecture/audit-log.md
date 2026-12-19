@@ -211,3 +211,35 @@ Two audits from the extension review (hooks, subagents and instructions; tool re
 | L4 | A real file outside the project was rebased to a same-named file inside it | fixed (test): a path that exists is not rebased (28570df) |
 | L5 | A parked call stayed after its approval card failed to emit | fixed (test): the park is released (28570df) |
 | L6 | An unknown autonomy value passed through unchanged | fixed (test): it becomes suggest-only; `organization_policy` is unchanged (28570df) |
+
+### Skills from disk (Phase 1, skills.md)
+
+Tests are in `lib/code-space/runtime/__tests__/skillsFromDisk.test.ts` (32 tests), plus the Code-mode assertion in `leanTools.test.ts` changed on purpose (M2: Code mode now carries the skill index).
+
+| ID | Finding | Status |
+|---|---|---|
+| M1 | Ask and Plan listed the skill catalogue twice | fixed (test): the workflow kernel carries the index once; the prefix no longer repeats it (Phase 1) |
+| M2 | Code mode offered `read_skill` with no index | fixed (test): Code mode lists the index in its contract (Phase 1) |
+| M3 | Index descriptions were the first rule line, up to 207 characters | fixed (test): one line, at most 160 characters, no heading marks (Phase 1) |
+| M4 | Index had no budget | fixed (test): 4,000 characters, then a count of the skills not listed (Phase 1) |
+| R1, L3 | Skill ids reach the filesystem | fixed (test): ids are looked up in the loaded list only; traversal, absolute and NUL ids find nothing (Phase 1) |
+| R2 | Symlinked skill files or folders | fixed (test): `O_NOFOLLOW` on the file and an lstat on the folder; symlinks are refused, not followed (Phase 1) |
+| R3 | Case and Unicode collisions | fixed (test): folder names must match `^[a-z][a-z0-9-]{0,63}$`, so `Tdd` and `café` are refused (Phase 1) |
+| R4, R5 | NUL bytes, oversized files | fixed (test): NUL in the first 8 KiB refused; 64 KiB file cap checked on the open descriptor (Phase 1) |
+| R6 | YAML edge cases | fixed (test): a small subset parser refuses anchors, aliases, tags, duplicate keys, flow collections and reserved scalars (Phase 1). `allowed-tools` is recorded and never grants anything |
+| R7 | Name and folder mismatch | fixed (test): a mismatch is refused and reported (Phase 1) |
+| R8, test 24 | A repository skill could replace a built-in | fixed (test): built-in ids always win; the disk copy is reported as shadowed (Phase 1) |
+| test 25 | Project and user copies of one name | fixed (test): a trusted project skill shadows the user copy; an untrusted workspace contributes no project skills (Phase 1) |
+| test 26 | Order of skills in the index | fixed (test): built-in, then project, then user. This reads the audit's test as the index order. The instruction loader's unused `precedence` numbers (L2) remain open |
+| P5 | Skill bodies returned as plain text | fixed (test): a disk skill body is framed as data, cannot close its own frame, and is capped at 16,000 characters (Phase 1) |
+| P6 | A skill asking for `.env` | fixed (test): the file reader still refuses secret files (Phase 1) |
+| P3, tests 39-40 | The agent could write instructions and skill folders | fixed (test): `isProtectedWritePath` refuses AGENTS.md and everything under `.codoptic`, including quarantine (Phase 1) |
+| test 41, section 4 | Agent-written skills start quarantined | fixed (test): the loader ignores `_quarantine`. The agent cannot write there yet, so no agent-written skill exists until the Phase 2 approval record. A hash-pinned approval is part of Phase 2 |
+| test 34 | `allowed-tools` grants tools | fixed (test): ignored; the parsed skill carries no tool grant (Phase 1) |
+| test 33 | Skill text as instruction | fixed (test): framed as data in the tool result, never in the system prompt (Phase 1) |
+| test 22 | TOCTOU swap between stat and read | fixed by design, not raced: `O_NOFOLLOW` at open and `fstat` on the same descriptor. No test races the swap |
+| tests 30-32 | Constitution caps and redaction order | covered by existing tests (`instructionSurfacing.test.ts`, T-I6) for the cap; redaction before the 20,000-character slice (M5) remains open |
+| tests 36-38 | Instruction authority, nested rules, validation commands | covered by the existing SK-1, M-07 and validation-allow-list tests; no new test in Phase 1 |
+| tests 42-45 | Re-quarantine on edit, approval, limits, deletion | deferred to Phase 2 with the trust store. Not claimed as done |
+| test 46 | Shell write to the skill root | open: the shell policy is not covered by a new test in Phase 1 |
+| Trust | Project skills loaded without trust | fixed (test): project skill files join the instruction trust unit, so a trusted workspace's skills load and a change re-asks for trust (Phase 1) |

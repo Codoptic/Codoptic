@@ -1,4 +1,6 @@
 import { safeReadTextFile } from '../repoMap';
+import { instructionPaths } from '../instructionLoader';
+import { resolveRunSkills } from '../skillLoader';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type ContextGraphResult } from '../contextGraphEngine';
@@ -224,7 +226,9 @@ async function runCode(
     });
   };
 
+  const diskSkills = await resolveRunSkills(root, loadedInstructions);
   const ctx: CodeAgentContext = {
+    diskSkills,
     root,
     runId,
     projectId: request.projectName,
@@ -369,10 +373,11 @@ async function runCode(
   holder.cleanup = () => removeRunTestScripts(root, runId);
   const systemPrompt = buildCodeSystemPrompt(
     request.projectName,
-    loadedInstructions.map((item) => item.path),
+    instructionPaths(loadedInstructions),
     request.autonomy,
     'code',
     loadedInstructions.some((item) => item.trusted === true),
+    diskSkills,
   );
   const priorThread = request.sessionId
     ? await loadSessionThread(
@@ -505,7 +510,7 @@ async function runCode(
       projectRoot: root,
       projectName: request.projectName,
       prompt,
-      instructionPaths: loadedInstructions.map((item) => item.path),
+      instructionPaths: instructionPaths(loadedInstructions),
       isGit: diffReport.isGit,
       unifiedDiff: diffReport.unifiedDiff,
       createdAt: Date.now(),
@@ -685,7 +690,7 @@ async function runCode(
       projectRoot: root,
       projectName: request.projectName,
       prompt,
-      instructionPaths: loadedInstructions.map((item) => item.path),
+      instructionPaths: instructionPaths(loadedInstructions),
       isGit: diffReport.isGit,
       unifiedDiff: diffReport.unifiedDiff,
       createdAt: Date.now(),

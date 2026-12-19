@@ -1,4 +1,6 @@
 import { type ContextGraphResult } from '../contextGraphEngine';
+import { instructionPaths } from '../instructionLoader';
+import { resolveRunSkills } from '../skillLoader';
 import { type AgentEventType } from '../events';
 import { transitionRunState, type CodeSpaceRunState } from '../runState';
 import { type LoadedInstruction } from '../instructionLoader';
@@ -53,7 +55,9 @@ export async function finishAsk(
     return;
   }
 
+  const diskSkills = await resolveRunSkills(root, loadedInstructions);
   const ctx: CodeAgentContext = {
+    diskSkills,
     root,
     runId,
     projectId: request.projectName,
@@ -89,10 +93,11 @@ export async function finishAsk(
   loop.seed(
     buildCodeSystemPrompt(
       request.projectName,
-      loadedInstructions.map((item) => item.path),
+      instructionPaths(loadedInstructions),
       'suggest_only',
       'ask',
       loadedInstructions.some((item) => item.trusted === true),
+      diskSkills,
     ),
     await buildCodeSeedMessage(
       root,

@@ -2,11 +2,14 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
 import { safeReadTextFile } from './repoMap';
+import { scanProjectSkills } from './skillLoader';
 import { instructionHash, isWorkspaceTrusted } from './workspaceTrust';
 
 export interface LoadedInstruction {
   path: string;
   precedence: number;
+  /** Skill files share the trust unit with instructions but are never shown as instructions (Phase 1). */
+  kind?: 'instruction' | 'skill';
   summary: string;
   content: string;
   /**
@@ -33,6 +36,10 @@ export class InstructionLoader {
     for (const file of await listCursorRules(root)) {
       const content = await safeReadTextFile(root, file);
       if (content) loaded.push(toInstruction(file, 20, content));
+    }
+    // Project skill files join the trust unit: a change to one re-asks for trust, like a change to an instruction file.
+    for (const skill of (await scanProjectSkills(root)).files) {
+      loaded.push({ path: skill.path, precedence: 40, summary: skill.description, content: skill.content, kind: 'skill' });
     }
     if (!loaded.length) return loaded;
     const trusted = await isWorkspaceTrusted(root, instructionHash(loaded));
@@ -112,5 +119,10 @@ function toInstruction(filePath: string, precedence: number, content: string): L
 }
 
 export function instructionCatalog(instructions: LoadedInstruction[]): string {
-  return instructions.map((item) => `- ${item.path}: ${item.summary}`).join('\n');
+  return instructions.filter((item) => item.kind !== 'skill').map((item) => `- ${item.path}: ${item.summary}`).join('\n');
+}
+
+/** The instruction file paths only; skill files are excluded from the list the model is told about. */
+export function instructionPaths(instructions: LoadedInstruction[]): string[] {
+  return instructions.filter((item) => item.kind !== 'skill').map((item) => item.path);
 }

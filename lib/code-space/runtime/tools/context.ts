@@ -1,4 +1,5 @@
 import { type FileCheckpoint } from '../checkpointManager';
+import type { DiskSkill } from '../skillFormat';
 import { type AutonomyLevel } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { type AgentEventType } from '../events';
@@ -63,6 +64,8 @@ export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern
 export interface CodeAgentContext {
   /** Folder rules shown so far, keyed by file, so a compaction can reload them (audit M-07). */
   nestedRuleTexts?: Map<string, string>;
+  /** Skills loaded from disk for this run, already gated by workspace trust (skills.md Phase 1). */
+  diskSkills?: DiskSkill[];
   /** Set on a governed helper: edits outside it are refused at the write path (audit M-05). */
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */

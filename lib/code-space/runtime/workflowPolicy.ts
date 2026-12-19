@@ -1,6 +1,6 @@
 import type { ContextGraphFile, ContextGraphResult } from './contextGraphEngine';
 import type { TerminalCommand } from './terminalPolicy';
-import { buildSkillsKernel } from './skills';
+import { buildSkillsKernel, type DiskSkill } from './skills';
 
 export type WorkflowMode = 'ask' | 'plan' | 'code';
 export type ContextSufficiencyStatus = 'ready' | 'needs_recall' | 'needs_review';
@@ -213,8 +213,8 @@ export function formatContextSufficiencyMarkdown(report: ContextSufficiencyRepor
   return lines.join('\n');
 }
 
-export function buildWorkflowKernelPrompt(mode: WorkflowMode): string {
-  const skills = buildSkillsKernel(mode);
+export function buildWorkflowKernelPrompt(mode: WorkflowMode, disk: DiskSkill[] = []): string {
+  const skills = buildSkillsKernel(mode, disk);
   return [
     `v3.2 workflow kernel for ${mode.toUpperCase()} mode`,
     '',
