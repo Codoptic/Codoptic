@@ -65,7 +65,7 @@ export async function finishPlan(
   // session has a plan paused on questions and the latest message follows that plan's request, resume
   // it rather than planning the typed answer as a new request (ask-user audit D2).
   if (!clarificationAnswers && latestUser && request.sessionId) {
-    const asked = await pausedPlanPrompt(request.sessionId);
+    const asked = await pausedPlanPrompt(request.sessionId, root);
     // Only the message straight after the paused request is its answer; a later one is a new request.
     const users = request.messages.filter((message) => message.role === 'user');
     if (asked && asked !== latestUser.content && users.at(-2)?.content === asked) {
@@ -186,7 +186,7 @@ export async function finishPlan(
   }
 
   // The resumed plan has its artifact, so its paused thread is no longer needed (audit AU-6).
-  if (paused && ctx.planArtifactRequest) await discardPausedPlanThread(request.sessionId).catch(() => undefined);
+  if (paused && ctx.planArtifactRequest) await discardPausedPlanThread(request.sessionId, root).catch(() => undefined);
 
   if (ctx.planClarification && !ctx.planArtifactRequest) {
     await savePausedPlanThread({

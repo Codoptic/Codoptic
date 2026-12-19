@@ -105,7 +105,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | PL-1 | Plan finalised with zero files read | fixed (no test yet) |
 | PL-2 | Plan marked ready with no validation command | fixed (no test yet) |
 | PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | fixed (test): each plan has its own file, named from its content hash; builds cannot pick up a later plan |
-| PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | open (decision needed, low): the thread store lives under the server's working directory and plan artifacts sit under .agent/, which .gitignore excludes. Decide whether to move the store under the project root and stop ignoring .agent/plans |
+| PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | fixed (test), decided by the user (relayed through a peer): plan threads are stored under <project>/.agent/plan-threads in an owner-only folder and bound to their project root. .agent/plans is no longer ignored, so plans travel with the repo. The legacy .agent/ exclude line written by this helper is migrated away; old .codoptic-cache/plan-threads files are not read and expire on their own. No migration of old files was done. |
 
 ### Code generation and edit format
 

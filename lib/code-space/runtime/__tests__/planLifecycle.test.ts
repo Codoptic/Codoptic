@@ -47,37 +47,71 @@ describe('validateClarifyingQuestions (P6)', () => {
 });
 
 describe('paused plan thread store (P5)', () => {
+  // The thread belongs to a project folder and is stored under it (audit PL-4). The test setup points the
+  // store at a shared folder; clear that so the thread lands in the project.
   let dir: string;
+  let previous: string | undefined;
   beforeEach(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'plan-threads-'));
-    process.env.CODE_SPACE_PLAN_THREAD_DIR = dir;
+    previous = process.env.CODE_SPACE_PLAN_THREAD_DIR;
+    delete process.env.CODE_SPACE_PLAN_THREAD_DIR;
   });
   afterEach(async () => {
-    delete process.env.CODE_SPACE_PLAN_THREAD_DIR;
+    if (previous !== undefined) process.env.CODE_SPACE_PLAN_THREAD_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   });
 
-  const thread = (prompt: string) => ({ sessionId: 's1', prompt, messages: [{ role: 'user' as const, content: 'hi' }], savedAt: Date.now() });
+  const thread = (prompt: string) => ({ sessionId: 's1', prompt, messages: [{ role: 'user' as const, content: 'hi' }], savedAt: Date.now(), root: dir });
 
   it('returns a matching thread and keeps it until it is discarded (audit AU-6)', async () => {
     await savePausedPlanThread(thread('plan A'));
-    expect((await readPausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
-    expect((await readPausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
-    await discardPausedPlanThread('s1');
-    expect(await readPausedPlanThread('s1', 'plan A')).toBeNull();
+    expect((await readPausedPlanThread('s1', 'plan A', dir))?.prompt).toBe('plan A');
+    expect((await readPausedPlanThread('s1', 'plan A', dir))?.prompt).toBe('plan A');
+    await discardPausedPlanThread('s1', dir);
+    expect(await readPausedPlanThread('s1', 'plan A', dir)).toBeNull();
   });
 
   it('does not destroy a thread when asked with a different prompt', async () => {
     await savePausedPlanThread(thread('plan A'));
-    expect(await takePausedPlanThread('s1', 'plan B')).toBeNull();
-    expect((await takePausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
+    expect(await takePausedPlanThread('s1', 'plan B', dir)).toBeNull();
+    expect((await takePausedPlanThread('s1', 'plan A', dir))?.prompt).toBe('plan A');
   });
 
   it('names the paused prompt without consuming the thread, so a typed answer can resume it', async () => {
-    expect(await pausedPlanPrompt('s1')).toBeNull();
+    expect(await pausedPlanPrompt('s1', dir)).toBeNull();
     await savePausedPlanThread(thread('plan A'));
-    expect(await pausedPlanPrompt('s1')).toBe('plan A');
-    expect((await takePausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
-    expect(await pausedPlanPrompt('s1')).toBeNull();
+    expect(await pausedPlanPrompt('s1', dir)).toBe('plan A');
+    expect((await takePausedPlanThread('s1', 'plan A', dir))?.prompt).toBe('plan A');
+    expect(await pausedPlanPrompt('s1', dir)).toBeNull();
+  });
+});
+
+describe('paused plan thread location (audit PL-4)', () => {
+  it('stores the thread under the project, in an owner-only folder, and ignores the old cache location', async () => {
+    const project = await mkdtemp(path.join(os.tmpdir(), 'plan-project-'));
+    const previous = process.env.CODE_SPACE_PLAN_THREAD_DIR;
+    delete process.env.CODE_SPACE_PLAN_THREAD_DIR;
+    try {
+      await savePausedPlanThread({ sessionId: 's9', prompt: 'plan Z', messages: [{ role: 'user', content: 'hi' }], savedAt: Date.now(), root: project });
+      const { stat } = await import('node:fs/promises');
+      const folder = path.join(project, '.agent', 'plan-threads');
+      expect((await stat(folder)).mode & 0o777).toBe(0o700);
+      expect((await stat(path.join(folder, 's9.json'))).mode & 0o777).toBe(0o600);
+      expect((await stat(path.join(project, '.agent'))).mode & 0o700).not.toBe(0o000);
+      // A thread saved for one project is not found from another project, even with the same session id.
+      const other = await mkdtemp(path.join(os.tmpdir(), 'plan-other-'));
+      expect(await readPausedPlanThread('s9', 'plan Z', other)).toBeNull();
+      expect((await readPausedPlanThread('s9', 'plan Z', project))?.prompt).toBe('plan Z');
+      await rm(other, { recursive: true, force: true });
+    } finally {
+      if (previous !== undefined) process.env.CODE_SPACE_PLAN_THREAD_DIR = previous;
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to save a thread that names no project', async () => {
+    await expect(
+      savePausedPlanThread({ sessionId: 's10', prompt: 'p', messages: [{ role: 'user', content: 'x' }], savedAt: Date.now() } as never),
+    ).rejects.toThrow(/must name its project/);
   });
 });

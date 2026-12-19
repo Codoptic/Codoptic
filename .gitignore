@@ -16,7 +16,8 @@ coverage
 cache/
 .codoptic-cache
 .codex-artifacts/
-.agent/
+# Plan threads hold transcripts and stay local. .agent/plans/ is not ignored: plans are committed with the repo (audit PL-4).
+.agent/plan-threads/
 
 playwright-report
 test-results

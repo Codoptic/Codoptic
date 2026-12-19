@@ -117,7 +117,7 @@ export class AgentRuntime implements RuntimeHost {
     if (
       mode !== 'plan' &&
       latestUserMessage.content.startsWith('Plan clarification answers:') &&
-      (await pausedPlanPrompt(request.sessionId))
+      (await pausedPlanPrompt(request.sessionId, root))
     ) {
       await emit({
         type: 'agent_error',

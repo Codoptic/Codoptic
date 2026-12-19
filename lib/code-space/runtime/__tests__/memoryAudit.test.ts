@@ -93,12 +93,14 @@ describe('paused plan threads (audit pass 1, memory)', () => {
     root,
   });
 
-  it('is private to the user and not resumed in another project', async () => {
-    process.env.CODE_SPACE_PLAN_THREAD_DIR = await tempDir();
-    await savePausedPlanThread(thread('/projects/one'));
-    const file = path.join(process.env.CODE_SPACE_PLAN_THREAD_DIR!, 'session-a.json');
+  it('is private to the user and not resumed in another project (audit PL-4)', async () => {
+    const one = await tempDir();
+    const two = await tempDir();
+    await savePausedPlanThread({ ...thread(one), root: one });
+    // The thread sits inside its project, in an owner-only file.
+    const file = path.join(one, '.agent', 'plan-threads', 'session-a.json');
     expect((await stat(file)).mode & 0o777).toBe(0o600);
-    expect(await takePausedPlanThread('session-a', 'add a flag', '/projects/two')).toBeNull();
-    expect((await takePausedPlanThread('session-a', 'add a flag', '/projects/one'))?.prompt).toBe('add a flag');
+    expect(await takePausedPlanThread('session-a', 'add a flag', two)).toBeNull();
+    expect((await takePausedPlanThread('session-a', 'add a flag', one))?.prompt).toBe('add a flag');
   });
 });

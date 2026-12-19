@@ -81,8 +81,9 @@ describe('validation command detection (audit GM-5)', () => {
 describe('paused plan transcripts are redacted (audit MC-4)', () => {
   it('writes no secret value to the saved thread', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'plan-thread-'));
+    // The test setup points the store at a shared folder; clear it so the thread lands in the project (audit PL-4).
     const previous = process.env.CODE_SPACE_PLAN_THREAD_DIR;
-    process.env.CODE_SPACE_PLAN_THREAD_DIR = dir;
+    delete process.env.CODE_SPACE_PLAN_THREAD_DIR;
     try {
       const secret = `sk-${'a1B2c3D4e5F6g7H8i9J0'}`;
       await savePausedPlanThread({
@@ -92,12 +93,11 @@ describe('paused plan transcripts are redacted (audit MC-4)', () => {
         savedAt: Date.now(),
         root: dir,
       } as never);
-      const saved = await readFile(path.join(dir, 'sess-mc4.json'), 'utf8');
+      const saved = await readFile(path.join(dir, '.agent', 'plan-threads', 'sess-mc4.json'), 'utf8');
       expect(saved).not.toContain(secret);
       expect(() => JSON.parse(saved)).not.toThrow();
     } finally {
-      if (previous === undefined) delete process.env.CODE_SPACE_PLAN_THREAD_DIR;
-      else process.env.CODE_SPACE_PLAN_THREAD_DIR = previous;
+      if (previous !== undefined) process.env.CODE_SPACE_PLAN_THREAD_DIR = previous;
       await rm(dir, { recursive: true, force: true });
     }
   });
