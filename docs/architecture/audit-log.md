@@ -375,3 +375,17 @@ Limits of this step:
 
 - The store is still rewritten whole on each update, and the previous generation adds one more copy per write. Deltas are not done yet.
 - The directory is not fsynced after the rename, so a new name can be lost in a power cut even when its data is on disk.
+
+### Long-horizon durability, group B (rewind, part 2)
+
+Tests: `rewindStore.test.ts` (5).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| B-6 | The rewind restore joined each snapshot path onto the project root with no containment check (rewindStore.ts:28-37). A path such as `../x`, an absolute path, or a symlink could write outside the project. | fixed (test): every entry must resolve inside the root and pass the real-path check before the first write. A bad entry writes nothing. |
+| B-7 | Rewind snapshots per run were never released (each holds full file contents). | fixed (test): the newest 20 per run are kept. |
+
+Open in group B, not done in this step:
+
+- Checkpoint snapshots still live in the OS temp folder and are never pruned. Moving them under the project state folder changes the references that existing runs hold, and six callers load them, so it needs a migration. Asked of the peer.
+- Event-log rotation and paging, the periodic whole-file rewrite (about 50 MB a minute), and the sweepers for expired session and plan threads are not done.
