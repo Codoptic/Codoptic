@@ -61,7 +61,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | CL-5 | Coworking phase stays `executing` after Stop or an error | fixed (no test yet): a run that ends mid-phase moves the coworking view off executing or validating; UI impact not verified |
 | CL-6 | Truncated JSONL line makes `list()` reject | fixed (test): a truncated JSONL line is skipped and the complete events still read |
 | CL-7 | Concurrent cold-cache appends can reuse a sequence number | fixed (test): appends for one run are serialised, so concurrent appends on a cold cache get distinct sequence numbers |
-| CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | fixed (no test yet): the cancel summary does not promise a rewind when no checkpoint could be saved |
+| CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | fixed (test: auditCoverageB.test.ts): the cancel summary does not promise a rewind when no checkpoint could be saved |
 | CL-9 | No try/finally around tool batches: a throw leaves orphan tool calls until resume | fixed (test): a tool batch that throws answers every call that has no result, then rethrows, so the next turn has no orphan calls |
 
 ### Goal and completion gate
@@ -74,7 +74,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | GM-4 | A completion without `success` is treated as success | fixed (test): a completion without an explicit success is not a success |
 | GM-5 | Completion gate regex matches "test" anywhere in a command; `grep -n test` clears it | fixed (test): a read-only program (grep, rg, cat and similar) no longer counts as a validation run |
 | GM-6 | Unparseable critic verdict treated as no concern; a thrown critic is swallowed | fixed (test): a review that threw, or gave no VERDICT line, blocks the run as needs_review with a blocker; a review that ran and passed is unchanged |
-| GM-7 | Whitespace-only summary kept | fixed (no test yet): a whitespace-only completion summary is treated as empty |
+| GM-7 | Whitespace-only summary kept | fixed (test: auditCoverageB.test.ts): a whitespace-only completion summary is treated as empty |
 | GM-8 | Directory-only runs reported as "verified" without validation | dismissed (not reproduced): directories are not in the ledger, so a folder-only run already gets the 'No files were changed' blocker |
 
 ### Memory and compaction
@@ -86,9 +86,9 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | MC-3 | Latest user message clipped to 400 characters in the work-state summary | fixed (test): the latest request is kept to 4,000 characters |
 | MC-4 | Saved paused-plan transcripts unredacted, written without mode 0600, temp name not unique | fixed (test): paused plan transcripts are redacted before they are written |
 | MC-5 | Paused-plan thread keyed on session id with no project check | fixed (test): a paused thread records its project and is not resumed in another |
-| MC-6 | Session save over the cap returns silently and leaves the previous file, which then loads | fixed (no test yet): the stale saved file is removed when a save gives up |
+| MC-6 | Session save over the cap returns silently and leaves the previous file, which then loads | fixed (test: auditCoverageB.test.ts): the stale saved file is removed when a save gives up |
 | MC-7 | `memoryManager` creates folders before the symlink containment check | fixed (test): the nearest existing folder is checked before mkdir |
-| MC-8 | `SYNTHETIC_USER` prefix `Steering` / `Todo board` drops real messages that start with those words | fixed (no test yet): the prefix needs a label separator; a real request starting with those words is kept |
+| MC-8 | `SYNTHETIC_USER` prefix `Steering` / `Todo board` drops real messages that start with those words | fixed (test: auditCoverageB.test.ts): the prefix needs a label separator; a real request starting with those words is kept |
 
 ### Ask-user and planning
 
@@ -96,14 +96,14 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 |---|---|---|
 | AU-1 | An unrelated request sent straight after a paused plan is treated as the answer | accepted by decision: a typed reply after questions is the answer and resumes the paused plan (relayed user decision) |
 | AU-2 | Composer text sent during a run is lost when the run pauses | fixed (test): text that never reached the model is reported as user.steering.undelivered; the composer restore is still to do in the UI |
-| AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | fixed (no test yet): an answer to a paused plan sent outside Plan mode is refused with a pointer back |
-| AU-4 | `includes` vs `startsWith` for the answer marker | fixed (no test yet): the answer test is a prefix match, as in the runtime |
-| AU-5 | Expired paused threads are never deleted unless answered | fixed (no test yet): an expired paused plan thread is removed when read |
+| AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | fixed (test: auditCoverageB.test.ts): an answer to a paused plan sent outside Plan mode is refused with a pointer back |
+| AU-4 | `includes` vs `startsWith` for the answer marker | fixed (test: auditCoverageB.test.ts): the answer test is a prefix match, as in the runtime |
+| AU-5 | Expired paused threads are never deleted unless answered | fixed (test: auditCoverageB.test.ts): an expired paused plan thread is removed when read |
 | AU-6 | Paused thread deleted before the resumed run succeeds; a retry restarts without research | fixed (test, store level): the paused plan thread is kept on read and discarded once the resumed plan writes its artifact; the wiring in plan mode has no test of its own |
-| AU-7 | Two ask calls in one turn: the second overwrites the first question set | fixed (no test yet): a second clarifying question set in one turn is refused |
-| AU-8 | Whitespace-only questions pass validation | fixed (no test yet): whitespace-only questions are trimmed and rejected |
-| PL-1 | Plan finalised with zero files read | fixed (no test yet) |
-| PL-2 | Plan marked ready with no validation command | fixed (no test yet) |
+| AU-7 | Two ask calls in one turn: the second overwrites the first question set | fixed (test: auditCoverageB.test.ts): a second clarifying question set in one turn is refused |
+| AU-8 | Whitespace-only questions pass validation | fixed (test: auditCoverageB.test.ts): whitespace-only questions are trimmed and rejected |
+| PL-1 | Plan finalised with zero files read | fixed (test: auditCoverageB.test.ts) |
+| PL-2 | Plan marked ready with no validation command | fixed (test: auditCoverageC.test.ts) |
 | PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | fixed (test): each plan has its own file, named from its content hash; builds cannot pick up a later plan |
 | PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | fixed (test), decided by the user (relayed through a peer): plan threads are stored under <project>/.agent/plan-threads in an owner-only folder and bound to their project root. .agent/plans is no longer ignored, so plans travel with the repo. The legacy .agent/ exclude line written by this helper is migrated away; old .codoptic-cache/plan-threads files are not read and expire on their own. No migration of old files was done. |
 
@@ -128,16 +128,16 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| PA-1 | Two applies to the same file have no lock; the second overwrites the first | fixed (no test yet): applies are serialised per project root |
-| PA-2 | Apply route never checked `status`; a rejected patch could be applied | fixed (no test yet) |
-| PA-3 | Restore overwrites the current content with no pre-restore snapshot | fixed (no test yet): a checkpoint restore first snapshots the current files, and stops if that snapshot fails |
-| PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | fixed (no test yet): the revert path runs the same writable-target check as apply |
+| PA-1 | Two applies to the same file have no lock; the second overwrites the first | fixed (test: auditCoverageC.test.ts): applies are serialised per project root |
+| PA-2 | Apply route never checked `status`; a rejected patch could be applied | fixed (test: auditCoverageC.test.ts) |
+| PA-3 | Restore overwrites the current content with no pre-restore snapshot | fixed (test: auditCoverageC.test.ts): a checkpoint restore first snapshots the current files, and stops if that snapshot fails |
+| PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | fixed (test: auditCoverageC.test.ts): the revert path runs the same writable-target check as apply |
 | PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | fixed (test): store writes are serialised; a corrupt store is an error, not erased |
-| PA-6 | File mode not kept on delete or rollback (executable bit lost) | fixed (no test yet): the mode recorded before a delete is restored on rollback |
-| PA-7 | Apply checkpoint is not upserted to the store | fixed (no test yet): the apply route saves the apply's checkpoint to the checkpoint store as well as emitting it, so the rewind point is listed |
+| PA-6 | File mode not kept on delete or rollback (executable bit lost) | fixed (test: auditCoverageC.test.ts): the mode recorded before a delete is restored on rollback |
+| PA-7 | Apply checkpoint is not upserted to the store | fixed (test: auditCoverageC.test.ts): the apply route saves the apply's checkpoint to the checkpoint store as well as emitting it, so the rewind point is listed |
 | PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | fixed (test): the pending store is owner-only (0600) |
 | PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | mitigated (no test for the race): containment is re-checked before the temp file is created and again before the rename. Node has no openat, so a parent folder swapped for a symlink inside that window is not closed (low, UNVERIFIED). |
-| PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | fixed (no test yet): an unknown existedBefore is read from the disk state recorded before the write, so a new file is removed on rollback |
+| PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | fixed (test: auditCoverageC.test.ts): an unknown existedBefore is read from the disk state recorded before the write, so a new file is removed on rollback |
 
 ### Terminal and shell policy
 
@@ -155,7 +155,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | fixed (test): a target that still holds $VAR or a backtick after the known values expand is not refused, since scripts use $OUT/x, but it needs approval below full access in run_command and write_input. |
 | TM-11 | Interpreter check matches only exact `-e` / `-c` (`perl -i` edits files) | fixed (test): inline perl or node code in combined flags, and perl -i, ask before running |
 | TM-12 | Background job timeout requested 1 h, clamped to 10 min | fixed (test): a background job keeps its one-hour limit; the foreground ten-minute limit is unchanged |
-| TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | fixed (no test yet): the SIGKILL escalation stays armed after the shell exits |
+| TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | fixed (test: auditCoverageC.test.ts): the SIGKILL escalation stays armed after the shell exits |
 | TM-14 | Path checks are lexical; a repo symlink to `~/.ssh` is not resolved | fixed (test): a project path that resolves through a symlink to outside the project, or into a credential folder, needs approval below full access |
 | TM-15 | A command-printed cwd marker is honoured when the trailer is skipped (in-root only) | fixed (test): the cwd trailer carries a per-run random marker, so command output cannot pass as it |
 
@@ -712,3 +712,12 @@ Limits of this step:
 ## Registry and spec agree on a tool's inputs
 
 - **Fixed (test: `registrySpecParity.test.ts`).** The registry listed fewer inputs than the model is offered for four tools: `search_text` (three of ten), `read_file` (`limit`, `startCell`, `endCell`, `pages`), `run_command` (`escalateSandbox`) and `generate_image` (`model`, `size`). Nothing enforces the registry schema when a tool is called, so no call was lost, but the registry is the place a reviewer and the MCP and permission code look, and an input missing there reads as unsupported. The test fails for any tool where the registry lists fewer properties than the spec, so a new input cannot be added to one and forgotten in the other.
+
+
+## Parity build: the project's formatter and linter after an edit
+
+- **Format (new, tests: `projectTooling.test.ts`).** `edit_file` runs the project's own formatter on what it is about to write: prettier or biome (a local binary plus a config file), ruff or gofmt (on PATH, with a config). The model's text is reshaped only when the file was already formatted before the edit, or is new, so a small edit never reformats a file that was not in the project's style. The result says "Formatted <file> with <tool>" and the formatted text is what is written, checkpointed and hashed, so the next edit needs no re-read.
+- **Lint (new, tests).** The project's eslint (local binary plus config) or ruff (PATH plus config) lints the file's text from before the edit and after, and only the errors the edit added are appended to the result, the same rule as the language-server note. Matching is by rule and message with multiplicity, never by line. It runs beside the language server, so it adds no waiting on top of it.
+- **How they run.** Through the shell sandbox (Seatbelt on macOS), from the project's own install, with the file text on stdin so the tool writes nothing; 6 s for the formatter and 12 s for the linter. A missing config or binary, a slow tool (three slow runs switch it off for the process), a fatal exit or unreadable output adds nothing and never fails an edit. `CODE_SPACE_POST_EDIT_TOOLS=off` turns both off.
+- **Already done.** `read_lints` runs the project's lint and typecheck commands when no output is given; the `lint_errors` event no longer parses the edit's own content (neither is in `editTools.ts` any more). TypeScript errors still come from the in-process check.
+- **Not done.** `create_files` is not formatted; project typecheck commands (`tsc`, `mypy`) do not run after each edit (the TypeScript in-process check and the language servers cover the common case, and a whole-project check on every edit costs more than it returns); rustfmt and clippy; a repository's formatter config is code (`prettier.config.js`) and runs in the sandbox but is not behind the workspace trust prompt.

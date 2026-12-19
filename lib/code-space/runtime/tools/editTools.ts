@@ -20,6 +20,7 @@ import {
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
 import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
 import { lspNoteForEdit } from '../lsp/postEdit';
+import { formatForProject, lintNoteForEdit } from '../projectTooling';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { loadFileCheckpoint, restoreFileCheckpoint } from '../checkpointManager';
@@ -388,6 +389,18 @@ export async function editFile(
     };
   }
 
+  // The project's own formatter reshapes what the model wrote, only in a file that was already formatted (so a small
+  // edit never reformats the file). Done before the syntax check and the write, so the checks see what lands on disk.
+  const formatNotes: string[] = [];
+  for (const preview of grouped.previews) {
+    const outcome = await formatForProject(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent);
+    if (outcome.formatter && outcome.content !== preview.afterContent) {
+      preview.afterContent = outcome.content;
+      preview.unifiedDiff = createUnifiedDiff(normalizeContextPath(preview.path), preview.beforeContent, outcome.content);
+      formatNotes.push(`Formatted ${normalizeContextPath(preview.path)} with ${outcome.formatter} (the project's own formatter; the file was already formatted, so only your change was reshaped).`);
+    }
+  }
+
   // Root Cause vs Logic: suggest_only used to emit diff_proposed without the same syntax gate as
   // applyPatchFiles, so users hit AST_PREVALIDATION_FAILED on accept. Validate every preview here
   // (auto-apply and propose paths) before surfacing or writing.
@@ -644,6 +657,14 @@ export async function editFile(
     .filter(Boolean);
   // Errors a language server reports for the files just changed (Python, Go, Rust, JavaScript). TypeScript has its own
   // in-process check above, so the server skips those files. A missing or slow server adds nothing.
+  // Errors the project's own linter reports for what this edit added. Started now so it runs beside the language server.
+  const lintPromise = Promise.all(
+    grouped.previews
+      .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+      .map((preview) =>
+        lintNoteForEdit(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent),
+      ),
+  );
   const languageNotes = (
     await Promise.all(
       grouped.previews
@@ -658,7 +679,9 @@ export async function editFile(
         ),
     )
   ).filter(Boolean);
-  const typeBlock = [...typeNotes, ...languageNotes].length ? `\n\n${[...typeNotes, ...languageNotes].join('\n')}` : '';
+  const lintNotes = (await lintPromise).filter(Boolean);
+  const allNotes = [...formatNotes, ...typeNotes, ...languageNotes, ...lintNotes];
+  const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
   return {
     content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
   };
