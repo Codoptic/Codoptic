@@ -153,6 +153,8 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
       baseUrl,
       // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
       timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
+      // Nobody answers an approval card in a bench run: fail at once with the reason, not after the timeout.
+      failOnApproval: true,
       onEvent: (event) => {
         const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
         if (event.type === 'tool_start') {

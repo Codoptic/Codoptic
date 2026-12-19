@@ -66,7 +66,35 @@ function judgeRedirect(op: string, target: string, root: string, cwd: string): s
   return null;
 }
 
-function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, reasons: { deny: string[]; ask: string[] }): void {
+/** What the analysis collects: what is refused, what needs approval, and the folders a recursive delete may reach. */
+interface Judgement {
+  deny: string[];
+  ask: string[];
+  /** Project-relative folders the caller may delete inside (a helper's write area). Never the folder itself. */
+  deletable?: string[];
+}
+
+/**
+ * True when `rm` is recursive and every target is a place strictly inside one of the allowed folders. A target with a
+ * variable, a substitution, a glob or a home shortcut cannot be checked, so it is not inside. Judged on the path as
+ * written (the symlink check for lower autonomy levels is separate).
+ */
+function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: string[] | undefined): boolean {
+  if (!allowed?.length) return false;
+  const rest = argv.slice(1);
+  const dashDash = rest.indexOf('--');
+  const flags = (dashDash === -1 ? rest : rest.slice(0, dashDash)).filter((arg) => arg.startsWith('-'));
+  const targets = [...(dashDash === -1 ? rest.filter((arg) => !arg.startsWith('-')) : rest.slice(dashDash + 1))];
+  if (!flags.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || arg === '--recursive') || !targets.length) return false;
+  const bases = allowed.map((folder) => path.resolve(root, folder));
+  return targets.every((target) => {
+    if (/[$`~*?[\]{}!\\]/.test(target)) return false;
+    const resolved = path.resolve(cwd, target);
+    return bases.some((base) => resolved.startsWith(base + path.sep) && resolved !== base);
+  });
+}
+
+function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, reasons: Judgement): void {
   // "GIT_EXTERNAL_DIFF='touch x' git diff" runs the value as a program: ask before any such prefix.
   const leading = cmd.argv.findIndex((arg) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg));
   const assignments = leading === -1 ? cmd.argv : cmd.argv.slice(0, leading);
@@ -107,10 +135,13 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     reasons.deny.push(`recursive delete of a top-level path (${display.slice(0, 80)})`);
     return;
   }
+  // A helper clears its own scratch folder: a recursive delete strictly inside the folders it may write needs no one's
+  // approval. Without this a headless run parked on `rm -rf .agent/tests/run-x` and waited for nobody.
+  if (name === 'rm' && removesOnlyInside(argv, root, cwd.value, reasons.deletable)) return;
   if (isRiskyTerminalCommand(command, { modelIssued: true })) reasons.ask.push(`needs approval: ${display.slice(0, 100)}`);
 }
 
-function analyse(line: string, root: string, cwd: { value: string }, reasons: { deny: string[]; ask: string[] }, commands: string[], depth: number): void {
+function analyse(line: string, root: string, cwd: { value: string }, reasons: Judgement, commands: string[], depth: number): void {
   if (depth > MAX_DEPTH) {
     reasons.ask.push('command substitutions are nested too deeply to analyse');
     return;
@@ -143,8 +174,8 @@ export function writesProtectedFile(line: string): boolean {
   return PROTECTED_NAMES.test(line) && WRITE_OPERATOR.test(line);
 }
 
-export function decideShellCommand(line: string, opts: { root: string; cwd?: string }): ShellDecision {
-  const reasons = { deny: [] as string[], ask: [] as string[] };
+export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[] }): ShellDecision {
+  const reasons: Judgement = { deny: [], ask: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}) };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (!line.trim()) return { verdict: 'deny', reasons: ['empty command'], commands };

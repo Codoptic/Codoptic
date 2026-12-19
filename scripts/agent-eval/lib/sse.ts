@@ -58,6 +58,11 @@ export interface RunOptions {
    * validation (simulating the user clicking "Confirm & validate"). Defaults to true.
    */
   confirmDiff?: boolean;
+  /**
+   * A harness cannot answer an approval card. When set, a run that asks for one is cancelled and the call fails at once
+   * with the tool and reason, instead of waiting for the timeout (G1: a 30-minute hang recorded as a crash).
+   */
+  failOnApproval?: boolean;
 }
 
 interface Sink {
@@ -106,6 +111,19 @@ async function streamPost(url: string, body: unknown, sink: Sink, options: RunOp
         }
         sink.events.push(event);
         options.onEvent?.(event);
+        if (options.failOnApproval && event.type === 'structured_event' && event.event && typeof event.event === 'object') {
+          const wanted = event.event as { type?: string; runId?: string; payload?: Record<string, unknown> };
+          if (wanted.type === 'tool.approval.required') {
+            if (wanted.runId) {
+              await fetch(`${options.baseUrl}/api/code-space/runs/${encodeURIComponent(wanted.runId)}/cancel`, {
+                method: 'POST',
+                headers: authHeaders({ 'x-codoptic-client': 'headless' }),
+              }).catch(() => undefined);
+            }
+            controller.abort();
+            throw new Error(`the run asked for an approval nobody can give (${String(wanted.payload?.tool ?? 'tool')}: ${String(wanted.payload?.reason ?? 'no reason given').slice(0, 200)})`);
+          }
+        }
         if (event.type === 'text_delta' && typeof event.delta === 'string') sink.text += event.delta;
         if (event.type === 'structured_event' && event.event && typeof event.event === 'object') {
           const inner = event.event as { type?: string; payload?: Record<string, unknown> };

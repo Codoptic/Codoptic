@@ -114,7 +114,7 @@ export async function runCommand(
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
     };
   }
-  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd });
+  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist } : {}) });
   if (shellDecision.verdict === 'deny') {
     return {
       content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
