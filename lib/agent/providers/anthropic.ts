@@ -17,15 +17,21 @@ import { resolveMaxTokens } from './maxTokens';
 const SDK_TIMEOUT_MS = 240_000;
 
 /**
- * Whether requests carry cache_control. The Anthropic API always accepts it. A custom or gateway endpoint may not, so it
- * stays off there unless CODE_SPACE_PROMPT_CACHING says otherwise ("on" or "off"). Without that, a gateway that accepts
- * caching never gets it (audit H6).
+ * Whether requests carry cache_control. On by default for every endpoint (decided with the user): the Anthropic API
+ * accepts it, and a gateway that does not is handled by `isCacheControlRejection` below, which retries the call
+ * without it and keeps it off for that provider. CODE_SPACE_PROMPT_CACHING=off turns it off outright (audit H6).
  */
-export function promptCachingEnabled(endpoint: string | undefined, env: Record<string, string | undefined> = process.env): boolean {
+export function promptCachingEnabled(_endpoint: string | undefined, env: Record<string, string | undefined> = process.env): boolean {
   const forced = env.CODE_SPACE_PROMPT_CACHING?.trim().toLowerCase();
-  if (forced === 'on' || forced === '1' || forced === 'true') return true;
-  if (forced === 'off' || forced === '0' || forced === 'false') return false;
-  return !endpoint || /(^|\.)anthropic\.com(\/|$)/i.test(endpoint.replace(/^https?:\/\//, ''));
+  return !(forced === 'off' || forced === '0' || forced === 'false');
+}
+
+/** True when a 400 says the endpoint does not accept cache_control, so the same call may be retried without it. */
+export function isCacheControlRejection(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const status = (error as { status?: number }).status;
+  const message = (error as { message?: string }).message ?? '';
+  return status === 400 && /cache[_ ]control/i.test(message);
 }
 
 export class AnthropicProvider implements Provider {
@@ -86,16 +92,18 @@ export class AnthropicProvider implements Provider {
     return text;
   }
 
-  async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
+  /** The request body for a tool call. `caching` marks the system block, the last message and the last tool cacheable. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private toolsBody(params: ChatWithToolsParams, caching: boolean): any {
     const sys = params.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const messages = toAnthropicMessages(params.messages.filter((m) => m.role !== 'system'));
-    if (this.promptCaching) markLastMessageCacheable(messages);
+    if (caching) markLastMessageCacheable(messages);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const body: any = {
       model: params.model,
       max_tokens: resolveMaxTokens({ provider: 'anthropic', requested: params.maxTokens }),
       messages,
-      ...(sys ? { system: this.promptCaching ? cachedSystem(sys) : sys } : {}),
+      ...(sys ? { system: caching ? cachedSystem(sys) : sys } : {}),
     };
     if (params.tools.length) {
       body.tools = params.tools.map((tool) => ({
@@ -103,12 +111,24 @@ export class AnthropicProvider implements Provider {
         description: tool.description,
         input_schema: tool.inputSchema,
       }));
-      if (this.promptCaching) markLastToolCacheable(body.tools);
+      if (caching) markLastToolCacheable(body.tools);
       if (params.toolChoice === 'required') body.tool_choice = { type: 'any' };
       else if (params.toolChoice === 'none') body.tool_choice = { type: 'none' };
       else body.tool_choice = { type: 'auto' };
     }
-    const res = await this.client.messages.create(body, { signal: params.signal });
+    return body;
+  }
+
+  async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
+    let res: Anthropic.Message;
+    try {
+      res = await this.client.messages.create(this.toolsBody(params, this.promptCaching), { signal: params.signal });
+    } catch (error) {
+      if (!this.promptCaching || !isCacheControlRejection(error)) throw error;
+      // The endpoint does not take cache_control: stop sending it, and answer this call without it.
+      this.promptCaching = false;
+      res = await this.client.messages.create(this.toolsBody(params, false), { signal: params.signal });
+    }
 
     const text = res.content
       .filter((c): c is Anthropic.TextBlock => c.type === 'text')
@@ -134,29 +154,40 @@ export class AnthropicProvider implements Provider {
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
-    const sys = params.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
-    const messages = toAnthropicMessages(params.messages.filter((m) => m.role !== 'system'));
-    if (this.promptCaching) markLastMessageCacheable(messages);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const body: any = {
-      model: params.model,
-      max_tokens: resolveMaxTokens({ provider: 'anthropic', requested: params.maxTokens }),
-      messages,
-      ...(sys ? { system: this.promptCaching ? cachedSystem(sys) : sys } : {}),
-    };
-    if (params.tools.length) {
-      body.tools = params.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: tool.inputSchema,
-      }));
-      if (this.promptCaching) markLastToolCacheable(body.tools);
-      if (params.toolChoice === 'required') body.tool_choice = { type: 'any' };
-      else if (params.toolChoice === 'none') body.tool_choice = { type: 'none' };
-      else body.tool_choice = { type: 'auto' };
+    // A rejected cache_control arrives as the first thing the stream does, before any event reaches the caller, so the
+    // call can be repeated without it. After the first event a failure is not retried here.
+    if (this.promptCaching) {
+      const probe = this.client.messages.stream(this.toolsBody(params, true), { signal: params.signal });
+      const iterator = probe[Symbol.asyncIterator]();
+      let first: IteratorResult<unknown>;
+      try {
+        first = await iterator.next();
+      } catch (error) {
+        if (!isCacheControlRejection(error)) throw error;
+        this.promptCaching = false;
+        yield* this.streamTools(params, false);
+        return;
+      }
+      yield* this.consumeToolStream(iterator, first);
+      return;
     }
+    yield* this.streamTools(params, false);
+  }
 
-    const stream = this.client.messages.stream(body, { signal: params.signal });
+  private async *streamTools(params: ChatWithToolsParams, caching: boolean): AsyncIterable<ChatWithToolsStreamEvent> {
+    const stream = this.client.messages.stream(this.toolsBody(params, caching), { signal: params.signal });
+    const iterator = stream[Symbol.asyncIterator]();
+    yield* this.consumeToolStream(iterator, await iterator.next());
+  }
+
+  private async *consumeToolStream(iterator: AsyncIterator<unknown>, first: IteratorResult<unknown>): AsyncIterable<ChatWithToolsStreamEvent> {
+    const stream = (async function* () {
+      let step = first;
+      while (!step.done) {
+        yield step.value as Anthropic.MessageStreamEvent;
+        step = await iterator.next();
+      }
+    })();
     let text = '';
     let stopReason: ToolStopReason = 'end_turn';
     const toolParts = new Map<number, { id: string; name: string; inputJson: string }>();

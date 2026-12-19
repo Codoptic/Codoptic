@@ -81,5 +81,25 @@ export function redactSecretText(text: string, env: NodeJS.ProcessEnv = process.
   return out;
 }
 
+const SECRET_FIELD = /(api[_-]?key|token|secret|password|authorization|cookie|private[_-]?key)/i;
+
+/**
+ * A copy of `value` that is safe to write to disk: a string is scrubbed in place (so a command that quotes a key keeps
+ * its other words), and a field whose name says it holds a secret is replaced whole. Numbers and booleans stay.
+ */
+export function redactSecretsDeep(value: unknown, env: NodeJS.ProcessEnv = process.env): unknown {
+  if (typeof value === 'string') return redactSecretText(value, env);
+  if (Array.isArray(value)) return value.map((item) => redactSecretsDeep(item, env));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        SECRET_FIELD.test(key) && (typeof item === 'string' || (item !== null && typeof item === 'object')) ? '[REDACTED]' : redactSecretsDeep(item, env),
+      ]),
+    );
+  }
+  return value;
+}
+
 /** Kept for existing callers and tests; there is no cache to reset any more. */
 export function resetSecretCache(): void {}

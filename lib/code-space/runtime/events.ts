@@ -24,6 +24,7 @@ export type AgentEventType =
   | 'tool.requested'
   | 'tool.approval.required'
   | 'tool.approval.timeout'
+  | 'run.waiting_for_slot'
   | 'tool.approved'
   | 'tool.rejected'
   | 'tool.started'

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  APPROVAL_TIMEOUT_MS,
+  RESTORED_RETENTION_MS,
   claimApprovalDecision,
   listRestoredApprovals,
   parkToolCall,
@@ -38,7 +38,31 @@ describe('parked approvals survive a restart (audit E1, E3)', () => {
     parkToolCall({ toolCallId: 'tc-1', runId: 'run-1', name: 'run_command', input: { command: 'make' }, createdAt: now });
     const file = JSON.parse(await readFile(path.join(stateDir, 'approvals', 'parked.json'), 'utf8')) as Array<{ toolCallId: string; expiresAt: number }>;
     expect(file.map((entry) => entry.toolCallId)).toEqual(['tc-1']);
-    expect(file[0]?.expiresAt).toBe(now + APPROVAL_TIMEOUT_MS);
+    // No answer time limit applies, so the record is kept for a day (it cannot be answered after a restart).
+    expect(file[0]?.expiresAt).toBe(now + RESTORED_RETENTION_MS);
+  });
+
+  it('writes no secret to disk, while the live call keeps the real value it will run with', async () => {
+    // scan: fixture. These are made-up values shaped like keys; none is live.
+    const fakeKey = ['sk', 'test', 'abcdefghijklmnopqrstuvwx'].join('-');
+    const fakeToken = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123'].join('_');
+    parkToolCall({
+      toolCallId: 'tc-secret',
+      runId: 'run-1',
+      name: 'run_command',
+      input: { command: `curl -H "Authorization: Bearer ${fakeToken}" https://example.test`, env: { API_KEY: fakeKey, MODE: 'ci' }, args: ['--key', fakeKey] },
+      createdAt: Date.now(),
+    });
+    const raw = await readFile(path.join(stateDir, 'approvals', 'parked.json'), 'utf8');
+    expect(raw).not.toContain(fakeKey);
+    expect(raw).not.toContain(fakeToken);
+    expect(raw).toContain('[REDACTED]');
+    // Everything that is not a secret is kept, so the record still says what was asked.
+    expect(raw).toContain('https://example.test');
+    expect(raw).toContain('"MODE": "ci"');
+    // The call that will actually run is untouched.
+    const live = takeParkedToolCall('tc-secret');
+    expect(JSON.stringify(live?.input)).toContain(fakeKey);
   });
 
   it('removes the record once the call is taken', async () => {
@@ -61,7 +85,7 @@ describe('parked approvals survive a restart (audit E1, E3)', () => {
     const now = Date.now();
     parkToolCall({ toolCallId: 'tc-4', runId: 'run-old', name: 'run_command', input: {}, createdAt: now });
     resetPendingApprovals();
-    restoreParkedApprovals(now + APPROVAL_TIMEOUT_MS + 1);
+    restoreParkedApprovals(now + RESTORED_RETENTION_MS + 1);
     expect(listRestoredApprovals()).toEqual([]);
   });
 

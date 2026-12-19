@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { redactSecretsDeep } from '@/lib/security/secrets';
 /**
  * Human-in-the-loop approval for parked tool calls.
  *
@@ -23,8 +24,20 @@ export interface ParkedToolCall {
 export type ApprovalDecision = 'approved' | 'rejected';
 export type ApprovalOutcome = ApprovalDecision | 'timeout';
 
-/** How long a parked call waits for a human before it is treated as rejected. */
-export const APPROVAL_TIMEOUT_MS = 15 * 60_000;
+/**
+ * How long a parked call waits for a person before it is treated as not approved. 0 means no limit, which is the
+ * default: a question stays until it is answered, the run is stopped, or the server stops (Claude Code's own prompt
+ * does not time out). CODE_SPACE_APPROVAL_TIMEOUT_MS sets a limit, at least one second, for an operator who wants one.
+ */
+export const APPROVAL_TIMEOUT_MS = 0;
+
+export function approvalTimeoutMs(env: Record<string, string | undefined> = process.env): number {
+  const value = Number(env.CODE_SPACE_APPROVAL_TIMEOUT_MS);
+  return Number.isFinite(value) && value >= 1_000 ? value : APPROVAL_TIMEOUT_MS;
+}
+
+/** How long a restored approval is kept for the record when no timeout applies. Its run is gone, so it cannot be answered. */
+export const RESTORED_RETENTION_MS = 24 * 60 * 60_000;
 
 const parked = new Map<string, ParkedToolCall>();
 /**
@@ -51,7 +64,8 @@ function approvalsFile(): string {
 function persistParked(now = Date.now()): void {
   if (process.env.VITEST && !process.env.CODOPTIC_STATE_DIR) return;
   const entries = [...parked.values(), ...restored.values()]
-    .map((call) => ({ ...call, expiresAt: call.createdAt + APPROVAL_TIMEOUT_MS }))
+    // The file is a record, never executed, so secret-shaped values are scrubbed before it is written (audit E1).
+    .map((call) => ({ ...call, input: redactSecretsDeep(call.input) as Record<string, unknown>, expiresAt: call.createdAt + (approvalTimeoutMs() || RESTORED_RETENTION_MS) }))
     .filter((entry) => entry.expiresAt > now);
   const file = approvalsFile();
   mkdirSync(path.dirname(file), { recursive: true });
@@ -179,7 +193,7 @@ export function dropApprovalClaim(toolCallId: string): void {
 export function waitForApproval(
   toolCallId: string,
   signal?: AbortSignal,
-  timeoutMs = APPROVAL_TIMEOUT_MS,
+  timeoutMs = approvalTimeoutMs(),
 ): Promise<ApprovalOutcome> {
   const buffered = early.get(toolCallId);
   if (buffered) {
@@ -195,13 +209,16 @@ export function waitForApproval(
       reject(new DOMException('Aborted', 'AbortError'));
       return;
     }
-    const timer = setTimeout(() => {
-      cleanup();
-      resolve('timeout');
-    }, Math.max(1, timeoutMs));
-    timer.unref?.();
+    // No timer at all when there is no limit.
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          cleanup();
+          resolve('timeout');
+        }, Math.max(1, timeoutMs))
+      : undefined;
+    timer?.unref?.();
     const cleanup = () => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       waiters.delete(toolCallId);
       forgetParked(toolCallId);

@@ -33,6 +33,7 @@ import {
 } from './tools/readTools';
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
 import { recordDecision } from './tools/missionTools';
+import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
 import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
 import {
   runCommand,
@@ -438,11 +439,26 @@ export class ToolExecutor implements ToolHost {
       takeParkedToolCall(call.id);
       throw error;
     }
-    const verdict = await waitForApproval(call.id, ctx.signal);
+    // A run waiting for a person gives its run slot to others, and takes one again once answered.
+    const gaveUpSlot = holdsRunSlot(ctx.runId);
+    if (gaveUpSlot) releaseRunSlot(ctx.runId);
+    let verdict: Awaited<ReturnType<typeof waitForApproval>>;
+    try {
+      verdict = await waitForApproval(call.id, ctx.signal);
+    } catch (error) {
+      // Stopped while waiting: the run's own cleanup releases the slot, which it no longer holds.
+      throw error;
+    }
+    if (gaveUpSlot) {
+      if (!tryReserveRunSlot(ctx.runId).ok) {
+        await ctx.emitRuntime('run.waiting_for_slot', { toolCallId: call.id, tool: name, waiting: runsWaitingForSlot() + 1 });
+        if ((await waitForRunSlot(ctx.runId, ctx.signal)) === 'aborted') throw new DOMException('Aborted', 'AbortError');
+      }
+    }
     if (verdict === 'timeout') {
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
       return {
-        content: `${name} was not approved within 15 minutes, so it did not run. Continue without it or ask the user.`,
+        content: `${name} was not approved in time, so it did not run. Continue without it or ask the user.`,
         isError: true,
         recoverable: true,
       };

@@ -23,8 +23,51 @@ export function tryReserveRunSlot(runId: string): RunSlot {
   return { ok: true };
 }
 
+/** Runs waiting for a slot after being answered, oldest first. A freed slot goes to the head of this line. */
+const waiting: Array<{ runId: string; grant: () => void }> = [];
+
 export function releaseRunSlot(runId: string): void {
   active.delete(runId);
+  while (waiting.length && active.size < maxActiveRuns()) {
+    const next = waiting.shift()!;
+    active.add(next.runId);
+    next.grant();
+  }
+}
+
+/** True when this run id holds a slot now. A subagent's id does not, and it must not give one up or take one. */
+export function holdsRunSlot(runId: string): boolean {
+  return active.has(runId);
+}
+
+/**
+ * Takes a slot for a run, waiting for one to free when all are taken. Used by a run that gave its slot up while it
+ * waited for a person and has now been answered. Resolves "aborted" if the run is stopped while it waits.
+ */
+export function waitForRunSlot(runId: string, signal?: AbortSignal): Promise<'acquired' | 'aborted'> {
+  if (signal?.aborted) return Promise.resolve('aborted');
+  if (tryReserveRunSlot(runId).ok) return Promise.resolve('acquired');
+  return new Promise((resolve) => {
+    const entry = {
+      runId,
+      grant: () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve('acquired');
+      },
+    };
+    const onAbort = () => {
+      const index = waiting.indexOf(entry);
+      if (index >= 0) waiting.splice(index, 1);
+      resolve('aborted');
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    waiting.push(entry);
+  });
+}
+
+/** How many answered runs are waiting for a free slot. */
+export function runsWaitingForSlot(): number {
+  return waiting.length;
 }
 
 export function activeRunCount(): number {

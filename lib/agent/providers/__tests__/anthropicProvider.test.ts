@@ -389,12 +389,73 @@ describe('AnthropicProvider prompt caching (audit R9)', () => {
     }
   });
 
-  it('sends no cache fields to a custom Anthropic-compatible endpoint', async () => {
+  it('sends cache fields to a custom Anthropic-compatible endpoint by default (decided with the user)', async () => {
     const seen: Seen = {};
     const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint: 'https://gateway.example.test/v1' });
     (provider as unknown as { client: unknown }).client = { messages: { create: async (body: Record<string, unknown>) => { seen.body = body; return EMPTY_RESPONSE; } } };
     await provider.chatWithTools(params);
-    expect(seen.body?.system).toBe('You are an agent.');
-    expect(JSON.stringify(seen.body?.tools)).not.toContain('cache_control');
+    expect(seen.body?.system).toEqual([{ type: 'text', text: 'You are an agent.', cache_control: { type: 'ephemeral' } }]);
+  });
+
+  it('streams again without cache fields when the endpoint rejects them on the first read', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint: 'https://gateway.example.test/v1' });
+    const rejection = Object.assign(new Error('400 Extra inputs are not permitted: system.0.cache_control'), { status: 400 });
+    (provider as unknown as { client: unknown }).client = {
+      messages: {
+        stream: (body: Record<string, unknown>) => {
+          bodies.push(JSON.parse(JSON.stringify(body)));
+          const cached = JSON.stringify(body).includes('cache_control');
+          return (async function* () {
+            if (cached) throw rejection;
+            yield { type: 'message_start', message: { usage: { input_tokens: 3 } } };
+            yield { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'hello' } };
+            yield { type: 'message_stop' };
+          })();
+        },
+      },
+    };
+    const events = await collect(provider, params);
+    expect(bodies).toHaveLength(2);
+    expect(JSON.stringify(bodies[0])).toContain('cache_control');
+    expect(JSON.stringify(bodies[1])).not.toContain('cache_control');
+    expect(finalTurnOf(events).text).toBe('hello');
+    // Remembered: the next call goes out without the field at once.
+    await collect(provider, params);
+    expect(bodies).toHaveLength(3);
+    expect(JSON.stringify(bodies[2])).not.toContain('cache_control');
+  });
+
+  it('does not retry a stream that fails for another reason', async () => {
+    let calls = 0;
+    const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint: 'https://gateway.example.test/v1' });
+    (provider as unknown as { client: unknown }).client = {
+      messages: {
+        stream: () => {
+          calls += 1;
+          return (async function* () {
+            throw Object.assign(new Error('overloaded'), { status: 529 });
+          })();
+        },
+      },
+    };
+    await expect(collect(provider, params)).rejects.toThrow('overloaded');
+    expect(calls).toBe(1);
+  });
+
+  it('sends no cache fields when the operator turns caching off', async () => {
+    const before = process.env.CODE_SPACE_PROMPT_CACHING;
+    process.env.CODE_SPACE_PROMPT_CACHING = 'off';
+    try {
+      const seen: Seen = {};
+      const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint: 'https://gateway.example.test/v1' });
+      (provider as unknown as { client: unknown }).client = { messages: { create: async (body: Record<string, unknown>) => { seen.body = body; return EMPTY_RESPONSE; } } };
+      await provider.chatWithTools(params);
+      expect(seen.body?.system).toBe('You are an agent.');
+      expect(JSON.stringify(seen.body?.tools)).not.toContain('cache_control');
+    } finally {
+      if (before === undefined) delete process.env.CODE_SPACE_PROMPT_CACHING;
+      else process.env.CODE_SPACE_PROMPT_CACHING = before;
+    }
   });
 });
