@@ -7,7 +7,8 @@ import { getCodeSpaceStore, type JsonCodeSpaceStore } from './serverStore';
 const STALE_HEARTBEAT_MS = 45_000;
 
 export interface RunWorkerOptions {
-  executePackage: (pkg: WorkPackage) => Promise<SubagentResult>;
+  /** Runs one package. The signal aborts when the package reaches its wall-clock limit; the worker stops waiting either way. */
+  executePackage: (pkg: WorkPackage, signal: AbortSignal) => Promise<SubagentResult>;
   heartbeatMs?: number;
 }
 
@@ -53,8 +54,20 @@ export class RunWorker {
         const heartbeat = setInterval(() => {
           void this.scheduler.heartbeat(runId, record.packageId);
         }, options.heartbeatMs ?? 10_000);
+        // The package gets the scheduler's wall-clock limit. At the limit the worker stops waiting and records a failure, so
+        // one stuck package cannot hold the run open (audit tool-loop F19).
+        const limit = this.scheduler.wallClockMs();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), limit);
+        const deadline = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            'abort',
+            () => reject(new Error(`Stopped: the package reached its wall-clock limit of ${Math.round(limit / 60_000 * 10) / 10} minute(s).`)),
+            { once: true },
+          );
+        });
         try {
-          const result = await options.executePackage(pkg);
+          const result = await Promise.race([options.executePackage(pkg, controller.signal), deadline]);
           results.push(result);
           await this.scheduler.mark(runId, record.packageId, result.success ? 'completed' : 'failed', result.summary);
           await this.graphs.updatePackageStatus(runId, record.packageId, result.success ? 'done' : 'blocked');
@@ -63,6 +76,7 @@ export class RunWorker {
           await this.scheduler.mark(runId, record.packageId, 'failed', message);
         } finally {
           clearInterval(heartbeat);
+          clearTimeout(timer);
         }
       }
       batch = await this.scheduler.nextBatch(runId);

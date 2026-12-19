@@ -159,10 +159,18 @@ export async function finishCancelled(
   ctx: CodeAgentContext,
   emit: AgentRuntimeEmit,
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+  signal?: AbortSignal,
 ): Promise<void> {
   const { createRunRevertCheckpoint } = await import('../tools/shared');
   const checkpoint = await createRunRevertCheckpoint(ctx).catch(() => null);
   const filesChanged = Array.from(ctx.ledger.keys());
+  // The wall-clock limit ends the run with a timeout reason, not as a cancel the user asked for (audit tool-loop F9).
+  if (signal?.reason?.name === 'TimeoutError') {
+    const message = 'The run reached its time limit and was stopped. Changes made so far are kept.';
+    await emitRuntime('run.failed', { message, status: 'failed', filesChanged, revertCheckpointId: checkpoint?.id });
+    emit({ type: 'agent_done', summary: message, filesChanged });
+    return;
+  }
   await emitRuntime('run.cancelled', { status: 'cancelled', filesChanged, revertCheckpointId: checkpoint?.id });
   // Without a checkpoint there is nothing to rewind to, so the summary must not promise one (audit CL-8).
   const summary = filesChanged.length

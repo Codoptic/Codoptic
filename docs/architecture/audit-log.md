@@ -488,3 +488,15 @@ Source: `research_notes/Long horizon durability/audit_mission_durability.md` sec
 | B-F22 | The per-run sequence map in the event store was never cleared. | fixed (test `eventSequenceCache.test.ts`): the map holds the 256 most recently used runs. An evicted run's next number is read from its file, so there is no gap. |
 
 Not done: the whole-file rewrite debounce (F4), the event log rotation, and the rewind snapshot containment check (F16).
+
+### Long-horizon durability, group C remainders (cancel versus timeout, wall clock, double submit)
+
+Source: `research_notes/Long horizon durability/audit_tool_loop.md` (F9, F19, double submit).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| C-F9 | A wall-clock timeout was reported as a user cancel. | fixed (test `finishCancelledTimeout.test.ts`): a timeout ends the code-mode run with `run.failed` and the message "reached its time limit". A user stop is still `run.cancelled`. |
+| C-F19 | The scheduler's `maxWallClockMs` was declared but never enforced, so one stuck package held the run open. | fixed (test `schedulerWallClock.test.ts`, red before the fix, which hung): each package is raced against the limit. At the limit its signal aborts and it is marked failed with the reason. The package's own work is not forced to stop; `executePackage` now receives the signal, and the code-mode path does not yet check it. |
+| C-DS | No protection against a double submit of `POST /agent`. | fixed (test `idempotencyKeys.test.ts`): an optional `Idempotency-Key` (8 to 128 letters, digits, hyphens or underscores). A repeat within 10 minutes gets a 409. Requests without the header behave as before. The keys are kept in memory, so a restart forgets them. |
+
+Not done: a shared retry budget across the provider layers (F7), and a single abort point that stops a package's model call (C-F19 follow-up).

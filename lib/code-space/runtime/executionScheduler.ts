@@ -13,6 +13,11 @@ export class ExecutionScheduler {
     private readonly limits: SchedulerLimits = { maxConcurrent: 3, maxAttempts: 3, maxWallClockMs: 30 * 60_000 },
   ) {}
 
+  /** The wall-clock limit for one package. A package that runs longer is marked failed at the limit (audit tool-loop F19). */
+  wallClockMs(): number {
+    return this.limits.maxWallClockMs;
+  }
+
   async enqueue(runId: string, packages: GovernedWorkPackage[]): Promise<ScheduledWorkRecord[]> {
     const now = Date.now();
     const records = packages.map((pkg) => ({

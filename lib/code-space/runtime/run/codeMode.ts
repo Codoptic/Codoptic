@@ -496,7 +496,7 @@ async function runCode(
   }
 
   if (loopResult.stopReason === 'aborted' || signal?.aborted) {
-    await finishCancelled(ctx, emit, emitRuntime);
+    await finishCancelled(ctx, emit, emitRuntime, signal);
     return;
   }
 

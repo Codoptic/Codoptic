@@ -11,6 +11,7 @@ import { PlanningEngine } from '@/lib/code-space/runtime/planningEngine';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { encodeSseEvent } from '@/lib/code-space/runtime/events';
 import { guardPath } from '@/lib/security/pathGuard';
+import { parseIdempotencyKey, runSubmissionKeys } from '@/lib/code-space/runtime/idempotencyKeys';
 import { buildPlanImplementationPrompt, extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { createSafeSseWriter, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from '@/lib/code-space/runtime/safeSseWriter';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -94,6 +95,13 @@ export async function POST(req: NextRequest) {
 
   const guarded = guardPath(body.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
+
+  // A retried submission with the same Idempotency-Key is refused while the first is remembered (double-submit guard).
+  const idempotency = parseIdempotencyKey(req.headers.get('idempotency-key'));
+  if (!idempotency.ok) return Response.json({ error: 'Idempotency-Key must be 8 to 128 letters, digits, hyphens or underscores.' }, { status: 400 });
+  if (idempotency.key && runSubmissionKeys.checkAndRecord(idempotency.key)) {
+    return Response.json({ error: 'This run was already submitted.', reason: 'duplicate_submission' }, { status: 409 });
+  }
 
   // The run sends the API key to this endpoint, so it must be a plain http(s) model host: a link-local or
   // cloud-metadata address is refused, as for browser previews (audit API-5). Loopback stays allowed for local models.
