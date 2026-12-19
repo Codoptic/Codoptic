@@ -21,10 +21,10 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | AUT-1 | Unrecognised `CODE_SPACE_MAX_AUTONOMY` (a typo) fell back to `full_access_local` | fixed (test); changed a previously tested decision, now fails closed to `suggest_only` |
 | AUT-2 | `organization_policy` is never clamped by the ceiling, so a client can ask for it under `suggest_only` | open: documented as intentional in autonomyCeiling.ts; the user should confirm |
 | API-5 | `agent/route.ts`: client `apiKey` with an arbitrary `endpoint` (server-side requests to loopback or LAN) | fixed (no test yet): link-local and cloud-metadata endpoints are refused; loopback and LAN stay allowed for local models, per the local-only decision |
-| API-6 | No concurrency cap per user on runs; `toolBudget` up to 500 | open |
-| API-7 | No request-body size cap on agent, patches, files, steer routes | open (UNVERIFIED: Next default cap) |
-| API-8 | Raw Node errors with absolute paths returned (files, project file routes) | open |
-| API-9 | `projects/[projectId]/tree` containment is lexical only; `assets` serves SVG same-origin without CSP | open |
+| API-6 | No concurrency cap per user on runs; `toolBudget` up to 500 | fixed (test): at most CODE_SPACE_MAX_ACTIVE_RUNS runs (default 4) are active per process, and a refused run is told why; toolBudget is capped at 200 (was 500). Per-user limits do not apply: the app serves one user per launch. |
+| API-7 | No request-body size cap on agent, patches, files, steer routes | fixed (test) for the agent, files, patches, steer and project-file save routes: a declared or streamed body over 8 MiB (content and agent) or 64 KiB (steer) is refused with 413. Other routes still use req.json() with no cap (open, low). |
+| API-8 | Raw Node errors with absolute paths returned (files, project file routes) | partial (test) for the files, project file, tree, assets and patches routes: file-system errors map to fixed messages with no path, and the detail is logged on the server. Open: about 15 other routes (checkpoints, git-status, git-diff, terminal, plan-zip, knowledge-graph, name-session, runs/validate and others) still return raw error messages. |
+| API-9 | `projects/[projectId]/tree` containment is lexical only; `assets` serves SVG same-origin without CSP | fixed (test): the project tree and assets routes check the real path (symlinks cannot leave the project), and assets send Content-Security-Policy default-src 'none' with sandbox, so an SVG served directly cannot run script. |
 | API-10 | Object-level checks missing on runs, sessions, tool-calls ids | accepted under the local-only decision: no per-user ownership; revisit before any multi-user mode |
 
 ### Search and read

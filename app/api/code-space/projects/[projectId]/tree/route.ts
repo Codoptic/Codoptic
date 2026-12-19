@@ -3,6 +3,8 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
 import { ProjectManager } from '@/lib/code-space/runtime';
+import { isRealPathInside } from '@/lib/code-space/runtime/filePaths';
+import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 
 export const runtime = 'nodejs';
 
@@ -17,6 +19,10 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
   const target = path.resolve(project.rootPath, relPath);
   if (target !== project.rootPath && !target.startsWith(`${project.rootPath}${path.sep}`)) {
     return NextResponse.json({ error: 'Path escapes project root' }, { status: 400 });
+  }
+  // A symlink inside the project can point outside it; the lexical check above does not see that (audit API-9).
+  if (!(await isRealPathInside(project.rootPath, target))) {
+    return NextResponse.json({ error: 'Path resolves outside the project root (symlink).' }, { status: 400 });
   }
 
   try {
@@ -40,7 +46,7 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
     entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
     return NextResponse.json({ entries });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return publicErrorResponse(error, 'The folder could not be read.');
   }
 }
 

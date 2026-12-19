@@ -14,6 +14,7 @@ import { buildPlanImplementationPrompt, extractBuildPlanPath } from '@/lib/code-
 import { createSafeSseWriter, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from '@/lib/code-space/runtime/safeSseWriter';
 import { redactSecretText } from '@/lib/security/secrets';
 import { redactOutgoing } from '@/lib/code-space/runtime/redactOutgoing';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export { buildPlanImplementationPrompt, extractBuildPlanPath };
 
@@ -85,7 +86,9 @@ function maxRunMs(): number {
 }
 
 export async function POST(req: NextRequest) {
-  const body = BodySchema.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.agent);
+  if (!read.ok) return read.response;
+  const body = BodySchema.safeParse(read.value);
   if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
 
   const guarded = guardPath(body.data.projectRoot);

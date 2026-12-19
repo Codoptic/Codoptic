@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCodeSpaceImageContentType, isCodeSpaceImagePath, resolveCodeSpaceChild } from '@/lib/code-space/runtime/filePaths';
+import { getCodeSpaceImageContentType, isCodeSpaceImagePath, isRealPathInside, resolveCodeSpaceChild } from '@/lib/code-space/runtime/filePaths';
+import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,6 +31,9 @@ export async function GET(req: Request) {
 
   const contentType = getCodeSpaceImageContentType(resolved.rel);
   if (!contentType) return NextResponse.json({ error: 'Unsupported image type' }, { status: 415 });
+  if (!(await isRealPathInside(resolved.root, resolved.child))) {
+    return NextResponse.json({ error: 'Path resolves outside the project root (symlink).' }, { status: 400 });
+  }
 
   try {
     const body = await fs.readFile(resolved.child);
@@ -39,9 +43,12 @@ export async function GET(req: Request) {
         'Content-Type': contentType,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
+        // An SVG is a document that can carry script: serve it with no script, no network and no framing,
+        // so it cannot run in the app's origin if opened directly (audit API-9).
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
       },
     });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+    return publicErrorResponse(err);
   }
 }

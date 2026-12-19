@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { getEventStore } from '@/lib/code-space/runtime';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +14,9 @@ const Body = z.object({
 
 export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
   const params = await paramsPromise;
-  const parsed = Body.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = Body.safeParse(read.value);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
   // Steering a run that is not live used to return 200 and park the text in memory forever, so the UI
   // believed the agent had heard it. Only an active run can be steered.

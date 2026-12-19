@@ -3,6 +3,9 @@ import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
 
+/** Upper bound on one run's tool calls (audit API-6): a larger budget is refused, not clamped. */
+export const MAX_TOOL_BUDGET = 200;
+
 export const ResumeValidationRequestSchema = z.object({
   runId: z.string(),
   projectRoot: z.string(),
@@ -11,7 +14,7 @@ export const ResumeValidationRequestSchema = z.object({
   providerId: ProviderIdSchema.optional().default('freerouter'),
   apiKey: z.string().optional().default(''),
   endpoint: z.string().optional(),
-  toolBudget: z.number().int().min(1).max(500).optional().default(50),
+  toolBudget: z.number().int().min(1).max(MAX_TOOL_BUDGET).optional().default(50),
   decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
 });
 
@@ -39,7 +42,7 @@ export const AgentRuntimeRequestSchema = z.object({
   endpoint: z.string().optional(),
   openTabs: z.array(z.string()).default([]),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
-  toolBudget: z.number().int().min(1).max(500).default(50),
+  toolBudget: z.number().int().min(1).max(MAX_TOOL_BUDGET).default(50),
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
   scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),

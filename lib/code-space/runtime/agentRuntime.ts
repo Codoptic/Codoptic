@@ -4,6 +4,7 @@ import { registerRunAbort, composeAbortSignals, clearRunAbort } from './runAbort
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
+import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
 import { normalizeRuntimeScaleProfile } from './scaleProfile';
 import { classifyCodeSpaceIntent } from '@/lib/code-space/core';
@@ -129,9 +130,21 @@ export class AgentRuntime implements RuntimeHost {
     // Root Cause vs Logic (H17): run.created was emitted between acquiring the lock and the try,
     // so an event-store failure there left the workspace locked until restart. Everything after a
     // successful acquire now runs inside the try whose finally releases it.
+    // A process-wide cap on active runs (audit API-6). A refused run holds nothing and is told why.
+    const slot = tryReserveRunSlot(runId);
+    if (!slot.ok) {
+      clearRunAbort(runId);
+      await emit({
+        type: 'agent_error',
+        message: `Too many runs are active (${slot.active} of ${slot.limit}). Wait for one to finish, or raise CODE_SPACE_MAX_ACTIVE_RUNS.`,
+        recoverable: true,
+      });
+      return;
+    }
     try {
       acquireWorkspaceLock(root, runId);
     } catch (error) {
+      releaseRunSlot(runId);
       clearRunAbort(runId);
       await emit({
         type: 'agent_error',
@@ -307,6 +320,7 @@ export class AgentRuntime implements RuntimeHost {
           .catch(() => undefined);
       }
       releaseWorkspaceLock(root, runId);
+      releaseRunSlot(runId);
       clearRunAbort(runId);
       const undelivered = takeUndeliveredSteer(runId);
       if (undelivered.length) await emitRuntime('user.steering.undelivered', { messages: undelivered }).catch(() => undefined);

@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
 import { resolveCodeSpaceChild, isRealPathInside } from '@/lib/code-space/runtime/filePaths';
 import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 
 export const runtime = 'nodejs';
 
@@ -102,12 +104,14 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ rootPath: resolved.root, path: resolved.rel, entries });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+    return publicErrorResponse(err);
   }
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
 
@@ -137,7 +141,7 @@ export async function POST(req: Request) {
         modifiedAt: (await fs.stat(resolved.child)).mtimeMs,
       });
     } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+      return publicErrorResponse(err);
     }
   }
 
@@ -146,7 +150,7 @@ export async function POST(req: Request) {
       await fs.mkdir(resolved.child, { recursive: true });
       return NextResponse.json({ path: resolved.rel, createdAt: Date.now() });
     } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+      return publicErrorResponse(err);
     }
   }
 
@@ -155,7 +159,7 @@ export async function POST(req: Request) {
       await fs.rm(resolved.child, { recursive: true, force: false });
       return NextResponse.json({ path: resolved.rel, deletedAt: Date.now() });
     } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+      return publicErrorResponse(err);
     }
   }
 
@@ -181,7 +185,7 @@ export async function POST(req: Request) {
       await fs.cp(resolved.child, target.child, { recursive: true, errorOnExist: true });
       return NextResponse.json({ path: resolved.rel, nextPath: target.rel, duplicatedAt: Date.now() });
     } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+      return publicErrorResponse(err);
     }
   }
 
@@ -224,6 +228,6 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ path: resolved.rel, hash: sha256(parsed.data.content), savedAt: Date.now() });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+    return publicErrorResponse(err);
   }
 }

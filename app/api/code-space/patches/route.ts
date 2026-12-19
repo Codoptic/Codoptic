@@ -6,6 +6,8 @@ import { resolveWorkspacePath } from '@/lib/code-space/runtime/repoMap';
 import { applyGroupedEditBlocks, validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import { applyPatchFiles, PatchApplyError } from '@/lib/code-space/runtime/patchApply';
 import { guardPath } from '@/lib/security/pathGuard';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 
 export const runtime = 'nodejs';
 
@@ -72,7 +74,9 @@ async function readCurrentFiles(root: string, filePaths: string[]): Promise<{ co
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
@@ -123,6 +127,6 @@ export async function POST(req: Request) {
     if (err instanceof PatchApplyError) {
       return NextResponse.json({ error: err.message, code: err.code, ...(typeof err.details === 'object' && err.details ? err.details : { details: err.details }) }, { status: err.status });
     }
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+    return publicErrorResponse(err);
   }
 }
