@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findOriginalPlanPrompt } from '../agentRuntime';
-import { pausedPlanPrompt, savePausedPlanThread, takePausedPlanThread } from '../planThreadStore';
+import { discardPausedPlanThread, pausedPlanPrompt, readPausedPlanThread, savePausedPlanThread, takePausedPlanThread } from '../planThreadStore';
 import { parseClarifyingQuestion, validateClarifyingQuestions } from '../tools/planTools';
 
 const user = (content: string) => ({ role: 'user' as const, content });
@@ -59,10 +59,12 @@ describe('paused plan thread store (P5)', () => {
 
   const thread = (prompt: string) => ({ sessionId: 's1', prompt, messages: [{ role: 'user' as const, content: 'hi' }], savedAt: Date.now() });
 
-  it('returns and consumes a matching thread', async () => {
+  it('returns a matching thread and keeps it until it is discarded (audit AU-6)', async () => {
     await savePausedPlanThread(thread('plan A'));
-    expect((await takePausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
-    expect(await takePausedPlanThread('s1', 'plan A')).toBeNull();
+    expect((await readPausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
+    expect((await readPausedPlanThread('s1', 'plan A'))?.prompt).toBe('plan A');
+    await discardPausedPlanThread('s1');
+    expect(await readPausedPlanThread('s1', 'plan A')).toBeNull();
   });
 
   it('does not destroy a thread when asked with a different prompt', async () => {

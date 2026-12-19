@@ -61,8 +61,12 @@ export async function pausedPlanPrompt(sessionId: string): Promise<string | null
   }
 }
 
-/** Take (read and delete) the paused thread for a session if it matches the original prompt. */
-export async function takePausedPlanThread(sessionId: string, prompt: string, root?: string): Promise<PausedPlanThread | null> {
+/**
+ * Read the paused thread for a session if it matches the original prompt. The thread is kept: it is
+ * discarded only once the resumed plan has produced its artifact (discardPausedPlanThread), so a resumed
+ * run that fails can be retried with its research intact (audit AU-6). An expired thread is removed.
+ */
+export async function readPausedPlanThread(sessionId: string, prompt: string, root?: string): Promise<PausedPlanThread | null> {
   const target = threadPath(sessionId);
   let thread: PausedPlanThread;
   try {
@@ -72,11 +76,26 @@ export async function takePausedPlanThread(sessionId: string, prompt: string, ro
   }
   const expired = Date.now() - thread.savedAt > MAX_AGE_MS || !Array.isArray(thread.messages) || !thread.messages.length;
   // A thread for a different prompt belongs to another plan in this session: leave it for that plan
-  // instead of destroying it. Only a consumed or expired thread is removed.
+  // instead of destroying it. Only an expired thread is removed.
   if (thread.sessionId !== sessionId || thread.prompt !== prompt || (root && thread.root && thread.root !== root)) {
     if (expired) await fs.rm(target, { force: true });
     return null;
   }
-  await fs.rm(target, { force: true });
-  return expired ? null : thread;
+  if (expired) {
+    await fs.rm(target, { force: true });
+    return null;
+  }
+  return thread;
+}
+
+/** Remove the paused thread once the plan it resumed has been written. */
+export async function discardPausedPlanThread(sessionId: string): Promise<void> {
+  await fs.rm(threadPath(sessionId), { force: true });
+}
+
+/** Read and remove the paused thread in one step (kept for callers that consume a thread). */
+export async function takePausedPlanThread(sessionId: string, prompt: string, root?: string): Promise<PausedPlanThread | null> {
+  const thread = await readPausedPlanThread(sessionId, prompt, root);
+  if (thread) await discardPausedPlanThread(sessionId);
+  return thread;
 }

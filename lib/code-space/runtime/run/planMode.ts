@@ -20,7 +20,7 @@ import {
   buildPlanFinalizationDirective,
 } from '../planAgentLoop';
 import { formatConstitution } from '../contextAssembler';
-import { pausedPlanPrompt, takePausedPlanThread, savePausedPlanThread } from '../planThreadStore';
+import { discardPausedPlanThread, pausedPlanPrompt, readPausedPlanThread, savePausedPlanThread } from '../planThreadStore';
 import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import { emitTool, finishCancelled, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
@@ -125,7 +125,7 @@ export async function finishPlan(
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   // Resume the thread that asked the questions when the user is answering them (H10).
   const paused = clarificationAnswers
-    ? await takePausedPlanThread(request.sessionId, prompt, root)
+    ? await readPausedPlanThread(request.sessionId, prompt, root)
     : null;
   if (paused) {
     loop.importThread(paused.messages);
@@ -184,6 +184,9 @@ export async function finishPlan(
     await finishCancelled(ctx, emit, emitRuntime);
     return;
   }
+
+  // The resumed plan has its artifact, so its paused thread is no longer needed (audit AU-6).
+  if (paused && ctx.planArtifactRequest) await discardPausedPlanThread(request.sessionId).catch(() => undefined);
 
   if (ctx.planClarification && !ctx.planArtifactRequest) {
     await savePausedPlanThread({

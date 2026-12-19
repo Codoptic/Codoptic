@@ -99,13 +99,13 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | fixed (no test yet): an answer to a paused plan sent outside Plan mode is refused with a pointer back |
 | AU-4 | `includes` vs `startsWith` for the answer marker | fixed (no test yet): the answer test is a prefix match, as in the runtime |
 | AU-5 | Expired paused threads are never deleted unless answered | fixed (no test yet): an expired paused plan thread is removed when read |
-| AU-6 | Paused thread deleted before the resumed run succeeds; a retry restarts without research | open (low) |
+| AU-6 | Paused thread deleted before the resumed run succeeds; a retry restarts without research | fixed (test, store level): the paused plan thread is kept on read and discarded once the resumed plan writes its artifact; the wiring in plan mode has no test of its own |
 | AU-7 | Two ask calls in one turn: the second overwrites the first question set | fixed (no test yet): a second clarifying question set in one turn is refused |
 | AU-8 | Whitespace-only questions pass validation | fixed (no test yet): whitespace-only questions are trimmed and rejected |
 | PL-1 | Plan finalised with zero files read | fixed (no test yet) |
 | PL-2 | Plan marked ready with no validation command | fixed (no test yet) |
 | PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | fixed (test): each plan has its own file, named from its content hash; builds cannot pick up a later plan |
-| PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | open (low) |
+| PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | open (decision needed, low): the thread store lives under the server's working directory and plan artifacts sit under .agent/, which .gitignore excludes. Decide whether to move the store under the project root and stop ignoring .agent/plans |
 
 ### Code generation and edit format
 
