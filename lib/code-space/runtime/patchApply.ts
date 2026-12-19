@@ -255,7 +255,10 @@ async function applyPatchFilesUnlocked({
     for (const file of written.reverse()) {
       const target = resolvePatchTarget(root, file.path);
       try {
-        if (file.existedBefore === false && !file.deleted) await fs.rm(target, { force: true });
+        // An unknown existedBefore is read from the disk state recorded before the write (audit PA-10): a file
+        // that did not exist is removed, not rewritten as an empty file.
+        const existed = file.existedBefore ?? priorModes.has(file.path);
+        if (!existed && !file.deleted) await fs.rm(target, { force: true });
         else await atomicWrite(target, file.beforeContent, priorModes.get(file.path));
       } catch {
         rollbackFailures.push(file.path);

@@ -1,6 +1,6 @@
 # Code agent benchmark: baseline and gap matrix
 
-`scripts/agent-bench` runs ten fixed tasks against a running Codoptic server and grades each with hidden checks (tests the agent never sees, or a behaviour check). Results are written to `scripts/agent-bench/results/<label>.json`.
+`scripts/agent-bench` runs thirteen fixed tasks against a running Codoptic server and grades each with hidden checks (tests the agent never sees, or a behaviour check). Results are written to `scripts/agent-bench/results/<label>.json`.
 
 ```bash
 FREE_ROUTER_MODEL=fr-code npx tsx scripts/agent-bench/run.ts --base-url http://127.0.0.1:3201 --concurrency 3 --label <name>
@@ -24,6 +24,7 @@ Set `BENCH_TRACE=1` to print every tool call and error. Compare runs only when t
 | main-8303eaa-frcode | fr-code | 10/10 | 219 s | 14.5 | 8 |
 | main-8303eaa-frcode repeats (answer-question, rename-everywhere, feature-json-format ×3) | fr-code | 9/9 | 466 s | 24.4 | 17 |
 | main-8303eaa-frcode, second full pass (2 attempts per task) | fr-code | 20/20 | 189 s | 14.4 | 27 |
+| main-e3fd1d8-frcode, full 13-task set (the three new tasks included) | fr-code | 13/13 | 146 s | 12.1 | 13 |
 
 The second row used a different model from the baseline, so it shows the direction, not a like-for-like gain. The third row repeats the baseline's model: 3.6 times faster at the median, a third of the tool calls and a fifth of the tool errors.
 
@@ -80,7 +81,7 @@ The same 13 tasks, fixtures and hidden graders, run through each product that ca
 | Product | Status | Passed | Reported cost | Notes |
 |---|---|---|---|---|
 | Claude Code 2.1.304 (`claude -p`, default Claude login) | Measured, one attempt per task | 13/13 | $2.24 total | Median 13 s per task (range 8 to 40 s); tool calls 2 to 9. The CLI prints SessionStart hook output from the user's global plugins into the stream; the parser ignores it. |
-| Codoptic (`main-e3fd1d8-frcode`) | Measured, see Results | see Results | model spend on FreeRouter | Same tasks, same graders. |
+| Codoptic (`main-e3fd1d8-frcode`) | Measured, one attempt per task | 13/13 | model spend on FreeRouter | Same tasks and graders. Median 146 s against Claude Code's 13 s, so Codoptic is slower on this set. |
 | OpenCode | Unmeasured | — | — | Not installed on this machine. Installing it needs the user's approval. |
 | Cursor | Unmeasured | — | — | The `cursor` launcher is present, but there is no headless agent (`cursor-agent`) to drive the tasks. |
 

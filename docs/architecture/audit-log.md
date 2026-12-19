@@ -131,7 +131,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | PA-7 | Apply checkpoint is not upserted to the store | open (low) |
 | PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | fixed (test): the pending store is owner-only (0600) |
 | PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
-| PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | open (low, UNVERIFIED) |
+| PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | fixed (no test yet): an unknown existedBefore is read from the disk state recorded before the write, so a new file is removed on rollback |
 
 ### Terminal and shell policy
 
