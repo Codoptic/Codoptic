@@ -223,7 +223,12 @@ export async function readFile(
   // Folder-scoped rules apply to files below them; show them the first time the agent reads there.
   ctx.surfacedInstructions ??= new Set();
   const nested = await loadNestedInstructions(ctx.root, normalized, ctx.surfacedInstructions);
-  const rules = nested.length ? formatNestedRules(nested, await currentWorkspaceTrust(ctx.root)) : '';
+  const trust = nested.length ? await currentWorkspaceTrust(ctx.root) : false;
+  const rules = nested.length ? formatNestedRules(nested, trust) : '';
+  if (nested.length) {
+    ctx.nestedRuleTexts ??= new Map<string, string>();
+    for (const item of nested) ctx.nestedRuleTexts.set(item.path, formatNestedRules([item], trust).trim());
+  }
   return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}` };
 }
 

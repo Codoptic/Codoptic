@@ -35,6 +35,7 @@ import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, const
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { runPreToolUseHooks } from './userHooks';
+import { reloadNestedRules } from './instructionLoader';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -293,6 +294,8 @@ export class CodeAgentLoop {
           this.messages.length = 0;
           if (prefix) this.messages.push(prefix);
           if (opts.constitution) this.messages.push({ role: 'user', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
+          const nestedRules = reloadNestedRules(ctx.nestedRuleTexts ?? new Map());
+          if (nestedRules) this.messages.push({ role: 'user', content: nestedRules });
           this.messages.push(...tail);
           if (ctx.todoBoard) this.messages.push({ role: 'user', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
