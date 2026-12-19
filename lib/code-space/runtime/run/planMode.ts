@@ -192,7 +192,13 @@ export async function finishPlan(
       messages: loop.exportThread(),
       savedAt: Date.now(),
       root,
-    }).catch(() => undefined);
+    }).catch((error: unknown) =>
+      // The answer below says the plan will resume; without the saved thread it cannot (audit CL-3).
+      emitRuntime('run.persistence.failed', {
+        what: 'paused plan',
+        reason: error instanceof Error ? error.message : String(error),
+      }).catch(() => undefined),
+    );
     await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
     emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     const answer = `I need a few details before finalizing the plan for ${request.projectName}. Answer the clarifying questions and I will ground the plan in your intent.`;

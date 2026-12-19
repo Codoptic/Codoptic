@@ -79,7 +79,12 @@ export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIs
   // need approval. Project validation commands (package.json scripts) legitimately use `node -e`.
   if (opts.modelIssued) {
     if (INTERPRETERS.has(name)) return true;
-    if (/^(python[0-9.]*|node|deno|ruby|perl|php)$/.test(name) && args.some((arg) => arg === '-c' || arg === '-e' || arg === '--eval' || arg === '-r' || arg === '-p')) return true;
+    // Inline code also comes in clusters (`perl -pe`, `ruby -ne`), and `perl -i` edits files in place
+    // (audit TM-11): an exact-match list let those through unasked.
+    if (/^(python[0-9.]*|node|deno|ruby|perl|php)$/.test(name)) {
+      if (args.some((arg) => arg === '--eval' || arg === '--print' || /^-[a-zA-Z]*[cepr]/.test(arg))) return true;
+      if (name === 'perl' && args.some((arg) => /^-[a-zA-Z]*i/.test(arg))) return true;
+    }
   }
   if (name === 'rm' || name === 'rmdir' || name === 'unlink') {
     if (hasFlag(args, 'r', '--recursive') || hasFlag(args, 'R') || hasFlag(args, 'f', '--force')) return true;

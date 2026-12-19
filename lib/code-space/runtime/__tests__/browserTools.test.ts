@@ -54,7 +54,12 @@ function makeHost(): ToolHost {
     freeRouterHost: {} as ToolHost['freeRouterHost'],
     decide: (name: string, autonomy: AutonomyLevel) =>
       permission.decide({ name, riskLevel: 'medium', permission: 'approval_required' } as RuntimeToolDefinition, autonomy),
-    parkApproval: async () => null,
+    // The executor parks the call and resolves it when the user decides; a rejected or pending call returns
+    // an error result. A null result would mean "approved and run", which these tests must not assume.
+    parkApproval: async (_call: ToolCall, _ctx: CodeAgentContext, name: string) => ({
+      content: `${name} is waiting for the user's approval.`,
+      isError: true,
+    }),
   };
 }
 
@@ -133,7 +138,7 @@ describe('autonomy gating', () => {
     const result = await browserOpen(makeHost(), call('browser_open', { url: 'https://example.com' }), makeCtx('approval_required'));
 
     expect(result.isError).toBe(true);
-    expect(result.content).toContain('browser_open requires approval under autonomy "approval_required"');
+    expect(result.content).toContain("browser_open is waiting for the user's approval");
     expect(ctrl.open).not.toHaveBeenCalled();
   });
 
@@ -154,7 +159,7 @@ describe('autonomy gating', () => {
     const result = await run(makeCtx('approval_required'));
 
     expect(result.isError).toBe(true);
-    expect(result.content).toContain(`${name} requires approval`);
+    expect(result.content).toContain(`${name} is waiting for the user's approval`);
     expect(method).not.toHaveBeenCalled();
   });
 

@@ -34,7 +34,7 @@ export class RepeatGuard {
   private blocks = 0;
 
   static keyOf(tool: string, input: unknown): string {
-    return `${tool}:${stableStringify(input)}`;
+    return `${tool}:${stableStringify(withoutFreeText(input))}`;
   }
 
   /** Before running a call: block it when it would be the fifth identical call with identical output. */
@@ -81,4 +81,20 @@ export function repeatWarning(tool: string, count: number): string {
 
 export function repeatBlockedMessage(tool: string): string {
   return `Not run: ${tool} was called with identical input ${REPEAT_HARD_THRESHOLD - 1} times in a row with the same result. Do something different (read another file, change the code, or finish with attempt_completion success=false and the exact blocker).`;
+}
+
+/** Prose the model writes to justify a call. Rewording it does not change what the call does (audit TL-4). */
+const FREE_TEXT_KEYS = new Set(['reason', 'explanation', 'rationale', 'description', 'summary', 'thought']);
+
+/** The input with free-text justification fields removed at every depth, so a no-op rewording is still a repeat. */
+export function withoutFreeText(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutFreeText);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (!FREE_TEXT_KEYS.has(key)) out[key] = withoutFreeText(entry);
+    }
+    return out;
+  }
+  return value;
 }

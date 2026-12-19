@@ -47,6 +47,14 @@ export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY_TOOLS.has(name);
 }
 
+/**
+ * Tools that count against the mutation budget. propose_memory_update stays read-only for the plan and
+ * ask allowances, but a successful call writes /memories, so it must be charged (audit TL-6).
+ */
+export function isMutatingTool(name: string): boolean {
+  return !isReadOnlyTool(name) || name === 'propose_memory_update';
+}
+
 export class ToolBudget {
   private mutations = 0;
   private turns = 0;
@@ -63,7 +71,7 @@ export class ToolBudget {
 
   /** Charge a tool call. Read-only tools cost nothing. */
   charge(toolName: string): void {
-    if (!isReadOnlyTool(toolName)) this.mutations += 1;
+    if (isMutatingTool(toolName)) this.mutations += 1;
   }
 
   get mutationsUsed(): number {

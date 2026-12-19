@@ -188,7 +188,8 @@ export class TerminalRunner {
         settled = true;
         clearTimeout(timeout);
         if (orphanTimer) clearTimeout(orphanTimer);
-        if (escalation && !orphaned) clearTimeout(escalation);
+        // The SIGKILL escalation stays armed after the shell exits: a descendant in the same group that ignores
+        // SIGTERM would otherwise survive (audit TM-13). killTree on an empty group is a no-op.
         signal?.removeEventListener('abort', abort);
         if (orphaned) {
           // Stop reading so the run is not held by a process that may run for hours.

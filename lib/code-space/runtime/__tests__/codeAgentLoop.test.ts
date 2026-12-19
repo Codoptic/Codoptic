@@ -308,7 +308,8 @@ describe('CodeAgentLoop', () => {
     expect(result.completed).toBe(true);
     expect(result.success).toBe(true);
     expect(await readFile(path.join(tmpDir, 'config.py'), 'utf8')).toContain('self.value = 2');
-    expect(budget.mutationsUsed).toBe(1);
+    // The failed attempt and the corrected edit both count (audit TL-7).
+    expect(budget.mutationsUsed).toBe(2);
     expect(loop.messages.some((message) => message.role === 'tool' && message.toolResults?.some((entry) => entry.isError && entry.content.includes('Cannot complete')))).toBe(true);
   });
 
@@ -388,7 +389,7 @@ describe('CodeAgentLoop', () => {
     expect(result.success).toBe(true);
   });
 
-  it('does not charge mutation budget for failed edit_file', async () => {
+  it('charges the mutation budget for a failed edit_file attempt, so a retry loop ends (audit TL-7)', async () => {
     await writeFile(path.join(tmpDir, 'a.ts'), 'export const x = 1;\n', 'utf8');
 
     mockedTurn
@@ -409,7 +410,7 @@ describe('CodeAgentLoop', () => {
     const budget = new ToolBudget(10, 40);
     await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget });
 
-    expect(budget.mutationsUsed).toBe(0);
+    expect(budget.mutationsUsed).toBe(1);
   });
 });
 

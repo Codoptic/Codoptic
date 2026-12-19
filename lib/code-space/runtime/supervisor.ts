@@ -35,6 +35,7 @@ export interface SupervisorInput {
 export class Supervisor {
   reconcile(input: SupervisorInput): SupervisorVerdict {
     const blockers: string[] = [];
+    let onlyManualValidationSkipped = false;
 
     if (input.ledgerSize === 0) {
       blockers.push('No files were changed — implementation runs must produce concrete changes.');
@@ -46,7 +47,7 @@ export class Supervisor {
     }
 
     const skippedValidation = input.validationRuns.filter((run) => run.status === 'skipped');
-    const onlyManualValidationSkipped =
+    onlyManualValidationSkipped =
       skippedValidation.length === input.validationRuns.length &&
       skippedValidation.length === 1 &&
       /manual review/i.test(skippedValidation[0]?.command ?? '');
@@ -80,10 +81,15 @@ export class Supervisor {
     blockers.push(...contractBlockers(input.implementationContract));
 
     const status: SupervisorVerdict['status'] = blockers.length ? 'needs_review' : 'verified';
+    // The summary must not claim a validation pass that did not happen: a manual-review sentinel ran nothing
+    // (audit GM-2). The verdict for that case is an explicit decision, recorded in audit-log.
+    const validationNote = onlyManualValidationSkipped
+      ? 'no validation command ran (manual review only)'
+      : 'validation green';
     return {
       status,
       blockers,
-      summary: status === 'verified' ? 'All gates passed: changes applied, integration review clean, validation green.' : blockers.join(' '),
+      summary: status === 'verified' ? `All gates passed: changes applied, integration review clean, ${validationNote}.` : blockers.join(' '),
     };
   }
 }

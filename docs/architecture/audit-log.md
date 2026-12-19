@@ -45,18 +45,18 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | TL-1 | Child subagent edits never charge the parent's mutation budget | open |
 | TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | fixed (test): an approval without a path or command covers only its exact input |
 | TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | open: may be intended; the user should confirm |
-| TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | open |
+| TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | fixed (test): the repeat guard ignores free-text justification fields such as reason |
 | TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | open |
-| TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | open |
-| TL-7 | Failed mutations are not charged; `approval_required` browser calls return an error and never park | open |
+| TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | fixed (no test yet): a successful propose_memory_update is charged to the mutation budget |
+| TL-7 | Failed mutations are not charged; `approval_required` browser calls return an error and never park | fixed (test): browser approvals park for the user's decision; a failed mutation attempt is charged |
 
 ### Chat loop and runs
 
 | ID | Finding | Status |
 |---|---|---|
 | CL-1 | Stop during validation still runs the supervisor and emits `run.completed` | fixed (no test yet): a Stop during validation ends as cancelled, without the supervisor or run.completed |
-| CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | open |
-| CL-3 | `.catch` swallows thread load, save and paused-plan save errors | open |
+| CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | fixed (no test yet): a run that fails before its loop keeps the user's new message in the saved thread |
+| CL-3 | `.catch` swallows thread load, save and paused-plan save errors | fixed (no test yet): a failed thread or paused-plan save is reported as run.persistence.failed, not dropped |
 | CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | fixed (test): the stream subscribes before reading history and holds live events until the history is sent; the route still closes at its own terminal event |
 | CL-5 | Coworking phase stays `executing` after Stop or an error | open (UI impact UNVERIFIED) |
 | CL-6 | Truncated JSONL line makes `list()` reject | open (low) |
@@ -69,7 +69,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | ID | Finding | Status |
 |---|---|---|
 | GM-1 | A partial edit with `attempt_completion(success=false)` still passes validation and reports "verified" | fixed (test): the loop outcome reaches the supervisor; a run that did not complete successfully is never verified |
-| GM-2 | "manual review" skipped row is verified with "validation green" | open |
+| GM-2 | "manual review" skipped row is verified with "validation green" | fixed (test): the summary no longer claims validation green for a manual-review-only run; the verdict stays verified by the existing sentinel decision, to confirm |
 | GM-3 | Integration verifier downgrades a failed helper to advisory by regex; turn-exhausted helpers become non-blocking with no blocker shown | open |
 | GM-4 | A completion without `success` is treated as success | fixed (test): a completion without an explicit success is not a success |
 | GM-5 | Completion gate regex matches "test" anywhere in a command; `grep -n test` clears it | open (low) |
@@ -127,7 +127,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | PA-3 | Restore overwrites the current content with no pre-restore snapshot | open (medium) |
 | PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | fixed (no test yet): the revert path runs the same writable-target check as apply |
 | PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | fixed (test): store writes are serialised; a corrupt store is an error, not erased |
-| PA-6 | File mode not kept on delete or rollback (executable bit lost) | open (medium) |
+| PA-6 | File mode not kept on delete or rollback (executable bit lost) | fixed (no test yet): the mode recorded before a delete is restored on rollback |
 | PA-7 | Apply checkpoint is not upserted to the store | open (low) |
 | PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | fixed (test): the pending store is owner-only (0600) |
 | PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
@@ -144,12 +144,12 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | TM-5 | `rm -rf ${HOME}` was ask-only, not denied (High) | fixed (test) |
 | TM-6 | Fork-bomb deny matched only the name `:` (High) | fixed (test) |
 | TM-7 | Overwrite guard missed `2>`, `&>`, `>|` and `>&file` (High) | fixed (test) |
-| TM-8 | Overwrite guard covered only the first `tee` target and plain `>`; `cp`, `sed -i` and `perl -i` not covered | open: needs a per-command rule for file-writing tools |
+| TM-8 | Overwrite guard covered only the first `tee` target and plain `>`; `cp`, `sed -i` and `perl -i` not covered | fixed (test): cp destinations and in-place sed -i / perl -i targets are covered by the overwrite guard |
 | TM-9 | Overwrite targets resolve from the start directory, not an in-line `cd` | open (medium; needs per-command cwd tracking) |
 | TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | open (medium; the policy already denies a `$` target outside the project) |
-| TM-11 | Interpreter check matches only exact `-e` / `-c` (`perl -i` edits files) | open (medium) |
+| TM-11 | Interpreter check matches only exact `-e` / `-c` (`perl -i` edits files) | fixed (test): inline perl or node code in combined flags, and perl -i, ask before running |
 | TM-12 | Background job timeout requested 1 h, clamped to 10 min | open (low) |
-| TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | open (medium) |
+| TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | fixed (no test yet): the SIGKILL escalation stays armed after the shell exits |
 | TM-14 | Path checks are lexical; a repo symlink to `~/.ssh` is not resolved | open (medium; needs realpath in the policy, which is synchronous today) |
 | TM-15 | A command-printed cwd marker is honoured when the trailer is skipped (in-root only) | open (low) |
 

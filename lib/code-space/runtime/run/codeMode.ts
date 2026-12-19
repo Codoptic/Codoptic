@@ -68,6 +68,9 @@ import { projectStatePath } from '@/lib/code-space/projectStateDir';
 export async function finishCode(...args: CodeRunArgs) {
   const holder: CodeRunHolder = {};
   const [, request, root] = args;
+  // args[7] is the run's emitRuntime (see runCode). A failed save is reported to the client rather than
+  // dropped, so the user knows the next message will not continue this conversation (audit CL-3).
+  const emitRuntime = args[7];
   const userMessageCount = request.messages.filter((message) => message.role === 'user').length;
   try {
     await runCode(holder, ...args);
@@ -86,7 +89,33 @@ export async function finishCode(...args: CodeRunArgs) {
           turns: (previous?.turns ?? 0) + 1,
           userMessageCount,
           pendingChanges: holder.pendingChanges,
-        }).catch(() => undefined);
+        }).catch((error: unknown) =>
+          emitRuntime('run.persistence.failed', {
+            what: 'session thread',
+            reason: error instanceof Error ? error.message : String(error),
+          }).catch(() => undefined),
+        );
+      }
+    } else if (!loop && request.sessionId) {
+      // The run failed before its loop existed. The saved thread then lacks the user's new message, and
+      // the next turn would silently drop it. Append that message to the saved thread (audit CL-2).
+      const latest = [...request.messages].reverse().find((message) => message.role === 'user');
+      const previous = latest ? await loadSessionThread(request.sessionId, root).catch(() => null) : null;
+      if (latest && previous) {
+        await saveSessionThread({
+          sessionId: request.sessionId,
+          root,
+          messages: [...previous.messages, { role: 'user', content: latest.content }],
+          savedAt: Date.now(),
+          turns: previous.turns + 1,
+          userMessageCount,
+          pendingChanges: previous.pendingChanges,
+        }).catch((error: unknown) =>
+          emitRuntime('run.persistence.failed', {
+            what: 'session thread',
+            reason: error instanceof Error ? error.message : String(error),
+          }).catch(() => undefined),
+        );
       }
     }
   }

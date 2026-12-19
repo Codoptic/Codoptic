@@ -79,11 +79,12 @@ export async function assertWritableTarget(root: string, target: string, display
 }
 
 /** Write via a sibling temp file and rename, so a crash never leaves a half-written file. */
-async function atomicWrite(target: string, content: string): Promise<void> {
+async function atomicWrite(target: string, content: string, fallbackMode?: number): Promise<void> {
   await fs.mkdir(path.dirname(target), { recursive: true });
   const temp = `${target}.codoptic-${randomBytes(4).toString('hex')}.tmp`;
-  // Keep the file's permissions (an executable script stays executable after an edit).
-  const mode = await fs.stat(target).then((info) => info.mode & 0o7777).catch(() => undefined);
+  // Keep the file's permissions (an executable script stays executable after an edit). A file that was
+  // deleted has no mode on disk, so a rollback passes the mode recorded before the delete (audit PA-6).
+  const mode = (await fs.stat(target).then((info) => info.mode & 0o7777).catch(() => undefined)) ?? fallbackMode;
   try {
     await fs.writeFile(temp, content, mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
     if (mode !== undefined) await fs.chmod(temp, mode);
@@ -239,9 +240,12 @@ async function applyPatchFilesUnlocked({
 
   // All-or-nothing: if any write fails, put back every file already touched (H8).
   const written: PatchApplyFile[] = [];
+  const priorModes = new Map<string, number>();
   try {
     for (const file of filesToWrite) {
       const target = resolvePatchTarget(root, file.path);
+      const prior = await fs.stat(target).catch(() => null);
+      if (prior) priorModes.set(file.path, prior.mode & 0o7777);
       if (file.deleted) await fs.unlink(target);
       else await atomicWrite(target, file.afterContent);
       written.push(file);
@@ -252,7 +256,7 @@ async function applyPatchFilesUnlocked({
       const target = resolvePatchTarget(root, file.path);
       try {
         if (file.existedBefore === false && !file.deleted) await fs.rm(target, { force: true });
-        else await atomicWrite(target, file.beforeContent);
+        else await atomicWrite(target, file.beforeContent, priorModes.get(file.path));
       } catch {
         rollbackFailures.push(file.path);
       }

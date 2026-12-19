@@ -23,17 +23,33 @@ export function browser(host: ToolHost, ctx: CodeAgentContext): BrowserControlle
   return ctx.browser;
 }
 
-export function browserDecision(
+/**
+ * Gate a browser tool. A call that needs approval parks for the user's decision, as edit_file does; it used
+ * to return an error and never park, so the user never saw the request (audit TL-7).
+ */
+export async function browserDecision(
   host: ToolHost,
   toolName: string,
   ctx: CodeAgentContext,
-): ToolExecutionResult | null {
+  call?: ToolCall,
+): Promise<ToolExecutionResult | null> {
   const decision = host.decide(toolName, ctx.autonomy);
-  if (decision.permission !== 'auto')
+  if (decision.permission === 'blocked')
+    return {
+      content: `${toolName} is blocked under autonomy "${ctx.autonomy}". ${decision.reason}`,
+      isError: true,
+    };
+  if (decision.permission === 'approval_required') {
+    if (call) {
+      const parked = await host.parkApproval(call, ctx, toolName, decision.reason);
+      if (parked) return parked;
+      return null;
+    }
     return {
       content: `${toolName} requires approval under autonomy "${ctx.autonomy}". ${decision.reason}`,
       isError: true,
     };
+  }
   return null;
 }
 
@@ -43,7 +59,7 @@ export async function browserOpen(
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
   const toolName = call.name === 'browser_preview_check' ? 'browser_preview_check' : 'browser_open';
-  const gated = browserDecision(host, toolName, ctx);
+  const gated = await browserDecision(host, toolName, ctx, call);
   if (gated) return gated;
   const url = str(call.input.url);
   if (!url) return { content: `${toolName} requires url.`, isError: true, recoverable: true };
@@ -78,7 +94,7 @@ export async function browserClick(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const gated = browserDecision(host, 'browser_click', ctx);
+  const gated = await browserDecision(host, 'browser_click', ctx, call);
   if (gated) return gated;
   const snapshot = await browser(host, ctx).click(
     str(call.input.sessionId),
@@ -98,7 +114,7 @@ export async function browserType(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const gated = browserDecision(host, 'browser_type', ctx);
+  const gated = await browserDecision(host, 'browser_type', ctx, call);
   if (gated) return gated;
   const snapshot = await browser(host, ctx).type(
     str(call.input.sessionId),
@@ -119,7 +135,7 @@ export async function browserScroll(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const gated = browserDecision(host, 'browser_scroll', ctx);
+  const gated = await browserDecision(host, 'browser_scroll', ctx, call);
   if (gated) return gated;
   const snapshot = await browser(host, ctx).scroll(
     str(call.input.sessionId),
@@ -140,7 +156,7 @@ export async function browserScreenshot(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const gated = browserDecision(host, 'browser_screenshot', ctx);
+  const gated = await browserDecision(host, 'browser_screenshot', ctx, call);
   if (gated) return gated;
   const snapshot = await browser(host, ctx).screenshot(
     ctx.root,
@@ -171,7 +187,7 @@ export async function browserEval(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const gated = browserDecision(host, 'browser_eval', ctx);
+  const gated = await browserDecision(host, 'browser_eval', ctx, call);
   if (gated) return gated;
   const output = await browser(host, ctx).eval(
     str(call.input.sessionId),

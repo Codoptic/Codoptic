@@ -480,6 +480,17 @@ export function overwriteTargets(line: string): string[] {
   for (const match of line.matchAll(/\btee\s+((?:-[a-zA-Z-]+\s+)*)("[^"]+"|'[^']+'|[^\s;&|<>()-][^\s;&|<>()]*)/g)) {
     if (!/(^|\s)-(a|-append)\b/.test(match[1] ?? '')) targets.push(unquote(match[2]!));
   }
+  // `cp src... dest` writes dest; `sed -i` and `perl -i` rewrite their last file operand in place (audit TM-8).
+  for (const match of line.matchAll(/(?:^|[;&|]\s*)cp\s+([^;&|\n]+)/g)) {
+    const words = (match[1] ?? '').trim().split(/\s+/).filter((word) => word && !word.startsWith('-'));
+    if (words.length >= 2) targets.push(unquote(words[words.length - 1]!));
+  }
+  for (const match of line.matchAll(/(?:^|[;&|]\s*)(?:sed|perl)\s+([^;&|\n]+)/g)) {
+    const segment = match[1] ?? '';
+    if (!/(^|\s)-[a-zA-Z]*i/.test(segment)) continue;
+    const words = segment.trim().split(/\s+/).filter((word) => word && !word.startsWith('-'));
+    if (words.length) targets.push(unquote(words[words.length - 1]!));
+  }
   return targets;
 }
 

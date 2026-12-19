@@ -7,6 +7,7 @@ export type AgentEventType =
   | 'run.cancelled'
   | 'run.completed'
   | 'run.failed'
+  | 'run.persistence.failed'
   | 'message.user.created'
   | 'message.assistant.delta'
   | 'message.assistant.completed'

@@ -4,7 +4,7 @@ import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
-import { ToolBudget, isReadOnlyTool } from './toolBudget';
+import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { CompletionEvidence, isValidationCommand } from './completionEvidence';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
@@ -584,7 +584,7 @@ export class CodeAgentLoop {
       await ctx.emitRuntime('tool.started', { tool: call.name, input: call.input });
       const startedAt = Date.now();
 
-      const mutating = !isReadOnlyTool(call.name);
+      const mutating = isMutatingTool(call.name);
       let result: ToolExecutionResult;
       let repeatBlocked = false;
       const hookDecision = evaluateUserHook(ctx.userHooks, 'PreToolUse');
@@ -597,9 +597,11 @@ export class CodeAgentLoop {
         result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
       } else {
         result = await (prefetched.get(call.id) ?? this.executor.execute(call, ctx));
-        if (mutating && !result.isError) {
+        // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
+        // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
+        if (mutating) {
           opts.budget.charge(call.name);
-          if (['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
+          if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
         }
         evaluateUserHook(ctx.userHooks, 'PostToolUse');
       }
