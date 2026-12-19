@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
 import { runAgent, type AgentRequestBody } from '../agent-eval/lib/sse';
 import { TASKS, type BenchRun, type BenchTask, type Grade } from './tasks';
-import { isAskTool, isEditTool, toolFailure } from './classify';
+import { isAskTool, isEditTool, shouldNudge, toolFailure } from './classify';
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
 const FIXTURE_BASE = path.join(os.homedir(), 'Downloads', 'codoptic-agent-bench');
@@ -189,7 +189,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
     history.push({ role: 'assistant', content: result.text.slice(-4_000) || '(no reply)' });
     // A failed turn ends the session: a later turn cannot build on work that never finished. Grading decides.
     if (stop.startsWith('agent_error') || stop === 'run.failed' || stop === 'run.cancelled') break;
-    if (askedUser && !askedAtStart && !nudged && index === turnList.length - 1) {
+    if (shouldNudge({ expectsAsk: task.expectsAsk, askedUser, askedAtStart, alreadyNudged: nudged, isLastTurn: index === turnList.length - 1 })) {
       nudged = true;
       turnList.push({
         mode: task.mode,

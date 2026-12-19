@@ -579,3 +579,8 @@ Limits of this step:
 - A limit stop reuses the `spend_exhausted` stop reason, so the UI shows it as a spend stop with the specific message.
 - Wall time is the sum of each message's running time. A run killed by a restart loses the time since its last sync (at most one compaction interval).
 
+## G1 on b343c1c: failure patterns read so far (batch still running, 21 of 80 done)
+
+- **`ambiguous-ask` failed because of the bench, not the agent (fixed, test).** The agent asked a question, which is the graded behaviour. The runner then sent its "nobody will answer, choose the most reasonable option" nudge, and the agent obeyed and edited four files, which the grader scores as editing before asking. Tasks graded on a question now carry `expectsAsk` and are never nudged (`shouldNudge` in `classify.ts`); a test fails if any task whose grader reads `askedUser` is not marked.
+- **`terminal-long-build#1` (open, watched).** The agent created `tools/build/inputs/sample.txt`, which changed the digest. Its first call tried to overwrite `build.mjs` before reading anything. The event log keeps no tool results, so what it saw is unknown. One failure so far; the final-commit run decides whether it needs a runtime guard.
+

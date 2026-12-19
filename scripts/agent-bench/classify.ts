@@ -22,6 +22,15 @@ export function isEditTool(name: string): boolean {
  * the model cannot recover from counts as one. A recoverable event can also carry an error message, so
  * `recoverable` is checked first.
  */
+/**
+ * A headless run has nobody to answer a question, so a run that stops on one gets one nudge to carry on. Not when the
+ * task is graded on the agent asking: the nudge would make it act on a request it was right to question.
+ */
+export function shouldNudge(state: { expectsAsk?: boolean; askedUser: boolean; askedAtStart: boolean; alreadyNudged: boolean; isLastTurn: boolean }): boolean {
+  if (state.expectsAsk) return false;
+  return state.askedUser && !state.askedAtStart && !state.alreadyNudged && state.isLastTurn;
+}
+
 export function toolFailure(event: { error?: unknown; recoverable?: unknown }): 'hard' | 'recoverable' | null {
   if (event.recoverable) return 'recoverable';
   if (event.error) return 'hard';

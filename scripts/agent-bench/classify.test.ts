@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isAskTool, isEditTool, toolFailure } from './classify';
+import { isAskTool, isEditTool, shouldNudge, toolFailure } from './classify';
+import { TASKS } from './tasks';
 
 describe('bench tool classification', () => {
   it('does not count the task tool as asking a question', () => {
@@ -21,3 +22,26 @@ describe('bench tool classification', () => {
     expect(toolFailure({})).toBeNull();
   });
 });
+
+describe('the headless nudge to proceed after a question', () => {
+  const asked = { askedUser: true, askedAtStart: false, alreadyNudged: false, isLastTurn: true };
+
+  it('nudges a run that stopped on a question, once, on its last turn', () => {
+    expect(shouldNudge(asked)).toBe(true);
+    expect(shouldNudge({ ...asked, alreadyNudged: true })).toBe(false);
+    expect(shouldNudge({ ...asked, isLastTurn: false })).toBe(false);
+    expect(shouldNudge({ ...asked, askedAtStart: true })).toBe(false);
+    expect(shouldNudge({ ...asked, askedUser: false })).toBe(false);
+  });
+
+  it('never nudges a task that is graded on the agent asking (ambiguous-ask failed in G1 because it did)', () => {
+    expect(shouldNudge({ ...asked, expectsAsk: true })).toBe(false);
+    const expecting = TASKS.filter((task) => task.expectsAsk).map((task) => task.id);
+    expect(expecting).toEqual(['ambiguous-ask']);
+    // Any task whose grader reads askedUser must be marked, or the nudge would undo the behaviour it grades.
+    for (const task of TASKS) {
+      if (/askedUser/.test(task.grade.toString())) expect(task.expectsAsk, task.id).toBe(true);
+    }
+  });
+});
+

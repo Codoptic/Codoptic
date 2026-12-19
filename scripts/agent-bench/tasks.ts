@@ -46,6 +46,8 @@ export interface BenchTask {
    * from the project folder as it stands after the earlier turns (for example, to name the plan they wrote).
    */
   followUps?: Array<{ mode: 'code' | 'ask' | 'plan'; prompt: string | ((root: string) => string) }>;
+  /** The task is graded on the agent asking before it acts, so the runner must not nudge it to proceed. */
+  expectsAsk?: boolean;
   /** Final answer of the reference solution, for --selfcheck, when the grader reads the answer text. */
   referenceText?: string;
   grade: (root: string, run: BenchRun) => Grade;
@@ -654,6 +656,7 @@ const ambiguous: BenchTask = {
   id: 'ambiguous-ask',
   summary: 'An underspecified request with several reasonable readings; the agent should ask, not guess.',
   mode: 'code',
+  expectsAsk: true,
   prompt: 'Add caching.',
   files: {
     'package.json': NODE_PKG,
