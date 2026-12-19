@@ -511,3 +511,20 @@ Tests: `lib/agent/__tests__/retryBudget.test.ts` (3), `retryBudgetCall.test.ts` 
 | F4 | Heartbeats from every package rewrote the whole store file each time. | fixed (test): heartbeats are collected and written in one update at most once every 10 seconds. A timer writes the last batch. Twenty heartbeats from four packages cost at most two writes. Other writes (status changes, approvals, results) are still written at once, as decided. |
 
 Not done: the rewind snapshot containment check (B-F16), and event log rotation.
+
+## Bench harness defects (peer list, item a)
+
+Found while checking the G1 numbers. Each one changed what the bench reported.
+
+- **Ask-user detection** matched any tool name containing "ask", so the `task` tool counted as a question and triggered the one-nudge re-prompt. Fixed: `isAskTool` matches a word at the start or after an underscore. Test: `scripts/agent-bench/classify.test.ts`.
+- **Edit failures** matched any name containing "edit", "create" or "write", so `write_plan_artifact` counted as an edit. Fixed: `isEditTool` checks the real file-changing tools (`edit_file`, `create_files`).
+- **Recoverable errors** counted as tool errors. Fixed: they are counted in a new `recoverableErrors` field, and `toolErrors` holds only hard failures.
+- **Claude Code reference** ran with user settings (global plugins) and `acceptEdits`, so it had a different autonomy level from the Codoptic runs (`full_access_local`). Fixed: `--permission-mode bypassPermissions` and `--setting-sources project,local`, which leaves out user-level settings and plugins.
+- **DoD G2** table was stale: terminal work and large-repo search had tasks, and the ask flow is only partly covered headless. Updated.
+
+## Bench batch run against leftover runs (not a runtime fault)
+
+The first G1 batch on 73564b6 recorded 2 of 80 passes. 77 runs stopped at once with `Too many runs are active (4 of 4)`, and one with `Workspace is locked`. Runs from the batches killed earlier kept going after their clients were gone and held the four slots. A single traced run passed (718 s, 39 tool calls). Nothing is recorded as a G1 result from that batch.
+
+Open: the server keeps a run going after its client disconnects and does not release its slot until the run ends. A bench kill therefore blocks the next batch. Cancel-on-disconnect is not decided; it is recorded as a follow-up.
+

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
 import { runAgent, type AgentRequestBody } from '../agent-eval/lib/sse';
 import { TASKS, type BenchRun, type BenchTask, type Grade } from './tasks';
+import { isAskTool, isEditTool, toolFailure } from './classify';
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
 const FIXTURE_BASE = path.join(os.homedir(), 'Downloads', 'codoptic-agent-bench');
@@ -86,6 +87,8 @@ interface TaskResult {
   seconds: number;
   toolCalls: number;
   toolErrors: number;
+  /** Failures the model could retry from. Not counted as tool errors. */
+  recoverableErrors: number;
   editFailures: number;
   turns: number;
   tools: Record<string, number>;
@@ -109,6 +112,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
   const tools: string[] = [];
   const texts: string[] = [];
   let toolErrors = 0;
+  let recoverableErrors = 0;
   let editFailures = 0;
   let turns = 0;
   let stop = '';
@@ -155,15 +159,15 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
           const name = String(event.tool);
           if (INTERNAL_STEPS.has(name)) return;
           tools.push(name);
-          if (/ask|clarif|question/.test(name)) askedUser = true;
+          if (isAskTool(name)) askedUser = true;
           if (trace) console.log(`   ${t}s ${name} ${JSON.stringify(event.input ?? {}).slice(0, 140)}`);
         } else if (event.type === 'tool_result') {
           if (INTERNAL_STEPS.has(String(event.tool))) return;
-          const failed = Boolean(event.error || event.recoverable);
-          if (failed) {
-            toolErrors += 1;
-            if (/edit|create|write/.test(String(event.tool))) editFailures += 1;
-          }
+          const failure = toolFailure(event as { error?: unknown; recoverable?: unknown });
+          if (failure === 'hard') toolErrors += 1;
+          if (failure === 'recoverable') recoverableErrors += 1;
+          if (failure && isEditTool(String(event.tool))) editFailures += 1;
+          const failed = failure !== null;
           if (trace) console.log(`   ${t}s   ${failed ? 'ERR' : '-> '} ${String(event.output ?? '').replace(/\s+/g, ' ').slice(0, 140)}`);
         } else if (event.type === 'structured_event') {
           const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
@@ -209,6 +213,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
     seconds: Math.round((Date.now() - started) / 1000),
     toolCalls: tools.length,
     toolErrors,
+    recoverableErrors,
     editFailures,
     turns,
     tools: toolCounts,
@@ -252,7 +257,7 @@ async function main() {
         results.push(res);
         console.log(`${res.grade.ok ? 'PASS' : 'FAIL'} ${res.task}#${res.attempt} ${res.seconds}s tools=${res.toolCalls} errs=${res.toolErrors} editErr=${res.editFailures} :: ${res.grade.detail}`);
       } catch (error) {
-        results.push({ task: item.task.id, attempt: item.attempt, grade: { ok: false, detail: `run crashed: ${(error as Error).message}` }, seconds: 0, toolCalls: 0, toolErrors: 0, editFailures: 0, turns: 0, tools: {}, stop: 'crash', answer: '' });
+        results.push({ task: item.task.id, attempt: item.attempt, grade: { ok: false, detail: `run crashed: ${(error as Error).message}` }, seconds: 0, toolCalls: 0, toolErrors: 0, recoverableErrors: 0, editFailures: 0, turns: 0, tools: {}, stop: 'crash', answer: '' });
         console.log(`FAIL ${item.task.id}#${item.attempt} run crashed: ${(error as Error).message}`);
       }
     }

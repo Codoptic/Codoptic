@@ -118,7 +118,10 @@ function runOne(task: BenchTask, label: string): Row {
       '-p', task.prompt,
       '--output-format', 'stream-json',
       '--verbose',
-      '--permission-mode', 'acceptEdits',
+      // Same autonomy as the Codoptic runs (full_access_local, no prompts). User-level settings are excluded, so
+      // global plugins do not change the reference run.
+      '--permission-mode', 'bypassPermissions',
+      '--setting-sources', 'project,local',
       '--allowedTools', 'Bash,Read,Edit,Write,Glob,Grep',
     ],
     { cwd: root, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024 },

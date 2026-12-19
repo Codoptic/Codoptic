@@ -21,10 +21,10 @@ The bench must cover each of these, with at least one task each. Tasks exist on 
 | Multi-file refactor | `rename-everywhere` |
 | Debugging from a failing test | `py-traceback`, `js-unlocalised` |
 | Long-session follow-up (a second message in the same thread) | `long-session-followup` (two turns, `followUps` in the runner) |
-| Ask-user flow (question panel, Other answer, typed answer) | `ambiguous-ask` (code mode only) |
+| Ask-user flow (question panel, Other answer, typed answer) | `ambiguous-ask` (code mode only; partial: the Other and typed-answer paths need a person and are not run headless) |
 | Plan, then build (plan mode, then code mode on the plan) | `plan-then-build` (two turns, `followUps` in the runner) |
-| Terminal-heavy work (long command, background process, cwd) | **missing** |
-| Search across a large repository (grep, glob, read) | `large-file-edit` (partial) |
+| Terminal-heavy work (long command, background process, cwd) | `terminal-long-build` (long command; partial: background process and cwd are not covered) |
+| Search across a large repository (grep, glob, read) | `search-large-repo` |
 | Feature from a spec | `feature-json-format`, `from-scratch-cli` |
 | Answer a question, no edits | `answer-question` |
 | Git history | `git-archaeology` |
