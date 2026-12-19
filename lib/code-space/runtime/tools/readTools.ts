@@ -22,6 +22,8 @@ import {
   findSavedArtifact,
 } from '@/lib/code-space/agent/artifacts';
 import { traceDependencyEdges } from '../dependencyTrace';
+import { describeImage, isImagePath, isPdfPath, readPdf } from './richRead';
+import { freeRouterConfigured } from '@/lib/agent/freerouter/client';
 import { refreshIndex } from '../symbols/store';
 import { renderRepoMap } from '../symbols/render';
 import { symbolParsingAvailable } from '../symbols/tags';
@@ -142,6 +144,16 @@ export async function readFile(
       isError: true,
       recoverable: true,
     };
+  }
+  // A PDF or an image is not text. Read a PDF's text here on this machine, and describe an image without sending it anywhere.
+  if (isPdfPath(normalized) || isImagePath(normalized)) {
+    const absolute = await resolveWorkspacePath(ctx.root, target);
+    if (!absolute) return { content: `Cannot read ${target}: it is outside the project or does not exist.`, isError: true, recoverable: true };
+    await ctx.emitRuntime('file.read', { path: target });
+    const result = isPdfPath(normalized)
+      ? await readPdf(absolute, normalized, call.input.pages, freeRouterConfigured())
+      : await describeImage(absolute, normalized, freeRouterConfigured());
+    return result;
   }
   // Overlay: if this run already proposed (but did not write) changes to this file, serve the
   // pending proposed content so the model stacks subsequent edits onto its own latest proposal.
