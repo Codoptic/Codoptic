@@ -173,3 +173,41 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | ID | Finding | Status |
 |---|---|---|
 | AV-1 | Credential-shaped literal in `eventStore.test.ts` | dismissed: a placeholder test fixture, not a live secret |
+
+### Extension audit: hooks, subagents, instructions and tool registry
+
+Two audits from the extension review (hooks, subagents and instructions; tool registry and gates). Their full notes are in `research_notes/Extension audit/`, which is not committed. The findings are summarised here with their status.
+
+| ID | Finding | Status |
+|---|---|---|
+| C1 | `run_command` reads credential files and sends them over the network without a prompt at the default autonomy | dismissed by the user's decision, "Full access always" (b10f2fe). Trade-off: credential reads and network commands run unprompted at every autonomy level. Refused still: the API token file, `.codoptic-cache`, the approval cookie and Codoptic's own trust and state files |
+| H-01, H-02 | Repository command hooks ran without trust, and a changed hook ran after trust | fixed (test): hooks run only after the user trusts their digest, and a changed hook is blocked (3af8a16) |
+| H-03 | Repository instructions were trusted by default; persistence and protected paths were open | fixed (test): instructions are instructions only in a trusted workspace; protected instruction and hook files need approval to write (217407d, 3af8a16) |
+| H-04 | A test-writer could overwrite a frozen test | fixed (test): a frozen test that exists cannot be changed; a helper may create a new one only in its own folder (06179ab) |
+| H-05 | The critic's verdict was read from the text of its summary | fixed (test): the verdict comes from `record_verdict`, offered only to the critic; text cannot set it (62e4bea) |
+| M-01 | An unknown subagent role became an explorer | fixed (test): an unknown role is an error and runs nothing; the model may request only the five advertised roles (aef8fb0) |
+| M-02, M1 | A helper's tool list was offered to the model but not enforced | fixed (test): the executor refuses a call outside the helper's list (aef8fb0) |
+| M-03 | Subagents did not get the user's hooks | fixed (test): helpers get the parent's hooks (aef8fb0) |
+| M-04 | A subagent's output reached the parent as plain text | fixed (test): output is framed as data, the frame cannot be closed early, and a long summary keeps its closing tag (0a6cba7) |
+| M2 | A helper's mutations were charged to the parent only after it returned | fixed (test): each mutation is charged as it happens, and the helper stops at the parent's budget (aef8fb0) |
+| M-05 | Ownership bypasses: `./.git`, a `.bak` sibling of an allowed file, and an empty task owning every path | fixed (test): one normalised path predicate; an empty task owns nothing; a governed helper's edits are refused at the write path (9bc144c) |
+| M-06 | A worktree id of `..` could step outside its folder, and the helper ignored its worktree | fixed (test): ids are one plain folder name; an implementer's helper runs in its worktree (9bc144c) |
+| M-07 | Nested folder rules were lost after compaction; `AGENTS.override.md` never reached the model | fixed (test): folder rules shown earlier are reloaded after compaction; the override file is included (e6c7c14) |
+| L-01 | No total cap on the instructions | fixed (test): the whole instruction block is capped, and omitted files are named (e6c7c14) |
+| L-03 | A file name with a newline could forge a header line | fixed (test): names are one header line of plain text (e6c7c14) |
+| L-05 | Windows path joins could leave the artifact folder | fixed (test): an artifact file stem keeps only letters, digits, `_`, `.` and `-` (4de66cd) |
+| T-R1 | A run id of `..` named a parent folder | fixed (test): a run folder name cannot start with a dot (4de66cd) |
+| T-SS1, T-SS2 | Steer without the token; steer on a finished run | fixed (test): a steer with no token gets 401 at the proxy; a finished run gets 404 (4de66cd) |
+| H1 | The session approval key ignored `cwd` and collapsed on extra fields | fixed (test): the key covers the whole canonical input, so already held; now locked by tests (28570df) |
+| H2 | A memory approval wrote under a root the model supplied | fixed (test): the root comes from the run's project record (28570df) |
+| H3 | An MCP call could run a different tool than the one gated | fixed earlier (1e5da6d): a call runs only the tool its gate approved |
+| M3 | A prefetched read could answer a write that shared its id | fixed (test): prefetch matches name and input; a shared id runs nothing (28570df) |
+| M4 | An approval could resume a different call with the same id | fixed (test): a second park under a waiting id is refused; duplicate ids in one turn run nothing (28570df) |
+| M5 | Egress tools (search, fetch, OCR, image, advisor) ran without approval in read-only and approval-required runs | fixed (test): they need approval there; auto-safe runs are unchanged (28570df) |
+| M6 | `run_command` is labelled `medium` although it can read secrets and reach the network | dismissed by the user's decision under C1. The label stays `medium`: raising it would prompt for every shell command at the default autonomy |
+| M7, L2 | `tool_search` and `write_plan_artifact` had no registry entry | fixed (test): both registered; a test checks every executor case against the registry (28570df) |
+| L1 | `http://[::]/` was accepted as a public URL | fixed (test): the unspecified address is refused (28570df) |
+| L3 | `exit_plan_mode` was read-only, so suggest-only auto-ran it | fixed (test): no longer in the read-only set (28570df) |
+| L4 | A real file outside the project was rebased to a same-named file inside it | fixed (test): a path that exists is not rebased (28570df) |
+| L5 | A parked call stayed after its approval card failed to emit | fixed (test): the park is released (28570df) |
+| L6 | An unknown autonomy value passed through unchanged | fixed (test): it becomes suggest-only; `organization_policy` is unchanged (28570df) |
