@@ -35,7 +35,7 @@ import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOA
 import { formatMissionBlock, loadMission, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
-import { runPreToolUseHooks } from './userHooks';
+import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runStopHooks } from './userHooks';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 
@@ -167,6 +167,8 @@ export class CodeAgentLoop {
   /** Successful file edits so far; a refusal only counts as stuck while this has not moved. */
   private mutationEpoch = 0;
   private readonly completionRefusals = new Map<string, number>();
+  /** How many times a Stop hook has sent this run back to work (capped at MAX_STOP_BLOCKS). */
+  private stopHookBlocks = 0;
 
   constructor(private readonly executor: ToolExecutor = new ToolExecutor()) {}
 
@@ -176,6 +178,7 @@ export class CodeAgentLoop {
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
     this.noEditCompletionQuestioned = false;
+    this.stopHookBlocks = 0;
     this.constitutionSeeded = false;
     this.messages.push({ role: 'system', content: systemPrompt });
     this.messages.push({ role: 'user', content: userPrompt });
@@ -762,6 +765,25 @@ export class CodeAgentLoop {
             });
             continue;
           }
+          // A Stop hook may send the run back to work. A helper agent finishing is not the run finishing, and the number
+          // of times a hook can do this is capped, so a hook that is never satisfied cannot hold a run forever.
+          if (!ctx.isSubagent && ctx.userHooks?.hooks?.Stop?.length) {
+            const stopCheck = this.stopHookBlocks < MAX_STOP_BLOCKS
+              ? await runStopHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, summary: summary || '', success, stopHookActive: this.stopHookBlocks > 0 })
+              : { block: false as const, notice: undefined };
+            if (stopCheck.block) {
+              this.stopHookBlocks += 1;
+              await ctx.emitRuntime('hook.stop_blocked', { reason: stopCheck.reason, attempt: this.stopHookBlocks, of: MAX_STOP_BLOCKS });
+              toolResults.push({
+                toolCallId: call.id,
+                isError: true,
+                content: `A Stop hook sent this run back to work: ${stopCheck.reason}\nFix that, then call attempt_completion again.`,
+              });
+              continue;
+            }
+            if (this.stopHookBlocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { blocks: this.stopHookBlocks });
+            if (stopCheck.notice) await ctx.emitRuntime('hook.notice', { event: 'Stop', message: stopCheck.notice });
+          }
           completion = { completed: true, success, summary: summary || (success ? 'Task completed.' : 'Task could not be completed.'), stopReason: 'completed' };
           toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
           continue;
@@ -792,6 +814,15 @@ export class CodeAgentLoop {
             // A helper charges its parent now, so the parent's budget stops the helper before it overspends (audit M2).
             ctx.onMutationCharged?.();
             if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
+          }
+        }
+
+        // PostToolUse: only for a call that ran. The hook cannot undo it; it can add a message to what the model reads.
+        if (!hookDecision.block && !repeatBlocked && ctx.userHooks?.hooks?.PostToolUse?.length) {
+          const after = await runPostToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input, output: result.content, isError: Boolean(result.isError) });
+          if (after.feedback) {
+            result = { ...result, content: `${result.content}\n\n[PostToolUse hook] ${after.feedback}` };
+            await ctx.emitRuntime('hook.feedback', { event: 'PostToolUse', tool: call.name, message: after.feedback });
           }
         }
 

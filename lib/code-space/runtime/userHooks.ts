@@ -5,11 +5,17 @@
  * to a digest of hooks.json and of the files each command names (workspaceTrust.ts). The digest is checked again
  * before every command runs, so a script changed after trust does not run (fail closed).
  *
- * Only PreToolUse is run. It is the one event whose result can change what happens: a command that exits 2 blocks
- * the call, and any other failure blocks it too. Stop, PostToolUse and PreCompact hooks are not run; the config
- * still accepts them, so a user's file stays valid if they later add support.
+ * Three events run:
+ *   - PreToolUse, before a call. It can stop the call: exit 2, a `{"decision":"block"}` on stdout, or any failure
+ *     (fail closed) blocks it.
+ *   - PostToolUse, after a call that ran. The call cannot be undone, so the hook can only talk back: exit 2 stderr or
+ *     a block reason is added to the tool result for the model. A hook that fails says so, and the call stands.
+ *   - Stop, when the agent says it is done. Exit 2 or a block decision sends it back to work with the reason, at
+ *     most MAX_STOP_BLOCKS times a run so a hook cannot hold a run forever. A hook that itself fails or times out
+ *     does not trap the run.
+ * PreCompact hooks are accepted in the file and reported as not run.
  *
- * The command gets the tool call as JSON on stdin, runs in the project root, and sees a scrubbed environment (no
+ * The command gets the event as JSON on stdin, runs in the project root, and sees a scrubbed environment (no
  * caller variables such as tokens). Its output is shown to the model as data, capped in size.
  */
 import { spawn } from 'node:child_process';
@@ -53,9 +59,13 @@ export interface UserHooksConfig {
  * The events the file declares that this version does not run. They are reported to the user at the start of a run,
  * so a configured guard that never runs is visible, not silent (audit H-01).
  */
+const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop'];
 export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
-  return HOOK_EVENTS.filter((event) => event !== 'PreToolUse' && (config.hooks?.[event]?.length ?? 0) > 0);
+  return HOOK_EVENTS.filter((event) => !RUN_EVENTS.includes(event) && (config.hooks?.[event]?.length ?? 0) > 0);
 }
+
+/** A Stop hook may send one run back to work this many times. After that the run is allowed to finish. */
+export const MAX_STOP_BLOCKS = 3;
 
 /** Timeout for one hook command. A command that runs longer is killed and blocks the call. */
 export const HOOK_TIMEOUT_MS = 10_000;
@@ -158,12 +168,12 @@ export function describeHooks(config: UserHooksConfig): string[] {
 }
 
 /** Only these variables reach a hook: no tokens, keys or other secrets from the caller's environment. */
-function scrubbedEnv(): NodeJS.ProcessEnv {
+function scrubbedEnv(event: UserHookEvent): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     LANG: process.env.LANG ?? 'C.UTF-8',
     TMPDIR: process.env.TMPDIR ?? '/tmp',
-    CODOPTIC_HOOK_EVENT: 'PreToolUse',
+    CODOPTIC_HOOK_EVENT: event,
   // ProcessEnv in this project requires NODE_ENV; a hook gets only the variables above, so the cast is deliberate.
   } as unknown as NodeJS.ProcessEnv;
 }
@@ -182,7 +192,7 @@ interface CommandResult {
   stderr: string;
 }
 
-function runShell(command: string, root: string, stdin: string, timeoutMs: number): Promise<CommandResult> {
+function runShell(command: string, root: string, stdin: string, timeoutMs: number, event: UserHookEvent): Promise<CommandResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -198,7 +208,7 @@ function runShell(command: string, root: string, stdin: string, timeoutMs: numbe
     try {
       // Own process group, so a timeout can kill the hook's children too. Killing only the shell leaves a child such as
       // `sleep` holding the output pipe open, and the hook never finishes.
-      child = spawn('/bin/sh', ['-c', command], { cwd: root, env: scrubbedEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+      child = spawn('/bin/sh', ['-c', command], { cwd: root, env: scrubbedEnv(event), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     } catch (error) {
       finish({ code: null, timedOut: false, error: error instanceof Error ? error.message : String(error), stdout, stderr });
       return;
@@ -225,39 +235,74 @@ function runShell(command: string, root: string, stdin: string, timeoutMs: numbe
   });
 }
 
+/** A JSON `{"decision": "block" | "approve", "reason"?}` the command printed, or null when stdout holds none. */
+export function parseHookDecision(stdout: string): { decision: 'block' | 'approve'; reason: string | undefined } | null {
+  const text = stdout.trim();
+  if (!text.startsWith('{')) return null;
+  try {
+    const json = JSON.parse(text) as { decision?: unknown; reason?: unknown };
+    if (json.decision !== 'block' && json.decision !== 'approve') return null;
+    return { decision: json.decision, reason: typeof json.reason === 'string' ? cleanText(json.reason) || undefined : undefined };
+  } catch {
+    return null;
+  }
+}
+
+const CHANGED_MESSAGE = (event: UserHookEvent) => `${event} hooks changed after they were trusted`;
+
 /**
- * Run the PreToolUse commands that match the call. Blocks when a command exits 2, when it fails in any other way,
- * when it times out, or when the file changed after the user trusted it. Never throws.
+ * The commands to run for one event, after the checks that keep a hook honest: the file must be trusted, a command
+ * must match the tool, and the digest is taken again so a file changed since trust runs nothing.
+ */
+async function hooksToRun(
+  config: UserHooksConfig | undefined,
+  event: UserHookEvent,
+  root: string,
+  tool: string | null,
+): Promise<{ entries: HookEntry[] } | { changed: true } | null> {
+  const entries = config?.hooks?.[event] ?? [];
+  if (!entries.length || !config?.pinned?.trusted) return null;
+  const matching = entries.filter((entry) => {
+    if (tool === null || !entry.matcher || entry.matcher === '*') return true;
+    return entry.matcher.split('|').includes(tool);
+  });
+  if (!matching.length) return null;
+  // Pinned bytes: the digest is taken again before any command runs. A change since trust runs nothing.
+  const hooksRaw = await safeReadTextFile(root, '.agent/hooks.json').catch(() => null);
+  if (hooksRaw === null) return { changed: true };
+  const current = await hookDigest(root, hooksRaw, allEntries(config.hooks));
+  if (current !== config.pinned.digest) return { changed: true };
+  return { entries: matching };
+}
+
+function capStdin(event: UserHookEvent, body: Record<string, unknown>, fallback: Record<string, unknown>): string {
+  const input = JSON.stringify({ event, ...body });
+  return Buffer.byteLength(input) > STDIN_LIMIT_BYTES ? JSON.stringify({ event, ...fallback }) : input;
+}
+
+/**
+ * Run the PreToolUse commands that match the call. Blocks when a command exits 2, prints a block decision, fails in
+ * any other way, times out, or when the file changed after the user trusted it. Never throws.
  */
 export async function runPreToolUseHooks(
   config: UserHooksConfig | undefined,
   call: { root: string; runId: string; tool: string; toolInput: Record<string, unknown> },
   opts: { timeoutMs?: number } = {},
 ): Promise<UserHookDecision> {
-  const entries = config?.hooks?.PreToolUse ?? [];
-  if (!entries.length || !config?.pinned?.trusted) return { block: false };
-  const matching = entries.filter((entry) => {
-    if (!entry.matcher || entry.matcher === '*') return true;
-    return entry.matcher.split('|').includes(call.tool);
-  });
-  if (!matching.length) return { block: false };
-
-  // Pinned bytes: the digest is taken again before any command runs. A change since trust blocks, never runs.
-  const hooksRaw = await safeReadTextFile(call.root, '.agent/hooks.json').catch(() => null);
-  if (hooksRaw === null) return { block: true, reason: 'PreToolUse hooks changed after they were trusted; the call was not run.' };
-  const current = await hookDigest(call.root, hooksRaw, allEntries(config.hooks));
-  if (current !== config.pinned.digest) return { block: true, reason: 'PreToolUse hooks changed after they were trusted; the call was not run.' };
-
-  let input = JSON.stringify({ event: 'PreToolUse', tool: call.tool, input: call.toolInput, cwd: call.root, runId: call.runId });
-  if (Buffer.byteLength(input) > STDIN_LIMIT_BYTES) {
-    input = JSON.stringify({ event: 'PreToolUse', tool: call.tool, input: { truncated: true }, cwd: call.root, runId: call.runId });
-  }
+  const found = await hooksToRun(config, 'PreToolUse', call.root, call.tool);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: true, reason: `${CHANGED_MESSAGE('PreToolUse')}; the call was not run.` };
+  const input = capStdin('PreToolUse', { tool: call.tool, input: call.toolInput, cwd: call.root, runId: call.runId }, { tool: call.tool, input: { truncated: true }, cwd: call.root, runId: call.runId });
   const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
-  for (const entry of matching) {
-    const result = await runShell(entry.command, call.root, input, timeoutMs);
+  for (const entry of found.entries) {
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PreToolUse');
     if (result.timedOut) return { block: true, reason: `PreToolUse hook timed out after ${Math.round(timeoutMs / 1000)} s; the call was not run.` };
     if (result.error) return { block: true, reason: `PreToolUse hook could not start (${cleanText(result.error)}); the call was not run.` };
-    if (result.code === 0) continue;
+    if (result.code === 0) {
+      const decision = parseHookDecision(result.stdout);
+      if (decision?.decision === 'block') return { block: true, reason: decision.reason ? `PreToolUse hook blocked this call: ${decision.reason}` : 'PreToolUse hook blocked this call.' };
+      continue;
+    }
     if (result.code === 2) {
       const message = cleanText(result.stderr || result.stdout);
       return { block: true, reason: message ? `PreToolUse hook blocked this call: ${message}` : 'PreToolUse hook blocked this call.' };
@@ -265,4 +310,89 @@ export async function runPreToolUseHooks(
     return { block: true, reason: `PreToolUse hook exited with code ${result.code ?? 'unknown'}; the call was not run.` };
   }
   return { block: false };
+}
+
+const POST_OUTPUT_LIMIT_CHARS = 16_000;
+
+export interface PostToolUseResult {
+  /** What the hooks said, for the model. Absent when they had nothing to say. */
+  feedback?: string;
+}
+
+/**
+ * Run the PostToolUse commands that match a call that has run. The call stands: a hook can only add a message to its
+ * result. Exit 2 stderr, or a block decision's reason, is that message; a hook that fails says so. Never throws.
+ */
+export async function runPostToolUseHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; tool: string; toolInput: Record<string, unknown>; output: string; isError: boolean },
+  opts: { timeoutMs?: number } = {},
+): Promise<PostToolUseResult> {
+  const found = await hooksToRun(config, 'PostToolUse', call.root, call.tool);
+  if (!found) return {};
+  if ('changed' in found) return { feedback: `${CHANGED_MESSAGE('PostToolUse')}; they did not run.` };
+  const truncated = call.output.length > POST_OUTPUT_LIMIT_CHARS;
+  const body = { tool: call.tool, input: call.toolInput, output: truncated ? call.output.slice(0, POST_OUTPUT_LIMIT_CHARS) : call.output, outputTruncated: truncated, isError: call.isError, cwd: call.root, runId: call.runId };
+  const input = capStdin('PostToolUse', body, { ...body, input: { truncated: true }, output: body.output.slice(0, 2_000) });
+  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
+  const messages: string[] = [];
+  for (const entry of found.entries) {
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PostToolUse');
+    if (result.timedOut) {
+      messages.push(`PostToolUse hook timed out after ${Math.round(timeoutMs / 1000)} s; the tool call had already run.`);
+    } else if (result.error) {
+      messages.push(`PostToolUse hook could not start (${cleanText(result.error)}); the tool call had already run.`);
+    } else if (result.code === 0) {
+      const decision = parseHookDecision(result.stdout);
+      if (decision?.decision === 'block' && decision.reason) messages.push(decision.reason);
+    } else if (result.code === 2) {
+      const message = cleanText(result.stderr || result.stdout);
+      if (message) messages.push(message);
+    } else {
+      messages.push(`PostToolUse hook exited with code ${result.code ?? 'unknown'}; the tool call had already run.`);
+    }
+  }
+  return messages.length ? { feedback: messages.join('\n') } : {};
+}
+
+export interface StopHookResult {
+  /** True when a hook sent the run back to work. `reason` says why. */
+  block: boolean;
+  reason?: string;
+  /** A hook that could not run (failed, timed out, changed): shown to the user, and it does not hold the run. */
+  notice?: string;
+}
+
+/**
+ * Run the Stop commands when the agent says it is done. Exit 2 or a block decision sends it back to work with the
+ * reason. A hook that fails, times out or changed after trust does not trap the run: it finishes, with a notice.
+ * `stopHookActive` is true when a Stop hook already sent this run back, so a script can avoid asking forever.
+ */
+export async function runStopHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; summary: string; success: boolean; stopHookActive: boolean },
+  opts: { timeoutMs?: number } = {},
+): Promise<StopHookResult> {
+  const found = await hooksToRun(config, 'Stop', call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('Stop')}; they did not run.` };
+  const input = capStdin('Stop', { summary: call.summary.slice(0, 4_000), success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId }, { summary: '', success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId });
+  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
+  const notices: string[] = [];
+  for (const entry of found.entries) {
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'Stop');
+    if (result.timedOut) {
+      notices.push(`Stop hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this run.`);
+    } else if (result.error) {
+      notices.push(`Stop hook could not start (${cleanText(result.error)}), so it did not check this run.`);
+    } else if (result.code === 0) {
+      const decision = parseHookDecision(result.stdout);
+      if (decision?.decision === 'block') return { block: true, reason: decision.reason ?? 'A Stop hook sent this run back to work.' };
+    } else if (result.code === 2) {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A Stop hook sent this run back to work.' };
+    } else {
+      notices.push(`Stop hook exited with code ${result.code ?? 'unknown'}, so it did not check this run.`);
+    }
+  }
+  return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };
 }

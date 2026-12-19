@@ -219,7 +219,7 @@ export class AgentRuntime implements RuntimeHost {
       }
       const notRun = unrunHookEvents(hooksAtStart);
       if (notRun.length) {
-        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version. Only PreToolUse hooks run.` });
+        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version. PreToolUse, PostToolUse and Stop hooks run.` });
       }
       // MCP servers that are not approved yet are asked about here, without holding the run (MCP audit F24).
       for (const item of await unapprovedMcpServers(root)) {
