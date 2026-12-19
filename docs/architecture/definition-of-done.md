@@ -78,7 +78,7 @@ Deterministic part (`lib/code-space/runtime/__tests__/soak/longRun.test.ts`, scr
 | Requests over the hard limit | 0 / 0 | 0 |
 | Messages in any request | at most 240 | at most 240 |
 
-Hard prerequisites from the fault list: F2 (repeat cycles, group C), F5 (truncated arguments, open), F6 (overflow, group D), F9 and F10 (persisted jobs and approvals, group E), F3 (provider stall, fixed in this pass), F4 (429 storm, bound of 9 attempts by decision), F8 (abort while a command runs, verified). F7 (kill -9 and resume) is not run; its harness is not built.
+Fault list status: F2 (repeat cycles) and F6 (overflow) covered by group C and D; F3 (provider stall) fixed and tested; F4 (429 storm) bounded at 9 attempts by decision; F5 (truncated tool arguments) **open**, the providers already treat broken arguments as truncated but no test covers it; F7 (kill -9 and resume) **not run**, its harness is not built; F8 (abort while a command runs) verified; F9 and F10 (restart) covered by group E. Group B and C remainders landed: checkpoints in the state folder with a cap, event paging, a bounded sequence cache, a wall-clock limit per scheduled package, a double-submit guard, one retry budget per model call, and batched heartbeats.
 
 Real-model part (LH-1 to LH-4 in the benchmark spec): **not run.** Its thresholds are not set, so G8 is not green.
 
