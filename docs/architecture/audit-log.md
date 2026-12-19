@@ -297,7 +297,7 @@ Limits of this step, stated so they are not read as done:
 - Only Code mode gets MCP tools. Ask and Plan are denied MCP calls because no manager is on their context.
 - Tools beyond eight are deferred behind `load_tools` and `tool_search` (Phase 4, below); they are not dropped.
 - `loadMcpServers` returns findings (for example, an invalid `mcp.json`), but no UI shows them yet.
-- The approval question is raised and answered through the approve and reject routes, but the interface must render the `tool.approval.required` card. Remote OAuth servers have no connect route yet.
+- The approval question is answered through the approve and reject routes, and the interface renders it in `ToolApprovalCard`. A remote server's browser authorisation starts at `POST /api/code-space/mcp/connect` (added in this step), but no button calls it yet.
 - `loadMcpServers` reads the user's `~/.codoptic/mcp.json` by default, so tests that depend on it should pass an explicit user file.
 - The lockfile diff is npm's normal churn from a new runtime dependency: `dev` flags move to runtime, and one shared transitive package is deduplicated to a newer version.
 
@@ -464,3 +464,15 @@ Measured on the soak (2,000 / 4,000 calls): 186 / 372 compactions, goal retained
 Also: the `eventStore.test.ts` fake token line now carries the `scan: fixture` comment. The DoD's G2 rows name the two multi-turn tasks, which exist and are run with `followUps`.
 
 Not done: the real-model long-horizon tasks LH-1 to LH-4, so G8 stays not green.
+
+### MCP remote connect and listener leak (Phase 3 close-out)
+
+Tests: `__tests__/mcpRemoteConnect.test.ts` (6). The connect function and route were missing: `McpManager` takes a remote auth provider, but no caller set one, so a remote server could never obtain a token from the app.
+
+| ID | Finding | Status |
+|---|---|---|
+| R-1 | No route starts a remote server's browser authorisation | fixed (test): `startRemoteConnect` refuses an unknown, local or unapproved server, and a server whose configuration changed after approval. It returns the address to open and opens nothing itself. Route: `app/api/code-space/mcp/connect`. |
+| R-2 | A discovery failure left the loopback listener open until the process ended | fixed (test, red before the fix): `startLoopbackAuthorization` closes the listener and clears its timer before the error goes up. |
+
+Not done: a button in the interface that calls the connect route; showing the configuration findings from `loadMcpServers`.
+

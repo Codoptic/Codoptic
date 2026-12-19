@@ -209,7 +209,15 @@ export async function startLoopbackAuthorization(options: {
   const timer = setTimeout(close, ttl);
   timer.unref();
 
-  const first = await auth(provider, { serverUrl: options.serverUrl, fetchFn: options.fetchFn });
+  // A discovery failure must not leave the listener open: close it and clear the timer before the error goes up (audit F14).
+  let first: Awaited<ReturnType<typeof auth>>;
+  try {
+    first = await auth(provider, { serverUrl: options.serverUrl, fetchFn: options.fetchFn });
+  } catch (error) {
+    clearTimeout(timer);
+    close();
+    throw error;
+  }
   if (first === 'AUTHORIZED') {
     close();
     return { authorizationUrl: '', complete: Promise.resolve(), cancel: () => undefined };
