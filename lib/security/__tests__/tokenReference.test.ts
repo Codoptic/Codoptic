@@ -16,6 +16,11 @@ describe('referencesTokenLocation (audit API-H1)', () => {
     'cat .codoptic-cache/{api-token,x}',
     'grep codoptic_session logs.txt',
     'cat */api-token',
+    'cat ~/.codoptic/trust.json',
+    'echo {} > "$HOME/.codoptic/trust.json"',
+    'cat /Users/alice/.codoptic/projects/p/state.json',
+    'cat .codoptic/projects/x.json',
+    'cat .codoptic/trust/x',
   ])('flags %s', (line) => {
     expect(referencesTokenLocation(line)).toBe(true);
   });
@@ -29,6 +34,8 @@ describe('referencesTokenLocation (audit API-H1)', () => {
     'cat package.json',
     'npx vitest run lib/*',
     'cat src/app/*.tsx',
+    'cat .codoptic/skills/review/SKILL.md',
+    'cat ~/projects/app.ts',
   ])('lets %s through', (line) => {
     expect(referencesTokenLocation(line)).toBe(false);
   });

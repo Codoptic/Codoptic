@@ -12,6 +12,12 @@
  * resolved here. The approval endpoints do not rely on this check (lib/security/approvalAuthority.ts);
  * it stops the agent reading the token by accident or on a simple request.
  */
+/**
+ * The user's own Codoptic state: the trust record (lib/code-space/runtime/workspaceTrust.ts) and the parked-call
+ * store (~/.codoptic/projects). A model-written command must not write the first (it would grant trust to itself)
+ * or read the second (it holds parked calls). A project's own .codoptic/skills folder is not covered.
+ */
+const USER_STATE = /trust\.json|\.codoptic\/(projects|trust)|(~|\$HOME|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/\.codoptic(?![-\w])/i;
 const TOKEN_LITERAL = /api-token|codoptic_session|codoptic_approval|\.codoptic-cache/i;
 
 /** Paths the expansion of a glob at the project root could name. Files are listed, folders too. */
@@ -72,7 +78,7 @@ function rootRelativeGlob(word: string): string {
 export function referencesTokenLocation(text: string): boolean {
   // Quotes and backslashes only split a word for the shell: "cat .codopt""ic-cache/api-token" is one path.
   const plain = text.replace(/["'\\]/g, '');
-  if (TOKEN_LITERAL.test(plain)) return true;
+  if (TOKEN_LITERAL.test(plain) || USER_STATE.test(plain)) return true;
   for (const word of plain.split(/\s+/)) {
     if (!word || !GLOB_CHARS.test(word)) continue;
     const pattern = globToRegex(rootRelativeGlob(word));

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
 import { approveForSession, getParkedToolCall, resolveApproval, sessionApprovalKey } from '@/lib/code-space/runtime/pendingToolApproval';
 import { applyMemoryProposal } from '@/lib/code-space/runtime/memoryManager';
+import { TRUST_TOOL, answerWorkspaceTrust } from '@/lib/code-space/runtime/trustPrompt';
 
 export const runtime = 'nodejs';
 
@@ -10,6 +11,12 @@ const Body = z.object({ scope: z.enum(['once', 'session']).optional() });
 
 export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ toolCallId: string }> }) {
   const params = await paramsPromise;
+  // The trust question for a workspace's instruction files is answered here, and runs no tool (audit SK-1).
+  const trustPrompt = getParkedToolCall(params.toolCallId);
+  if (trustPrompt?.name === TRUST_TOOL) {
+    const trusted = await answerWorkspaceTrust(params.toolCallId, 'approved');
+    return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, trusted });
+  }
   const body = Body.safeParse(await req.json().catch(() => ({})));
   const scope = body.success ? body.data.scope ?? 'once' : 'once';
   const store = getCodeSpaceStore();

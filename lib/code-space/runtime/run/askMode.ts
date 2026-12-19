@@ -92,6 +92,7 @@ export async function finishAsk(
       loadedInstructions.map((item) => item.path),
       'suggest_only',
       'ask',
+      loadedInstructions.some((item) => item.trusted === true),
     ),
     await buildCodeSeedMessage(
       root,

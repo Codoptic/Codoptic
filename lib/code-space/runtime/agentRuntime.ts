@@ -30,6 +30,8 @@ import { resumeValidation } from './run/validationPhase';
 import { ensureAgentStateExcluded } from './localGitExclude';
 import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
+import { requestWorkspaceTrust } from './trustPrompt';
+import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
 
@@ -187,6 +189,15 @@ export class AgentRuntime implements RuntimeHost {
         { buildPlanPath },
         async () => this.instructions.loadProjectInstructions(root, buildPlanPath),
       );
+      if (loadedInstructions.length && !loadedInstructions.some((item) => item.trusted === true)) {
+        // Untrusted repository files are shown to the model as data. The user is asked, without holding the run (audit SK-1).
+        await requestWorkspaceTrust({
+          root,
+          hash: instructionHash(loadedInstructions),
+          files: loadedInstructions,
+          emitRuntime: (type, payload) => emitRuntime(type, payload),
+        });
+      }
       const memoryContext = await emitTool(
         emit,
         emitRuntime,

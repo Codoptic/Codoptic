@@ -194,9 +194,11 @@ export function keepUserMessages(messages: string[], budget = 6_000): string[] {
   return omitted > 0 ? [...head, `[${omitted} earlier message(s) omitted]`, ...tail] : [...head, ...tail];
 }
 
-/** The header seedConstitution puts on the first user message. */
+/** Marks the repository's instruction block on the first user message. The block's own frame says whether it is trusted. */
+export const CONSTITUTION_HEADER = 'Repository instructions (the block below carries its own trust frame):';
+
 export function constitutionPrefix(constitution: string): string {
-  return `Project instructions (from the repository; they take precedence over your general habits):\n${constitution}\n\n---\n\n`;
+  return `${CONSTITUTION_HEADER}\n${constitution}\n\n---\n\n`;
 }
 
 const CLIP_MARKER = (cut: number) => `\n[… ${cut} characters cut to fit the context window; re-read the file or re-run the command if you need them …]\n`;

@@ -57,6 +57,14 @@ function stringField(value: unknown): string {
 
 function describeTarget(tool: string, input: Record<string, unknown> | undefined): { target: string; details: ApprovalDetail[] } {
   if (!input) return { target: tool, details: [] };
+  if (tool === 'trust_workspace') {
+    // The trust question names the folder and each instruction file, so the user sees what would be trusted.
+    const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string') : [];
+    return {
+      target: `Trust the instruction files in ${stringField(input.root) || 'this folder'}`,
+      details: [{ label: 'instruction files', text: files.join('\n') || '(none)' }],
+    };
+  }
   const command = stringField(input.command);
   const args = Array.isArray(input.args) ? input.args.filter((arg): arg is string => typeof arg === 'string') : [];
   if (command) {

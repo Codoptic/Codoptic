@@ -367,6 +367,8 @@ async function runCode(
     request.projectName,
     loadedInstructions.map((item) => item.path),
     request.autonomy,
+    'code',
+    loadedInstructions.some((item) => item.trusted === true),
   );
   const priorThread = request.sessionId
     ? await loadSessionThread(

@@ -1,0 +1,103 @@
+/**
+ * Workspace trust for repository instruction files (audit SK-1).
+ *
+ * A repository's AGENTS.md, CLAUDE.md, .cursor/rules and folder-level rules are written by whoever wrote the
+ * repository. A cloned project can use them to steer the agent. So they count as instructions only in a
+ * workspace the user has trusted, the way Claude Code asks about a new folder. An untrusted workspace's files
+ * are shown to the model as data, and never as system instructions.
+ *
+ * Trust is recorded outside the repository (the user's ~/.codoptic/trust.json, owner-only) and pinned to a hash
+ * of the instruction files the user approved. Changing any of them revokes trust until the user approves again.
+ * Corrupt or missing records mean untrusted (fail closed).
+ */
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { safeEqual } from '@/lib/security/apiToken';
+
+export interface TrustableFile {
+  path: string;
+  content: string;
+}
+
+interface TrustRecord {
+  instructionHash: string;
+  trustedAt: string;
+}
+
+interface TrustStore {
+  version: 1;
+  workspaces: Record<string, TrustRecord>;
+}
+
+/** Hash of the instruction files, sorted by path, so the order files were read in does not matter. */
+export function instructionHash(files: TrustableFile[]): string {
+  const hash = createHash('sha256');
+  for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    hash.update(file.path).update('\u0000').update(file.content).update('\u0001');
+  }
+  return hash.digest('hex');
+}
+
+/** Where trust is recorded. Outside the repository, so a repository cannot grant itself trust. */
+export function trustStorePath(): string {
+  return process.env.CODOPTIC_TRUST_FILE || path.join(os.homedir(), '.codoptic', 'trust.json');
+}
+
+async function workspaceKey(root: string): Promise<string> {
+  return fs.realpath(root).catch(() => path.resolve(root));
+}
+
+function isRecord(value: unknown): value is TrustRecord {
+  return Boolean(value) && typeof value === 'object' && typeof (value as TrustRecord).instructionHash === 'string';
+}
+
+async function readStore(): Promise<TrustStore> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(trustStorePath(), 'utf8')) as Partial<TrustStore>;
+    if (parsed.version === 1 && parsed.workspaces && typeof parsed.workspaces === 'object') {
+      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord> };
+    }
+  } catch {
+    // Missing or unreadable: nothing is trusted.
+  }
+  return { version: 1, workspaces: {} };
+}
+
+/** Writes are serialised, so two decisions in one process cannot overwrite each other's record. */
+let writeChain: Promise<void> = Promise.resolve();
+
+async function updateStore(change: (store: TrustStore) => void): Promise<void> {
+  const next = writeChain.then(async () => {
+    const store = await readStore();
+    change(store);
+    const file = trustStorePath();
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const temp = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(temp, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
+    await fs.rename(temp, file);
+  });
+  writeChain = next.catch(() => undefined);
+  return next;
+}
+
+export async function isWorkspaceTrusted(root: string, hash: string): Promise<boolean> {
+  const store = await readStore();
+  const record = store.workspaces[await workspaceKey(root)];
+  return isRecord(record) && safeEqual(record.instructionHash, hash);
+}
+
+export async function grantWorkspaceTrust(root: string, hash: string): Promise<void> {
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    store.workspaces[key] = { instructionHash: hash, trustedAt: new Date().toISOString() };
+  });
+}
+
+export async function revokeWorkspaceTrust(root: string): Promise<void> {
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    delete store.workspaces[key];
+  });
+}

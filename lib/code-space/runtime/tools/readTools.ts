@@ -33,7 +33,7 @@ import { CodeAgentContext, ToolExecutionResult } from './context';
 import { RegexLineMatcher } from './regexLineMatcher';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import { redactSecretText } from '@/lib/security/secrets';
-import { loadNestedInstructions } from '../instructionLoader';
+import { currentWorkspaceTrust, formatNestedRules, loadNestedInstructions } from '../instructionLoader';
 import type { ToolHost } from './host';
 
 /** read_file window when the model gives no range (Claude Code and OpenCode read up to 2000 lines). */
@@ -223,9 +223,7 @@ export async function readFile(
   // Folder-scoped rules apply to files below them; show them the first time the agent reads there.
   ctx.surfacedInstructions ??= new Set();
   const nested = await loadNestedInstructions(ctx.root, normalized, ctx.surfacedInstructions);
-  const rules = nested.length
-    ? `\n\n[Project rules that apply to files under this folder; follow them]\n${nested.map((item) => `--- ${item.path} ---\n${item.content.slice(0, 4_000)}`).join('\n\n')}`
-    : '';
+  const rules = nested.length ? formatNestedRules(nested, await currentWorkspaceTrust(ctx.root)) : '';
   return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}` };
 }
 

@@ -1,3 +1,4 @@
+import { isProtectedWritePath } from '../protectedPaths';
 import {
   applyGroupedEditBlocks,
   validateSyntaxLightweight,
@@ -404,7 +405,16 @@ export async function editFile(
     };
   }
 
-  const decision = host.decide('edit_file', ctx.autonomy);
+  let decision = host.decide('edit_file', ctx.autonomy);
+  // Files that steer later runs or the tools always need the user's approval, even at full access (audit SK-1).
+  const protectedTargets = grouped.previews.map((preview) => normalizeContextPath(preview.path)).filter(isProtectedWritePath);
+  if (protectedTargets.length && decision.permission === 'auto') {
+    decision = {
+      permission: 'approval_required',
+      approvalRequired: true,
+      reason: `Changes ${protectedTargets.join(', ')}, which shape later runs or the tools, so it needs your approval.`,
+    } as typeof decision;
+  }
   let applyToDisk = decision.permission === 'auto';
   if (!applyToDisk && decision.approvalRequired && ctx.autonomy !== 'suggest_only') {
     const parked = await host.parkApproval(call, ctx, 'edit_file', decision.reason);

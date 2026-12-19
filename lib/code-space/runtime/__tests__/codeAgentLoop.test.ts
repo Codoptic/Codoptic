@@ -539,7 +539,7 @@ describe('compaction safety', () => {
     await loop.run(makeContext([]), opts);
     await loop.continueWith('more', makeContext([]), opts);
     const user = loop.exportThread().find((message) => message.role === 'user')!;
-    expect(user.content.startsWith('Project instructions')).toBe(true);
+    expect(user.content.startsWith('Repository instructions')).toBe(true);
     expect(user.content.match(/Never skip tests/g)).toHaveLength(1);
   });
 });
