@@ -6,6 +6,7 @@
  * separate hard turn cap stops runaway read-only loops from spinning forever.
  */
 const READ_ONLY_TOOLS = new Set([
+  'record_verdict',
   'read_file',
   'job_output',
   'load_tools',

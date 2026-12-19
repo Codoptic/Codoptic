@@ -20,7 +20,7 @@ import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { shouldRunVerificationHelpers } from '../verificationPolicy';
-import { buildCleanCriticPrompt, parseCriticVerdict } from '../cleanCritic';
+import { buildCleanCriticPrompt, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -176,10 +176,10 @@ export async function runValidationPhase(
         readOnly: true,
         maxToolCalls: 4,
       });
-      const criticVerdict = parseCriticVerdict(critic.summary);
+      const criticVerdict = verdictOf(critic.verdict);
       if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
       // No VERDICT line means the review said nothing usable; it must not read as a pass (audit GM-6).
-      if (criticVerdict.status === 'unknown') reviewUnavailable = 'the reviewer gave no VERDICT line';
+      if (criticVerdict.status === 'unknown') reviewUnavailable = 'the reviewer recorded no verdict';
       ctx.contextLedger?.add({
         kind: 'decision',
         summary: `critic: ${criticVerdict.status === 'concerns' ? criticVerdict.concern : criticVerdict.status}`,

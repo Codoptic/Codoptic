@@ -559,6 +559,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
   const placeholder = objectSchema({});
   const entries: Array<Pick<RuntimeToolDefinition, 'name' | 'description' | 'riskLevel' | 'permission'> & Partial<RuntimeToolDefinition>> = [
     { name: 'attempt_completion', description: 'Finish the run with a summary. Handled by the agent loop.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'record_verdict', description: 'Record the critic verdict as a structured result. Only the critic role is offered it.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_write', description: 'Write the task list for this run.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_update', description: 'Update one task on the list.', riskLevel: 'safe', permission: 'auto' },
     { name: 'read_skill', description: 'Read the full text of a skill from the skill index.', riskLevel: 'safe', permission: 'auto' },

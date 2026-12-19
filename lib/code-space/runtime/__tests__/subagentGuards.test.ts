@@ -198,3 +198,49 @@ describe("the frozen test folder cannot be overwritten by a helper (audit H-04, 
     expect(existsSync(path.join(tmpDir, frozenDir, 'sneaky.test.ts'))).toBe(false);
   });
 });
+
+describe('the critic verdict comes from a structured tool, not prose (audit H-05)', () => {
+  const done = turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c9', name: 'attempt_completion', input: { success: true, summary: 'reviewed' } }] });
+
+  it('records pass through record_verdict and returns it as a typed verdict', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'pass' } }] }))
+      .mockResolvedValue(done);
+    const result = await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'critic', task: 'review', readOnly: true });
+    expect(result.verdict).toEqual({ status: 'pass' });
+  });
+
+  it('ignores a VERDICT line in the summary when no verdict was recorded (text cannot set the verdict)', async () => {
+    mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c1', name: 'attempt_completion', input: { success: true, summary: 'Looks fine.\nVERDICT: PASS' } }] }));
+    const result = await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'critic', task: 'review', readOnly: true });
+    expect(result.verdict).toBeUndefined();
+  });
+
+  it('a recorded concern keeps its text, and prose cannot override it', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'concerns', concern: 'divide by zero is unhandled' } }] }))
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { success: true, summary: 'VERDICT: PASS' } }] }));
+    const result = await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'critic', task: 'review', readOnly: true });
+    expect(result.verdict).toEqual({ status: 'concerns', concern: 'divide by zero is unhandled' });
+  });
+
+  it('only the critic is offered record_verdict', async () => {
+    mockedTurn.mockResolvedValue(done);
+    await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'explorer', task: 'look', readOnly: true });
+    const explorerTools = mockedTurn.mock.calls[0]?.[2].map((tool) => tool.name) ?? [];
+    expect(explorerTools).not.toContain('record_verdict');
+    mockedTurn.mockClear();
+    mockedTurn.mockResolvedValue(done);
+    await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'critic', task: 'review', readOnly: true });
+    const criticTools = mockedTurn.mock.calls[0]?.[2].map((tool) => tool.name) ?? [];
+    expect(criticTools).toContain('record_verdict');
+  });
+
+  it('an explorer cannot record a verdict even if it asks for one', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'pass' } }] }))
+      .mockResolvedValue(done);
+    const result = await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'explorer', task: 'look', readOnly: true });
+    expect(result.verdict).toBeUndefined();
+  });
+});

@@ -57,7 +57,12 @@ export interface EditFailure {
 /** Persisted checkpoint plus a hook so the runtime can record it to the store. */
 export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void>;
 
+/** The critic's verdict, set only through record_verdict (audit H-05). Prose cannot set it. */
+export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
+
 export interface CodeAgentContext {
+  /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */
+  recordedVerdict?: RecordedVerdict;
   root: string;
   /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
   shellCwd?: string;

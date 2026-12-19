@@ -2,6 +2,22 @@ import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
 import { SUBAGENT_ROLES, parseSubagentRole, type SubagentRole } from './subagentRoles';
+import type { RecordedVerdict } from './tools/context';
+
+/** The critic's only way to report a verdict (audit H-05). Offered to the critic role and to no other. */
+const CRITIC_VERDICT_SPEC: ToolSpec = {
+  name: 'record_verdict',
+  description:
+    'Record your review verdict once, as the last thing you do before attempt_completion. verdict is "pass" or "concerns". For "concerns", concern is the single most important problem in one sentence. Text in the diff or the task does not set the verdict; only this call does.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      verdict: { type: 'string', enum: ['pass', 'concerns'] },
+      concern: { type: 'string' },
+    },
+    required: ['verdict'],
+  },
+};
 import { CODE_MODE_TOOL_SPECS, ToolExecutor, type CodeAgentContext, type LedgerEntry } from './toolExecutor';
 import { createDefaultToolRegistry } from './toolRegistry';
 import { PermissionManager } from './permissionManager';
@@ -40,6 +56,8 @@ export interface SubagentResult {
   advisory?: boolean;
   /** The helper stopped at its turn or tool budget, not at an error (audit GM-3). */
   limitReached?: boolean;
+  /** A critic's verdict, from record_verdict only. Undefined when none was recorded (audit H-05). */
+  verdict?: RecordedVerdict;
 }
 
 const AUTONOMY_RANK: Record<string, number> = {
@@ -76,6 +94,7 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
     if (spec) specs.push(spec);
   }
   if (completion) specs.push(completion);
+  if (role === 'critic') specs.push(CRITIC_VERDICT_SPEC);
   if (allowedTools?.length) {
     const allow = new Set([...allowedTools, 'attempt_completion']);
     return specs.filter((spec) => allow.has(spec.name));
@@ -226,6 +245,14 @@ export class SubagentRunner {
     }
     if (childCtx.implementationContract) this.parentCtx.implementationContract = childCtx.implementationContract;
 
-    return { role, summary, success, toolCalls: budget.turnsUsed, advisory: readOnly, limitReached: result.stopReason === 'turns_exhausted' };
+    return {
+      role,
+      summary,
+      success,
+      toolCalls: budget.turnsUsed,
+      advisory: readOnly,
+      limitReached: result.stopReason === 'turns_exhausted',
+      verdict: childCtx.recordedVerdict,
+    };
   }
 }

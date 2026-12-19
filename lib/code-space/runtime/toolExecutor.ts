@@ -293,6 +293,8 @@ export class ToolExecutor implements ToolHost {
           return loadTools(call, ctx);
         case 'write_plan_artifact':
           return writePlanArtifactTool(this, call, ctx);
+        case 'record_verdict':
+          return recordVerdict(call, ctx);
         case 'todo_write':
           return todoWrite(this, call, ctx);
         case 'todo_update':
@@ -411,4 +413,19 @@ export class ToolExecutor implements ToolHost {
       };
     return this.permission.decide(tool, autonomy);
   }
+}
+
+/** Records the critic's verdict on its own context. Only the critic role is offered this tool (audit H-05). */
+function recordVerdict(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
+  const verdict = call.input.verdict;
+  if (verdict === 'pass') {
+    ctx.recordedVerdict = { status: 'pass' };
+    return { content: 'Verdict recorded: pass.' };
+  }
+  if (verdict === 'concerns') {
+    const concern = typeof call.input.concern === 'string' ? call.input.concern.trim().slice(0, 300) : '';
+    ctx.recordedVerdict = { status: 'concerns', concern: concern || 'The reviewer raised concerns without detail.' };
+    return { content: 'Verdict recorded: concerns.' };
+  }
+  return { content: 'record_verdict needs "verdict" set to "pass" or "concerns".', isError: true, recoverable: true };
 }
