@@ -22,9 +22,38 @@ export interface FileCheckpoint {
   projectRoot?: string;
 }
 
-/** The only directory checkpoint snapshots are written to or read from. */
+/**
+ * The only directory checkpoint snapshots are written to or read from. It sits in the Code Space state folder, not in
+ * the operating system's temporary folder, which the OS may purge and so break undo (audit durability F12). The
+ * leading underscore cannot collide with a project folder name, which only has letters, digits and hyphens.
+ */
 export function checkpointDir(): string {
-  return path.join(os.tmpdir(), 'code-space-checkpoints');
+  const base = process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects');
+  return path.join(base, '_checkpoints');
+}
+
+/** Newest checkpoints kept. Older ones are removed when a new one is written. Set CODE_SPACE_CHECKPOINT_KEEP to change it. */
+export function checkpointKeepCount(): number {
+  const parsed = Number(process.env.CODE_SPACE_CHECKPOINT_KEEP);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : 200;
+}
+
+/** Removes the oldest snapshot files beyond the keep count. Returns how many were removed. */
+export async function pruneCheckpoints(dir: string, keep: number = checkpointKeepCount()): Promise<number> {
+  let names: string[];
+  try {
+    names = (await fs.readdir(dir)).filter((name) => name.endsWith('.json'));
+  } catch {
+    return 0;
+  }
+  if (names.length <= keep) return 0;
+  const aged = await Promise.all(
+    names.map(async (name) => ({ name, mtime: (await fs.stat(path.join(dir, name))).mtimeMs })),
+  );
+  aged.sort((a, b) => b.mtime - a.mtime);
+  const stale = aged.slice(keep);
+  await Promise.all(stale.map((entry) => fs.rm(path.join(dir, entry.name), { force: true })));
+  return stale.length;
 }
 
 function resolveInside(root: string, relativePath: string): string {
@@ -84,6 +113,7 @@ export async function createFileCheckpoint({
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   checkpoint.snapshotRef = path.join(dir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
   await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await pruneCheckpoints(dir);
   return checkpoint;
 }
 
@@ -125,6 +155,7 @@ export async function createCheckpointFromSnapshots({
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   checkpoint.snapshotRef = path.join(dir, `${checkpoint.id.replace(/[:/]/g, '-')}.json`);
   await fs.writeFile(checkpoint.snapshotRef, JSON.stringify(checkpoint, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await pruneCheckpoints(dir);
   return checkpoint;
 }
 

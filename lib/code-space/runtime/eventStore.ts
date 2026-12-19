@@ -86,12 +86,21 @@ async function readJsonl(filePath: string): Promise<StoredAgentEvent[]> {
   }
 }
 
+/** Runs whose last sequence number is kept in memory. */
+const SEQUENCE_CACHE_RUNS = 256;
+
 export class JsonlEventStore implements EventStore {
   private readonly subscribers = new Map<string, Set<EventSubscriber>>();
+  /** Last sequence per run, least recently used first. Bounded: a run evicted from here is read back from its file. */
   private readonly sequences = new Map<string, number>();
   private readonly queues = new Map<string, Promise<unknown>>();
 
   constructor(private readonly root = storeRoot()) {}
+
+  /** How many runs the sequence cache holds right now. Used by tests to check the bound. */
+  sequenceCacheSize(): number {
+    return this.sequences.size;
+  }
 
   /**
    * Appends for one run are serialised: two concurrent appends on a cold cache both read the same last
@@ -117,7 +126,14 @@ export class JsonlEventStore implements EventStore {
       payload: redactSecrets(event.payload) as TPayload,
       sequence: current + 1,
     };
+    // Re-insert so the most recently used run is last, then drop the least recently used beyond the bound (audit F22).
+    this.sequences.delete(runId);
     this.sequences.set(runId, stored.sequence);
+    while (this.sequences.size > SEQUENCE_CACHE_RUNS) {
+      const oldest = this.sequences.keys().next().value;
+      if (oldest === undefined) break;
+      this.sequences.delete(oldest);
+    }
     // A crash mid-append leaves a line with no end. Starting this event on a new line keeps it readable (audit F4).
     const prefix = (await endsWithTornLine(this.fileForRun(runId))) ? '\n' : '';
     await fs.appendFile(this.fileForRun(runId), `${prefix}${JSON.stringify(stored)}\n`, 'utf8');

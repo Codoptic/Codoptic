@@ -476,3 +476,15 @@ Tests: `__tests__/mcpRemoteConnect.test.ts` (6). The connect function and route 
 
 Not done: a button in the interface that calls the connect route; showing the configuration findings from `loadMcpServers`.
 
+
+### Long-horizon durability, group B remainders (checkpoints, event list, sequence cache)
+
+Source: `research_notes/Long horizon durability/audit_mission_durability.md` sections 3 to 7.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| B-F12 | Checkpoints lived in `$TMPDIR`, with no cap. The OS may purge it, which makes undo fail silently. | fixed (test `checkpointStore.test.ts`): snapshots are kept under the state folder (`<state>/_checkpoints`). The newest 200 are kept (set `CODE_SPACE_CHECKPOINT_KEEP` to change it), and the rest are removed when a new one is written. Snapshots already in `$TMPDIR` can no longer be loaded: the reference check refuses them. |
+| B-F11 | `GET /runs/{id}/events` returned the whole run in one body. | fixed (test `eventPaging.test.ts`): `?after=<sequence>&limit=<n>`; the default page is 500 events and the cap is 2000. The response keeps `events` and adds `hasMore` and `nextAfter`. No client in the repository calls this route. |
+| B-F22 | The per-run sequence map in the event store was never cleared. | fixed (test `eventSequenceCache.test.ts`): the map holds the 256 most recently used runs. An evicted run's next number is read from its file, so there is no gap. |
+
+Not done: the whole-file rewrite debounce (F4), the event log rotation, and the rewind snapshot containment check (F16).
