@@ -492,6 +492,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
       inputSchema: objectSchema(
         {
           role: { type: 'string' },
+          agent: { type: 'string' },
           task: { type: 'string' },
           allowedTools: { type: 'array', items: { type: 'string' } },
           disallowedTools: { type: 'array', items: { type: 'string' } },
@@ -499,7 +500,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
           readOnly: { type: 'boolean' },
           maxToolCalls: { type: 'number' },
         },
-        ['role', 'task'],
+        ['task'],
       ),
       riskLevel: 'safe',
       permission: 'auto',

@@ -72,18 +72,17 @@ describe('disallowedTools', () => {
   it('removes a tool from a helper even when its role would allow it, and refuses the call at dispatch', async () => {
     const offered: string[][] = [];
     mockedTurn.mockImplementation(async (...args: unknown[]) => {
-      offered.push(((args[0] as { tools?: Array<{ name: string }> })?.tools ?? []).map((tool) => tool.name));
+      offered.push(((args[2] as Array<{ name: string }> | undefined) ?? []).map((tool) => tool.name));
       return offered.length === 1
         ? turn({ toolCalls: [{ id: 'w', name: 'create_files', input: { files: [{ path: 'nope.txt', content: 'x', reason: 't' }] } }] })
         : finish();
     });
     await new SubagentRunner(parent(), session, 'demo').spawn({ role: 'implementer', task: 'write', readOnly: false, disallowedTools: ['create_files', 'run_command'] });
     expect(existsSync(path.join(repo, 'nope.txt'))).toBe(false);
-    if (offered[0]?.length) {
-      expect(offered[0]).not.toContain('create_files');
-      expect(offered[0]).not.toContain('run_command');
-      expect(offered[0]).toContain('attempt_completion');
-    }
+    expect(offered[0]?.length).toBeGreaterThan(0);
+    expect(offered[0]).not.toContain('create_files');
+    expect(offered[0]).not.toContain('run_command');
+    expect(offered[0]).toContain('attempt_completion');
   });
 
   it('never removes attempt_completion, so a helper can always finish', async () => {

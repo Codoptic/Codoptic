@@ -2,13 +2,15 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
 import { safeReadTextFile } from './repoMap';
+import { scanProjectAgents } from './customAgents';
+import { scanProjectCommands } from './customCommands';
 import { scanProjectSkills } from './skillLoader';
 import { instructionHash, isWorkspaceTrusted } from './workspaceTrust';
 
 export interface LoadedInstruction {
   path: string;
   precedence: number;
-  /** Skill files share the trust unit with instructions but are never shown as instructions (Phase 1). */
+  /** Skill and command files share the trust unit with instructions but are never shown as instructions (Phase 1). */
   kind?: 'instruction' | 'skill';
   summary: string;
   content: string;
@@ -40,6 +42,14 @@ export class InstructionLoader {
     // Project skill files join the trust unit: a change to one re-asks for trust, like a change to an instruction file.
     for (const skill of (await scanProjectSkills(root)).files) {
       loaded.push({ path: skill.path, precedence: 40, summary: skill.description, content: skill.content, kind: 'skill' });
+    }
+    // So do the repository's custom commands: a command is a prompt the user runs, and changing one asks again.
+    for (const command of (await scanProjectCommands(root)).files) {
+      loaded.push({ path: command.path, precedence: 41, summary: command.description, content: command.content, kind: 'skill' });
+    }
+    // And its custom agents: an agent file is instructions for a helper, so changing one asks again.
+    for (const agent of (await scanProjectAgents(root)).files) {
+      loaded.push({ path: agent.path, precedence: 42, summary: agent.description, content: agent.content, kind: 'skill' });
     }
     if (!loaded.length) return loaded;
     const trusted = await isWorkspaceTrusted(root, instructionHash(loaded));

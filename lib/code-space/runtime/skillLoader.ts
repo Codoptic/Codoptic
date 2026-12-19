@@ -48,10 +48,10 @@ async function isRealDirectory(target: string): Promise<'directory' | 'absent' |
   }
 }
 
-type BoundedRead = { ok: true; text: string } | { ok: false; reason: string };
+export type BoundedRead = { ok: true; text: string } | { ok: false; reason: string };
 
 /** Opens without following a final symlink, then checks the descriptor's own size and content. */
-async function readSkillFileBounded(filePath: string): Promise<BoundedRead> {
+export async function readSkillFileBounded(filePath: string): Promise<BoundedRead> {
   let handle: Awaited<ReturnType<typeof fs.open>>;
   try {
     handle = await fs.open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

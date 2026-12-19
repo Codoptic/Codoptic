@@ -75,6 +75,7 @@ export type AgentEventType =
   | 'knowledge_graph.building'
   | 'knowledge_graph.ready'
   | 'knowledge_graph.failed'
+  | 'command.expanded'
   | 'hooks.invalid'
   | 'hooks.not_run'
   | 'hook.feedback'

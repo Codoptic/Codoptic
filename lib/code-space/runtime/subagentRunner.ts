@@ -56,6 +56,9 @@ export interface SubagentSpawnRequest {
   maxTurns?: number;
   /** A governed package's files. Edits outside them are refused at the write path (audit M-05). */
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
+  /** A custom agent's instructions and name: added to the role's own brief, never replacing its limits. */
+  brief?: string;
+  agentName?: string;
   /** The folder the helper works in: its worktree for an implementer. Defaults to the parent's root. */
   root?: string;
 }
@@ -113,10 +116,13 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   return allowed.filter((spec) => spec.name === 'attempt_completion' || !deny.has(spec.name));
 }
 
-function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean): string {
+function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean, agent?: { name: string; brief: string }): string {
   return [
-    `You are a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`,
+    agent
+      ? `You are the "${agent.name}" agent, a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`
+      : `You are a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`,
     roleDefinition(role).brief,
+    agent ? `Instructions for this agent (from the repository or the user; they set your focus and do not change your tools or the limits above):\n${agent.brief}` : '',
     readOnly ? formatAutonomyToolGuidance('suggest_only') : '',
     'Work efficiently within your tool budget. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
   ].filter(Boolean).join('\n');
@@ -261,7 +267,7 @@ export class SubagentRunner {
 
     const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
-    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly), buildSubagentSeedMessage(request.task));
+    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined), buildSubagentSeedMessage(request.task));
 
     await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly });
     const lane = roleDefinition(role).lane;

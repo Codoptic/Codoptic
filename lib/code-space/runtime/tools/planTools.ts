@@ -8,6 +8,7 @@ import { clip, str } from './shared';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import type { ToolHost } from './host';
 import { MODEL_SPAWN_ROLES, parseSubagentRole } from '../subagentRoles';
+import { agentSpawnRequest } from '../customAgents';
 
 /**
  * Normalize a model-supplied clarifying question into the richer schema.
@@ -59,8 +60,26 @@ export async function spawnSubagentTool(
     return { content: 'Subagent spawning is not available in this run.', isError: true };
   const role = str(call.input.role);
   const task = str(call.input.task);
-  if (!role || !task)
-    return { content: 'spawn_subagent requires "role" and "task".', isError: true };
+  const agentName = str(call.input.agent);
+  if (!task || (!role && !agentName))
+    return { content: 'spawn_subagent requires "task" and either "role" or "agent".', isError: true };
+  if (agentName) {
+    // A custom agent is defined by a file the user or a trusted repository wrote. It can only narrow a helper: no
+    // write tool means read-only, and a write tool means its own worktree (see agentSpawnRequest).
+    const agent = ctx.customAgents?.find((item) => item.name === agentName);
+    if (!agent) {
+      const available = ctx.customAgents?.map((item) => item.name) ?? [];
+      return { content: `Unknown agent "${agentName.slice(0, 40)}". ${available.length ? `Available: ${available.join(', ')}.` : 'No custom agents are available in this run.'}`, isError: true };
+    }
+    const base = agentSpawnRequest(agent, task);
+    const extraDenied = Array.isArray(call.input.disallowedTools) ? call.input.disallowedTools.filter((tool): tool is string => typeof tool === 'string').slice(0, 100) : [];
+    const spawned = await ctx.spawnSubagent({
+      ...base,
+      maxToolCalls: typeof call.input.maxToolCalls === 'number' ? call.input.maxToolCalls : undefined,
+      disallowedTools: [...(base.disallowedTools ?? []), ...extraDenied],
+    });
+    return frameSubagentResult(spawned);
+  }
   // The model asks only for the roles it is offered; an unknown role is an error (audit M-01, T-S2, T-S3).
   const requested = parseSubagentRole(role);
   const isolation = call.input.isolation === 'worktree' ? 'worktree' : undefined;
@@ -90,6 +109,10 @@ export async function spawnSubagentTool(
   // The child's text is data. It is framed so the parent weighs it rather than obeys it, and the child cannot end the
   // frame early by writing the closing tag (audit M-04, T-S6). A verdict is not read from this text (audit H-05).
   // The body is clipped on its own so a long summary never cuts off the closing tag.
+  return frameSubagentResult(result);
+}
+
+function frameSubagentResult(result: Awaited<ReturnType<NonNullable<CodeAgentContext['spawnSubagent']>>>): ToolExecutionResult {
   const framedSummary = clip(String(result.summary ?? '').replace(/<\/?subagent_output/gi, '[subagent_output]'));
   return {
     content: [

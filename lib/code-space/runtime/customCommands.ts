@@ -1,0 +1,233 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readSkillFileBounded } from './skillLoader';
+
+/**
+ * Custom slash commands: `.codoptic/commands/<name>.md` is a prompt template the user runs as `/<name> arguments`.
+ *
+ * A project's commands come from a repository, so they are trusted exactly like its instruction files: they apply only
+ * in a trusted workspace, and they are part of the trust unit, so changing one asks again. The user's own commands live
+ * in `~/.codoptic/commands` and need no trust. A command is only a prompt. It grants no tool, so an `allowed-tools` line
+ * in its frontmatter is ignored. Files are opened without following a symlink and are size and binary checked.
+ */
+
+export const PROJECT_COMMAND_DIR = '.codoptic/commands';
+export const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+export const MAX_COMMANDS_PER_ORIGIN = 64;
+/** The longest prompt a command may expand to. */
+export const MAX_EXPANDED_CHARS = 32_000;
+const DESCRIPTION_CHARS = 160;
+
+export function userCommandsRoot(): string {
+  return path.join(os.homedir(), '.codoptic', 'commands');
+}
+
+export interface CustomCommand {
+  name: string;
+  origin: 'project' | 'user';
+  description: string;
+  argumentHint?: string;
+  body: string;
+  path: string;
+}
+
+export interface ProjectCommandFile {
+  name: string;
+  path: string;
+  content: string;
+  description: string;
+}
+
+export type ParsedCommand = { ok: true; description: string; argumentHint?: string; body: string } | { ok: false; reason: string };
+
+function unquote(value: string): string {
+  const quote = value[0];
+  return (quote === '"' || quote === "'") && value.length >= 2 && value.endsWith(quote) ? value.slice(1, -1) : value;
+}
+
+function oneLine(text: string, max = DESCRIPTION_CHARS): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').replace(/^[#\s]+/, '').trim();
+  return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat;
+}
+
+export function parseCommandFile(text: string): ParsedCommand {
+  const normalised = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  let body = normalised;
+  let description = '';
+  let argumentHint: string | undefined;
+  if (normalised.startsWith('---\n')) {
+    const lines = normalised.split('\n');
+    const close = lines.indexOf('---', 1);
+    if (close < 0) return { ok: false, reason: 'frontmatter is not closed by a --- line' };
+    for (const line of lines.slice(1, close)) {
+      const match = /^([a-z][a-z-]*):\s*(.*)$/.exec(line);
+      if (!match) continue;
+      const value = unquote((match[2] ?? '').trim());
+      if (match[1] === 'description') description = oneLine(value);
+      else if (match[1] === 'argument-hint') argumentHint = oneLine(value, 80) || undefined;
+    }
+    body = lines.slice(close + 1).join('\n');
+  }
+  if (!body.trim()) return { ok: false, reason: 'the command has no prompt text' };
+  if (!description) description = oneLine(body.split('\n').find((line) => line.trim()) ?? '');
+  return { ok: true, description, ...(argumentHint ? { argumentHint } : {}), body };
+}
+
+/** Words split on spaces, with "double" or 'single' quotes keeping a group together. An unclosed quote runs to the end. */
+export function splitArguments(args: string): string[] {
+  const words: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  let started = false;
+  for (const char of args) {
+    if (quote) {
+      if (char === quote) quote = null;
+      else current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (/\s/.test(char)) {
+      if (started || current) words.push(current);
+      current = '';
+      started = false;
+    } else {
+      current += char;
+    }
+  }
+  if (started || current) words.push(current);
+  return words;
+}
+
+/** Fill `$ARGUMENTS` and `$1` to `$9`. A template that uses neither gets the arguments appended, so they are not lost. */
+export function renderCommand(body: string, args: string): string {
+  const trimmed = args.trim();
+  const words = splitArguments(trimmed);
+  const uses = /\$(?:ARGUMENTS|[1-9])/.test(body);
+  const filled = body.replace(/\$(ARGUMENTS|[1-9])/g, (_all, key: string) => (key === 'ARGUMENTS' ? trimmed : words[Number(key) - 1] ?? ''));
+  return !uses && trimmed ? `${filled}\n\nARGUMENTS: ${trimmed}` : filled;
+}
+
+/**
+ * The markdown files in one folder, each checked the same way: a valid lowercase name, a regular file (never a
+ * symlink), within the size and binary limits, and accepted by `parse`. Bad files are reported, not thrown.
+ */
+export async function scanMarkdownDir(
+  dir: string,
+  label: string,
+  findings: string[],
+  noun: string,
+  parse: (text: string) => { ok: true; description: string } | { ok: false; reason: string },
+): Promise<ProjectCommandFile[]> {
+  let entries;
+  try {
+    const stat = await fs.lstat(dir);
+    if (!stat.isDirectory()) {
+      findings.push(`${label}: not a real folder (a symlink is refused)`);
+      return [];
+    }
+    entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));
+  } catch {
+    return [];
+  }
+  const out: ProjectCommandFile[] = [];
+  for (const entry of entries) {
+    if (!entry.name.toLowerCase().endsWith('.md')) continue;
+    const name = entry.name.slice(0, -3);
+    const where = `${label}/${entry.name}`;
+    if (!COMMAND_NAME_PATTERN.test(name)) {
+      findings.push(`${where}: "${name.slice(0, 40)}" is not a valid ${noun} name (lowercase letters, digits and hyphens, starting with a letter)`);
+      continue;
+    }
+    if (entry.isSymbolicLink() || !entry.isFile()) {
+      findings.push(`${where}: not a regular file (a symlink is refused)`);
+      continue;
+    }
+    if (out.length >= MAX_COMMANDS_PER_ORIGIN) {
+      findings.push(`${label}: more than ${MAX_COMMANDS_PER_ORIGIN} ${noun}s; the rest are ignored`);
+      break;
+    }
+    const read = await readSkillFileBounded(path.join(dir, entry.name));
+    if (!read.ok) {
+      findings.push(`${where}: ${read.reason}`);
+      continue;
+    }
+    const parsed = parse(read.text);
+    if (!parsed.ok) {
+      findings.push(`${where}: ${parsed.reason}`);
+      continue;
+    }
+    out.push({ name, path: where, content: read.text, description: parsed.description });
+  }
+  return out;
+}
+
+/** The repository's command files: both the trust hash and, once trusted, the commands are built from this. */
+export async function scanProjectCommands(projectRoot: string): Promise<{ files: ProjectCommandFile[]; findings: string[] }> {
+  const findings: string[] = [];
+  const parent = await fs.lstat(path.join(projectRoot, '.codoptic')).catch(() => null);
+  if (parent && !parent.isDirectory()) return { files: [], findings: ['.codoptic: not a real folder (a symlink is refused)'] };
+  const files = await scanMarkdownDir(path.join(projectRoot, PROJECT_COMMAND_DIR), PROJECT_COMMAND_DIR, findings, 'command', parseCommandFile);
+  return { files, findings };
+}
+
+function toCommand(file: ProjectCommandFile, origin: 'project' | 'user'): CustomCommand {
+  const parsed = parseCommandFile(file.content);
+  const body = parsed.ok ? parsed.body : '';
+  return { name: file.name, origin, description: file.description, ...(parsed.ok && parsed.argumentHint ? { argumentHint: parsed.argumentHint } : {}), body, path: file.path };
+}
+
+export interface CommandOptions {
+  projectRoot: string;
+  projectTrusted: boolean;
+  userRoot: string;
+}
+
+/** The commands the user may run. An untrusted workspace contributes none; a project command shadows a user one. */
+export async function resolveCommands(options: CommandOptions): Promise<{ commands: CustomCommand[]; findings: string[] }> {
+  const findings: string[] = [];
+  const project = options.projectTrusted ? await scanProjectCommands(options.projectRoot) : { files: [], findings: [] };
+  findings.push(...project.findings);
+  const user = await scanMarkdownDir(options.userRoot, '~/.codoptic/commands', findings, 'command', parseCommandFile);
+  const commands = project.files.map((file) => toCommand(file, 'project'));
+  const taken = new Set(commands.map((command) => command.name));
+  for (const file of user) {
+    if (taken.has(file.name)) {
+      findings.push(`${file.name}: user command is shadowed by the project command of the same name`);
+      continue;
+    }
+    commands.push(toCommand(file, 'user'));
+  }
+  return { commands, findings };
+}
+
+export interface CommandListing {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  origin: 'project' | 'user';
+}
+
+/** What a command picker shows: names and hints, never the prompt text. */
+export async function listCommandsForRun(options: CommandOptions): Promise<CommandListing[]> {
+  const { commands } = await resolveCommands(options);
+  return commands
+    .map((command) => ({ name: command.name, description: command.description, ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}), origin: command.origin }))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+/** `/name args` becomes the command's filled template. Anything that is not exactly a known command stays as typed. */
+export async function expandSlashCommand(
+  text: string,
+  options: CommandOptions,
+): Promise<{ command: string; origin: 'project' | 'user'; expanded: string } | null> {
+  const match = /^\/([a-z][a-z0-9-]{0,63})(?=\s|$)([\s\S]*)$/.exec(text.trim());
+  if (!match) return null;
+  const name = match[1] ?? '';
+  const { commands } = await resolveCommands(options);
+  const found = commands.find((command) => command.name === name);
+  if (!found) return null;
+  const expanded = renderCommand(found.body, match[2] ?? '').slice(0, MAX_EXPANDED_CHARS);
+  return { command: name, origin: found.origin, expanded };
+}

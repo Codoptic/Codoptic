@@ -35,6 +35,7 @@ import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, unrunHookEvents } from './userHooks';
+import { expandSlashCommand, userCommandsRoot } from './customCommands';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
@@ -114,10 +115,21 @@ export class AgentRuntime implements RuntimeHost {
     const combinedSignal = composeAbortSignals(signal, abort.signal);
     let state = createRunState(runId);
     const projectId = request.projectName;
+    // `/name args` runs the user's custom command: the model gets its filled template. A repository's commands apply only
+    // in a trusted workspace. A failure to read them never stops the run; the text is then sent as typed.
+    const slash = await (async () => {
+      try {
+        const projectTrusted = (await this.instructions.loadProjectInstructions(root)).some((item) => item.trusted === true);
+        return await expandSlashCommand(latestUserMessage.content, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot() });
+      } catch {
+        return null;
+      }
+    })();
+    const userText = slash ? slash.expanded : latestUserMessage.content;
     const prompt =
       mode === 'plan'
-        ? findOriginalPlanPrompt(request.messages, latestUserMessage.content)
-        : latestUserMessage.content;
+        ? findOriginalPlanPrompt(request.messages, userText)
+        : userText;
     const buildPlanPath = extractBuildPlanPath(latestUserMessage.content);
     // An answer to a paused plan's questions belongs to Plan mode. In another mode it would start a fresh
     // run and drop the paused plan, so it is refused with a pointer back (audit AU-3).
@@ -177,6 +189,7 @@ export class AgentRuntime implements RuntimeHost {
     try {
       await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
       await emitRuntime('run.started', { projectName: request.projectName });
+      if (slash) await emitRuntime('command.expanded', { command: slash.command, origin: slash.origin, promptChars: slash.expanded.length });
       // Say what protects the shell, so nobody has to guess on a system where it cannot be applied.
       const sandbox = sandboxStatus();
       await emit({ type: 'agent_status', status: { id: `status:${runId}:sandbox`, title: sandbox.summary, phase: 'setup', status: sandbox.active ? 'success' : 'warning', createdAt: Date.now() } });

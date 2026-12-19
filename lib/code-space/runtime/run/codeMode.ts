@@ -31,6 +31,7 @@ import { TodoBoard } from '../todoBoard';
 import { runFolderName } from '../runFolderName';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadUserHooks } from '../userHooks';
+import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
 import { createHash } from 'node:crypto';
 import { ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
@@ -313,6 +314,11 @@ async function runCode(
     mission: request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: budget.max, ...missionLimitsFromEnv() } } : undefined,
   };
 
+  // The user's and a trusted repository's custom agents. A failure to read them never stops the run.
+  const customAgents = await resolveAgents({ projectRoot: root, projectTrusted: loadedInstructions.some((item) => item.trusted === true), userRoot: userAgentsRoot() })
+    .then((resolved) => resolved.agents)
+    .catch(() => []);
+  ctx.customAgents = customAgents;
   const subagentRunner = new SubagentRunner(ctx, session, request.projectName);
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
   ctx.persistWorkGraph = async (packages) => {
@@ -399,6 +405,7 @@ async function runCode(
     loadedInstructions.some((item) => item.trusted === true),
     diskSkills,
     mcpNames.filter((name) => !preloaded.includes(name)),
+    agentIndexLines(customAgents),
   );
   const priorThread = request.sessionId
     ? await loadSessionThread(

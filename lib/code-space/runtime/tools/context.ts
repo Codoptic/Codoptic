@@ -158,5 +158,7 @@ export interface CodeAgentContext {
   allowedToolNames?: ReadonlySet<string>;
   onBeforeCompact?: () => Promise<void>;
   userHooks?: import('../userHooks').UserHooksConfig;
+  /** The custom agents the model may start with spawn_subagent {agent}. Set in a trusted workspace. */
+  customAgents?: import('../customAgents').CustomAgent[];
   planSnapshotHash?: string;
 }
