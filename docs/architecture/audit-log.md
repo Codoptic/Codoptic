@@ -20,7 +20,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | SEC-2 | `.git/`, `.ssh/`, `.aws/`, `.gnupg/` were readable by `read_file` | fixed (test) |
 | AUT-1 | Unrecognised `CODE_SPACE_MAX_AUTONOMY` (a typo) fell back to `full_access_local` | fixed (test); changed a previously tested decision, now fails closed to `suggest_only` |
 | AUT-2 | `organization_policy` is never clamped by the ceiling, so a client can ask for it under `suggest_only` | open: documented as intentional in autonomyCeiling.ts; the user should confirm |
-| API-5 | `agent/route.ts`: client `apiKey` with an arbitrary `endpoint` (server-side requests to loopback or LAN) | open (needs an endpoint allow-list; design choice) |
+| API-5 | `agent/route.ts`: client `apiKey` with an arbitrary `endpoint` (server-side requests to loopback or LAN) | fixed (no test yet): link-local and cloud-metadata endpoints are refused; loopback and LAN stay allowed for local models, per the local-only decision |
 | API-6 | No concurrency cap per user on runs; `toolBudget` up to 500 | open |
 | API-7 | No request-body size cap on agent, patches, files, steer routes | open (UNVERIFIED: Next default cap) |
 | API-8 | Raw Node errors with absolute paths returned (files, project file routes) | open |

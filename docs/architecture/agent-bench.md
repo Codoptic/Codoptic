@@ -73,6 +73,19 @@ Each gap observed in the baseline, its cause, and the change that addresses it.
 | Question still answered from a default after the importer note (answer-question, main-b55467b, 2/4) | The first message showed the 5-line caller as a skeleton (`get(url) { ... }`), so the model believed it had seen the file; `attempts: 5` was in the omitted body | A file that fits its budget is shown whole, and each file is labelled whole or skeleton |
 | Chat full of runtime statuses | Progress titles were shown as assistant text | Compact tool lines; statuses in a collapsed Run details panel (ADR-10) |
 
+## Side-by-side (G7)
+
+The same 13 tasks, fixtures and hidden graders, run through each product that can be driven headless on this machine. `scripts/agent-bench/compare-claude-code.ts` runs `claude -p` in each task's fixture folder with `--permission-mode acceptEdits`, and writes `scripts/agent-bench/results/claude-code.json`.
+
+| Product | Status | Passed | Reported cost | Notes |
+|---|---|---|---|---|
+| Claude Code 2.1.304 (`claude -p`, default Claude login) | Measured, one attempt per task | 13/13 | $2.24 total | Median 13 s per task (range 8 to 40 s); tool calls 2 to 9. The CLI prints SessionStart hook output from the user's global plugins into the stream; the parser ignores it. |
+| Codoptic (`main-e3fd1d8-frcode`) | Measured, see Results | see Results | model spend on FreeRouter | Same tasks, same graders. |
+| OpenCode | Unmeasured | — | — | Not installed on this machine. Installing it needs the user's approval. |
+| Cursor | Unmeasured | — | — | The `cursor` launcher is present, but there is no headless agent (`cursor-agent`) to drive the tasks. |
+
+The Claude Code run is one attempt per task, so it shows the direction only. The G1 bar (5 of 5 repeats per task) applies to Codoptic, not to this baseline.
+
 ## Open
 
 - A traced run of feature-json-format showed the remaining edit errors come from the test-writer helper (a foreign `write` tool, flat `create_files` arguments, and one syntax pre-validation rejection). The first two are fixed; the third is feedback the helper acted on.
