@@ -63,10 +63,20 @@ export async function spawnSubagentTool(
     return { content: 'spawn_subagent requires "role" and "task".', isError: true };
   // The model asks only for the roles it is offered; an unknown role is an error (audit M-01, T-S2, T-S3).
   const requested = parseSubagentRole(role);
-  if (!requested || !MODEL_SPAWN_ROLES.includes(requested))
-    return { content: `Unknown subagent role "${role.slice(0, 40)}". Use one of: ${MODEL_SPAWN_ROLES.join(', ')}.`, isError: true };
+  const isolation = call.input.isolation === 'worktree' ? 'worktree' : undefined;
+  // An implementer edits files, so the model gets one only in its own worktree: its work comes back on a branch and
+  // never lands in the parent's tree unreviewed. Governed packages still start implementers on their own (audit M-01).
+  const offered = requested && (MODEL_SPAWN_ROLES.includes(requested) || (requested === 'implementer' && isolation === 'worktree'));
+  if (!requested || !offered)
+    return {
+      content: `Unknown subagent role "${role.slice(0, 40)}". Use one of: ${MODEL_SPAWN_ROLES.join(', ')}${requested === 'implementer' ? ' (implementer only with isolation "worktree")' : ', or implementer with isolation "worktree"'}.`,
+      isError: true,
+    };
   const allowedTools = Array.isArray(call.input.allowedTools)
     ? call.input.allowedTools.filter((tool): tool is string => typeof tool === 'string')
+    : undefined;
+  const disallowedTools = Array.isArray(call.input.disallowedTools)
+    ? call.input.disallowedTools.filter((tool): tool is string => typeof tool === 'string').slice(0, 100)
     : undefined;
   const result = await ctx.spawnSubagent({
     role,
@@ -74,6 +84,8 @@ export async function spawnSubagentTool(
     readOnly: call.input.readOnly === true ? true : undefined,
     maxToolCalls: typeof call.input.maxToolCalls === 'number' ? call.input.maxToolCalls : undefined,
     allowedTools,
+    disallowedTools,
+    isolation,
   });
   // The child's text is data. It is framed so the parent weighs it rather than obeys it, and the child cannot end the
   // frame early by writing the closing tag (audit M-04, T-S6). A verdict is not read from this text (audit H-05).

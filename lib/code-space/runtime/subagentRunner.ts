@@ -26,6 +26,7 @@ import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
+import { addWorktree, handOffWorktree, removeWorktree } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
@@ -42,6 +43,13 @@ export interface SubagentSpawnRequest {
   role: string;
   task: string;
   allowedTools?: string[];
+  /** Tools the helper may not use, even if its role would allow them. attempt_completion is never removed. */
+  disallowedTools?: string[];
+  /**
+   * "worktree": the helper works in its own copy of the last commit and its changes come back on a branch, so it cannot
+   * clash with the parent or other helpers. Ignored for a read-only helper, which changes nothing.
+   */
+  isolation?: 'worktree';
   readOnly?: boolean;
   maxToolCalls?: number;
   /** Model round-trips allowed; defaults to twice the tool budget plus four. */
@@ -62,6 +70,9 @@ export interface SubagentResult {
   limitReached?: boolean;
   /** A critic's verdict, from record_verdict only. Undefined when none was recorded (audit H-05). */
   verdict?: RecordedVerdict;
+  /** An isolated helper's work: the branch that holds it and the files it changed. */
+  branch?: string;
+  changedFiles?: string[];
 }
 
 const AUTONOMY_RANK: Record<string, number> = {
@@ -83,7 +94,7 @@ function specByName(name: string): ToolSpec | undefined {
 }
 
 /** Role-scoped tool allow-list. Read-only roles never receive mutating tools. */
-function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[]): ToolSpec[] {
+function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[], disallowedTools?: string[]): ToolSpec[] {
   const readSpecs = CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name));
   const completion = specByName('attempt_completion');
   const definition = roleDefinition(role);
@@ -96,11 +107,10 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   }
   if (completion) specs.push(completion);
   if (definition.criticVerdict) specs.push(CRITIC_VERDICT_SPEC);
-  if (allowedTools?.length) {
-    const allow = new Set([...allowedTools, 'attempt_completion']);
-    return specs.filter((spec) => allow.has(spec.name));
-  }
-  return specs;
+  const allowed = allowedTools?.length ? specs.filter((spec) => new Set([...allowedTools, 'attempt_completion']).has(spec.name)) : specs;
+  if (!disallowedTools?.length) return allowed;
+  const deny = new Set(disallowedTools);
+  return allowed.filter((spec) => spec.name === 'attempt_completion' || !deny.has(spec.name));
 }
 
 function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean): string {
@@ -185,14 +195,31 @@ export class SubagentRunner {
       };
     }
     const readOnly = request.readOnly ?? READ_ONLY_ROLES.includes(role);
-    const tools = resolveRoleTools(role, readOnly, request.allowedTools);
+    const tools = resolveRoleTools(role, readOnly, request.allowedTools, request.disallowedTools);
+    // An isolated helper works in its own worktree. It is made first, so a repository that cannot make one is said so
+    // before any model call is spent.
+    const isolated = request.isolation === 'worktree' && !readOnly && !request.root;
+    let isolation: { id: string; path: string } | null = null;
+    if (isolated) {
+      const id = `helper-${this.parentCtx.runId.replace(/[^A-Za-z0-9]/g, '').slice(0, 16)}-${this.spawned}-${Date.now().toString(36)}`;
+      const made = addWorktree(this.parentCtx.root, id);
+      if (!made.ok) {
+        return {
+          role,
+          summary: `Could not make a worktree: isolation "worktree" needs a git repository with at least one commit (${made.output.split('\n')[0]?.slice(0, 160) ?? 'git failed'}). Run the helper without isolation, or commit first.`,
+          success: false,
+          toolCalls: 0,
+        };
+      }
+      isolation = { id, path: made.path };
+    }
     const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? 14));
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
     const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
 
     const childCtx: CodeAgentContext = {
-      root: request.root ?? this.parentCtx.root,
+      root: isolation?.path ?? request.root ?? this.parentCtx.root,
       ownership: request.ownership,
       runId: this.parentCtx.runId,
       projectId: this.parentCtx.projectId,
@@ -247,15 +274,35 @@ export class SubagentRunner {
     };
     // The child's edits are on disk whether or not its run finishes, so they are merged in a finally (audit F6).
     let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
+    let handoff: ReturnType<typeof handOffWorktree> | null = null;
     try {
       result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
     } finally {
-      this.mergeChild(childCtx);
+      // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
+      // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
+      if (isolation) {
+        try {
+          handoff = handOffWorktree(this.parentCtx.root, isolation.id, `codoptic/${isolation.id}`, `Helper ${role}: ${request.task.split('\n')[0] ?? ''}`);
+        } catch {
+          removeWorktree(this.parentCtx.root, isolation.id);
+        }
+      } else {
+        this.mergeChild(childCtx);
+      }
     }
     const success = result.success !== false;
-    const summary = success
+    let summary = success
       ? sanitizeAgentDisplayText(result.summary) || result.summary
       : sanitizeAgentDisplayText(`Subagent failed: ${role}: ${result.summary}`) || sanitizeAgentDisplayText(result.summary) || result.summary;
+    if (isolation) {
+      if (handoff?.branch) {
+        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
+      } else if (handoff?.problem) {
+        summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
+      } else {
+        summary += '\n\nThis helper worked in its own copy and changed no files.';
+      }
+    }
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary });
 
     return {
@@ -266,6 +313,7 @@ export class SubagentRunner {
       advisory: readOnly,
       limitReached: result.stopReason === 'turns_exhausted',
       verdict: childCtx.recordedVerdict,
+      ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
     };
   }
 }

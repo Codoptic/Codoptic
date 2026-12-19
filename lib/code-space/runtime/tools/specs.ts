@@ -489,11 +489,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        role: { type: 'string', enum: [...MODEL_SPAWN_ROLES] },
+        role: { type: 'string', enum: [...MODEL_SPAWN_ROLES, 'implementer'], description: 'implementer writes code, and only runs with isolation "worktree".' },
         task: { type: 'string' },
         readOnly: { type: 'boolean' },
         maxToolCalls: { type: 'number' },
         allowedTools: { type: 'array', items: { type: 'string' } },
+        disallowedTools: { type: 'array', items: { type: 'string' }, description: 'Tools this helper may not use, even if its role allows them.' },
+        isolation: { type: 'string', enum: ['worktree'], description: 'worktree: the helper works in its own copy of the last commit (without your uncommitted changes), so it cannot clash with you or other helpers. Its changes come back on a branch for you to merge. Ignored for read-only helpers.' },
       },
       required: ['role', 'task'],
     },
