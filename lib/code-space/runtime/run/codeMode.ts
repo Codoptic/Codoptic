@@ -49,6 +49,7 @@ import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
 import { RunWorker } from '../runWorker';
 import { addWorktree, removeWorktree } from '../worktreeManager';
 import { recordRewindSnapshot } from '../rewindStore';
+import { takeRunSnapshot } from '../snapshots/runSnapshot';
 import { type DelegationReport } from '../delegationPlanner';
 import { savePendingValidation } from '../pendingValidation';
 import { tightenAgentSummary, buildCodeProposalResponse } from '../responsePolicy';
@@ -349,6 +350,9 @@ async function runCode(
   };
   // MCP servers are not offered until a real transport exists (a repo's mcp.json is untrusted).
   // Code mode leaves loopOptions.tools unset: each turn offers the lean core set plus loaded tools.
+  // A whole-tree snapshot of the project before this prompt runs, so a rewind also undoes what the shell changes.
+  // It never delays the run for long, and a project too large to snapshot just runs without one.
+  await takeRunSnapshot(root, runId, prompt, emitRuntime);
   recordRewindSnapshot({
     id: `rewind:${runId}:start`,
     runId,

@@ -1,0 +1,447 @@
+import { spawn } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { HARDENED_GIT_ARGS } from '@/lib/security/gitSafety';
+import { isRealPathInside } from '../filePaths';
+
+/**
+ * Whole-tree snapshots in a shadow git repository (parity: Claude Code checkpoints, OpenCode snapshots).
+ *
+ * The repository lives in the project's state folder, outside the project, and uses the project folder as its work
+ * tree. The project's own `.git` is never read or written. A snapshot is the tree of every file the project's
+ * `.gitignore` does not exclude, so it includes what the shell tool changed, which the per-file checkpoints cannot.
+ *
+ * What is left out, and why: the project's ignored files (build output, dependencies), anything that looks like a secret
+ * (`.env*`, keys), files over a size limit, and nested repositories. A restore never touches those either, because
+ * they are in neither tree. Every capture hashes the work tree into a temporary index, so a file that was ignored
+ * later does not linger in snapshots.
+ *
+ * Safety of a restore: it takes a snapshot first (so the restore can be undone), checks every path before the first
+ * write, replaces a symlink rather than writing through it, and recreates a snapshotted symlink only when it stays
+ * inside the project.
+ */
+export interface SnapshotInfo {
+  /** The commit id: 40 hex characters. */
+  id: string;
+  tree: string;
+  runId?: string;
+  label: string;
+  createdAt: number;
+  files: number;
+  skippedLarge: number;
+}
+
+export type CaptureResult = { ok: true; snapshot: SnapshotInfo } | { ok: false; reason: string };
+export interface RestoreResult {
+  ok: true;
+  restored: string[];
+  deleted: string[];
+  skipped: string[];
+  undoSnapshotId: string;
+}
+export type RestoreOutcome = RestoreResult | { ok: false; reason: string };
+export interface SnapshotChange {
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+}
+
+const ID = /^[0-9a-f]{40}$/;
+const GIT_TIMEOUT_MS = 60_000;
+const DEFAULT_KEEP = 100;
+const DEFAULT_MAX_AGE_DAYS = 30;
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const REF_PREFIX = 'refs/codoptic/snap/';
+
+/** Patterns no snapshot may contain, whatever the project's .gitignore says. */
+const ALWAYS_EXCLUDED = [
+  '.git/', 'node_modules/', '.next/', '__pycache__/', '.venv/', 'venv/', '.DS_Store',
+  '.env', '.env.*', '!.env.example', '!.env.sample', '!.env.template',
+  '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa', 'id_rsa.*', 'id_ed25519', 'id_ed25519.*', '*.keystore', '.npmrc', '.netrc',
+];
+
+function numberFromEnv(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+}
+
+export const maxSnapshotFiles = () => numberFromEnv('CODE_SPACE_SNAPSHOT_MAX_FILES', 30_000);
+export const maxSnapshotFileBytes = () => numberFromEnv('CODE_SPACE_SNAPSHOT_MAX_FILE_BYTES', 5 * 1024 * 1024);
+
+export function snapshotGitDir(root: string): string {
+  return projectStatePath(root, 'snapshots', 'git');
+}
+
+function manifestPath(root: string): string {
+  return projectStatePath(root, 'snapshots', 'manifest.json');
+}
+
+// ---- git ---------------------------------------------------------------------------------------------------------
+
+interface GitOptions {
+  input?: Buffer | string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+}
+
+function runGit(root: string, args: string[], options: GitOptions = {}): Promise<Buffer> {
+  const gitDir = snapshotGitDir(root);
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '',
+    HOME: os.tmpdir(),
+    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_AUTHOR_NAME: 'Codoptic',
+    GIT_AUTHOR_EMAIL: 'snapshots@codoptic.invalid',
+    GIT_COMMITTER_NAME: 'Codoptic',
+    GIT_COMMITTER_EMAIL: 'snapshots@codoptic.invalid',
+    ...(options.env ?? {}),
+  };
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', [...HARDENED_GIT_ARGS, '--git-dir', gitDir, '--work-tree', root, ...args], {
+      cwd: root,
+      env: env as NodeJS.ProcessEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: true,
+    });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`git ${args[0]} timed out`));
+    }, options.timeoutMs ?? GIT_TIMEOUT_MS);
+    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(Buffer.concat(out));
+      else reject(new Error(`git ${args[0]} failed: ${Buffer.concat(err).toString('utf8').trim().split('\n')[0] ?? ''}`));
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(options.input);
+  });
+}
+
+const text = async (root: string, args: string[], options?: GitOptions) => (await runGit(root, args, options)).toString('utf8').trim();
+
+async function ensureRepository(root: string): Promise<void> {
+  const gitDir = snapshotGitDir(root);
+  try {
+    await fs.access(path.join(gitDir, 'HEAD'));
+    return;
+  } catch {
+    // First snapshot of this project.
+  }
+  await fs.mkdir(gitDir, { recursive: true });
+  await runGit(root, ['init', '--quiet']);
+  for (const [key, value] of [
+    ['core.autocrlf', 'false'], ['core.safecrlf', 'false'], ['core.quotepath', 'false'], ['core.symlinks', 'true'], ['core.untrackedCache', 'false'],
+    ['commit.gpgsign', 'false'], ['gc.auto', '0'], ['core.hooksPath', os.devNull],
+  ] as const) await runGit(root, ['config', key, value]);
+  await fs.mkdir(path.join(gitDir, 'info'), { recursive: true });
+  await fs.writeFile(path.join(gitDir, 'info', 'exclude'), `${ALWAYS_EXCLUDED.join('\n')}\n`);
+}
+
+// ---- one capture at a time per project ---------------------------------------------------------------------------
+
+const queues = new Map<string, Promise<unknown>>();
+
+function serialised<T>(root: string, task: () => Promise<T>): Promise<T> {
+  const key = path.resolve(root);
+  const previous = queues.get(key) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  queues.set(key, next.catch(() => undefined));
+  return next;
+}
+
+// ---- manifest ----------------------------------------------------------------------------------------------------
+
+async function readManifest(root: string): Promise<SnapshotInfo[]> {
+  try {
+    const raw = JSON.parse(await fs.readFile(manifestPath(root), 'utf8')) as unknown;
+    return Array.isArray(raw) ? (raw as SnapshotInfo[]).filter((item) => ID.test(String(item?.id))) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeManifest(root: string, items: SnapshotInfo[]): Promise<void> {
+  const file = manifestPath(root);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(temp, JSON.stringify(items));
+  await fs.rename(temp, file);
+}
+
+// ---- hashing the work tree ---------------------------------------------------------------------------------------
+
+interface TreeResult {
+  tree: string;
+  files: number;
+  skippedLarge: number;
+}
+
+/** Hash every file the project does not ignore into a temporary index and write its tree. Nothing is committed. */
+async function hashWorkTree(root: string): Promise<TreeResult | { reason: string }> {
+  const listing = await runGit(root, ['ls-files', '-z', '-o', '--exclude-standard'], { env: { GIT_INDEX_FILE: path.join(snapshotGitDir(root), 'empty-index') } });
+  const candidates = listing.toString('utf8').split('\0').filter(Boolean);
+  if (candidates.length > maxSnapshotFiles()) return { reason: `This project has too many files to snapshot (${candidates.length}; the limit is ${maxSnapshotFiles()}). Raise CODE_SPACE_SNAPSHOT_MAX_FILES or ignore build folders.` };
+  const limit = maxSnapshotFileBytes();
+  const keep: string[] = [];
+  let skippedLarge = 0;
+  let cursor = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = cursor++;
+      if (index >= candidates.length) return;
+      const rel = candidates[index]!;
+      try {
+        const info = await fs.lstat(path.join(root, rel));
+        if (info.isSymbolicLink() || (info.isFile() && info.size <= limit)) keep.push(rel);
+        else if (info.isFile()) skippedLarge += 1;
+      } catch {
+        // Gone while we looked.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 32 }, worker));
+  keep.sort();
+  const indexFile = path.join(snapshotGitDir(root), `index.${process.pid}.${Date.now()}.tmp`);
+  try {
+    if (keep.length) await runGit(root, ['update-index', '--add', '-z', '--stdin'], { input: `${keep.join('\0')}\0`, env: { GIT_INDEX_FILE: indexFile } });
+    const tree = await text(root, ['write-tree'], { env: { GIT_INDEX_FILE: indexFile } });
+    return { tree, files: keep.length, skippedLarge };
+  } finally {
+    await fs.rm(indexFile, { force: true });
+  }
+}
+
+// ---- capture -----------------------------------------------------------------------------------------------------
+
+export async function captureSnapshot(root: string, options: { runId?: string; label: string; now?: number }): Promise<CaptureResult> {
+  return serialised(root, async () => {
+    try {
+      await ensureRepository(root);
+      const hashed = await hashWorkTree(root);
+      if ('reason' in hashed) return { ok: false as const, reason: hashed.reason };
+      const createdAt = options.now ?? Date.now();
+      const id = await text(root, ['commit-tree', hashed.tree, '-m', options.label.slice(0, 200) || 'snapshot'], {
+        env: { GIT_AUTHOR_DATE: `${Math.floor(createdAt / 1000)} +0000`, GIT_COMMITTER_DATE: `${Math.floor(createdAt / 1000)} +0000` },
+      });
+      await runGit(root, ['update-ref', `${REF_PREFIX}${id}`, id]);
+      const snapshot: SnapshotInfo = { id, tree: hashed.tree, ...(options.runId ? { runId: options.runId } : {}), label: options.label, createdAt, files: hashed.files, skippedLarge: hashed.skippedLarge };
+      const manifest = await readManifest(root);
+      manifest.push(snapshot);
+      await writeManifest(root, manifest);
+      if (manifest.length > DEFAULT_KEEP + 10) await pruneLocked(root, {});
+      return { ok: true as const, snapshot };
+    } catch (error) {
+      return { ok: false as const, reason: error instanceof Error ? error.message : 'the snapshot failed' };
+    }
+  });
+}
+
+export async function listSnapshots(root: string): Promise<SnapshotInfo[]> {
+  return serialised(root, async () => (await readManifest(root)).sort((a, b) => a.createdAt - b.createdAt));
+}
+
+/** The newest snapshot taken for a run. */
+export async function snapshotForRun(root: string, runId: string): Promise<SnapshotInfo | null> {
+  const items = await listSnapshots(root);
+  return items.filter((item) => item.runId === runId).at(-1) ?? null;
+}
+
+// ---- what changed ------------------------------------------------------------------------------------------------
+
+interface RawChange {
+  status: string;
+  path: string;
+  mode: string;
+  sha: string;
+}
+
+function parseRaw(output: Buffer): RawChange[] {
+  const parts = output.toString('utf8').split('\0');
+  const changes: RawChange[] = [];
+  for (let index = 0; index < parts.length - 1; index += 2) {
+    const meta = parts[index]!;
+    const file = parts[index + 1]!;
+    const match = /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])/.exec(meta);
+    if (!match || !file) continue;
+    changes.push({ status: match[5]!, path: file, mode: match[2]!, sha: match[4]! });
+  }
+  return changes;
+}
+
+async function knownSnapshot(root: string, id: string): Promise<SnapshotInfo | null> {
+  if (!ID.test(id)) return null;
+  return (await readManifest(root)).find((item) => item.id === id) ?? null;
+}
+
+export async function changesSince(root: string, id: string): Promise<SnapshotChange[] | null> {
+  return serialised(root, async () => {
+    const target = await knownSnapshot(root, id);
+    if (!target) return null;
+    await ensureRepository(root);
+    const current = await hashWorkTree(root);
+    if ('reason' in current) return null;
+    const raw = parseRaw(await runGit(root, ['diff-tree', '-r', '-z', '--no-renames', target.tree, current.tree]));
+    return raw
+      .map((change): SnapshotChange => ({ path: change.path, status: change.status === 'A' ? 'added' : change.status === 'D' ? 'deleted' : 'modified' }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  });
+}
+
+// ---- restore -----------------------------------------------------------------------------------------------------
+
+function safeRelative(rel: string): boolean {
+  if (!rel || path.isAbsolute(rel) || rel.includes('\\') || rel.includes('\0')) return false;
+  const parts = rel.split('/');
+  return parts.every((part) => part && part !== '.' && part !== '..') && parts[0] !== '.git';
+}
+
+/** Make `dir` (relative to root) a real directory, replacing a symlink or file that sits in the way. */
+async function ensureRealDirectory(root: string, relativeDir: string): Promise<void> {
+  let current = root;
+  for (const part of relativeDir.split('/').filter(Boolean)) {
+    current = path.join(current, part);
+    let info = await fs.lstat(current).catch(() => null);
+    if (info && !info.isDirectory()) {
+      await fs.rm(current, { force: true });
+      info = null;
+    }
+    if (!info) await fs.mkdir(current);
+  }
+}
+
+async function removeEmptyParents(root: string, relative: string): Promise<void> {
+  let dir = path.dirname(path.join(root, relative));
+  while (dir !== root && dir.startsWith(`${root}${path.sep}`)) {
+    try {
+      await fs.rmdir(dir);
+    } catch {
+      return;
+    }
+    dir = path.dirname(dir);
+  }
+}
+
+export async function restoreSnapshot(root: string, id: string): Promise<RestoreOutcome> {
+  const resolvedRoot = path.resolve(root);
+  const target = await serialised(resolvedRoot, () => knownSnapshot(resolvedRoot, id));
+  if (!target) return { ok: false, reason: 'That snapshot does not exist (it may have been removed to save space).' };
+  // The safety snapshot makes the restore undoable. Without it, a restore could lose work for good.
+  const safety = await captureSnapshot(resolvedRoot, { label: `Before restoring snapshot ${id.slice(0, 8)}` });
+  if (!safety.ok) return { ok: false, reason: `Nothing was restored, because a safety snapshot could not be taken first: ${safety.reason}` };
+  return serialised(resolvedRoot, async () => {
+    try {
+      const changes = parseRaw(await runGit(resolvedRoot, ['diff-tree', '-r', '-z', '--no-renames', safety.snapshot.tree, target.tree]));
+      for (const change of changes) if (!safeRelative(change.path)) return { ok: false as const, reason: `Nothing was restored: the snapshot holds an unsafe path (${change.path}).` };
+      const deleted: string[] = [];
+      const restored: string[] = [];
+      const skipped: string[] = [];
+      // Files created since the snapshot go first, so a directory the snapshot wants as a file is clear.
+      for (const change of changes.filter((item) => item.status === 'D')) {
+        const absolute = path.join(resolvedRoot, change.path);
+        if (!(await isRealPathInside(resolvedRoot, path.dirname(absolute)))) {
+          skipped.push(change.path);
+          continue;
+        }
+        await fs.rm(absolute, { force: true, recursive: false }).catch(() => undefined);
+        await removeEmptyParents(resolvedRoot, change.path);
+        deleted.push(change.path);
+      }
+      for (const change of changes.filter((item) => item.status !== 'D')) {
+        const absolute = path.join(resolvedRoot, change.path);
+        const blob = await runGit(resolvedRoot, ['cat-file', 'blob', change.sha]);
+        if (change.mode === '120000') {
+          const linkTarget = blob.toString('utf8');
+          const resolved = path.resolve(path.dirname(absolute), linkTarget);
+          if (path.isAbsolute(linkTarget) || !(resolved === resolvedRoot || resolved.startsWith(`${resolvedRoot}${path.sep}`))) {
+            skipped.push(change.path);
+            continue;
+          }
+          await ensureRealDirectory(resolvedRoot, path.dirname(change.path) === '.' ? '' : path.dirname(change.path));
+          await fs.rm(absolute, { force: true, recursive: true });
+          await fs.symlink(linkTarget, absolute);
+          restored.push(change.path);
+          continue;
+        }
+        await ensureRealDirectory(resolvedRoot, path.dirname(change.path) === '.' ? '' : path.dirname(change.path));
+        // Replace whatever is there, so a symlink is never written through.
+        const existing = await fs.lstat(absolute).catch(() => null);
+        if (existing) await fs.rm(absolute, { force: true, recursive: existing.isDirectory() });
+        await fs.writeFile(absolute, blob, { mode: change.mode === '100755' ? 0o755 : 0o644 });
+        if (change.mode === '100755') await fs.chmod(absolute, 0o755);
+        restored.push(change.path);
+      }
+      return { ok: true as const, restored: restored.sort(), deleted: deleted.sort(), skipped: skipped.sort(), undoSnapshotId: safety.snapshot.id };
+    } catch (error) {
+      return { ok: false as const, reason: error instanceof Error ? error.message : 'the restore failed' };
+    }
+  });
+}
+
+// ---- retention ---------------------------------------------------------------------------------------------------
+
+async function directorySize(dir: string): Promise<number> {
+  let total = 0;
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) total += await directorySize(full);
+    else total += (await fs.stat(full).catch(() => null))?.size ?? 0;
+  }
+  return total;
+}
+
+async function pruneLocked(root: string, options: { keep?: number; maxAgeDays?: number; maxBytes?: number; now?: number }): Promise<number> {
+  const manifest = (await readManifest(root)).sort((a, b) => b.createdAt - a.createdAt);
+  if (manifest.length <= 1) return 0;
+  const keep = Math.max(1, options.keep ?? DEFAULT_KEEP);
+  const cutoff = (options.now ?? Date.now()) - (options.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS) * 86_400_000;
+  // Newest first. The newest snapshot is never removed.
+  const doomed = new Set<string>();
+  manifest.forEach((item, index) => {
+    if (index > 0 && (index >= keep || item.createdAt < cutoff)) doomed.add(item.id);
+  });
+  const survivors = () => manifest.filter((item) => !doomed.has(item.id));
+  if (doomed.size) await finishRemoval(root, manifest, doomed);
+  let removed = doomed.size;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  while (survivors().length > 1 && (await directorySize(snapshotGitDir(root))) > maxBytes) {
+    const oldest = survivors().at(-1)!;
+    doomed.add(oldest.id);
+    await finishRemoval(root, manifest, new Set([oldest.id]));
+    removed += 1;
+  }
+  return removed;
+}
+
+async function finishRemoval(root: string, manifest: SnapshotInfo[], remove: Set<string>): Promise<void> {
+  for (const id of remove) await runGit(root, ['update-ref', '-d', `${REF_PREFIX}${id}`]).catch(() => undefined);
+  const left = (await readManifest(root)).filter((item) => !remove.has(item.id));
+  await writeManifest(root, left);
+  await runGit(root, ['reflog', 'expire', '--expire=now', '--all']).catch(() => undefined);
+  await runGit(root, ['gc', '--prune=now', '--quiet'], { timeoutMs: 120_000 }).catch(() => undefined);
+  void manifest;
+}
+
+/** Remove snapshots beyond the newest `keep`, older than `maxAgeDays`, or over `maxBytes` of disk. Returns how many went. */
+export async function pruneSnapshots(root: string, options: { keep?: number; maxAgeDays?: number; maxBytes?: number; now?: number } = {}): Promise<number> {
+  return serialised(root, async () => {
+    try {
+      return await pruneLocked(root, options);
+    } catch {
+      return 0;
+    }
+  });
+}

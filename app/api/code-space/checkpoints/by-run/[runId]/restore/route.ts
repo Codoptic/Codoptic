@@ -1,13 +1,48 @@
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { getCodeSpaceStore, getEventStore, ProjectManager, loadFileCheckpoint, restoreFileCheckpoint } from '@/lib/code-space/runtime';
+import { changesSince, restoreSnapshot, snapshotForRun } from '@/lib/code-space/runtime/snapshots/shadowGit';
 
 export const runtime = 'nodejs';
+
+/** What a rewind of this run would change, without changing anything. */
+export async function GET(_req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
+  const runId = decodeURIComponent((await paramsPromise).runId);
+  const data = await getCodeSpaceStore().read();
+  const run = data.runs.find((entry) => entry.id === runId);
+  const project = run ? data.projects.find((entry) => entry.id === run.projectId) : undefined;
+  const snapshot = project ? await snapshotForRun(project.rootPath, runId) : null;
+  if (!project || !snapshot) return NextResponse.json({ available: false, files: [] });
+  const files = (await changesSince(project.rootPath, snapshot.id)) ?? [];
+  return NextResponse.json({ available: true, snapshotId: snapshot.id, takenAt: snapshot.createdAt, files });
+}
 
 export async function POST(_req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
   const params = await paramsPromise;
   const runId = decodeURIComponent(params.runId);
   const data = await getCodeSpaceStore().read();
+
+  // A whole-tree snapshot taken when the run started wins: it also undoes what the shell changed. The root comes from
+  // the server's own project record, and the restore is refused while another run is changing the same project.
+  const run = data.runs.find((entry) => entry.id === runId);
+  const snapshotProject = run ? data.projects.find((entry) => entry.id === run.projectId) : undefined;
+  if (run && snapshotProject) {
+    const snapshot = await snapshotForRun(snapshotProject.rootPath, runId);
+    if (snapshot) {
+      const busy = data.runs.some((entry) => entry.projectId === run.projectId && entry.id !== runId && (entry.status === 'running' || entry.status === 'queued'));
+      if (busy) return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
+      const outcome = await restoreSnapshot(snapshotProject.rootPath, snapshot.id);
+      if (!outcome.ok) return NextResponse.json({ restored: false, error: outcome.reason }, { status: 500 });
+      await getEventStore().emit({
+        type: 'snapshot.restored',
+        projectId: snapshotProject.id,
+        runId,
+        payload: { snapshotId: snapshot.id, restored: outcome.restored.length, deleted: outcome.deleted.length, skipped: outcome.skipped, undoSnapshotId: outcome.undoSnapshotId },
+      });
+      return NextResponse.json({ restored: true, snapshotId: snapshot.id, restoredAt: Date.now(), files: outcome.restored, deleted: outcome.deleted, skipped: outcome.skipped, undoSnapshotId: outcome.undoSnapshotId });
+    }
+  }
+
   const record = data.checkpoints
     .filter((checkpoint) => checkpoint.runId === runId)
     .sort((a, b) => b.createdAt - a.createdAt)[0];
