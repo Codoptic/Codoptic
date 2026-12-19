@@ -40,7 +40,6 @@ const READ_ONLY_TOOLS = new Set([
   'todo_update',
   'consult_advisor',
   'read_lints',
-  'exit_plan_mode',
   'propose_work_graph',
 ]);
 

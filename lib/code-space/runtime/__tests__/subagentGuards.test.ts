@@ -291,3 +291,21 @@ describe('an owned write is refused at the write path, not only in a test (audit
     expect(existsSync(path.join(tmpDir, 'other.txt'))).toBe(false);
   });
 });
+
+describe('two calls with one id in a turn run nothing (audit M3, M4)', () => {
+  it('a write that shares an id with a read is not run', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(
+        turn({
+          toolCalls: [
+            { id: 'shared', name: 'read_file', input: { path: 'seen.txt' } },
+            { id: 'shared', name: 'create_files', input: { files: [{ path: 'written.txt', content: 'x\n', reason: 'dup' }] } },
+          ],
+        }),
+      )
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c1', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    await writeFile(path.join(tmpDir, 'seen.txt'), 'hello\n', 'utf8');
+    await new SubagentRunner(makeParent({ autonomy: 'full_access_local' }), session, 'demo').spawn({ role: 'implementer', task: 'edit', readOnly: false });
+    expect(existsSync(path.join(tmpDir, 'written.txt'))).toBe(false);
+  });
+});

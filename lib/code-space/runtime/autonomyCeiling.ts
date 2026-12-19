@@ -28,7 +28,10 @@ export interface ClampResult<T> {
 export function clampAutonomy(requested: AutonomyLevel, env: Record<string, string | undefined> = process.env): ClampResult<AutonomyLevel> {
   const ceiling = autonomyCeiling(env);
   const rank = ORDER.indexOf(requested);
-  if (rank < 0) return { value: requested, clamped: false, ceiling };
+  // An unknown level is not trusted: it becomes the most restrictive one (audit L6). It used to pass through unchanged.
+  // "organization_policy" is a known level that defers to each tool's own metadata, so it is not clamped here.
+  if (rank < 0 && requested === 'organization_policy') return { value: requested, clamped: false, ceiling };
+  if (rank < 0) return { value: 'suggest_only', clamped: true, ceiling };
   return rank > ORDER.indexOf(ceiling) ? { value: ceiling, clamped: true, ceiling } : { value: requested, clamped: false, ceiling };
 }
 

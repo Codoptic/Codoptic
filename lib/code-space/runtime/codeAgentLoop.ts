@@ -36,6 +36,7 @@ import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { runPreToolUseHooks } from './userHooks';
 import { reloadNestedRules } from './instructionLoader';
+import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -481,7 +482,13 @@ export class CodeAgentLoop {
     const prefetched = truncated || opts.signal?.aborted ? new Map<string, Promise<ToolExecutionResult>>() : this.prefetchReads(turn, ctx, tools);
 
     try {
+      const duplicateIds = duplicateToolCallIds(turn.toolCalls);
       for (const [index, rawCall] of turn.toolCalls.entries()) {
+        // Two calls sharing an id cannot be told apart by the answer, so neither runs (audit M4).
+        if (duplicateIds.has(rawCall.id)) {
+          toolResults.push({ toolCallId: rawCall.id, content: `Not run: more than one tool call in this turn uses the id ${rawCall.id}. Issue each call with its own id.`, isError: true });
+          continue;
+        }
         // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
         const call = prepareToolCall(rawCall, tools, ctx.root);
         // M6: nothing runs after an accepted completion or a pause in the same turn.
@@ -606,7 +613,8 @@ export class CodeAgentLoop {
         } else if (mutating && (opts.budget.mutationBudgetExhausted() || ctx.parentMutationBudgetExhausted?.())) {
           result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
         } else {
-          result = await (prefetched.get(call.id) ?? this.executor.execute(call, ctx));
+          // A prefetched read is used only for the same name and input (audit M3); a shared id runs nothing (audit M4).
+          result = await (prefetched.get(callIdentity(call)) ?? this.executor.execute(call, ctx));
           // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
           // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
           if (mutating) {
@@ -699,7 +707,7 @@ export class CodeAgentLoop {
       const call = prepareToolCall(rawCall, tools, ctx.root);
       const promise = this.executor.execute(call, ctx);
       promise.catch(() => undefined); // the loop awaits it and handles the error; never leave it unhandled
-      started.set(call.id, promise);
+      started.set(callIdentity(call), promise);
     }
     return started;
   }

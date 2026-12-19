@@ -10,6 +10,7 @@ import {
   sessionApprovalKey,
 } from '@/lib/code-space/runtime/pendingToolApproval';
 import { applyMemoryProposal } from '@/lib/code-space/runtime/memoryManager';
+import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { answerWorkspaceTrust, isTrustPrompt } from '@/lib/code-space/runtime/trustPrompt';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
@@ -56,7 +57,8 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
       // Only an explicit "approve for this run" covers later identical calls; a plain approve is once.
       if (scope === 'session') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
       if (parked.name === 'propose_memory_update') {
-        const root = typeof parked.input.root === 'string' ? parked.input.root : '';
+        // The memory root comes from the server's project record, never from the call's input (audit H2).
+        const root = projectRootForRun(data, runId) ?? '';
         if (root) {
           await applyMemoryProposal(root, {
             path: String(parked.input.path ?? ''),

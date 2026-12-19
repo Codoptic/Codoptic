@@ -30,8 +30,14 @@ const sessionApprovals = new Set<string>();
 /** Calls whose one answer has been taken (audit API-5). Kept until the waiter consumes the decision. */
 const claimed = new Set<string>();
 
-export function parkToolCall(call: ParkedToolCall): void {
+/**
+ * Parks a call awaiting an answer. Returns false, and parks nothing, when that id is already waiting: a second call
+ * sharing an id must not overwrite the first, or an approval for the first would resume the second (audit M4).
+ */
+export function parkToolCall(call: ParkedToolCall): boolean {
+  if (parked.has(call.toolCallId)) return false;
   parked.set(call.toolCallId, call);
+  return true;
 }
 
 export function takeParkedToolCall(toolCallId: string): ParkedToolCall | undefined {

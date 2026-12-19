@@ -369,22 +369,30 @@ export class ToolExecutor implements ToolHost {
     name: string,
     reason: string,
   ): Promise<ToolExecutionResult | null> {
-    const { isApprovedForSession, parkToolCall, sessionApprovalKey, waitForApproval } =
+    const { isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
     if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
     // Park first so a decision arriving during the emits below is buffered, not lost.
-    parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now() });
-    await ctx.emitRuntime('tool.parked', { toolCallId: call.id, tool: name, reason });
-    // The card shows exactly what will run, so include the (event-store redacted) input.
-    await ctx.emitRuntime('tool.approval.required', {
-      tool: name,
-      reason,
-      toolCallId: call.id,
-      input,
-      // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
-      cwd: ctx.shellCwd ?? ctx.root,
-    });
+    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now() })) {
+      return { content: `${name} was not run: another call with the id ${call.id} is still waiting for an answer.`, isError: true, recoverable: true };
+    }
+    try {
+      await ctx.emitRuntime('tool.parked', { toolCallId: call.id, tool: name, reason });
+      // The card shows exactly what will run, so include the (event-store redacted) input.
+      await ctx.emitRuntime('tool.approval.required', {
+        tool: name,
+        reason,
+        toolCallId: call.id,
+        input,
+        // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
+        cwd: ctx.shellCwd ?? ctx.root,
+      });
+    } catch (error) {
+      // L5: a park whose card never reached the user must not stay, or a later call with this id could consume it.
+      takeParkedToolCall(call.id);
+      throw error;
+    }
     const verdict = await waitForApproval(call.id, ctx.signal);
     if (verdict === 'timeout') {
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });

@@ -458,6 +458,8 @@ export function assertPublicUrl(raw: string): void {
     (isIPv4 && /^(127\.|10\.|0\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host)) ||
     (isIPv4 && /^172\.(1[6-9]|2\d|3[01])\./.test(host)) ||
     host === '::1' ||
+    // The unspecified address "::" reaches this machine on many stacks (audit L1), as 0.0.0.0 does.
+    host === '::' ||
     // Only an IPv6 literal can be fc00::/7 or fe80::/10; a name such as fdic.gov must not match.
     (isIPv6 && /^(fc|fd|fe[89ab])/.test(host)) ||
     host.startsWith('::ffff:')

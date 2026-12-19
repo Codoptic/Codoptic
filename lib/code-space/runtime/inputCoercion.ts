@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 /**
  * Repair tool arguments that arrive as strings where the schema asks for an array, object, number
  * or boolean. Several models (gpt-oss, some Llama and Qwen builds) JSON-encode nested arguments, so
@@ -63,7 +64,9 @@ export function rebasePath(value: string, root: string): string {
   const name = base.split('/').pop();
   const marker = name ? `/${name}/` : '';
   const at = marker ? trimmed.lastIndexOf(marker) : -1;
-  if (at >= 0) return trimmed.slice(at + marker.length) || '.';
+  // A path that exists on this machine is a real file, not a guess: it is left alone (audit L4). Only a path that does
+  // not exist is taken to be a guessed location inside the project.
+  if (at >= 0 && !existsSync(trimmed)) return trimmed.slice(at + marker.length) || '.';
   if (marker && trimmed.endsWith(`/${name}`)) return '.';
   return value;
 }

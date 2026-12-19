@@ -11,10 +11,32 @@ export interface PermissionDecision {
   reason: string;
 }
 
+/** Tools that send content outside this machine (audit M5). */
+export const EGRESS_TOOLS = new Set([
+  'web_search',
+  'research_web',
+  'fetch_url',
+  'deep_research',
+  'semantic_search',
+  'analyze_image',
+  'ocr_document',
+  'decide',
+  'consult_advisor',
+]);
+
 export class PermissionManager {
   decide(tool: RuntimeToolDefinition, autonomy: AutonomyLevel): PermissionDecision {
     if (tool.permission === 'blocked' || tool.riskLevel === 'blocked') {
       return { permission: 'blocked', approvalRequired: false, reason: 'Tool is blocked by policy.' };
+    }
+    // Egress: these send a query, an image or workspace content outside this machine. In a read-only run or one that
+    // asks first they need the user's approval, whatever their risk label (audit M5). Auto-safe runs are unchanged.
+    if (EGRESS_TOOLS.has(tool.name) && (autonomy === 'suggest_only' || autonomy === 'approval_required')) {
+      return {
+        permission: 'approval_required',
+        approvalRequired: true,
+        reason: 'This tool sends a query or workspace content outside this machine, so it needs approval.',
+      };
     }
     if (autonomy === 'suggest_only') {
       // Root Cause vs Logic: suggest_only blocked every tool, including safe read-only helpers like
