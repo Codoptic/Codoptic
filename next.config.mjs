@@ -2,8 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@xterm/xterm', '@xterm/addon-fit'],
-  // node-pty is a native addon: load it from node_modules at runtime instead of bundling it.
-  serverExternalPackages: ['@lydell/node-pty'],
+  // node-pty is a native addon, and the tree-sitter package ships WASM files it reads by path: load both from
+  // node_modules at runtime instead of bundling them.
+  serverExternalPackages: ['@lydell/node-pty', '@vscode/tree-sitter-wasm'],
   experimental: {
     serverActions: { bodySizeLimit: '32mb' },
   },

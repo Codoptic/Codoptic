@@ -80,7 +80,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'repo_map',
       description: 'Map repository files, top directories, key configuration files, languages, frameworks, package manager, scripts, and validation surfaces before planning edits.',
-      inputSchema: objectSchema({ depth: { type: 'number' }, includeHidden: { type: 'boolean' } }),
+      inputSchema: objectSchema({ depth: { type: 'number' }, includeHidden: { type: 'boolean' }, focus: { type: 'array', items: { type: 'string' } }, path: { type: 'string' }, budget: { type: 'number' } }),
       riskLevel: 'safe',
       permission: 'auto',
       observationCompression: 'summarize',

@@ -253,6 +253,14 @@ async function runDeepResearch(call: ToolCall, ctx: CodeAgentContext, host: Free
 }
 
 const CHUNK_LINES = 60;
+/** How long one semantic_search may scan before it reports what it covered. */
+const DEFAULT_SEMANTIC_SCAN_MS = 20_000;
+
+function semanticScanBudgetMs(): number {
+  const value = process.env.CODE_SPACE_SEMANTIC_SCAN_MS;
+  const parsed = value === undefined || value === '' ? NaN : Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_SEMANTIC_SCAN_MS;
+}
 const STOP_WORDS = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'is', 'are', 'where', 'what', 'how', 'which', 'does', 'do', 'for', 'with', 'that', 'this', 'it', 'be', 'on', 'by', 'from', 'when', 'who', 'why', 'get', 'set']);
 
 async function runSemanticSearch(call: ToolCall, ctx: CodeAgentContext, opts: Opts): Promise<ToolExecutionResult> {
@@ -274,8 +282,15 @@ async function runSemanticSearch(call: ToolCall, ctx: CodeAgentContext, opts: Op
     files = files.filter((f) => matcher.test(f));
   }
   // Recall: score 60-line chunks by distinct query terms (identifiers split on case too).
-  const candidates: Array<{ path: string; start: number; text: string; score: number }> = [];
-  for (const file of files.slice(0, 4000)) {
+  let candidates: Array<{ path: string; start: number; text: string; score: number }> = [];
+  let matched = 0;
+  let scanned = 0;
+  const budgetMs = semanticScanBudgetMs();
+  const deadline = Date.now() + budgetMs;
+  // Every file is considered. A very large project is cut off by time, not by a silent count, and the result says so.
+  for (const file of files) {
+    if (scanned % 25 === 0 && Date.now() >= deadline) break;
+    scanned += 1;
     const abs = await resolveWorkspacePath(ctx.root, file);
     if (!abs) continue;
     let content: string;
@@ -293,11 +308,17 @@ async function runSemanticSearch(call: ToolCall, ctx: CodeAgentContext, opts: Op
       const hay = `${pathLower}\n${splitIdentifiers(text).toLowerCase()}`;
       let score = 0;
       for (const term of terms) if (hay.includes(term)) score += pathLower.includes(term) ? 2 : 1;
-      if (score > 0) candidates.push({ path: file, start: start + 1, text, score });
+      if (score > 0) {
+        candidates.push({ path: file, start: start + 1, text, score });
+        matched += 1;
+      }
       if (start + CHUNK_LINES >= lines.length) break;
     }
+    // Keep memory flat on a large project: only the best chunks can reach the pool.
+    if (candidates.length > 3_000) candidates = candidates.sort((a, b) => b.score - a.score).slice(0, 600);
   }
-  if (!candidates.length) return { content: `No code matched any term of "${query}". Try search_text with a specific identifier.` };
+  const cutOff = scanned < files.length ? `Scanned ${scanned} of ${files.length} files before the ${budgetMs / 1000} s time limit; narrow it with glob to search the rest.\n` : '';
+  if (!candidates.length) return { content: `No code matched any term of "${query}". Try search_text with a specific identifier.${cutOff ? `\n${cutOff.trim()}` : ''}` };
   candidates.sort((a, b) => b.score - a.score);
   const pool = candidates.slice(0, 60);
   let ranked: Array<{ c: (typeof pool)[number]; score: number }>;
@@ -319,7 +340,7 @@ async function runSemanticSearch(call: ToolCall, ctx: CodeAgentContext, opts: Op
       return `### ${c.path}:${c.start}-${end} (score ${score.toFixed(3)})\n${preview}`;
     })
     .join('\n\n');
-  return { content: clip(`semantic_search (${method}, ${candidates.length} candidate chunks)\n\n${out}`) };
+  return { content: clip(`semantic_search (${method}, ${matched} candidate chunks)\n${cutOff}\n${out}`) };
 }
 
 const IMAGE_MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };

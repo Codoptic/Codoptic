@@ -442,6 +442,31 @@ describe('semantic_search', () => {
     expect(result.content).toMatch(/score \d+\.\d{3}\)/);
   });
 
+  it('considers every file, not the first 4,000 (a silent cap hid the rest of a large project)', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    resetKeyPools();
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    // Names sort so that the file holding the answer is last, well past 4,000.
+    for (let index = 0; index < 4_100; index += 1) await writeFile(path.join(root, 'src', `f${String(index).padStart(5, '0')}.ts`), `export const value${index} = ${index};\n`);
+    await writeFile(path.join(root, 'src', 'zz-answer.ts'), 'export function quokkaMigrationScheduler() { return 1; }\n');
+    const result = await run('semantic_search', { query: 'quokka migration scheduler' });
+    expect(result.content).toContain('src/zz-answer.ts:1-');
+    expect(result.content).not.toMatch(/Scanned \d+ of/);
+  }, 60_000);
+
+  it('says so when it had to stop scanning, instead of implying it saw everything', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    resetKeyPools();
+    await seedRepo();
+    process.env.CODE_SPACE_SEMANTIC_SCAN_MS = '0';
+    try {
+      const result = await run('semantic_search', { query: 'session tokens refreshed' });
+      expect(result.content).toMatch(/Scanned 0 of \d+ files before the 0 s time limit; narrow it with glob/);
+    } finally {
+      delete process.env.CODE_SPACE_SEMANTIC_SCAN_MS;
+    }
+  });
+
   it('honours the glob filter', async () => {
     delete process.env.FREE_ROUTER_API_KEY;
     resetKeyPools();

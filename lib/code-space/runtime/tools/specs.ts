@@ -71,8 +71,15 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'repo_map',
     description:
-      'Summarize the repository: file count, top-level directories, detected languages, package manager, and available validation commands.',
-    inputSchema: { type: 'object', properties: {} },
+      'Summarize the repository (file count, top-level directories, languages, package manager) and outline its code: the most used classes, functions and types in each file, ranked by how much other code depends on them. Supports TypeScript, JavaScript, Python, Go and Rust. Pass focus (file paths and/or identifiers the task is about) to centre the outline on them, path to limit it to a folder, and budget (tokens, default 1500) for more or less detail.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        focus: { type: 'array', items: { type: 'string' }, description: 'File paths and identifiers the task is about. Their definitions and the code around them come first.' },
+        path: { type: 'string', description: 'Only outline files under this folder.' },
+        budget: { type: 'number', description: 'Size of the outline in tokens (200 to 8000, default 1500).' },
+      },
+    },
   },
   {
     name: 'dependency_trace',

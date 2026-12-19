@@ -281,7 +281,7 @@ export class ToolExecutor implements ToolHost {
         case 'search_text':
           return await searchText(this, call, ctx);
         case 'repo_map':
-          return await repoMap(this, ctx);
+          return await repoMap(this, call, ctx);
         case 'lsp':
           return await lspQuery(this, call, ctx);
         case 'dependency_trace':

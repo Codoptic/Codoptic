@@ -22,6 +22,9 @@ import {
   findSavedArtifact,
 } from '@/lib/code-space/agent/artifacts';
 import { traceDependencyEdges } from '../dependencyTrace';
+import { refreshIndex } from '../symbols/store';
+import { renderRepoMap } from '../symbols/render';
+import { symbolParsingAvailable } from '../symbols/tags';
 import { type TerminalCommand } from '../terminalPolicy';
 import {
   formatAutonomyBlockedToolMessage,
@@ -769,7 +772,7 @@ export function hasNestedQuantifier(pattern: string): boolean {
   return /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/.test(pattern);
 }
 
-export async function repoMap(host: ToolHost, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+export async function repoMap(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const files = await listRepositoryFiles(ctx.root);
   const topDirs = new Map<string, number>();
   const extensions = new Map<string, number>();
@@ -798,16 +801,34 @@ export async function repoMap(host: ToolHost, ctx: CodeAgentContext): Promise<To
       pkgInfo = 'package.json present but unparseable';
     }
   }
-  return {
-    content: clip(
-      [
-        `Files: ${files.length}`,
-        `Top directories: ${fmt(topDirs)}`,
-        `Languages by extension: ${fmt(extensions)}`,
-        `package.json: ${pkgInfo}`,
-      ].join('\n'),
-    ),
-  };
+  const summary = [
+    `Files: ${files.length}`,
+    `Top directories: ${fmt(topDirs)}`,
+    `Languages by extension: ${fmt(extensions)}`,
+    `package.json: ${pkgInfo}`,
+  ].join('\n');
+  return { content: clip(`${summary}\n\n${await symbolSection(call, ctx, files)}`) };
+}
+
+/** The ranked symbol outline that follows the repo_map summary. Never fails the tool: the summary stands alone. */
+async function symbolSection(call: ToolCall, ctx: CodeAgentContext, files: string[]): Promise<string> {
+  try {
+    if (!(await symbolParsingAvailable())) return 'Symbols: the symbol index is not available in this install.';
+    const focus = Array.isArray(call.input.focus) ? call.input.focus.filter((item): item is string => typeof item === 'string').slice(0, 20) : [];
+    const requested = Number(call.input.budget);
+    const budgetTokens = Number.isFinite(requested) ? Math.min(8_000, Math.max(200, Math.floor(requested))) : 1_500;
+    const pathPrefix = typeof call.input.path === 'string' ? call.input.path : '';
+    const snapshot = await refreshIndex(ctx.root, files, { timeBudgetMs: 8_000 });
+    if (!snapshot.indexed) return 'Symbols: no source files in a supported language (TypeScript, JavaScript, Python, Go, Rust).';
+    const map = renderRepoMap(snapshot.tags, { budgetTokens, focus, pathPrefix });
+    const partial = snapshot.indexed < snapshot.total;
+    const head = `Symbols, ranked by how much other code uses them (${snapshot.indexed} of ${snapshot.total} source files indexed${partial ? '; call repo_map again to index the rest' : ''}${focus.length ? `; focused on ${focus.join(', ')}` : ''}):`;
+    const missing = focus.filter((item) => !/[/.]/.test(item) && !map.matchedFocus.includes(item));
+    const notes = missing.length ? `\nNot defined in the indexed files: ${missing.join(', ')}.` : '';
+    return map.text ? `${head}\n${map.text}${notes}` : `${head}\n(no definitions${pathPrefix ? ` under ${pathPrefix}` : ''})${notes}`;
+  } catch (error) {
+    return `Symbols: the index failed (${error instanceof Error ? error.message.slice(0, 120) : 'unknown error'}).`;
+  }
 }
 
 export async function dependencyTrace(
