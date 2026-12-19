@@ -1,3 +1,4 @@
+import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
 import { CODE_CORE_TOOL_NAMES, isLoadableTool } from './tools/specs';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
@@ -213,7 +214,11 @@ export class ToolExecutor implements ToolHost {
   async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     try {
       const declared = this.registry.get(call.name)?.timeoutMs;
-      return await withToolDeadline(call.name, this.executeCall(call, ctx), declared);
+      // The project's own allow, ask and deny rules come first. An ask waits for the person before the deadline starts.
+      const gate = await this.applyPermissionRules(call, ctx);
+      if (gate.result) return gate.result;
+      const run = () => withToolDeadline(call.name, this.executeCall(call, ctx), declared);
+      return await (gate.allowed ? ruleScope.run({ allowed: true }, run) : run());
     } catch (error) {
       if (error instanceof ToolDeadlineError) return { content: error.message, isError: true, recoverable: true };
       throw error;
@@ -221,6 +226,31 @@ export class ToolExecutor implements ToolHost {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
     }
+  }
+
+  /**
+   * Permission rules (parity audit). Deny stops the call. Ask makes it ask first, even at full access. Allow only
+   * marks the call so the approval the autonomy level would ask for is already given (see `decide`).
+   */
+  private async applyPermissionRules(call: ToolCall, ctx: CodeAgentContext): Promise<{ result?: ToolExecutionResult; allowed?: boolean }> {
+    const rules = await loadRules(ctx.root);
+    if (!rules.allow.length && !rules.ask.length && !rules.deny.length) return {};
+    const verdict = evaluateRules(rules, call.name, (call.input ?? {}) as Record<string, unknown>, ctx.root);
+    if (!verdict) return {};
+    if (verdict.effect === 'deny') {
+      return {
+        result: {
+          content: `${call.name} was not run: your permission rule "${verdict.rule}" denies it. Do something else, or ask the user to change the rule.`,
+          isError: true,
+          recoverable: true,
+        },
+      };
+    }
+    if (verdict.effect === 'ask') {
+      const parked = await this.parkApproval(call, ctx, call.name, `Your permission rule "${verdict.rule}" asks before this runs.`);
+      return parked ? { result: parked } : {};
+    }
+    return { allowed: true };
   }
 
   private async executeCall(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
@@ -419,8 +449,11 @@ export class ToolExecutor implements ToolHost {
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
     if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
+    // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
+    // a protected file or a sandbox escalation is not something a saved rule answers.
+    const suggestedRule = isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
     // Park first so a decision arriving during the emits below is buffered, not lost.
-    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now() })) {
+    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), suggestedRule })) {
       return { content: `${name} was not run: another call with the id ${call.id} is still waiting for an answer.`, isError: true, recoverable: true };
     }
     try {
@@ -431,6 +464,7 @@ export class ToolExecutor implements ToolHost {
         reason,
         toolCallId: call.id,
         input,
+        suggestedRule,
         // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
         cwd: ctx.shellCwd ?? ctx.root,
       });
@@ -480,7 +514,12 @@ export class ToolExecutor implements ToolHost {
         approvalRequired: false,
         reason: `"${registryToolName}" is not a registered tool, so it is denied.`,
       };
-    return this.permission.decide(tool, autonomy);
+    const decision = this.permission.decide(tool, autonomy);
+    // An allow rule covers this call: the approval the autonomy level asked for is already given. A blocked tool stays blocked.
+    if (decision.permission === 'approval_required' && ruleScope.getStore()?.allowed) {
+      return { permission: 'auto' as const, approvalRequired: false, reason: 'Allowed by your permission rule.' };
+    }
+    return decision;
   }
 }
 

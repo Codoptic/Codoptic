@@ -11,13 +11,14 @@ import {
 } from '@/lib/code-space/runtime/pendingToolApproval';
 import { applyMemoryProposal } from '@/lib/code-space/runtime/memoryManager';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
+import { addAllowRule } from '@/lib/code-space/runtime/permissionRules';
 import { answerWorkspaceTrust, isTrustPrompt } from '@/lib/code-space/runtime/trustPrompt';
 import { answerMcpServerApproval, isMcpApprovalPrompt } from '@/lib/code-space/runtime/mcp/approvalPrompt';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
-const Body = z.object({ scope: z.enum(['once', 'session']).optional() });
+const Body = z.object({ scope: z.enum(['once', 'session', 'always']).optional() });
 
 export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ toolCallId: string }> }) {
   const params = await paramsPromise;
@@ -61,7 +62,17 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     }
     if (parked) {
       // Only an explicit "approve for this run" covers later identical calls; a plain approve is once.
-      if (scope === 'session') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
+      if (scope === 'always') {
+        // The rule comes from the server's own record of the call, never from the request, and only when an allow rule
+        // would lift this approval (it is set at park time).
+        const root = projectRootForRun(data, runId);
+        if (!parked.suggestedRule || !root) {
+          releaseApprovalDecision(params.toolCallId);
+          return NextResponse.json({ error: 'Always allow is not available for this action. Approve it once instead.' }, { status: 400 });
+        }
+        await addAllowRule(root, parked.suggestedRule);
+      }
+      if (scope === 'session' || scope === 'always') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
       if (parked.name === 'propose_memory_update') {
         // The memory root comes from the server's project record, never from the call's input (audit H2).
         const root = projectRootForRun(data, runId) ?? '';

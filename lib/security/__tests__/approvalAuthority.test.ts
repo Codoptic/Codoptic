@@ -58,6 +58,10 @@ describe('approval nonce (audit API-H1)', () => {
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/reject')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/runs/run-1/cancel')).toBe(false);
+    // Permission rules decide what runs without asking, so changing them needs the same second secret.
+    expect(requiresApprovalAuthority('/api/code-space/projects/proj-1/permissions')).toBe(true);
+    expect(requiresApprovalAuthority('/api/code-space/projects/proj-1/permissions/extra')).toBe(false);
+    expect(requiresApprovalAuthority('/api/code-space/projects/proj-1/tree')).toBe(false);
   });
 
   it('refuses a missing, wrong or non-same-origin credential', () => {

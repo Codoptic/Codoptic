@@ -1,0 +1,297 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { analyzeShellCommand } from './shell/parse';
+
+/**
+ * Permission rules (parity audit, Claude Code): allow, ask and deny rules for one project, kept outside the repository.
+ *
+ * A rule is `Tool` or `Tool(specifier)`. `run_command(npm test:*)` matches the command `npm test` and anything after it;
+ * `edit_file(src/**)` matches files under src; `fetch_url(domain:example.com)` matches that host and its subdomains.
+ * Deny beats ask beats allow. A deny rule stops the call at every autonomy level. An ask rule makes the call ask first,
+ * even at full access. An allow rule only lifts the approval the autonomy level asked for: the shell policy, protected
+ * files, the sandbox escalation and the symlink checks keep asking, because they guard things a name cannot vouch for.
+ * A compound command is allowed only when every part is allowed and denied when any part is denied, and a line the
+ * parser cannot read is never allowed.
+ */
+export type RuleEffect = 'allow' | 'ask' | 'deny';
+export interface RuleSet {
+  allow: string[];
+  ask: string[];
+  deny: string[];
+}
+export interface ParsedRule {
+  tool: string;
+  specifier?: string;
+}
+export interface RuleVerdict {
+  effect: RuleEffect;
+  rule: string;
+}
+
+const MAX_RULES_PER_LIST = 500;
+const MAX_RULE_LENGTH = 500;
+
+export function parseRule(text: string): ParsedRule | null {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > MAX_RULE_LENGTH) return null;
+  const open = trimmed.indexOf('(');
+  if (open < 0) return /^[A-Za-z0-9_.:*-]+$/.test(trimmed) ? { tool: trimmed } : null;
+  if (!trimmed.endsWith(')')) return null;
+  const tool = trimmed.slice(0, open);
+  if (!/^[A-Za-z0-9_.:*-]+$/.test(tool)) return null;
+  const specifier = trimmed.slice(open + 1, -1);
+  return specifier ? { tool, specifier } : { tool };
+}
+
+/** Claude Code's tool names, so a rule copied from there still works. */
+const ALIASES: Record<string, string[]> = {
+  Bash: ['run_command'],
+  Read: ['read_file', 'list_files', 'glob', 'search_text'],
+  Edit: ['edit_file', 'apply_patch', 'create_files', 'propose_patch', 'propose_edit_blocks'],
+  Write: ['create_files', 'edit_file'],
+  WebFetch: ['fetch_url'],
+  WebSearch: ['web_search'],
+};
+
+function toolMatches(ruleTool: string, name: string): boolean {
+  if (ruleTool === name) return true;
+  if (ALIASES[ruleTool]?.includes(name)) return true;
+  if (ruleTool.endsWith('*')) return name.startsWith(ruleTool.slice(0, -1));
+  return false;
+}
+
+function globToRegExp(glob: string): RegExp {
+  let out = '';
+  for (let i = 0; i < glob.length; i += 1) {
+    const ch = glob[i]!;
+    if (ch === '*' && glob[i + 1] === '*') {
+      out += '.*';
+      i += 1;
+      if (glob[i + 1] === '/') i += 1;
+    } else if (ch === '*') out += '[^/]*';
+    else if (ch === '?') out += '[^/]';
+    else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`);
+}
+
+function matchesCommandText(specifier: string, command: string): boolean {
+  const text = command.trim();
+  if (specifier.endsWith(':*')) {
+    const prefix = specifier.slice(0, -2).trim();
+    return text === prefix || text.startsWith(`${prefix} `);
+  }
+  if (specifier.includes('*')) return globToRegExp(specifier).test(text);
+  return text === specifier.trim();
+}
+
+/** The parts of a command line, or null when it cannot be read with certainty. */
+function commandParts(line: string): string[] | null {
+  const analysis = analyzeShellCommand(line);
+  if (!analysis.ok || analysis.substitutions.length > 0) return null;
+  const parts = analysis.commands.map((command) => command.argv.join(' ')).filter(Boolean);
+  return parts.length ? parts : null;
+}
+
+function matchesCommand(specifier: string, effect: RuleEffect, line: string): boolean {
+  if (effect === 'allow') {
+    const parts = commandParts(line);
+    // A pipe or redirect to a file changes what runs, so only whole simple commands qualify.
+    if (!parts) return false;
+    return parts.every((part) => matchesCommandText(specifier, part));
+  }
+  // ask and deny: any part, any substitution, or the line as written.
+  if (matchesCommandText(specifier, line)) return true;
+  const analysis = analyzeShellCommand(line);
+  const texts = [
+    ...analysis.commands.map((command) => command.argv.join(' ')),
+    ...analysis.substitutions.flatMap((inner) => {
+      const nested = analyzeShellCommand(inner);
+      return [inner, ...nested.commands.map((command) => command.argv.join(' '))];
+    }),
+  ].filter(Boolean);
+  return texts.some((text) => matchesCommandText(specifier, text));
+}
+
+const PATH_KEYS = ['path', 'filePath', 'file', 'target', 'destination'];
+
+/** Every file path a call names, as written. */
+function pathsOf(input: Record<string, unknown>): string[] {
+  const found: string[] = [];
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 3 || !value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (PATH_KEYS.includes(key) && typeof item === 'string' && item) found.push(item);
+      else if (typeof item === 'object') visit(item, depth + 1);
+    }
+  };
+  visit(input, 0);
+  return found;
+}
+
+/** A project-relative path, or null when it leaves the project. */
+function relativeToRoot(file: string, root: string): string | null {
+  const absolute = path.isAbsolute(file) ? path.normalize(file) : path.normalize(path.join(root, file));
+  const relative = path.relative(root, absolute).replace(/\\/g, '/');
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return null;
+  return relative || '.';
+}
+
+function matchesPath(specifier: string, file: string, root: string): boolean {
+  const relative = relativeToRoot(file, root);
+  if (relative === null) return false;
+  const pattern = specifier.replace(/^\.\//, '').replace(/^\//, '');
+  const target = pattern.includes('/') ? relative : path.posix.basename(relative);
+  return globToRegExp(pattern).test(target);
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+const COMMAND_TOOLS = new Set(['run_command']);
+const WEB_TOOLS = new Set(['fetch_url']);
+const FILE_TOOLS = new Set([
+  'read_file', 'edit_file', 'apply_patch', 'create_files', 'propose_patch', 'propose_edit_blocks', 'create_directory', 'list_files', 'glob', 'search_text',
+]);
+
+export function matchesRule(rule: ParsedRule, effect: RuleEffect, name: string, input: Record<string, unknown>, root: string): boolean {
+  if (!toolMatches(rule.tool, name)) return false;
+  if (!rule.specifier) return true;
+  if (COMMAND_TOOLS.has(name)) {
+    const line = typeof input.command === 'string' ? input.command : '';
+    return line ? matchesCommand(rule.specifier, effect, line) : false;
+  }
+  if (WEB_TOOLS.has(name)) {
+    const match = /^domain:(.+)$/i.exec(rule.specifier);
+    const url = typeof input.url === 'string' ? input.url : '';
+    const host = url ? hostOf(url) : null;
+    if (!match || !host) return false;
+    const domain = match[1]!.trim().toLowerCase();
+    return host === domain || host.endsWith(`.${domain}`);
+  }
+  if (FILE_TOOLS.has(name)) {
+    const files = pathsOf(input);
+    if (!files.length) return false;
+    return effect === 'allow' ? files.every((file) => matchesPath(rule.specifier!, file, root)) : files.some((file) => matchesPath(rule.specifier!, file, root));
+  }
+  return false;
+}
+
+/** The winning rule for one call: deny, then ask, then allow; null when no rule applies. */
+export function evaluateRules(rules: RuleSet, name: string, input: Record<string, unknown>, root: string): RuleVerdict | null {
+  for (const effect of ['deny', 'ask', 'allow'] as const) {
+    for (const text of rules[effect]) {
+      const parsed = parseRule(text);
+      if (parsed && matchesRule(parsed, effect, name, input, root)) return { effect, rule: text };
+    }
+  }
+  return null;
+}
+
+/** Tools whose approval is about the call itself. Trust, MCP-server and memory prompts are answered another way. */
+export function isRuleOfferable(name: string): boolean {
+  return !/^(propose_memory_update|workspace_trust|mcp_server_approval)/.test(name) && !name.startsWith('__');
+}
+
+const RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'go', 'make']);
+const READ_ONLY_GIT = new Set(['status', 'diff', 'log', 'show']);
+
+/** The rule "always allow" saves for a call: a prefix for a plain project script, otherwise exactly what ran. */
+export function suggestRuleFor(name: string, input: Record<string, unknown>, root: string): string {
+  if (name === 'run_command') {
+    const line = typeof input.command === 'string' ? input.command.trim() : '';
+    const analysis = analyzeShellCommand(line);
+    if (analysis.ok && analysis.commands.length === 1 && analysis.substitutions.length === 0 && !analysis.background) {
+      const argv = analysis.commands[0]!.argv;
+      const bin = argv[0] ?? '';
+      const sub = argv[1] ?? '';
+      const plain = (word: string) => /^[A-Za-z0-9:_-]+$/.test(word);
+      if (RUNNERS.has(bin) && plain(sub)) {
+        const third = argv[2] ?? '';
+        if (sub === 'run' && plain(third)) return `run_command(${bin} run ${third}:*)`;
+        return `run_command(${bin} ${sub}:*)`;
+      }
+      if (bin === 'git' && READ_ONLY_GIT.has(sub)) return `run_command(git ${sub}:*)`;
+    }
+    return `run_command(${line})`;
+  }
+  if (WEB_TOOLS.has(name)) {
+    const host = typeof input.url === 'string' ? hostOf(input.url) : null;
+    return host ? `${name}(domain:${host})` : name;
+  }
+  if (FILE_TOOLS.has(name)) {
+    const files = pathsOf(input).map((file) => relativeToRoot(file, root)).filter((file): file is string => Boolean(file));
+    if (files.length === 1) return `${name}(${files[0]})`;
+  }
+  return name;
+}
+
+// ---- storage -----------------------------------------------------------------------------------------------------
+
+export function rulesFile(root: string): string {
+  return projectStatePath(root, 'permissions', 'rules.json');
+}
+
+function clean(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim();
+    if (parseRule(text)) seen.add(text);
+  }
+  return [...seen];
+}
+
+const cache = new Map<string, { mtimeMs: number; rules: RuleSet }>();
+
+export async function loadRules(root: string): Promise<RuleSet> {
+  if (!root) return { allow: [], ask: [], deny: [] };
+  const file = rulesFile(root);
+  try {
+    const info = await fs.stat(file);
+    const cached = cache.get(file);
+    if (cached && cached.mtimeMs === info.mtimeMs) return cached.rules;
+    const raw = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>;
+    const rules: RuleSet = { allow: clean(raw.allow), ask: clean(raw.ask), deny: clean(raw.deny) };
+    cache.set(file, { mtimeMs: info.mtimeMs, rules });
+    return rules;
+  } catch {
+    return { allow: [], ask: [], deny: [] };
+  }
+}
+
+export async function saveRules(root: string, rules: RuleSet): Promise<RuleSet> {
+  for (const list of [rules.allow, rules.ask, rules.deny]) {
+    if (list.length > MAX_RULES_PER_LIST) throw new Error(`Too many rules: at most ${MAX_RULES_PER_LIST} in each list.`);
+  }
+  const next: RuleSet = { allow: clean(rules.allow), ask: clean(rules.ask), deny: clean(rules.deny) };
+  const file = rulesFile(root);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(temp, JSON.stringify({ version: 1, ...next }, null, 2), { mode: 0o600 });
+  await fs.rename(temp, file);
+  cache.delete(file);
+  return next;
+}
+
+export async function addAllowRule(root: string, rule: string): Promise<RuleSet> {
+  if (!parseRule(rule)) throw new Error('That is not a valid permission rule.');
+  const current = await loadRules(root);
+  if (current.allow.includes(rule)) return current;
+  return saveRules(root, { ...current, allow: [...current.allow, rule] });
+}
+
+/** Set while a call that an allow rule covers runs, so the decision it asks of the autonomy level is already answered. */
+export const ruleScope = new AsyncLocalStorage<{ allowed: boolean }>();

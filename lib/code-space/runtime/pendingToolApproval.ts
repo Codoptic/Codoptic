@@ -19,6 +19,8 @@ export interface ParkedToolCall {
   input: Record<string, unknown>;
   cwd?: string;
   createdAt: number;
+  /** The permission rule "always allow" would save for this call. Set only when an allow rule would lift this approval. */
+  suggestedRule?: string;
 }
 
 export type ApprovalDecision = 'approved' | 'rejected';

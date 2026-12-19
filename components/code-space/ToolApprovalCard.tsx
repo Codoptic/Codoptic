@@ -11,7 +11,7 @@ interface ToolApprovalCardProps {
   onResolved: (toolCallId: string) => void;
 }
 
-type Decision = 'once' | 'session' | 'reject';
+type Decision = 'once' | 'session' | 'always' | 'reject';
 
 /** The approval to focus once `resolvedId` is gone: the next card, else the previous, else none (composer). */
 export function pickNextApprovalId(approvals: PendingToolApproval[], resolvedId: string): string | null {
@@ -197,6 +197,17 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 >
                   Approve for this run
                 </button>
+                {item.suggestedRule ? (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void decide(item.toolCallId, 'always')}
+                    title={`Saves the rule ${item.suggestedRule} for this project. You can change it later.`}
+                    className="rounded border border-[#30363d] px-2.5 py-1 text-xs text-[#c9d1d9] hover:bg-[#21262d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                  >
+                    Always allow in this project
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   disabled={disabled}
