@@ -106,7 +106,9 @@ export async function grepArtifact(artifactPath: string, pattern: string, contex
 
 /** File-name form of an artifact id ("artifact:run-1:terminal_log:ab12" -> "artifact-run-1-terminal_log-ab12"). */
 export function artifactFileStem(artifactId: string): string {
-  return artifactId.trim().replace(/\.txt$/, '').replace(/[:/]/g, '-');
+  // Anything outside letters, digits, "_", "." and "-" becomes "-", including "\\" and "/", which Windows paths
+  // treat as separators (audit L-05). The old rule only replaced ":" and "/".
+  return artifactId.trim().replace(/\.txt$/, '').replace(/[^A-Za-z0-9_.-]/g, '-');
 }
 
 /**
