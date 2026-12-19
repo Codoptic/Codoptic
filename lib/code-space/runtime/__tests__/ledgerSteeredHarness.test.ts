@@ -11,7 +11,8 @@ import { applyLayeredCompact } from '../compactionEngine';
 import { buildCleanCriticPrompt } from '../cleanCritic';
 import { modelForRole, shouldSwitchModel } from '../roleRouting';
 import { wrapSandboxedCommand } from '../sandboxRuntime';
-import { invokeMcpTool, parseMcpToolName, shouldUseToolSearch } from '../mcpRuntime';
+import { parseMcpToolName, shouldUseToolSearch } from '../mcpRuntime';
+import { McpManager } from '../mcp/manager';
 import { enqueueSteer, drainSteerQueue } from '../steerQueue';
 import { assertFreshHash } from '../fileFreshness';
 import { parkToolCall, resolveApproval, takeParkedToolCall, waitForApproval } from '../pendingToolApproval';
@@ -322,6 +323,8 @@ describe('ledger-steered harness', () => {
   it('parses MCP tool names and refuses unconfigured servers', async () => {
     expect(parseMcpToolName('mcp__docs__invoke')).toEqual({ server: 'docs', tool: 'invoke' });
     expect(shouldUseToolSearch(8)).toBe(false);
-    await expect(invokeMcpTool({}, 'docs', 'search', {})).rejects.toThrow(/not available/);
+    const refused = await new McpManager({ root: '.', workspaceTrusted: false, servers: [] }).invoke('mcp__docs__search', {});
+    expect(refused.isError).toBe(true);
+    expect(refused.code).toBe('mcp_tool_unknown');
   });
 });

@@ -1,6 +1,8 @@
 import { safeReadTextFile } from '../repoMap';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
+import { startRunMcp } from '../mcp/runtime';
+import { resolveExposedToolSpecs } from '../mcpRuntime';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type ContextGraphResult } from '../contextGraphEngine';
@@ -14,6 +16,7 @@ import { normalizeRuntimeScaleProfile, runtimeScaleLimits } from '../scaleProfil
 import { ContextLedger } from '../contextLedger';
 import { getCodeSpaceStore } from '../serverStore';
 import {
+  CODE_MODE_TOOL_SPECS,
   ToolExecutor,
   buildEditEscalationDirective,
   type LedgerEntry,
@@ -227,8 +230,11 @@ async function runCode(
   };
 
   const diskSkills = await resolveRunSkills(root, loadedInstructions);
+  const runMcp = await startRunMcp(root, loadedInstructions.some((item) => item.trusted === true));
+  holder.cleanup = () => runMcp.manager.close();
   const ctx: CodeAgentContext = {
     diskSkills,
+    mcp: runMcp.manager,
     root,
     runId,
     projectId: request.projectName,
@@ -294,6 +300,7 @@ async function runCode(
   };
   const env = await loadEnvironmentContract(root);
   const loopOptions: CodeAgentLoopOptions = {
+    tools: resolveExposedToolSpecs(CODE_MODE_TOOL_SPECS, runMcp.manager.toolSpecs()),
     session,
     budget,
     signal,
@@ -370,7 +377,10 @@ async function runCode(
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   holder.loop = loop;
   // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
-  holder.cleanup = () => removeRunTestScripts(root, runId);
+  holder.cleanup = async () => {
+    await removeRunTestScripts(root, runId);
+    await runMcp.manager.close();
+  };
   const systemPrompt = buildCodeSystemPrompt(
     request.projectName,
     instructionPaths(loadedInstructions),

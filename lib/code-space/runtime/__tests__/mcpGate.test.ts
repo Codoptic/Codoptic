@@ -8,7 +8,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { invokeMcp } from '../tools/integrationTools';
-import { listMcpToolSpecs, knownMcpToolNames } from '../mcpRuntime';
+import { McpManager } from '../mcp/manager';
 import {
   canonicalJson,
   claimApprovalDecision,
@@ -59,9 +59,9 @@ function ctx(): CodeAgentContext {
 
 describe('MCP calls go through one catalogue entry per tool (audit MCP-1)', () => {
   it('offers no per-server invoke entry, so one approval cannot cover every tool on a server', () => {
-    const config = { mcpServers: { docs: { command: 'node', args: ['server.js'] } } };
-    expect(listMcpToolSpecs(config)).toEqual([]);
-    expect(knownMcpToolNames(config).size).toBe(0);
+    const manager = new McpManager({ root: '.', workspaceTrusted: false, servers: [] });
+    expect(manager.toolSpecs()).toEqual([]);
+    expect(manager.knownToolNames().size).toBe(0);
   });
 
   it('denies an MCP name that no server offers, before any approval is asked for', async () => {
@@ -78,10 +78,10 @@ describe('MCP calls go through one catalogue entry per tool (audit MCP-1)', () =
       name: 'mcp__docs__search',
       input: { tool: 'delete_repo', arguments: { q: 'x' } },
     };
-    // No transport exists, so the invocation fails with the tool it was asked to run: the gated name, not the input's.
+    // No run manager exists, so the invocation fails naming the tool it was asked to run: the gated name, not the input's.
     const result = await invokeMcp({} as never, call, ctx());
     expect(result.isError).toBe(true);
-    expect(result.content).toContain('docs/search');
+    expect(result.content).toContain('mcp__docs__search');
     expect(result.content).not.toContain('delete_repo');
   });
 });

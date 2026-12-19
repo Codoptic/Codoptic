@@ -252,7 +252,7 @@ Tests are in `lib/code-space/runtime/__tests__/trustStoreApprovals.test.ts` (13 
 |---|---|---|
 | Store | The trust store could sit inside the repository it grants trust to | fixed (test): a grant refuses a store path inside the workspace (Phase 2) |
 | MCP approval | No per-server approval existed | fixed (test): approval per workspace and server name, pinned to a fingerprint; a changed command, argument, URL or env or header name asks again; a changed value does not (Phase 2) |
-| MCP names | No server-name rule | fixed (test): `^[a-z][a-z0-9_-]{0,31}$` (Phase 2) |
+| MCP names | No server-name rule | fixed (test): `^[a-z][a-z0-9-]{0,31}$`. An underscore is refused (F9): the tool name separator is `__`. Corrected in Phase 3; the Phase 2 commit had allowed underscores |
 | Secrets | An approval record could hold an env value | fixed (test): the record holds a fingerprint and a time; env and header values are never read (Phase 2) |
 | test 43 | The shell or edit tools could write the trust or token state | fixed (test): the shell denies writes to `.codoptic/trust*` and `.codoptic-cache` at every autonomy level; the edit tools refuse them outright (Phase 2). Reads are not denied |
 | test 46 | Shell write to a skill folder | recorded as approval, not refusal: the shell asks, as for other protected files. The audit's "blocked" wording is not adopted (Phase 2) |
@@ -260,3 +260,41 @@ Tests are in `lib/code-space/runtime/__tests__/trustStoreApprovals.test.ts` (13 
 | test 42 | Editing a skill after approval | fixed (test): the trust unit changes, so trust is asked again (Phase 2) |
 | test 44 | Skill folder limits | fixed (test): nested folders, symlinks, hard links and executable files are refused. The 32-file limit stays; the audit's "10 files" was an example, not a stated limit |
 | test 45 | Deleting a skill | covered (test): deletion changes the trust unit, so trust is lost. The approval step for deletion is the shell's ask for `.codoptic` writes |
+
+### MCP client, stdio (Phase 3, mcp.md section 5 F1-F24)
+
+Tests are in `lib/code-space/runtime/__tests__/mcpStdio.test.ts` (30 tests, real child processes from `lib/code-space/runtime/mcp/__fixtures__/stdioServer.mjs`). Protocol target: 2025-11-25, negotiated down by the SDK (`@modelcontextprotocol/sdk` 1.32.3, pinned exact). The 2026-07-28 revision is not in this SDK.
+
+| ID | Finding | Status |
+|---|---|---|
+| F1 | Approved server offers one entry per tool, named `mcp__<server>__<tool>` | fixed (test) |
+| F2 | Approval card shows each tool description in full | fixed (test): the description is kept whole; over 16 KiB the tool is refused, not cut |
+| F3 | A tool whose description or schema changes after listing is refused | fixed (test): pinned by SHA-256 on first listing; `refresh` marks it changed; the call is refused with `mcp_tool_changed` |
+| F4 | A call that never answers is timed out and its process group killed | fixed (test) |
+| F5 | Output is capped (head and tail kept, cut stated); an oversized message is dropped and reported | fixed (test) |
+| F6 | A crash ends the session; restarts are capped at 3 per 5 minutes | fixed (test) |
+| F7 | Non-protocol output and a 10 MB line do not stop the session | fixed (test) |
+| F8 | Schema bombs (too many properties, `$ref`, over 128 KiB, too deep) are refused at discovery | fixed (test) |
+| F9 | Underscore in a server name is refused; a double underscore in a tool name is parsed correctly | fixed (test) |
+| F10 | The child gets only the SDK's safe environment plus the configured entries; `NODE_OPTIONS`, `PATH`, `LD_*`, `DYLD_*` and similar are refused in config | fixed (test) |
+| F11 | Commands are one absolute path or plain program name; shells and shell characters are refused; no shell is used | fixed (test) |
+| F15 | Nothing starts without workspace trust and this server's approval | fixed (test) |
+| F16 | An initialize that never answers is timed out and killed | fixed (test) |
+| F17 | Bearer tokens in tool output and errors are redacted | fixed (test) |
+| F18 | A call names its server; another server's tool cannot be reached through it | fixed (test) |
+| F19 | A duplicate key in `mcp.json` is refused, not resolved by last-wins | fixed (test) |
+| F20 | A symlinked `mcp.json` is refused | fixed (test) |
+| F21 | The tool named in the gated call is the one that runs; input fields do not pick another | fixed (test) |
+| F22 | Session approval key covers the exact arguments | covered by existing tests in `mcpGate.test.ts` |
+| F23 | The agent cannot read `mcp.json` (it can carry env values) | covered (test): `safeReadTextFile` returns null |
+| F12, F13, F14 | Remote HTTP transport, OAuth (PKCE, loopback, single use, 5-minute TTL) and SSRF checks | open: not built in this commit. The stdio client is the first part of Phase 3 |
+| F24 | Approval routes: no route may approve a server on the model's behalf | open: no approval route exists yet, so no server starts. The approval UI and its route are still to build |
+
+Limits of this step, stated so they are not read as done:
+
+- Only Code mode gets MCP tools. Ask and Plan are denied MCP calls because no manager is on their context.
+- Tools beyond eight are not offered (`resolveExposedToolSpecs`); deferred loading through `load_tools` is Phase 4.
+- `loadMcpServers` returns findings (for example, an invalid `mcp.json`), but no UI shows them yet.
+- The approval card is built but nothing renders it or records a grant (F24).
+- The lockfile diff is npm's normal churn from a new runtime dependency: `dev` flags move to runtime, and one shared transitive package is deduplicated to a newer version.
+

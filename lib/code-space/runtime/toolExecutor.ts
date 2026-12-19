@@ -66,7 +66,6 @@ import {
 } from './tools/planTools';
 import { createPullRequest, gitCommit } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
-import { knownMcpToolNames, loadMcpConfig } from './mcpRuntime';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
@@ -325,7 +324,7 @@ export class ToolExecutor implements ToolHost {
           if (call.name.startsWith('mcp__')) {
             // MCP tools sit behind the same gate. A name must be one a server offered (listed by its tools/list),
             // so an invented name is denied here, before any approval is asked for (audit MCP-1).
-            const known = knownMcpToolNames(await loadMcpConfig(ctx.root));
+            const known = ctx.mcp?.knownToolNames() ?? new Set<string>();
             if (!known.has(call.name))
               return {
                 content: formatAutonomyBlockedToolMessage(

@@ -1,41 +1,9 @@
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers';
 
-export interface McpServerConfig {
-  command?: string;
-  args?: string[];
-  url?: string;
-}
-
-export interface McpConfig {
-  mcpServers?: Record<string, McpServerConfig>;
-}
-
-export async function loadMcpConfig(root: string): Promise<McpConfig> {
-  try {
-    const raw = await fs.readFile(path.join(root, 'mcp.json'), 'utf8');
-    return JSON.parse(raw) as McpConfig;
-  } catch {
-    return {};
-  }
-}
-
 /**
- * The MCP tools the model may call. One entry per server tool, named mcp__<server>__<tool>, from the server's
- * own tools/list (Phase 3). Until a transport exists no server can list tools, so none is offered.
- *
- * The old list held one `mcp__<server>__invoke` entry per server and took the real tool from the input. The gate
- * decided on the entry name, so one approval covered every tool on that server (audit MCP-1).
+ * Shared MCP helpers. The configuration, the transport and the per-run catalogue live in ./mcp (MCP audit Phase 3).
+ * This file keeps only the naming rule and the tool-offer policy, so the executor and the prompt agree on them.
  */
-export function listMcpToolSpecs(_config: McpConfig): ToolSpec[] {
-  return [];
-}
-
-/** Names the executor accepts as MCP tools. A name outside this set is denied before the approval gate. */
-export function knownMcpToolNames(config: McpConfig): Set<string> {
-  return new Set(listMcpToolSpecs(config).map((spec) => spec.name));
-}
 
 export function shouldUseToolSearch(toolCount: number): boolean {
   return toolCount > 20;
@@ -47,6 +15,7 @@ export const TOOL_SEARCH_SPEC: ToolSpec = {
   inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
 };
 
+/** Splits mcp__<server>__<tool>. The server name has no double underscore, so the first separator ends it. */
 export function parseMcpToolName(name: string): { server: string; tool: string } | null {
   const match = name.match(/^mcp__([^_]+)__(.+)$/);
   if (!match?.[1] || !match[2]) return null;
@@ -54,17 +23,8 @@ export function parseMcpToolName(name: string): { server: string; tool: string }
 }
 
 /**
- * MCP transport is not wired yet. Root Cause vs Logic: this used to answer "accepted" without
- * calling anything, so the model believed an external tool had run. It now fails honestly.
- */
-export async function invokeMcpTool(_config: McpConfig, server: string, tool: string, _args: unknown): Promise<string> {
-  throw new Error(`MCP tool ${server}/${tool || 'invoke'} cannot run: MCP transport is not available in Codoptic yet.`);
-}
-
-/**
- * Tools the model is offered. Root Cause vs Logic: once the catalog passed 20 entries this kept
- * only the first 8 built-in tools, so every Code run lost edit_file, run_command and the rest.
- * Built-in tools are never trimmed; only overflow MCP tools are deferred behind tool_search.
+ * Tools the model is offered. Built-in tools are never trimmed; overflow MCP tools beyond eight are not offered
+ * here, and deferred loading through load_tools arrives in Phase 4.
  */
 export function resolveExposedToolSpecs(base: ToolSpec[], mcp: ToolSpec[]): ToolSpec[] {
   if (mcp.length <= 8) return [...base, ...mcp];

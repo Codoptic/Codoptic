@@ -1,3 +1,4 @@
+import type { McpManager } from '../mcp/manager';
 import { type FileCheckpoint } from '../checkpointManager';
 import type { DiskSkill } from '../skillFormat';
 import { type AutonomyLevel } from '@/lib/code-space/domain';
@@ -66,6 +67,8 @@ export interface CodeAgentContext {
   nestedRuleTexts?: Map<string, string>;
   /** Skills loaded from disk for this run, already gated by workspace trust (skills.md Phase 1). */
   diskSkills?: DiskSkill[];
+  /** The run's MCP servers and tool catalogue. Absent means no MCP tool can run (MCP audit Phase 3). */
+  mcp?: McpManager;
   /** Set on a governed helper: edits outside it are refused at the write path (audit M-05). */
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */
