@@ -72,11 +72,27 @@ async function readJsonl(filePath: string): Promise<StoredAgentEvent[]> {
 export class JsonlEventStore implements EventStore {
   private readonly subscribers = new Map<string, Set<EventSubscriber>>();
   private readonly sequences = new Map<string, number>();
+  private readonly queues = new Map<string, Promise<unknown>>();
 
   constructor(private readonly root = storeRoot()) {}
 
-  async append<TPayload>(event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>> {
+  /**
+   * Appends for one run are serialised: two concurrent appends on a cold cache both read the same last
+   * sequence and wrote the same number (audit CL-7). Different runs still append in parallel.
+   */
+  append<TPayload>(event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>> {
     const runId = event.runId ?? 'global';
+    const previous = this.queues.get(runId) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(() => this.appendLocked(runId, event));
+    const tail = next.catch(() => undefined);
+    this.queues.set(runId, tail);
+    void tail.then(() => {
+      if (this.queues.get(runId) === tail) this.queues.delete(runId);
+    });
+    return next;
+  }
+
+  private async appendLocked<TPayload>(runId: string, event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>> {
     await fs.mkdir(this.root, { recursive: true });
     const current = this.sequences.get(runId) ?? (await readJsonl(this.fileForRun(runId))).at(-1)?.sequence ?? 0;
     const stored: StoredAgentEvent<TPayload> = {

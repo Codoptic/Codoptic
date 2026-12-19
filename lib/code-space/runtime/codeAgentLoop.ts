@@ -476,183 +476,194 @@ export class CodeAgentLoop {
     // are still consumed, emitted and recorded one by one in call order below.
     const prefetched = truncated || opts.signal?.aborted ? new Map<string, Promise<ToolExecutionResult>>() : this.prefetchReads(turn, ctx, tools);
 
-    for (const [index, rawCall] of turn.toolCalls.entries()) {
-      // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
-      const call = prepareToolCall(rawCall, tools, ctx.root);
-      // M6: nothing runs after an accepted completion or a pause in the same turn.
-      if (paused || completion) {
-        toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
-        continue;
-      }
-      // M7: honour Stop between tool calls, not only at the top of a turn.
-      if (opts.signal?.aborted) {
-        toolResults.push({ toolCallId: call.id, content: 'Not run: the run was stopped.', isError: true });
-        continue;
-      }
-      // M13: one assistant turn may not fan out without bound.
-      if (index >= MAX_TOOL_CALLS_PER_TURN) {
-        toolResults.push({ toolCallId: call.id, content: `Not run: at most ${MAX_TOOL_CALLS_PER_TURN} tool calls run per turn. Issue the remaining calls in your next turn.`, isError: true });
-        continue;
-      }
-      if (truncated) {
-        toolResults.push({
-          toolCallId: call.id,
-          isError: true,
-          content: `Not run: your reply hit the output token limit, so the arguments for ${call.name} may be cut off. Retry with a smaller call (fewer or shorter edits per edit_file, one file per create_files).`,
-        });
-        continue;
-      }
-      if (call.name === 'attempt_completion') {
-        const pendingSyntax = ctx.autonomy === 'suggest_only'
-          ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent, (entry as { beforeContent?: string }).beforeContent))
-          : [];
-        if (pendingSyntax.length) {
-          const detail = pendingSyntax
-            .map((diagnostic) => `- ${diagnostic.path} [${diagnostic.code}]${diagnostic.line ? ` line ${diagnostic.line}` : ''}: ${diagnostic.message}`)
-            .join('\n');
-          toolResults.push({
-            toolCallId: call.id,
-            content: `Cannot complete: proposed patches still fail syntax pre-validation. Fix the edits and call edit_file again before attempt_completion:\n${detail}`,
-            isError: true,
-          });
+    try {
+      for (const [index, rawCall] of turn.toolCalls.entries()) {
+        // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
+        const call = prepareToolCall(rawCall, tools, ctx.root);
+        // M6: nothing runs after an accepted completion or a pause in the same turn.
+        if (paused || completion) {
+          toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
           continue;
         }
-
-        const recoverableDetail = formatRecoverableToolFailures(ctx);
-        // A failure that no edit can clear (a test runner that is not installed, a command the policy
-        // gates) used to refuse every completion until the turn budget ran out: ~500s of the same worry
-        // on a run that had finished its work. After two refusals with no edit in between, the model
-        // has seen the output twice and chose not to change anything, so let it complete and say so.
-        // The supervisor re-runs validation on its own, so a failure that is real still blocks verification.
-        const refusalKey = `${this.mutationEpoch}:${recoverableDetail}`;
-        const refusals = this.completionRefusals.get(refusalKey) ?? 0;
-        if (recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
-          this.completionRefusals.set(refusalKey, refusals + 1);
+        // M7: honour Stop between tool calls, not only at the top of a turn.
+        if (opts.signal?.aborted) {
+          toolResults.push({ toolCallId: call.id, content: 'Not run: the run was stopped.', isError: true });
+          continue;
+        }
+        // M13: one assistant turn may not fan out without bound.
+        if (index >= MAX_TOOL_CALLS_PER_TURN) {
+          toolResults.push({ toolCallId: call.id, content: `Not run: at most ${MAX_TOOL_CALLS_PER_TURN} tool calls run per turn. Issue the remaining calls in your next turn.`, isError: true });
+          continue;
+        }
+        if (truncated) {
           toolResults.push({
             toolCallId: call.id,
             isError: true,
-            content: `Cannot complete: a validation or verification command failed and is still recoverable. Replan from the output, edit the smallest affected area if needed, and retry the failed step before attempt_completion:\n${recoverableDetail}`,
+            content: `Not run: your reply hit the output token limit, so the arguments for ${call.name} may be cut off. Retry with a smaller call (fewer or shorter edits per edit_file, one file per create_files).`,
           });
           continue;
         }
-
-        const unresolvedDetail = formatUnresolvedEditFailures(ctx);
-        if (unresolvedDetail) {
-          toolResults.push({
-            toolCallId: call.id,
-            isError: true,
-            content: `Cannot complete: edit_file failed on these files and you have not produced a working edit. Re-read the failing range and issue a corrected edit_file before attempt_completion:\n${unresolvedDetail}`,
-          });
-          continue;
-        }
-
-        // Missing success is not success: a completion must say so (GM-4).
-        const success = call.input?.success === true;
-        if (success && canMutateSource && opts.evidenceGate !== false) {
-          const unverified = await this.evidence.check(ctx.root);
-          if (unverified) {
-            toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
+        if (call.name === 'attempt_completion') {
+          const pendingSyntax = ctx.autonomy === 'suggest_only'
+            ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent, (entry as { beforeContent?: string }).beforeContent))
+            : [];
+          if (pendingSyntax.length) {
+            const detail = pendingSyntax
+              .map((diagnostic) => `- ${diagnostic.path} [${diagnostic.code}]${diagnostic.line ? ` line ${diagnostic.line}` : ''}: ${diagnostic.message}`)
+              .join('\n');
+            toolResults.push({
+              toolCallId: call.id,
+              content: `Cannot complete: proposed patches still fail syntax pre-validation. Fix the edits and call edit_file again before attempt_completion:\n${detail}`,
+              isError: true,
+            });
             continue;
           }
-        }
-        // Whitespace-only is no summary (audit GM-7).
-        const summary = typeof call.input?.summary === 'string' ? call.input.summary.trim() : '';
-        const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0;
-        // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
-        // rejected, including the answer to a plain question; the model then ended with bare text and
-        // the run was reported as blocked. Ask once (it may have forgotten the edit), then accept.
-        if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned) {
-          this.noEditCompletionQuestioned = true;
-          toolResults.push({
-            toolCallId: call.id,
-            isError: true,
-            content:
-              'No files were changed in this run. If the task needs changes, make them now with edit_file/create_files. If it was a question, or nothing needs changing, call attempt_completion again with the full answer as the summary.',
-          });
+
+          const recoverableDetail = formatRecoverableToolFailures(ctx);
+          // A failure that no edit can clear (a test runner that is not installed, a command the policy
+          // gates) used to refuse every completion until the turn budget ran out: ~500s of the same worry
+          // on a run that had finished its work. After two refusals with no edit in between, the model
+          // has seen the output twice and chose not to change anything, so let it complete and say so.
+          // The supervisor re-runs validation on its own, so a failure that is real still blocks verification.
+          const refusalKey = `${this.mutationEpoch}:${recoverableDetail}`;
+          const refusals = this.completionRefusals.get(refusalKey) ?? 0;
+          if (recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+            this.completionRefusals.set(refusalKey, refusals + 1);
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `Cannot complete: a validation or verification command failed and is still recoverable. Replan from the output, edit the smallest affected area if needed, and retry the failed step before attempt_completion:\n${recoverableDetail}`,
+            });
+            continue;
+          }
+
+          const unresolvedDetail = formatUnresolvedEditFailures(ctx);
+          if (unresolvedDetail) {
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `Cannot complete: edit_file failed on these files and you have not produced a working edit. Re-read the failing range and issue a corrected edit_file before attempt_completion:\n${unresolvedDetail}`,
+            });
+            continue;
+          }
+
+          // Missing success is not success: a completion must say so (GM-4).
+          const success = call.input?.success === true;
+          if (success && canMutateSource && opts.evidenceGate !== false) {
+            const unverified = await this.evidence.check(ctx.root);
+            if (unverified) {
+              toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
+              continue;
+            }
+          }
+          // Whitespace-only is no summary (audit GM-7).
+          const summary = typeof call.input?.summary === 'string' ? call.input.summary.trim() : '';
+          const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0;
+          // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
+          // rejected, including the answer to a plain question; the model then ended with bare text and
+          // the run was reported as blocked. Ask once (it may have forgotten the edit), then accept.
+          if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned) {
+            this.noEditCompletionQuestioned = true;
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content:
+                'No files were changed in this run. If the task needs changes, make them now with edit_file/create_files. If it was a question, or nothing needs changing, call attempt_completion again with the full answer as the summary.',
+            });
+            continue;
+          }
+          if (success && canMutateSource && !changedNothing && call.input?.completedOriginalRequest !== true) {
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content:
+                'Cannot complete successfully yet: compare the full diff against the original Task and Definition of Done, finish any missing requested work, then call attempt_completion with completedOriginalRequest=true. If anything remains incomplete, use success=false with the exact blocker.',
+            });
+            continue;
+          }
+          completion = { completed: true, success, summary: summary || (success ? 'Task completed.' : 'Task could not be completed.'), stopReason: 'completed' };
+          toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
           continue;
         }
-        if (success && canMutateSource && !changedNothing && call.input?.completedOriginalRequest !== true) {
-          toolResults.push({
-            toolCallId: call.id,
-            isError: true,
-            content:
-              'Cannot complete successfully yet: compare the full diff against the original Task and Definition of Done, finish any missing requested work, then call attempt_completion with completedOriginalRequest=true. If anything remains incomplete, use success=false with the exact blocker.',
+
+        await ctx.emit({ type: 'tool_start', toolCallId: call.id, tool: call.name, input: call.input });
+        await ctx.emitRuntime('tool.started', { tool: call.name, input: call.input });
+        const startedAt = Date.now();
+
+        const mutating = isMutatingTool(call.name);
+        let result: ToolExecutionResult;
+        let repeatBlocked = false;
+        const hookDecision = evaluateUserHook(ctx.userHooks, 'PreToolUse');
+        if (hookDecision.block) {
+          result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
+        } else if (repeatGuard.check(call.name, call.input) === 'block') {
+          repeatBlocked = true;
+          result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
+        } else if (mutating && opts.budget.mutationBudgetExhausted()) {
+          result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
+        } else {
+          result = await (prefetched.get(call.id) ?? this.executor.execute(call, ctx));
+          // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
+          // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
+          if (mutating) {
+            opts.budget.charge(call.name);
+            if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
+          }
+          evaluateUserHook(ctx.userHooks, 'PostToolUse');
+        }
+
+        if (!repeatBlocked && !result.isError) {
+          if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
+          else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) this.evidence.noteValidationPassed();
+        }
+        // A blocked call did not run: recording its message would reset the streak it is blocking.
+        const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
+        if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
+        if (repeatGuard.stuck && !completion) {
+          completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
+        }
+
+        updateRecoverableToolFailures(ctx, call.name, result);
+        if (result.isError && result.recoverable) {
+          const validationLike = Boolean(result.command) || call.name === 'run_validation_matrix' || call.name === 'run_command';
+          await ctx.emit({
+            type: 'agent_status',
+            status: {
+              id: `status:${ctx.runId}:recoverable:${call.id}`,
+              title: validationLike ? 'Validation failed; replanning automatically' : 'Replanning automatically',
+              phase: 'model_turn',
+              status: 'warning',
+              createdAt: Date.now(),
+            },
           });
-          continue;
         }
-        completion = { completed: true, success, summary: summary || (success ? 'Task completed.' : 'Task could not be completed.'), stopReason: 'completed' };
-        toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
-        continue;
-      }
-
-      await ctx.emit({ type: 'tool_start', toolCallId: call.id, tool: call.name, input: call.input });
-      await ctx.emitRuntime('tool.started', { tool: call.name, input: call.input });
-      const startedAt = Date.now();
-
-      const mutating = isMutatingTool(call.name);
-      let result: ToolExecutionResult;
-      let repeatBlocked = false;
-      const hookDecision = evaluateUserHook(ctx.userHooks, 'PreToolUse');
-      if (hookDecision.block) {
-        result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
-      } else if (repeatGuard.check(call.name, call.input) === 'block') {
-        repeatBlocked = true;
-        result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
-      } else if (mutating && opts.budget.mutationBudgetExhausted()) {
-        result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
-      } else {
-        result = await (prefetched.get(call.id) ?? this.executor.execute(call, ctx));
-        // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
-        // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
-        if (mutating) {
-          opts.budget.charge(call.name);
-          if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
-        }
-        evaluateUserHook(ctx.userHooks, 'PostToolUse');
-      }
-
-      if (!repeatBlocked && !result.isError) {
-        if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
-        else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) this.evidence.noteValidationPassed();
-      }
-      // A blocked call did not run: recording its message would reset the streak it is blocking.
-      const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
-      if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
-      if (repeatGuard.stuck && !completion) {
-        completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
-      }
-
-      updateRecoverableToolFailures(ctx, call.name, result);
-      if (result.isError && result.recoverable) {
-        const validationLike = Boolean(result.command) || call.name === 'run_validation_matrix' || call.name === 'run_command';
         await ctx.emit({
-          type: 'agent_status',
-          status: {
-            id: `status:${ctx.runId}:recoverable:${call.id}`,
-            title: validationLike ? 'Validation failed; replanning automatically' : 'Replanning automatically',
-            phase: 'model_turn',
-            status: 'warning',
-            createdAt: Date.now(),
-          },
+          type: 'tool_result',
+          toolCallId: call.id,
+          tool: call.name,
+          output: result.content,
+          durationMs: Date.now() - startedAt,
+          error: result.isError && !result.recoverable ? result.content : undefined,
+          recoverable: result.isError && result.recoverable ? true : undefined,
         });
+        await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
+        toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError });
+        // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
+        // calling the model. A successful pause tool now ends the loop, like attempt_completion.
+        const pauseReason = PAUSE_TOOLS[call.name];
+        if (pauseReason && !result.isError) {
+          paused = { completed: false, success: true, summary: result.content, stopReason: pauseReason };
+        }
       }
-      await ctx.emit({
-        type: 'tool_result',
-        toolCallId: call.id,
-        tool: call.name,
-        output: result.content,
-        durationMs: Date.now() - startedAt,
-        error: result.isError && !result.recoverable ? result.content : undefined,
-        recoverable: result.isError && result.recoverable ? true : undefined,
-      });
-      await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
-      toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError });
-      // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
-      // calling the model. A successful pause tool now ends the loop, like attempt_completion.
-      const pauseReason = PAUSE_TOOLS[call.name];
-      if (pauseReason && !result.isError) {
-        paused = { completed: false, success: true, summary: result.content, stopReason: pauseReason };
+    } catch (error) {
+      // A throw mid-batch must not leave the model's tool calls without results: the next turn would see
+      // orphan calls (audit CL-9). Every call not yet answered gets an error result, then the error rethrows.
+      const message = error instanceof Error ? error.message : String(error);
+      for (const call of turn.toolCalls) {
+        if (!toolResults.some((item) => item.toolCallId === call.id)) toolResults.push({ toolCallId: call.id, content: `Not run: the run failed before this call (${message.slice(0, 200)}).`, isError: true });
       }
+      this.messages.push({ role: 'tool', content: '', toolResults });
+      throw error;
     }
 
     this.messages.push({ role: 'tool', content: '', toolResults });

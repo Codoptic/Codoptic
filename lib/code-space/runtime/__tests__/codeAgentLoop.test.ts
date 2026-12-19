@@ -602,4 +602,27 @@ describe('CodeAgentLoop context budget', () => {
     for (const chars of sent) expect(chars / 4).toBeLessThan(128_000);
     expect(loop.messages.filter((message) => message.content.startsWith('Constitution (verbatim reload')).length).toBeLessThanOrEqual(1);
   });
+
+  it('answers every tool call of a batch when one throws, so the next turn has no orphan calls (audit CL-9)', async () => {
+    mockedTurn.mockResolvedValueOnce(turn({
+      stopReason: 'end_turn',
+      toolCalls: [
+        { id: 'c1', name: 'harness_context', input: {} },
+        { id: 'c2', name: 'harness_context', input: {} },
+      ],
+    }));
+    const events: AgentSSEEvent[] = [];
+    const ctx = makeContext(events);
+    const emit = ctx.emit;
+    ctx.emit = (event) => {
+      if (event.type === 'tool_result') throw new Error('emit failed');
+      emit(event);
+    };
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Look around');
+    await expect(loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) })).rejects.toThrow('emit failed');
+    const last = loop.messages[loop.messages.length - 1]!;
+    expect(last.toolResults?.map((item) => item.toolCallId)).toEqual(['c1', 'c2']);
+    expect(last.toolResults?.every((item) => item.isError)).toBe(true);
+  });
 });

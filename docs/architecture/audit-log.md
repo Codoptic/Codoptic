@@ -60,9 +60,9 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | fixed (test): the stream subscribes before reading history and holds live events until the history is sent; the route still closes at its own terminal event |
 | CL-5 | Coworking phase stays `executing` after Stop or an error | fixed (no test yet): a run that ends mid-phase moves the coworking view off executing or validating; UI impact not verified |
 | CL-6 | Truncated JSONL line makes `list()` reject | fixed (test): a truncated JSONL line is skipped and the complete events still read |
-| CL-7 | Concurrent cold-cache appends can reuse a sequence number | open (low, UNVERIFIED) |
+| CL-7 | Concurrent cold-cache appends can reuse a sequence number | fixed (test): appends for one run are serialised, so concurrent appends on a cold cache get distinct sequence numbers |
 | CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | fixed (no test yet): the cancel summary does not promise a rewind when no checkpoint could be saved |
-| CL-9 | No try/finally around tool batches: a throw leaves orphan tool calls until resume | open (low) |
+| CL-9 | No try/finally around tool batches: a throw leaves orphan tool calls until resume | fixed (test): a tool batch that throws answers every call that has no result, then rethrows, so the next turn has no orphan calls |
 
 ### Goal and completion gate
 

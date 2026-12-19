@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JsonlEventStore, redactEventPayloadForTest } from '../eventStore';
@@ -131,6 +132,20 @@ describe('event store reads past a truncated line (audit CL-6)', () => {
       await appendFile(path.join(dir, file!), '{"id":"event:cut","seq');
       const events = await store.list('run-cut');
       expect(events.map((event) => event.type)).toEqual(['run.created', 'run.started']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gives concurrent appends on a cold cache distinct sequence numbers (audit CL-7)', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'cl7-'));
+    try {
+      const store = new JsonlEventStore(dir);
+      const stored = await Promise.all(
+        Array.from({ length: 20 }, (_, index) => store.emit({ type: 'run.created', runId: 'run-cold', payload: { index } })),
+      );
+      const sequences = stored.map((event) => event.sequence).sort((a, b) => a - b);
+      expect(sequences).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
