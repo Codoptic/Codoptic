@@ -647,12 +647,13 @@ describe('ToolExecutor.propose_memory_update (audit C6)', () => {
 });
 
 describe('Code mode tool exposure', () => {
-  it('keeps every built-in tool when the catalog is large', async () => {
-    const { resolveExposedToolSpecs } = await import('../mcpRuntime');
-    const { CODE_MODE_TOOL_SPECS } = await import('../toolExecutor');
-    const names = resolveExposedToolSpecs(CODE_MODE_TOOL_SPECS, []).map((spec) => spec.name);
-    expect(names).toEqual(expect.arrayContaining(['edit_file', 'run_command', 'create_files', 'attempt_completion']));
-    expect(names.length).toBe(CODE_MODE_TOOL_SPECS.length);
+  it('keeps every core tool offered, and adds an MCP tool only once it is loaded', async () => {
+    const { codeModeToolSpecs } = await import('../tools/specs');
+    const mcp = [{ name: 'mcp__srv__one', description: 'x', inputSchema: { type: 'object', properties: {} } }];
+    const none = codeModeToolSpecs(new Set(), mcp).map((spec) => spec.name);
+    expect(none).toEqual(expect.arrayContaining(['edit_file', 'run_command', 'create_files', 'attempt_completion']));
+    expect(none).not.toContain('mcp__srv__one');
+    expect(codeModeToolSpecs(new Set(['mcp__srv__one']), mcp).map((spec) => spec.name)).toContain('mcp__srv__one');
   });
 
   it('reports MCP calls as unavailable instead of pretending they ran', async () => {

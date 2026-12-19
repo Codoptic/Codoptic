@@ -1,7 +1,7 @@
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
-import { SUBAGENT_ROLES, parseSubagentRole, type SubagentRole } from './subagentRoles';
+import { ROLE_DEFINITIONS, SUBAGENT_ROLES, parseSubagentRole, roleDefinition, type SubagentRole } from './subagentRoles';
 import type { RecordedVerdict } from './tools/context';
 
 /** The critic's only way to report a verdict (audit H-05). Offered to the critic role and to no other. */
@@ -36,7 +36,7 @@ function fastModelFor(session: ProviderSession): string | undefined {
 
 export type { SubagentRole };
 
-const READ_ONLY_ROLES: SubagentRole[] = ['explorer', 'critic', 'docs-reader', 'planner', 'refactorer', 'ui-reviewer', 'security-reviewer', 'integration-owner'];
+const READ_ONLY_ROLES: SubagentRole[] = SUBAGENT_ROLES.filter((role) => ROLE_DEFINITIONS[role].readOnly);
 
 export interface SubagentSpawnRequest {
   role: string;
@@ -86,19 +86,16 @@ function specByName(name: string): ToolSpec | undefined {
 function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[]): ToolSpec[] {
   const readSpecs = CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name));
   const completion = specByName('attempt_completion');
+  const definition = roleDefinition(role);
   const specs: ToolSpec[] = [...readSpecs];
-  if (!readOnly && (role === 'test-writer' || role === 'implementer')) {
-    for (const name of ['edit_file', 'create_files', 'run_command']) {
+  if (!readOnly) {
+    for (const name of definition.writeTools) {
       const spec = specByName(name);
       if (spec) specs.push(spec);
     }
   }
-  if (!readOnly && role === 'verifier') {
-    const spec = specByName('run_command');
-    if (spec) specs.push(spec);
-  }
   if (completion) specs.push(completion);
-  if (role === 'critic') specs.push(CRITIC_VERDICT_SPEC);
+  if (definition.criticVerdict) specs.push(CRITIC_VERDICT_SPEC);
   if (allowedTools?.length) {
     const allow = new Set([...allowedTools, 'attempt_completion']);
     return specs.filter((spec) => allow.has(spec.name));
@@ -107,22 +104,9 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
 }
 
 function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean): string {
-  const roleBrief: Record<SubagentRole, string> = {
-    explorer: 'Investigate the repository and report concrete findings (files, symbols, call sites). Your helper role is advisory and must not edit files; the parent implementation run may still apply changes later.',
-    critic: 'Critically review the current changes/approach and report risks, gaps, and concrete improvement suggestions. Do not edit anything.',
-    'docs-reader': 'Read documentation, READMEs, and comments and report the conventions and constraints that apply. Your helper role is advisory and must not edit files; the parent implementation run may still apply changes later.',
-    'test-writer': 'Write focused, runnable test scripts under the .agent/tests/ folder for the changes, run them, and report results honestly. Do not modify source files.',
-    verifier: 'Verify the changes by running validation commands when available and inspecting output. Report exact failures. Do not modify source files.',
-    planner: 'Decompose large work into clear implementation packages, dependencies, risks, and validation gates. Do not edit anything.',
-    implementer: 'Implement a tightly scoped package only when explicitly allowed tools include edit_file. Report every changed file and validation needed.',
-    refactorer: 'Analyze refactor blast radius, call sites, imports, and compatibility risks. Do not edit anything unless explicitly allowed.',
-    'ui-reviewer': 'Review frontend/browser impact, preview scenarios, responsive risks, and screenshot requirements. Do not edit anything.',
-    'security-reviewer': 'Review permissions, sandboxing, terminal commands, secrets, network access, and destructive-action risks. Do not edit anything.',
-    'integration-owner': 'Reconcile cross-package integration risks, ordering, shared contracts, and final verification gates. Do not edit anything.',
-  };
   return [
     `You are a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`,
-    roleBrief[role],
+    roleDefinition(role).brief,
     readOnly ? formatAutonomyToolGuidance('suggest_only') : '',
     'Work efficiently within your tool budget. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
   ].filter(Boolean).join('\n');
@@ -220,13 +204,13 @@ export class SubagentRunner {
     loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly), buildSubagentSeedMessage(request.task));
 
     await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly });
-    const lane = role === 'critic' ? 'critic' : role === 'planner' ? 'plan' : role === 'explorer' || role === 'docs-reader' ? 'explore' : 'implement';
+    const lane = roleDefinition(role).lane;
     const session = {
       ...this.session,
       // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
       // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
       // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
-      model: modelForRole(role === 'test-writer' ? 'explore' : lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
+      model: modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
     const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
     const success = result.success !== false;

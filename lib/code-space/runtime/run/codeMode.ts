@@ -2,7 +2,7 @@ import { safeReadTextFile } from '../repoMap';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
 import { startRunMcp } from '../mcp/runtime';
-import { resolveExposedToolSpecs } from '../mcpRuntime';
+import { preloadedMcpNames } from '../mcp/loadout';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type ContextGraphResult } from '../contextGraphEngine';
@@ -16,7 +16,6 @@ import { normalizeRuntimeScaleProfile, runtimeScaleLimits } from '../scaleProfil
 import { ContextLedger } from '../contextLedger';
 import { getCodeSpaceStore } from '../serverStore';
 import {
-  CODE_MODE_TOOL_SPECS,
   ToolExecutor,
   buildEditEscalationDirective,
   type LedgerEntry,
@@ -300,7 +299,6 @@ async function runCode(
   };
   const env = await loadEnvironmentContract(root);
   const loopOptions: CodeAgentLoopOptions = {
-    tools: resolveExposedToolSpecs(CODE_MODE_TOOL_SPECS, runMcp.manager.toolSpecs()),
     session,
     budget,
     signal,
@@ -381,6 +379,9 @@ async function runCode(
     await removeRunTestScripts(root, runId);
     await runMcp.manager.close();
   };
+  const mcpNames = runMcp.manager.toolSpecs().map((spec) => spec.name);
+  const preloaded = preloadedMcpNames(mcpNames);
+  ctx.loadedTools = new Set([...(ctx.loadedTools ?? []), ...preloaded]);
   const systemPrompt = buildCodeSystemPrompt(
     request.projectName,
     instructionPaths(loadedInstructions),
@@ -388,6 +389,7 @@ async function runCode(
     'code',
     loadedInstructions.some((item) => item.trusted === true),
     diskSkills,
+    mcpNames.filter((name) => !preloaded.includes(name)),
   );
   const priorThread = request.sessionId
     ? await loadSessionThread(

@@ -5,13 +5,19 @@ import { str } from './shared';
 import { CODE_MODE_TOOL_SPECS } from './specs';
 import type { ToolHost } from './host';
 
-export function toolSearch(host: ToolHost, call: ToolCall): ToolExecutionResult {
+export function toolSearch(host: ToolHost, call: ToolCall, ctx?: CodeAgentContext): ToolExecutionResult {
   const query = str(call.input.query).toLowerCase();
   const names = CODE_MODE_TOOL_SPECS.map((spec) => spec.name).filter(
     (name) => !query || name.includes(query),
   );
+  // Deferred MCP tools match on name or description. Their descriptions come back as tool output, never as instructions.
+  const mcp = (ctx?.mcp?.toolSpecs() ?? []).filter(
+    (spec) => !query || spec.name.includes(query) || spec.description.toLowerCase().includes(query),
+  );
+  const mcpLines = mcp.slice(0, 20).map((spec) => `${spec.name} (MCP, load with load_tools): ${spec.description.slice(0, 120)}`);
+  const all = [...(names.length ? [`Matching tools: ${names.join(', ')}`] : []), ...mcpLines];
   return {
-    content: names.length ? `Matching tools: ${names.join(', ')}` : `No tools matched "${query}".`,
+    content: all.length ? all.join('\n') : `No tools matched "${query}".`,
   };
 }
 

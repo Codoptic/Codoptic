@@ -704,13 +704,15 @@ export const LOAD_TOOLS_SPEC: ToolSpec = {
 const ALL_CODE_SPECS = (): ToolSpec[] => [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL_SPEC, LOAD_TOOLS_SPEC];
 
 /** The specs a Code-mode turn offers: the core set plus any tools loaded so far, in a stable order. */
-export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set()): ToolSpec[] {
+export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set(), mcp: ToolSpec[] = []): ToolSpec[] {
   const wanted = new Set([...CODE_CORE_TOOL_NAMES, ...loaded]);
-  return ALL_CODE_SPECS().filter((spec) => wanted.has(spec.name));
+  // MCP tools are offered only once loaded: a deferred server tool is listed by name and loaded with load_tools.
+  return [...ALL_CODE_SPECS().filter((spec) => wanted.has(spec.name)), ...mcp.filter((spec) => loaded.has(spec.name))];
 }
 
 /** True when `name` is a Code-mode tool that load_tools can add. */
-export function isLoadableTool(name: string): boolean {
+export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new Set()): boolean {
+  if (mcpNames.has(name)) return true;
   return CODE_MODE_TOOL_SPECS.some((spec) => spec.name === name) && !CODE_CORE_TOOL_NAMES.includes(name);
 }
 
@@ -729,11 +731,18 @@ function firstSentence(text: string): string {
 }
 
 /** The on-demand tools for the system prompt: families by name, the rest with their first sentence. */
-export function formatOnDemandToolCatalog(): string {
+export function formatOnDemandToolCatalog(deferredMcp: string[] = []): string {
   const specs = CODE_MODE_TOOL_SPECS.filter(
     (spec) => !CODE_CORE_TOOL_NAMES.includes(spec.name) && spec.name !== 'read_skill' && spec.name !== 'exit_plan_mode',
   );
   const lines: string[] = [];
+  // MCP names only: a server's descriptions are its own text and never enter the system prompt.
+  const byServer = new Map<string, string[]>();
+  for (const name of deferredMcp) {
+    const server = name.match(/^mcp__([^_]+)__/)?.[1] ?? 'unknown';
+    byServer.set(server, [...(byServer.get(server) ?? []), name]);
+  }
+  for (const [server, names] of byServer) lines.push(`- MCP server "${server}" (load before calling; a call before loading is refused): ${names.join(', ')}`);
   const grouped = new Set<string>();
   for (const group of CATALOG_GROUPS) {
     const names = specs.filter((spec) => group.match(spec.name)).map((spec) => spec.name);

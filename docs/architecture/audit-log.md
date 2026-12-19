@@ -295,9 +295,26 @@ Tests are in `lib/code-space/runtime/__tests__/mcpStdio.test.ts` (30 tests, real
 Limits of this step, stated so they are not read as done:
 
 - Only Code mode gets MCP tools. Ask and Plan are denied MCP calls because no manager is on their context.
-- Tools beyond eight are not offered (`resolveExposedToolSpecs`); deferred loading through `load_tools` is Phase 4.
+- Tools beyond eight are deferred behind `load_tools` and `tool_search` (Phase 4, below); they are not dropped.
 - `loadMcpServers` returns findings (for example, an invalid `mcp.json`), but no UI shows them yet.
 - The approval question is raised and answered through the approve and reject routes, but the interface must render the `tool.approval.required` card. Remote OAuth servers have no connect route yet.
 - `loadMcpServers` reads the user's `~/.codoptic/mcp.json` by default, so tests that depend on it should pass an explicit user file.
 - The lockfile diff is npm's normal churn from a new runtime dependency: `dev` flags move to runtime, and one shared transitive package is deduplicated to a newer version.
+
+### Deferred MCP tools, hook report, subagent role table (Phase 4)
+
+Phase 4 of the peer's order. Tests: `mcpDeferred.test.ts` (5), `hooksNotRun.test.ts` (2), `subagentRoleTable.test.ts` (3), and the rewritten Code-mode exposure test in `toolExecutor.test.ts`.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| P4-1 | Up to eight MCP tools are offered up front; the rest are deferred. A deferred tool is listed by name in the system prompt, found by `tool_search` (name or description), and loaded by `load_tools` for the rest of the run. | fixed (test): a call before loading is refused with "load it first", and the same call runs after loading. The prompt carries MCP names only, never descriptions, so server text stays out of the system prompt. |
+| P4-2 | A Code run's built-in tool offer had been replaced by every built-in tool when MCP was added (cb4193b), contrary to the lean-core design. | fixed: the override is removed. Code runs offer the lean core, load_tools adds more, and loaded MCP tools join each turn. This changes what Code runs offer; review it against the G1 results. |
+| P4-3 | Hooks declared for Stop, PostToolUse or PreCompact were accepted and silently never ran (H-01, the part still open). | fixed (test): a run emits `hooks.not_run` naming each declared event that does not run. Only PreToolUse runs. Running the other events is a separate decision, not made here. |
+| P4-4 | Subagent role data was spread over four places (name list, read-only list, brief map, tool and lane branches). | fixed (test): one `ROLE_DEFINITIONS` table in `subagentRoles.ts`. The runner's lists and lanes derive from it, and `subagentRoleTable.test.ts` pins the old values. |
+
+Limits of this step:
+
+- Deferred MCP tools are loaded for the run that loaded them. A later run starts from the preloaded set again.
+- `tool_search` returns at most twenty MCP matches and truncates each description to 120 characters.
+- The hook report is one event per run. A repository's hooks file is not re-read mid-run.
 

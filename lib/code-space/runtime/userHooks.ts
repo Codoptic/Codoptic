@@ -49,6 +49,14 @@ export interface UserHooksConfig {
   pinned?: PinnedHooks;
 }
 
+/**
+ * The events the file declares that this version does not run. They are reported to the user at the start of a run,
+ * so a configured guard that never runs is visible, not silent (audit H-01).
+ */
+export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
+  return HOOK_EVENTS.filter((event) => event !== 'PreToolUse' && (config.hooks?.[event]?.length ?? 0) > 0);
+}
+
 /** Timeout for one hook command. A command that runs longer is killed and blocks the call. */
 export const HOOK_TIMEOUT_MS = 10_000;
 const STDIN_LIMIT_BYTES = 64 * 1024;

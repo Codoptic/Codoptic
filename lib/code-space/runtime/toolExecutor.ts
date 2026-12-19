@@ -120,8 +120,9 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
     .filter((name): name is string => typeof name === 'string')
     .map((name) => name.trim())
     .filter(Boolean);
-  const loaded = names.filter(isLoadableTool);
-  const unknown = names.filter((name) => !isLoadableTool(name) && !CODE_CORE_TOOL_NAMES.includes(name));
+  const mcpNames = ctx.mcp?.knownToolNames() ?? new Set<string>();
+  const loaded = names.filter((name) => isLoadableTool(name, mcpNames));
+  const unknown = names.filter((name) => !isLoadableTool(name, mcpNames) && !CODE_CORE_TOOL_NAMES.includes(name));
   ctx.loadedTools ??= new Set();
   for (const name of loaded) ctx.loadedTools.add(name);
   if (!loaded.length) {
@@ -317,7 +318,7 @@ export class ToolExecutor implements ToolHost {
               'Plan permission released. Implementation tools are now available on this thread.',
           };
         case 'tool_search':
-          return toolSearch(this, call);
+          return toolSearch(this, call, ctx);
         default:
           if (FREE_ROUTER_TOOL_NAMES.has(call.name))
             return await executeFreeRouterTool(call, ctx, this.freeRouterHost);
@@ -334,6 +335,13 @@ export class ToolExecutor implements ToolHost {
                 ),
                 isError: true,
                 recoverable: false,
+              };
+            // A deferred MCP tool runs only after load_tools has added it to this run (MCP audit Phase 4).
+            if (!ctx.loadedTools?.has(call.name))
+              return {
+                content: `${call.name} is not loaded in this run. Load it with load_tools first, then call it.`,
+                isError: true,
+                recoverable: true,
               };
             const decision = this.decide(call.name, ctx.autonomy);
             if (decision.permission === 'blocked')

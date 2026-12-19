@@ -32,7 +32,7 @@ import { ensureAgentStateExcluded } from './localGitExclude';
 import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
-import { describeHooks, loadUserHooks } from './userHooks';
+import { describeHooks, loadUserHooks, unrunHookEvents } from './userHooks';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
@@ -211,6 +211,10 @@ export class AgentRuntime implements RuntimeHost {
         });
       } else if (hooksAtStart.pinned?.problem) {
         await emitRuntime('hooks.invalid', { reason: hooksAtStart.pinned.problem });
+      }
+      const notRun = unrunHookEvents(hooksAtStart);
+      if (notRun.length) {
+        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version. Only PreToolUse hooks run.` });
       }
       // MCP servers that are not approved yet are asked about here, without holding the run (MCP audit F24).
       for (const item of await unapprovedMcpServers(root)) {
