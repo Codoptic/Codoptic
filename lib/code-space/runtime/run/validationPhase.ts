@@ -152,6 +152,7 @@ export async function runValidationPhase(
   if (!helperPolicy.run)
     await emitRuntime('review.completed', { skipped: true, reason: helperPolicy.reason });
   let criticConcern = '';
+  let reviewUnavailable: string | undefined;
   if (helperPolicy.run)
     try {
       const criticPrompt = buildCleanCriticPrompt({
@@ -178,6 +179,8 @@ export async function runValidationPhase(
       });
       const criticVerdict = parseCriticVerdict(critic.summary);
       if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
+      // No VERDICT line means the review said nothing usable; it must not read as a pass (audit GM-6).
+      if (criticVerdict.status === 'unknown') reviewUnavailable = 'the reviewer gave no VERDICT line';
       ctx.contextLedger?.add({
         kind: 'decision',
         summary: `critic: ${criticVerdict.status === 'concerns' ? criticVerdict.concern : criticVerdict.status}`,
@@ -189,8 +192,9 @@ export async function runValidationPhase(
         verdict: criticVerdict.status,
         transcript: false,
       });
-    } catch {
-      await emitRuntime('review.completed', { skipped: true });
+    } catch (error) {
+      reviewUnavailable = `the reviewer failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 200);
+      await emitRuntime('review.completed', { skipped: true, reason: reviewUnavailable });
     }
 
   if (host.repairLoop.shouldRepair(validationRuns) && ctx.ledger.size) {
@@ -261,6 +265,7 @@ export async function runValidationPhase(
       ...(params.delegationReport?.results ?? []),
       ...(testScripts.result ? [testScripts.result] : []),
     ],
+    reviewUnavailable,
     delegationRequired: params.delegationReport?.plan.required,
     delegationReconciled: params.delegationReport ? params.delegationReport.reconciled : true,
     implementationContract: ctx.implementationContract,
@@ -304,6 +309,10 @@ export async function runValidationPhase(
       : criticConcern
         ? `Independent reviewer concern (not verified by a test): ${criticConcern}`
         : '',
+    // An advisory helper that ran out of turns is not a blocker, so the run would read as clean; say what was not checked (GM-3).
+    testScripts.result && !testScripts.result.success && testScripts.result.advisory
+      ? 'The test-writer did not finish, so its added tests were not verified. Repository validation still ran.'
+      : '',
   ]
     .filter(Boolean)
     .join('\n\n');

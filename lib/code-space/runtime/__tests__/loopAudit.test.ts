@@ -115,3 +115,46 @@ describe('restore_checkpoint asks first (decision TL-3)', () => {
     expect(new PermissionManager().decide(restore, 'full_access_local').permission).toBe('auto');
   });
 });
+
+describe('an independent review that gives no verdict blocks the run (audit GM-6)', () => {
+  const passingRun = { command: 'npm run test', status: 'passed', exitCode: 0 } as never;
+  it('needs review when the reviewer gave no verdict or failed', () => {
+    const verdict = new Supervisor().reconcile({
+      ledgerSize: 2,
+      coherence: [],
+      validationRuns: [passingRun],
+      unresolvedEditFailures: '',
+      reviewUnavailable: 'the reviewer gave no VERDICT line',
+    });
+    expect(verdict.status).toBe('needs_review');
+    expect(verdict.blockers.join(' ')).toMatch(/did not return a verdict/);
+  });
+  it('stays verified when the review ran and passed', () => {
+    const verdict = new Supervisor().reconcile({ ledgerSize: 2, coherence: [], validationRuns: [passingRun], unresolvedEditFailures: '' });
+    expect(verdict.status).toBe('verified');
+  });
+});
+
+describe('advisory helpers (audit GM-3)', () => {
+  const passingRun = { command: 'npm run test', status: 'passed', exitCode: 0 } as never;
+  it('does not block when an advisory helper stopped at its limit', () => {
+    const verdict = new Supervisor().reconcile({
+      ledgerSize: 2,
+      coherence: [],
+      validationRuns: [passingRun],
+      unresolvedEditFailures: '',
+      subagentResults: [{ role: 'test-writer', summary: 'stopped', success: false, toolCalls: 16, advisory: true, limitReached: true }],
+    });
+    expect(verdict.blockers.join(' ')).not.toMatch(/Subagent\(s\) reported failure/);
+  });
+  it('still blocks when an advisory helper failed for another reason', () => {
+    const verdict = new Supervisor().reconcile({
+      ledgerSize: 2,
+      coherence: [],
+      validationRuns: [passingRun],
+      unresolvedEditFailures: '',
+      subagentResults: [{ role: 'test-writer', summary: 'the tests fail', success: false, toolCalls: 3, advisory: true }],
+    });
+    expect(verdict.blockers.join(' ')).toMatch(/Subagent\(s\) reported failure: test-writer/);
+  });
+});

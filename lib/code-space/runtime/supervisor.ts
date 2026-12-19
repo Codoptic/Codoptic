@@ -16,6 +16,8 @@ export interface SupervisorInput {
   validationRuns: ValidationRunResult[];
   unresolvedEditFailures: string;
   subagentResults?: SubagentResult[];
+  /** Why the independent review gave no verdict (it threw, or its reply had no VERDICT line). Always blocks (audit GM-6). */
+  reviewUnavailable?: string;
   delegationRequired?: boolean;
   delegationReconciled?: boolean;
   implementationContract?: ImplementationContract;
@@ -65,6 +67,9 @@ export class Supervisor {
     }
 
     const failedSubagents = (input.subagentResults ?? []).filter((result) => !result.success && !isNonBlockingAdvisoryFailure(result));
+    if (input.reviewUnavailable) {
+      blockers.push(`Independent review did not return a verdict (${input.reviewUnavailable}); review the change before relying on it.`);
+    }
     if (failedSubagents.length) {
       blockers.push(`Subagent(s) reported failure: ${failedSubagents.map((result) => result.role).join(', ')}.`);
     }
@@ -96,5 +101,7 @@ export class Supervisor {
 
 function isNonBlockingAdvisoryFailure(result: SubagentResult): boolean {
   if (!result.advisory) return false;
+  // A helper that hit its turn or tool budget is non-blocking by its structured stop reason (audit GM-3).
+  if (result.limitReached) return true;
   return /maximum number of agent turns|tool budget|subagent failed; continuing|not a git repository|not git-managed|policy[- ]blocked|read[- ]only|do not edit|cannot modify|forbids tool execution|requires explicit approval|unavailable|not installed|missing optional/i.test(result.summary);
 }

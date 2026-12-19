@@ -49,6 +49,8 @@ export interface SubagentResult {
   success: boolean;
   toolCalls: number;
   advisory?: boolean;
+  /** The helper stopped at its turn or tool budget, not at an error (audit GM-3). */
+  limitReached?: boolean;
 }
 
 const AUTONOMY_RANK: Record<string, number> = {
@@ -223,6 +225,6 @@ export class SubagentRunner {
     }
     if (childCtx.implementationContract) this.parentCtx.implementationContract = childCtx.implementationContract;
 
-    return { role, summary, success, toolCalls: budget.turnsUsed, advisory: readOnly };
+    return { role, summary, success, toolCalls: budget.turnsUsed, advisory: readOnly, limitReached: result.stopReason === 'turns_exhausted' };
   }
 }

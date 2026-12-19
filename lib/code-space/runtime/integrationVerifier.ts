@@ -105,13 +105,12 @@ export class IntegrationVerifier {
         maxTurns: 10,
       });
     } catch {
-      result = { role: 'test-writer', summary: 'Test-writer subagent failed; continuing with repository validation.', success: false, toolCalls: 0 };
+      result = { role: 'test-writer', summary: 'Test-writer subagent failed; continuing with repository validation.', success: false, toolCalls: 0, advisory: true };
     }
     // The test-writer is an extra check spawned by the runtime. Running out of turns says nothing about
     // the change (repository validation still runs), so it is advisory; failing tests it reports are not.
-    if (result && !result.success && /maximum number of agent turns|tool budget|subagent failed; continuing/i.test(result.summary)) {
-      result = { ...result, advisory: true };
-    }
+    // The downgrade keys on the runner's structured stop reason, not on the summary text (audit GM-3).
+    if (result && !result.success && result.limitReached) result = { ...result, advisory: true };
     const scripts = (await listRepositoryFiles(ctx.root)).filter((file) => file.startsWith('.agent/tests/'));
     return { folder, scripts, result };
   }

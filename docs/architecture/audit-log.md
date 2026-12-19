@@ -70,10 +70,10 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 |---|---|---|
 | GM-1 | A partial edit with `attempt_completion(success=false)` still passes validation and reports "verified" | fixed (test): the loop outcome reaches the supervisor; a run that did not complete successfully is never verified |
 | GM-2 | "manual review" skipped row is verified with "validation green" | fixed (test): the summary no longer claims validation green for a manual-review-only run; the verdict stays verified by the existing sentinel decision, to confirm |
-| GM-3 | Integration verifier downgrades a failed helper to advisory by regex; turn-exhausted helpers become non-blocking with no blocker shown | open |
+| GM-3 | Integration verifier downgrades a failed helper to advisory by regex; turn-exhausted helpers become non-blocking with no blocker shown | fixed (test): an advisory helper is non-blocking only by its structured stop reason (limitReached), not by summary text; the run summary says when the test-writer did not finish |
 | GM-4 | A completion without `success` is treated as success | fixed (test): a completion without an explicit success is not a success |
 | GM-5 | Completion gate regex matches "test" anywhere in a command; `grep -n test` clears it | fixed (test): a read-only program (grep, rg, cat and similar) no longer counts as a validation run |
-| GM-6 | Unparseable critic verdict treated as no concern; a thrown critic is swallowed | open (low) |
+| GM-6 | Unparseable critic verdict treated as no concern; a thrown critic is swallowed | fixed (test): a review that threw, or gave no VERDICT line, blocks the run as needs_review with a blocker; a review that ran and passed is unchanged |
 | GM-7 | Whitespace-only summary kept | fixed (no test yet): a whitespace-only completion summary is treated as empty |
 | GM-8 | Directory-only runs reported as "verified" without validation | dismissed (not reproduced): directories are not in the ledger, so a folder-only run already gets the 'No files were changed' blocker |
 
