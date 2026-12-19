@@ -1,0 +1,67 @@
+/**
+ * Approval authority for tool calls (audit API-H1).
+ *
+ * The per-launch API token is a file the agent's own shell can read, so it cannot also be the credential
+ * that approves the agent's calls. Approval routes need a second secret, the approval nonce:
+ *
+ * - it is random per launch and kept in memory only, never written to a file, a store, an event or a response
+ *   body. The agent's shell has no way to read it;
+ * - the browser receives it as an HttpOnly, SameSite=strict cookie on a page load (proxy.ts);
+ * - an approval request must also say it came from the same origin (`Sec-Fetch-Site: same-origin`, which a
+ *   browser sets on its own page's fetches and which the guard refuses from other sites).
+ *
+ * This is not a sandbox. A process running as the same user could forge the headers and fetch a page to get the
+ * cookie; the shell policy (lib/code-space/runtime/terminalPolicy.ts) refuses that request shape, so an approval
+ * forged that way needs a command the policy already asks about.
+ */
+import { randomBytes } from 'node:crypto';
+import { safeEqual } from './apiToken';
+
+export const APPROVAL_COOKIE = 'codoptic_approval';
+
+const SLOT = Symbol.for('codoptic.approvalNonce');
+type Holder = { [SLOT]?: string };
+
+/** The approval nonce. Created in memory on first use; deliberately never written anywhere. */
+export function getApprovalNonce(): string {
+  const holder = globalThis as Holder;
+  if (!holder[SLOT]) holder[SLOT] = randomBytes(32).toString('base64url');
+  return holder[SLOT];
+}
+
+/** Routes that decide a parked tool call. Any future trust or enablement decision goes here too. */
+const APPROVAL_ROUTE = /^\/api\/code-space\/tool-calls\/[^/]+\/(approve|reject)$/;
+
+export function requiresApprovalAuthority(pathname: string): boolean {
+  return APPROVAL_ROUTE.test(pathname);
+}
+
+function readCookie(cookie: string | null | undefined, name: string): string {
+  for (const part of (cookie ?? '').split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
+  }
+  return '';
+}
+
+export interface ApprovalInput {
+  cookie?: string | null;
+  secFetchSite?: string | null;
+}
+
+export interface ApprovalCheck {
+  ok: boolean;
+  reason?: string;
+}
+
+export function checkApprovalAuthority(input: ApprovalInput, expected = getApprovalNonce()): ApprovalCheck {
+  if (input.secFetchSite?.trim().toLowerCase() !== 'same-origin') {
+    return { ok: false, reason: 'This decision must come from the Codoptic page in your browser.' };
+  }
+  const presented = readCookie(input.cookie, APPROVAL_COOKIE);
+  if (!presented || !safeEqual(presented, expected)) {
+    return { ok: false, reason: 'This decision must come from the Codoptic page in your browser. Reload the page and try again.' };
+  }
+  return { ok: true };
+}

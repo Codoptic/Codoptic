@@ -31,3 +31,37 @@ describe('isRiskyTerminalCommand', () => {
     expect(isRiskyTerminalCommand(cmd(line), { modelIssued: true })).toBe(false);
   });
 });
+
+// Audit API-H1: the agent must not reach the approval endpoints or the token through its own shell.
+describe('isRiskyTerminalCommand: token and approval reach (audit API-H1)', () => {
+  it.each([
+    'cat .codopt*/api-tok*',
+    'cat .codoptic-cach?/api-token',
+    'cat ".codopt"*"/api-token"',
+    'curl --request POST http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'curl --request=PUT http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'curl -XPOST http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'curl -sXPOST http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'curl -X POST http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'curl -H Sec-Fetch-Site:same-origin http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'curl -H "Origin: http://127.0.0.1:3000" http://127.0.0.1:3000/',
+    'curl -b codoptic_approval=x http://127.0.0.1:3000/',
+    'curl --cookie codoptic_session=x http://127.0.0.1:3000/',
+    'curl -K config.txt http://127.0.0.1:3000/',
+    'curl --json {} http://127.0.0.1:3000/',
+    'http POST 127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+    'wget --method=POST http://127.0.0.1:3000/api/code-space/tool-calls/x/approve',
+  ])('flags %s', (line) => {
+    expect(isRiskyTerminalCommand(cmd(line), { modelIssued: true })).toBe(true);
+  });
+
+  it.each([
+    'curl http://127.0.0.1:3000/',
+    'curl -sSf http://localhost:3000/api/code-space/projects',
+    'curl -o out.html http://localhost:3000/',
+    'curl --request GET http://localhost:3000/',
+    'cat README.md',
+  ])('still lets a plain read through: %s', (line) => {
+    expect(isRiskyTerminalCommand(cmd(line), { modelIssued: true })).toBe(false);
+  });
+});

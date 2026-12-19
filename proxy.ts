@@ -1,9 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { checkLocalRequest } from '@/lib/security/requestGuard';
 import { API_TOKEN_COOKIE, API_TOKEN_HEADER, getApiToken, isAuthorised } from '@/lib/security/apiToken';
+import {
+  APPROVAL_COOKIE,
+  checkApprovalAuthority,
+  getApprovalNonce,
+  requiresApprovalAuthority,
+} from '@/lib/security/approvalAuthority';
 
 // Every API route is local-only, same-origin only (lib/security/requestGuard.ts) and needs the
-// per-launch token (lib/security/apiToken.ts). Page loads hand the browser its token cookie.
+// per-launch token (lib/security/apiToken.ts). Decisions that approve tool calls also need the approval
+// nonce, which the agent's shell cannot read (lib/security/approvalAuthority.ts). Page loads hand the browser both.
 export function proxy(req: NextRequest) {
   const guard = checkLocalRequest({
     method: req.method,
@@ -29,15 +36,27 @@ export function proxy(req: NextRequest) {
         { status: 401 },
       );
     }
+    if (requiresApprovalAuthority(req.nextUrl.pathname)) {
+      // The API token alone cannot approve: a shell can read the token file (audit API-H1).
+      const approval = checkApprovalAuthority({
+        cookie: req.headers.get('cookie'),
+        secFetchSite: req.headers.get('sec-fetch-site'),
+      });
+      if (!approval.ok) {
+        return NextResponse.json({ error: { code: 'approval_refused', message: approval.reason } }, { status: 403 });
+      }
+    }
     return NextResponse.next();
   }
 
-  // Page navigation: give a same-origin browser its token. Cross-site loads and foreign hosts get nothing.
+  // Page navigation: give a same-origin browser its token and its approval nonce. Cross-site loads and foreign hosts get nothing.
   const response = NextResponse.next();
   const dest = req.headers.get('sec-fetch-dest');
   const isDocument = dest === 'document' || (!dest && (req.headers.get('accept') ?? '').includes('text/html'));
   if (guard.ok && isDocument) {
-    response.cookies.set(API_TOKEN_COOKIE, getApiToken(), { httpOnly: true, sameSite: 'strict', path: '/', secure: req.nextUrl.protocol === 'https:' });
+    const secure = req.nextUrl.protocol === 'https:';
+    response.cookies.set(API_TOKEN_COOKIE, getApiToken(), { httpOnly: true, sameSite: 'strict', path: '/', secure });
+    response.cookies.set(APPROVAL_COOKIE, getApprovalNonce(), { httpOnly: true, sameSite: 'strict', path: '/', secure });
   }
   return response;
 }

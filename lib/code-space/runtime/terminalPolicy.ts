@@ -1,4 +1,5 @@
 import { redactSecretText } from '@/lib/security/secrets';
+import { referencesTokenLocation } from '@/lib/security/tokenReference';
 export interface TerminalCommand {
   /** Upper bound for timeoutMs for this command; the default is the foreground limit (audit TM-12). */
   maxTimeoutMs?: number;
@@ -35,8 +36,12 @@ const ALWAYS_RISKY = new Set([
 ]);
 /** gh subcommands that change remote state or credentials; read-only ones (pr view, run list) stay ungated. */
 const GH_RISKY = new Set(['api', 'auth', 'secret', 'release', 'repo', 'workflow', 'gist', 'ssh-key', 'gpg-key', 'codespace', 'extension', 'alias']);
-/** The per-launch API token and its cookie: a model-issued command must not touch them (see lib/security/apiToken.ts). */
-const TOKEN_REFERENCE = /api-token|codoptic_session|\.codoptic-cache/i;
+/** HTTP clients: a request that changes state, forges a browser header or carries cookies could approve its own calls. */
+const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'https', 'xh']);
+const HTTP_WRITE_METHOD = /^(POST|PUT|PATCH|DELETE)$/i;
+const SAFE_METHOD = /^(GET|HEAD)$/i;
+/** Headers a browser sets and the approval check relies on (lib/security/approvalAuthority.ts). */
+const FORGEABLE_HEADER = /^(sec-fetch-|origin:|cookie:|authorization:|referer:|x-codoptic-token)/i;
 const INSTALL_VERBS: Record<string, Set<string>> = {
   npm: new Set(['install', 'i', 'add', 'ci', 'uninstall', 'remove', 'rm', 'un', 'publish', 'link', 'update', 'up']),
   pnpm: new Set(['add', 'install', 'i', 'remove', 'rm', 'publish', 'update', 'up', 'link', 'dlx', 'exec']),
@@ -73,7 +78,8 @@ function hasFlag(args: string[], short: string, long?: string): boolean {
 export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIssued?: boolean } = {}): boolean {
   const joined = [command.command, ...command.args].join(' ');
   if (RISKY_COMMAND_PATTERN.test(joined) || /\bdrop\s+(database|table|schema)\b/i.test(joined)) return true;
-  if (TOKEN_REFERENCE.test(joined)) return true;
+  // The per-launch API token, its folder and the approval cookie: a model-issued command must not reach them (audit API-H1).
+  if (referencesTokenLocation(joined)) return true;
   const name = baseName(command.command);
   const args = command.args;
   if (ESCALATION.has(name) || ALWAYS_RISKY.has(name)) return true;
@@ -122,8 +128,36 @@ export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIs
     const verb = args.find((arg) => !arg.startsWith('-'))?.toLowerCase() ?? '';
     if (verbs.has(verb) || (name === 'yarn' && !verb)) return true;
   }
-  if ((name === 'curl' || name === 'wget') && args.some((arg) => /^(-d|--data.*|-F|--form.*|-T|--upload-file|--post-file|--post-data|-X)$/.test(arg.split('=')[0] ?? ''))) return true;
+  if (HTTP_CLIENTS.has(name) && isStateChangingOrForgedHttpCall(name, args)) return true;
   return false;
+}
+
+/**
+ * A read with curl stays allowed (the agent checks its own dev server). A write, a method other than GET or HEAD,
+ * a body, a cookie or config file, or a header that stands in for the browser's (Sec-Fetch-*, Origin, Cookie) can
+ * reach the approval endpoints, so it asks (audit API-H1: `--request POST`, `-XPOST` and `-H Sec-Fetch-Site` all passed).
+ */
+function isStateChangingOrForgedHttpCall(name: string, args: string[]): boolean {
+  const clean = args.map((arg) => arg.replace(/^["']+|["']+$/g, ''));
+  // Body and upload flags, including clusters such as -sd, -sT, and -sF.
+  if (clean.some((arg) => /^--(data|form|json|upload-file|post-file|post-data|data-binary|data-raw|data-urlencode|body)/i.test(arg) || (!arg.startsWith('--') && /^-[A-Za-z]*[dFTK]/.test(arg)))) return true;
+  // Cookie jars and config files can hold anything; they need an explicit ask (-K is covered above).
+  if (clean.some((arg) => (!arg.startsWith('--') && /^-[A-Za-z]*[bc]/.test(arg)) || /^--(cookie|cookie-jar|config)/.test(arg))) return true;
+  if (clean.some((arg) => FORGEABLE_HEADER.test(arg.replace(/^(-H|--header=?)/i, '')))) return true;
+  if (name === 'curl' || name === 'wget') {
+    for (let i = 0; i < clean.length; i += 1) {
+      const arg = clean[i]!;
+      if (/^--(request|method)=/.test(arg) && !SAFE_METHOD.test(arg.slice(arg.indexOf('=') + 1))) return true;
+      if ((arg === '--request' || arg === '--method') && !SAFE_METHOD.test(clean[i + 1] ?? '')) return true;
+      if (!arg.startsWith('--') && /^-[A-Za-z]*X/.test(arg)) {
+        const rest = arg.slice(arg.indexOf('X') + 1);
+        if (rest ? !SAFE_METHOD.test(rest) : !SAFE_METHOD.test(clean[i + 1] ?? '')) return true;
+      }
+    }
+    return false;
+  }
+  // httpie and xh take the method as a plain word: `http POST host/path`.
+  return clean.some((arg) => HTTP_WRITE_METHOD.test(arg));
 }
 
 /** Programs whose whole purpose is running another command line; used to explain gating. */

@@ -15,6 +15,7 @@
 import path from 'node:path';
 import { analyzeShellCommand, type SimpleCommand } from './parse';
 import { isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
+import { referencesTokenLocation } from '@/lib/security/tokenReference';
 
 export type ShellVerdict = 'allow' | 'ask' | 'deny';
 
@@ -25,7 +26,6 @@ export interface ShellDecision {
   commands: string[];
 }
 
-const TOKEN_REFERENCE = /api-token|codoptic_session|\.codoptic-cache/i;
 // A self-piping function that re-spawns itself, under any name ("bomb(){ bomb|bomb& };bomb", ":(){ :|:& };:").
 const FORK_BOMB = /(:|[A-Za-z_]\w*)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\s*\1/;
 /** Variables the shell or a tool reads as a program hook: setting one runs code before the command. */
@@ -57,7 +57,7 @@ const SAFE_WRITE_TARGETS = [/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/, /^\/tmp
 
 function judgeRedirect(op: string, target: string, root: string, cwd: string): string | null {
   if (!/>/.test(op) || target.startsWith('&') || /^\d+$/.test(target)) return null;
-  if (TOKEN_REFERENCE.test(target)) return `writes to the API token location (${target})`;
+  if (referencesTokenLocation(target)) return `writes to the API token location (${target})`;
   if (/^\$|`|\$\(/.test(target)) return `writes to a path built from a variable (${target})`;
   const expanded = target.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', target.slice(1)) : target;
   const abs = path.resolve(cwd, expanded);
@@ -82,7 +82,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   if (!argv.length) return;
   const name = path.basename(argv[0]!);
   const display = argv.join(' ');
-  if (TOKEN_REFERENCE.test(display)) {
+  if (referencesTokenLocation(display)) {
     reasons.deny.push(`touches the per-launch API token (${display.slice(0, 80)})`);
     return;
   }
