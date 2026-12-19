@@ -34,7 +34,7 @@ import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, constitutionPrefix, estimateThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
-import { evaluateUserHook } from './userHooks';
+import { runPreToolUseHooks } from './userHooks';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -274,7 +274,6 @@ export class CodeAgentLoop {
         this.messages.splice(0, this.messages.length, ...wiped);
       }
       if (estimateThreadTokens(this.messages) > threshold || this.messages.length > 240) {
-        evaluateUserHook(ctx.userHooks, 'PreCompact');
         await ctx.onBeforeCompact?.();
         const summary = structuredCompactSummary({
           task: opts.task || '',
@@ -594,7 +593,7 @@ export class CodeAgentLoop {
         const mutating = isMutatingTool(call.name);
         let result: ToolExecutionResult;
         let repeatBlocked = false;
-        const hookDecision = evaluateUserHook(ctx.userHooks, 'PreToolUse');
+        const hookDecision = await runPreToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input });
         if (hookDecision.block) {
           result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
         } else if (repeatGuard.check(call.name, call.input) === 'block') {
@@ -610,7 +609,6 @@ export class CodeAgentLoop {
             opts.budget.charge(call.name);
             if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
           }
-          evaluateUserHook(ctx.userHooks, 'PostToolUse');
         }
 
         if (!repeatBlocked && !result.isError) {

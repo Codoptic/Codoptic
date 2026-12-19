@@ -85,6 +85,7 @@ describe('protected write paths (audit SK-1)', () => {
     '.codoptic/skills/review/SKILL.md',
     'mcp.json',
     '.mcp.json',
+    '.agent/hooks.json',
   ])('protects %s', (file) => {
     expect(isProtectedWritePath(file)).toBe(true);
   });

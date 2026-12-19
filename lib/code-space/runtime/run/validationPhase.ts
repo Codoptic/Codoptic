@@ -29,7 +29,6 @@ import { finishCancelled } from './shared';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { buildCodeFinalResponse } from '../responsePolicy';
 import { buildSessionNoteProposal } from '../sessionNotes';
-import { evaluateUserHook } from '../userHooks';
 import { guardPath } from '@/lib/security/pathGuard';
 import {
   loadPendingValidation,
@@ -361,7 +360,6 @@ export async function runValidationPhase(
   } catch {
     /* session notes are advisory */
   }
-  evaluateUserHook(ctx.userHooks, 'Stop');
   await streamAnswer(answer, emit, emitRuntime);
   await emitRuntime('run.completed', {
     status: terminalPhase,

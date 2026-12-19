@@ -14,6 +14,8 @@ const PROTECTED: RegExp[] = [
   /(^|\/)\.codoptic(\/|$)/i,
   // MCP server configuration: a new server runs a program on the user's machine.
   /(^|\/)\.?mcp\.json$/i,
+  // Command hooks: a hook runs a program on every tool call once the user trusts it (audit H-02, T-H4).
+  /(^|\/)\.agent\/hooks\.json$/i,
 ];
 
 export function isProtectedWritePath(relativePath: string): boolean {

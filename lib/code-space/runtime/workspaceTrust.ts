@@ -26,9 +26,16 @@ interface TrustRecord {
   trustedAt: string;
 }
 
+interface HookTrustRecord {
+  digest: string;
+  trustedAt: string;
+}
+
 interface TrustStore {
   version: 1;
   workspaces: Record<string, TrustRecord>;
+  /** Command hooks trusted per workspace, pinned to a digest of hooks.json and the files its commands name (audit H-01). */
+  hooks?: Record<string, HookTrustRecord>;
 }
 
 /** Hash of the instruction files, sorted by path, so the order files were read in does not matter. */
@@ -57,7 +64,8 @@ async function readStore(): Promise<TrustStore> {
   try {
     const parsed = JSON.parse(await fs.readFile(trustStorePath(), 'utf8')) as Partial<TrustStore>;
     if (parsed.version === 1 && parsed.workspaces && typeof parsed.workspaces === 'object') {
-      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord> };
+      const hooks = parsed.hooks && typeof parsed.hooks === 'object' ? (parsed.hooks as Record<string, HookTrustRecord>) : {};
+      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord>, hooks };
     }
   } catch {
     // Missing or unreadable: nothing is trusted.
@@ -99,5 +107,27 @@ export async function revokeWorkspaceTrust(root: string): Promise<void> {
   const key = await workspaceKey(root);
   await updateStore((store) => {
     delete store.workspaces[key];
+  });
+}
+
+export async function isHookTrusted(root: string, digest: string): Promise<boolean> {
+  const store = await readStore();
+  const record = store.hooks?.[await workspaceKey(root)];
+  return Boolean(record) && typeof record?.digest === 'string' && safeEqual(record.digest, digest);
+}
+
+export async function grantHookTrust(root: string, digest: string): Promise<void> {
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    store.hooks = { ...(store.hooks ?? {}), [key]: { digest, trustedAt: new Date().toISOString() } };
+  });
+}
+
+export async function revokeHookTrust(root: string): Promise<void> {
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    const hooks = { ...(store.hooks ?? {}) };
+    delete hooks[key];
+    store.hooks = hooks;
   });
 }

@@ -10,7 +10,7 @@ import {
   sessionApprovalKey,
 } from '@/lib/code-space/runtime/pendingToolApproval';
 import { applyMemoryProposal } from '@/lib/code-space/runtime/memoryManager';
-import { TRUST_TOOL, answerWorkspaceTrust } from '@/lib/code-space/runtime/trustPrompt';
+import { answerWorkspaceTrust, isTrustPrompt } from '@/lib/code-space/runtime/trustPrompt';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -43,7 +43,7 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
 
   try {
     // The trust question for a workspace's instruction files is answered here, and runs no tool (audit SK-1).
-    if (parked?.name === TRUST_TOOL) {
+    if (isTrustPrompt(parked?.name ?? '')) {
       const trusted = await answerWorkspaceTrust(params.toolCallId, 'approved');
       return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, trusted });
     }

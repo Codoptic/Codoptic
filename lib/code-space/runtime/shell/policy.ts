@@ -124,11 +124,24 @@ function analyse(line: string, root: string, cwd: { value: string }, reasons: { 
   for (const inner of analysis.substitutions) analyse(inner, root, { value: cwd.value }, reasons, commands, depth + 1);
 }
 
+/**
+ * Files the shell must not change without the user's approval: the instruction files, the command hooks and the MCP
+ * config (audit H-02, SK-1). The edit tools already ask; this covers a shell write to the same names. A heuristic:
+ * it looks for a protected name and a write operator in one command line.
+ */
+const PROTECTED_NAMES = /AGENTS(\.override)?\.md|CLAUDE\.md|INSTRUCTIONS\.md|PROJECT_RULES\.md|\.cursor\/rules|\.agent\/hooks\.json|\.?mcp\.json|\.codoptic\//i;
+const WRITE_OPERATOR = /(^|[^0-9&])>{1,2}(?!&)|\b(tee|cp|mv|sed\s+-i|rm|install|dd|truncate|chmod|touch|ln)\b/;
+
+export function writesProtectedFile(line: string): boolean {
+  return PROTECTED_NAMES.test(line) && WRITE_OPERATOR.test(line);
+}
+
 export function decideShellCommand(line: string, opts: { root: string; cwd?: string }): ShellDecision {
   const reasons = { deny: [] as string[], ask: [] as string[] };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (!line.trim()) return { verdict: 'deny', reasons: ['empty command'], commands };
+  if (writesProtectedFile(line)) reasons.ask.push('changes an instruction, hook or MCP config file');
   analyse(line, opts.root, { value: opts.cwd ?? opts.root }, reasons, commands, 0);
   if (reasons.deny.length) return { verdict: 'deny', reasons: reasons.deny, commands };
   if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands };

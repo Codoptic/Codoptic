@@ -30,7 +30,8 @@ import { resumeValidation } from './run/validationPhase';
 import { ensureAgentStateExcluded } from './localGitExclude';
 import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
-import { requestWorkspaceTrust } from './trustPrompt';
+import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
+import { describeHooks, loadUserHooks } from './userHooks';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
@@ -197,6 +198,18 @@ export class AgentRuntime implements RuntimeHost {
           files: loadedInstructions,
           emitRuntime: (type, payload) => emitRuntime(type, payload),
         });
+      }
+      // Command hooks in .agent/hooks.json are inert until the user trusts them (audit H-01). Ask once per digest.
+      const hooksAtStart = await loadUserHooks(root);
+      if (hooksAtStart.pinned && !hooksAtStart.pinned.trusted && hooksAtStart.pinned.digest) {
+        await requestHookTrust({
+          root,
+          digest: hooksAtStart.pinned.digest,
+          commands: describeHooks(hooksAtStart),
+          emitRuntime: (type, payload) => emitRuntime(type, payload),
+        });
+      } else if (hooksAtStart.pinned?.problem) {
+        await emitRuntime('hooks.invalid', { reason: hooksAtStart.pinned.problem });
       }
       const memoryContext = await emitTool(
         emit,

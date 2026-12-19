@@ -7,7 +7,7 @@ import {
   releaseApprovalDecision,
   resolveApproval,
 } from '@/lib/code-space/runtime/pendingToolApproval';
-import { TRUST_TOOL, answerWorkspaceTrust } from '@/lib/code-space/runtime/trustPrompt';
+import { answerWorkspaceTrust, isTrustPrompt } from '@/lib/code-space/runtime/trustPrompt';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -38,7 +38,7 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   }
 
   try {
-    if (parked?.name === TRUST_TOOL) {
+    if (isTrustPrompt(parked?.name ?? '')) {
       await answerWorkspaceTrust(params.toolCallId, 'rejected');
       return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, trusted: false });
     }

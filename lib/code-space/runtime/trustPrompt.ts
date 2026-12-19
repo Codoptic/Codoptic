@@ -6,9 +6,41 @@
  * their own path (grant or revoke trust) and never run a tool for it.
  */
 import { dropApprovalClaim, parkToolCall, getParkedToolCall, takeParkedToolCall, type ParkedToolCall } from './pendingToolApproval';
-import { grantWorkspaceTrust, revokeWorkspaceTrust, type TrustableFile } from './workspaceTrust';
+import { grantHookTrust, grantWorkspaceTrust, revokeHookTrust, revokeWorkspaceTrust, type TrustableFile } from './workspaceTrust';
 
 export const TRUST_TOOL = 'trust_workspace';
+/** The trust question for a repository's command hooks (audit H-01). */
+export const HOOK_TRUST_TOOL = 'trust_hooks';
+
+/** True for the trust questions the approve and reject routes answer without running a tool. */
+export function isTrustPrompt(name: string): boolean {
+  return name === TRUST_TOOL || name === HOOK_TRUST_TOOL;
+}
+
+export function hookTrustPromptId(digest: string): string {
+  return `hooks:${digest.slice(0, 24)}`;
+}
+
+/** Parks the hook trust question once per digest. Hooks stay inert until the user approves. */
+export async function requestHookTrust(options: {
+  root: string;
+  digest: string;
+  commands: string[];
+  emitRuntime: (type: 'tool.approval.required', payload: Record<string, unknown>) => Promise<void>;
+}): Promise<boolean> {
+  const toolCallId = hookTrustPromptId(options.digest);
+  if (getParkedToolCall(toolCallId)) return false;
+  const input = { root: options.root, digest: options.digest, commands: options.commands };
+  parkToolCall({ toolCallId, runId: '', name: HOOK_TRUST_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
+  await options.emitRuntime('tool.approval.required', {
+    tool: HOOK_TRUST_TOOL,
+    reason: 'This folder defines command hooks in .agent/hooks.json. They run on tool calls only if you trust them; until then they do nothing.',
+    toolCallId,
+    input,
+    cwd: options.root,
+  });
+  return true;
+}
 
 export function trustPromptId(hash: string): string {
   return `trust:${hash.slice(0, 24)}`;
@@ -43,10 +75,18 @@ export async function requestWorkspaceTrust(options: {
 export async function answerWorkspaceTrust(toolCallId: string, decision: 'approved' | 'rejected'): Promise<boolean> {
   const parked = takeParkedToolCall(toolCallId);
   dropApprovalClaim(toolCallId);
-  if (!parked || parked.name !== TRUST_TOOL) return false;
+  if (!parked || !isTrustPrompt(parked.name)) return false;
   const root = typeof parked.input.root === 'string' ? parked.input.root : '';
+  if (!root) return false;
+  if (parked.name === HOOK_TRUST_TOOL) {
+    const digest = typeof parked.input.digest === 'string' ? parked.input.digest : '';
+    if (!digest) return false;
+    if (decision === 'approved') await grantHookTrust(root, digest);
+    else await revokeHookTrust(root);
+    return decision === 'approved';
+  }
   const hash = typeof parked.input.instructionHash === 'string' ? parked.input.instructionHash : '';
-  if (!root || !hash) return false;
+  if (!hash) return false;
   if (decision === 'approved') await grantWorkspaceTrust(root, hash);
   else await revokeWorkspaceTrust(root);
   return decision === 'approved';

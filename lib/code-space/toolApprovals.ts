@@ -65,6 +65,14 @@ function describeTarget(tool: string, input: Record<string, unknown> | undefined
       details: [{ label: 'instruction files', text: files.join('\n') || '(none)' }],
     };
   }
+  if (tool === 'trust_hooks') {
+    // Hook trust shows every command the hooks file would run, exactly, so the user approves what runs (audit H-01).
+    const commands = Array.isArray(input.commands) ? input.commands.filter((item): item is string => typeof item === 'string') : [];
+    return {
+      target: `Trust the command hooks in ${stringField(input.root) || 'this folder'}`,
+      details: [{ label: 'commands run before each tool call', text: commands.join('\n') || '(none)' }],
+    };
+  }
   const command = stringField(input.command);
   const args = Array.isArray(input.args) ? input.args.filter((arg): arg is string => typeof arg === 'string') : [];
   if (command) {

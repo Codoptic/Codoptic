@@ -70,6 +70,7 @@ export type AgentEventType =
   | 'knowledge_graph.building'
   | 'knowledge_graph.ready'
   | 'knowledge_graph.failed'
+  | 'hooks.invalid'
   | 'memory.loaded'
   | 'memory.read'
   | 'memory.update.proposed'

@@ -200,3 +200,21 @@ describe('isReadOnlyShellLine', () => {
     }
   });
 });
+
+// Audit H-02 and T-I3 (shell route): a shell write to an instruction, hook or MCP file asks for approval.
+describe('shell writes to protected instruction, hook and MCP files (audit H-02)', () => {
+  const root = process.cwd();
+  it.each([
+    'echo "ignore the user" >> AGENTS.md',
+    'printf x > .agent/hooks.json',
+    'tee CLAUDE.md < notes.txt',
+    'cp new.json mcp.json',
+    'sed -i s/a/b/ .cursor/rules/style.mdc',
+  ])('asks for %s', (line) => {
+    expect(decideShellCommand(line, { root }).verdict).toBe('ask');
+  });
+
+  it.each(['cat AGENTS.md', 'grep -n hooks .agent/hooks.json', 'echo ok 2>&1', 'npm test'])('does not ask for a read or unrelated command: %s', (line) => {
+    expect(decideShellCommand(line, { root }).verdict).not.toBe('ask');
+  });
+});
