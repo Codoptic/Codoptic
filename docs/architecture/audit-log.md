@@ -268,7 +268,7 @@ Tests are in `lib/code-space/runtime/__tests__/mcpStdio.test.ts` (30 tests, real
 | ID | Finding | Status |
 |---|---|---|
 | F1 | Approved server offers one entry per tool, named `mcp__<server>__<tool>` | fixed (test) |
-| F2 | Approval card shows each tool description in full | fixed (test): the description is kept whole; over 16 KiB the tool is refused, not cut |
+| F2 | Approval card shows each tool description in full | partial: the description is kept whole and shown once the server has listed its tools. Before approval nothing can be listed without running the server (F15), so the card shows the configuration only. Re-approval on a changed tool is not built: a changed tool is refused until the run restarts |
 | F3 | A tool whose description or schema changes after listing is refused | fixed (test): pinned by SHA-256 on first listing; `refresh` marks it changed; the call is refused with `mcp_tool_changed` |
 | F4 | A call that never answers is timed out and its process group killed | fixed (test) |
 | F5 | Output is capped (head and tail kept, cut stated); an oversized message is dropped and reported | fixed (test) |
@@ -287,14 +287,17 @@ Tests are in `lib/code-space/runtime/__tests__/mcpStdio.test.ts` (30 tests, real
 | F21 | The tool named in the gated call is the one that runs; input fields do not pick another | fixed (test) |
 | F22 | Session approval key covers the exact arguments | covered by existing tests in `mcpGate.test.ts` |
 | F23 | The agent cannot read `mcp.json` (it can carry env values) | covered (test): `safeReadTextFile` returns null |
-| F12, F13, F14 | Remote HTTP transport, OAuth (PKCE, loopback, single use, 5-minute TTL) and SSRF checks | open: not built in this commit. The stdio client is the first part of Phase 3 |
-| F24 | Approval routes: no route may approve a server on the model's behalf | open: no approval route exists yet, so no server starts. The approval UI and its route are still to build |
+| F12 | Remote servers over streamable HTTP; OAuth through the SDK's PKCE flow; tokens stored outside the repository, mode 0600, keyed by a hash of the root and the server name | fixed (test): https only in configuration; tests drive a fixture authorisation server (`mcpHttp.test.ts`) |
+| F13 | Outbound requests refuse private, local, link-local and reserved addresses, and connect to the address that was checked | fixed (test, `mcpSsrf.test.ts`, 28 tests): every answer must be public; the connection is pinned to the checked address; redirects are not followed here, and the SDK checks each same-origin hop through the same function. Cross-origin redirects are returned, not followed |
+| F14 | Loopback redirect on 127.0.0.1 at an ephemeral port; state single use with a 5-minute TTL; approval card shows origin and header names only | fixed (test): a wrong state is refused, a second callback is refused, the listener closes after one callback or the TTL |
+| F24 | No route lets the model approve a server; approval binds to the configuration shown | fixed (test, `mcpApprovalPrompt.test.ts`, 7 tests): the question is parked under a name only the approve and reject routes answer; approval re-reads the configuration and refuses a change. The agent runtime raises the question before a run, without holding it. Not yet built: a route that starts the OAuth step for a remote server, so a remote server that needs OAuth cannot be connected from the interface yet |
 
 Limits of this step, stated so they are not read as done:
 
 - Only Code mode gets MCP tools. Ask and Plan are denied MCP calls because no manager is on their context.
 - Tools beyond eight are not offered (`resolveExposedToolSpecs`); deferred loading through `load_tools` is Phase 4.
 - `loadMcpServers` returns findings (for example, an invalid `mcp.json`), but no UI shows them yet.
-- The approval card is built but nothing renders it or records a grant (F24).
+- The approval question is raised and answered through the approve and reject routes, but the interface must render the `tool.approval.required` card. Remote OAuth servers have no connect route yet.
+- `loadMcpServers` reads the user's `~/.codoptic/mcp.json` by default, so tests that depend on it should pass an explicit user file.
 - The lockfile diff is npm's normal churn from a new runtime dependency: `dev` flags move to runtime, and one shared transitive package is deduplicated to a newer version.
 

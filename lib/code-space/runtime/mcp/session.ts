@@ -1,9 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { capOutput } from './output';
 import { McpError } from './errors';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { MAX_DESCRIPTION_BYTES, schemaProblem } from './schemaLimits';
 import { StdioProcessTransport } from './stdioTransport';
-import type { StdioServerSpec } from './configFile';
+import type { HttpServerSpec, StdioServerSpec } from './configFile';
+import { createPinnedFetch } from './ssrf';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 
 /**
  * One running MCP server, speaking the protocol through the official SDK client (MCP audit section 5, F4, F6, F7, F16).
@@ -38,30 +43,28 @@ const CLIENT_INFO = { name: 'codoptic', version: '1.0.0' };
 export class McpSession {
   state: SessionState = 'idle';
   private client?: Client;
-  private transport?: StdioProcessTransport;
+  private transport?: Transport;
+  private stdio?: StdioProcessTransport;
   private readonly inflight = new Set<(error: McpError) => void>();
+  /** The first typed fault from the transport (for example a refused address), kept so it is reported, not a generic close. */
+  private fault?: McpError;
 
   constructor(
-    readonly spec: StdioServerSpec,
-    private readonly options: { cwd?: string } = {},
+    readonly spec: StdioServerSpec | HttpServerSpec,
+    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: OAuthClientProvider } = {},
   ) {}
 
   get pid(): number | undefined {
-    return this.transport?.pid;
+    return this.stdio?.pid;
   }
 
   get stderrTail(): string {
-    return this.transport?.stderr ?? '';
+    return this.stdio?.stderr ?? '';
   }
 
   async start(): Promise<void> {
     if (this.state === 'ready') return;
-    const transport = new StdioProcessTransport({
-      command: this.spec.command,
-      args: this.spec.args,
-      env: this.spec.env,
-      cwd: this.options.cwd ?? process.cwd(),
-    });
+    const transport = this.spec.transport === 'stdio' ? this.createStdio(this.spec) : this.createRemote(this.spec);
     this.transport = transport;
     const client = new Client(CLIENT_INFO, { capabilities: {} });
     this.client = client;
@@ -70,15 +73,16 @@ export class McpSession {
     };
     client.onclose = () => {
       if (this.state === 'ready') this.state = 'error';
-      this.abortInflight(new McpError('mcp_server_crashed', 'the server closed its connection'));
+      this.abortInflight(this.fault ?? new McpError('mcp_server_crashed', 'the server closed its connection'));
     };
     try {
       await this.guard(client.connect(transport), this.spec.timeoutMs, 'mcp_init_timeout');
       this.state = 'ready';
     } catch (error) {
       await this.kill();
+      if (this.fault) throw this.fault;
       if (error instanceof McpError) throw error;
-      if (transport.isExited) throw new McpError('mcp_server_crashed', 'the server exited during startup');
+      if (this.stdio?.isExited) throw new McpError('mcp_server_crashed', 'the server exited during startup');
       throw new McpError('mcp_init_failed', `the server did not complete startup: ${messageOf(error)}`);
     }
   }
@@ -138,6 +142,39 @@ export class McpSession {
     await this.kill();
   }
 
+  private createStdio(spec: StdioServerSpec): StdioProcessTransport {
+    const transport = new StdioProcessTransport({
+      command: spec.command,
+      args: spec.args,
+      env: spec.env,
+      cwd: this.options.cwd ?? process.cwd(),
+    });
+    this.stdio = transport;
+    return transport;
+  }
+
+  /** Remote servers use the SDK's streamable HTTP transport over the pinned fetch; redirects are checked per hop. */
+  private createRemote(spec: HttpServerSpec): StreamableHTTPClientTransport {
+    return new StreamableHTTPClientTransport(new URL(spec.url), {
+      requestInit: { headers: spec.headers },
+      fetch: this.recordFaults(this.options.fetch ?? createPinnedFetch()),
+      authProvider: this.options.authProvider,
+      redirectPolicy: 'same-origin',
+    });
+  }
+
+  /** Wraps the fetch so a typed refusal (an address, a scheme) is kept as the session's fault. */
+  private recordFaults(fetchFn: FetchLike): FetchLike {
+    return async (input, init) => {
+      try {
+        return await fetchFn(input, init);
+      } catch (error) {
+        if (error instanceof McpError) this.fault = error;
+        throw error;
+      }
+    };
+  }
+
   private requireReady(): Client {
     if (this.state !== 'ready' || !this.client) throw new McpError('mcp_server_crashed', 'the server is not running');
     return this.client;
@@ -171,7 +208,7 @@ export class McpSession {
 
   private asCallError(error: unknown): McpError {
     if (error instanceof McpError) return error;
-    if (this.transport?.isExited) return new McpError('mcp_server_crashed', 'the server exited while a request was open');
+    if (this.stdio?.isExited) return new McpError('mcp_server_crashed', 'the server exited while a request was open');
     return new McpError('mcp_call_failed', messageOf(error));
   }
 

@@ -8,6 +8,7 @@ import {
   resolveApproval,
 } from '@/lib/code-space/runtime/pendingToolApproval';
 import { answerWorkspaceTrust, isTrustPrompt } from '@/lib/code-space/runtime/trustPrompt';
+import { answerMcpServerApproval, isMcpApprovalPrompt } from '@/lib/code-space/runtime/mcp/approvalPrompt';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -41,6 +42,10 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     if (isTrustPrompt(parked?.name ?? '')) {
       await answerWorkspaceTrust(params.toolCallId, 'rejected');
       return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, trusted: false });
+    }
+    if (isMcpApprovalPrompt(parked?.name ?? '')) {
+      await answerMcpServerApproval(params.toolCallId, 'rejected');
+      return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, approved: false });
     }
     const updated = toolCall
       ? { ...toolCall, approvalStatus: 'rejected' as const, error: parsed.data.reason, updatedAt: Date.now() }

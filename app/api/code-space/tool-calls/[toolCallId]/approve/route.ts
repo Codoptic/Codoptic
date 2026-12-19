@@ -12,6 +12,7 @@ import {
 import { applyMemoryProposal } from '@/lib/code-space/runtime/memoryManager';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { answerWorkspaceTrust, isTrustPrompt } from '@/lib/code-space/runtime/trustPrompt';
+import { answerMcpServerApproval, isMcpApprovalPrompt } from '@/lib/code-space/runtime/mcp/approvalPrompt';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -47,6 +48,11 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     if (isTrustPrompt(parked?.name ?? '')) {
       const trusted = await answerWorkspaceTrust(params.toolCallId, 'approved');
       return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, trusted });
+    }
+    // An MCP server approval is answered here too, and never runs a tool. It is re-checked against the configuration (MCP audit F24).
+    if (isMcpApprovalPrompt(parked?.name ?? '')) {
+      const answer = await answerMcpServerApproval(params.toolCallId, 'approved');
+      return NextResponse.json({ toolCallId: params.toolCallId, resumed: false, approved: answer.ok, reason: answer.ok ? undefined : answer.reason });
     }
     const runId = toolCall?.runId ?? parked?.runId ?? '';
     if (toolCall) {

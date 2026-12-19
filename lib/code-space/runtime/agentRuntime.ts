@@ -1,3 +1,4 @@
+import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { registerRunAbort, composeAbortSignals, clearRunAbort } from './runAbortRegistry';
@@ -210,6 +211,10 @@ export class AgentRuntime implements RuntimeHost {
         });
       } else if (hooksAtStart.pinned?.problem) {
         await emitRuntime('hooks.invalid', { reason: hooksAtStart.pinned.problem });
+      }
+      // MCP servers that are not approved yet are asked about here, without holding the run (MCP audit F24).
+      for (const item of await unapprovedMcpServers(root)) {
+        await requestMcpServerApproval({ root, spec: item.spec, card: item.card, emitRuntime: (type, payload) => emitRuntime(type, payload) });
       }
       const memoryContext = await emitTool(
         emit,
