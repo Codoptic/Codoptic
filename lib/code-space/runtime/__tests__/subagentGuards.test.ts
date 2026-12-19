@@ -276,3 +276,18 @@ describe('a long subagent summary keeps its frame closed (audit M-04)', () => {
     expect(result.content.trimEnd().endsWith('</subagent_output>')).toBe(true);
   });
 });
+
+describe('an owned write is refused at the write path, not only in a test (audit M-05, T-S8)', () => {
+  it('an implementer edit outside its ownership is refused and writes nothing', async () => {
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'w1', name: 'create_files', input: { files: [{ path: 'other.txt', content: 'x\n', reason: 'off-scope' }] } }] }))
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c1', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    await new SubagentRunner(makeParent({ autonomy: 'full_access_local' }), session, 'demo').spawn({
+      role: 'implementer',
+      task: 'edit the owned file',
+      readOnly: false,
+      ownership: { allowedPaths: ['owned.txt'], forbiddenPaths: [] },
+    });
+    expect(existsSync(path.join(tmpDir, 'other.txt'))).toBe(false);
+  });
+});

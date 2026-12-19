@@ -46,6 +46,10 @@ export interface SubagentSpawnRequest {
   maxToolCalls?: number;
   /** Model round-trips allowed; defaults to twice the tool budget plus four. */
   maxTurns?: number;
+  /** A governed package's files. Edits outside them are refused at the write path (audit M-05). */
+  ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
+  /** The folder the helper works in: its worktree for an implementer. Defaults to the parent's root. */
+  root?: string;
 }
 
 export interface SubagentResult {
@@ -171,7 +175,8 @@ export class SubagentRunner {
     const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
 
     const childCtx: CodeAgentContext = {
-      root: this.parentCtx.root,
+      root: request.root ?? this.parentCtx.root,
+      ownership: request.ownership,
       runId: this.parentCtx.runId,
       projectId: this.parentCtx.projectId,
       sessionId: this.parentCtx.sessionId,

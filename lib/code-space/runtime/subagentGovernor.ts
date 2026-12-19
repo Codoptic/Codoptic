@@ -1,3 +1,4 @@
+import { isForbiddenPath, isOwnedPath } from './pathOwnership';
 import type { SubagentRole } from './subagentRunner';
 import type { GovernedWorkPackage, RolePolicy, SubagentDeliverable } from './coworkingTypes';
 import type { WorkGraph, WorkPackage } from './agentOrchestrator';
@@ -150,8 +151,8 @@ export class SubagentGovernor {
     if (deliverable.role !== pkg.role) issues.push(`Deliverable role ${deliverable.role} does not match owner ${pkg.role}.`);
     if (this.policyFor(pkg.role).requiresEvidence && deliverable.evidence.length === 0) issues.push('Deliverable has no evidence.');
     for (const file of deliverable.changedFiles) {
-      if (isForbidden(file, pkg.ownership.forbiddenPaths)) issues.push(`Changed file is forbidden for this package: ${file}`);
-      if (!isAllowed(file, pkg.ownership.allowedPaths)) issues.push(`Changed file is outside package ownership: ${file}`);
+      if (isForbiddenPath(file, pkg.ownership.forbiddenPaths)) issues.push(`Changed file is forbidden for this package: ${file}`);
+      if (!isOwnedPath(file, pkg.ownership)) issues.push(`Changed file is outside package ownership: ${file}`);
     }
     if (deliverable.status === 'done' && deliverable.blockers.length) issues.push('Done deliverables cannot include unresolved blockers.');
     return { ok: issues.length === 0, issues };
@@ -160,14 +161,6 @@ export class SubagentGovernor {
 
 function inferAllowedPaths(task: string): string[] {
   const matches = task.match(/(?:^|[\s`'"])([A-Za-z0-9_.@/-]+\.(?:ts|tsx|js|jsx|css|scss|md|json|py|yml|yaml))(?:$|[\s`'",.])/g) ?? [];
-  const paths = matches.map((match) => match.trim().replace(/^[`'"]|[`'",.]$/g, ''));
-  return paths.length ? paths : ['**'];
-}
-
-function isForbidden(file: string, patterns: string[]): boolean {
-  return patterns.some((pattern) => pattern.endsWith('/**') ? file.startsWith(pattern.slice(0, -3)) : file === pattern);
-}
-
-function isAllowed(file: string, patterns: string[]): boolean {
-  return patterns.includes('**') || patterns.some((pattern) => file === pattern || file.startsWith(pattern.replace(/\*\*$/, '')));
+  // A task that names no file owns nothing. It used to default to the whole repo (audit M-05).
+  return matches.map((match) => match.trim().replace(/^[`'"]|[`'",.]$/g, ''));
 }

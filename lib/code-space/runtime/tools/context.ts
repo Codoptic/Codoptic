@@ -61,6 +61,8 @@ export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void
 export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
 
 export interface CodeAgentContext {
+  /** Set on a governed helper: edits outside it are refused at the write path (audit M-05). */
+  ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */
   recordedVerdict?: RecordedVerdict;
   root: string;

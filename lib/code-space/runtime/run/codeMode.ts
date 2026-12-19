@@ -321,6 +321,10 @@ async function runCode(
             task: pkg.task,
             readOnly: pkg.readOnly,
             maxToolCalls: pkg.maxToolCalls,
+            // The package's own files bound the writes, and an implementer works in its worktree (audit M-05, M-06).
+            // A package with no governed ownership owns nothing: it fails closed (audit M-05).
+            ownership: persisted.packages.find((governed) => governed.id === pkg.id)?.ownership ?? { allowedPaths: [], forbiddenPaths: [] },
+            root: tree.ok ? tree.path : undefined,
           });
         } finally {
           if (tree.ok) removeWorktree(root, pkg.id);

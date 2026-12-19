@@ -7,6 +7,7 @@ import {
   type EditBlock,
 } from '@/lib/code-space/agent/editBlocks';
 import { normalizeContextPath, isUnderPath, safeReadTextFile } from '../repoMap';
+import { isOwnedPath } from '../pathOwnership';
 import { type PatchHistoryEntry } from '@/lib/code-space/core';
 import { addPatchCoverage } from '../implementationContract';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -286,6 +287,14 @@ export async function editFile(
   const currentFiles: Record<string, string> = {};
   const existedBefore: Record<string, boolean> = {};
   for (const filePath of uniquePaths) {
+    // A governed helper writes only what its package owns; refused here, not only in a plan check (audit M-05).
+    if (ctx.ownership && !isOwnedPath(filePath, ctx.ownership)) {
+      return {
+        content: `${filePath} is outside this subagent's ownership. Report it as a blocker instead of editing it.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
     // A frozen test that exists cannot be changed by anyone, including a test-writer helper (audit H-04, T-S1).
     // A helper on the write allowlist may still create a new file in the folder; nobody else may.
     if (ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath))) {

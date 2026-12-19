@@ -2,9 +2,12 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
+// A package id becomes a folder name, so it must be one plain segment. "..", ".", separators and empty ids are refused (audit M-06).
+const WORKTREE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 export function worktreePath(root: string, packageId: string): string {
-  const safe = packageId.replace(/[^a-zA-Z0-9._-]+/g, '-');
-  return projectStatePath(root, 'worktrees', safe);
+  if (!WORKTREE_ID.test(packageId)) throw new Error(`Invalid worktree id "${packageId.slice(0, 40)}": use letters, digits, "-" or "_".`);
+  return projectStatePath(root, 'worktrees', packageId);
 }
 
 export function addWorktree(root: string, packageId: string): { ok: boolean; path: string; output: string } {
