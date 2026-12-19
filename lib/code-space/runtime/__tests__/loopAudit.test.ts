@@ -59,8 +59,9 @@ describe('supervisor summary (audit GM-2)', () => {
       validationRuns: [{ kind: 'typecheck', command: 'manual review', status: 'skipped', output: '', durationMs: 0 }],
       unresolvedEditFailures: '',
     } as never);
+    expect(verdict.status).toBe('needs_review');
     expect(verdict.summary).not.toContain('validation green');
-    expect(verdict.summary).toContain('manual review only');
+    expect(verdict.summary).toContain('No test or build command was detected');
   });
 });
 
@@ -117,7 +118,7 @@ describe('restore_checkpoint asks first (decision TL-3)', () => {
 });
 
 describe('an independent review that gives no verdict blocks the run (audit GM-6)', () => {
-  const passingRun = { command: 'npm run test', status: 'passed', exitCode: 0 } as never;
+  const passingRun = { kind: 'test', command: 'npm run test', status: 'passed', exitCode: 0 } as never;
   it('needs review when the reviewer gave no verdict or failed', () => {
     const verdict = new Supervisor().reconcile({
       ledgerSize: 2,
@@ -136,7 +137,7 @@ describe('an independent review that gives no verdict blocks the run (audit GM-6
 });
 
 describe('advisory helpers (audit GM-3)', () => {
-  const passingRun = { command: 'npm run test', status: 'passed', exitCode: 0 } as never;
+  const passingRun = { kind: 'test', command: 'npm run test', status: 'passed', exitCode: 0 } as never;
   it('does not block when an advisory helper stopped at its limit', () => {
     const verdict = new Supervisor().reconcile({
       ledgerSize: 2,

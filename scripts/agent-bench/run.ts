@@ -70,7 +70,7 @@ function selfcheck(): number {
     }
     const before = task.grade(root, emptyRun);
     writeFiles(root, task.solution);
-    const after = task.grade(root, { ...emptyRun, changedFiles: changedFiles(root) });
+    const after = task.grade(root, { ...emptyRun, text: task.referenceText ?? '', changedFiles: changedFiles(root) });
     const ok = !before.ok && after.ok;
     if (!ok) failures += 1;
     console.log(`  ${ok ? 'ok   ' : 'FAIL '} ${task.id}  before=${before.ok ? 'PASS(bad)' : 'fail'}  after=${after.ok ? 'pass' : `FAIL: ${after.detail}`}`);

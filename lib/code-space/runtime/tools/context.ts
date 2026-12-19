@@ -69,6 +69,8 @@ export interface CodeAgentContext {
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
   /** Original → latest content per touched path; powers the final cumulative diff. */
   ledger: Map<string, LedgerEntry>;
+  /** Validation commands the agent ran itself with run_command that passed (audit GM-2). Counted by the verdict. */
+  passedChecks?: string[];
   /** Immutable per-edit history for Cursor-like live patch cards. */
   patchHistory?: PatchHistoryEntry[];
   /** Requirement coverage ledger for build-from-plan and large implementation runs. */

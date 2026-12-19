@@ -23,7 +23,7 @@ import { shouldRunVerificationHelpers } from '../verificationPolicy';
 import { buildCleanCriticPrompt, parseCriticVerdict } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
-import { Supervisor } from '../supervisor';
+import { Supervisor, hasPassingCheck } from '../supervisor';
 import { assertWritableTarget } from '../patchApply';
 import { finishCancelled } from './shared';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
@@ -197,6 +197,24 @@ export async function runValidationPhase(
       await emitRuntime('review.completed', { skipped: true, reason: reviewUnavailable });
     }
 
+  // Stop-hook style nudge (audit GM-2): files changed, nothing failed, and no test, build or typecheck passed
+  // (neither the validation runs nor the agent's own run_command). Send the model back once to run a targeted
+  // check or a small repro, then validate again. Capped at one nudge so a model that cannot run anything is not held.
+  if (
+    ctx.ledger.size &&
+    !signal?.aborted &&
+    !validationRuns.some((run) => run.status === 'failed') &&
+    !hasPassingCheck(validationRuns, ctx.passedChecks)
+  ) {
+    await emitRuntime('review.started', { nudge: 'no-check' });
+    await loop.continueWith(
+      'Validation did not run a test, build or typecheck for this change, so it is not verified yet. Run one targeted check now: a single relevant test file, a small repro script, or the project\'s build or typecheck if one exists. If nothing can be run here, say so in your final summary and name what was not verified. Do not change code unless a check fails.',
+      ctx,
+      loopOptions,
+    );
+    validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
+  }
+
   if (host.repairLoop.shouldRepair(validationRuns) && ctx.ledger.size) {
     await emitRuntime('plan.updated', { phase: 'repairing' });
     const repair = await host.repairLoop.run({
@@ -272,6 +290,7 @@ export async function runValidationPhase(
     browserEvidenceRequired: requiresBrowserEvidence(prompt, filesChanged),
     browserEvidenceCount: ctx.contextLedger?.list('browser').length ?? 0,
     loopOutcome: params.loopOutcome,
+    passedChecks: ctx.passedChecks,
   });
   const sanitizedVerdictBlockers = verdict.blockers.map(
     (blocker) => sanitizeAgentDisplayText(blocker) || blocker,
@@ -299,6 +318,7 @@ export async function runValidationPhase(
         explanation: ctx.ledger.get(filePath)?.deleted ? 'Removed.' : 'Edited.',
       })),
       validationRuns,
+      agentChecks: ctx.passedChecks,
       summary: params.loopSummary ?? '',
       checkpointRef: revertCheckpoint?.id,
     }),
@@ -610,6 +630,8 @@ export async function runAndEmitValidation(
         });
       },
     },
+    // The changed files let the syntax fallback check them when no test or build exists (GM-2).
+    ctx ? Array.from(ctx.ledger.keys()) : [],
   );
   for (const result of validationRuns) {
     if (ctx) {

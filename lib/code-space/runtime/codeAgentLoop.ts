@@ -614,7 +614,11 @@ export class CodeAgentLoop {
 
         if (!repeatBlocked && !result.isError) {
           if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
-          else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) this.evidence.noteValidationPassed();
+          else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
+            this.evidence.noteValidationPassed();
+            // A check the agent ran itself and that passed counts toward "verified" (audit GM-2).
+            if (result.command && isValidationCommand(result.command)) (ctx.passedChecks ??= []).push(result.command);
+          }
         }
         // A blocked call did not run: recording its message would reset the streak it is blocking.
         const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);

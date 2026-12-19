@@ -45,9 +45,10 @@ describe('Supervisor.reconcile', () => {
     expect(verdict.blockers.join(' ')).toMatch(/validation skipped/i);
   });
 
-  it('allows the explicit no-command manual review sentinel when other gates are clean', () => {
+  it('is needs_review, not verified, when only the manual-review sentinel ran (audit GM-2)', () => {
     const verdict = supervisor.reconcile({ ledgerSize: 1, coherence: [], validationRuns: [skipped('manual review')], unresolvedEditFailures: '' });
-    expect(verdict.status).toBe('verified');
+    expect(verdict.status).toBe('needs_review');
+    expect(verdict.blockers.join(' ')).toMatch(/No test or build command was detected/);
   });
 
   it('blocks on integration coherence findings', () => {
@@ -119,7 +120,7 @@ describe('Supervisor.reconcile', () => {
 });
 
 describe('Supervisor helper failures', () => {
-  const base = { ledgerSize: 2, coherence: [], validationRuns: [{ command: 'npm test', status: 'passed' } as ValidationRunResult], unresolvedEditFailures: '' };
+  const base = { ledgerSize: 2, coherence: [], validationRuns: [{ kind: 'test', command: 'npm test', status: 'passed' } as ValidationRunResult], unresolvedEditFailures: '' };
 
   it('does not block on a test-writer that ran out of turns, but does on one that found failing tests', () => {
     const outOfTurns = new Supervisor().reconcile({

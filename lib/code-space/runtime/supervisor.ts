@@ -3,14 +3,27 @@ import type { ValidationRunResult } from './validationRunner';
 import type { SubagentResult } from './subagentRunner';
 import type { ImplementationContract } from '@/lib/code-space/core';
 import { contractBlockers } from './implementationContract';
+import { MANUAL_REVIEW_COMMAND } from './checkCommands';
+
+/** Whether any real check (a test, build, typecheck, lint or script) passed, from the validation runs or the agent's own runs. */
+export function hasPassingCheck(validationRuns: ValidationRunResult[], modelChecks: string[] = []): boolean {
+  return modelChecks.length > 0 || validationRuns.some((run) => run.status === 'passed' && REAL_CHECK_KINDS.has(run.kind));
+}
 
 export interface SupervisorVerdict {
   status: 'verified' | 'needs_review';
   blockers: string[];
   summary: string;
+  /** Commands that ran and passed, so the final message can say what was checked. */
+  checked: string[];
 }
 
+/** Kinds of validation that exercise behaviour. A syntax check or a formatter does not count as a check that ran. */
+const REAL_CHECK_KINDS = new Set(['test', 'build', 'typecheck', 'lint', 'e2e', 'script']);
+
 export interface SupervisorInput {
+  /** Validation commands the agent ran itself that passed (GM-2). */
+  passedChecks?: string[];
   ledgerSize: number;
   coherence: CoherenceFinding[];
   validationRuns: ValidationRunResult[];
@@ -52,7 +65,7 @@ export class Supervisor {
     onlyManualValidationSkipped =
       skippedValidation.length === input.validationRuns.length &&
       skippedValidation.length === 1 &&
-      /manual review/i.test(skippedValidation[0]?.command ?? '');
+      skippedValidation[0]?.command === MANUAL_REVIEW_COMMAND;
     if (skippedValidation.length && !onlyManualValidationSkipped) {
       blockers.push(`Validation skipped: ${skippedValidation.map((run) => run.command).join(', ')}.`);
     }
@@ -85,16 +98,31 @@ export class Supervisor {
 
     blockers.push(...contractBlockers(input.implementationContract));
 
+    // GM-2: "verified" needs a real check that passed. A change with no detected test or build is not verified
+    // by a check, whether or not a syntax check ran. The reason is shown as a blocker, so the verdict is needs_review.
+    const passedChecks = input.validationRuns.filter((run) => run.status === 'passed');
+    const modelChecks = input.passedChecks ?? [];
+    const checked = Array.from(new Set([
+      ...passedChecks.filter((run) => REAL_CHECK_KINDS.has(run.kind)).map((run) => run.command),
+      ...modelChecks,
+    ]));
+    const syntaxOnly = passedChecks.length > 0 && checked.length === 0;
+    if (input.ledgerSize > 0 && !checked.length && !blockers.length) {
+      blockers.push(
+        syntaxOnly
+          ? 'Only a syntax check ran (no test or build command was detected or it did not run), so behaviour is not verified.'
+          : 'No test or build command was detected, so the change is not verified by a check.',
+      );
+    }
     const status: SupervisorVerdict['status'] = blockers.length ? 'needs_review' : 'verified';
-    // The summary must not claim a validation pass that did not happen: a manual-review sentinel ran nothing
-    // (audit GM-2). The verdict for that case is an explicit decision, recorded in audit-log.
-    const validationNote = onlyManualValidationSkipped
-      ? 'no validation command ran (manual review only)'
-      : 'validation green';
     return {
       status,
       blockers,
-      summary: status === 'verified' ? `All gates passed: changes applied, integration review clean, ${validationNote}.` : blockers.join(' '),
+      checked: Array.from(new Set([...passedChecks.map((run) => run.command), ...modelChecks])),
+      summary:
+        status === 'verified'
+          ? `All gates passed: changes applied, integration review clean, passed: ${checked.join(', ')}.`
+          : blockers.join(' '),
     };
   }
 }

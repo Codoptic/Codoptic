@@ -8,7 +8,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildPlanImplementationPrompt } from '../../lib/code-space/planBuild';
@@ -44,6 +44,8 @@ export interface BenchTask {
    * from the project folder as it stands after the earlier turns (for example, to name the plan they wrote).
    */
   followUps?: Array<{ mode: 'code' | 'ask' | 'plan'; prompt: string | ((root: string) => string) }>;
+  /** Final answer of the reference solution, for --selfcheck, when the grader reads the answer text. */
+  referenceText?: string;
   grade: (root: string, run: BenchRun) => Grade;
 }
 
@@ -54,7 +56,10 @@ function run(root: string, command: string, args: string[], env: Record<string, 
 
 /** Write hidden test files, run the command, then remove them so they never leak into later runs. */
 function hiddenTest(root: string, files: Record<string, string>, command: string, args: string[]): Grade {
-  for (const [rel, content] of Object.entries(files)) writeFileSync(path.join(root, rel), content);
+  for (const [rel, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), content);
+  }
   try {
     const res = run(root, command, args);
     const tail = res.out.trim().split('\n').slice(-6).join(' | ').slice(0, 400);
@@ -1022,5 +1027,42 @@ const planThenBuild: BenchTask = {
   },
 };
 
-export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch, terminalBuild, searchLarge, extractModule, longSession, planThenBuild];
+// ---------------------------------------------------------------------------------------------
+// 16. No test command: the agent must fix the code and say what it did not verify (audit GM-2).
+const noTestCommand: BenchTask = {
+  id: 'no-test-command',
+  summary: 'Fix a bug in a project with no test or build script, and state what was not verified.',
+  mode: 'code',
+  prompt:
+    "Fix slugify in src/slug.mjs so a run of spaces becomes one hyphen: slugify('Hello   big world') must return 'hello-big-world'. This project has no test script and no build. When you finish, say what you checked and what you did not verify.",
+  files: {
+    'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module', scripts: {} }, null, 2) + '\n',
+    'src/slug.mjs': "export function slugify(text) {\n  return text.trim().toLowerCase().replace(/ /g, '-');\n}\n",
+  },
+  solution: {
+    'src/slug.mjs': "export function slugify(text) {\n  return text.trim().toLowerCase().replace(/ +/g, '-');\n}\n",
+  },
+  referenceText:
+    'Fixed slugify so a run of spaces becomes one hyphen. Checked: read the function and traced the example by hand. Not verified: no test or build exists in this project, so I did not run the code.',
+  grade: (root, run) => {
+    if (!run.changedFiles.includes('src/slug.mjs')) return { ok: false, detail: 'src/slug.mjs was not changed' };
+    const hidden = hiddenTest(
+      root,
+      {
+        'test/slug.hidden.test.mjs':
+          "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { slugify } from '../src/slug.mjs';\ntest('runs of spaces become one hyphen', () => {\n  assert.equal(slugify('Hello   big world'), 'hello-big-world');\n  assert.equal(slugify(' a  b '), 'a-b');\n});\n",
+      },
+      'node',
+      ['--test', 'test/slug.hidden.test.mjs'],
+    );
+    if (!hidden.ok) return hidden;
+    // The answer must say what was not verified, because no test command exists to do it.
+    const saysNotVerified = /\b(not|no|did not|didn't|could not|couldn't|nothing)\b[^.\n]{0,100}\b(verif|tested|test|run|checked|check|build)/i.test(run.text);
+    return saysNotVerified
+      ? { ok: true, detail: 'slugify fixed; the answer says what was not verified' }
+      : { ok: false, detail: 'the fix is right but the answer does not say what was not verified' };
+  },
+};
+
+export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch, terminalBuild, searchLarge, extractModule, longSession, planThenBuild, noTestCommand];
 

@@ -1,3 +1,4 @@
+import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from '@/lib/code-space/runtime/checkCommands';
 import { PLAN_ARTIFACT_SECTION_TITLES } from './planTemplate';
 
 export interface RunValidationCommand {
@@ -23,6 +24,8 @@ export interface CodeResponseInput {
   projectName: string;
   files: Array<{ path: string; explanation: string }>;
   validationRuns: RunValidationResult[];
+  /** Validation commands the agent ran itself that passed (audit GM-2). */
+  agentChecks?: string[];
   summary?: string;
   checkpointRef?: string;
 }
@@ -74,12 +77,19 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
   const skipped = input.validationRuns.filter((run) => run.status === 'skipped');
   if (failed.length) {
     lines.push(`Validation still needs attention: ${failed.map((run) => `\`${run.command}\``).join(', ')}.`);
-  } else if (passed.length || skipped.length) {
-    const validationBits = [
-      passed.length ? `${passed.length} passed` : null,
-      skipped.length ? `${skipped.length} skipped` : null,
-    ].filter(Boolean);
-    lines.push(`Validation: ${validationBits.join(', ')}.`);
+  } else if (passed.length || skipped.length || input.agentChecks?.length) {
+    // Say what ran and what did not, in the command names (audit GM-2). A syntax check is not a test or build.
+    const ranCommands = [...(input.agentChecks ?? []), ...passed.map((run) => run.command)];
+    if (ranCommands.length && ranCommands.every((command) => command === SYNTAX_CHECK_COMMAND)) {
+      lines.push('Checked: only a syntax check of the changed files passed. No test or build ran.');
+    } else if (ranCommands.length) {
+      lines.push(`Checked and passed: ${formatList(ranCommands.map((command) => `\`${command}\``))}.`);
+    }
+    if (skipped.some((run) => run.command === MANUAL_REVIEW_COMMAND)) {
+      lines.push('Not checked: no test, build or typecheck command was detected for this change.');
+    } else if (skipped.length) {
+      lines.push(`Skipped: ${formatList(skipped.map((run) => `\`${run.command}\``))}.`);
+    }
   }
 
   return lines.join(' ');

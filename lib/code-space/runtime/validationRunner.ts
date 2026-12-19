@@ -4,6 +4,8 @@ import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/a
 import { pathExists } from './repoMap';
 import { TerminalRunner, type TerminalChunk, type TerminalRunResult } from './terminalRunner';
 import type { TerminalCommand } from './terminalPolicy';
+import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
+import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from './checkCommands';
 
 export interface ValidationRunResult extends TerminalRunResult {
   kind: TerminalCommand['kind'];
@@ -75,6 +77,12 @@ export class ValidationRunner {
       commands.push({ kind: 'test', command: 'cargo', args: ['test'], cwd: rootPath, reason: 'Rust crate validation is available.', timeoutMs: 180_000 });
     }
 
+    // Look harder before giving up on a test (GM-2): a Makefile, a Gradle or Maven build, tox, or a command the
+    // project's own instructions name. Only when no test command was found above.
+    if (!commands.some((command) => command.kind === 'test')) {
+      commands.push(...(await fallbackTestCommands(rootPath)));
+    }
+
     return commands;
   }
 
@@ -84,12 +92,16 @@ export class ValidationRunner {
     commands: TerminalCommand[],
     signal?: AbortSignal,
     callbacks: ValidationRunCallbacks = {},
+    changedPaths: string[] = [],
   ): Promise<ValidationRunResult[]> {
     if (!commands.length) {
+      // No test or build exists. A syntax check of the changed files is the fallback, and it is labelled as one (GM-2).
+      const syntax = await syntaxCheckChangedFiles(rootPath, runId, changedPaths);
+      if (syntax) return [syntax];
       return [
         {
           kind: 'typecheck',
-          command: 'manual review',
+          command: MANUAL_REVIEW_COMMAND,
           status: 'skipped',
           output: 'No project-specific validation command was detected. Treat the patch as unverified until an appropriate compile/test command is run manually.',
           durationMs: 0,
@@ -121,6 +133,80 @@ export class ValidationRunner {
     }
     return results;
   }
+}
+
+const SYNTAX_EXTENSIONS = /\.(?:tsx?|jsx?|mjs|cjs|json|py)$/i;
+
+/**
+ * Syntax-check the changed files that have a checker, as Aider does when no test or linter is configured.
+ * Returns null when no changed file can be checked, so the caller reports that nothing ran.
+ */
+export async function syntaxCheckChangedFiles(rootPath: string, runId: string, changedPaths: string[]): Promise<ValidationRunResult | null> {
+  const files = changedPaths.filter((file) => SYNTAX_EXTENSIONS.test(file));
+  if (!files.length) return null;
+  const started = Date.now();
+  const problems: string[] = [];
+  for (const file of files) {
+    const content = await fs.readFile(path.join(rootPath, file), 'utf8').catch(() => null);
+    if (content === null) continue; // deleted or unreadable: nothing to check
+    for (const diagnostic of validateSyntaxLightweight(file, content)) problems.push(`${file}: ${diagnostic.message}`);
+  }
+  const output = problems.length ? problems.join('\n') : `Syntax check passed for ${files.length} changed file(s). This is not a test or build.`;
+  const artifact = await writeAgentArtifact({ projectRoot: rootPath, runId, kind: 'validation_report', content: output, summary: `${SYNTAX_CHECK_COMMAND}: ${problems.length ? 'failed' : 'passed'}` });
+  return {
+    kind: 'syntax',
+    command: SYNTAX_CHECK_COMMAND,
+    status: problems.length ? 'failed' : 'passed',
+    output,
+    durationMs: Date.now() - started,
+    artifact,
+  } as ValidationRunResult;
+}
+
+/** Commands a project names for its checks, from its Makefile, Gradle or Maven build, tox, or its own instructions. */
+async function fallbackTestCommands(rootPath: string): Promise<TerminalCommand[]> {
+  const commands: TerminalCommand[] = [];
+  const cwd = rootPath;
+  const read = (file: string) => fs.readFile(path.join(rootPath, file), 'utf8').catch(() => '');
+  const makefile = await read('Makefile');
+  if (/^test\s*:/m.test(makefile)) commands.push({ kind: 'test', command: 'make', args: ['test'], cwd, reason: 'The Makefile has a test target.', timeoutMs: 180_000 });
+  if ((await pathExists(rootPath, 'gradlew')) && ((await pathExists(rootPath, 'build.gradle')) || (await pathExists(rootPath, 'build.gradle.kts')))) {
+    commands.push({ kind: 'test', command: './gradlew', args: ['test'], cwd, reason: 'The Gradle build has a wrapper.', timeoutMs: 180_000 });
+  }
+  if (await pathExists(rootPath, 'pom.xml')) commands.push({ kind: 'test', command: 'mvn', args: ['-q', 'test'], cwd, reason: 'The Maven build is present.', timeoutMs: 180_000 });
+  if (/^\[testenv/m.test(await read('tox.ini'))) commands.push({ kind: 'test', command: 'python3', args: ['-m', 'tox'], cwd, reason: 'tox.ini defines a test environment.', timeoutMs: 180_000 });
+  for (const file of ['AGENTS.md', 'CLAUDE.md']) {
+    for (const words of documentedCheckCommands(await read(file))) {
+      const kind: TerminalCommand['kind'] = words.includes('lint') ? 'lint' : words.includes('build') ? 'build' : words.includes('typecheck') ? 'typecheck' : 'test';
+      const [command, ...args] = words;
+      if (!command || commands.some((existing) => existing.command === command && existing.args.join(' ') === args.join(' '))) continue;
+      commands.push({ kind, command, args, cwd, reason: `Named as a check in ${file}.`, timeoutMs: 180_000 });
+    }
+  }
+  return commands;
+}
+
+/**
+ * Exact check commands that a project document lists in a code block. Only the allow-listed forms run: no shell
+ * operators, substitutions or arbitrary programs, because a document in the repository is not trusted to run code.
+ */
+const DOCUMENTED_CHECK =
+  /^(?:(?:npm|pnpm|yarn|bun) (?:run )?(?:test|lint|build|typecheck)|(?:python3? -m )?pytest(?: [\w./:=-]+)*|go test \.\/\.\.\.|cargo (?:test|check|clippy)|make (?:test|check|build)|\.\/gradlew (?:test|check|build)|mvn(?: -q)? (?:test|verify))$/;
+
+export function documentedCheckCommands(markdown: string): string[][] {
+  const found: string[][] = [];
+  let inFence = false;
+  for (const raw of markdown.split(/\r?\n/)) {
+    if (/^\s*```/.test(raw)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence) continue;
+    const line = raw.trim().replace(/^\$\s+/, '');
+    if (!DOCUMENTED_CHECK.test(line)) continue;
+    found.push(line.split(/\s+/));
+  }
+  return found;
 }
 
 function truncateVisibleOutput(output: string): string {
