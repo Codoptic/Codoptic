@@ -32,8 +32,8 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | ID | Finding | Status |
 |---|---|---|
 | SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | open: redacting may break edit SEARCH matches; needs a decision |
-| SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | open |
-| SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | open |
+| SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | fixed (test): large-file windows are cut by characters; the header names the real last line |
+| SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (no test yet): glob pages are cut at whole paths within the cap |
 | SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | open (reachable only when rg is missing; timing UNVERIFIED) |
 | SR-5 | `list_files` shows secret file names; `path: ".git"` lists its internals | open (low) |
 | SR-6 | `rg` 16 MB overflow returns success with no truncation note | open (low) |
@@ -54,10 +54,10 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| CL-1 | Stop during validation still runs the supervisor and emits `run.completed` | open |
+| CL-1 | Stop during validation still runs the supervisor and emits `run.completed` | fixed (no test yet): a Stop during validation ends as cancelled, without the supervisor or run.completed |
 | CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | open |
 | CL-3 | `.catch` swallows thread load, save and paused-plan save errors | open |
-| CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | open (medium; may leave a stream open) |
+| CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | fixed (test): the stream subscribes before reading history and holds live events until the history is sent; the route still closes at its own terminal event |
 | CL-5 | Coworking phase stays `executing` after Stop or an error | open (UI impact UNVERIFIED) |
 | CL-6 | Truncated JSONL line makes `list()` reject | open (low) |
 | CL-7 | Concurrent cold-cache appends can reuse a sequence number | open (low, UNVERIFIED) |

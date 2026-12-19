@@ -88,3 +88,32 @@ describe('JsonlEventStore keep-alive', () => {
     }
   });
 });
+
+describe('event stream hands over history and live events without a gap (audit CL-4)', () => {
+  it('delivers every event appended while the stream is starting', async () => {
+    const dir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    try {
+      const store = new JsonlEventStore(dir);
+      await store.append(createAgentEvent({ type: 'run.created', runId: 'run-gap', payload: { index: 0 } }));
+      const stream = store.stream('run-gap');
+      const reader = stream.getReader();
+      // Appends that race with the stream's history read.
+      const appends = Array.from({ length: 5 }, (_, index) =>
+        store.append(createAgentEvent({ type: 'run.started', runId: 'run-gap', payload: { index: index + 1 } })),
+      );
+      await Promise.all(appends);
+      const decoder = new TextDecoder();
+      let text = '';
+      // Read until all six frames (1 history + 5 racing appends) have arrived.
+      while ((text.match(/^id: /gm) ?? []).length < 6) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value);
+      }
+      await reader.cancel();
+      for (let index = 1; index <= 5; index += 1) expect(text).toMatch(new RegExp(`"index":${index}\\b|index\\\\?":${index}\\b`));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -126,11 +126,24 @@ export class JsonlEventStore implements EventStore {
           }
         };
         const lastSequence = lastEventId ? Number(lastEventId) : 0;
+        // Subscribe before reading history, and hold live events until the history is sent. An event
+        // appended while the history loads used to fall between the two and never reach the client (CL-4).
+        const waiting: StoredAgentEvent[] = [];
+        let loading = true;
+        unsubscribe = this.subscribe(runId, (event) => {
+          if (loading) waiting.push(event);
+          else send(event);
+        });
+        let highest = lastSequence;
         for (const event of await this.list(runId)) {
-          if (event.sequence > lastSequence) send(event);
+          if (event.sequence > lastSequence) {
+            send(event);
+            highest = Math.max(highest, event.sequence);
+          }
         }
+        loading = false;
+        for (const event of waiting) if (event.sequence > highest) send(event);
         if (closed) return;
-        unsubscribe = this.subscribe(runId, send);
         timer.keepAlive = setInterval(() => {
           if (closed) return clearInterval(timer.keepAlive);
           try {

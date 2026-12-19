@@ -152,10 +152,22 @@ export async function readFile(
     if (range) {
       ctx.readFiles.add(normalized);
       await ctx.emitRuntime('file.read', { path: target, range: [range.from, range.to] });
-      const numbered = range.text.split('\n').map((line, offset) => `${range.from + offset}: ${line}`).join('\n');
+      // Cut by characters, not lines: long lines (minified or generated files) used to be clipped mid-window,
+      // so the header named lines that were never shown (audit SR-2). The header states the real last line.
+      const shown: string[] = [];
+      let used = 0;
+      let last = range.from - 1;
+      for (const [offset, line] of range.text.split('\n').entries()) {
+        const numbered = `${range.from + offset}: ${line}`;
+        if (used + numbered.length + 1 > MAX_TOOL_OUTPUT - 1_000 && shown.length) break;
+        shown.push(numbered);
+        used += numbered.length + 1;
+        last = range.from + offset;
+      }
+      const moreAfter = last < range.to || Boolean(range.more);
       return {
         content: clip(
-          `${normalized} is a large file, so only lines ${range.from}-${range.to} are shown${range.more ? `; pass startLine ${range.to + 1} for the next part, or use search_text to find a line` : ''}. It cannot be edited from a partial view: use a narrow command or tool.\n${redactSecretText(numbered)}`,
+          `${normalized} is a large file, so only lines ${range.from}-${last} are shown${moreAfter ? `; pass startLine ${last + 1} for the next part, or use search_text to find a line` : ''}. It cannot be edited from a partial view: use a narrow command or tool.\n${redactSecretText(shown.join('\n'))}`,
         ),
       };
     }
@@ -312,7 +324,15 @@ export async function globFiles(
     hits.map(async (file) => ({ file, mtime: (await fs.stat(path.join(ctx.root, file)).catch(() => null))?.mtimeMs ?? 0 })),
   );
   stamped.sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file));
-  const page = stamped.slice(offset, offset + limit).map((entry) => entry.file);
+  // Keep whole paths within the output cap, so the continuation offset is the first path not shown.
+  // A cut that landed inside the note used to lose the files after it (audit SR-3).
+  const page: string[] = [];
+  let used = 0;
+  for (const entry of stamped.slice(offset, offset + limit)) {
+    if (used + entry.file.length + 1 > MAX_TOOL_OUTPUT - 200 && page.length) break;
+    page.push(entry.file);
+    used += entry.file.length + 1;
+  }
   const more = stamped.length - offset - page.length;
   return {
     content: clip(

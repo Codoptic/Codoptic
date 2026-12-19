@@ -25,6 +25,7 @@ import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfil
 import { HookRunner } from '../hookRunner';
 import { Supervisor } from '../supervisor';
 import { assertWritableTarget } from '../patchApply';
+import { finishCancelled } from './shared';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { buildCodeFinalResponse } from '../responsePolicy';
 import { buildSessionNoteProposal } from '../sessionNotes';
@@ -240,6 +241,12 @@ export async function runValidationPhase(
     });
   }
 
+  // A Stop pressed during validation ends the run as cancelled. Without this check the supervisor ran and
+  // emitted run.completed after run.cancelled (audit CL-1).
+  if (signal?.aborted) {
+    await finishCancelled(ctx, emit, emitRuntime);
+    return;
+  }
   // Supervisor reconciles every gate before confirmation — verified only when all pass.
   const verdict = new Supervisor().reconcile({
     ledgerSize: ctx.ledger.size,
