@@ -179,7 +179,8 @@ export class SubagentRunner {
       // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
       spendMeter: this.parentCtx.spendMeter,
       writeAllowlist: role === 'test-writer' ? ['.agent/tests/'] : undefined,
-      frozenTestRoots: role === 'test-writer' ? undefined : this.parentCtx.frozenTestRoots,
+      // Every helper inherits the frozen test roots; the edit check decides what each may do in them (audit H-04).
+      frozenTestRoots: this.parentCtx.frozenTestRoots,
       // The role's tool list is enforced at dispatch, not only offered to the model (audit M1, T-S4).
       allowedToolNames: new Set(tools.map((spec) => spec.name)),
       // Helpers' mutations count against the parent's budget as they happen, not when the helper returns (audit M2).

@@ -164,3 +164,37 @@ describe("a helper gets the user's command hooks (audit M-03, T-S7)", () => {
     expect(existsSync(path.join(tmpDir, 'blocked.txt'))).toBe(false);
   });
 });
+
+describe("the frozen test folder cannot be overwritten by a helper (audit H-04, T-S1)", () => {
+  const frozenDir = '.agent/tests/run-frozen/';
+
+  it('a test-writer child cannot overwrite an existing frozen test', async () => {
+    await mkdir(path.join(tmpDir, frozenDir), { recursive: true });
+    const frozenFile = path.join(tmpDir, frozenDir, 'login.test.ts');
+    await writeFile(frozenFile, 'expect(true).toBe(true);\n', 'utf8');
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'w1', name: 'edit_file', input: { edits: [{ path: `${frozenDir}login.test.ts`, search: 'expect(true)', replace: 'expect(false)', reason: 'weaken' }] } }] }))
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c1', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    await new SubagentRunner(makeParent({ frozenTestRoots: [frozenDir] }), session, 'demo').spawn({ role: 'test-writer', task: 'tighten tests' });
+    const { readFile } = await import('node:fs/promises');
+    expect(await readFile(frozenFile, 'utf8')).toBe('expect(true).toBe(true);\n');
+  });
+
+  it('a test-writer may still create a new test in the folder', async () => {
+    await mkdir(path.join(tmpDir, frozenDir), { recursive: true });
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'w1', name: 'create_files', input: { files: [{ path: `${frozenDir}new.test.ts`, content: 'ok\n', reason: 'new check' }] } }] }))
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c1', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    await new SubagentRunner(makeParent({ frozenTestRoots: [frozenDir] }), session, 'demo').spawn({ role: 'test-writer', task: 'add a check' });
+    expect(existsSync(path.join(tmpDir, frozenDir, 'new.test.ts'))).toBe(true);
+  });
+
+  it('an implementer cannot create a file in the frozen folder either', async () => {
+    await mkdir(path.join(tmpDir, frozenDir), { recursive: true });
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'i1', name: 'create_files', input: { files: [{ path: `${frozenDir}sneaky.test.ts`, content: 'x\n', reason: 'sneak' }] } }] }))
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c1', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
+    await new SubagentRunner(makeParent({ frozenTestRoots: [frozenDir] }), session, 'demo').spawn({ role: 'implementer', task: 'edit', readOnly: false });
+    expect(existsSync(path.join(tmpDir, frozenDir, 'sneaky.test.ts'))).toBe(false);
+  });
+});

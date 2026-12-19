@@ -286,15 +286,18 @@ export async function editFile(
   const currentFiles: Record<string, string> = {};
   const existedBefore: Record<string, boolean> = {};
   for (const filePath of uniquePaths) {
-    if (
-      ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath)) &&
-      !ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed))
-    ) {
-      return {
-        content: `Frozen test path ${filePath} cannot be edited by the implementer. Amend the spec instead.`,
-        isError: true,
-        recoverable: true,
-      };
+    // A frozen test that exists cannot be changed by anyone, including a test-writer helper (audit H-04, T-S1).
+    // A helper on the write allowlist may still create a new file in the folder; nobody else may.
+    if (ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath))) {
+      const mayCreate = ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed)) ?? false;
+      const exists = await workspaceFileExists(ctx.root, filePath);
+      if (exists || !mayCreate) {
+        return {
+          content: `Frozen test path ${filePath} cannot be ${exists ? 'changed' : 'created'} here. Amend the spec instead.`,
+          isError: true,
+          recoverable: true,
+        };
+      }
     }
     if (
       ctx.writeAllowlist?.length &&
@@ -794,4 +797,14 @@ export async function restoreCheckpoint(
   }
   await ctx.emitRuntime('checkpoint.restored', { checkpointId: ref, files });
   return { content: `Restored ${files.length} file(s) from ${ref}: ${files.join(', ')}` };
+}
+
+/** Whether a workspace file exists (a file, not a folder). Used by the frozen-test check, which must not trust a name. */
+async function workspaceFileExists(root: string, relativePath: string): Promise<boolean> {
+  try {
+    const stat = await (await import('node:fs/promises')).stat(path.join(root, relativePath));
+    return stat.isFile();
+  } catch {
+    return false;
+  }
 }
