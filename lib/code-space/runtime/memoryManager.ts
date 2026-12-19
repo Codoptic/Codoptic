@@ -125,6 +125,17 @@ export async function applyMemoryProposal(root: string, proposal: { path: string
   const normalized = normalizeMemoryPath(proposal.path);
   if (!normalized) throw new Error('Invalid memory path.');
   const absolute = path.join(root, normalized);
+  // Check the nearest existing folder before creating anything: a symlinked /memories folder must not
+  // lead mkdir outside the project (audit: folders were created before the containment check).
+  let existing = path.dirname(absolute);
+  for (;;) {
+    const present = await fs.lstat(existing).then(() => true, () => false);
+    if (present) break;
+    const parent = path.dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+  if (!(await isRealPathInside(root, existing))) throw new Error('Memory path resolves outside the project.');
   await fs.mkdir(path.dirname(absolute), { recursive: true });
   // A symlinked /memories folder must not turn a memory write into a write outside the project.
   if (!(await isRealPathInside(root, path.dirname(absolute)))) throw new Error('Memory path resolves outside the project.');

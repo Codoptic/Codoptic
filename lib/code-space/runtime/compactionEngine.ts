@@ -26,7 +26,8 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4): Cha
 }
 
 /** Messages the harness itself injects; they are not user intent and must not be quoted back. */
-const SYNTHETIC_USER = /^(?:Constitution \(verbatim reload|Compacted working state|Opaque compact:|Todo board|Steering|\[original brief clipped)/i;
+// "Todo board" and "Steering" count only as a labelled block, so a real request that starts with those words is kept.
+const SYNTHETIC_USER = /^(?:Constitution \(verbatim reload|Compacted working state|Opaque compact:|Todo board\s*[:\n]|Steering\s*[:\n]|\[original brief clipped)/i;
 
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -95,13 +96,17 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
   let seenFirstUser = false;
+  let latestUser: string | null = null;
   for (const message of messages) {
     if (message.role === 'user') {
       if (!seenFirstUser) {
         seenFirstUser = true;
         continue;
       }
-      if (message.content && !SYNTHETIC_USER.test(message.content)) state.userMessages.push(clip(message.content, 400));
+      if (message.content && !SYNTHETIC_USER.test(message.content)) {
+        state.userMessages.push(clip(message.content, 400));
+        latestUser = message.content;
+      }
     } else if (message.role === 'assistant') {
       for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: call.input ?? {} });
       if (message.content.trim()) state.lastNote = clip(message.content, 600);
@@ -152,6 +157,9 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   state.rejections = state.rejections.slice(-8);
   state.commands = state.commands.slice(-8);
   state.readFiles = state.readFiles.slice(-15);
+  // The latest request is the one the next turn must answer: keep it longer than the 400-char copy
+  // of older messages, which may fall outside the verbatim tail (audit: latest request clipped).
+  if (latestUser !== null && state.userMessages.length) state.userMessages[state.userMessages.length - 1] = clip(latestUser, 4_000);
   state.userMessages = keepUserMessages(state.userMessages);
   return state;
 }
@@ -200,6 +208,21 @@ function clipMiddle(text: string, keep: number): string {
   return `${text.slice(0, head)}${CLIP_MARKER(text.length - keep)}${text.slice(text.length - tail)}`;
 }
 
+interface StringSlot {
+  holder: Record<string, unknown>;
+  key: string;
+  value: string;
+}
+
+/** Every string inside a tool-call input, at any depth, so each can be clipped in place. */
+function collectStringSlots(node: unknown, out: StringSlot[]): void {
+  if (!node || typeof node !== 'object') return;
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (typeof value === 'string') out.push({ holder: node as Record<string, unknown>, key, value });
+    else collectStringSlots(value, out);
+  }
+}
+
 /**
  * Make the thread fit maxTokens by clipping the largest message bodies and tool results (head and tail
  * kept). Compaction only summarised threads of 8+ messages and the overflow retry only trimmed old
@@ -221,6 +244,17 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
       for (const result of message.toolResults ?? []) {
         if (!best || result.content.length > best.size) {
           best = { size: result.content.length, apply: (keep) => (result.content = clipMiddle(result.content, keep)) };
+        }
+      }
+      // A large edit or file-creation payload lives in the call input (nested in files[] too), which
+      // the estimate counts as well.
+      for (const call of message.toolCalls ?? []) {
+        const slots: StringSlot[] = [];
+        collectStringSlots(call.input, slots);
+        for (const slot of slots) {
+          if (!best || slot.value.length > best.size) {
+            best = { size: slot.value.length, apply: (keep) => (slot.holder[slot.key] = clipMiddle(slot.value, keep)) };
+          }
         }
       }
     });

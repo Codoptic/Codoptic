@@ -81,14 +81,14 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| MC-1 | `fitThreadToBudget` shrinks text but not tool-call inputs; a large edit payload stays over budget | open (medium) |
-| MC-2 | Tiny windows (8k): the budget goes negative and the smallest tier overflows | open (medium; the overflow retry path catches it) |
-| MC-3 | Latest user message clipped to 400 characters in the work-state summary | open (medium; the verbatim tail keeps it while recent) |
-| MC-4 | Saved paused-plan transcripts unredacted, written without mode 0600, temp name not unique | open (medium: session store is 0600; the plan store is not) |
-| MC-5 | Paused-plan thread keyed on session id with no project check | open (low) |
-| MC-6 | Session save over the cap returns silently and leaves the previous file, which then loads | open (low) |
-| MC-7 | `memoryManager` creates folders before the symlink containment check | open (low) |
-| MC-8 | `SYNTHETIC_USER` prefix `Steering` / `Todo board` drops real messages that start with those words | open (low) |
+| MC-1 | `fitThreadToBudget` shrinks text but not tool-call inputs; a large edit payload stays over budget | fixed (test): tool-call inputs, including nested files[], are clipped with the text |
+| MC-2 | Tiny windows (8k): the budget goes negative and the smallest tier overflows | fixed (test): an 8k window fits the new tiny tier; below about 7k tokens still overflows (a 4k window cannot be served) |
+| MC-3 | Latest user message clipped to 400 characters in the work-state summary | fixed (test): the latest request is kept to 4,000 characters |
+| MC-4 | Saved paused-plan transcripts unredacted, written without mode 0600, temp name not unique | partly fixed (test): saved plan threads are 0600 with a unique temp name; redaction of transcripts is still open |
+| MC-5 | Paused-plan thread keyed on session id with no project check | fixed (test): a paused thread records its project and is not resumed in another |
+| MC-6 | Session save over the cap returns silently and leaves the previous file, which then loads | fixed (no test yet): the stale saved file is removed when a save gives up |
+| MC-7 | `memoryManager` creates folders before the symlink containment check | fixed (test): the nearest existing folder is checked before mkdir |
+| MC-8 | `SYNTHETIC_USER` prefix `Steering` / `Todo board` drops real messages that start with those words | fixed (no test yet): the prefix needs a label separator; a real request starting with those words is kept |
 
 ### Ask-user and planning
 

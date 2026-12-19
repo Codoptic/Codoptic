@@ -124,7 +124,7 @@ export async function finishPlan(
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   // Resume the thread that asked the questions when the user is answering them (H10).
   const paused = clarificationAnswers
-    ? await takePausedPlanThread(request.sessionId, prompt)
+    ? await takePausedPlanThread(request.sessionId, prompt, root)
     : null;
   if (paused) {
     loop.importThread(paused.messages);
@@ -190,6 +190,7 @@ export async function finishPlan(
       prompt,
       messages: loop.exportThread(),
       savedAt: Date.now(),
+      root,
     }).catch(() => undefined);
     await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
     emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });

@@ -130,7 +130,9 @@ export function allocateContextBudget(model: string): ContextBudget {
   if (estimate(16, 8_000, 300) <= available) return { maxFiles: 16, maxCharsPerFile: 8_000, maxIndexEntries: 300, useSkeleton: false };
   if (estimate(10, 4_000, 200) <= available) return { maxFiles: 10, maxCharsPerFile: 4_000, maxIndexEntries: 200, useSkeleton: false };
   if (estimate(6, 2_000, 100) <= available) return { maxFiles: 6, maxCharsPerFile: 2_000, maxIndexEntries: 100, useSkeleton: true };
-  return { maxFiles: 4, maxCharsPerFile: 1_000, maxIndexEntries: 50, useSkeleton: true };
+  if (estimate(4, 1_000, 50) <= available) return { maxFiles: 4, maxCharsPerFile: 1_000, maxIndexEntries: 50, useSkeleton: true };
+  // Below about 7k tokens the smallest tier above overflows the window; this tier fits an 8k window.
+  return { maxFiles: 2, maxCharsPerFile: 800, maxIndexEntries: 30, useSkeleton: true };
 }
 
 /**

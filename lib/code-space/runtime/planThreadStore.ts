@@ -14,6 +14,8 @@ export interface PausedPlanThread {
   prompt: string;
   messages: ChatMessage[];
   savedAt: number;
+  /** The project the thread belongs to; a thread from another project is never resumed here. */
+  root?: string;
 }
 
 const MAX_AGE_MS = 24 * 60 * 60_000;
@@ -32,8 +34,9 @@ export async function savePausedPlanThread(thread: PausedPlanThread): Promise<vo
   if (Buffer.byteLength(body) > MAX_BYTES) return; // Too large to be worth restoring; resume re-seeds.
   await fs.mkdir(threadDir(), { recursive: true });
   const target = threadPath(thread.sessionId);
-  const temp = `${target}.${process.pid}.tmp`;
-  await fs.writeFile(temp, body, 'utf8');
+  // Transcripts can hold file contents: private to the user, and a unique temp name per write.
+  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(temp, body, { encoding: 'utf8', mode: 0o600 });
   await fs.rename(temp, target);
 }
 
@@ -49,7 +52,7 @@ export async function pausedPlanPrompt(sessionId: string): Promise<string | null
 }
 
 /** Take (read and delete) the paused thread for a session if it matches the original prompt. */
-export async function takePausedPlanThread(sessionId: string, prompt: string): Promise<PausedPlanThread | null> {
+export async function takePausedPlanThread(sessionId: string, prompt: string, root?: string): Promise<PausedPlanThread | null> {
   const target = threadPath(sessionId);
   let thread: PausedPlanThread;
   try {
@@ -60,7 +63,7 @@ export async function takePausedPlanThread(sessionId: string, prompt: string): P
   const expired = Date.now() - thread.savedAt > MAX_AGE_MS || !Array.isArray(thread.messages) || !thread.messages.length;
   // A thread for a different prompt belongs to another plan in this session: leave it for that plan
   // instead of destroying it. Only a consumed or expired thread is removed.
-  if (thread.sessionId !== sessionId || thread.prompt !== prompt) {
+  if (thread.sessionId !== sessionId || thread.prompt !== prompt || (root && thread.root && thread.root !== root)) {
     if (expired) await fs.rm(target, { force: true });
     return null;
   }

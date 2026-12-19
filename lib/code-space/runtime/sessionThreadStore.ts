@@ -62,7 +62,11 @@ export async function saveSessionThread(thread: SessionThread): Promise<void> {
     fitThreadToBudget(messages, budget);
     body = JSON.stringify({ ...thread, messages });
   }
-  if (Buffer.byteLength(body) > MAX_BYTES) return;
+  if (Buffer.byteLength(body) > MAX_BYTES) {
+    // Too large to keep: remove the previous save, or the load would restore that stale thread instead.
+    await fs.rm(threadPath(thread.sessionId), { force: true });
+    return;
+  }
   await fs.mkdir(threadDir(), { recursive: true });
   const target = threadPath(thread.sessionId);
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
