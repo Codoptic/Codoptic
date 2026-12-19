@@ -1,3 +1,4 @@
+import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -200,7 +201,17 @@ export async function runCommand(
   // The marker carries a random nonce, so text the command prints cannot pass as the trailer (audit TM-15).
   const marker = `__CODOPTIC_CWD_${randomBytes(12).toString('hex')}__:`;
   const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n__codoptic_status=$?; printf '\\n${marker}%s\\n' "$(pwd -P)"; exit $__codoptic_status`] };
-  const ran = await ctx.terminal.run(tracked, ctx.root, ctx.signal, { allowRisky: true });
+  // The output reaches the screen while the command runs; the saved result below is still the whole output.
+  const live = new LiveOutput({
+    marker,
+    emit: (chunk, stream) => ctx.emit({ type: 'terminal_chunk', chunk, stream, command: line, toolCallId: call.id }),
+  });
+  let ran;
+  try {
+    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true });
+  } finally {
+    live.finish();
+  }
   const { output: cleaned, cwd: endCwd } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';

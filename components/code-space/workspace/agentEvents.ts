@@ -365,9 +365,15 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
       deps.patchSession(deps.sessionId, (current) => ({ ...current, knowledgeGraph: graph, updatedAt: Date.now() }));
       return;
     }
-    case 'terminal_chunk':
+    case 'terminal_chunk': {
       deps.appendTerminal(event.chunk);
+      // A command that is still running shows its latest line on its tool row, instead of a bare "Running…".
+      const latest = event.toolCallId ? event.chunk.split('\n').map((line) => line.trim()).filter(Boolean).pop() : undefined;
+      if (event.toolCallId && latest) {
+        deps.upsertSessionToolCall(deps.sessionId, { id: event.toolCallId, name: 'run_command', status: 'running', summary: latest.slice(-160), updatedAt: Date.now() });
+      }
       return;
+    }
     case 'plan_created':
       deps.patchSession(deps.sessionId, (current) => ({ ...current, plan: event.items, updatedAt: Date.now() }));
       return;

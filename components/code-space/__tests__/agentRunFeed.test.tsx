@@ -34,6 +34,15 @@ describe('agentRunFeed', () => {
     expect(appendPatchHistory([], patchEvent)).toHaveLength(1);
   });
 
+  it('live output of one command is a single row that shows its latest line', () => {
+    const feed = [
+      { type: 'terminal_chunk', chunk: 'compiling a\ncompiling b\n', stream: 'stdout', command: 'npm run build', toolCallId: 't9' },
+      { type: 'terminal_chunk', chunk: 'compiling c\n\n', stream: 'stdout', command: 'npm run build', toolCallId: 't9' },
+    ].reduce<AgentRunFeedEntry[]>((current, event, index) => appendRunFeedEvent(current, event as AgentSSEEvent, index + 1), []);
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ kind: 'terminal', title: 'Terminal: npm run build', detail: 'compiling c' });
+  });
+
   it('keeps recoverable tool failures as sanitized progress', () => {
     const feed = appendRunFeedEvent([], {
       type: 'tool_result',

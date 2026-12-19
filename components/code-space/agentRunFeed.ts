@@ -201,11 +201,13 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
     };
   }
   if (event.type === 'terminal_chunk') {
+    // Live output of one command is one row that updates, showing the latest line; other chunks keep a row each.
+    const lines = event.chunk.split('\n').map((line) => line.trim()).filter(Boolean);
     return {
-      id: `feed:terminal:${now}:${Math.random().toString(36).slice(2, 7)}`,
+      id: event.toolCallId ? `feed:terminal:${event.toolCallId}` : `feed:terminal:${now}:${Math.random().toString(36).slice(2, 7)}`,
       kind: 'terminal',
       title: event.command ? `Terminal: ${event.command}` : 'Terminal output',
-      detail: event.chunk.trim().slice(0, 240),
+      detail: event.toolCallId ? (lines[lines.length - 1] ?? '').slice(-240) : event.chunk.trim().slice(0, 240),
       status: 'running',
       command: event.command,
       createdAt: now,

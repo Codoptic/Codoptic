@@ -32,7 +32,7 @@ export type AgentSSEEvent =
   | { type: 'coverage_updated'; contract: ImplementationContract }
   | { type: 'diff_proposed'; diffId: string; filePath: string; oldContent: string; newContent: string; deleted?: boolean; explanation?: string; unifiedDiff?: string; autoApplied?: boolean; patchId?: string; batchId?: string; added?: number; removed?: number; hunks?: number }
   | { type: 'file_applied'; filePath: string; beforeContent: string; afterContent: string; deleted?: boolean; explanation?: string; unifiedDiff?: string; hash: string; patchId?: string; batchId?: string; added?: number; removed?: number; hunks?: number }
-  | { type: 'terminal_chunk'; chunk: string; stream?: 'stdout' | 'stderr'; command?: string }
+  | { type: 'terminal_chunk'; chunk: string; stream?: 'stdout' | 'stderr'; command?: string; toolCallId?: string }
   | { type: 'validation_result'; id: string; command: string; status: 'passed' | 'failed' | 'skipped'; output: string; durationMs?: number; artifactId?: string }
   | { type: 'lint_errors'; filePath: string; errors: Array<{ file: string; line: number; col: number; severity: 'error' | 'warning'; message: string; rule?: string }> }
   | {
