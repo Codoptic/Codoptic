@@ -1,3 +1,5 @@
+import { isValidationCommand } from '../completionEvidence';
+import { Supervisor } from '../supervisor';
 import { isRiskyTerminalCommand } from '../terminalPolicy';
 import { overwriteTargets } from '../tools/terminalTools';
 import { describe, expect, it } from 'vitest';
@@ -43,7 +45,6 @@ describe('shell audit: file writers and inline code (TM-8, TM-11)', () => {
   });
 });
 
-import { Supervisor } from '../supervisor';
 
 describe('supervisor summary (audit GM-2)', () => {
   it('does not claim validation passed when only the manual-review sentinel ran', () => {
@@ -55,5 +56,18 @@ describe('supervisor summary (audit GM-2)', () => {
     } as never);
     expect(verdict.summary).not.toContain('validation green');
     expect(verdict.summary).toContain('manual review only');
+  });
+});
+
+
+describe('validation command detection (audit GM-5)', () => {
+  it('does not count a read-only command that names a check word', () => {
+    expect(isValidationCommand('grep -n test src/app.ts')).toBe(false);
+    expect(isValidationCommand('rg "lint" src')).toBe(false);
+  });
+  it('still counts real test and build runs', () => {
+    expect(isValidationCommand('npm test')).toBe(true);
+    expect(isValidationCommand('npx vitest run')).toBe(true);
+    expect(isValidationCommand('/usr/bin/pytest -q')).toBe(true);
   });
 });

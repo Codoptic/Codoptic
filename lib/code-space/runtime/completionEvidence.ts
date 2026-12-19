@@ -13,7 +13,15 @@ import path from 'node:path';
 const VALIDATION_COMMAND =
   /\b(?:test|tests|vitest|jest|mocha|pytest|unittest|tsc|typecheck|type-check|lint|eslint|ruff|mypy|pyright|flake8|build|compile|compileall|check|clippy|vet|rspec|phpunit)\b|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|--test\b/i;
 
+/** Programs that only read or print. Their arguments can name a check word ("grep -n test") without running one. */
+const READ_ONLY_PROGRAMS = new Set([
+  'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'less', 'more', 'echo', 'printf', 'ls', 'find',
+  'awk', 'sed', 'wc', 'file', 'stat', 'which', 'type', 'git', 'diff',
+]);
+
 export function isValidationCommand(command: string): boolean {
+  const program = (command.trim().split(/\s+/)[0] ?? '').replace(/^.*\//, '');
+  if (READ_ONLY_PROGRAMS.has(program)) return false; // audit GM-5
   return VALIDATION_COMMAND.test(command);
 }
 
