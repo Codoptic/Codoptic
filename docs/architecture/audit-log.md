@@ -333,3 +333,28 @@ Limits of this step:
 - The codec is stateless and rebuilt for each call, from the names offered and the names in the history. Nothing is stored across runs.
 - Only the Anthropic entry point has a wiring test. The other providers receive the same encoded names through the same entry point, but no test checks their request bodies.
 
+### Long-horizon durability, group A (mission record, compaction, boot recovery)
+
+Peer workstream, group A. Design note: [long-horizon-mission.md](long-horizon-mission.md). Tests: `missionStore.test.ts` (8), `missionLoop.test.ts` (5), `interruptedRuns.test.ts` (2). Gate after this change: 229 files, 1898 tests; tsc, eslint and cycles clean.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| A-1 | No durable record of a mission: the goal was the first message and nothing else survived a compaction (audit Critical). | fixed: `missionStore.ts` keeps goal, acceptance, decisions, directions, rejections, blockers and budget per session, in the project state folder. Writes go through one queue per file and are atomic. A corrupt file is moved aside. The loop re-injects the mission block after every compaction and on resume. Test: block present once in the request after two or more compactions, with the budget line. |
+| A-2 | `Decisions: none recorded.` on every summary; blockers never populated (M2). | fixed (test): the summary takes decisions from the mission record. Blockers come from the run's open errors and rejections from its refused actions, both kept on the record. Follow-up user messages are recorded as directions when they arrive. |
+| A-3 | The original brief was lost by the third compaction (H2). | fixed (test): the brief is the first user message that is not a harness reload. The summary's `Task:` line and the mission goal also carry it. Test: the brief head is in the last request after several compactions, with no mission. |
+| A-4 | The constitution was copied again from the second compaction on (M1). | fixed (test, red on the original behaviour): the reload was taken for the brief on the next compaction, and the reload was also kept in the tail. Both paths now skip harness reloads. Test: at most one copy in every request. |
+| A-5 | Folder rules were not shown again after a wipe (H3). | fixed (test): a wipe that clears a rule's read puts any missing rule back once, matched by its `--- path ---` marker. `loadNestedInstructions` marks a file as seen only after it is read. |
+| A-6 | Runs still `running` or `queued` after a restart stayed that way (F1 pattern). | fixed (test): `markInterruptedRuns` marks such runs failed with a reason. It touches only runs created before the process started. `instrumentation.ts` calls it at server start. |
+| A-7 | Resume after a restart had no mission in the thread (F2). | fixed (test): a resumed thread gets the mission block once, after its system contract. |
+| A-8 | `STATUS.md`, `PLAN.md` and `DECISIONS.md` are written and never read (audit: STATUS.md named as the resume point). | **open**: the files are still written and nothing reads them. The mission record now holds that role. Remove the files or make the resume read them: a decision for the peer. |
+| A-9 | Shared empty store: `read()` returned a shallow copy of one constant, so every store in the process wrote into the same arrays. Found while testing A-6. | fixed (test): each read returns a fresh copy. This is group B work, done here because the boot test exposed it. |
+
+Mutation checks: with the reload filter and the brief guard both removed (the original behaviour), the constitution test fails with a count of 2. Each protection alone is masked by the other, so the pair is what the test pins. With the mission block removed, the budget and decision tests fail.
+
+Limits of this step:
+
+- Decisions come only from what is written to the record. No model-facing tool records a decision yet. The record is written at compaction and at each follow-up message.
+- The budget accumulates turns only. Spend and wall clock fields exist but are not filled, and they print only when a limit is given.
+- A run that was interrupted is marked failed with a reason. No new run status was added, so the UI shows it as failed.
+- Running processes are not re-adopted after a restart (user decision 2). Their state is recorded, not reattached.
+- Mission id is the session id. A session with several runs keeps one mission.

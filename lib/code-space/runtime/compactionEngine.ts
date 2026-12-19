@@ -27,7 +27,9 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4): Cha
 
 /** Messages the harness itself injects; they are not user intent and must not be quoted back. */
 // "Todo board" and "Steering" count only as a labelled block, so a real request that starts with those words is kept.
-const SYNTHETIC_USER = /^(?:Constitution \(verbatim reload|Compacted working state|Opaque compact:|Todo board\s*[:\n]|Steering\s*[:\n]|\[original brief clipped)/i;
+/** Harness reloads, rebuilt fresh after every compaction: a copy left in the kept tail would be duplicated (audit M1). */
+export const RELOAD_MESSAGE = /^(?:Constitution \(verbatim reload|Mission state \(durable record|Folder rules in effect|Reminder of your open task list|Open items carried over|Todo board\s*[:\n])/i;
+const SYNTHETIC_USER = new RegExp(`${RELOAD_MESSAGE.source}|^(?:Compacted working state|Opaque compact:|Steering\\s*[:\\n]|\\[original brief clipped)`, 'i');
 
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -361,7 +363,9 @@ export function applyLayeredCompact(
   let start = Math.max(1, wiped.length - (opts.keepTail ?? 6));
   while (start > 1 && wiped[start]?.role === 'tool') start -= 1;
   const kept = wiped.slice(start);
-  const seedIndex = wiped.findIndex((message, index) => index > 0 && index < start && message.role === 'user');
+  // The brief is the first user message that is not a harness reload. Taking the constitution reload for the brief
+  // copied the rules again after the second compaction and dropped the real brief (audit M1, H2).
+  const seedIndex = wiped.findIndex((message, index) => index > 0 && index < start && message.role === 'user' && !SYNTHETIC_USER.test(message.content));
   const seed = seedIndex > 0 ? wiped[seedIndex] : undefined;
   // The project rules are reloaded verbatim after compaction, so their copy at the top of the seed
   // would only spend the brief's budget (memory audit D7).

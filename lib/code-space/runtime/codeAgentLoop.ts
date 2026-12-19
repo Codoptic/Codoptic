@@ -31,7 +31,8 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { buildStablePrefix } from './contextAssembler';
 import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
-import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, constitutionPrefix, estimateThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { formatMissionBlock, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { runPreToolUseHooks } from './userHooks';
@@ -83,6 +84,8 @@ export interface CodeAgentLoopOptions {
   spend?: import('./spendMeter').SpendMeter;
   constitution?: string;
   task?: string;
+  /** The durable mission record this run keeps current. Its block is re-read after every compaction and on resume. */
+  mission?: { projectRoot: string; missionId: string; limits?: MissionLimits };
   /** Hold a successful completion back, once, until a check has passed since the last edit. Default on; helper subagents turn it off. */
   evidenceGate?: boolean;
 }
@@ -116,6 +119,7 @@ export class CodeAgentLoop {
   private noEditCompletionQuestioned = false;
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
   private constitutionSeeded = false;
+  private turnsSynced = 0;
   private budgetWarned = false;
   private contextPruneCount = 0;
 
@@ -157,6 +161,8 @@ export class CodeAgentLoop {
    */
   private async drive(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.seedConstitution(opts.constitution);
+    this.turnsSynced = opts.budget.turnsUsed;
+    await this.restoreMissionBlock(opts);
     try {
       return await this.continueUntilQuiescent(ctx, opts);
     } catch (error) {
@@ -177,6 +183,46 @@ export class CodeAgentLoop {
     const seed = this.messages.find((message) => message.role === 'user');
     if (!seed || seed.content.includes(CONSTITUTION_HEADER)) return;
     seed.content = `${constitutionPrefix(constitution)}${seed.content}`;
+  }
+
+  /**
+   * A wipe clears the read result that carried a folder's rules, and the rules are shown only once per run, so the
+   * agent would stop following them. Any rule no longer in the thread is put back, once (audit H3).
+   */
+  private restoreWipedRules(ctx: CodeAgentContext): void {
+    const shown = ctx.nestedRuleTexts;
+    if (!shown?.size) return;
+    const inThread = (path: string) => {
+      const marker = `--- ${path} ---`;
+      return this.messages.some((message) => message.content.includes(marker) || (message.toolResults ?? []).some((result) => result.content.includes(marker)));
+    };
+    const missing = new Map(Array.from(shown).filter(([path]) => !inThread(path)));
+    if (missing.size) this.messages.push({ role: 'user', content: reloadNestedRules(missing) });
+  }
+
+  /**
+   * A resumed thread has no mission block unless one was added after its last compaction, so add it once,
+   * after the system contract. A fresh thread (system contract and brief) is left as it is.
+   */
+  private async restoreMissionBlock(opts: CodeAgentLoopOptions): Promise<void> {
+    if (!opts.mission || this.messages.length <= 2) return;
+    if (this.messages.some((message) => message.content.startsWith('Mission state (durable record'))) return;
+    const mission = await this.syncMission(opts, opts.mission);
+    this.messages.splice(1, 0, { role: 'user', content: formatMissionBlock(mission, opts.mission.limits) });
+  }
+
+  /** Writes what this run knows into the mission record. The record is what a compaction re-reads. */
+  private async syncMission(opts: CodeAgentLoopOptions, target: NonNullable<CodeAgentLoopOptions['mission']>, work?: WorkState): Promise<MissionRecord> {
+    const turnsDelta = Math.max(0, opts.budget.turnsUsed - this.turnsSynced);
+    this.turnsSynced = opts.budget.turnsUsed;
+    return updateMission(target.projectRoot, target.missionId, (mission) => {
+      if (!mission.goal && opts.task) mission.goal = opts.task;
+      mission.budget.turnsUsed += turnsDelta;
+      if (work) {
+        mission.blockers = work.openErrors.slice(0, 20);
+        for (const rejection of work.rejections) if (!mission.rejections.includes(rejection)) mission.rejections.push(rejection);
+      }
+    });
   }
 
   /** Serialisable copy of the thread, used to resume after the user answers questions. */
@@ -275,14 +321,18 @@ export class CodeAgentLoop {
       if (estimateThreadTokens(this.messages) > threshold * 0.6) {
         const wiped = wipeOldToolResults(this.messages);
         this.messages.splice(0, this.messages.length, ...wiped);
+        this.restoreWipedRules(ctx);
       }
       if (estimateThreadTokens(this.messages) > threshold || this.messages.length > 240) {
         await ctx.onBeforeCompact?.();
+        const work = buildWorkState(this.messages);
+        const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
         const summary = structuredCompactSummary({
           task: opts.task || '',
+          decisions: mission?.decisions,
           files: Array.from(ctx.ledger.keys()),
           failingCommands: Array.from(ctx.recoverableFailures?.values() ?? []).map((item) => item.command),
-          workState: buildWorkState(this.messages),
+          workState: work,
         });
         const compacted = applyLayeredCompact(this.messages, summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
@@ -291,12 +341,14 @@ export class CodeAgentLoop {
         // the rules and the todo board to it stacked another copy of both on every turn (audit D1).
         if (compacted.layer === 'summary') {
           const prefix = compacted.messages[0];
-          const tail = compacted.messages.slice(1);
+          // Harness reloads in the kept tail are rebuilt below; keeping the old copies duplicated them (audit M1).
+          const tail = compacted.messages.slice(1).filter((message) => !(message.role === 'user' && RELOAD_MESSAGE.test(message.content)));
           this.messages.length = 0;
           if (prefix) this.messages.push(prefix);
           if (opts.constitution) this.messages.push({ role: 'user', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
           const nestedRules = reloadNestedRules(ctx.nestedRuleTexts ?? new Map());
           if (nestedRules) this.messages.push({ role: 'user', content: nestedRules });
+          if (mission) this.messages.push({ role: 'user', content: formatMissionBlock(mission, opts.mission?.limits) });
           this.messages.push(...tail);
           if (ctx.todoBoard) this.messages.push({ role: 'user', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });

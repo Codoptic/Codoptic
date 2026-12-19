@@ -70,7 +70,7 @@ export function formatNestedRules(nested: LoadedInstruction[], trusted: boolean)
  */
 export function reloadNestedRules(shown: Map<string, string>): string {
   if (!shown.size) return '';
-  return `Folder rules in effect for files already read (reloaded after compact):\n${Array.from(shown.values()).join('\n\n')}`;
+  return `Folder rules in effect for files already read (kept current across compaction and wipes):\n${Array.from(shown.values()).join('\n\n')}`;
 }
 
 const NESTED_INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'];
@@ -99,9 +99,11 @@ export async function loadNestedInstructions(root: string, relativePath: string,
     for (const name of NESTED_INSTRUCTION_FILES) {
       const file = `${dir}/${name}`;
       if (seen.has(file)) continue;
-      seen.add(file);
       const content = await safeReadTextFile(root, file);
-      if (content) found.push(toInstruction(file, 30 + depth, content));
+      // Marked only once read: a file that could not be read yet is tried again on the next read (audit H3).
+      if (!content) continue;
+      seen.add(file);
+      found.push(toInstruction(file, 30 + depth, content));
     }
   }
   return found;

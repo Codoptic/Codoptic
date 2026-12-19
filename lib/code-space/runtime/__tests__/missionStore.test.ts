@@ -1,0 +1,97 @@
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { formatMissionBlock, clipGoal, loadMission, missionFile, updateMission } from '../missionStore';
+
+// Long-horizon audit, group A (F1, F8): one durable mission record per mission, written through one queued atomic store.
+// It holds what a compaction or a resume must not lose: the goal brief, decisions, rejections, blockers and the budget used.
+
+let stateDir: string;
+let root: string;
+const env = process.env.CODOPTIC_STATE_DIR;
+
+beforeEach(async () => {
+  stateDir = await mkdtemp(path.join(os.tmpdir(), 'mission-state-'));
+  root = await mkdtemp(path.join(os.tmpdir(), 'mission-root-'));
+  process.env.CODOPTIC_STATE_DIR = stateDir;
+});
+
+afterEach(async () => {
+  if (env === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = env;
+  await rm(stateDir, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('mission store', () => {
+  it('creates a mission on first update and reads it back with its fields', async () => {
+    await updateMission(root, 'sess-1', (m) => {
+      m.goal = 'Build the parser';
+      m.decisions.push('use the existing tokenizer');
+    });
+    const loaded = await loadMission(root, 'sess-1');
+    expect(loaded?.goal).toBe('Build the parser');
+    expect(loaded?.decisions).toEqual(['use the existing tokenizer']);
+    expect(loaded?.seq).toBe(1);
+  });
+
+  it('keeps the file under the project state folder, not the repository', async () => {
+    await updateMission(root, 'sess-1', (m) => { m.goal = 'g'; });
+    expect(missionFile(root, 'sess-1').startsWith(stateDir)).toBe(true);
+    expect(missionFile(root, 'sess-1').startsWith(root)).toBe(false);
+    expect((await readdir(path.dirname(missionFile(root, 'sess-1')))).some((name) => name.endsWith('.tmp'))).toBe(false);
+  });
+
+  it('a failed update does not block the next one (F8: no poisoned queue)', async () => {
+    await updateMission(root, 'sess-1', (m) => { m.goal = 'first'; });
+    await expect(updateMission(root, 'sess-1', () => { throw new Error('mutator failed'); })).rejects.toThrow('mutator failed');
+    const next = await updateMission(root, 'sess-1', (m) => { m.decisions.push('after failure'); });
+    expect(next.decisions).toEqual(['after failure']);
+    expect(next.goal).toBe('first');
+  });
+
+  it('loses no update under concurrent writers in one process', async () => {
+    await Promise.all(Array.from({ length: 60 }, (_, index) => updateMission(root, 'sess-1', (m) => { m.decisions.push(`d${index}`); })));
+    const loaded = await loadMission(root, 'sess-1');
+    expect(loaded?.decisions.length).toBe(60);
+    expect(loaded?.seq).toBe(60);
+  });
+
+  it('quarantines a corrupt mission file instead of failing every later read (F5 pattern)', async () => {
+    await updateMission(root, 'sess-1', (m) => { m.goal = 'g'; });
+    await writeFile(missionFile(root, 'sess-1'), '{"goal": "tru', 'utf8');
+    expect(await loadMission(root, 'sess-1')).toBeNull();
+    const names = await readdir(path.dirname(missionFile(root, 'sess-1')));
+    expect(names.some((name) => name.startsWith('mission.json.corrupt-'))).toBe(true);
+  });
+
+  it('rejects an id that could escape the mission folder', async () => {
+    await expect(updateMission(root, '../escape', () => undefined)).rejects.toThrow(/mission id/);
+  });
+
+  it('clips a long brief keeping its head and its tail, and says so', () => {
+    const brief = `REQUIREMENT-FIRST ${'x'.repeat(30_000)} REQUIREMENT-LAST`;
+    const clipped = clipGoal(brief);
+    expect(clipped.length).toBeLessThanOrEqual(20_000);
+    expect(clipped).toContain('REQUIREMENT-FIRST');
+    expect(clipped).toContain('REQUIREMENT-LAST');
+    expect(clipped).toMatch(/clipped/);
+  });
+
+  it('formats a block that carries the goal, decisions, rejections, blockers and budget', async () => {
+    const mission = await updateMission(root, 'sess-1', (m) => {
+      m.goal = 'GOAL-7F3A keep tests/ untouched';
+      m.decisions.push('parseRow returns frozen objects');
+      m.rejections.push('run_command rm -rf dist');
+      m.blockers.push('tests/parse.test.ts fails');
+      m.budget = { turnsUsed: 12, spendUsd: 0.4, wallMsUsed: 90_000 };
+    });
+    const block = formatMissionBlock(mission, { turnsMax: 60, spendMaxUsd: 8, wallMsMax: 7_200_000 });
+    expect(block).toContain('GOAL-7F3A');
+    expect(block).toContain('parseRow returns frozen objects');
+    expect(block).toContain('rm -rf dist');
+    expect(block).toContain('tests/parse.test.ts fails');
+    expect(block).toMatch(/turns 12 of 60/);
+  });
+});

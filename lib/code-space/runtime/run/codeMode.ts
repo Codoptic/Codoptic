@@ -41,6 +41,7 @@ import {
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
 } from '../codeAgentLoop';
+import { clipGoal, updateMission } from '../missionStore';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
 import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
@@ -305,6 +306,7 @@ async function runCode(
     spend: ctx.spendMeter,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
+    mission: request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: budget.max } } : undefined,
   };
 
   const subagentRunner = new SubagentRunner(ctx, session, request.projectName);
@@ -402,6 +404,7 @@ async function runCode(
     // Same conversation: keep everything the model already read, said and did, refresh the system
     // contract (autonomy may have changed), and add the new message as the next user turn.
     loop.importThread(priorThread.messages);
+    if (request.sessionId) await updateMission(root, request.sessionId, (mission) => { mission.directions.push(clipGoal(prompt)); });
     loop.replaceSystemPrompt(systemPrompt);
     // A run that paused to ask had already changed files; this run owns them now, so they are
     // reported and checked with its own changes (the before-state is the one from before the pause).
@@ -415,6 +418,7 @@ async function runCode(
       turns: priorThread.turns,
     });
   } else {
+    if (request.sessionId) await updateMission(root, request.sessionId, (mission) => { if (!mission.goal) mission.goal = clipGoal(prompt); });
     loop.seed(
       systemPrompt,
       await buildCodeSeedMessage(
