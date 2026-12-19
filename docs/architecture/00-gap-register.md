@@ -34,6 +34,6 @@ Evidence: 8 code audits + 3 research reports in this folder (haiku sub-agents; f
 ## Tier 3: engineering hygiene
 | Gap | Evidence |
 |---|---|
-| G18 No CI, dead e2e config, 15 untested critical modules, vacuous eval assertions, no record/replay (Q1-Q7) |
-| G19 God files: CodeSpaceWorkspace 4223, toolExecutor 2160 (editFile 263 lines), agentRuntime 1517 (finishCode 384) (U10, L17); dead code: runAutomaticDelegation, buildTodos, 5 context modules (P9, P10, C10) |
+| G18 CI partly in place (typecheck, lint, vitest, cycles); e2e and eval not run in CI, dead e2e config, 15 untested critical modules, vacuous eval assertions, no record/replay (Q1-Q7) |
+| G19 God files: CodeSpaceWorkspace 809 lines now (was 4223; U10 line ranges are stale), toolExecutor 2160 (editFile 263 lines), agentRuntime 1517 (finishCode 384) (U10, L17); dead code: runAutomaticDelegation, buildTodos, 5 context modules (P9, P10, C10) |
 | G20 UI: delta batching, fetch timeouts, a11y, statuses (U5-U14) |

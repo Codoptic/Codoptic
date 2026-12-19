@@ -1,6 +1,6 @@
 # Audit: Code Space chat/agent UI (haiku sub-agent, read-only, unverified by build)
 
-Source: components/code-space/CodeSpaceWorkspace.tsx (4223 lines), AgentPanel.tsx, agentRunFeed.ts, ToolApprovalCard.tsx.
+Source: components/code-space/CodeSpaceWorkspace.tsx (809 lines at 4ca71b8; the line ranges in U10 below predate a split and are stale), AgentPanel.tsx, agentRunFeed.ts, ToolApprovalCard.tsx.
 
 | # | Sev | Where | Finding | Fix |
 |---|---|---|---|---|

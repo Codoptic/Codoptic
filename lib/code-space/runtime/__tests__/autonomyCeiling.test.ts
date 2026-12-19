@@ -13,8 +13,8 @@ describe('autonomy ceiling', () => {
     expect(clampAutonomy('auto_safe_tools', env)).toMatchObject({ value: 'auto_safe_tools', clamped: false });
   });
 
-  it('ignores an unknown ceiling value and never clamps organization_policy', () => {
-    expect(autonomyCeiling({ CODE_SPACE_MAX_AUTONOMY: 'root' })).toBe('full_access_local');
+  it('fails closed on an unknown ceiling value and never clamps organization_policy', () => {
+    expect(autonomyCeiling({ CODE_SPACE_MAX_AUTONOMY: 'root' })).toBe('suggest_only');
     expect(clampAutonomy('organization_policy', { CODE_SPACE_MAX_AUTONOMY: 'suggest_only' }).clamped).toBe(false);
   });
 

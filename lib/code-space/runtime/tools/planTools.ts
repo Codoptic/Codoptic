@@ -150,12 +150,20 @@ export function writePlanArtifactTool(
   const inspectedFiles = Array.isArray(call.input.inspectedFiles)
     ? call.input.inspectedFiles.filter((file): file is string => typeof file === 'string')
     : [];
+  // A plan is ready only when the agent names the files it read and its validation section names a
+  // command. Without either it is recorded for review, not verified (audit: a plan written before any
+  // read, or with no command, reached "verified").
+  const validationBody = (planMarkdown.split(/^## /m).find((part) => /^Validation/i.test(part)) ?? '').split('\n').slice(1).join('\n');
+  const namesCommand = /`[^`\n]+`|\b(npm|pnpm|yarn|npx|pytest|python3?|node|go|cargo|make|tsc|vitest|eslint|gradle|mvn)\b/i.test(validationBody);
+  const ready = call.input.status !== 'needs_review' && inspectedFiles.length > 0 && namesCommand;
   ctx.planArtifactRequest = {
     planMarkdown,
     summary: str(call.input.summary) || 'Implementation plan ready.',
     inspectedFiles,
-    status: call.input.status === 'needs_review' ? 'needs_review' : 'ready',
+    status: ready ? 'ready' : 'needs_review',
   };
+  if (!ready)
+    return { content: 'Plan artifact recorded for review. To mark it ready, list the files you read in inspectedFiles and name a runnable command in "## Validation Plan". Stop now — do not call any more tools.' };
   return { content: 'Plan artifact recorded. Stop now — do not call any more tools.' };
 }
 

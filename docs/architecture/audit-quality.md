@@ -2,7 +2,7 @@
 
 | # | Sev | Finding | Fix |
 |---|---|---|---|
-| Q1 | Critical | No CI: no .github, .gitlab-ci.yml, .circleci, Jenkinsfile; no git hooks. Typecheck, lint, vitest, e2e and eval never run on a change. | Workflow running tsc, eslint, vitest on pull_request/push |
+| Q1 | Critical | Partly fixed: .github/workflows/ci.yml runs typecheck, lint, vitest and the cycle check on push and pull_request. Still not run on a change: e2e and eval, and no git hooks. | Add e2e and eval to CI; add pre-commit hook |
 | Q2 | High | playwright.config.ts testDir ./tests/e2e does not exist; scripts test:e2e/test:visual dead. | One smoke spec or remove |
 | Q3 | High | 15 modules with no test importing them (basename grep, transitive coverage unverified): userHooks, runManager, sessionManager, worktreeManager, rewindStore, patchStore, planAgentLoop, runState, instructionLoader, browserController, providers anthropic/openaiCompat/openrouter/toolShim, displaySanitizer. | Contract tests, start with userHooks, worktreeManager |
 | Q4 | Med | Tests that cannot fail: monacoDefaults.test.tsx:42-57, layout strategies.test.ts:57-63 (asserts the mock's own return), FileMentionInput.test.tsx:180. | Assert real output |

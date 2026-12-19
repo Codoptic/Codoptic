@@ -29,6 +29,9 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      # Definition of done G6: a dependency cycle fails the change, not only a manual run.
+      - name: Dependency cycles
+        run: npm run -s check:cycles
       - name: Unit and integration tests
         run: npm test
         env:

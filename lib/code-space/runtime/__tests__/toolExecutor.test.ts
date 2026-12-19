@@ -945,3 +945,30 @@ describe('ToolExecutor.run_command overwrite guard (bench: test data written ove
     expect(allowed.isError, allowed.content).toBeFalsy();
   });
 });
+
+describe('ToolExecutor.read_file secret paths (audit: symlinks and credential folders)', () => {
+  it('refuses a symlink that resolves to a secret, and files under .git', async () => {
+    await writeFile(path.join(tmpDir, '.env'), 'TOKEN=not-real-fixture\n');
+    await writeFile(path.join(tmpDir, 'notes.txt'), 'plain\n');
+    const { symlink, rm: rmFile } = await import('node:fs/promises');
+    await rmFile(path.join(tmpDir, 'notes.txt'), { force: true });
+    await symlink(path.join(tmpDir, '.env'), path.join(tmpDir, 'notes.txt'));
+    await mkdir(path.join(tmpDir, '.git'), { recursive: true });
+    await writeFile(path.join(tmpDir, '.git', 'config'), '[remote "origin"]\n');
+    const executor = new ToolExecutor();
+    const viaLink = await executor.execute(call('read_file', { path: 'notes.txt' }), makeContext([]));
+    expect(viaLink.isError).toBe(true);
+    expect(viaLink.content).not.toContain('not-real-fixture');
+    const gitConfig = await executor.execute(call('read_file', { path: '.git/config' }), makeContext([]));
+    expect(gitConfig.isError).toBe(true);
+  });
+});
+
+describe('autonomy ceiling fails closed on a typo', () => {
+  it('treats an unrecognised CODE_SPACE_MAX_AUTONOMY as suggest_only', async () => {
+    const { autonomyCeiling } = await import('../autonomyCeiling');
+    expect(autonomyCeiling({ CODE_SPACE_MAX_AUTONOMY: 'suggest-only' })).toBe('suggest_only');
+    expect(autonomyCeiling({ CODE_SPACE_MAX_AUTONOMY: 'auto_safe_tools' })).toBe('auto_safe_tools');
+    expect(autonomyCeiling({})).toBe('full_access_local');
+  });
+});

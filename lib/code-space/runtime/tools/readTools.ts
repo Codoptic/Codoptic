@@ -3,6 +3,7 @@ import { type ToolCall } from '@/lib/agent/providers';
 import {
   normalizeContextPath,
   isSecretFilePath,
+  resolvesToSecret,
   safeReadTextFile,
   describeUnreadableFile,
   listRepositoryFiles,
@@ -128,7 +129,7 @@ export async function readFile(
   if (!target) return { content: 'read_file requires "path".', isError: true, recoverable: true };
   call = { ...call, input: { ...call.input, ...normaliseReadRange(call.input) } };
   const normalized = normalizeContextPath(target);
-  if (isSecretFilePath(normalized)) {
+  if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {
     // Root Cause vs Logic: reading .env or key files sent live secrets into the model prompt and
     // run transcripts. Secrets stay on disk; the agent can read the *.example template instead.
     return {
@@ -336,6 +337,8 @@ export async function searchText(
   if (searchPath) {
     const resolved = await resolveWorkspacePath(ctx.root, searchPath);
     if (!resolved) return { content: `Path "${searchPath}" does not exist in the workspace.`, isError: true, recoverable: true };
+    // A named file is searched even when it is a symlink: refuse one that resolves to a secret.
+    if (await resolvesToSecret(ctx.root, searchPath)) return { content: `Refusing to search ${searchPath}: it holds secrets.`, isError: true, recoverable: true };
   }
   const contextLines =
     typeof call.input.contextLines === 'number'

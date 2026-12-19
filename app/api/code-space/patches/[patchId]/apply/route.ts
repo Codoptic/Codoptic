@@ -18,6 +18,8 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     files?: Array<{ path: string; beforeContent: string; afterContent: string; existedBefore?: boolean; deleted?: boolean }>;
   }) | undefined;
   if (!patch) return NextResponse.json({ error: 'Patch not found' }, { status: 404 });
+  // A rejected patch must not be applied later: the user said no to these changes.
+  if (patch.status === 'rejected') return NextResponse.json({ error: 'This patch was rejected and cannot be applied.' }, { status: 409 });
   if (!patch.files?.length) {
     return NextResponse.json({ error: 'Stored patch does not include applyable file content.' }, { status: 409 });
   }

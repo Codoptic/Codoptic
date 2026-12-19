@@ -12,8 +12,11 @@ import type { AutonomyLevel } from '@/lib/code-space/domain';
 const ORDER: AutonomyLevel[] = ['suggest_only', 'approval_required', 'auto_safe_tools', 'sandbox_autonomy', 'full_access_local'];
 
 export function autonomyCeiling(env: Record<string, string | undefined> = process.env): AutonomyLevel {
-  const raw = env.CODE_SPACE_MAX_AUTONOMY?.trim() as AutonomyLevel | undefined;
-  return raw && ORDER.includes(raw) ? raw : 'full_access_local';
+  const raw = env.CODE_SPACE_MAX_AUTONOMY?.trim();
+  if (!raw) return 'full_access_local';
+  // An operator who set the ceiling meant to restrict it. A typo (suggest-only) must not lift the
+  // limit to the highest level, so an unrecognised value fails closed.
+  return ORDER.includes(raw as AutonomyLevel) ? (raw as AutonomyLevel) : 'suggest_only';
 }
 
 export interface ClampResult<T> {

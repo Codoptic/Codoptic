@@ -2,12 +2,152 @@
 
 Every finding from an audit pass is listed here with a status. Definition of done gate G5 ([definition-of-done.md](definition-of-done.md)) requires zero open findings. A finding with no status line is open.
 
-Status values: `open`, `fixed (commit, test)`, `closed (reason, agreed with the user)`.
+Status values: `fixed (test)`, `fixed (no test yet)`, `dismissed (reason)`, `open (reason, owner)`.
 
-## Pass 1: adversarial, QA and area reviews (read-only, haiku)
+Pass 1 used haiku read-only auditors, which reported from reading the code. Their claims were checked before fixing, and any claim not verified by a run is marked UNVERIFIED in the source report.
 
-Scope: chat loop, goal mission, tool loop, memory, AskUserQuestion, planning, code generation, patch-apply, terminal, search (grep, glob, read); API surface; architecture; agentic-verifier code scan.
+## Pass 1
 
-| Area | Findings | Status |
+### Security and API (High)
+
+| ID | Finding | Status |
 |---|---|---|
-| (filled in as triage completes) | | |
+| API-1 | Systemic: `/api` routes are gated by one per-launch token; no handler checks user, session or project ownership | open: design decision, needs the user (AskUserQuestion pending) |
+| API-2 | `terminal/route.ts`: `bash -c` runs unapproved (shells flagged only when model-issued) | open: needs the terminal policy applied to the route |
+| API-3 | `terminal/sessions/route.ts`: interactive shell in any guarded root, no policy check | open: same design decision as API-1 |
+| API-4 | `files/route.ts`: write, delete, rename take a `rootPath` bound to no project (any home subfolder) | open: same design decision as API-1 (UNVERIFIED at runtime) |
+| SEC-1 | `read_file` and `search_text` followed a symlink named `notes.txt -> .env` and returned the secret | fixed (test) |
+| SEC-2 | `.git/`, `.ssh/`, `.aws/`, `.gnupg/` were readable by `read_file` | fixed (test) |
+| AUT-1 | Unrecognised `CODE_SPACE_MAX_AUTONOMY` (a typo) fell back to `full_access_local` | fixed (test); changed a previously tested decision, now fails closed to `suggest_only` |
+| AUT-2 | `organization_policy` is never clamped by the ceiling, so a client can ask for it under `suggest_only` | open: documented as intentional in autonomyCeiling.ts; the user should confirm |
+| API-5 | `agent/route.ts`: client `apiKey` with an arbitrary `endpoint` (server-side requests to loopback or LAN) | open (needs an endpoint allow-list; design choice) |
+| API-6 | No concurrency cap per user on runs; `toolBudget` up to 500 | open |
+| API-7 | No request-body size cap on agent, patches, files, steer routes | open (UNVERIFIED: Next default cap) |
+| API-8 | Raw Node errors with absolute paths returned (files, project file routes) | open |
+| API-9 | `projects/[projectId]/tree` containment is lexical only; `assets` serves SVG same-origin without CSP | open |
+| API-10 | Object-level checks missing on runs, sessions, tool-calls ids | open: same design decision as API-1 |
+
+### Search and read
+
+| ID | Finding | Status |
+|---|---|---|
+| SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | open: redacting may break edit SEARCH matches; needs a decision |
+| SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | open |
+| SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | open |
+| SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | open (reachable only when rg is missing; timing UNVERIFIED) |
+| SR-5 | `list_files` shows secret file names; `path: ".git"` lists its internals | open (low) |
+| SR-6 | `rg` 16 MB overflow returns success with no truncation note | open (low) |
+
+### Tool loop and permissions
+
+| ID | Finding | Status |
+|---|---|---|
+| TL-1 | Child subagent edits never charge the parent's mutation budget | open |
+| TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | open (needs the approval-card scope; medium) |
+| TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | open: may be intended; the user should confirm |
+| TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | open |
+| TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | open |
+| TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | open |
+| TL-7 | Failed mutations are not charged; `approval_required` browser calls return an error and never park | open |
+
+### Chat loop and runs
+
+| ID | Finding | Status |
+|---|---|---|
+| CL-1 | Stop during validation still runs the supervisor and emits `run.completed` | open |
+| CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | open |
+| CL-3 | `.catch` swallows thread load, save and paused-plan save errors | open |
+| CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | open (medium; may leave a stream open) |
+| CL-5 | Coworking phase stays `executing` after Stop or an error | open (UI impact UNVERIFIED) |
+| CL-6 | Truncated JSONL line makes `list()` reject | open (low) |
+| CL-7 | Concurrent cold-cache appends can reuse a sequence number | open (low, UNVERIFIED) |
+| CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | open (low) |
+| CL-9 | No try/finally around tool batches: a throw leaves orphan tool calls until resume | open (low) |
+
+### Goal and completion gate
+
+| ID | Finding | Status |
+|---|---|---|
+| GM-1 | A partial edit with `attempt_completion(success=false)` still passes validation and reports "verified" | open (HIGH; next change) |
+| GM-2 | "manual review" skipped row is verified with "validation green" | open |
+| GM-3 | Integration verifier downgrades a failed helper to advisory by regex; turn-exhausted helpers become non-blocking with no blocker shown | open |
+| GM-4 | A completion without `success` is treated as success | open |
+| GM-5 | Completion gate regex matches "test" anywhere in a command; `grep -n test` clears it | open (low) |
+| GM-6 | Unparseable critic verdict treated as no concern; a thrown critic is swallowed | open (low) |
+| GM-7 | Whitespace-only summary kept | open (low) |
+| GM-8 | Directory-only runs reported as "verified" without validation | open (low) |
+
+### Memory and compaction
+
+| ID | Finding | Status |
+|---|---|---|
+| MC-1 | `fitThreadToBudget` shrinks text but not tool-call inputs; a large edit payload stays over budget | open (medium) |
+| MC-2 | Tiny windows (8k): the budget goes negative and the smallest tier overflows | open (medium; the overflow retry path catches it) |
+| MC-3 | Latest user message clipped to 400 characters in the work-state summary | open (medium; the verbatim tail keeps it while recent) |
+| MC-4 | Saved paused-plan transcripts unredacted, written without mode 0600, temp name not unique | open (medium: session store is 0600; the plan store is not) |
+| MC-5 | Paused-plan thread keyed on session id with no project check | open (low) |
+| MC-6 | Session save over the cap returns silently and leaves the previous file, which then loads | open (low) |
+| MC-7 | `memoryManager` creates folders before the symlink containment check | open (low) |
+| MC-8 | `SYNTHETIC_USER` prefix `Steering` / `Todo board` drops real messages that start with those words | open (low) |
+
+### Ask-user and planning
+
+| ID | Finding | Status |
+|---|---|---|
+| AU-1 | An unrelated request sent straight after a paused plan is treated as the answer | open (medium; a design question for the user, AskUserQuestion) |
+| AU-2 | Composer text sent during a run is lost when the run pauses | open (medium) |
+| AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | open (medium) |
+| AU-4 | `includes` vs `startsWith` for the answer marker | open (low) |
+| AU-5 | Expired paused threads are never deleted unless answered | open (low) |
+| AU-6 | Paused thread deleted before the resumed run succeeds; a retry restarts without research | open (low) |
+| AU-7 | Two ask calls in one turn: the second overwrites the first question set | open (low) |
+| AU-8 | Whitespace-only questions pass validation | open (low) |
+| PL-1 | Plan finalised with zero files read | fixed (no test yet) |
+| PL-2 | Plan marked ready with no validation command | fixed (no test yet) |
+| PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | open (medium) |
+| PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | open (low) |
+
+### Code generation and edit format
+
+| ID | Finding | Status |
+|---|---|---|
+| CG-1 | Trailing `/` in a path key misses the file, so an empty SEARCH overwrites it | open (medium; UNVERIFIED) |
+| CG-2 | `replaceAll` has no word boundary (`count` changes inside `counter`) | open (medium) |
+| CG-3 | `countOccurrences` skips overlapping matches; the splice uses `indexOf`, so uniqueness disagrees | open (medium) |
+| CG-4 | Folded tier writes ASCII over Unicode characters on the matched line | open (medium) |
+| CG-5 | Escape path does not skip block comments or regex literals | open (low) |
+| CG-6 to CG-12 | CRLF with curly quotes, indent unit from replacement, whitespace tier collapses depth, reindent trims template content, CRLF applied to LF lines, sequential edits match inserted text, non-object entries dropped | open (low) |
+
+### Patch apply and checkpoints
+
+| ID | Finding | Status |
+|---|---|---|
+| PA-1 | Two applies to the same file have no lock; the second overwrites the first | open (medium) |
+| PA-2 | Apply route never checked `status`; a rejected patch could be applied | fixed (no test yet) |
+| PA-3 | Restore overwrites the current content with no pre-restore snapshot | open (medium) |
+| PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | open (medium; UNVERIFIED whether terminal policy allows `ln`) |
+| PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | open (medium) |
+| PA-6 | File mode not kept on delete or rollback (executable bit lost) | open (medium) |
+| PA-7 | Apply checkpoint is not upserted to the store | open (low) |
+| PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | open (low) |
+| PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
+| PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | open (low, UNVERIFIED) |
+
+### Terminal
+
+Terminal audit report was not received at the time of writing. Status: open until it is triaged.
+
+### Architecture and quality
+
+| ID | Finding | Status |
+|---|---|---|
+| AR-1 | The cycle check was not run by CI | fixed (CI step added) |
+| AR-2 | Docs said there is no CI; CI exists | fixed (audit-quality Q1, gap G18 corrected) |
+| AR-3 | `skills.ts` ↔ `workflowPolicy.ts` cycle reported by the scanner | dismissed: the type-only import is erased; `npm run check:cycles` (madge, which skips type imports) reports no cycle |
+| AR-4 | `CodeSpaceWorkspace` line count in docs is 4223 | fixed (corrected to 809; U10 line ranges marked stale) |
+
+### Agentic verifier
+
+| ID | Finding | Status |
+|---|---|---|
+| AV-1 | Credential-shaped literal in `eventStore.test.ts` | dismissed: a placeholder test fixture, not a live secret |

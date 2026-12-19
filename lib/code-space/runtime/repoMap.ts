@@ -140,10 +140,28 @@ export async function resolveWorkspacePath(
 
 /** Secret-bearing files the agent must not read into a model prompt. */
 export function isSecretFilePath(relativePath: string): boolean {
-  const base = path.posix.basename(normalizeContextPath(relativePath)).toLowerCase();
+  const full = normalizeContextPath(relativePath);
+  const base = path.posix.basename(full).toLowerCase();
   if (/^\.env(\..+)?$/.test(base)) return !/\.(example|sample|template|dist)$/.test(base);
-  if (/(^|\/)\.codoptic-cache\//i.test(normalizeContextPath(relativePath))) return true;
+  if (/(^|\/)\.codoptic-cache\//i.test(full)) return true;
+  // Credential stores kept in the project: git config can hold remote URLs with embedded tokens.
+  if (/(^|\/)\.(git|ssh|aws|gnupg)(\/|$)/i.test(full)) return true;
   return /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|\.key$|\.keystore$|\.jks$|^\.npmrc$|^\.netrc$|^\.pgpass$|^\.htpasswd$|^\.pypirc$|^kubeconfig$|^api-token$|^credentials(\.(json|ya?ml|toml|ini|xml))?$|^secrets?([._-].*)?\.(json|ya?ml|toml|env)$|^service[-_]account.*\.json$/.test(base);
+}
+
+/**
+ * A file whose real location is a secret, even when its own name is not (notes.txt -> .env). The
+ * name check alone let a symlink hand the model a secret.
+ */
+export async function resolvesToSecret(root: string, relativePath: string): Promise<boolean> {
+  try {
+    const realRoot = await fs.realpath(root);
+    const real = await fs.realpath(path.join(root, normalizeContextPath(relativePath)));
+    const inside = real === realRoot || real.startsWith(`${realRoot}${path.sep}`);
+    return isSecretFilePath(inside ? path.relative(realRoot, real).split(path.sep).join('/') : real);
+  } catch {
+    return false;
+  }
 }
 
 export async function safeReadTextFile(root: string, relativePath: string): Promise<string | null> {
