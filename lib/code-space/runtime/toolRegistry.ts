@@ -99,7 +99,10 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'read_file',
       description: 'Read a text file from the active workspace. Agents must read a file before proposing changes to it.',
-      inputSchema: objectSchema({ path: { type: 'string' }, startLine: { type: 'number' }, endLine: { type: 'number' } }, ['path']),
+      inputSchema: objectSchema(
+        { path: { type: 'string' }, startLine: { type: 'number' }, endLine: { type: 'number' }, limit: { type: 'number' }, startCell: { type: 'number' }, endCell: { type: 'number' }, pages: { type: 'string' } },
+        ['path'],
+      ),
       riskLevel: 'safe',
       permission: 'auto',
     }),
@@ -117,7 +120,23 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'search_text',
       description: 'Search text across files in the active workspace, returning match locations and nearby context. Use this before refactors to find file names, imports, exports, call sites, and other references that must be updated.',
-      inputSchema: objectSchema({ query: { type: 'string' }, glob: { type: 'string' }, contextLines: { type: 'number' } }, ['query']),
+      // The same properties the model is offered (tools/specs.ts), so the two never disagree about what is accepted.
+      inputSchema: objectSchema(
+        {
+          query: { type: 'string' },
+          path: { type: 'string' },
+          glob: { type: 'string' },
+          contextLines: { type: 'number' },
+          mode: { type: 'string', enum: ['files', 'content', 'count'] },
+          caseSensitive: { type: 'boolean' },
+          fixedStrings: { type: 'boolean' },
+          multiline: { type: 'boolean' },
+          fileType: { type: 'string' },
+          headLimit: { type: 'number' },
+          offset: { type: 'number' },
+        },
+        ['query'],
+      ),
       riskLevel: 'safe',
       permission: 'auto',
       observationCompression: 'summarize',
@@ -364,6 +383,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
           cwd: { type: 'string', description: 'Folder to run in, relative to the project root (default: root).' },
           timeoutMs: { type: 'number', description: 'Default 120000, max 600000.' },
           background: { type: 'boolean', description: 'Run without waiting (dev servers, watchers); read output with job_output.' },
+          escalateSandbox: { type: 'boolean', description: 'Only after a SANDBOX_DENIED result: run this one command outside the shell sandbox.' },
         },
         ['command'],
       ),
@@ -560,7 +580,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'generate_image',
       description: 'Generate a JPEG with FreeRouter (Cloudflare FLUX) and save it in the workspace.',
-      inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' } }, ['prompt', 'path']),
+      inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, size: { type: 'string' } }, ['prompt', 'path']),
       riskLevel: 'medium',
       permission: 'approval_required',
       timeoutMs: 120_000,
