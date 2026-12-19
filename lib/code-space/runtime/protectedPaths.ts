@@ -18,6 +18,20 @@ const PROTECTED: RegExp[] = [
   /(^|\/)\.agent\/hooks\.json$/i,
 ];
 
+/**
+ * Codoptic's own trust and token state. Nothing the agent does may write these, at any autonomy level (audit C1 decision,
+ * skills.md test 43). The edit tools refuse them outright; the shell policy denies them.
+ */
+const DENIED: RegExp[] = [
+  /(^|\/)\.codoptic\/trust[^/]*$/i,
+  /(^|\/)\.codoptic-cache(\/|$)/i,
+];
+
+export function isDeniedWritePath(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, '/').replace(/^\.\//, '');
+  return DENIED.some((pattern) => pattern.test(normalized));
+}
+
 export function isProtectedWritePath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, '/').replace(/^\.\//, '');
   return PROTECTED.some((pattern) => pattern.test(normalized));

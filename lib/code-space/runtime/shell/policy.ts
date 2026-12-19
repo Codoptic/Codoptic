@@ -132,6 +132,13 @@ function analyse(line: string, root: string, cwd: { value: string }, reasons: { 
 const PROTECTED_NAMES = /AGENTS(\.override)?\.md|CLAUDE\.md|INSTRUCTIONS\.md|PROJECT_RULES\.md|\.cursor\/rules|\.agent\/hooks\.json|\.?mcp\.json|\.codoptic\//i;
 const WRITE_OPERATOR = /(^|[^0-9&])>{1,2}(?!&)|\b(tee|cp|mv|sed\s+-i|rm|install|dd|truncate|chmod|touch|ln)\b/;
 
+/** Codoptic's trust store and token cache. A shell write to either is denied at every autonomy level (Phase 2, test 43). */
+const TRUST_STATE = /\.codoptic\/trust|\.codoptic-cache|CODOPTIC_TRUST_FILE/i;
+
+export function writesTrustState(line: string): boolean {
+  return TRUST_STATE.test(line) && WRITE_OPERATOR.test(line);
+}
+
 export function writesProtectedFile(line: string): boolean {
   return PROTECTED_NAMES.test(line) && WRITE_OPERATOR.test(line);
 }
@@ -141,6 +148,7 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (!line.trim()) return { verdict: 'deny', reasons: ['empty command'], commands };
+  if (writesTrustState(line)) reasons.deny.push("writes Codoptic's trust or token state");
   if (writesProtectedFile(line)) reasons.ask.push('changes an instruction, hook or MCP config file');
   analyse(line, opts.root, { value: opts.cwd ?? opts.root }, reasons, commands, 0);
   if (reasons.deny.length) return { verdict: 'deny', reasons: reasons.deny, commands };

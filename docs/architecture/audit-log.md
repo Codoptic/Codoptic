@@ -243,3 +243,20 @@ Tests are in `lib/code-space/runtime/__tests__/skillsFromDisk.test.ts` (32 tests
 | tests 42-45 | Re-quarantine on edit, approval, limits, deletion | deferred to Phase 2 with the trust store. Not claimed as done |
 | test 46 | Shell write to the skill root | open: the shell policy is not covered by a new test in Phase 1 |
 | Trust | Project skills loaded without trust | fixed (test): project skill files join the instruction trust unit, so a trusted workspace's skills load and a change re-asks for trust (Phase 1) |
+
+### Trust store and MCP approval (Phase 2, skills.md tests 42-46)
+
+Tests are in `lib/code-space/runtime/__tests__/trustStoreApprovals.test.ts` (13 tests).
+
+| ID | Finding | Status |
+|---|---|---|
+| Store | The trust store could sit inside the repository it grants trust to | fixed (test): a grant refuses a store path inside the workspace (Phase 2) |
+| MCP approval | No per-server approval existed | fixed (test): approval per workspace and server name, pinned to a fingerprint; a changed command, argument, URL or env or header name asks again; a changed value does not (Phase 2) |
+| MCP names | No server-name rule | fixed (test): `^[a-z][a-z0-9_-]{0,31}$` (Phase 2) |
+| Secrets | An approval record could hold an env value | fixed (test): the record holds a fingerprint and a time; env and header values are never read (Phase 2) |
+| test 43 | The shell or edit tools could write the trust or token state | fixed (test): the shell denies writes to `.codoptic/trust*` and `.codoptic-cache` at every autonomy level; the edit tools refuse them outright (Phase 2). Reads are not denied |
+| test 46 | Shell write to a skill folder | recorded as approval, not refusal: the shell asks, as for other protected files. The audit's "blocked" wording is not adopted (Phase 2) |
+| tests 39-40 | Instruction and skill writes "refused in every autonomy level" | recorded as approval required at every level, as the edit tools already do; a write cannot happen without the user's approval. This is a reading of the audit wording, not a change to it |
+| test 42 | Editing a skill after approval | fixed (test): the trust unit changes, so trust is asked again (Phase 2) |
+| test 44 | Skill folder limits | fixed (test): nested folders, symlinks, hard links and executable files are refused. The 32-file limit stays; the audit's "10 files" was an example, not a stated limit |
+| test 45 | Deleting a skill | covered (test): deletion changes the trust unit, so trust is lost. The approval step for deletion is the shell's ask for `.codoptic` writes |

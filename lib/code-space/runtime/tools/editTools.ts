@@ -1,4 +1,4 @@
-import { isProtectedWritePath } from '../protectedPaths';
+import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
 import {
   applyGroupedEditBlocks,
   validateSyntaxLightweight,
@@ -414,6 +414,16 @@ export async function editFile(
       ),
       isError: true,
       recoverable: true,
+    };
+  }
+
+  // Codoptic's own trust and token state is never written by the agent, whatever the autonomy level (Phase 2, test 43).
+  const deniedTargets = grouped.previews.map((preview) => normalizeContextPath(preview.path)).filter(isDeniedWritePath);
+  if (deniedTargets.length) {
+    return {
+      content: `Refused: ${deniedTargets.join(', ')} is Codoptic's own trust or token state, which the agent never writes.`,
+      isError: true,
+      recoverable: false,
     };
   }
 

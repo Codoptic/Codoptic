@@ -31,11 +31,18 @@ interface HookTrustRecord {
   trustedAt: string;
 }
 
+interface McpApprovalRecord {
+  fingerprint: string;
+  approvedAt: string;
+}
+
 interface TrustStore {
   version: 1;
   workspaces: Record<string, TrustRecord>;
   /** Command hooks trusted per workspace, pinned to a digest of hooks.json and the files its commands name (audit H-01). */
   hooks?: Record<string, HookTrustRecord>;
+  /** MCP servers approved per workspace and name, pinned to the server's fingerprint (Phase 2). */
+  mcp?: Record<string, Record<string, McpApprovalRecord>>;
 }
 
 /** Hash of the instruction files, sorted by path, so the order files were read in does not matter. */
@@ -65,7 +72,8 @@ async function readStore(): Promise<TrustStore> {
     const parsed = JSON.parse(await fs.readFile(trustStorePath(), 'utf8')) as Partial<TrustStore>;
     if (parsed.version === 1 && parsed.workspaces && typeof parsed.workspaces === 'object') {
       const hooks = parsed.hooks && typeof parsed.hooks === 'object' ? (parsed.hooks as Record<string, HookTrustRecord>) : {};
-      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord>, hooks };
+      const mcp = parsed.mcp && typeof parsed.mcp === 'object' ? (parsed.mcp as TrustStore['mcp']) : {};
+      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord>, hooks, mcp };
     }
   } catch {
     // Missing or unreadable: nothing is trusted.
@@ -96,7 +104,17 @@ export async function isWorkspaceTrusted(root: string, hash: string): Promise<bo
   return isRecord(record) && safeEqual(record.instructionHash, hash);
 }
 
+/** The store must not sit inside the repository it grants trust to: a repository could otherwise write its own trust. */
+function assertStoreOutside(root: string): void {
+  const store = path.resolve(trustStorePath());
+  const repo = path.resolve(root);
+  if (store === repo || store.startsWith(repo + path.sep)) {
+    throw new Error('The trust store must be outside the repository it grants trust to.');
+  }
+}
+
 export async function grantWorkspaceTrust(root: string, hash: string): Promise<void> {
+  assertStoreOutside(root);
   const key = await workspaceKey(root);
   await updateStore((store) => {
     store.workspaces[key] = { instructionHash: hash, trustedAt: new Date().toISOString() };
@@ -117,6 +135,7 @@ export async function isHookTrusted(root: string, digest: string): Promise<boole
 }
 
 export async function grantHookTrust(root: string, digest: string): Promise<void> {
+  assertStoreOutside(root);
   const key = await workspaceKey(root);
   await updateStore((store) => {
     store.hooks = { ...(store.hooks ?? {}), [key]: { digest, trustedAt: new Date().toISOString() } };
@@ -129,5 +148,33 @@ export async function revokeHookTrust(root: string): Promise<void> {
     const hooks = { ...(store.hooks ?? {}) };
     delete hooks[key];
     store.hooks = hooks;
+  });
+}
+
+/** Whether the user approved this MCP server, under this name, for this exact fingerprint (Phase 2). */
+export async function isMcpServerApproved(root: string, name: string, fingerprint: string): Promise<boolean> {
+  const store = await readStore();
+  const record = store.mcp?.[await workspaceKey(root)]?.[name];
+  return Boolean(record) && typeof record?.fingerprint === 'string' && safeEqual(record.fingerprint, fingerprint);
+}
+
+export async function grantMcpServerApproval(root: string, name: string, fingerprint: string): Promise<void> {
+  assertStoreOutside(root);
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    const mcp = { ...(store.mcp ?? {}) };
+    mcp[key] = { ...(mcp[key] ?? {}), [name]: { fingerprint, approvedAt: new Date().toISOString() } };
+    store.mcp = mcp;
+  });
+}
+
+export async function revokeMcpServerApproval(root: string, name: string): Promise<void> {
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    const mcp = { ...(store.mcp ?? {}) };
+    const servers = { ...(mcp[key] ?? {}) };
+    delete servers[name];
+    mcp[key] = servers;
+    store.mcp = mcp;
   });
 }

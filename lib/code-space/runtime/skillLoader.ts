@@ -74,6 +74,18 @@ async function readSkillFileBounded(filePath: string): Promise<BoundedRead> {
   }
 }
 
+/** A skill is one file set: no folders, symlinks, hard links or executables inside it (skills.md test 44). */
+async function folderProblem(folder: string, entries: Array<{ name: string; isDirectory(): boolean; isSymbolicLink(): boolean }>): Promise<string | null> {
+  for (const entry of entries) {
+    if (entry.isDirectory()) return 'nested folders are not allowed';
+    if (entry.isSymbolicLink()) return 'symlinks are not allowed';
+    const stat = await fs.lstat(path.join(folder, entry.name));
+    if (stat.nlink > 1) return 'hard links are not allowed';
+    if ((stat.mode & 0o111) !== 0) return 'executable files are not allowed';
+  }
+  return null;
+}
+
 async function scanSkillRoot(baseDir: string, label: string, findings: string[]): Promise<ProjectSkillFile[]> {
   const kind = await isRealDirectory(baseDir);
   if (kind === 'absent') return [];
@@ -96,9 +108,14 @@ async function scanSkillRoot(baseDir: string, label: string, findings: string[])
       findings.push(`${folderLabel}: not a real folder (a symlink is refused)`);
       continue;
     }
-    const folderEntries = await fs.readdir(folder);
+    const folderEntries = await fs.readdir(folder, { withFileTypes: true });
     if (folderEntries.length > MAX_SKILL_FOLDER_ENTRIES) {
       findings.push(`${folderLabel}: has ${folderEntries.length} files; the limit is ${MAX_SKILL_FOLDER_ENTRIES}`);
+      continue;
+    }
+    const problem = await folderProblem(folder, folderEntries);
+    if (problem) {
+      findings.push(`${folderLabel}: ${problem}`);
       continue;
     }
     const read = await readSkillFileBounded(path.join(folder, 'SKILL.md'));
