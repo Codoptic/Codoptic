@@ -33,4 +33,11 @@ describe('context readers refuse secret files (audit C4)', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('treats mcp.json and .mcp.json as secret, since they can hold API keys (audit MCP-2)', () => {
+    expect(isSecretFilePath('mcp.json')).toBe(true);
+    expect(isSecretFilePath('.mcp.json')).toBe(true);
+    expect(isSecretFilePath('config/mcp.json')).toBe(true);
+    expect(isSecretFilePath('docs/mcp.json.md')).toBe(false);
+  });
 });

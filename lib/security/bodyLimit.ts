@@ -13,9 +13,42 @@ export const BODY_LIMITS = {
   content: 8 * 1024 * 1024,
   /** Steering text, run control and small metadata. */
   small: 64 * 1024,
+  /** An approve or reject answer: a scope or a short reason (audit API-5). */
+  decision: 4 * 1024,
 } as const;
 
 export type JsonBodyResult = { ok: true; value: unknown } | { ok: false; response: Response };
+
+/**
+ * Read a request body as bytes, refusing it past `maxBytes` before it is buffered whole (audit API-9). Used where
+ * the body is not JSON, such as a multipart upload. The caller decides what the bytes mean.
+ */
+export async function readBodyLimited(
+  req: Request,
+  maxBytes: number,
+): Promise<{ ok: true; bytes: Buffer } | { ok: false; response: Response }> {
+  const tooLarge = () => ({
+    ok: false as const,
+    response: Response.json({ error: `Request body is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.` }, { status: 413 }),
+  });
+  const declared = Number(req.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) return tooLarge();
+  if (!req.body) return { ok: true, bytes: Buffer.alloc(0) };
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return tooLarge();
+    }
+    chunks.push(value);
+  }
+  return { ok: true, bytes: Buffer.concat(chunks) };
+}
 
 export async function readJsonBody(req: Request, maxBytes: number): Promise<JsonBodyResult> {
   const tooLarge = () => ({

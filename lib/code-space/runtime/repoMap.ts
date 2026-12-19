@@ -145,8 +145,9 @@ export function isSecretFilePath(relativePath: string): boolean {
   if (/^\.env(\..+)?$/.test(base)) return !/\.(example|sample|template|dist)$/.test(base);
   if (/(^|\/)\.codoptic-cache\//i.test(full)) return true;
   // Credential stores kept in the project: git config can hold remote URLs with embedded tokens.
+  // mcp.json holds server launch commands and the API keys the setup template puts in them (audit MCP-2).
   if (/(^|\/)\.(git|ssh|aws|gnupg)(\/|$)/i.test(full)) return true;
-  return /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|\.key$|\.keystore$|\.jks$|^\.npmrc$|^\.netrc$|^\.pgpass$|^\.htpasswd$|^\.pypirc$|^kubeconfig$|^api-token$|^credentials(\.(json|ya?ml|toml|ini|xml))?$|^secrets?([._-].*)?\.(json|ya?ml|toml|env)$|^service[-_]account.*\.json$/.test(base);
+  return /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|\.key$|\.keystore$|\.jks$|^\.npmrc$|^\.netrc$|^\.pgpass$|^\.htpasswd$|^\.pypirc$|^kubeconfig$|^api-token$|^\.?mcp\.json$|^credentials(\.(json|ya?ml|toml|ini|xml))?$|^secrets?([._-].*)?\.(json|ya?ml|toml|env)$|^service[-_]account.*\.json$/.test(base);
 }
 
 /**

@@ -20,18 +20,14 @@ export async function invokeMcp(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
+  // Only the tool named in the gated call runs. An input field such as `tool` cannot pick another one (audit MCP-1).
   const parsed = parseMcpToolName(call.name);
   if (!parsed)
     return { content: `Invalid MCP tool name ${call.name}.`, isError: true, recoverable: true };
   try {
     const config = await loadMcpConfig(ctx.root);
     return {
-      content: await invokeMcpTool(
-        config,
-        parsed.server,
-        str(call.input.tool) || parsed.tool,
-        call.input.arguments,
-      ),
+      content: await invokeMcpTool(config, parsed.server, parsed.tool, call.input.arguments),
     };
   } catch (error) {
     return {

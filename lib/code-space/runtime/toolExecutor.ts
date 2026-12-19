@@ -66,6 +66,7 @@ import {
 } from './tools/planTools';
 import { createPullRequest, gitCommit } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
+import { knownMcpToolNames, loadMcpConfig } from './mcpRuntime';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
@@ -317,8 +318,19 @@ export class ToolExecutor implements ToolHost {
           if (FREE_ROUTER_TOOL_NAMES.has(call.name))
             return await executeFreeRouterTool(call, ctx, this.freeRouterHost);
           if (call.name.startsWith('mcp__')) {
-            // MCP tools sit behind the same gate. Nothing registers an MCP tool yet, so this always denies; a
-            // server tool reaches invokeMcp only after the gate allows it (audit Phase 0).
+            // MCP tools sit behind the same gate. A name must be one a server offered (listed by its tools/list),
+            // so an invented name is denied here, before any approval is asked for (audit MCP-1).
+            const known = knownMcpToolNames(await loadMcpConfig(ctx.root));
+            if (!known.has(call.name))
+              return {
+                content: formatAutonomyBlockedToolMessage(
+                  call.name,
+                  ctx.autonomy,
+                  `"${call.name}" is not a registered tool, so it is denied: no configured MCP server offers it.`,
+                ),
+                isError: true,
+                recoverable: false,
+              };
             const decision = this.decide(call.name, ctx.autonomy);
             if (decision.permission === 'blocked')
               return {

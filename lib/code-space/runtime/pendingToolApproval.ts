@@ -27,6 +27,8 @@ const parked = new Map<string, ParkedToolCall>();
 const early = new Map<string, ApprovalDecision>();
 const waiters = new Map<string, (decision: ApprovalOutcome) => void>();
 const sessionApprovals = new Set<string>();
+/** Calls whose one answer has been taken (audit API-5). Kept until the waiter consumes the decision. */
+const claimed = new Set<string>();
 
 export function parkToolCall(call: ParkedToolCall): void {
   parked.set(call.toolCallId, call);
@@ -46,15 +48,26 @@ export function listParkedToolCalls(runId: string): ParkedToolCall[] {
   return [...parked.values()].filter((call) => call.runId === runId);
 }
 
-/** Session-approval key: one run, one tool, one exact target (path, or command plus args). */
+/** JSON with object keys sorted at every level, so equal inputs always serialise to the same text. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.keys(value as Record<string, unknown>)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Session-approval key: one run, one tool name, and the exact arguments (audit M-4). The key used to take a
+ * `path` or `command` field alone, so an MCP call whose arguments had a `path` shared a key with every other
+ * tool that used that path. Now the whole input is hashed, so a different tool or different arguments never match.
+ */
 export function sessionApprovalKey(name: string, input: Record<string, unknown>, runId = ''): string {
-  const path = typeof input.path === 'string' ? input.path : '';
-  const command = typeof input.command === 'string' ? input.command : '';
-  const args = Array.isArray(input.args) ? input.args.filter((arg): arg is string => typeof arg === 'string').join('\u0000') : '';
-  // A call with neither path nor command (edit_file's edits[], create_files, browser_eval) approves only
-  // its exact input. A shared '*' let one approval cover every later call of that tool (audit TL-2).
-  const target = path || (command ? `${command}\u0000${args}` : createHash('sha256').update(JSON.stringify(input)).digest('hex'));
-  return `${runId}\u0001${name}\u0001${target}`;
+  const digest = createHash('sha256').update(canonicalJson(input)).digest('hex');
+  return `${runId}\u0001${name}\u0001${digest}`;
 }
 
 export function approveForSession(key: string): void {
@@ -70,6 +83,30 @@ export function clearSessionApprovals(runId: string): void {
   for (const key of sessionApprovals) if (key.startsWith(`${runId}\u0001`)) sessionApprovals.delete(key);
 }
 
+export type ClaimResult = { ok: true } | { ok: false; reason: 'not_waiting' | 'already_answered' };
+
+/**
+ * Takes the one right to answer a parked call (audit API-5). The approve and reject routes claim before they act,
+ * so a second answer, or an answer to a call that is no longer waiting, is refused rather than applied again
+ * (a double approve used to apply a memory proposal twice).
+ */
+export function claimApprovalDecision(toolCallId: string): ClaimResult {
+  if (claimed.has(toolCallId)) return { ok: false, reason: 'already_answered' };
+  if (!parked.has(toolCallId) && !waiters.has(toolCallId)) return { ok: false, reason: 'not_waiting' };
+  claimed.add(toolCallId);
+  return { ok: true };
+}
+
+/** Gives the claim back when the answer's side effect failed, so the user can answer again. */
+export function releaseApprovalDecision(toolCallId: string): void {
+  claimed.delete(toolCallId);
+}
+
+/** Forgets the claim for a call that was answered without a waiter (the workspace trust question). */
+export function dropApprovalClaim(toolCallId: string): void {
+  claimed.delete(toolCallId);
+}
+
 export function waitForApproval(
   toolCallId: string,
   signal?: AbortSignal,
@@ -79,11 +116,13 @@ export function waitForApproval(
   if (buffered) {
     early.delete(toolCallId);
     parked.delete(toolCallId);
+    claimed.delete(toolCallId);
     return Promise.resolve(buffered);
   }
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       parked.delete(toolCallId);
+      claimed.delete(toolCallId);
       reject(new DOMException('Aborted', 'AbortError'));
       return;
     }
@@ -97,6 +136,7 @@ export function waitForApproval(
       signal?.removeEventListener('abort', onAbort);
       waiters.delete(toolCallId);
       parked.delete(toolCallId);
+      claimed.delete(toolCallId);
     };
     const onAbort = () => {
       cleanup();
@@ -133,4 +173,5 @@ export function resetPendingApprovals(): void {
   early.clear();
   waiters.clear();
   sessionApprovals.clear();
+  claimed.clear();
 }

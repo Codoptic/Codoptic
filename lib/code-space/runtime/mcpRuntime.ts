@@ -21,19 +21,20 @@ export async function loadMcpConfig(root: string): Promise<McpConfig> {
   }
 }
 
-export function listMcpToolSpecs(config: McpConfig): ToolSpec[] {
-  return Object.keys(config.mcpServers ?? {}).slice(0, 20).map((server) => ({
-    name: `mcp__${server}__invoke`,
-    description: `Invoke a tool from configured MCP server ${server}. Pass tool name and arguments.`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        tool: { type: 'string' },
-        arguments: { type: 'object' },
-      },
-      required: ['tool'],
-    },
-  }));
+/**
+ * The MCP tools the model may call. One entry per server tool, named mcp__<server>__<tool>, from the server's
+ * own tools/list (Phase 3). Until a transport exists no server can list tools, so none is offered.
+ *
+ * The old list held one `mcp__<server>__invoke` entry per server and took the real tool from the input. The gate
+ * decided on the entry name, so one approval covered every tool on that server (audit MCP-1).
+ */
+export function listMcpToolSpecs(_config: McpConfig): ToolSpec[] {
+  return [];
+}
+
+/** Names the executor accepts as MCP tools. A name outside this set is denied before the approval gate. */
+export function knownMcpToolNames(config: McpConfig): Set<string> {
+  return new Set(listMcpToolSpecs(config).map((spec) => spec.name));
 }
 
 export function shouldUseToolSearch(toolCount: number): boolean {

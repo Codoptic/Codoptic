@@ -2,6 +2,7 @@ import { PublicError, toPublicError } from '@/lib/code-space/runtime/publicError
 import { inflateRawSync } from 'node:zlib';
 import { NextResponse } from 'next/server';
 import { validateFreshStartManifest } from '@/lib/code-space/core';
+import { readBodyLimited } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
@@ -87,7 +88,12 @@ function inflateWithLimit(compressed: Buffer): Buffer {
 }
 
 export async function POST(req: Request) {
-  const formData = await req.formData().catch(() => null);
+  // The upload is refused past the limit before it is buffered whole, not after (audit API-9).
+  const read = await readBodyLimited(req, MAX_UPLOAD_BYTES + 64 * 1024);
+  if (!read.ok) return read.response;
+  const formData = await new Request(req.url, { method: 'POST', headers: req.headers, body: new Uint8Array(read.bytes) })
+    .formData()
+    .catch(() => null);
   const file = formData?.get('file');
   if (!(file instanceof File)) {
     return NextResponse.json({ error: 'Upload a planning zip file.' }, { status: 400 });
