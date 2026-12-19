@@ -1,6 +1,7 @@
 import { RUN_COMMAND_DESCRIPTION } from '../toolRegistry';
 import { type ToolSpec } from '@/lib/agent/providers';
 import { FREE_ROUTER_TOOL_SPECS } from '../freeRouterTools';
+import { MODEL_SPAWN_ROLES } from '../subagentRoles';
 
 /** Tool specs advertised to the model for Code mode. */
 export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
@@ -454,11 +455,11 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'spawn_subagent',
     description:
-      "Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: explorer, critic, docs-reader, test-writer, verifier. Returns the subagent's factual summary. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. Read-only roles cannot edit files.",
+      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}. Returns the subagent's factual summary. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. A helper runs only the tools its role is given; read-only roles cannot edit files.`,
     inputSchema: {
       type: 'object',
       properties: {
-        role: { type: 'string' },
+        role: { type: 'string', enum: [...MODEL_SPAWN_ROLES] },
         task: { type: 'string' },
         readOnly: { type: 'boolean' },
         maxToolCalls: { type: 'number' },

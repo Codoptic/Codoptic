@@ -1,6 +1,7 @@
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
+import { SUBAGENT_ROLES, parseSubagentRole, type SubagentRole } from './subagentRoles';
 import { CODE_MODE_TOOL_SPECS, ToolExecutor, type CodeAgentContext, type LedgerEntry } from './toolExecutor';
 import { createDefaultToolRegistry } from './toolRegistry';
 import { PermissionManager } from './permissionManager';
@@ -17,21 +18,9 @@ function fastModelFor(session: ProviderSession): string | undefined {
   return fast !== session.model ? fast : undefined;
 }
 
-export type SubagentRole =
-  | 'explorer'
-  | 'critic'
-  | 'docs-reader'
-  | 'test-writer'
-  | 'verifier'
-  | 'planner'
-  | 'implementer'
-  | 'refactorer'
-  | 'ui-reviewer'
-  | 'security-reviewer'
-  | 'integration-owner';
+export type { SubagentRole };
 
 const READ_ONLY_ROLES: SubagentRole[] = ['explorer', 'critic', 'docs-reader', 'planner', 'refactorer', 'ui-reviewer', 'security-reviewer', 'integration-owner'];
-const KNOWN_ROLES: SubagentRole[] = ['explorer', 'critic', 'docs-reader', 'test-writer', 'verifier', 'planner', 'implementer', 'refactorer', 'ui-reviewer', 'security-reviewer', 'integration-owner'];
 
 export interface SubagentSpawnRequest {
   role: string;
@@ -66,10 +55,6 @@ export function minAutonomy(a: AutonomyLevel, b: AutonomyLevel): AutonomyLevel {
   return (AUTONOMY_RANK[a] ?? 1) <= (AUTONOMY_RANK[b] ?? 1) ? a : b;
 }
 
-function normalizeRole(role: string): SubagentRole {
-  const lower = role.trim().toLowerCase().replace(/\s+/g, '-');
-  return (KNOWN_ROLES as string[]).includes(lower) ? (lower as SubagentRole) : 'explorer';
-}
 
 function specByName(name: string): ToolSpec | undefined {
   return CODE_MODE_TOOL_SPECS.find((spec) => spec.name === name);
@@ -149,7 +134,16 @@ export class SubagentRunner {
   ) {}
 
   async spawn(request: SubagentSpawnRequest): Promise<SubagentResult> {
-    const role = normalizeRole(request.role);
+    // An unknown role is refused before anything runs (audit M-01, T-S2). It used to fall back to explorer.
+    const role = parseSubagentRole(request.role);
+    if (!role) {
+      return {
+        role: request.role,
+        summary: `Unknown subagent role "${request.role.slice(0, 40)}". Use one of: ${SUBAGENT_ROLES.join(', ')}.`,
+        success: false,
+        toolCalls: 0,
+      };
+    }
     const readOnly = request.readOnly ?? READ_ONLY_ROLES.includes(role);
     const tools = resolveRoleTools(role, readOnly, request.allowedTools);
     const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? 14));
@@ -186,6 +180,13 @@ export class SubagentRunner {
       spendMeter: this.parentCtx.spendMeter,
       writeAllowlist: role === 'test-writer' ? ['.agent/tests/'] : undefined,
       frozenTestRoots: role === 'test-writer' ? undefined : this.parentCtx.frozenTestRoots,
+      // The role's tool list is enforced at dispatch, not only offered to the model (audit M1, T-S4).
+      allowedToolNames: new Set(tools.map((spec) => spec.name)),
+      // Helpers' mutations count against the parent's budget as they happen, not when the helper returns (audit M2).
+      parentMutationBudgetExhausted: () => this.parentCtx.mutationBudgetExhausted?.() ?? false,
+      onMutationCharged: () => this.parentCtx.chargeMutations?.(1),
+      // Children get the user's command hooks, so a block hook covers a helper's edits too (audit M-03, T-S7).
+      userHooks: this.parentCtx.userHooks,
       // No nested spawning — subagents cannot recursively spawn.
     };
 
@@ -203,7 +204,6 @@ export class SubagentRunner {
       model: modelForRole(role === 'test-writer' ? 'explore' : lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
     const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
-    this.parentCtx.chargeMutations?.(budget.mutationsUsed);
     const success = result.success !== false;
     const summary = success
       ? sanitizeAgentDisplayText(result.summary) || result.summary

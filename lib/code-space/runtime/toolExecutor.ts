@@ -190,6 +190,9 @@ export class ToolExecutor implements ToolHost {
     try {
       const modeBlock = blockedByMode(call.name, ctx.permissionMode);
       if (modeBlock) return { content: modeBlock, isError: true, recoverable: true };
+      // A helper runs only the tools its role was given (audit M1, T-S4). The model is told the same list.
+      if (ctx.allowedToolNames && !ctx.allowedToolNames.has(call.name))
+        return { content: `${call.name} is not available to this subagent role. Use the tools you were given, or report what is blocked.`, isError: true, recoverable: true };
       // These handlers never call decide, so the registry's permission is enforced here (audit Phase 0).
       if (PRE_DISPATCH_GATED.has(call.name)) {
         const decision = this.decide(call.name, ctx.autonomy);

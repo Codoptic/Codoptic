@@ -7,6 +7,7 @@ import { buildAdvisorPacket } from '../roleRouting';
 import { clip, str } from './shared';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import type { ToolHost } from './host';
+import { MODEL_SPAWN_ROLES, parseSubagentRole } from '../subagentRoles';
 
 /**
  * Normalize a model-supplied clarifying question into the richer schema.
@@ -60,6 +61,10 @@ export async function spawnSubagentTool(
   const task = str(call.input.task);
   if (!role || !task)
     return { content: 'spawn_subagent requires "role" and "task".', isError: true };
+  // The model asks only for the roles it is offered; an unknown role is an error (audit M-01, T-S2, T-S3).
+  const requested = parseSubagentRole(role);
+  if (!requested || !MODEL_SPAWN_ROLES.includes(requested))
+    return { content: `Unknown subagent role "${role.slice(0, 40)}". Use one of: ${MODEL_SPAWN_ROLES.join(', ')}.`, isError: true };
   const allowedTools = Array.isArray(call.input.allowedTools)
     ? call.input.allowedTools.filter((tool): tool is string => typeof tool === 'string')
     : undefined;

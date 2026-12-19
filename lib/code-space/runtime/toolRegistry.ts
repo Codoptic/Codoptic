@@ -1,3 +1,4 @@
+import { MODEL_SPAWN_ROLES } from './subagentRoles';
 export type ToolRiskLevel = 'safe' | 'medium' | 'high' | 'blocked';
 export type ToolPermission = 'auto' | 'approval_required' | 'blocked';
 
@@ -477,7 +478,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register(
     baseTool({
       name: 'spawn_subagent',
-      description: 'Spawn an isolated temporary subagent with a blank context window for explorer, critic, docs-reader, test-writer, or verifier roles.',
+      description: `Spawn an isolated temporary subagent with a blank context window for ${MODEL_SPAWN_ROLES.join(', ')} roles.`,
       inputSchema: objectSchema(
         {
           role: { type: 'string' },

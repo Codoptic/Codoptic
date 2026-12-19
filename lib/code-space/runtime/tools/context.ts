@@ -133,6 +133,14 @@ export interface CodeAgentContext {
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;
+  /** Set by the loop that owns this run's mutation budget: true once no further mutation is allowed (audit M2). */
+  mutationBudgetExhausted?: () => boolean;
+  /** Set on a helper's context: true once the parent's mutation budget is spent, so the helper stops too (audit M2). */
+  parentMutationBudgetExhausted?: () => boolean;
+  /** Set on a helper's context: called after each mutation the helper makes, to charge the parent live (audit M2). */
+  onMutationCharged?: () => void;
+  /** Set on a helper's context: the only tools it may run. Enforced at dispatch, not only offered (audit M1, T-S4). */
+  allowedToolNames?: ReadonlySet<string>;
   onBeforeCompact?: () => Promise<void>;
   userHooks?: import('../userHooks').UserHooksConfig;
   planSnapshotHash?: string;

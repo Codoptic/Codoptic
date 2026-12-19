@@ -144,6 +144,7 @@ export class CodeAgentLoop {
     ctx.chargeMutations = (count: number) => {
       for (let index = 0; index < count; index += 1) opts.budget.charge('edit_file');
     };
+    ctx.mutationBudgetExhausted = () => opts.budget.mutationBudgetExhausted();
     return this.drive(ctx, opts);
   }
 
@@ -599,7 +600,7 @@ export class CodeAgentLoop {
         } else if (repeatGuard.check(call.name, call.input) === 'block') {
           repeatBlocked = true;
           result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
-        } else if (mutating && opts.budget.mutationBudgetExhausted()) {
+        } else if (mutating && (opts.budget.mutationBudgetExhausted() || ctx.parentMutationBudgetExhausted?.())) {
           result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
         } else {
           result = await (prefetched.get(call.id) ?? this.executor.execute(call, ctx));
@@ -607,6 +608,8 @@ export class CodeAgentLoop {
           // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
           if (mutating) {
             opts.budget.charge(call.name);
+            // A helper charges its parent now, so the parent's budget stops the helper before it overspends (audit M2).
+            ctx.onMutationCharged?.();
             if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
           }
         }
