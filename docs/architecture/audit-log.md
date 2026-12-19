@@ -134,7 +134,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | fixed (no test yet): the revert path runs the same writable-target check as apply |
 | PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | fixed (test): store writes are serialised; a corrupt store is an error, not erased |
 | PA-6 | File mode not kept on delete or rollback (executable bit lost) | fixed (no test yet): the mode recorded before a delete is restored on rollback |
-| PA-7 | Apply checkpoint is not upserted to the store | open (low) |
+| PA-7 | Apply checkpoint is not upserted to the store | fixed (no test yet): the apply route saves the apply's checkpoint to the checkpoint store as well as emitting it, so the rewind point is listed |
 | PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | fixed (test): the pending store is owner-only (0600) |
 | PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
 | PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | fixed (no test yet): an unknown existedBefore is read from the disk state recorded before the write, so a new file is removed on rollback |

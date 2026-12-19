@@ -39,6 +39,17 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     });
     const updated = { ...patch, status: 'applied' as const, appliedAt: result.appliedAt };
     await store.upsert('patches', updated);
+    // The apply's checkpoint is the rewind point for this patch; it must be in the store, not only in the event (audit PA-7).
+    if (result.checkpoint) {
+      await store.upsert('checkpoints', {
+        id: result.checkpoint.id,
+        projectId: result.checkpoint.projectId,
+        runId: result.checkpoint.runId,
+        reason: result.checkpoint.reason,
+        snapshotRef: result.checkpoint.snapshotRef,
+        createdAt: result.checkpoint.createdAt,
+      });
+    }
     await getEventStore().emit({ type: 'patch.applied', projectId: updated.projectId, runId: updated.runId, payload: { patchId: updated.id, filesChanged: result.filesChanged, checkpoint: result.checkpoint } });
     return NextResponse.json({ patch: updated, result });
   } catch (error) {
