@@ -322,7 +322,8 @@ function countOccurrences(haystack: string, needle: string): number {
     const next = haystack.indexOf(needle, index);
     if (next < 0) break;
     count += 1;
-    index = next + needle.length;
+    // Overlapping matches count too: the splice uses the first one, so "a\n\n\nb" with "\n\n" is ambiguous (CG-3).
+    index = next + 1;
   }
   return count;
 }
@@ -332,7 +333,9 @@ function lineForIndex(content: string, index: number): number {
 }
 
 export function normalizeAgentPath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/');
+  // A trailing slash named a different key, so the edit missed the file and the empty-SEARCH guard
+  // treated it as a create (CG-1).
+  return path.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/').replace(/\/+$/, '');
 }
 
 export function applyEditBlocksToContent(path: string, beforeContent: string, edits: EditBlock[], options: EditBlockApplyOptions = {}): EditBlockResult {
@@ -426,6 +429,19 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
       continue;
     }
     if (occurrences > 1 && edit.replaceAll) {
+      // A bare identifier also matches inside longer names ("count" in "counter"). Refuse that rather than
+      // rename part of another identifier; the model can name the exact occurrences (CG-2).
+      if (/^\w+$/.test(search)) {
+        const whole = nextContent.match(new RegExp(`\\b${search}\\b`, 'g'))?.length ?? 0;
+        if (whole !== occurrences) {
+          diagnostics.push({
+            path: normalizedPath,
+            code: 'SEARCH_NOT_UNIQUE',
+            message: `SEARCH "${search}" also matches inside longer names (${occurrences} matches, ${whole} whole words). Use a SEARCH that includes its surrounding text.`,
+          });
+          continue;
+        }
+      }
       nextContent = nextContent.split(search).join(replacement);
       continue;
     }

@@ -111,9 +111,9 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| CG-1 | Trailing `/` in a path key misses the file, so an empty SEARCH overwrites it | open (medium; UNVERIFIED) |
-| CG-2 | `replaceAll` has no word boundary (`count` changes inside `counter`) | open (medium) |
-| CG-3 | `countOccurrences` skips overlapping matches; the splice uses `indexOf`, so uniqueness disagrees | open (medium) |
+| CG-1 | Trailing `/` in a path key misses the file, so an empty SEARCH overwrites it | fixed (test): a trailing slash no longer names a different file |
+| CG-2 | `replaceAll` has no word boundary (`count` changes inside `counter`) | fixed (test): replaceAll on a bare identifier is refused when it also matches inside longer names; literal replaceAll is otherwise kept |
+| CG-3 | `countOccurrences` skips overlapping matches; the splice uses `indexOf`, so uniqueness disagrees | fixed (test): overlapping matches count as ambiguous, so the splice never picks one arbitrarily |
 | CG-4 | Folded tier writes ASCII over Unicode characters on the matched line | open (medium) |
 | CG-5 | Escape path does not skip block comments or regex literals | open (low) |
 | CG-6 to CG-12 | CRLF with curly quotes, indent unit from replacement, whitespace tier collapses depth, reindent trims template content, CRLF applied to LF lines, sequential edits match inserted text, non-object entries dropped | open (low) |
