@@ -1,4 +1,5 @@
 import { getEventStore } from '@/lib/code-space/runtime';
+import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 
 export const runtime = 'nodejs';
@@ -19,15 +20,19 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
   }
   const last = events[events.length - 1];
   if (!isLive && last && !TERMINAL.has(last.type)) {
-    // The server stopped (restart, crash) before this run wrote its ending. Record one so every viewer, now and
-    // later, sees a finished run rather than a stream that stays open and silent.
-    await store.emit({
-      type: 'run.failed',
-      runId: params.runId,
-      projectId: last.projectId,
-      sessionId: last.sessionId,
-      payload: { message: 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.' },
-    });
+    // A run the store already shows as finished or cancelled may not have written its last event yet (a Stop race).
+    // That is not a restart, so it gets no ending from here (audit F15).
+    const record = (await getCodeSpaceStore().read()).runs.find((run) => run.id === params.runId);
+    const finished = record?.status === 'completed' || record?.status === 'failed' || record?.status === 'cancelled';
+    if (!finished) {
+      await store.emit({
+        type: 'run.failed',
+        runId: params.runId,
+        projectId: last.projectId,
+        sessionId: last.sessionId,
+        payload: { message: 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.' },
+      });
+    }
   }
   return new Response(store.stream(params.runId, req.signal, lastEventId ?? undefined), {
     headers: {

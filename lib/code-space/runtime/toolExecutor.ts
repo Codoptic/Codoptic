@@ -138,6 +138,37 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
 /** Tools whose handler does not call decide, so the executor gates them before dispatch. */
 const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode']);
 
+/**
+ * Tools that wait on the user, run a helper loop, or enforce their own longer limit. Their declared timeout is not
+ * applied at dispatch, because cutting them short would abandon a wait or a run that is still working (audit F8).
+ */
+const DEADLINE_EXEMPT_TOOLS = new Set(['spawn_subagent', 'ask_clarifying_questions', 'run_command', 'deep_research']);
+
+/**
+ * Enforces a tool's declared timeout at dispatch. A tool that overruns gets an error result the model can act on,
+ * instead of holding the turn open (audit F8). The work itself is not cancelled by this; the tool's own signal does that.
+ */
+export async function withToolDeadline<T>(name: string, work: Promise<T>, declaredMs: number | undefined): Promise<T> {
+  if (!declaredMs || DEADLINE_EXEMPT_TOOLS.has(name)) return work;
+  const ms = declaredMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new ToolDeadlineError(name, ms)), ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export class ToolDeadlineError extends Error {
+  constructor(readonly toolName: string, readonly limitMs: number) {
+    super(`${toolName} did not finish within ${Math.round(limitMs / 1000)} s and was stopped by the harness. Try a narrower request, or a different tool.`);
+    this.name = 'ToolDeadlineError';
+  }
+}
+
 export class ToolExecutor implements ToolHost {
   constructor(
     registry: ToolRegistry = createDefaultToolRegistry(),
@@ -179,7 +210,11 @@ export class ToolExecutor implements ToolHost {
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     try {
-      return await this.executeCall(call, ctx);
+      const declared = this.registry.get(call.name)?.timeoutMs;
+      return await withToolDeadline(call.name, this.executeCall(call, ctx), declared);
+    } catch (error) {
+      if (error instanceof ToolDeadlineError) return { content: error.message, isError: true, recoverable: true };
+      throw error;
     } finally {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);

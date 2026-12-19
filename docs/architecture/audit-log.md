@@ -402,3 +402,14 @@ Tests: `repeatGuardCycles.test.ts` (5), `subagentLedgerMerge.test.ts` (2), `back
 | C-4 | A background job kept running after its run ended, because only Stop signalled it (F1). | fixed (test): `stopRunJobs(runId)` kills the job's process group, and the run's wrapper calls it in its `finally`. The wiring in `finishCode` is not covered by its own test. |
 
 Not done in this step: tool timeouts enforced at dispatch (F8), one shared retry budget (F7), the wall-clock timeout reported as a user cancel and the stream route's "server restarted" message during a Stop race (F9, F15), an idempotency key on `POST /agent`, and enforcement of the scheduler's `maxWallClockMs`.
+
+### Long-horizon durability, group C (tool loop, part 2)
+
+Tests: `toolDeadline.test.ts` (4), `app/api/code-space/runs/[runId]/stream/__tests__/streamRoute.test.ts` (2).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| C-5 | Every tool declares a timeout, and nothing read it at dispatch (F8). | fixed (test): a tool that overruns its declared timeout returns an error result the model can act on. Tools that wait on the user (`ask_clarifying_questions`), run a helper (`spawn_subagent`, `deep_research`) or enforce their own limit (`run_command`) are exempt. The work itself is not cancelled by this; it keeps its own signal. |
+| C-6 | The run stream wrote "the server restarted" for a run that had just finished or been cancelled (F15). | fixed (test): the failure is written only for a run the store still shows as running or queued. The text is the interrupted-run message. |
+
+Not done in this step: one shared retry budget across provider retries, fallbacks and loop retries (F7); the wall-clock timeout reported as a user cancel (F9); an idempotency key on `POST /agent`; enforcement of the scheduler's `maxWallClockMs`.
