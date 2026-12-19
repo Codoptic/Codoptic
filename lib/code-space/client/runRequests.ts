@@ -72,3 +72,19 @@ export async function restoreCheckpointForRun(runId: string, fetcher: Fetcher = 
 export function runStreamUrl(runId: string): string {
   return `/api/code-space/runs/${encodeURIComponent(runId)}/stream`;
 }
+
+export interface ActiveRunSummary {
+  runId: string;
+  projectName: string;
+  headless: boolean;
+  startedAt: number;
+  attachedClients: number;
+}
+
+/** The runs holding a run slot on the server. Rejects on failure so the caller can show an error line. */
+export async function fetchActiveRuns(fetcher: Fetcher = fetchWithTimeout): Promise<ActiveRunSummary[]> {
+  const response = await fetcher('/api/code-space/runs/active', { timeoutMs: 10_000 });
+  if (!response.ok) throw new Error(await describeFailure(response, 'Could not load the active runs'));
+  const payload = (await response.json()) as { runs?: ActiveRunSummary[] };
+  return Array.isArray(payload.runs) ? payload.runs : [];
+}

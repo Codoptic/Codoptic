@@ -3,6 +3,7 @@ import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { registerRunAbort, composeAbortSignals, clearRunAbort } from './runAbortRegistry';
 import { describeActiveRuns } from './runClients';
+import { RUN_LIMIT_MESSAGE_PREFIX } from '@/lib/code-space/runLimitMessage';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
@@ -141,7 +142,7 @@ export class AgentRuntime implements RuntimeHost {
       clearRunAbort(runId);
       await emit({
         type: 'agent_error',
-        message: `Too many runs are active (${slot.active} of ${slot.limit}). Wait for one to finish, or raise CODE_SPACE_MAX_ACTIVE_RUNS. ${describeActiveRuns()}`.trim(),
+        message: `${RUN_LIMIT_MESSAGE_PREFIX} (${slot.active} of ${slot.limit}). Wait for one to finish, or raise CODE_SPACE_MAX_ACTIVE_RUNS. ${describeActiveRuns()}`.trim(),
         recoverable: true,
       });
       return;

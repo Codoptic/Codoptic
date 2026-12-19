@@ -28,6 +28,8 @@ import type { SelectedMention } from '@/lib/code-space/mentions/types';
 import { MentionChip } from './mentions/MentionChip';
 import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
+import { ActiveRunsNotice } from './ActiveRunsNotice';
 
 export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
@@ -421,6 +423,9 @@ export function AgentPanel({
   const visiblePlanBuildStatus = session?.planMarkdown?.buildStatus ?? 'available';
   const hasClarifyingQuestions = (session?.clarifyingQuestions?.length ?? 0) > 0;
   const visibleKnowledgeGraph = projectKnowledgeGraph ?? session?.knowledgeGraph ?? null;
+  const latestSystemMessage = [...(session?.messages ?? [])].reverse().find((message) => message.role === 'system');
+  // System notices are stored as "⚠ <text>"; the newest one decides whether the run-limit notice is still relevant.
+  const showRunLimitNotice = latestSystemMessage ? isRunLimitMessage(latestSystemMessage.content.replace(/^⚠\s*/, '')) : false;
   const agentTimeline = useMemo(
     () => buildAgentTimeline({ session, pendingDiffs, appliedDiffs }),
     [appliedDiffs, pendingDiffs, session],
@@ -821,6 +826,7 @@ export function AgentPanel({
               )}
             </div>
           )}
+          {showRunLimitNotice ? <ActiveRunsNotice /> : null}
           <div ref={chatEndRef} />
         </div>
       </div>
