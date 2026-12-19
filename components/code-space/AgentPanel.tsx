@@ -30,6 +30,8 @@ import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
+import { CollapsibleSection } from './CollapsibleSection';
+import { PermissionRulesPanel } from './PermissionRulesPanel';
 
 export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
@@ -839,6 +841,7 @@ export function AgentPanel({
           {steerError}
         </div>
       ) : null}
+      <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel projectId={session?.projectId ?? null} /></CollapsibleSection>
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
         <div className="rounded-xl border border-[#30363d] bg-[#161b22] px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
           <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
