@@ -151,13 +151,13 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | TM-6 | Fork-bomb deny matched only the name `:` (High) | fixed (test) |
 | TM-7 | Overwrite guard missed `2>`, `&>`, `>|` and `>&file` (High) | fixed (test) |
 | TM-8 | Overwrite guard covered only the first `tee` target and plain `>`; `cp`, `sed -i` and `perl -i` not covered | fixed (test): cp destinations and in-place sed -i / perl -i targets are covered by the overwrite guard |
-| TM-9 | Overwrite targets resolve from the start directory, not an in-line `cd` | open (medium; needs per-command cwd tracking) |
-| TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | open (medium; the policy already denies a `$` target outside the project) |
+| TM-9 | Overwrite targets resolve from the start directory, not an in-line `cd` | fixed (test): overwrite targets are resolved from the directory an in-line cd moves to |
+| TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | open (partial, low): `$PWD` and `$HOME` now expand; an unknown `$VAR` or a backtick target is still skipped by the overwrite guard |
 | TM-11 | Interpreter check matches only exact `-e` / `-c` (`perl -i` edits files) | fixed (test): inline perl or node code in combined flags, and perl -i, ask before running |
-| TM-12 | Background job timeout requested 1 h, clamped to 10 min | open (low) |
+| TM-12 | Background job timeout requested 1 h, clamped to 10 min | fixed (test): a background job keeps its one-hour limit; the foreground ten-minute limit is unchanged |
 | TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | fixed (no test yet): the SIGKILL escalation stays armed after the shell exits |
-| TM-14 | Path checks are lexical; a repo symlink to `~/.ssh` is not resolved | open (medium; needs realpath in the policy, which is synchronous today) |
-| TM-15 | A command-printed cwd marker is honoured when the trailer is skipped (in-root only) | open (low) |
+| TM-14 | Path checks are lexical; a repo symlink to `~/.ssh` is not resolved | fixed (test): a project path that resolves through a symlink to outside the project, or into a credential folder, needs approval below full access |
+| TM-15 | A command-printed cwd marker is honoured when the trailer is skipped (in-root only) | fixed (test): the cwd trailer carries a per-run random marker, so command output cannot pass as it |
 
 ### Architecture and quality
 

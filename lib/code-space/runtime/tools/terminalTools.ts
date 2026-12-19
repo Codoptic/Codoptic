@@ -1,9 +1,13 @@
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
+
+const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
+import { CREDENTIAL_FOLDERS } from '@/lib/security/pathGuard';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -124,10 +128,20 @@ export async function runCommand(
       recoverable: true,
     };
   }
+  // A path that looks inside the project but resolves through a symlink to outside it, or into a credential
+  // folder, needs approval below full access (audit TM-14). The lexical policy cannot see the symlink.
+  const escapes = ctx.autonomy === 'full_access_local' ? [] : await symlinkEscapes(line, cwd, ctx.root);
   const needsApproval =
-    decision.permission === 'approval_required' || (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local');
+    decision.permission === 'approval_required' ||
+    (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local') ||
+    escapes.length > 0;
   if (needsApproval) {
-    const reason = shellDecision.verdict === 'ask' ? shellDecision.reasons.join('; ') : decision.reason;
+    const reason =
+      escapes.length > 0
+        ? `${escapes.join(', ')} resolves through a symlink outside the project or into a credential folder`
+        : shellDecision.verdict === 'ask'
+          ? shellDecision.reasons.join('; ')
+          : decision.reason;
     const parked = await host.parkApproval(call, ctx, 'run_command', reason);
     if (parked) return parked;
   }
@@ -153,7 +167,8 @@ export async function runCommand(
     const notify = str(call.input.notifyOnOutput);
     void ctx.terminal
       .runStreaming(
-        { ...command, timeoutMs: Math.max(timeoutMs, 3_600_000) },
+        // A background job may run for an hour; the runner must not clamp it to the ten-minute foreground limit (TM-12).
+        { ...command, timeoutMs: Math.max(timeoutMs, BACKGROUND_MAX_TIMEOUT_MS), maxTimeoutMs: BACKGROUND_MAX_TIMEOUT_MS },
         ctx.root,
         (chunk) => {
           const next = appendJobOutput(job.jobId, chunk.chunk);
@@ -178,10 +193,12 @@ export async function runCommand(
   // The policy above already decided; the runner keeps its own circuit breaker on the whole line.
   // A trailer reports where the shell ended so a `cd` carries over to the next command; it keeps the
   // line's own exit status. A line that exits early (exit, exec) leaves the directory unchanged.
-  const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n__codoptic_status=$?; printf '\\n${CWD_MARKER}%s\\n' "$(pwd -P)"; exit $__codoptic_status`] };
+  // The marker carries a random nonce, so text the command prints cannot pass as the trailer (audit TM-15).
+  const marker = `__CODOPTIC_CWD_${randomBytes(12).toString('hex')}__:`;
+  const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n__codoptic_status=$?; printf '\\n${marker}%s\\n' "$(pwd -P)"; exit $__codoptic_status`] };
   const ran = await ctx.terminal.run(tracked, ctx.root, ctx.signal, { allowRisky: true });
-  const { output: cleaned, cwd: endCwd } = takeCwdMarker(ran.output);
-  const result = { ...ran, output: cleaned || (ran.output.includes(CWD_MARKER) ? '' : ran.output) };
+  const { output: cleaned, cwd: endCwd } = takeCwdMarker(ran.output, marker);
+  const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';
   if (endCwd) {
     const realRoot = await fs.realpath(ctx.root).catch(() => ctx.root);
@@ -209,7 +226,7 @@ export async function runCommand(
     result.status === 'skipped'
       ? 'Not run'
       : result.timedOut
-        ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs))} (killed)`
+        ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
         : `Exit code ${result.exitCode ?? 'unknown'}`;
   return {
     content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}`,
@@ -223,14 +240,12 @@ export async function runCommand(
   };
 }
 
-const CWD_MARKER = '__CODOPTIC_CWD__:';
-
 /** Remove the trailer's line from the output and return the directory it reported. */
-export function takeCwdMarker(output: string): { output: string; cwd?: string } {
-  const at = output.lastIndexOf(CWD_MARKER);
+export function takeCwdMarker(output: string, marker: string): { output: string; cwd?: string } {
+  const at = output.lastIndexOf(marker);
   if (at < 0) return { output };
   const end = output.indexOf('\n', at);
-  const cwd = output.slice(at + CWD_MARKER.length, end < 0 ? undefined : end).trim();
+  const cwd = output.slice(at + marker.length, end < 0 ? undefined : end).trim();
   const before = output.slice(0, at).replace(/\n$/, '');
   const after = end < 0 ? '' : output.slice(end + 1);
   return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined };
@@ -498,18 +513,71 @@ export function overwriteTargets(line: string): string[] {
   return targets;
 }
 
+/** The real path of a path that may not exist yet: its nearest existing ancestor, resolved, plus the rest. */
+async function realpathOfPossiblyMissing(abs: string): Promise<string> {
+  const real = await fs.realpath(abs).catch(() => null);
+  if (real) return real;
+  const parent = path.dirname(abs);
+  if (parent === abs) return abs;
+  return path.join(await realpathOfPossiblyMissing(parent), path.basename(abs));
+}
+
+/**
+ * Words of a command line that name a project path resolving, through a symlink, outside the project or
+ * into a credential folder (audit TM-14). A system tool outside the project is not flagged.
+ */
+export async function symlinkEscapes(line: string, cwd: string, root: string): Promise<string[]> {
+  const realRoot = await fs.realpath(root).catch(() => root);
+  const found: string[] = [];
+  for (const raw of line.split(/[\s;&|()<>]+/)) {
+    const word = raw.replace(/^["']|["']$/g, '');
+    if (!word || word.startsWith('-') || /[$`*?]/.test(word)) continue;
+    const abs = path.resolve(cwd, word);
+    if (!isInsideRoot(root, abs)) continue;
+    const real = await realpathOfPossiblyMissing(abs);
+    const segments = real.split(path.sep);
+    if (!isInsideRoot(realRoot, real) || segments.some((segment) => CREDENTIAL_FOLDERS.includes(segment))) found.push(word);
+  }
+  return found;
+}
+
 /**
  * A redirect onto a tracked project file the run has never read replaces the user's content unseen
  * (bench: `echo ... > data/sales.csv` to "create test data" wiped the real data). Claude Code's Write
  * tool refuses to overwrite a file that was not read first; the shell gets the same rule.
  */
+/**
+ * Each overwrite target of a command line with the directory it is written from (audit TM-9): an in-line
+ * `cd` moves the directory for the segments after it. `$PWD` and `$HOME` expand to known values (TM-10); a
+ * target that still holds a variable or a backtick is returned unchanged for the caller to skip.
+ */
+export function overwriteTargetsWithDirectory(line: string, startCwd: string): Array<{ target: string; directory: string }> {
+  const found: Array<{ target: string; directory: string }> = [];
+  let directory = startCwd;
+  for (const segment of line.split(/&&|\|\||;|\n/)) {
+    const cd = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*$/.exec(segment);
+    if (cd) {
+      const dest = cd[1]!.replace(/^(["'])(.*)\1$/, '$2');
+      directory = dest.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, dest.slice(2)) : path.resolve(directory, dest);
+      continue;
+    }
+    for (const target of overwriteTargets(segment)) {
+      const expanded = target
+        .replace(/\$\{PWD\}|\$PWD\b/g, directory)
+        .replace(/\$\{HOME\}|\$HOME\b/g, process.env.HOME ?? '$HOME');
+      found.push({ target: expanded, directory });
+    }
+  }
+  return found;
+}
+
 async function unreadOverwrites(line: string, cwd: string, ctx: CodeAgentContext): Promise<string[]> {
   const found: string[] = [];
-  for (const target of overwriteTargets(line)) {
+  for (const { target, directory } of overwriteTargetsWithDirectory(line, cwd)) {
     // "~/x" writes under the home folder: expand it so the project check sees the real path.
     const expanded = target.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, target.slice(2)) : target;
     if (/^[$~`]|^\/dev\//.test(expanded)) continue;
-    const abs = path.resolve(cwd, expanded);
+    const abs = path.resolve(directory, expanded);
     if (!isInsideRoot(ctx.root, abs)) continue;
     const rel = path.relative(ctx.root, abs).split(path.sep).join('/');
     if (ctx.readFiles.has(rel) || ctx.ledger.has(rel)) continue;

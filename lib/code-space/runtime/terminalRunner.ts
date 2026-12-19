@@ -26,9 +26,9 @@ export const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
 export const MAX_COMMAND_TIMEOUT_MS = 600_000;
 const KILL_GRACE_MS = 3_000;
 
-export function clampCommandTimeout(value?: number): number {
+export function clampCommandTimeout(value?: number, max: number = MAX_COMMAND_TIMEOUT_MS): number {
   if (!Number.isFinite(value) || !value || value <= 0) return DEFAULT_COMMAND_TIMEOUT_MS;
-  return Math.min(MAX_COMMAND_TIMEOUT_MS, Math.max(1_000, Math.floor(value)));
+  return Math.min(max, Math.max(1_000, Math.floor(value)));
 }
 
 /** Resolve a command's cwd and refuse any that leaves the project root. */
@@ -118,7 +118,7 @@ export class TerminalRunner {
         durationMs: Date.now() - startedAt,
       };
     }
-    const timeoutMs = clampCommandTimeout(command.timeoutMs);
+    const timeoutMs = clampCommandTimeout(command.timeoutMs, command.maxTimeoutMs);
 
     const outputParts: string[] = [];
     const maxBuffer = 1024 * 1024 * 12;

@@ -1,5 +1,7 @@
 import { redactSecretText } from '@/lib/security/secrets';
 export interface TerminalCommand {
+  /** Upper bound for timeoutMs for this command; the default is the foreground limit (audit TM-12). */
+  maxTimeoutMs?: number;
   kind:
     | 'explore'
     | 'shell'
