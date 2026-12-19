@@ -249,6 +249,7 @@ export async function runValidationPhase(
   }
   // Supervisor reconciles every gate before confirmation — verified only when all pass.
   const verdict = new Supervisor().reconcile({
+    // Directories are not in the ledger, so a folder-only run already has ledgerSize 0 and is blocked (audit GM-8, not reproduced).
     ledgerSize: ctx.ledger.size,
     coherence: finalCoherence.findings,
     validationRuns,

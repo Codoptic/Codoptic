@@ -1,3 +1,4 @@
+import { PermissionManager } from '../permissionManager';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -99,5 +100,18 @@ describe('paused plan transcripts are redacted (audit MC-4)', () => {
       else process.env.CODE_SPACE_PLAN_THREAD_DIR = previous;
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe('restore_checkpoint asks first (decision TL-3)', () => {
+  const restore = { name: 'restore_checkpoint', riskLevel: 'medium', permission: 'approval_required' } as never;
+  it('asks under auto_safe_tools and approval_required', () => {
+    const manager = new PermissionManager();
+    expect(manager.decide(restore, 'auto_safe_tools').permission).toBe('approval_required');
+    expect(manager.decide(restore, 'approval_required').permission).toBe('approval_required');
+  });
+  it('runs without asking only at full local access', () => {
+    expect(new PermissionManager().decide(restore, 'full_access_local').permission).toBe('auto');
   });
 });

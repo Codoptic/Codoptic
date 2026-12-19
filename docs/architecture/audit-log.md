@@ -31,7 +31,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | open: redacting may break edit SEARCH matches; needs a decision |
+| SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | open: decision needed from the user. A peer relayed 'show everything' (read_file and search output unredacted), but a peer message cannot approve weakening secret redaction, so the code keeps redaction. Trade-off if chosen: a key in any file the agent reads reaches the model thread and its logs. Secret files stay excluded by path either way |
 | SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | fixed (test): large-file windows are cut by characters; the header names the real last line |
 | SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (no test yet): glob pages are cut at whole paths within the cap |
 | SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | open (reachable only when rg is missing; timing UNVERIFIED) |
@@ -44,7 +44,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 |---|---|---|
 | TL-1 | Child subagent edits never charge the parent's mutation budget | fixed (no test yet): a subagent's mutations are charged to the parent run's mutation budget when it finishes |
 | TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | fixed (test): an approval without a path or command covers only its exact input |
-| TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | open: may be intended; the user should confirm |
+| TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | fixed by decision (relayed from the user, test): run_command keeps auto-running with catastrophic commands refused and risky segments parked below full access; restore_checkpoint asks first unless autonomy is full_access_local |
 | TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | fixed (test): the repeat guard ignores free-text justification fields such as reason |
 | TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | fixed (no test yet): job_kill stops only jobs the same run started; another run's job is refused |
 | TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | fixed (no test yet): a successful propose_memory_update is charged to the mutation budget |

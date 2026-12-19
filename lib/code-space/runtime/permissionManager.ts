@@ -40,6 +40,14 @@ export class PermissionManager {
         reason: 'Suggest-only mode forbids mutating tool execution.',
       };
     }
+    // Decision TL-3: a restore rewinds the user's files, so it asks first unless the run has full local access.
+    if (tool.name === 'restore_checkpoint' && autonomy !== 'full_access_local') {
+      return {
+        permission: 'approval_required',
+        approvalRequired: true,
+        reason: 'Restoring a checkpoint rewinds files, so it needs the user\'s approval below full local access.',
+      };
+    }
     if (autonomy === 'approval_required') {
       return {
         permission: tool.riskLevel === 'safe' ? 'auto' : 'approval_required',
