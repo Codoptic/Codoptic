@@ -341,7 +341,7 @@ export class ToolExecutor implements ToolHost {
         case 'consult_advisor':
           return consultAdvisor(this, call);
         case 'read_lints':
-          return readLints(this, call, ctx);
+          return await readLints(this, call, ctx);
         case 'git_commit':
           return await gitCommit(this, call, ctx);
         case 'create_pull_request':

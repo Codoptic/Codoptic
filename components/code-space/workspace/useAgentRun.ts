@@ -442,8 +442,8 @@ export function useAgentRun(params: UseAgentRunParams) {
     for (const candidate of selectReattachCandidates(sessions, attempted, forced)) {
       const { session, runId, lastEventId } = candidate;
       attempted.add(session.id);
-      // Try again: the session was interrupted by a lost connection, so show it running while the replay settles it.
-      if (forced.has(session.id)) {
+      // The session was interrupted by a lost connection (Try again, or a reload): show it running while the replay settles it.
+      if (forced.has(session.id) || session.connectionLost) {
         p.sessionStore.patchSession(session.id, (current) => ({ ...current, status: 'running', connectionLost: undefined, runtimePhase: undefined, updatedAt: Date.now() }));
       }
       const abortCtrl = new AbortController();

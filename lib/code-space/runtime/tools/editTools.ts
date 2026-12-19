@@ -18,7 +18,6 @@ import {
   isAutonomyPolicyFailureRecoverable,
 } from '../autonomyPolicy';
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
-import { parseLintOutput } from '../lintService';
 import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -606,11 +605,6 @@ export async function editFile(
     });
     await ctx.emitRuntime(existedBefore[normalized] ? 'file.updated' : 'file.created', {
       path: normalized,
-    });
-    await ctx.emit({
-      type: 'lint_errors',
-      filePath: normalized,
-      errors: parseLintOutput(preview.afterContent, normalized),
     });
   }
 

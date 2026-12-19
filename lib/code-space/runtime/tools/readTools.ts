@@ -28,7 +28,8 @@ import {
   isAutonomyPolicyFailureRecoverable,
 } from '../autonomyPolicy';
 import { clipHeadTail } from '../outputClip';
-import { parseLintOutput } from '../lintService';
+import { filterDiagnosticsToFiles, parseLintOutput } from '../lintService';
+import { ValidationRunner } from '../validationRunner';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { RegexLineMatcher } from './regexLineMatcher';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
@@ -835,22 +836,45 @@ export async function grepArtifactTool(
   return { content: clip(rendered || `No matches for "${pattern}" in ${artifact.artifactId}.`) };
 }
 
-export function readLints(
+export async function readLints(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,
-): ToolExecutionResult {
+): Promise<ToolExecutionResult> {
   const files = Array.isArray(call.input.files)
     ? call.input.files.map(String)
     : [...ctx.ledger.keys()];
-  const diagnostics = parseLintOutput(str(call.input.output), files[0]);
+  let output = str(call.input.output);
+  const ran: string[] = [];
+  if (!output) {
+    // No output was supplied: run the project's own lint and typecheck commands, as the validation step does.
+    const commands = (await new ValidationRunner().detectValidationCommands(ctx.root, files)).filter(
+      (command) => command.kind === 'lint' || command.kind === 'typecheck',
+    );
+    if (!commands.length) {
+      return { content: 'No lint or typecheck command was found in this project (no "lint" or "typecheck" script). Pass the output of a command you ran as `output` to parse it.' };
+    }
+    const chunks: string[] = [];
+    for (const command of commands) {
+      const result = await ctx.terminal.run(command, ctx.root, ctx.signal);
+      ran.push(`${result.command} [${result.status}]`);
+      chunks.push(result.output);
+    }
+    output = chunks.join('\n');
+  }
+  const diagnostics = filterDiagnosticsToFiles(parseLintOutput(output, files[0]), files, ctx.root);
   void ctx.emit({ type: 'lint_errors', filePath: files[0] || 'workspace', errors: diagnostics });
+  const ranLine = ran.length ? `Ran: ${ran.join('; ')}\n` : '';
+  const scope = files.length ? ` for ${files.length} file${files.length === 1 ? '' : 's'}` : '';
   return {
     content: diagnostics.length
-      ? diagnostics
-          .map((item) => `${item.file}:${item.line}:${item.col} ${item.severity} ${item.message}`)
-          .join('\n')
-      : 'No lint diagnostics parsed.',
+      ? ranLine +
+        diagnostics
+          .slice(0, 200)
+          .map((item) => `${item.file}:${item.line}:${item.col} ${item.severity} ${item.message}${item.rule ? ` [${item.rule}]` : ''}`)
+          .join('\n') +
+        (diagnostics.length > 200 ? `\n… ${diagnostics.length - 200} more` : '')
+      : `${ranLine}No lint or type diagnostics${scope}.`,
   };
 }
 

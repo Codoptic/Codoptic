@@ -542,3 +542,14 @@ Decision: a run stops only when the user presses Stop. A dropped connection (clo
 
 The Codex audit says edit matching is exact-only. That is wrong. `lib/code-space/agent/editBlocks.ts` `findFuzzySearch` tries unicode folding, trailing whitespace, indentation and whitespace-run tiers after an exact match, and each tier must find exactly one window or it refuses. The OpenCode and code-intelligence audits are right.
 
+## Lint diagnostics (peer list, `lint_errors` and `read_lints`)
+
+- **Junk emission (fixed).** `edit_file` emitted a `lint_errors` event built by parsing the edited file's own source as if it were lint output. It never held real diagnostics, and nothing in the UI read it. Removed.
+- **`read_lints` (fixed).** It only parsed text the model pasted in, so with no argument it returned "No lint diagnostics parsed." and looked like a clean result. With no `output`, it now runs the project's own `lint` and `typecheck` scripts through the terminal runner, parses the result, and keeps only diagnostics for the files asked about (default: files edited this run). A project with neither script gets a plain "no command found" message, not a clean result.
+- **Parsers.** eslint unix and stylish formats and tsc's `file(line,col): error TSnnnn:` format; ANSI colour codes are stripped; paths match whether printed absolute or relative. Tests: `lintService.test.ts`, `readLints.test.ts`.
+- **Not done.** Per-edit diagnostics (run a checker after each edit and feed the result back) belong to the post-edit tools and LSP step of the parity build.
+
+## Run-limit notice (subagent, reviewed)
+
+When a run is refused for lack of a slot, the agent panel lists the runs holding the slots with a Stop button for each (`ActiveRunsNotice`, `fetchActiveRuns`). The refusal prefix is one shared constant (`runLimitMessage.ts`) so the runtime and the panel cannot drift. Built by a haiku subagent in its own worktree, reviewed line by line, cherry-picked.
+

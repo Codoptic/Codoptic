@@ -173,11 +173,15 @@ describe('selecting sessions to reattach', () => {
     expect(selectReattachCandidates([staleCursor], new Set())[0]?.lastEventId).toBe('0');
   });
 
-  it('follows an interrupted session again only when the user asks (Try again), and only if it lost its connection', () => {
+  it('follows a session that lost its connection again on page load, once, and on request after that', () => {
     const lost = inFlightSession({ status: 'interrupted', runtimeStatus: undefined, connectionLost: true, runCursor: { runId: 'run-1', sequence: 7 } });
-    expect(selectReattachCandidates([lost], new Set())).toEqual([]);
-    expect(selectReattachCandidates([lost], new Set(), new Set([lost.id]))).toEqual([{ session: lost, runId: 'run-1', lastEventId: '7' }]);
-    // A forced id never revives a session that did not lose its connection (the server said the run is gone).
+    expect(isInFlightSession(lost)).toBe(true);
+    // A reload follows it again by itself, from the last event seen.
+    expect(selectReattachCandidates([lost], new Set())).toEqual([{ session: lost, runId: 'run-1', lastEventId: '7' }]);
+    // Already tried this page load: only Try again (forced) follows it again.
+    expect(selectReattachCandidates([lost], new Set([lost.id]))).toEqual([]);
+    expect(selectReattachCandidates([lost], new Set([lost.id]), new Set([lost.id]))).toEqual([{ session: lost, runId: 'run-1', lastEventId: '7' }]);
+    // A forced id never revives a session the server said is gone (no flag).
     const gone = inFlightSession({ status: 'interrupted', runtimeStatus: undefined, runCursor: { runId: 'run-1', sequence: 7 } });
     expect(selectReattachCandidates([gone], new Set(), new Set([gone.id]))).toEqual([]);
     // Nor a session that moved on (a new message, a finished run).

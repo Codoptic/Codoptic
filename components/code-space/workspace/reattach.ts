@@ -20,6 +20,8 @@ export function latestRunId(session: CodeSpaceAgentSession): string | null {
  */
 export function isInFlightSession(session: CodeSpaceAgentSession): boolean {
   if (session.archived) return false;
+  // The page lost its connection to a run that may still be going: follow it again (a reload, or Try again).
+  if (session.status === 'interrupted' && session.connectionLost) return true;
   if (IN_FLIGHT_SESSION_STATUSES.includes(session.status)) return true;
   if (SETTLED_STATUSES.includes(session.status)) return false;
   return session.runtimeStatus === 'running';

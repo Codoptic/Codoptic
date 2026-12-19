@@ -566,7 +566,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'read_lints',
-    description: 'Parse lint/typecheck output into diagnostics for recently edited files.',
+    description: 'Run the project\'s lint and typecheck commands and list the diagnostics for the files you changed (or pass `output` of a command you ran to parse it).',
     inputSchema: {
       type: 'object',
       properties: {
