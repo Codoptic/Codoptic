@@ -927,7 +927,8 @@ const planThenBuild: BenchTask = {
   mode: 'plan',
   prompt: [
     'Plan a per-client rate limit for handle() in src/handler.mjs. Requirements:',
-    '- At most 5 requests per clientId in any rolling 60 seconds. The sixth gets status 429 and a retry-after header in whole seconds.',
+    '- At most 5 requests per clientId in any rolling 60 seconds. A request that arrives exactly 60 seconds after the oldest counted request is allowed again.',
+    '- The sixth gets status 429 and a response header named retry-after (lowercase) whose value is whole seconds.',
     '- /health is never limited.',
     '- handle(request, options) takes options.now (milliseconds since the epoch) so tests can control time; keep that signature.',
     'Write the implementation plan as the plan artifact. Do not change any code in this turn.',
