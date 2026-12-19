@@ -278,6 +278,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         cwd: { type: 'string', description: 'Folder to run in, relative to the project root.' },
         timeoutMs: { type: 'number', description: 'Default 120000, max 600000.' },
         background: { type: 'boolean', description: 'Run without waiting (dev servers, watchers); read output with job_output.' },
+        escalateSandbox: { type: 'boolean', description: 'Only after a SANDBOX_DENIED result: run this one command outside the shell sandbox. The person is asked to approve it first.' },
       },
       required: ['command'],
     },

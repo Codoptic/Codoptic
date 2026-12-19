@@ -1,3 +1,4 @@
+import { isProtectedWritePath } from '../protectedPaths';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,5 +71,14 @@ describe('writes to protected files need approval (audit SK-1)', () => {
     const result = await new ToolExecutor().execute(createFiles([{ path: 'src/note.txt', content: 'hello' }]), makeContext('full_access_local'));
     expect(result.isError).not.toBe(true);
     expect(await readFile(path.join(tmpDir, 'src', 'note.txt'), 'utf8')).toBe('hello');
+  });
+});
+
+describe('git hooks and config (shell sandbox decision)', () => {
+  it('need approval at any autonomy, like the other files that run later', () => {
+    expect(isProtectedWritePath('.git/hooks/pre-commit')).toBe(true);
+    expect(isProtectedWritePath('sub/.git/config')).toBe(true);
+    expect(isProtectedWritePath('.git/HEAD')).toBe(false);
+    expect(isProtectedWritePath('docs/git/hooks.md')).toBe(false);
   });
 });

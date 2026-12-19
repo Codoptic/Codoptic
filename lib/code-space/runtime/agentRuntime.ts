@@ -14,7 +14,7 @@ import { classifyCodeSpaceIntent } from '@/lib/code-space/core';
 import { loadKnowledgeGraph, knowledgeGraphSignals } from './knowledgeGraph';
 import { ContextGraphEngine, type ContextAttachment } from './contextGraphEngine';
 import { assessContextSufficiency } from './workflowPolicy';
-import { classifySandboxError, formatSandboxDenied } from './sandboxRuntime';
+import { classifySandboxError, formatSandboxDenied, sandboxStatus } from './sandboxRuntime';
 import { clearSessionApprovals } from './pendingToolApproval';
 import { InstructionLoader } from './instructionLoader';
 import { PlanningEngine } from './planningEngine';
@@ -177,6 +177,9 @@ export class AgentRuntime implements RuntimeHost {
     try {
       await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
       await emitRuntime('run.started', { projectName: request.projectName });
+      // Say what protects the shell, so nobody has to guess on a system where it cannot be applied.
+      const sandbox = sandboxStatus();
+      await emit({ type: 'agent_status', status: { id: `status:${runId}:sandbox`, title: sandbox.summary, phase: 'setup', status: sandbox.active ? 'success' : 'warning', createdAt: Date.now() } });
       await setPhase('classifying');
       const intents = classifyCodeSpaceIntent(prompt);
       await emitTool(emit, emitRuntime, 'classify_task', { mode, intents }, async () => ({

@@ -10,7 +10,7 @@ import { buildStablePrefix } from '../contextAssembler';
 import { applyLayeredCompact } from '../compactionEngine';
 import { buildCleanCriticPrompt } from '../cleanCritic';
 import { modelForRole, shouldSwitchModel } from '../roleRouting';
-import { wrapSandboxedCommand } from '../sandboxRuntime';
+import { seatbeltWorks, wrapSandboxedCommand } from '../sandboxRuntime';
 import { parseMcpToolName, shouldUseToolSearch } from '../mcpRuntime';
 import { McpManager } from '../mcp/manager';
 import { enqueueSteer, drainSteerQueue } from '../steerQueue';
@@ -314,7 +314,8 @@ describe('ledger-steered harness', () => {
     expect(wrapSandboxedCommand('node', ['-e', '1'], tmpDir).command).toBe('node');
     process.env.CODE_SPACE_SANDBOX = '1';
     const wrapped = wrapSandboxedCommand('node', ['-e', '1'], tmpDir);
-    if (process.platform === 'darwin') expect(wrapped.command).toBe('sandbox-exec');
+    // Seatbelt cannot start inside another sandbox, in which case commands run unwrapped (and the run says so).
+    if (process.platform === 'darwin' && seatbeltWorks()) expect(wrapped.command).toBe('sandbox-exec');
     else expect(wrapped.command).toBe('node');
     if (previous === undefined) delete process.env.CODE_SPACE_SANDBOX;
     else process.env.CODE_SPACE_SANDBOX = previous;

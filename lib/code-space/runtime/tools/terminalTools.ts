@@ -1,3 +1,4 @@
+import { formatSandboxDenied, looksSandboxDenied, sandboxEnabled } from '../sandboxRuntime';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
@@ -150,6 +151,13 @@ export async function runCommand(
     const parked = await host.parkApproval(call, ctx, 'run_command', reason);
     if (parked) return parked;
   }
+  // Running outside the sandbox is the agent's request after a SANDBOX_DENIED. Full access grants it at once; below
+  // that the person approves it, and the card says what is being asked.
+  const escalate = call.input.escalateSandbox === true && sandboxEnabled();
+  if (escalate && ctx.autonomy !== 'full_access_local') {
+    const parked = await host.parkApproval(call, ctx, 'run_command', 'Run this command outside the shell sandbox, which can write anywhere your user can');
+    if (parked) return parked;
+  }
 
   const timeoutMs = typeof call.input.timeoutMs === 'number' ? call.input.timeoutMs : typeof call.input.timeout === 'number' ? call.input.timeout : 120_000;
   const command: TerminalCommand = {
@@ -208,7 +216,7 @@ export async function runCommand(
   });
   let ran;
   try {
-    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true });
+    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined });
   } finally {
     live.finish();
   }
@@ -248,8 +256,12 @@ export async function runCommand(
       : result.timedOut
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
         : `Exit code ${result.exitCode ?? 'unknown'}`;
+  const denied = sandboxEnabled() && !escalate && result.status === 'failed' && looksSandboxDenied(result.output);
+  const sandboxNote = denied
+    ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person is asked first. Otherwise change it to write inside the project.`
+    : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed',
     recoverable:

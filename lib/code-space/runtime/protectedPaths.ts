@@ -16,6 +16,8 @@ const PROTECTED: RegExp[] = [
   /(^|\/)\.?mcp\.json$/i,
   // Command hooks: a hook runs a program on every tool call once the user trusts it (audit H-02, T-H4).
   /(^|\/)\.agent\/hooks\.json$/i,
+  // Git hooks run on the next commit, outside any sandbox, and the config can point git at a program (parity audit).
+  /(^|\/)\.git\/(hooks(\/|$)|config$)/i,
 ];
 
 /**

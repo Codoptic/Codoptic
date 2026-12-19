@@ -71,7 +71,7 @@ export function stripAnsi(text: string): string {
 const ORPHAN_PIPE_GRACE_MS = 500;
 
 export class TerminalRunner {
-  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean } = {}): Promise<TerminalRunResult> {
+  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean } = {}): Promise<TerminalRunResult> {
     return this.runStreaming(command, root, undefined, signal, options);
   }
 
@@ -80,7 +80,7 @@ export class TerminalRunner {
     root: string,
     onChunk?: (chunk: TerminalChunk) => void | Promise<void>,
     signal?: AbortSignal,
-    options: { allowRisky?: boolean } = {},
+    options: { allowRisky?: boolean; sandbox?: boolean } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
     const displayCommand = command.display ?? formatCommand(command);
@@ -135,7 +135,8 @@ export class TerminalRunner {
     return new Promise<TerminalRunResult>((resolve) => {
       const isGit = path.basename(command.command).replace(/\.exe$/i, '') === 'git';
       const args = isGit ? hardenGitArgs(command.args) : command.args;
-      const sandboxed = wrapSandboxedCommand(command.command, args, root);
+      // `sandbox: false` is an approved escalation: this one command runs outside the sandbox.
+      const sandboxed = wrapSandboxedCommand(command.command, args, root, { disabled: options.sandbox === false });
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
         env: scrubbedChildEnv(process.env, isGit ? HARDENED_GIT_ENV : {}),
