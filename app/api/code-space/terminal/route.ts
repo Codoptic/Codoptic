@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { TerminalRunner } from '@/lib/code-space/runtime/terminalRunner';
 import { guardPath } from '@/lib/security/pathGuard';
+import { decideShellCommand } from '@/lib/code-space/runtime/shell/policy';
+import { isRiskyTerminalCommand } from '@/lib/code-space/runtime/terminalPolicy';
 
 const Body = z.object({
   rootPath: z.string().min(1),
@@ -40,6 +42,21 @@ export async function POST(req: Request) {
   const cwdPath = cwd ? guardPath(cwd) : null;
   if (cwdPath && !cwdPath.ok) {
     return NextResponse.json({ error: cwdPath.reason ?? 'The requested cwd is not allowed' }, { status: 400 });
+  }
+
+  // The route is reachable with the API token, so every command gets the agent's shell policy:
+  // blocked commands are refused, and anything that needs approval is returned for the user to approve.
+  const line = [command, ...args].map((part) => `'${part.replace(/'/g, "'\\''")}'`).join(' ');
+  const judged = decideShellCommand(line, { root: guarded.resolved, cwd: cwdPath?.resolved ?? guarded.resolved });
+  if (judged.verdict === 'deny') {
+    return NextResponse.json({ error: 'Command refused by the shell policy.', reasons: judged.reasons }, { status: 403 });
+  }
+  const risky = isRiskyTerminalCommand({ kind: 'shell', command, args, reason: '' }, { modelIssued: true });
+  if (judged.verdict === 'ask' || risky) {
+    return NextResponse.json(
+      { error: 'approval_required', reasons: judged.reasons.length ? judged.reasons : ['needs approval: this command is risky'] },
+      { status: 409 },
+    );
   }
 
   // Motivation vs Logic: terminal execution is the agent's escape hatch for repo discovery,

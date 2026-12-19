@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
 import { resolveCodeSpaceChild, isRealPathInside } from '@/lib/code-space/runtime/filePaths';
+import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
 
 export const runtime = 'nodejs';
 
@@ -116,6 +117,9 @@ export async function POST(req: Request) {
   if (!(await isRealPathInside(resolved.root, resolved.child))) {
     return NextResponse.json({ error: 'File path resolves outside the project root (symlink).' }, { status: 400 });
   }
+  if (mutating && isProtectedWriteTarget(resolved.rel)) {
+    return NextResponse.json({ error: `Writes to ${resolved.rel} are refused: it is version-control or credential storage.` }, { status: 403 });
+  }
 
   if (parsed.data.action === 'read') {
     try {
@@ -158,6 +162,9 @@ export async function POST(req: Request) {
   if (parsed.data.action === 'rename' || parsed.data.action === 'duplicate') {
     const target = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.nextPath, { allowRoot: false });
     if (!target.ok) return NextResponse.json({ error: target.error }, { status: 400 });
+    if (isProtectedWriteTarget(target.rel)) {
+      return NextResponse.json({ error: `Writes to ${target.rel} are refused: it is version-control or credential storage.` }, { status: 403 });
+    }
     if (!(await isRealPathInside(target.root, target.child))) {
       return NextResponse.json({ error: 'Target path resolves outside the project root (symlink).' }, { status: 400 });
     }

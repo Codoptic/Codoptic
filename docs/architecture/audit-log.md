@@ -12,10 +12,10 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| API-1 | Systemic: `/api` routes are gated by one per-launch token; no handler checks user, session or project ownership | open: design decision, needs the user (AskUserQuestion pending) |
-| API-2 | `terminal/route.ts`: `bash -c` runs unapproved (shells flagged only when model-issued) | open: needs the terminal policy applied to the route |
-| API-3 | `terminal/sessions/route.ts`: interactive shell in any guarded root, no policy check | open: same design decision as API-1 |
-| API-4 | `files/route.ts`: write, delete, rename take a `rootPath` bound to no project (any home subfolder) | open: same design decision as API-1 (UNVERIFIED at runtime) |
+| API-1 | Systemic: `/api` routes are gated by one per-launch token; no handler checks user, session or project ownership | fixed under the local-only decision: policy on the terminal and file routes, loopback enforced (docs/architecture/local-only-deployment.md) |
+| API-2 | `terminal/route.ts`: `bash -c` runs unapproved (shells flagged only when model-issued) | fixed (test): the terminal route applies the shell policy and returns 409 for risky commands |
+| API-3 | `terminal/sessions/route.ts`: interactive shell in any guarded root, no policy check | accepted under the local-only decision: the interactive terminal is the user's own (local-only-deployment.md) |
+| API-4 | `files/route.ts`: write, delete, rename take a `rootPath` bound to no project (any home subfolder) | fixed (test): writes into .git and credential folders are refused; ~/Library roots are refused |
 | SEC-1 | `read_file` and `search_text` followed a symlink named `notes.txt -> .env` and returned the secret | fixed (test) |
 | SEC-2 | `.git/`, `.ssh/`, `.aws/`, `.gnupg/` were readable by `read_file` | fixed (test) |
 | AUT-1 | Unrecognised `CODE_SPACE_MAX_AUTONOMY` (a typo) fell back to `full_access_local` | fixed (test); changed a previously tested decision, now fails closed to `suggest_only` |
@@ -25,7 +25,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | API-7 | No request-body size cap on agent, patches, files, steer routes | open (UNVERIFIED: Next default cap) |
 | API-8 | Raw Node errors with absolute paths returned (files, project file routes) | open |
 | API-9 | `projects/[projectId]/tree` containment is lexical only; `assets` serves SVG same-origin without CSP | open |
-| API-10 | Object-level checks missing on runs, sessions, tool-calls ids | open: same design decision as API-1 |
+| API-10 | Object-level checks missing on runs, sessions, tool-calls ids | accepted under the local-only decision: no per-user ownership; revisit before any multi-user mode |
 
 ### Search and read
 

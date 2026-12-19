@@ -7,6 +7,17 @@ const FORBIDDEN_NAMES = ['.ssh', '.aws', '.config', '.gnupg', '.kube', '.docker'
 /** Credential folders that no project legitimately contains, so they are refused as children too. */
 export const CREDENTIAL_FOLDERS = ['.ssh', '.aws', '.gnupg', '.kube', '.azure', '.gcloud', '.password-store'];
 
+/**
+ * Writes the Code Space API refuses under any project: version-control internals and credential
+ * folders. Editing a project file, including a local .env, stays allowed (the user's own editor).
+ */
+export function isProtectedWriteTarget(relativePath: string): boolean {
+  return relativePath
+    .split('/')
+    .filter(Boolean)
+    .some((segment) => segment === '.git' || CREDENTIAL_FOLDERS.includes(segment));
+}
+
 export interface PathGuardResult {
   ok: boolean;
   resolved: string;
@@ -74,6 +85,13 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean; allow
       if (segments.length < 2) {
         return { ok: false, resolved, reason: 'Path is too shallow' };
       }
+    }
+    // ~/Library holds launch agents, keychains and app state, so no project root may sit under it.
+    // iCloud Drive projects live under ~/Library/Mobile Documents and stay allowed.
+    const libraryRoot = path.join(realOrSelf(os.homedir()), 'Library');
+    const realCandidate = realOrSelf(resolved);
+    if (isInside(libraryRoot, realCandidate) && !isInside(path.join(libraryRoot, 'Mobile Documents'), realCandidate)) {
+      return { ok: false, resolved, reason: 'Folders under ~/Library are blocked, except iCloud Drive projects.' };
     }
     if (!opts.allowBroad) {
       // A project root equal to (or above) the home directory exposes every dotfile and credential in it.

@@ -5,9 +5,9 @@
   "description": "Open-source, locally runnable diagram-as-code editor and agentic repo explorer inspired by Eraser.",
   "license": "MIT",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1",
+    "dev": "node scripts/local-server.mjs dev -H 127.0.0.1",
     "build": "next build",
-    "start": "next start -H 127.0.0.1",
+    "start": "node scripts/local-server.mjs start -H 127.0.0.1",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
