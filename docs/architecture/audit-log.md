@@ -318,3 +318,18 @@ Limits of this step:
 - `tool_search` returns at most twenty MCP matches and truncates each description to 120 characters.
 - The hook report is one event per run. A repository's hooks file is not re-read mid-run.
 
+### Provider tool-name codec (Phase 5)
+
+Tests: `lib/agent/providers/__tests__/toolNames.test.ts` (9) and `toolNamesWiring.test.ts` (2, records the real request through the Anthropic entry point).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| P5-1 | Providers accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`. An MCP name with a dot, or one over 64 characters, is rejected by the provider. | fixed (test): the name sent is encoded (readable prefix plus a SHA-256 digest, at most 64 characters). Names that already fit are unchanged. |
+| P5-2 | The model's answer carries the encoded name, and the executor needs the original. | fixed (test): the codec decodes tool calls, stream name deltas and the final turn. Names the codec did not encode pass through, so the executor still refuses them. |
+| P5-3 | Two different originals could share an encoded name and run the wrong tool. | fixed (test): the call is refused with a collision error. |
+
+Limits of this step:
+
+- The codec is stateless and rebuilt for each call, from the names offered and the names in the history. Nothing is stored across runs.
+- Only the Anthropic entry point has a wiring test. The other providers receive the same encoded names through the same entry point, but no test checks their request bodies.
+

@@ -10,6 +10,7 @@ import { NvidiaProvider } from './nvidia';
 import { OpenRouterProvider } from './openrouter';
 import { FreeRouterProvider } from './freerouter';
 import { FallbackProvider, freeRouterToNimModel } from './fallback';
+import { prepareToolNames } from './toolNames';
 import { collectPoolKeys, codopticEnv, POOL_PREFIXES } from './keyPool';
 import { getProviderFastModel } from '../utils/provider-models';
 export { resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint, PROVIDER_POOL } from './credentials';
@@ -208,18 +209,20 @@ export async function chatTurnWithTools(
   if (!provider.chatWithTools) {
     throw new Error(`Provider ${session.id} does not support tool-calling.`);
   }
-  return withRetry(
+  const names = prepareToolNames(tools, messages);
+  const turn = await withRetry(
     () =>
       provider.chatWithTools!({
         model: session.model,
-        messages,
-        tools,
+        messages: names.messages,
+        tools: names.tools,
         toolChoice: opts.toolChoice,
         maxTokens: opts.maxTokens ?? session.maxTokens,
         signal: opts.signal,
       }),
     { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session) },
   );
+  return names.decodeTurn(turn);
 }
 
 export async function* chatTurnWithToolsStream(
@@ -239,10 +242,11 @@ export async function* chatTurnWithToolsStream(
     temperature: session.temperature,
     maxTokens: session.maxTokens,
   });
+  const names = prepareToolNames(tools, messages);
   const params = {
     model: session.model,
-    messages,
-    tools,
+    messages: names.messages,
+    tools: names.tools,
     toolChoice: opts.toolChoice,
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
@@ -253,7 +257,7 @@ export async function* chatTurnWithToolsStream(
     try {
       for await (const event of provider.chatWithToolsStream(params)) {
         if (event.type !== 'status') emitted = true;
-        yield event;
+        yield names.decodeEvent(event);
       }
       return;
     } catch (err) {
