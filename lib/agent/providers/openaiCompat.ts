@@ -14,9 +14,11 @@ interface OpenAIToolCall {
   function?: { name?: string; arguments?: string };
 }
 
+type OpenAIContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
 interface OpenAIMessageOut {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | OpenAIContentPart[] | null;
   tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
   tool_call_id?: string;
 }
@@ -89,6 +91,18 @@ export function buildOpenAIToolMessages(messages: ChatMessage[]): OpenAIMessageO
           role: 'tool',
           tool_call_id: result.toolCallId,
           content: result.isError ? `ERROR: ${result.content}` : result.content,
+        });
+      }
+      // A tool message holds text only in this API. Pictures go in a user message after all the tool answers, which
+      // must stay together right behind the assistant turn that asked.
+      for (const result of results) {
+        if (!result.images?.length) continue;
+        out.push({
+          role: 'user',
+          content: [
+            { type: 'text', text: `The tool result above returned this image (${result.content.slice(0, 200)}):` },
+            ...result.images.map((image): OpenAIContentPart => ({ type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.data}` } })),
+          ],
         });
       }
       continue;

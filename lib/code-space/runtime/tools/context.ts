@@ -1,4 +1,5 @@
 import type { McpManager } from '../mcp/manager';
+import type { ToolImage } from '@/lib/agent/providers/types';
 import { type FileCheckpoint } from '../checkpointManager';
 import type { DiskSkill } from '../skillFormat';
 import { type AutonomyLevel } from '@/lib/code-space/domain';
@@ -33,6 +34,8 @@ export interface ToolExecutionResult {
   command?: string;
   artifactId?: string;
   parked?: boolean;
+  /** Pictures for a model that takes images (read_file on a screenshot). */
+  images?: ToolImage[];
 }
 
 export interface RecoverableToolFailure {
@@ -63,6 +66,8 @@ export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void
 export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
 
 export interface CodeAgentContext {
+  /** The run's model takes pictures in tool results (set once per run from its provider and model). read_file attaches an image only when true. */
+  imageInput?: boolean;
   /** Folder rules shown so far, keyed by file, so a compaction can reload them (audit M-07). */
   nestedRuleTexts?: Map<string, string>;
   /** Skills loaded from disk for this run, already gated by workspace trust (skills.md Phase 1). */

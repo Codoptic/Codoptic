@@ -20,6 +20,7 @@ import type {
 } from './types';
 import { isRotatableFailure } from './keyPool';
 import { NVIDIA_NIM_DEFAULT_MODEL } from './nvidia';
+import { modelAcceptsImages } from './vision';
 import { getProviderFastModel } from '../utils/provider-models';
 
 export interface FallbackLink {
@@ -108,7 +109,7 @@ export class FallbackProvider implements Provider {
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
     return this.run(params.model, (link, model) => {
       if (!link.provider.chatWithTools) throw new Error(`${link.provider.id} has no tool calling`);
-      return link.provider.chatWithTools({ ...params, model: link.mapModel(model) });
+      return link.provider.chatWithTools(forLink(link, { ...params, model }));
     });
   }
 
@@ -183,8 +184,22 @@ export class FallbackProvider implements Provider {
   }
 }
 
+/** The call for one link: its own model, and no pictures when that model cannot take them (it would reject the request). */
+function forLink(link: FallbackLink, params: ChatWithToolsParams): ChatWithToolsParams {
+  const model = link.mapModel(params.model);
+  if (modelAcceptsImages(link.provider.id, model) || !params.messages.some((message) => message.toolResults?.some((result) => result.images))) {
+    return { ...params, model };
+  }
+  const messages = params.messages.map((message) =>
+    message.toolResults?.some((result) => result.images)
+      ? { ...message, toolResults: message.toolResults.map(({ images: _images, ...result }) => result) }
+      : message,
+  );
+  return { ...params, model, messages };
+}
+
 async function* streamOf(link: FallbackLink, params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
-  const mapped = { ...params, model: link.mapModel(params.model) };
+  const mapped = forLink(link, params);
   if (link.provider.chatWithToolsStream) {
     yield* link.provider.chatWithToolsStream(mapped);
     return;

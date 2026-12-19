@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import type { ToolImage } from '@/lib/agent/providers/types';
 import { clip } from './shared';
 
 /**
@@ -65,6 +66,77 @@ export interface RichReadResult {
   content: string;
   isError?: boolean;
   recoverable?: boolean;
+  /** The picture itself, for a model that takes images. */
+  images?: ToolImage[];
+}
+
+/** The longest side a model needs: larger pictures are shrunk to this (Anthropic and OpenAI resize to about this anyway). */
+export const IMAGE_MAX_EDGE = 1568;
+/** The most raw bytes sent as one picture (about 5 MB once base64-encoded, the smallest provider limit). */
+const IMAGE_MAX_SEND_BYTES = 3.5 * 1024 * 1024;
+/** Beyond this the file is not even loaded. */
+export const IMAGE_MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** Without a way to shrink it, a picture can still go as it is up to this side (the providers' own cap is 8000). */
+const IMAGE_MAX_PASS_EDGE = 8000;
+
+function sniffMediaType(bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | null {
+  const ascii = (offset: number, length: number) => String.fromCharCode(...bytes.slice(offset, offset + length));
+  if (bytes.length > 8 && bytes[0] === 0x89 && ascii(1, 3) === 'PNG') return 'image/png';
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (bytes.length > 6 && ascii(0, 3) === 'GIF') return 'image/gif';
+  if (bytes.length > 12 && ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+/** Shrinks to fit IMAGE_MAX_EDGE with sharp when this install has it. Null when it is missing or cannot read the file. */
+async function shrinkImage(bytes: Buffer, mediaType: string): Promise<{ bytes: Buffer; mediaType: string; width: number; height: number } | null> {
+  try {
+    const sharp = (await import('sharp')).default;
+    const base = () => sharp(bytes, { failOn: 'none' }).rotate().resize({ width: IMAGE_MAX_EDGE, height: IMAGE_MAX_EDGE, fit: 'inside', withoutEnlargement: true });
+    const keepsAlpha = mediaType === 'image/png' || mediaType === 'image/gif' || mediaType === 'image/webp';
+    let out = await (keepsAlpha ? base().png({ compressionLevel: 9 }) : base().jpeg({ quality: 85 })).toBuffer({ resolveWithObject: true });
+    let type = keepsAlpha ? 'image/png' : 'image/jpeg';
+    if (out.data.length > IMAGE_MAX_SEND_BYTES) {
+      // A busy screenshot can stay large as PNG; JPEG is the way to fit it.
+      out = await base().flatten({ background: '#ffffff' }).jpeg({ quality: 70 }).toBuffer({ resolveWithObject: true });
+      type = 'image/jpeg';
+    }
+    if (out.data.length > IMAGE_MAX_SEND_BYTES) return null;
+    return { bytes: out.data, mediaType: type, width: out.info.width, height: out.info.height };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * read_file on an image for a model that takes images: the picture itself, shrunk to what a model can use, with its
+ * facts in the text. Anything that cannot be sent (not a PNG/JPEG/GIF/WebP, too big, unreadable) gets the plain
+ * description instead, so the call never fails because of the picture.
+ */
+export async function loadImageForModel(abs: string, rel: string, visionAvailable: boolean): Promise<RichReadResult> {
+  const described = () => describeImage(abs, rel, visionAvailable);
+  const info = await fs.stat(abs);
+  if (info.size > IMAGE_MAX_FILE_BYTES) {
+    const base = await described();
+    return { content: `${base.content}\nThe file is too large to send (limit ${formatBytes(IMAGE_MAX_FILE_BYTES)}).` };
+  }
+  const bytes = await fs.readFile(abs);
+  const mediaType = sniffMediaType(bytes);
+  const size = imageSize(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  if (!mediaType || !size) return described();
+  const type = IMAGE_TYPES[path.extname(abs).toLowerCase()] ?? 'image';
+  const facts = `${rel} is a ${type} image, ${size.width} x ${size.height} pixels, ${formatBytes(info.size)}.`;
+  const longest = Math.max(size.width, size.height);
+  let sent: { bytes: Buffer; mediaType: string; width: number; height: number } = { bytes, mediaType, width: size.width, height: size.height };
+  if (longest > IMAGE_MAX_EDGE || bytes.length > IMAGE_MAX_SEND_BYTES) {
+    const shrunk = await shrinkImage(bytes, mediaType);
+    if (shrunk) sent = shrunk;
+    else if (longest > IMAGE_MAX_PASS_EDGE || bytes.length > IMAGE_MAX_SEND_BYTES) {
+      return { content: `${facts}\nIt is too large to send as it is and cannot be shrunk here, so it is not attached. ${(await described()).content.split('\n').slice(1).join('\n')}`.trim() };
+    }
+  }
+  const scaled = sent.width !== size.width || sent.height !== size.height ? ` It is shown at ${sent.width} x ${sent.height} (reduced to fit).` : '';
+  return { content: `${facts}${scaled}\nThe picture is attached to this result.`, images: [{ mediaType: sent.mediaType, data: sent.bytes.toString('base64') }] };
 }
 
 export async function describeImage(abs: string, rel: string, visionAvailable: boolean): Promise<RichReadResult> {

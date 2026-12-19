@@ -8,7 +8,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'read_file',
     description:
-      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. A .ipynb notebook is rendered as numbered cells with their outputs (use startCell/endCell to page through cells). A .pdf is read as text on this machine, page by page (pages: "3", "2-5"; the first 10 pages by default, at most 20 per call). An image returns its type and size; use analyze_image to look at it. Read a file before editing it. Call it for several files in one turn when you need them all.',
+      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. A .ipynb notebook is rendered as numbered cells with their outputs (use startCell/endCell to page through cells). A .pdf is read as text on this machine, page by page (pages: "3", "2-5"; the first 10 pages by default, at most 20 per call). An image (png, jpg, gif, webp) comes back as the picture itself when your model can see images, shrunk to fit; otherwise it returns its type and size, and analyze_image looks at it for you. Read a file before editing it. Call it for several files in one turn when you need them all.',
     inputSchema: {
       type: 'object',
       properties: {

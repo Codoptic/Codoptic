@@ -22,7 +22,7 @@ import {
   findSavedArtifact,
 } from '@/lib/code-space/agent/artifacts';
 import { traceDependencyEdges } from '../dependencyTrace';
-import { describeImage, isImagePath, isPdfPath, readPdf } from './richRead';
+import { describeImage, isImagePath, isPdfPath, loadImageForModel, readPdf } from './richRead';
 import { freeRouterConfigured } from '@/lib/agent/freerouter/client';
 import { refreshIndex } from '../symbols/store';
 import { renderRepoMap } from '../symbols/render';
@@ -145,14 +145,17 @@ export async function readFile(
       recoverable: true,
     };
   }
-  // A PDF or an image is not text. Read a PDF's text here on this machine, and describe an image without sending it anywhere.
+  // A PDF or an image is not text. A PDF's text is read here on this machine. An image goes to the model as a picture when
+  // the model takes images (ctx.imageInput), and is described in words otherwise.
   if (isPdfPath(normalized) || isImagePath(normalized)) {
     const absolute = await resolveWorkspacePath(ctx.root, target);
     if (!absolute) return { content: `Cannot read ${target}: it is outside the project or does not exist.`, isError: true, recoverable: true };
     await ctx.emitRuntime('file.read', { path: target });
     const result = isPdfPath(normalized)
       ? await readPdf(absolute, normalized, call.input.pages, freeRouterConfigured())
-      : await describeImage(absolute, normalized, freeRouterConfigured());
+      : ctx.imageInput
+        ? await loadImageForModel(absolute, normalized, freeRouterConfigured())
+        : await describeImage(absolute, normalized, freeRouterConfigured());
     return result;
   }
   // Overlay: if this run already proposed (but did not write) changes to this file, serve the

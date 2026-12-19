@@ -1,6 +1,7 @@
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
+import { modelAcceptsImages } from '@/lib/agent/providers/vision';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
@@ -141,6 +142,9 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 /** Fractions of the hard limit a request is shrunk to after each overflow (audit H5). */
 const OVERFLOW_SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
 
+/** Pictures kept in the thread at once. */
+const MAX_IMAGES_IN_THREAD = 3;
+
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
@@ -191,6 +195,8 @@ export class CodeAgentLoop {
       for (let index = 0; index < count; index += 1) opts.budget.charge('edit_file');
     };
     ctx.mutationBudgetExhausted = () => opts.budget.mutationBudgetExhausted();
+    // read_file attaches a picture only when this run's model can take one.
+    ctx.imageInput = modelAcceptsImages(opts.session.id, opts.session.model);
     return this.drive(ctx, opts);
   }
 
@@ -301,7 +307,23 @@ export class CodeAgentLoop {
 
   /** Serialisable copy of the thread, used to resume after the user answers questions. */
   exportThread(): ChatMessage[] {
-    return this.messages.map((message) => ({ ...message }));
+    // Picture bytes are not saved: a thread would grow by megabytes, and the text of each result already says what it showed.
+    return this.messages.map((message) => {
+      if (!message.toolResults?.some((result) => result.images)) return { ...message };
+      return { ...message, toolResults: message.toolResults.map(({ images: _images, ...result }) => result) };
+    });
+  }
+
+  /** Only the latest few pictures stay in the thread, so a long session of screenshots does not grow without bound. */
+  private keepLatestImages(limit: number): void {
+    let kept = 0;
+    for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+      for (const result of [...(this.messages[index]!.toolResults ?? [])].reverse()) {
+        if (!result.images) continue;
+        if (kept < limit) kept += result.images.length;
+        else result.images = undefined;
+      }
+    }
   }
 
   /** Replace the thread with a previously exported one. */
@@ -866,7 +888,7 @@ export class CodeAgentLoop {
           recoverable: result.isError && result.recoverable ? true : undefined,
         });
         await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
-        toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError });
+        toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError, ...(result.images?.length ? { images: result.images } : {}) });
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
         const pauseReason = PAUSE_TOOLS[call.name];
@@ -886,6 +908,7 @@ export class CodeAgentLoop {
     }
 
     this.messages.push({ role: 'tool', content: '', toolResults });
+    this.keepLatestImages(MAX_IMAGES_IN_THREAD);
     if (truncated && turn.toolCalls.length) {
       await ctx.emitRuntime('tool.failed', { tool: 'truncated_turn', recoverable: true, command: 'max_tokens' });
     }

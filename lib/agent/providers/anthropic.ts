@@ -264,14 +264,22 @@ function mapAnthropicStop(reason: string | null): ToolStopReason {
  * tool calls become text + tool_use blocks; a `tool` message becomes a single
  * user turn carrying one tool_result block per result.
  */
-function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
+export function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
   const out: Anthropic.MessageParam[] = [];
   for (const message of messages) {
     if (message.role === 'tool') {
       const content = (message.toolResults ?? []).map((result) => ({
         type: 'tool_result' as const,
         tool_use_id: result.toolCallId,
-        content: result.content,
+        content: result.images?.length
+          ? [
+              { type: 'text' as const, text: result.content },
+              ...result.images.map((image) => ({
+                type: 'image' as const,
+                source: { type: 'base64' as const, media_type: image.mediaType as 'image/png', data: image.data },
+              })),
+            ]
+          : result.content,
         ...(result.isError ? { is_error: true } : {}),
       }));
       out.push({ role: 'user', content });

@@ -151,7 +151,7 @@ function mapGeminiFinish(reason: string | undefined): ToolStopReason {
  * by name (no ids), so synthesized `name#index` tool-call ids are reduced back to
  * the bare name when emitting functionResponse parts.
  */
-function toGeminiContents(messages: ChatMessage[]): Array<Record<string, unknown>> {
+export function toGeminiContents(messages: ChatMessage[]): Array<Record<string, unknown>> {
   const contents: Array<Record<string, unknown>> = [];
   for (const message of messages) {
     if (message.role === 'tool') {
@@ -162,6 +162,17 @@ function toGeminiContents(messages: ChatMessage[]): Array<Record<string, unknown
         },
       }));
       contents.push({ role: 'function', parts });
+      // A function response is text here; the pictures follow in a user turn.
+      for (const result of message.toolResults ?? []) {
+        if (!result.images?.length) continue;
+        contents.push({
+          role: 'user',
+          parts: [
+            { text: `The tool result above returned this image (${result.content.slice(0, 200)}):` },
+            ...result.images.map((image) => ({ inlineData: { mimeType: image.mediaType, data: image.data } })),
+          ],
+        });
+      }
       continue;
     }
     if (message.role === 'assistant' && message.toolCalls?.length) {

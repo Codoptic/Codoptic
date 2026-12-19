@@ -18,11 +18,19 @@ export interface ToolCall {
   input: Record<string, unknown>;
 }
 
+/** A picture a tool returned, base64 without a data-URL prefix. Only sent to a model that takes images. */
+export interface ToolImage {
+  mediaType: string;
+  data: string;
+}
+
 /** The runtime's answer to a tool call, fed back into the next turn. */
 export interface ToolResultMessage {
   toolCallId: string;
   content: string;
   isError?: boolean;
+  /** Pictures the tool returned (read_file on a screenshot). The text in `content` always describes them too. */
+  images?: ToolImage[];
 }
 
 export interface ChatMessage {
