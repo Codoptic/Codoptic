@@ -7,8 +7,11 @@ import { createHash } from 'node:crypto';
  * a rotated token does not re-ask, a different program, argument, URL or entry does.
  */
 
-/** Lowercase, starts with a letter, at most 32 characters. Names go into tool names, so they must be plain. */
-export const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+/**
+ * Lowercase letters, digits and single hyphens, starting with a letter, at most 32 characters. No underscore: the tool
+ * name separator is a double underscore, so a server name with one would be ambiguous (MCP audit F9).
+ */
+export const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 export function parseMcpServerName(name: string): string | null {
   return MCP_SERVER_NAME_PATTERN.test(name) ? name : null;

@@ -41,8 +41,8 @@ afterEach(async () => {
 describe('MCP server names and fingerprints (Phase 2, strict names)', () => {
   it('accepts a short lowercase name and refuses anything else', () => {
     expect(parseMcpServerName('github')).toBe('github');
-    expect(parseMcpServerName('docs_2-x')).toBe('docs_2-x');
-    for (const name of ['GitHub', '../x', 'a b', '', '9lives', 'x'.repeat(40), 'a/b', 'a\u0000b']) {
+    expect(parseMcpServerName('docs-2x')).toBe('docs-2x');
+    for (const name of ['GitHub', '../x', 'a b', '', '9lives', 'x'.repeat(40), 'a/b', 'a\u0000b', 'a_b', 'docs_2']) {
       expect(parseMcpServerName(name), JSON.stringify(name)).toBeNull();
     }
   });
