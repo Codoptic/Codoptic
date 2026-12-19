@@ -443,3 +443,24 @@ Design notes:
 - Restored approvals can be listed but not answered. Resuming a run would need the agent loop to be re-entered, and that is out of scope here.
 - Parked tool inputs are written to disk as they are. MCP arguments can contain secrets, so the state folder must stay on the user's machine. Redacting these records is a follow-up.
 - Tests write nothing unless `CODOPTIC_STATE_DIR` names a temporary folder.
+
+### Long-horizon durability, group F (soak, faults and gates)
+
+Tests: `soak/longRun.test.ts` (2 variants: 2,000 and 4,000 calls, about 2.5 s together), `faults/abortRunCommand.test.ts` (1), `faults/providerStall.test.ts` (2), `lib/agent/__tests__/faults429.test.ts` (1).
+
+Measured on the soak (2,000 / 4,000 calls): 186 / 372 compactions, goal retained after every compaction (1.0), prefix stability 1.0, 0 wipes outside compactions, no request over the hard limit. These numbers set the G8 gates in [definition-of-done.md](definition-of-done.md).
+
+| Fault | Result |
+| --- | --- |
+| F2 (alternating calls) | covered by group C (repeat cycles). |
+| F3 (provider stall) | fixed: the model call races the run's abort signal, so a provider that ignores the signal no longer holds the run open. Red before the fix (the test timed out). |
+| F4 (429 storm) | bounded at 9 attempts. The spec's earlier bound of 6 was changed to 9 by decision. |
+| F5 (truncated tool arguments) | **open.** The providers already treat broken arguments as a truncated turn, but no test covers it, and testing it needs the provider SDK mocked. |
+| F6 (context overflow) | covered by group D (four shrink steps, then a typed error). |
+| F8 (abort while a command runs) | verified: the command ends in under 10 s and its child is gone. |
+| F9 and F10 (restart) | covered by group E (persisted jobs and approvals). |
+| F7 (kill -9 and resume) | **not run.** The node harness (`resume-check.ts`) is not built. |
+
+Also: the `eventStore.test.ts` fake token line now carries the `scan: fixture` comment. The DoD's G2 rows name the two multi-turn tasks, which exist and are run with `followUps`.
+
+Not done: the real-model long-horizon tasks LH-1 to LH-4, so G8 stays not green.

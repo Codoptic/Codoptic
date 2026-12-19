@@ -43,6 +43,7 @@ describe('JsonlEventStore', () => {
 
   it('redacts secret-like payload keys and values before persistence', async () => {
     expect(
+      // scan: fixture. The values below are fake test literals for the redaction check, not credentials.
       redactEventPayloadForTest({
         apiKey: 'sk-test-secret-value',
         nested: { token: 'ghp_abcdefghijklmnopqrstuvwxyz' },

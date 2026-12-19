@@ -20,9 +20,9 @@ The bench must cover each of these, with at least one task each. Tasks exist on 
 |---|---|
 | Multi-file refactor | `rename-everywhere` |
 | Debugging from a failing test | `py-traceback`, `js-unlocalised` |
-| Long-session follow-up (a second message in the same thread) | **missing** |
+| Long-session follow-up (a second message in the same thread) | `long-session-followup` (two turns, `followUps` in the runner) |
 | Ask-user flow (question panel, Other answer, typed answer) | `ambiguous-ask` (code mode only) |
-| Plan, then build (plan mode, then code mode on the plan) | **missing** |
+| Plan, then build (plan mode, then code mode on the plan) | `plan-then-build` (two turns, `followUps` in the runner) |
 | Terminal-heavy work (long command, background process, cwd) | **missing** |
 | Search across a large repository (grep, glob, read) | `large-file-edit` (partial) |
 | Feature from a spec | `feature-json-format`, `from-scratch-cli` |
@@ -63,16 +63,36 @@ These are targets for a strict bar. Some tasks are over them today (see the stat
 
 The goal is parity with Claude Code, OpenCode and Cursor. A side-by-side run uses the same tasks, fixtures and graders wherever a product can be driven headless here. Claude Code is measured (`claude -p`). OpenCode is not installed and Cursor has no headless agent, so both are unmeasured, and no gate claims parity with them. See [agent-bench.md](agent-bench.md#side-by-side-g7).
 
+### G8. Long-horizon durability
+
+A long mission must stay bounded, keep its goal, and keep its prompt prefix stable between compactions. The gate is set from measurements, not guesses (see [long-horizon-mission.md](long-horizon-mission.md)).
+
+Deterministic part (`lib/code-space/runtime/__tests__/soak/longRun.test.ts`, scripted provider, no spend), measured on the commit that adds it:
+
+| Metric | Measured (2,000 calls / 4,000 calls) | Gate |
+|---|---|---|
+| Compactions per run | 186 / 372 | at least 1 per 50 calls (40 / 80) |
+| Goal retention (goal present in the request after every compaction) | 1.0 / 1.0 | exactly 1.0; any miss fails |
+| Prefix stability (non-compaction request pairs whose earlier request is a prefix of the later) | 1.0 / 1.0 | at least 0.95 |
+| Wipes outside compactions | 0 / 0 | at most 2 per compaction |
+| Requests over the hard limit | 0 / 0 | 0 |
+| Messages in any request | at most 240 | at most 240 |
+
+Hard prerequisites from the fault list: F2 (repeat cycles, group C), F5 (truncated arguments, open), F6 (overflow, group D), F9 and F10 (persisted jobs and approvals, group E), F3 (provider stall, fixed in this pass), F4 (429 storm, bound of 9 attempts by decision), F8 (abort while a command runs, verified). F7 (kill -9 and resume) is not run; its harness is not built.
+
+Real-model part (LH-1 to LH-4 in the benchmark spec): **not run.** Its thresholds are not set, so G8 is not green.
+
 ## Status as of `29b684f`
 
 | Gate | Status | Evidence |
 |---|---|---|
 | G1 Reliability | **Not green.** Codoptic passed 13 of 13 on `e3fd1d8` (one attempt per task) and 13 of 13 on `29b684f` (three tasks rerun after a token error at server start). The bar is 5 of 5 repeats per task, which has not been run. | [agent-bench.md](agent-bench.md) `main-e3fd1d8-frcode`, `main-29b684f-frcode` |
-| G2 Coverage | **Not green.** Terminal-heavy and large-repository search now have tasks. Long-session follow-up and plan-then-build still have none, and the multi-turn runner for them is not built. | agent-bench.md |
+| G2 Coverage | **Not green.** Terminal-heavy and large-repository search have tasks. Long-session follow-up (`long-session-followup`) and plan-then-build (`plan-then-build`) have tasks, and the runner supports their follow-up turns. Both are unmeasured at the current commit. | agent-bench.md |
 | G3 No regression | **Not measured against a fixed baseline.** Edit-failure counts per task are in the bench logs (`editErr`); only rename-everywhere and from-scratch-cli recorded any on `29b684f`. | agent-bench.md |
 | G4 Budgets | **Not green.** Median wall time is 146 s across 13 tasks. `rename-everywhere` (560 s on `29b684f`) and `from-scratch-cli` (402 to 443 s) remain over their budgets. | agent-bench.md |
 | G5 Audit | **Open.** About 20 findings remain open, including two decisions for the user (SR-1 redaction and TL-3 auto-run). | [audit-log.md](audit-log.md) |
 | G6 Repository | Green at `b29481a`: tsc, vitest (1,439 tests), eslint and check:cycles. | Gate output |
 | G7 Comparison | Claude Code measured: 13 of 13, $2.24, median 13 s. OpenCode and Cursor unmeasured (not installed; no headless agent). | agent-bench.md |
+| G8 Long-horizon durability | **Not green.** The deterministic soak meets its gates. The real-model LH tasks and the F7 kill-and-resume are not run. | Soak output; [audit-log.md](audit-log.md) |
 
 Nothing is declared done until every row above is green on `origin/main`.

@@ -111,6 +111,29 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string): To
   return { ...rawCall, name: mapped.name, input: rebaseToolPaths(coerceToolInput(mapped.input, schema as never), root) };
 }
 
+/**
+ * Rejects as soon as the run's signal aborts, even when the provider never answers (audit F3). A provider that honours
+ * the signal ends its own stream; one that does not used to hold the run open for ever.
+ */
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Fractions of the hard limit a request is shrunk to after each overflow (audit H5). */
 const OVERFLOW_SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
 
@@ -399,7 +422,7 @@ export class CodeAgentLoop {
       let attemptTools: ToolSpec[] = this.resolveTools(ctx, opts);
       while (turn === undefined) {
         try {
-          turn = await this.streamTurn(ctx, opts, attemptTools);
+          turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools), opts.signal);
         } catch (err) {
           learnContextWindow(opts.session.model, err);
           if (!isReduciblePromptError(err)) throw err;
