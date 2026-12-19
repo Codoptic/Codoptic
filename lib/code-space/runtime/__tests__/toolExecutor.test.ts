@@ -889,6 +889,12 @@ describe('ToolExecutor.run_command working directory (terminal audit)', () => {
     expect(failing.content).toContain('Exit code 3');
     const status = await executor.execute(call('run_command', { command: 'false' }), ctx);
     expect(status.content).toContain('Exit code 1');
+    // The shell is still in sub: a failure must say so, because the model then reads relative paths from the wrong place.
+    const failedInSub = await executor.execute(call('run_command', { command: 'cat no-such-file.txt' }), ctx);
+    expect(failedInSub.isError).toBe(true);
+    expect(failedInSub.content).toContain('the shell is in sub; relative paths resolve from there');
+    const passingInSub = await executor.execute(call('run_command', { command: 'echo fine' }), ctx);
+    expect(passingInSub.content).not.toContain('relative paths resolve from there');
     const away = await executor.execute(call('run_command', { command: 'cd / && echo out' }), ctx);
     expect(away.content).toContain('next command starts at the project root');
     const back = await executor.execute(call('run_command', { command: 'pwd' }), ctx);

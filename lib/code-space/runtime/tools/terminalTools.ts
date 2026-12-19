@@ -216,6 +216,11 @@ export async function runCommand(
       cwdNote = '\n[the shell left the project; the next command starts at the project root]';
     }
   }
+  // A failed command while the shell sits in a subfolder is the usual reason a relative path then "is not found":
+  // the shell keeps its cd (terminal G1 failures). Repeat the location on each failure, not only on the cd.
+  if (result.status !== 'passed' && !cwdNote && ctx.shellCwd && ctx.shellCwd !== ctx.root) {
+    cwdNote = `\n[the shell is in ${path.relative(ctx.root, ctx.shellCwd) || '.'}; relative paths resolve from there]`;
+  }
   const artifact = await writeAgentArtifact({
     projectRoot: ctx.root,
     runId: ctx.runId,
