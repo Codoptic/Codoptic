@@ -551,7 +551,8 @@ export class CodeAgentLoop {
             continue;
           }
         }
-        const summary = typeof call.input?.summary === 'string' ? call.input.summary : '';
+        // Whitespace-only is no summary (audit GM-7).
+        const summary = typeof call.input?.summary === 'string' ? call.input.summary.trim() : '';
         const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0;
         // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
         // rejected, including the answer to a plain question; the model then ended with bare text and

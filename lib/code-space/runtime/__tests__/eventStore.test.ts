@@ -117,3 +117,22 @@ describe('event stream hands over history and live events without a gap (audit C
     }
   });
 });
+
+describe('event store reads past a truncated line (audit CL-6)', () => {
+  it('returns the complete events when the last line was cut short', async () => {
+    const dir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    try {
+      const store = new JsonlEventStore(dir);
+      await store.append(createAgentEvent({ type: 'run.created', runId: 'run-cut', payload: { index: 1 } }));
+      await store.append(createAgentEvent({ type: 'run.started', runId: 'run-cut', payload: { index: 2 } }));
+      const { readdir, appendFile } = await import('node:fs/promises');
+      const file = (await readdir(dir, { recursive: true })).map(String).find((name) => name.endsWith('.jsonl'));
+      expect(file).toBeTruthy();
+      await appendFile(path.join(dir, file!), '{"id":"event:cut","seq');
+      const events = await store.list('run-cut');
+      expect(events.map((event) => event.type)).toEqual(['run.created', 'run.started']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

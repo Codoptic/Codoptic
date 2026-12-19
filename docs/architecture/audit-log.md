@@ -35,8 +35,8 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | fixed (test): large-file windows are cut by characters; the header names the real last line |
 | SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (no test yet): glob pages are cut at whole paths within the cap |
 | SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | open (reachable only when rg is missing; timing UNVERIFIED) |
-| SR-5 | `list_files` shows secret file names; `path: ".git"` lists its internals | open (low) |
-| SR-6 | `rg` 16 MB overflow returns success with no truncation note | open (low) |
+| SR-5 | `list_files` shows secret file names; `path: ".git"` lists its internals | fixed (test): secret file names are not listed, and .git and credential folders are refused |
+| SR-6 | `rg` 16 MB overflow returns success with no truncation note | fixed (no test yet): search output cut at the 16 MB cap is flagged as incomplete |
 
 ### Tool loop and permissions
 
@@ -59,9 +59,9 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | CL-3 | `.catch` swallows thread load, save and paused-plan save errors | fixed (no test yet): a failed thread or paused-plan save is reported as run.persistence.failed, not dropped |
 | CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | fixed (test): the stream subscribes before reading history and holds live events until the history is sent; the route still closes at its own terminal event |
 | CL-5 | Coworking phase stays `executing` after Stop or an error | open (UI impact UNVERIFIED) |
-| CL-6 | Truncated JSONL line makes `list()` reject | open (low) |
+| CL-6 | Truncated JSONL line makes `list()` reject | fixed (test): a truncated JSONL line is skipped and the complete events still read |
 | CL-7 | Concurrent cold-cache appends can reuse a sequence number | open (low, UNVERIFIED) |
-| CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | open (low) |
+| CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | fixed (no test yet): the cancel summary does not promise a rewind when no checkpoint could be saved |
 | CL-9 | No try/finally around tool batches: a throw leaves orphan tool calls until resume | open (low) |
 
 ### Goal and completion gate
@@ -74,7 +74,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | GM-4 | A completion without `success` is treated as success | fixed (test): a completion without an explicit success is not a success |
 | GM-5 | Completion gate regex matches "test" anywhere in a command; `grep -n test` clears it | open (low) |
 | GM-6 | Unparseable critic verdict treated as no concern; a thrown critic is swallowed | open (low) |
-| GM-7 | Whitespace-only summary kept | open (low) |
+| GM-7 | Whitespace-only summary kept | fixed (no test yet): a whitespace-only completion summary is treated as empty |
 | GM-8 | Directory-only runs reported as "verified" without validation | open (low) |
 
 ### Memory and compaction
@@ -98,10 +98,10 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | AU-2 | Composer text sent during a run is lost when the run pauses | fixed (test): text that never reached the model is reported as user.steering.undelivered; the composer restore is still to do in the UI |
 | AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | fixed (no test yet): an answer to a paused plan sent outside Plan mode is refused with a pointer back |
 | AU-4 | `includes` vs `startsWith` for the answer marker | fixed (no test yet): the answer test is a prefix match, as in the runtime |
-| AU-5 | Expired paused threads are never deleted unless answered | open (low) |
+| AU-5 | Expired paused threads are never deleted unless answered | fixed (no test yet): an expired paused plan thread is removed when read |
 | AU-6 | Paused thread deleted before the resumed run succeeds; a retry restarts without research | open (low) |
-| AU-7 | Two ask calls in one turn: the second overwrites the first question set | open (low) |
-| AU-8 | Whitespace-only questions pass validation | open (low) |
+| AU-7 | Two ask calls in one turn: the second overwrites the first question set | fixed (no test yet): a second clarifying question set in one turn is refused |
+| AU-8 | Whitespace-only questions pass validation | fixed (no test yet): whitespace-only questions are trimmed and rejected |
 | PL-1 | Plan finalised with zero files read | fixed (no test yet) |
 | PL-2 | Plan marked ready with no validation command | fixed (no test yet) |
 | PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | fixed (test): each plan has its own file, named from its content hash; builds cannot pick up a later plan |
@@ -124,7 +124,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 |---|---|---|
 | PA-1 | Two applies to the same file have no lock; the second overwrites the first | fixed (no test yet): applies are serialised per project root |
 | PA-2 | Apply route never checked `status`; a rejected patch could be applied | fixed (no test yet) |
-| PA-3 | Restore overwrites the current content with no pre-restore snapshot | open (medium) |
+| PA-3 | Restore overwrites the current content with no pre-restore snapshot | fixed (no test yet): a checkpoint restore first snapshots the current files, and stops if that snapshot fails |
 | PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | fixed (no test yet): the revert path runs the same writable-target check as apply |
 | PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | fixed (test): store writes are serialised; a corrupt store is an error, not erased |
 | PA-6 | File mode not kept on delete or rollback (executable bit lost) | fixed (no test yet): the mode recorded before a delete is restored on rollback |

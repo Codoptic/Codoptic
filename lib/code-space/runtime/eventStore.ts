@@ -51,11 +51,18 @@ function redactSecrets(value: unknown, keyHint = ''): unknown {
 async function readJsonl(filePath: string): Promise<StoredAgentEvent[]> {
   try {
     const raw = await fs.readFile(filePath, 'utf8');
-    return raw
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as StoredAgentEvent)
-      .sort((a, b) => a.sequence - b.sequence || a.createdAt - b.createdAt);
+    // A crash mid-append leaves a truncated last line. Skipping it keeps the run readable; one bad line used
+    // to make the whole history, and every stream on it, fail (audit CL-6).
+    const events: StoredAgentEvent[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line) continue;
+      try {
+        events.push(JSON.parse(line) as StoredAgentEvent);
+      } catch {
+        /* a truncated or corrupt line is skipped */
+      }
+    }
+    return events.sort((a, b) => a.sequence - b.sequence || a.createdAt - b.createdAt);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;

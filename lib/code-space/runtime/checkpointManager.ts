@@ -160,6 +160,15 @@ export async function restoreFileCheckpoint(projectRoot: string, checkpoint: Fil
       throw new Error(`Checkpoint target resolves outside the project root (symlink): ${path.relative(guarded.resolved, target)}`);
     }
   }
+  // Snapshot what is on disk now, so a restore is itself reversible (audit PA-3). Failing to take it stops the
+  // restore: overwriting content nobody saved is the thing this guards against.
+  await createFileCheckpoint({
+    projectId: checkpoint.projectId,
+    projectRoot: guarded.resolved,
+    runId: checkpoint.runId,
+    reason: `before restoring ${checkpoint.id}`,
+    files: checkpoint.files.map((file) => file.path),
+  });
   for (const [index, file] of checkpoint.files.entries()) {
     const target = targets[index]!;
     if (!file.existed) {

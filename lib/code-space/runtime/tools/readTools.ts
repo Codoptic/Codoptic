@@ -272,6 +272,11 @@ export async function listFiles(
   const dir = path.resolve(ctx.root, rel === '.' ? '' : rel);
   if (dir !== ctx.root && !dir.startsWith(`${ctx.root}${path.sep}`))
     return { content: 'Path escapes workspace root.', isError: true, recoverable: true };
+  // .git internals and credential folders are not listed (audit SR-5): their names are the data being protected.
+  const relDir = path.relative(ctx.root, dir).split(path.sep).join('/');
+  if (relDir && (relDir === '.git' || relDir.startsWith('.git/') || isSecretFilePath(`${relDir}/`))) {
+    return { content: `Listing ${rel} is not allowed: it holds credentials or repository internals.`, isError: true, recoverable: true };
+  }
   const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => null);
   if (!entries) {
     // Say where things are instead of a bare miss: models guess "root", "home/user" or "/app" and then
@@ -290,6 +295,7 @@ export async function listFiles(
   }
   const listing = entries
     .filter((entry) => !['node_modules', '.git', '.next', 'dist', 'build'].includes(entry.name))
+    .filter((entry) => !isSecretFilePath(path.posix.join(relDir, entry.name) + (entry.isDirectory() ? '/' : '')))
     .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
     .sort();
   return { content: clip(listing.join('\n') || '(empty)') };
@@ -904,7 +910,7 @@ export async function searchWithRipgrep(
     args.push('-e', query, '--', options.searchPath || '.');
     // Async so a model-supplied pattern cannot freeze the server's event loop (spawnSync did for up to
     // 30s), and tied to the run's signal so Stop kills ripgrep instead of waiting it out.
-    return new Promise<{ status: number | null; stdout: string; failed: boolean }>((resolve) => {
+    return new Promise<{ status: number | null; stdout: string; failed: boolean; overflow: boolean }>((resolve) => {
       let stdout = '';
       let overflow = false;
       const child = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
@@ -919,11 +925,11 @@ export async function searchWithRipgrep(
       });
       child.on('error', () => {
         clearTimeout(timer);
-        resolve({ status: null, stdout: '', failed: true });
+        resolve({ status: null, stdout: '', failed: true, overflow: false });
       });
       child.on('close', (code) => {
         clearTimeout(timer);
-        resolve({ status: overflow ? 0 : code, stdout, failed: false });
+        resolve({ status: overflow ? 0 : code, stdout, failed: false, overflow });
       });
     });
   };
@@ -951,6 +957,8 @@ export async function searchWithRipgrep(
   }
   if (outcome.status === 1) return `No matches for "${query}".`;
   if (outcome.status !== 0 && !(outcome.status === 2 && outcome.stdout.trim())) return null;
+  // ripgrep was stopped at its output cap: say so, so a short list is not read as the complete answer (SR-6).
+  if (outcome.overflow) note += '[search output exceeded 16 MB and was cut short; the matches shown are incomplete. Narrow the query, path or glob.]\n';
   // Defence in depth: the glob excludes above cannot express isSecretFilePath exactly, so drop any
   // output line whose file is a secret by the same rule every other reader uses.
   const lines = outcome.stdout

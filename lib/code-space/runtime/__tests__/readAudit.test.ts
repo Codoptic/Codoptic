@@ -52,3 +52,17 @@ describe('large-file reads name only lines they show (audit SR-2)', () => {
     expect(result.content).not.toContain(`${last + 1}: const`);
   });
 });
+
+describe('listings hide credential names (audit SR-5)', () => {
+  it('omits a secret file from list_files and refuses to list .git', async () => {
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'read-audit-list-'));
+    await writeFile(path.join(tmpDir, '.env'), 'TOKEN=x\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'visible.ts'), 'export {};\n', 'utf8');
+    const executor = new ToolExecutor();
+    const root = await executor.execute({ id: 'l1', name: 'list_files', input: { path: '.' } } as ToolCall, context(tmpDir));
+    expect(root.content).toContain('visible.ts');
+    expect(root.content).not.toContain('.env');
+    const git = await executor.execute({ id: 'l2', name: 'list_files', input: { path: '.git' } } as ToolCall, context(tmpDir));
+    expect(git.isError).toBe(true);
+  });
+});

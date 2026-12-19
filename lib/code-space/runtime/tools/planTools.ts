@@ -39,7 +39,8 @@ export function parseClarifyingQuestion(
 
   return {
     id,
-    question: str(entry.question),
+    // Trimmed: a whitespace-only question is no question (audit AU-8).
+    question: str(entry.question).trim(),
     choices,
     allowMultiple: entry.allowMultiple === true,
     rationale: str(entry.rationale) || undefined,
@@ -114,6 +115,14 @@ export function askClarifyingQuestions(
   const raw = (Array.isArray(call.input.questions) ? call.input.questions : []).filter(
     (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object',
   );
+  // A second call in the same turn would replace the first question set unseen by the user (audit AU-7).
+  if (ctx.planClarification) {
+    return {
+      content: 'Questions already recorded in this turn. Put every question in one ask_clarifying_questions call; the run pauses after this turn.',
+      isError: true,
+      recoverable: true,
+    };
+  }
   const questions = raw.map((entry, index) => parseClarifyingQuestion(entry, `clarify:${ctx.runId}:${index}`));
   const problems = validateClarifyingQuestions(questions, raw.length);
   if (problems.length) {

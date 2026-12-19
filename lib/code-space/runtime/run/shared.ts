@@ -164,8 +164,11 @@ export async function finishCancelled(
   const checkpoint = await createRunRevertCheckpoint(ctx).catch(() => null);
   const filesChanged = Array.from(ctx.ledger.keys());
   await emitRuntime('run.cancelled', { status: 'cancelled', filesChanged, revertCheckpointId: checkpoint?.id });
+  // Without a checkpoint there is nothing to rewind to, so the summary must not promise one (audit CL-8).
   const summary = filesChanged.length
-    ? `Run stopped. ${filesChanged.length} file(s) were already changed; rewind to restore them.`
+    ? checkpoint
+      ? `Run stopped. ${filesChanged.length} file(s) were already changed; rewind to restore them.`
+      : `Run stopped. ${filesChanged.length} file(s) were already changed, and no rewind point could be saved, so they stay as they are.`
     : 'Run stopped. No files were changed.';
   emit({ type: 'agent_done', summary, filesChanged });
 }

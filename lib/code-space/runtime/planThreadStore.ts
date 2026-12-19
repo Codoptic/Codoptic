@@ -44,7 +44,12 @@ export async function savePausedPlanThread(thread: PausedPlanThread): Promise<vo
 export async function pausedPlanPrompt(sessionId: string): Promise<string | null> {
   try {
     const thread = JSON.parse(await fs.readFile(threadPath(sessionId), 'utf8')) as PausedPlanThread;
-    if (thread.sessionId !== sessionId || Date.now() - thread.savedAt > MAX_AGE_MS) return null;
+    // An expired thread is removed here: nothing else reads it once it is stale (audit AU-5).
+    if (thread.sessionId === sessionId && Date.now() - thread.savedAt > MAX_AGE_MS) {
+      await fs.rm(threadPath(sessionId), { force: true });
+      return null;
+    }
+    if (thread.sessionId !== sessionId) return null;
     return thread.prompt;
   } catch {
     return null;
