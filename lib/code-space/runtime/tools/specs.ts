@@ -8,14 +8,16 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'read_file',
     description:
-      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. Read a file before editing it. Call it for several files in one turn when you need them all.',
+      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. A .ipynb notebook is rendered as numbered cells with their outputs (use startCell/endCell to page through cells). Read a file before editing it. Call it for several files in one turn when you need them all.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Path relative to the repository root.' },
-        startLine: { type: 'number', description: 'First line to read, 1-based (alias: offset).' },
-        endLine: { type: 'number', description: 'Last line to read (or pass limit, a line count).' },
+        startLine: { type: 'number', description: 'First line to read, 1-based (alias: offset). For a notebook, the first cell, counted from 1.' },
+        endLine: { type: 'number', description: 'Last line to read (or pass limit, a line count). For a notebook, the last cell, counted from 1.' },
         limit: { type: 'number', description: 'How many lines to read from startLine.' },
+        startCell: { type: 'number', description: 'Notebooks only: first cell to read, 0-based.' },
+        endCell: { type: 'number', description: 'Notebooks only: last cell to read, 0-based and inclusive.' },
       },
       required: ['path'],
     },

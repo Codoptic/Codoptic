@@ -144,6 +144,16 @@ export async function readFile(
   // pending proposed content so the model stacks subsequent edits onto its own latest proposal.
   const proposed = ctx.proposedLedger.get(normalized);
   const content = proposed ? proposed.afterContent : await safeReadTextFile(ctx.root, target);
+  const isNotebook = /\.ipynb$/i.test(normalized);
+  if (content == null && isNotebook) {
+    // A notebook is cells, not lines: streaming its raw JSON by line range would hand the model markup.
+    return {
+      content: `Cannot read ${target}: ${await describeUnreadableFile(ctx.root, target)}.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  if (content != null && isNotebook) return renderNotebook(target, normalized, content, call.input, ctx, Boolean(proposed));
   if (content == null) {
     // Too big to load whole: serve the requested line range by streaming instead of refusing.
     const wantStart = typeof call.input.startLine === 'number' ? Math.max(1, Math.floor(call.input.startLine)) : 1;
@@ -221,7 +231,12 @@ export async function readFile(
   const header = proposed
     ? `${target} [pending proposed content — not yet written to disk] (lines ${start}-${end} of ${lines.length}):`
     : `${target} (lines ${start}-${end} of ${lines.length}):`;
-  // Folder-scoped rules apply to files below them; show them the first time the agent reads there.
+  const rules = await nestedRulesFor(ctx, normalized);
+  return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}` };
+}
+
+/** Folder-scoped rules apply to files below them; show them the first time the agent reads there. */
+async function nestedRulesFor(ctx: CodeAgentContext, normalized: string): Promise<string> {
   ctx.surfacedInstructions ??= new Set();
   const nested = await loadNestedInstructions(ctx.root, normalized, ctx.surfacedInstructions);
   const trust = nested.length ? await currentWorkspaceTrust(ctx.root) : false;
@@ -230,7 +245,141 @@ export async function readFile(
     ctx.nestedRuleTexts ??= new Map<string, string>();
     for (const item of nested) ctx.nestedRuleTexts.set(item.path, formatNestedRules([item], trust).trim());
   }
-  return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}` };
+  return rules;
+}
+
+/** Per-output character cap for notebook outputs; the whole result is still capped by READ_MAX_OUTPUT. */
+export const NOTEBOOK_OUTPUT_CLIP = 2_000;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** nbformat stores multi-line text as a list of strings; a plain string is also valid. */
+const joinNotebookText = (value: unknown): string =>
+  Array.isArray(value) ? value.map((part) => String(part)).join('') : typeof value === 'string' ? value : '';
+
+const clipNotebookOutput = (text: string): string =>
+  text.length > NOTEBOOK_OUTPUT_CLIP ? `${text.slice(0, NOTEBOOK_OUTPUT_CLIP)}… (clipped)` : text;
+
+/**
+ * One notebook output as readable lines. Images and HTML are never sent to the model: an image is
+ * binary and HTML is markup, so each becomes a one-line placeholder. Nothing in the notebook is run.
+ */
+export function renderNotebookOutput(output: Record<string, unknown>): string[] {
+  const type = output.output_type;
+  if (type === 'stream') return [clipNotebookOutput(joinNotebookText(output.text))];
+  if (type === 'error') {
+    return [clipNotebookOutput(`${String(output.ename ?? 'Error')}: ${String(output.evalue ?? '')}`)];
+  }
+  if (type === 'execute_result' || type === 'display_data' || type === 'update_display_data') {
+    const data = isRecord(output.data) ? output.data : {};
+    if (Object.keys(data).some((key) => key.startsWith('image/'))) return ['[image output omitted]'];
+    if ('text/html' in data) return ['[html output omitted]'];
+    if ('text/plain' in data) return [clipNotebookOutput(joinNotebookText(data['text/plain']))];
+  }
+  return [];
+}
+
+/** One notebook cell as a block: a header line, its source, then a short output section for code cells. */
+export function renderNotebookCell(cell: Record<string, unknown>, index: number): string {
+  const type = typeof cell.cell_type === 'string' ? cell.cell_type : 'unknown';
+  const isCode = type === 'code';
+  const count = isCode && typeof cell.execution_count === 'number' ? ` execution_count=${cell.execution_count}` : '';
+  const lines = [`# Cell ${index} [${type}]${count}`, joinNotebookText(cell.source)];
+  const outputs = isCode && Array.isArray(cell.outputs)
+    ? cell.outputs.flatMap((output) => (isRecord(output) ? renderNotebookOutput(output) : []))
+    : [];
+  if (outputs.length) lines.push('## Output', ...outputs);
+  return lines.join('\n');
+}
+
+/**
+ * read_file for a .ipynb: parse the JSON, then render cells. startCell/endCell (0-based, inclusive)
+ * select cells; startLine/endLine are accepted too and count cells from 1. Records the read in the
+ * same ledgers as a text read, so edit tools see the notebook as read.
+ */
+async function renderNotebook(
+  target: string,
+  normalized: string,
+  content: string,
+  input: Record<string, unknown>,
+  ctx: CodeAgentContext,
+  pending: boolean,
+): Promise<ToolExecutionResult> {
+  let notebook: unknown;
+  try {
+    notebook = JSON.parse(content);
+  } catch {
+    return {
+      content: `${target} is not valid JSON, so it cannot be read as a notebook. Reading a .ipynb as plain text is not possible; ask the user to repair or re-save the notebook.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  const cells = isRecord(notebook) && Array.isArray(notebook.cells) ? notebook.cells : null;
+  if (!cells) {
+    return {
+      content: `${target} is valid JSON but has no "cells" array, so it is not a Jupyter notebook. Reading a .ipynb as plain text is not possible; ask the user what the file holds.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+
+  ctx.readFiles.add(normalized);
+  await ctx.emitRuntime('file.read', { path: target });
+  ctx.contextLedger?.add({
+    kind: 'file_read',
+    path: normalized,
+    summary: `Read ${normalized} (${cells.length} cells)`,
+    status: 'completed',
+  });
+  ctx.readHashes ??= new Map();
+  ctx.readHashes.set(normalized, hashContent(content));
+
+  const total = cells.length;
+  if (total === 0) return { content: `${target} has no cells.` };
+  const startCellInput = num(input.startCell);
+  const endCellInput = num(input.endCell);
+  const startLineInput = num(input.startLine);
+  const endLineInput = num(input.endLine);
+  const first = Math.max(
+    0,
+    startCellInput !== undefined ? Math.floor(startCellInput) : startLineInput !== undefined ? Math.floor(startLineInput) - 1 : 0,
+  );
+  if (first >= total) {
+    return {
+      content: `startCell ${first} is past the end of ${target}, which has ${total} cells (0-${total - 1}).`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  const requestedLast =
+    endCellInput !== undefined ? Math.floor(endCellInput) : endLineInput !== undefined ? Math.floor(endLineInput) - 1 : total - 1;
+  const last = Math.min(total - 1, Math.max(first, requestedLast));
+
+  // Fit cells to the output cap on cell boundaries, so the model always knows where to resume.
+  const budget = READ_MAX_OUTPUT - 400;
+  const rendered: string[] = [];
+  let used = 0;
+  let shownLast = first - 1;
+  for (let index = first; index <= last; index += 1) {
+    let block = renderNotebookCell(isRecord(cells[index]) ? (cells[index] as Record<string, unknown>) : {}, index);
+    if (used + block.length + 2 > budget) {
+      if (rendered.length) break;
+      block = `${block.slice(0, budget)}\n…[cell clipped]`;
+    }
+    rendered.push(block);
+    used += block.length + 2;
+    shownLast = index;
+  }
+  const more =
+    shownLast < last ? `\n[${last - shownLast} more cells; continue with startCell=${shownLast + 1}]` : '';
+  const prefix = pending ? '[pending proposed content — not yet written to disk] ' : '';
+  const header = `Cells ${first}-${shownLast} of ${total} in ${prefix}${target}:`;
+  const rules = await nestedRulesFor(ctx, normalized);
+  return {
+    content: `${header}\n${redactSecretText(rendered.join('\n\n'))}${more}${rules}${await importersNote(ctx, normalized)}`,
+  };
 }
 
 /**
