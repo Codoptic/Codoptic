@@ -389,3 +389,16 @@ Open in group B, not done in this step:
 
 - Checkpoint snapshots still live in the OS temp folder and are never pruned. Moving them under the project state folder changes the references that existing runs hold, and six callers load them, so it needs a migration. Asked of the peer.
 - Event-log rotation and paging, the periodic whole-file rewrite (about 50 MB a minute), and the sweepers for expired session and plan threads are not done.
+
+### Long-horizon durability, group C (tool loop, part 1)
+
+Tests: `repeatGuardCycles.test.ts` (5), `subagentLedgerMerge.test.ts` (2), `backgroundJobsRun.test.ts` (2).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| C-1 | The repeat guard saw only identical consecutive calls, so an A,B,A,B loop with unchanged output ran unchecked (F10). | fixed (test): a cycle of two or three distinct calls, each with the same output as last time, warns at its third repetition and blocks the call that would extend it past five. A cycle whose output changes never counts. A workspace change clears the history. |
+| C-2 | A helper that threw before the merge lost its ledger, so the parent did not know a file on disk had changed (F6, subagentRunner.ts). | fixed (test): the child's contributions are merged in a `finally`. |
+| C-3 | Helpers were uncapped (F5). | fixed (test): one run starts at most 12 helpers (`MAX_HELPERS_PER_RUN`). The count is taken before any await. Refused helpers return a failed result that says the limit was reached. The number is a choice; raise it if real runs need more. |
+| C-4 | A background job kept running after its run ended, because only Stop signalled it (F1). | fixed (test): `stopRunJobs(runId)` kills the job's process group, and the run's wrapper calls it in its `finally`. The wiring in `finishCode` is not covered by its own test. |
+
+Not done in this step: tool timeouts enforced at dispatch (F8), one shared retry budget (F7), the wall-clock timeout reported as a user cancel and the stream route's "server restarted" message during a Stop race (F9, F15), an idempotency key on `POST /agent`, and enforcement of the scheduler's `maxWallClockMs`.

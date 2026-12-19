@@ -16,6 +16,10 @@ export const REPEAT_MAX_BLOCKS = 3;
 
 export type RepeatVerdict = 'ok' | 'warn' | 'block';
 
+/** Cycle lengths checked for alternating calls: A,B,A,B (2) and A,B,C,A,B,C (3). */
+const CYCLE_PERIODS = [2, 3];
+const HISTORY_CAP = 16;
+
 function stableStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
@@ -32,6 +36,8 @@ export class RepeatGuard {
   private lastOutput: string | null = null;
   private streak = 0;
   private blocks = 0;
+  /** Recent (call, output) pairs since the last successful change, for alternating loops with unchanged output. */
+  private history: Array<{ key: string; hash: string }> = [];
 
   static keyOf(tool: string, input: unknown): string {
     return `${tool}:${stableStringify(withoutFreeText(input))}`;
@@ -39,8 +45,11 @@ export class RepeatGuard {
 
   /** Before running a call: block it when it would be the fifth identical call with identical output. */
   check(tool: string, input: unknown): RepeatVerdict {
-    if (this.lastKey !== RepeatGuard.keyOf(tool, input)) return 'ok';
-    if (this.streak >= REPEAT_HARD_THRESHOLD - 1) {
+    const key = RepeatGuard.keyOf(tool, input);
+    const streakBlock = this.lastKey === key && this.streak >= REPEAT_HARD_THRESHOLD - 1;
+    // The call would be the next one of a cycle that has already repeated the hard threshold times.
+    const cycleBlock = CYCLE_PERIODS.some((period) => this.history.length >= period && this.history[this.history.length - period]?.key === key && this.cycleReps(period) >= REPEAT_HARD_THRESHOLD);
+    if (streakBlock || cycleBlock) {
       this.blocks += 1;
       return 'block';
     }
@@ -53,6 +62,7 @@ export class RepeatGuard {
       this.lastKey = null;
       this.lastOutput = null;
       this.streak = 0;
+      this.history = [];
       return 'ok';
     }
     const key = RepeatGuard.keyOf(tool, input);
@@ -63,7 +73,29 @@ export class RepeatGuard {
       this.lastOutput = hash;
       this.streak = 1;
     }
-    return this.streak === REPEAT_SOFT_THRESHOLD ? 'warn' : 'ok';
+    this.history.push({ key, hash });
+    if (this.history.length > HISTORY_CAP) this.history.shift();
+    const cycles = Math.max(...CYCLE_PERIODS.map((period) => this.cycleReps(period)));
+    return this.streak === REPEAT_SOFT_THRESHOLD || cycles === REPEAT_SOFT_THRESHOLD ? 'warn' : 'ok';
+  }
+
+  /**
+   * Full repetitions of the trailing cycle of `period` distinct calls, where each call returned the same output as
+   * the last time it ran. A single repeated call is a streak, not a cycle, and is counted above.
+   */
+  private cycleReps(period: number): number {
+    const history = this.history;
+    const n = history.length;
+    if (n < 2 * period) return 0;
+    if (new Set(history.slice(n - period).map((entry) => entry.key)).size !== period) return 0;
+    let matches = 0;
+    for (let index = n - 1; index - period >= 0; index -= 1) {
+      const entry = history[index];
+      const earlier = history[index - period];
+      if (!entry || !earlier || entry.key !== earlier.key || entry.hash !== earlier.hash) break;
+      matches += 1;
+    }
+    return Math.floor((matches + period) / period);
   }
 
   get stuck(): boolean {

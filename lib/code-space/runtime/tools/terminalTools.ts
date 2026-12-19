@@ -265,6 +265,20 @@ function isInsideRoot(root: string, target: string): boolean {
 }
 
 const jobControllers = new Map<string, { runId: string; controller: AbortController }>();
+
+/**
+ * Stops every background job a run started. A job is tied to its run, not to the chat message that started it: it
+ * outlives the message, but it does not outlive the run (audit F1). Stop already reaches jobs through the run signal.
+ */
+export function stopRunJobs(runId: string): number {
+  let stopped = 0;
+  for (const entry of jobControllers.values()) {
+    if (entry.runId !== runId || entry.controller.signal.aborted) continue;
+    entry.controller.abort();
+    stopped += 1;
+  }
+  return stopped;
+}
 const jobResults = new Map<string, TerminalRunResult>();
 const jobReadOffsets = new Map<string, number>();
 

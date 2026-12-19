@@ -133,6 +133,9 @@ function buildSubagentSeedMessage(task: string): string {
  * fresh conversation thread + budget partition. Mutating subagents' ledger/proposals/artifacts are
  * merged back into the parent context after completion so the supervisor can reconcile them.
  */
+/** Helpers one run may start. Each helper is a full model loop, so the count is what bounds a run's cost (audit F5). */
+export const MAX_HELPERS_PER_RUN = 12;
+
 export class SubagentRunner {
   constructor(
     private readonly parentCtx: CodeAgentContext,
@@ -140,9 +143,39 @@ export class SubagentRunner {
     private readonly projectName: string,
   ) {}
 
+  private spawned = 0;
+
+  /** Merges a helper's contributions into the parent context for supervisor reconciliation. */
+  private mergeChild(childCtx: CodeAgentContext): void {
+    mergeChildLedger(this.parentCtx.ledger, childCtx.ledger);
+    for (const path of childCtx.proposedFiles) this.parentCtx.proposedFiles.add(path);
+    for (const [path, entry] of childCtx.proposedLedger) this.parentCtx.proposedLedger.set(path, entry);
+    if (childCtx.createdDirectories?.size) {
+      this.parentCtx.createdDirectories ??= new Set<string>();
+      for (const dir of childCtx.createdDirectories) this.parentCtx.createdDirectories.add(dir);
+    }
+    for (const [id, artifact] of childCtx.artifacts) this.parentCtx.artifacts.set(id, artifact);
+    for (const checkpoint of childCtx.checkpoints) this.parentCtx.checkpoints.push(checkpoint);
+    if (childCtx.patchHistory?.length) {
+      this.parentCtx.patchHistory = [...(this.parentCtx.patchHistory ?? []), ...childCtx.patchHistory];
+    }
+    if (childCtx.implementationContract) this.parentCtx.implementationContract = childCtx.implementationContract;
+  }
+
   async spawn(request: SubagentSpawnRequest): Promise<SubagentResult> {
     // An unknown role is refused before anything runs (audit M-01, T-S2). It used to fall back to explorer.
     const role = parseSubagentRole(request.role);
+    // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
+    // so calls made together in one turn still count one by one.
+    if (this.spawned >= MAX_HELPERS_PER_RUN) {
+      return {
+        role: request.role,
+        summary: `Helper limit reached for this run (${MAX_HELPERS_PER_RUN}). Finish the remaining work yourself or with the helpers already run.`,
+        success: false,
+        toolCalls: 0,
+      };
+    }
+    if (role) this.spawned += 1;
     if (!role) {
       return {
         role: request.role,
@@ -212,27 +245,18 @@ export class SubagentRunner {
       // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
       model: modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
-    const result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
+    // The child's edits are on disk whether or not its run finishes, so they are merged in a finally (audit F6).
+    let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
+    try {
+      result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
+    } finally {
+      this.mergeChild(childCtx);
+    }
     const success = result.success !== false;
     const summary = success
       ? sanitizeAgentDisplayText(result.summary) || result.summary
       : sanitizeAgentDisplayText(`Subagent failed: ${role}: ${result.summary}`) || sanitizeAgentDisplayText(result.summary) || result.summary;
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary });
-
-    // Merge subagent contributions into the parent context for supervisor reconciliation.
-    mergeChildLedger(this.parentCtx.ledger, childCtx.ledger);
-    for (const path of childCtx.proposedFiles) this.parentCtx.proposedFiles.add(path);
-    for (const [path, entry] of childCtx.proposedLedger) this.parentCtx.proposedLedger.set(path, entry);
-    if (childCtx.createdDirectories?.size) {
-      this.parentCtx.createdDirectories ??= new Set<string>();
-      for (const dir of childCtx.createdDirectories) this.parentCtx.createdDirectories.add(dir);
-    }
-    for (const [id, artifact] of childCtx.artifacts) this.parentCtx.artifacts.set(id, artifact);
-    for (const checkpoint of childCtx.checkpoints) this.parentCtx.checkpoints.push(checkpoint);
-    if (childCtx.patchHistory?.length) {
-      this.parentCtx.patchHistory = [...(this.parentCtx.patchHistory ?? []), ...childCtx.patchHistory];
-    }
-    if (childCtx.implementationContract) this.parentCtx.implementationContract = childCtx.implementationContract;
 
     return {
       role,

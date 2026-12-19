@@ -42,6 +42,7 @@ import {
   type CodeAgentLoopOptions,
 } from '../codeAgentLoop';
 import { clipGoal, updateMission } from '../missionStore';
+import { stopRunJobs } from '../tools/terminalTools';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
 import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
@@ -80,6 +81,8 @@ export async function finishCode(...args: CodeRunArgs) {
   try {
     await runCode(holder, ...args);
   } finally {
+    // Background jobs belong to this run and end with it (audit F1).
+    stopRunJobs(args[8]);
     await holder.cleanup?.().catch(() => undefined);
     const loop = holder.loop;
     if (loop && request.sessionId) {
