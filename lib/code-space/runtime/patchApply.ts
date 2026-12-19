@@ -106,7 +106,23 @@ function firstDifference(a: string, b: string): { index: number; line: number; c
   return null;
 }
 
-export async function applyPatchFiles({
+/** One apply at a time per project root: two applies that read the same file would both report success (audit PA-1). */
+const applyLocks = new Map<string, Promise<unknown>>();
+
+export function applyPatchFiles(options: {
+  root: string;
+  projectId: string;
+  runId?: string;
+  patchId: string;
+  files: PatchApplyFile[];
+}): Promise<PatchApplyResult> {
+  const previous = applyLocks.get(options.root) ?? Promise.resolve();
+  const next = previous.then(() => applyPatchFilesUnlocked(options), () => applyPatchFilesUnlocked(options));
+  applyLocks.set(options.root, next.catch(() => undefined));
+  return next;
+}
+
+async function applyPatchFilesUnlocked({
   root,
   projectId,
   runId,

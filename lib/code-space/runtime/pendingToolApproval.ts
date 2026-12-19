@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Human-in-the-loop approval for parked tool calls.
  *
@@ -50,7 +51,9 @@ export function sessionApprovalKey(name: string, input: Record<string, unknown>,
   const path = typeof input.path === 'string' ? input.path : '';
   const command = typeof input.command === 'string' ? input.command : '';
   const args = Array.isArray(input.args) ? input.args.filter((arg): arg is string => typeof arg === 'string').join('\u0000') : '';
-  const target = path || (command ? `${command}\u0000${args}` : '*');
+  // A call with neither path nor command (edit_file's edits[], create_files, browser_eval) approves only
+  // its exact input. A shared '*' let one approval cover every later call of that tool (audit TL-2).
+  const target = path || (command ? `${command}\u0000${args}` : createHash('sha256').update(JSON.stringify(input)).digest('hex'));
   return `${runId}\u0001${name}\u0001${target}`;
 }
 

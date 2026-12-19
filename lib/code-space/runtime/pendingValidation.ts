@@ -38,29 +38,37 @@ function storePath(): string {
   return process.env.CODE_SPACE_PENDING_VALIDATION_PATH ?? path.join(os.tmpdir(), 'codoptic-pending-validations.json');
 }
 
+/**
+ * A missing store is empty. Any other read or parse error is thrown, never turned into {}: the next
+ * write would then erase every other run's record (audit PA-5).
+ */
 async function readAll(): Promise<Record<string, PendingValidationRecord>> {
+  let raw: string;
   try {
-    const raw = await fs.readFile(storePath(), 'utf8');
-    return JSON.parse(raw) as Record<string, PendingValidationRecord>;
+    raw = await fs.readFile(storePath(), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    return {};
+    throw error;
   }
+  return JSON.parse(raw) as Record<string, PendingValidationRecord>;
 }
 
+/** Every read-modify-write runs one at a time, so two runs cannot interleave and lose each other's record. */
 let writeQueue: Promise<unknown> = Promise.resolve();
 
-async function writeAll(records: Record<string, PendingValidationRecord>): Promise<void> {
-  writeQueue = writeQueue.then(async () => {
-    await writeFileAtomic(storePath(), JSON.stringify(records, null, 2));
-  });
-  await writeQueue;
+function serialised<T>(task: () => Promise<T>): Promise<T> {
+  const next = writeQueue.then(task, task);
+  writeQueue = next.catch(() => undefined);
+  return next;
 }
 
 export async function savePendingValidation(record: PendingValidationRecord): Promise<void> {
-  const records = await readAll();
-  records[record.runId] = record;
-  await writeAll(records);
+  await serialised(async () => {
+    const records = await readAll();
+    records[record.runId] = record;
+    // Owner-only: the store holds full file contents from before and after the run (PA-8).
+    await writeFileAtomic(storePath(), JSON.stringify(records, null, 2), 0o600);
+  });
 }
 
 export async function loadPendingValidation(runId: string): Promise<PendingValidationRecord | null> {
@@ -69,9 +77,10 @@ export async function loadPendingValidation(runId: string): Promise<PendingValid
 }
 
 export async function removePendingValidation(runId: string): Promise<void> {
-  const records = await readAll();
-  if (records[runId]) {
+  await serialised(async () => {
+    const records = await readAll();
+    if (!records[runId]) return;
     delete records[runId];
-    await writeAll(records);
-  }
+    await writeFileAtomic(storePath(), JSON.stringify(records, null, 2), 0o600);
+  });
 }

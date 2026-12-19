@@ -24,6 +24,7 @@ import { buildCleanCriticPrompt, parseCriticVerdict } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor } from '../supervisor';
+import { assertWritableTarget } from '../patchApply';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { buildCodeFinalResponse } from '../responsePolicy';
 import { buildSessionNoteProposal } from '../sessionNotes';
@@ -528,6 +529,8 @@ export async function revertPendingChanges(
   for (const file of record.files) {
     const absolute = path.join(record.projectRoot, file.path);
     try {
+      // The same writable-target rules as apply: no symlink, no directory, inside the project (audit PA-4).
+      await assertWritableTarget(record.projectRoot, absolute, file.path);
       if (file.existedBefore) {
         await fs.mkdir(path.dirname(absolute), { recursive: true });
         await fs.writeFile(absolute, file.beforeContent, 'utf8');

@@ -43,7 +43,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | ID | Finding | Status |
 |---|---|---|
 | TL-1 | Child subagent edits never charge the parent's mutation budget | open |
-| TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | open (needs the approval-card scope; medium) |
+| TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | fixed (test): an approval without a path or command covers only its exact input |
 | TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | open: may be intended; the user should confirm |
 | TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | open |
 | TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | open |
@@ -122,14 +122,14 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| PA-1 | Two applies to the same file have no lock; the second overwrites the first | open (medium) |
+| PA-1 | Two applies to the same file have no lock; the second overwrites the first | fixed (no test yet): applies are serialised per project root |
 | PA-2 | Apply route never checked `status`; a rejected patch could be applied | fixed (no test yet) |
 | PA-3 | Restore overwrites the current content with no pre-restore snapshot | open (medium) |
-| PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | open (medium; UNVERIFIED whether terminal policy allows `ln`) |
-| PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | open (medium) |
+| PA-4 | `validationPhase` writes a changed file without the writable-target check; `writeFile` follows symlinks | fixed (no test yet): the revert path runs the same writable-target check as apply |
+| PA-5 | `pendingValidation` read-modify-write outside the write queue; a read error returns `{}` and the next write erases records | fixed (test): store writes are serialised; a corrupt store is an error, not erased |
 | PA-6 | File mode not kept on delete or rollback (executable bit lost) | open (medium) |
 | PA-7 | Apply checkpoint is not upserted to the store | open (low) |
-| PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | open (low) |
+| PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | fixed (test): the pending store is owner-only (0600) |
 | PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
 | PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | open (low, UNVERIFIED) |
 
