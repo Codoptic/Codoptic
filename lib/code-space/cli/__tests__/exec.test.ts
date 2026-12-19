@@ -1,0 +1,226 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import { EXIT, ExecState, parseExecArgs, runExec, summarise, type ExecDeps, type ExecOptions } from '../exec';
+
+// Parity build, headless runs (Claude Code `-p`, Codex `exec`, OpenCode `run`). The client talks to the same agent
+// stream as the browser, and a run that needs an approval nobody can give stops with exit code 3.
+
+const parse = (args: string[], stdin?: string) => parseExecArgs(args, {}, '/work/project', stdin);
+const ok = (args: string[], stdin?: string): ExecOptions => {
+  const result = parse(args, stdin);
+  if (!result.ok) throw new Error('error' in result ? result.error : 'help');
+  return result.options;
+};
+
+describe('arguments', () => {
+  it('takes the prompt from the words, with sensible defaults', () => {
+    const options = ok(['fix', 'the', 'login bug']);
+    expect(options).toMatchObject({ prompt: 'fix the login bug', mode: 'code', outputFormat: 'text', onApproval: 'fail', cwd: '/work/project', toolBudget: 60, timeoutSeconds: 1800 });
+    expect(options.baseUrl).toBe('http://127.0.0.1:3000');
+  });
+
+  it('reads the prompt from standard input with -, and the server from the environment', () => {
+    expect(ok(['-'], '  explain this repo\n').prompt).toBe('explain this repo');
+    const result = parseExecArgs(['x'], { CODOPTIC_URL: 'http://localhost:4000/' }, '/w');
+    expect(result.ok && result.options.baseUrl).toBe('http://localhost:4000');
+    expect(parse(['-'], '   ').ok).toBe(false);
+  });
+
+  it('accepts options before or after the prompt, and --name=value', () => {
+    const options = ok(['--mode=ask', 'what is this', '--output-format', 'stream-json', '--cwd', '../other', '--autonomy', 'sandbox_autonomy', '--timeout', '60', '--max-tool-calls', '5', '--on-approval', 'wait', '--verbose']);
+    expect(options).toMatchObject({ prompt: 'what is this', mode: 'ask', outputFormat: 'stream-json', cwd: '/work/other', autonomy: 'sandbox_autonomy', timeoutSeconds: 60, toolBudget: 5, onApproval: 'wait', verbose: true });
+  });
+
+  it('refuses what it does not understand instead of guessing', () => {
+    for (const args of [[], ['--mode', 'fast', 'x'], ['--autonomy', 'yolo', 'x'], ['--output-format', 'xml', 'x'], ['--timeout', '0', 'x'], ['--max-tool-calls', '9999', 'x'], ['--bogus', 'x'], ['--cwd', '--mode', 'ask', 'x'], ['--base-url', 'ftp://x', 'x'], ['--session', 'bad id!', 'x'], ['--model']]) {
+      expect(parse(args).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(parse(['--help'])).toEqual({ ok: false, help: true });
+  });
+});
+
+describe('reading events', () => {
+  it('collects the answer, tool calls, spend and the final status, and ignores the runtime\'s own setup steps', () => {
+    const state = new ExecState();
+    expect(state.consume({ type: 'tool_start', tool: 'classify_task' })).toBeNull();
+    expect(state.consume({ type: 'tool_start', toolCallId: 't1', tool: 'read_file', input: { path: 'a.ts' } })).toMatchObject({ type: 'tool_use', tool: 'read_file' });
+    expect(state.consume({ type: 'tool_result', toolCallId: 't1', tool: 'read_file', output: 'ok' })).toMatchObject({ type: 'tool_result', is_error: false });
+    state.consume({ type: 'tool_start', tool: 'edit_file' });
+    state.consume({ type: 'tool_result', tool: 'edit_file', error: 'old_text not found' });
+    expect(state.consume({ type: 'text_delta', delta: 'Done. ' })).toEqual({ type: 'text', delta: 'Done. ' });
+    state.consume({ type: 'text_delta', delta: 'All fixed.' });
+    state.consume({ type: 'structured_event', event: { type: 'spend.updated', runId: 'run:1', payload: { costUsd: 0.5, tokensIn: 100, tokensOut: 20 } } });
+    state.consume({ type: 'structured_event', event: { type: 'snapshot.created', runId: 'run:1', payload: { snapshotId: 'a'.repeat(40) } } });
+    state.consume({ type: 'structured_event', event: { type: 'run.completed', runId: 'run:1', payload: {} } });
+    expect(state).toMatchObject({ text: 'Done. All fixed.', runId: 'run:1', stop: 'run.completed', toolErrors: 1, costUsd: 0.5, tokensIn: 100, snapshotId: 'a'.repeat(40) });
+    expect(state.tools.map((item) => [item.tool, item.ok])).toEqual([['read_file', true], ['edit_file', false]]);
+    expect(state.completed).toBe(true);
+  });
+
+  it('is not complete when the agent reported an error, or the run failed', () => {
+    const failedRun = new ExecState();
+    failedRun.consume({ type: 'structured_event', event: { type: 'run.failed', runId: 'r', payload: { error: 'model refused' } } });
+    expect(failedRun.completed).toBe(false);
+    expect(failedRun.errorMessage).toBe('model refused');
+    const errored = new ExecState();
+    errored.consume({ type: 'agent_error', message: 'The run limit is reached' });
+    errored.consume({ type: 'structured_event', event: { type: 'run.completed', runId: 'r', payload: {} } });
+    expect(errored.completed).toBe(false);
+  });
+
+  it('turns the summary into one exit code per outcome', () => {
+    const options = ok(['x']);
+    const done = new ExecState();
+    done.stop = 'run.completed';
+    expect(summarise(done, options, 'done', 0, 10).exit_code).toBe(EXIT.ok);
+    expect(summarise(new ExecState(), options, 'done', 0, 10).exit_code).toBe(EXIT.failed);
+    expect(summarise(new ExecState(), options, 'timeout', 0, 10).exit_code).toBe(EXIT.timeout);
+    expect(summarise(new ExecState(), options, 'connection', 0, 10, 'no route').exit_code).toBe(EXIT.connection);
+    const asked = new ExecState();
+    asked.approvals.push({ toolCallId: 'c1', tool: 'run_command', reason: 'needs approval' });
+    expect(summarise(asked, options, 'done', 0, 10)).toMatchObject({ subtype: 'approval_required', exit_code: EXIT.approval, permission_denials: [{ tool: 'run_command', tool_call_id: 'c1' }] });
+    // With --on-approval wait, a run that finished after being answered is a normal result.
+    asked.stop = 'run.completed';
+    expect(summarise(asked, { ...options, onApproval: 'wait' }, 'done', 0, 10).exit_code).toBe(EXIT.ok);
+  });
+});
+
+// ---- the whole command against a fake server -----------------------------------------------------------------
+
+function sse(events: unknown[]): Response {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (const event of events) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      controller.close();
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+const structured = (type: string, payload: Record<string, unknown> = {}) => ({ type: 'structured_event', event: { type, runId: 'run:9', payload } });
+
+function harness(handler: (url: string, init: RequestInit) => Response | Promise<Response>) {
+  const calls: Array<{ url: string; body: Record<string, unknown> | null; headers: Record<string, string> }> = [];
+  const out: string[] = [];
+  const err: string[] = [];
+  const deps: ExecDeps = {
+    fetch: (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      calls.push({ url: String(input), body: typeof init.body === 'string' ? JSON.parse(init.body) : null, headers: init.headers as Record<string, string> });
+      return handler(String(input), init);
+    }) as typeof fetch,
+    now: (() => { let t = 1000; return () => (t += 5); })(),
+    stdout: (text) => void out.push(text),
+    stderr: (text) => void err.push(text),
+    headers: () => ({ Authorization: 'Bearer test-token' }),
+    creds: { providerId: 'freerouter', apiKey: '', model: 'test-model' },
+  };
+  return { calls, out, err, deps };
+}
+
+describe('codoptic exec against a server', () => {
+  it('prints the answer in text mode, sends the headless header and the token, and exits 0', async () => {
+    const h = harness(() => sse([{ type: 'text_delta', delta: 'Hello ' }, { type: 'text_delta', delta: 'there' }, structured('run.completed')]));
+    const code = await runExec(ok(['--cwd', '/work/proj', 'say hi']), h.deps);
+    expect(code).toBe(0);
+    expect(h.out.join('')).toBe('Hello there\n');
+    expect(h.err.join('')).toBe('');
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.url).toBe('http://127.0.0.1:3000/api/code-space/agent');
+    expect(h.calls[0]!.headers).toMatchObject({ 'x-codoptic-client': 'headless', Authorization: 'Bearer test-token' });
+    expect(h.calls[0]!.body).toMatchObject({ projectRoot: '/work/proj', projectName: 'proj', mode: 'code', model: 'test-model', providerId: 'freerouter', messages: [{ role: 'user', content: 'say hi' }] });
+    expect(h.calls[0]!.body).not.toHaveProperty('autonomy');
+  });
+
+  it('passes --autonomy, --mode, --model and --max-tool-calls through', async () => {
+    const h = harness(() => sse([structured('run.completed')]));
+    await runExec(ok(['--autonomy', 'auto_safe_tools', '--mode', 'ask', '--model', 'm2', '--max-tool-calls', '7', 'q']), h.deps);
+    expect(h.calls[0]!.body).toMatchObject({ autonomy: 'auto_safe_tools', mode: 'ask', model: 'm2', toolBudget: 7 });
+  });
+
+  it('writes one JSON object per line in stream-json, ending with the result', async () => {
+    const h = harness(() => sse([
+      { type: 'tool_start', toolCallId: 't1', tool: 'read_file', input: { path: 'a' } },
+      { type: 'tool_result', toolCallId: 't1', tool: 'read_file', output: 'x' },
+      { type: 'text_delta', delta: 'ok' },
+      structured('run.completed'),
+    ]));
+    const code = await runExec(ok(['--output-format', 'stream-json', 'x']), h.deps);
+    expect(code).toBe(0);
+    const lines = h.out.join('').trim().split('\n').map((line) => JSON.parse(line));
+    expect(lines.map((line) => line.type)).toEqual(['system', 'tool_use', 'tool_result', 'text', 'result']);
+    expect(lines[0]).toMatchObject({ subtype: 'init', model: 'test-model' });
+    expect(lines.at(-1)).toMatchObject({ subtype: 'success', result: 'ok', num_tool_calls: 1, run_id: 'run:9', exit_code: 0, is_error: false });
+  });
+
+  it('prints a single JSON result with --output-format json', async () => {
+    const h = harness(() => sse([{ type: 'text_delta', delta: 'answer' }, structured('run.completed')]));
+    await runExec(ok(['--output-format', 'json', 'x']), h.deps);
+    const lines = h.out.join('').trim().split('\n');
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ type: 'result', subtype: 'success', result: 'answer' });
+  });
+
+  it('cancels a run that needs an approval and exits 3, naming what was asked', async () => {
+    const h = harness((url) => url.endsWith('/cancel')
+      ? new Response('{}', { status: 200 })
+      : sse([structured('tool.approval.required', { toolCallId: 'call-7', tool: 'run_command', reason: 'Runs a shell command that needs approval.', input: { command: 'rm -rf build' } }), { type: 'text_delta', delta: 'never printed' }]));
+    const code = await runExec(ok(['--output-format', 'json', 'clean up']), h.deps);
+    expect(code).toBe(EXIT.approval);
+    expect(h.calls.map((call) => call.url)).toEqual(['http://127.0.0.1:3000/api/code-space/agent', 'http://127.0.0.1:3000/api/code-space/runs/run%3A9/cancel']);
+    const result = JSON.parse(h.out.join('').trim());
+    expect(result).toMatchObject({ subtype: 'approval_required', exit_code: 3, is_error: true, permission_denials: [{ tool: 'run_command', tool_call_id: 'call-7' }] });
+    expect(result.result).not.toContain('never printed');
+  });
+
+  it('with --on-approval wait, keeps the run going', async () => {
+    const h = harness(() => sse([structured('tool.approval.required', { toolCallId: 'c', tool: 'run_command' }), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
+    const code = await runExec(ok(['--on-approval', 'wait', 'x']), h.deps);
+    expect(code).toBe(0);
+    expect(h.calls).toHaveLength(1);
+    expect(h.out.join('')).toBe('finished\n');
+  });
+
+  it('exits 1 and says why when the run fails, in text mode on standard error', async () => {
+    const h = harness(() => sse([{ type: 'agent_error', message: 'Provider rate limit' }, structured('run.failed', { error: 'Provider rate limit' })]));
+    const code = await runExec(ok(['x']), h.deps);
+    expect(code).toBe(1);
+    expect(h.out.join('')).toBe('');
+    expect(h.err.join('')).toContain('Provider rate limit');
+  });
+
+  it('confirms the diff gate the run parks at, as a headless client must', async () => {
+    const h = harness((url) => url.endsWith('/validate')
+      ? sse([{ type: 'text_delta', delta: 'validated' }, structured('run.completed')])
+      : sse([{ type: 'diff_confirmation_required', runId: 'run:9', awaitingConfirmation: true }, structured('run.paused')]));
+    const code = await runExec(ok(['x']), h.deps);
+    expect(code).toBe(0);
+    expect(h.calls[1]!.url).toBe('http://127.0.0.1:3000/api/code-space/runs/validate');
+    expect(h.calls[1]!.body).toMatchObject({ runId: 'run:9', decision: 'confirm' });
+  });
+
+  it('exits 4 when the server is refused, unauthorised or unreachable', async () => {
+    const refused = harness(() => new Response('nope', { status: 401 }));
+    expect(await runExec(ok(['x']), refused.deps)).toBe(EXIT.connection);
+    expect(refused.err.join('')).toMatch(/token/i);
+    const down = harness(() => { throw new TypeError('fetch failed'); });
+    expect(await runExec(ok(['x']), down.deps)).toBe(EXIT.connection);
+    expect(down.err.join('')).toMatch(/could not reach http:\/\/127\.0\.0\.1:3000/i);
+  });
+
+  it('cancels the run and exits 124 when it takes longer than the timeout', async () => {
+    const h = harness((url, init) => {
+      if (url.endsWith('/cancel')) return new Response('{}');
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(structured('run.started'))}\n\n`));
+          init.signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')));
+        },
+      }));
+    });
+    const code = await runExec({ ...ok(['x']), timeoutSeconds: 0.05 }, h.deps);
+    expect(code).toBe(EXIT.timeout);
+    expect(h.calls.some((call) => call.url.endsWith('/cancel'))).toBe(true);
+    expect(h.err.join('')).toMatch(/cancelled/);
+  });
+});

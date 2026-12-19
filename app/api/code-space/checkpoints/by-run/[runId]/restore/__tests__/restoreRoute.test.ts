@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getEventStore } from '@/lib/code-space/runtime/eventStore';
 import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
+import { acquireWorkspaceLock, releaseWorkspaceLock } from '@/lib/code-space/runtime/workspaceLock';
 import { captureSnapshot } from '@/lib/code-space/runtime/snapshots/shadowGit';
 import { GET, POST } from '../route';
 
@@ -66,6 +68,30 @@ describe('restore by run', () => {
     expect(await readFile(path.join(project, 'keep.txt'), 'utf8')).toBe('original');
     expect(await readFile(path.join(project, 'doomed.txt'), 'utf8')).toBe('still here');
     await expect(readFile(path.join(project, 'build', 'made-by-shell.txt'))).rejects.toThrow();
+  });
+
+  it('finds the project from the run\'s events when the run has no record, as for a run the agent route started', async () => {
+    await writeFile(path.join(project, 'a.txt'), 'before');
+    await getEventStore().emit({ type: 'run.created', projectId: 'p1', sessionId: 's', runId: 'run-ev', payload: {} });
+    await captureSnapshot(project, { runId: 'run-ev', label: 'prompt' });
+    await writeFile(path.join(project, 'a.txt'), 'after');
+    expect((await (await get('run-ev')).json()).files).toEqual([{ path: 'a.txt', status: 'modified' }]);
+    expect((await post('run-ev')).status).toBe(200);
+    expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('before');
+  });
+
+  it('refuses while a run that is still going holds the project, even without a stored record', async () => {
+    await writeFile(path.join(project, 'a.txt'), 'a');
+    await getEventStore().emit({ type: 'run.created', projectId: 'p1', sessionId: 's', runId: 'run-old', payload: {} });
+    await captureSnapshot(project, { runId: 'run-old', label: 'prompt' });
+    await writeFile(path.join(project, 'a.txt'), 'changed');
+    acquireWorkspaceLock(project, 'run-live');
+    try {
+      expect((await post('run-old')).status).toBe(409);
+      expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('changed');
+    } finally {
+      releaseWorkspaceLock(project, 'run-live');
+    }
   });
 
   it('refuses while another run is changing the same project', async () => {

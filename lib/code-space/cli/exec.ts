@@ -1,0 +1,463 @@
+/**
+ * Headless runs (parity: `claude -p`, `codex exec`, `opencode run`).
+ *
+ * `codoptic exec "<prompt>"` sends one prompt to a running Codoptic server and prints the result, so a script or a CI
+ * job can use the agent. It is a thin client over the same /api/code-space/agent stream the browser uses, so the
+ * runtime, the permission rules, the sandbox and the snapshots all apply unchanged.
+ *
+ * No one can answer an approval in a headless run, and approvals can only be answered from the browser page (the
+ * approval nonce never leaves it). So by default a run that asks for one is cancelled and the command exits with code 3,
+ * naming what was asked. A project's permission rules and `--autonomy` decide what runs without asking.
+ *
+ * Exit codes: 0 completed, 1 failed or cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable
+ * or refused the request, 124 timed out.
+ */
+import path from 'node:path';
+
+export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, timeout: 124 } as const;
+
+export type OutputFormat = 'text' | 'json' | 'stream-json';
+export type Mode = 'ask' | 'plan' | 'code';
+export type OnApproval = 'fail' | 'wait';
+
+export interface ExecOptions {
+  prompt: string;
+  cwd: string;
+  mode: Mode;
+  autonomy?: string;
+  outputFormat: OutputFormat;
+  model?: string;
+  provider?: string;
+  baseUrl: string;
+  sessionId: string;
+  toolBudget: number;
+  timeoutSeconds: number;
+  onApproval: OnApproval;
+  verbose: boolean;
+}
+
+export type ParseResult = { ok: true; options: ExecOptions } | { ok: false; error: string } | { ok: false; help: true };
+
+export const USAGE = `Usage: codoptic exec [options] "<prompt>"
+       echo "<prompt>" | codoptic exec [options] -
+
+Runs one prompt against a running Codoptic server and prints the result.
+
+Options:
+  --cwd <dir>              Project folder (default: the current folder)
+  --mode <ask|plan|code>   ask reads only, plan writes a plan, code edits (default: code)
+  --autonomy <level>       suggest_only, approval_required, auto_safe_tools, sandbox_autonomy or full_access_local
+  --output-format <fmt>    text (default), json, or stream-json (one JSON object per line)
+  --on-approval <fail|wait>  fail (default) cancels a run that needs an approval and exits 3;
+                           wait leaves it parked for you to answer in the browser
+  --model <id>             Model id (default: from the environment)
+  --provider <id>          freerouter, nvidia or foundry (default: freerouter)
+  --session <id>           Continue a conversation by reusing its session id
+  --max-tool-calls <n>     Tool call budget (default: 60)
+  --timeout <seconds>      Give up and cancel after this long (default: 1800)
+  --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000)
+  --verbose                Print each tool call to stderr
+  -h, --help               Show this help
+
+The server's API token is read from CODOPTIC_API_TOKEN or the token file (CODOPTIC_API_TOKEN_FILE).
+Exit codes: 0 done, 1 failed or cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable, 124 timed out.`;
+
+const AUTONOMY = ['suggest_only', 'approval_required', 'auto_safe_tools', 'sandbox_autonomy', 'full_access_local'];
+
+export function parseExecArgs(argv: string[], env: Record<string, string | undefined>, cwd: string, stdinPrompt?: string): ParseResult {
+  const options: ExecOptions = {
+    prompt: '',
+    cwd,
+    mode: 'code',
+    outputFormat: 'text',
+    baseUrl: env.CODOPTIC_URL?.trim() || 'http://127.0.0.1:3000',
+    sessionId: `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    toolBudget: 60,
+    timeoutSeconds: 1800,
+    onApproval: 'fail',
+    verbose: false,
+  };
+  const words: string[] = [];
+  let readStdin = false;
+  const args = [...argv];
+  // A value that looks like another option means the value was left out.
+  const take = (): string | null => {
+    const value = args.shift();
+    return value === undefined || (value.startsWith('--') && value.length > 2) ? null : value;
+  };
+  while (args.length) {
+    const arg = args.shift()!;
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const name = eq > 0 ? arg.slice(0, eq) : arg;
+    const inline = eq > 0 ? arg.slice(eq + 1) : undefined;
+    const value = (): string | null => (inline !== undefined ? inline : take());
+    switch (name) {
+      case '-h':
+      case '--help':
+        return { ok: false, help: true };
+      case '--verbose':
+        options.verbose = true;
+        break;
+      case '-':
+        readStdin = true;
+        break;
+      case '--cwd': {
+        const v = value();
+        if (!v) return { ok: false, error: '--cwd needs a folder.' };
+        options.cwd = path.resolve(cwd, v);
+        break;
+      }
+      case '--mode': {
+        const v = value();
+        if (v !== 'ask' && v !== 'plan' && v !== 'code') return { ok: false, error: '--mode must be ask, plan or code.' };
+        options.mode = v;
+        break;
+      }
+      case '--autonomy': {
+        const v = value();
+        if (!v || !AUTONOMY.includes(v)) return { ok: false, error: `--autonomy must be one of: ${AUTONOMY.join(', ')}.` };
+        options.autonomy = v;
+        break;
+      }
+      case '--output-format': {
+        const v = value();
+        if (v !== 'text' && v !== 'json' && v !== 'stream-json') return { ok: false, error: '--output-format must be text, json or stream-json.' };
+        options.outputFormat = v;
+        break;
+      }
+      case '--on-approval': {
+        const v = value();
+        if (v !== 'fail' && v !== 'wait') return { ok: false, error: '--on-approval must be fail or wait.' };
+        options.onApproval = v;
+        break;
+      }
+      case '--model': {
+        const v = value();
+        if (!v) return { ok: false, error: '--model needs a model id.' };
+        options.model = v;
+        break;
+      }
+      case '--provider': {
+        const v = value();
+        if (!v) return { ok: false, error: '--provider needs a provider id.' };
+        options.provider = v;
+        break;
+      }
+      case '--session': {
+        const v = value();
+        if (!v || !/^[\w.:-]{1,100}$/.test(v)) return { ok: false, error: '--session needs a short id of letters, digits and . : _ -' };
+        options.sessionId = v;
+        break;
+      }
+      case '--max-tool-calls': {
+        const n = Number(value());
+        if (!Number.isInteger(n) || n < 1 || n > 500) return { ok: false, error: '--max-tool-calls must be a whole number from 1 to 500.' };
+        options.toolBudget = n;
+        break;
+      }
+      case '--timeout': {
+        const n = Number(value());
+        if (!Number.isFinite(n) || n < 1 || n > 86_400) return { ok: false, error: '--timeout must be from 1 to 86400 seconds.' };
+        options.timeoutSeconds = n;
+        break;
+      }
+      case '--base-url': {
+        const v = value();
+        if (!v || !/^https?:\/\//i.test(v)) return { ok: false, error: '--base-url must start with http:// or https://' };
+        options.baseUrl = v.replace(/\/+$/, '');
+        break;
+      }
+      default:
+        if (arg.startsWith('-') && arg.length > 1) return { ok: false, error: `Unknown option ${arg}. Run codoptic exec --help.` };
+        words.push(arg);
+    }
+  }
+  options.baseUrl = options.baseUrl.replace(/\/+$/, '');
+  const prompt = readStdin ? [...words, stdinPrompt ?? ''].join('\n').trim() : words.join(' ').trim();
+  if (!prompt) return { ok: false, error: readStdin ? 'No prompt arrived on standard input.' : 'A prompt is required. Run codoptic exec --help.' };
+  options.prompt = prompt;
+  return { ok: true, options };
+}
+
+// ---- reading the event stream ----------------------------------------------------------------------------------
+
+export interface Approval {
+  toolCallId: string;
+  tool: string;
+  reason?: string;
+  input?: unknown;
+}
+
+export interface ToolRecord {
+  tool: string;
+  input?: unknown;
+  ok?: boolean;
+}
+
+/** Steps the runtime emits as tool events before the model's first turn. They are not model tool calls. */
+const INTERNAL_STEPS = new Set(['classify_task', 'load_project_rules', 'load_project_memories', 'context_graph', 'validation_strategy', 'knowledge_graph', 'build_context', 'plan_validation']);
+
+export interface RawEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+export class ExecState {
+  text = '';
+  runId = '';
+  stop: '' | 'run.completed' | 'run.failed' | 'run.cancelled' = '';
+  errorMessage = '';
+  approvals: Approval[] = [];
+  tools: ToolRecord[] = [];
+  toolErrors = 0;
+  costUsd: number | undefined;
+  tokensIn: number | undefined;
+  tokensOut: number | undefined;
+  snapshotId = '';
+  diffGate: { runId: string } | null = null;
+
+  /** Returns the normalised event to print for stream-json, or null for events that carry nothing a script needs. */
+  consume(event: RawEvent): Record<string, unknown> | null {
+    switch (event.type) {
+      case 'text_delta': {
+        const delta = typeof event.delta === 'string' ? event.delta : '';
+        this.text += delta;
+        return delta ? { type: 'text', delta } : null;
+      }
+      case 'tool_start': {
+        const tool = String(event.tool ?? '');
+        if (INTERNAL_STEPS.has(tool)) return null;
+        this.tools.push({ tool, input: event.input });
+        return { type: 'tool_use', id: event.toolCallId, tool, input: event.input };
+      }
+      case 'tool_result': {
+        const tool = String(event.tool ?? '');
+        if (INTERNAL_STEPS.has(tool)) return null;
+        const failed = Boolean(event.error);
+        if (failed) this.toolErrors += 1;
+        const record = [...this.tools].reverse().find((item) => item.tool === tool && item.ok === undefined);
+        if (record) record.ok = !failed;
+        return { type: 'tool_result', id: event.toolCallId, tool, is_error: failed, output: String(event.error ?? event.output ?? '').slice(0, 4_000) };
+      }
+      case 'agent_error': {
+        this.errorMessage = String(event.message ?? 'The agent reported an error.');
+        return { type: 'error', message: this.errorMessage, recoverable: event.recoverable === true };
+      }
+      case 'diff_confirmation_required': {
+        if (event.awaitingConfirmation === true && typeof event.runId === 'string') this.diffGate = { runId: event.runId };
+        return null;
+      }
+      case 'structured_event': {
+        const inner = event.event as { type?: string; runId?: string; payload?: Record<string, unknown> } | undefined;
+        if (!inner?.type) return null;
+        if (inner.runId && !this.runId) this.runId = inner.runId;
+        const payload = inner.payload ?? {};
+        switch (inner.type) {
+          case 'run.completed':
+          case 'run.failed':
+          case 'run.cancelled':
+            this.stop = inner.type;
+            if (inner.type === 'run.failed' && typeof payload.error === 'string' && !this.errorMessage) this.errorMessage = payload.error;
+            return null;
+          case 'spend.updated':
+            if (typeof payload.costUsd === 'number') this.costUsd = payload.costUsd;
+            if (typeof payload.tokensIn === 'number') this.tokensIn = payload.tokensIn;
+            if (typeof payload.tokensOut === 'number') this.tokensOut = payload.tokensOut;
+            return null;
+          case 'snapshot.created':
+            if (typeof payload.snapshotId === 'string') this.snapshotId = payload.snapshotId;
+            return null;
+          case 'tool.approval.required': {
+            const approval: Approval = { toolCallId: String(payload.toolCallId ?? ''), tool: String(payload.tool ?? ''), reason: typeof payload.reason === 'string' ? payload.reason : undefined, input: payload.input };
+            this.approvals.push(approval);
+            return { type: 'approval_required', tool_call_id: approval.toolCallId, tool: approval.tool, reason: approval.reason, input: approval.input };
+          }
+          default:
+            return null;
+        }
+      }
+      default:
+        return null;
+    }
+  }
+
+  get completed(): boolean {
+    return this.stop === 'run.completed' && !this.errorMessage;
+  }
+}
+
+export interface ResultSummary {
+  type: 'result';
+  subtype: 'success' | 'error' | 'approval_required' | 'timeout' | 'connection_error';
+  is_error: boolean;
+  result: string;
+  exit_code: number;
+  run_id: string;
+  session_id: string;
+  duration_ms: number;
+  num_tool_calls: number;
+  num_tool_errors: number;
+  snapshot_id?: string;
+  cost_usd?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  permission_denials: Array<{ tool: string; tool_call_id: string; reason?: string }>;
+}
+
+export function summarise(state: ExecState, options: ExecOptions, outcome: 'done' | 'timeout' | 'connection', startedAt: number, now: number, detail = ''): ResultSummary {
+  let subtype: ResultSummary['subtype'];
+  let exit: number;
+  if (outcome === 'connection') [subtype, exit] = ['connection_error', EXIT.connection];
+  else if (outcome === 'timeout') [subtype, exit] = ['timeout', EXIT.timeout];
+  else if (state.approvals.length && options.onApproval === 'fail') [subtype, exit] = ['approval_required', EXIT.approval];
+  else if (state.completed) [subtype, exit] = ['success', EXIT.ok];
+  else [subtype, exit] = ['error', EXIT.failed];
+  const message = state.errorMessage || detail;
+  const result = subtype === 'success' ? state.text.trim() : [message, state.text.trim()].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
+  return {
+    type: 'result',
+    subtype,
+    is_error: exit !== EXIT.ok,
+    result,
+    exit_code: exit,
+    run_id: state.runId,
+    session_id: options.sessionId,
+    duration_ms: now - startedAt,
+    num_tool_calls: state.tools.length,
+    num_tool_errors: state.toolErrors,
+    ...(state.snapshotId ? { snapshot_id: state.snapshotId } : {}),
+    ...(state.costUsd !== undefined ? { cost_usd: state.costUsd } : {}),
+    ...(state.tokensIn !== undefined ? { tokens_in: state.tokensIn } : {}),
+    ...(state.tokensOut !== undefined ? { tokens_out: state.tokensOut } : {}),
+    permission_denials: state.approvals.map((item) => ({ tool: item.tool, tool_call_id: item.toolCallId, ...(item.reason ? { reason: item.reason } : {}) })),
+  };
+}
+
+// ---- running one prompt ----------------------------------------------------------------------------------------
+
+export interface ExecDeps {
+  fetch: typeof fetch;
+  now: () => number;
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  /** Request headers carrying the API token. */
+  headers: () => Record<string, string>;
+  creds: { providerId: string; apiKey: string; endpoint?: string; model: string };
+}
+
+async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index: number;
+    while ((index = buffer.indexOf('\n\n')) !== -1) {
+      const frame = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      const line = frame.split('\n').find((item) => item.startsWith('data:'));
+      if (!line) continue;
+      try {
+        const parsed = JSON.parse(line.slice(5).trim()) as RawEvent;
+        if (parsed && typeof parsed.type === 'string') yield parsed;
+      } catch {
+        // A frame that is not JSON carries nothing for a script.
+      }
+    }
+  }
+}
+
+export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<number> {
+  const startedAt = deps.now();
+  const state = new ExecState();
+  const emitLine = (value: unknown) => {
+    if (options.outputFormat === 'stream-json') deps.stdout(`${JSON.stringify(value)}\n`);
+  };
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutSeconds * 1000);
+  const model = options.model ?? deps.creds.model;
+  const provider = options.provider ?? deps.creds.providerId;
+  const projectName = path.basename(options.cwd) || 'project';
+  const common = { projectRoot: options.cwd, projectName, model, providerId: provider, apiKey: deps.creds.apiKey, ...(deps.creds.endpoint ? { endpoint: deps.creds.endpoint } : {}) };
+  const post = (route: string, body: unknown) =>
+    deps.fetch(`${options.baseUrl}${route}`, {
+      method: 'POST',
+      // A headless client cannot reattach, so the server cancels its run if it goes away.
+      headers: { 'Content-Type': 'application/json', 'x-codoptic-client': 'headless', ...deps.headers() },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  const cancelRun = async () => {
+    if (!state.runId) return;
+    try {
+      await deps.fetch(`${options.baseUrl}/api/code-space/runs/${encodeURIComponent(state.runId)}/cancel`, { method: 'POST', headers: { 'x-codoptic-client': 'headless', ...deps.headers() } });
+    } catch {
+      // The server's lease cancels a headless run whose client has gone.
+    }
+  };
+  const finish = (outcome: 'done' | 'timeout' | 'connection', detail = ''): number => {
+    clearTimeout(timer);
+    const summary = summarise(state, options, outcome, startedAt, deps.now(), detail);
+    if (options.outputFormat === 'text') {
+      if (summary.is_error) deps.stderr(`codoptic: ${summary.result}\n`);
+      else deps.stdout(`${summary.result}\n`);
+    } else if (options.outputFormat === 'json') deps.stdout(`${JSON.stringify(summary)}\n`);
+    else emitLine(summary);
+    if (options.outputFormat !== 'text' && summary.is_error) deps.stderr(`codoptic: ${summary.result.split('\n')[0]}\n`);
+    return summary.exit_code;
+  };
+
+  const stream = async (route: string, body: unknown): Promise<'done' | 'approval' | 'failed-request'> => {
+    const response = await post(route, body);
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => '');
+      state.errorMessage = response.status === 401 || response.status === 403 ? 'The server refused the request. Check CODOPTIC_API_TOKEN or the token file.' : `The server returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`;
+      return 'failed-request';
+    }
+    for await (const event of readSse(response.body)) {
+      const line = state.consume(event);
+      if (line) {
+        emitLine(line);
+        if (options.verbose && line.type === 'tool_use') deps.stderr(`  tool: ${String(line.tool)}\n`);
+      }
+      if (state.approvals.length && options.onApproval === 'fail') {
+        await cancelRun();
+        controller.abort();
+        return 'approval';
+      }
+    }
+    return 'done';
+  };
+
+  try {
+    emitLine({ type: 'system', subtype: 'init', cwd: options.cwd, mode: options.mode, session_id: options.sessionId, model, autonomy: options.autonomy ?? 'default', server: options.baseUrl });
+    const first = await stream('/api/code-space/agent', {
+      sessionId: options.sessionId,
+      ...common,
+      messages: [{ role: 'user', content: options.prompt }],
+      mode: options.mode,
+      toolBudget: options.toolBudget,
+      ...(options.autonomy ? { autonomy: options.autonomy } : {}),
+    });
+    if (first === 'failed-request') return finish('connection');
+    if (first === 'done' && state.diffGate) {
+      // Validation waits for a click in the browser. A headless run confirms it, as the bench does.
+      const second = await stream('/api/code-space/runs/validate', { runId: state.diffGate.runId, ...common, toolBudget: options.toolBudget, decision: 'confirm' });
+      if (second === 'failed-request') return finish('connection');
+    }
+    return finish('done');
+  } catch (error) {
+    if (state.approvals.length && options.onApproval === 'fail' && !timedOut) return finish('done');
+    if (timedOut) {
+      await cancelRun();
+      return finish('timeout', `The run did not finish within ${options.timeoutSeconds} seconds and was cancelled.`);
+    }
+    return finish('connection', `Could not reach ${options.baseUrl}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}

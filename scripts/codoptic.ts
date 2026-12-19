@@ -1,0 +1,80 @@
+/**
+ * The `codoptic` command line. Today it has one command, `exec`, which runs one prompt headlessly:
+ *
+ *   codoptic exec "fix the failing test"
+ *   codoptic exec --mode ask --output-format json "where is auth handled?"
+ *
+ * It talks to a running Codoptic server (npm run dev or npm start). See `codoptic exec --help`.
+ */
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EXIT, USAGE, parseExecArgs, runExec } from '../lib/code-space/cli/exec';
+import { resolveEvalCreds } from './agent-eval/lib/env';
+import { authHeaders } from './agent-eval/lib/token';
+
+const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../..');
+
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return '';
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  if (!command || command === '-h' || command === '--help') {
+    console.log(USAGE);
+    return command ? EXIT.ok : EXIT.usage;
+  }
+  if (command !== 'exec') {
+    console.error(`codoptic: unknown command "${command}". The available command is: exec.`);
+    return EXIT.usage;
+  }
+  const stdin = rest.includes('-') ? await readStdin() : undefined;
+  const parsed = parseExecArgs(rest, process.env, process.cwd(), stdin);
+  if (!parsed.ok) {
+    if ('help' in parsed) {
+      console.log(USAGE);
+      return EXIT.ok;
+    }
+    console.error(`codoptic: ${parsed.error}`);
+    return EXIT.usage;
+  }
+  // The server writes its token next to itself, so a command run from another folder looks in this checkout.
+  const checkoutToken = path.join(REPO_ROOT, '.codoptic-cache', 'api-token');
+  if (!process.env.CODOPTIC_API_TOKEN && !process.env.CODOPTIC_API_TOKEN_FILE && !existsSync(path.join(process.cwd(), '.codoptic-cache', 'api-token')) && existsSync(checkoutToken)) {
+    process.env.CODOPTIC_API_TOKEN_FILE = checkoutToken;
+  }
+  const { options } = parsed;
+  if (!options.autonomy && process.env.CODOPTIC_AUTONOMY) options.autonomy = process.env.CODOPTIC_AUTONOMY;
+  if (!existsSync(options.cwd)) {
+    console.error(`codoptic: the folder ${options.cwd} does not exist.`);
+    return EXIT.usage;
+  }
+  let creds;
+  try {
+    const provider = options.provider ?? process.env.CODOPTIC_PROVIDER ?? 'freerouter';
+    creds = resolveEvalCreds(REPO_ROOT, provider);
+  } catch (error) {
+    console.error(`codoptic: ${error instanceof Error ? error.message : String(error)}`);
+    return EXIT.usage;
+  }
+  return runExec(options, {
+    fetch,
+    now: Date.now,
+    stdout: (text) => void process.stdout.write(text),
+    stderr: (text) => void process.stderr.write(text),
+    headers: () => authHeaders(),
+    creds,
+  });
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (error) => {
+    console.error(`codoptic: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(EXIT.failed);
+  },
+);
