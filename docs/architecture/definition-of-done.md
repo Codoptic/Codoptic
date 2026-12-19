@@ -58,6 +58,7 @@ These are targets for a strict bar. Some tasks are over them today (see the stat
 - The benched commit and the release commit are the same SHA.
 - No commit carries an attribution trailer. Check with `git log -1 --format=%B`.
 - The working tree has no uncommitted changes to agent code.
+- CI (`.github/workflows/ci.yml`) runs on pull requests and on demand (`gh workflow run CI`), not on every push to main, to keep the free-plan minutes. Before every push, the full local gate above runs. At the end of each milestone, one CI run is started with `gh workflow run CI` and watched once with `gh run watch`. The workflow's actions must declare a Node 24 runtime. `npm ci` must pass on a fresh clone (the lockfile is regenerated with npm 10, which Node 22 bundles).
 
 ### G7. Comparison with other tools
 
