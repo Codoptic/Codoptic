@@ -59,20 +59,20 @@ These are targets for a strict bar. Some tasks are over them today (see the stat
 - No commit carries an attribution trailer. Check with `git log -1 --format=%B`.
 - The working tree has no uncommitted changes to agent code.
 
-### G7. Comparison with other tools (not yet measurable here)
+### G7. Comparison with other tools
 
-The goal is parity with Claude Code, OpenCode and Cursor. This bench does not run those tools, so it cannot prove parity, and no gate here claims it. A head-to-head run on the same tasks needs the user's decision and access. It is listed as an open decision, not as done.
+The goal is parity with Claude Code, OpenCode and Cursor. A side-by-side run uses the same tasks, fixtures and graders wherever a product can be driven headless here. Claude Code is measured (`claude -p`). OpenCode is not installed and Cursor has no headless agent, so both are unmeasured, and no gate claims parity with them. See [agent-bench.md](agent-bench.md#side-by-side-g7).
 
-## Status as of `4ca71b8`
+## Status as of `29b684f`
 
 | Gate | Status | Evidence |
 |---|---|---|
-| G1 Reliability | **Not green.** Core set passes 2 of 2 on every task (20 of 20 across two full passes). The final bar is 5 of 5. | [agent-bench.md](agent-bench.md) `main-8303eaa` rows |
-| G2 Coverage | **Not green.** Four categories have no task (long-session follow-up, plan then build, terminal-heavy, and a large-repository search). | Table above |
-| G3 No regression | **Not measured against a fixed baseline yet.** The `main-8303eaa` second pass is the baseline; the edit-failure count still needs extracting from the logs. | agent-bench.md |
-| G4 Budgets | **Not green.** Median wall time for `rename-everywhere` (~460 s) and `from-scratch-cli` (~550–950 s) is over budget. Mean tool calls are within 25 on the core set. | agent-bench.md |
-| G5 Audit | **Open.** Audit passes were started on this DoD; see [audit-log.md](audit-log.md). | audit-log.md |
-| G6 Repository | Green on the last gate run (tests 1,395, lint, cycles). Re-run on the release commit. | Gate output |
-| G7 Comparison | Out of scope for this bench; open decision. | — |
+| G1 Reliability | **Not green.** Codoptic passed 13 of 13 on `e3fd1d8` (one attempt per task) and 13 of 13 on `29b684f` (three tasks rerun after a token error at server start). The bar is 5 of 5 repeats per task, which has not been run. | [agent-bench.md](agent-bench.md) `main-e3fd1d8-frcode`, `main-29b684f-frcode` |
+| G2 Coverage | **Not green.** Terminal-heavy and large-repository search now have tasks. Long-session follow-up and plan-then-build still have none, and the multi-turn runner for them is not built. | agent-bench.md |
+| G3 No regression | **Not measured against a fixed baseline.** Edit-failure counts per task are in the bench logs (`editErr`); only rename-everywhere and from-scratch-cli recorded any on `29b684f`. | agent-bench.md |
+| G4 Budgets | **Not green.** Median wall time is 146 s across 13 tasks. `rename-everywhere` (560 s on `29b684f`) and `from-scratch-cli` (402 to 443 s) remain over their budgets. | agent-bench.md |
+| G5 Audit | **Open.** About 20 findings remain open, including two decisions for the user (SR-1 redaction and TL-3 auto-run). | [audit-log.md](audit-log.md) |
+| G6 Repository | Green at `b29481a`: tsc, vitest (1,439 tests), eslint and check:cycles. | Gate output |
+| G7 Comparison | Claude Code measured: 13 of 13, $2.24, median 13 s. OpenCode and Cursor unmeasured (not installed; no headless agent). | agent-bench.md |
 
 Nothing is declared done until every row above is green on `origin/main`.

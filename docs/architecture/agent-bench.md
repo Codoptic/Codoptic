@@ -25,6 +25,7 @@ Set `BENCH_TRACE=1` to print every tool call and error. Compare runs only when t
 | main-8303eaa-frcode repeats (answer-question, rename-everywhere, feature-json-format ×3) | fr-code | 9/9 | 466 s | 24.4 | 17 |
 | main-8303eaa-frcode, second full pass (2 attempts per task) | fr-code | 20/20 | 189 s | 14.4 | 27 |
 | main-e3fd1d8-frcode, full 13-task set (the three new tasks included) | fr-code | 13/13 | 146 s | 12.1 | 13 |
+| main-29b684f-frcode, full 13-task set; py-traceback, js-unlocalised and feature-json-format rerun as `main-29b684f-retry` after a 401 at server start | fr-code | 13/13 | 146 s | 9.5 (10 tasks) and 15.0 (3 retried) | 11 |
 
 The second row used a different model from the baseline, so it shows the direction, not a like-for-like gain. The third row repeats the baseline's model: 3.6 times faster at the median, a third of the tool calls and a fifth of the tool errors.
 
