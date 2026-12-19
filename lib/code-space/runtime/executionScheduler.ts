@@ -7,7 +7,14 @@ export interface SchedulerLimits {
   maxWallClockMs: number;
 }
 
+/** Heartbeats are written at most once per this many milliseconds, for all packages together. */
+export const HEARTBEAT_FLUSH_MS = 10_000;
+
 export class ExecutionScheduler {
+  private readonly pendingHeartbeats = new Map<string, { runId: string; packageId: string; at: number }>();
+  private lastHeartbeatFlush = 0;
+  private heartbeatTimer?: ReturnType<typeof setTimeout>;
+
   constructor(
     private readonly store: JsonCodeSpaceStore = getCodeSpaceStore(),
     private readonly limits: SchedulerLimits = { maxConcurrent: 3, maxAttempts: 3, maxWallClockMs: 30 * 60_000 },
@@ -62,12 +69,44 @@ export class ExecutionScheduler {
     });
   }
 
+  /**
+   * Records a package's heartbeat. The store is rewritten whole on every update, so heartbeats from all packages are
+   * collected and written together at most once per HEARTBEAT_FLUSH_MS (audit durability F4). A pending batch is also
+   * flushed by a timer, so the last heartbeat is not left unwritten when no more arrive.
+   */
   async heartbeat(runId: string, packageId: string): Promise<void> {
+    const at = Date.now();
+    this.pendingHeartbeats.set(`${runId}\u0000${packageId}`, { runId, packageId, at });
+    if (this.lastHeartbeatFlush === 0 || at - this.lastHeartbeatFlush >= HEARTBEAT_FLUSH_MS) {
+      await this.flushHeartbeats();
+      return;
+    }
+    if (!this.heartbeatTimer) {
+      this.heartbeatTimer = setTimeout(() => {
+        this.heartbeatTimer = undefined;
+        void this.flushHeartbeats();
+      }, HEARTBEAT_FLUSH_MS);
+      this.heartbeatTimer.unref?.();
+    }
+  }
+
+  /** Writes every pending heartbeat in one store update. */
+  async flushHeartbeats(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
+    const batch = [...this.pendingHeartbeats.values()];
+    this.pendingHeartbeats.clear();
+    this.lastHeartbeatFlush = Date.now();
+    if (batch.length === 0) return;
     await this.store.update((data) => {
-      const record = data.scheduledWork.find((item) => item.runId === runId && item.packageId === packageId);
-      if (!record) return;
-      record.heartbeatAt = Date.now();
-      record.updatedAt = Date.now();
+      for (const entry of batch) {
+        const record = data.scheduledWork.find((item) => item.runId === entry.runId && item.packageId === entry.packageId);
+        if (!record) continue;
+        record.heartbeatAt = entry.at;
+        record.updatedAt = entry.at;
+      }
     });
   }
 }

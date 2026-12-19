@@ -500,3 +500,14 @@ Source: `research_notes/Long horizon durability/audit_tool_loop.md` (F9, F19, do
 | C-DS | No protection against a double submit of `POST /agent`. | fixed (test `idempotencyKeys.test.ts`): an optional `Idempotency-Key` (8 to 128 letters, digits, hyphens or underscores). A repeat within 10 minutes gets a 409. Requests without the header behave as before. The keys are kept in memory, so a restart forgets them. |
 
 Not done: a shared retry budget across the provider layers (F7), and a single abort point that stops a package's model call (C-F19 follow-up).
+
+### Retry budget per model call (tool-loop F7) and heartbeat batching (durability F4)
+
+Tests: `lib/agent/__tests__/retryBudget.test.ts` (3), `retryBudgetCall.test.ts` (1, through the streaming entry point), `lib/code-space/runtime/__tests__/heartbeatBatching.test.ts` (1).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| F7 | The retry layers multiply, with no budget per model call. | fixed (tests): one `RetryBudget` of nine attempts per model call. The stream attempt spends one; the non-stream retries spend the rest. Measured through the streaming entry point with an always-failing provider: nine calls in all (it was ten without the wiring). Not counted: key rotation and the single stall retry inside the stream provider, which are bounded by the key pool. |
+| F4 | Heartbeats from every package rewrote the whole store file each time. | fixed (test): heartbeats are collected and written in one update at most once every 10 seconds. A timer writes the last batch. Twenty heartbeats from four packages cost at most two writes. Other writes (status changes, approvals, results) are still written at once, as decided. |
+
+Not done: the rewind snapshot containment check (B-F16), and event log rotation.

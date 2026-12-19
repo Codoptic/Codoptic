@@ -29,7 +29,7 @@ import type {
   ToolStopReason,
   ChatWithToolsStreamEvent,
 } from './types';
-import { defaultIsRetryable, withRetry, type RetryError } from './retry';
+import { defaultIsRetryable, MODEL_CALL_ATTEMPTS, RetryBudget, withRetry, type RetryError } from './retry';
 
 export {
   OPENAI_MODELS,
@@ -198,6 +198,7 @@ export async function chatTurnWithTools(
     onRetry?: RetryListener;
     toolChoice?: 'auto' | 'none' | 'required';
     maxTokens?: number;
+    retryBudget?: RetryBudget;
   } = {},
 ): Promise<AssistantTurn> {
   const provider = makeProvider(session.id, {
@@ -220,7 +221,7 @@ export async function chatTurnWithTools(
         maxTokens: opts.maxTokens ?? session.maxTokens,
         signal: opts.signal,
       }),
-    { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session) },
+    { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session), retryBudget: opts.retryBudget },
   );
   return names.decodeTurn(turn);
 }
@@ -251,8 +252,11 @@ export async function* chatTurnWithToolsStream(
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
   };
+  // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).
+  const retryBudget = new RetryBudget(MODEL_CALL_ATTEMPTS);
 
   if (provider.chatWithToolsStream) {
+    retryBudget.take();
     let emitted = false;
     try {
       for await (const event of provider.chatWithToolsStream(params)) {
@@ -273,7 +277,7 @@ export async function* chatTurnWithToolsStream(
   }
 
   yield { type: 'status', message: 'Waiting for model turn.' };
-  const turn = await chatTurnWithTools(session, messages, tools, opts);
+  const turn = await chatTurnWithTools(session, messages, tools, { ...opts, retryBudget });
   if (turn.text) yield { type: 'text_delta', delta: turn.text };
   yield { type: 'final', turn };
 }

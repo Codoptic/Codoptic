@@ -19,7 +19,35 @@ export interface RetryError extends Error {
   headers?: Headers | Record<string, string | string[] | undefined>;
 }
 
+/**
+ * Attempts allowed for one model call, shared by every layer that makes one (the stream attempt and the non-stream
+ * retries). Without it the layers multiply (audit tool-loop F7).
+ */
+export class RetryBudget {
+  private left: number;
+
+  constructor(total: number) {
+    this.left = Math.max(0, Math.floor(total));
+  }
+
+  /** Spends one attempt. Returns false when none is left. */
+  take(): boolean {
+    if (this.left <= 0) return false;
+    this.left -= 1;
+    return true;
+  }
+
+  remaining(): number {
+    return this.left;
+  }
+}
+
+/** Attempts per model call across the stream and non-stream paths (one stream attempt plus eight non-stream retries). */
+export const MODEL_CALL_ATTEMPTS = 9;
+
 export interface RetryOptions {
+  /** Shared attempts for this model call. Each attempt, including the first, spends one. */
+  retryBudget?: RetryBudget;
   signal?: AbortSignal;
   onRetry?: RetryListener;
   /** Override default classification — return true if `err` is retryable. */
@@ -133,11 +161,14 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
   const maxTimeoutRetries = opts.maxTimeoutRetries ?? 1;
   let attempt = 0;
   let timeouts = 0;
+  let lastError: unknown;
   for (;;) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (opts.retryBudget && !opts.retryBudget.take()) throw lastError ?? new Error('The model call used up its attempts.');
     try {
       return await fn();
     } catch (err) {
+      lastError = err;
       if (!isRetryable(err)) throw err;
       attempt++;
       if (attempt > maxAttempts) throw err;
