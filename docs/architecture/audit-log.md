@@ -358,3 +358,20 @@ Limits of this step:
 - A run that was interrupted is marked failed with a reason. No new run status was added, so the UI shows it as failed.
 - Running processes are not re-adopted after a restart (user decision 2). Their state is recorded, not reattached.
 - Mission id is the session id. A session with several runs keeps one mission.
+
+### Long-horizon durability, group B (store safety, part 1)
+
+Tests: `storeSafety.test.ts` (5). The existing `atomicStore.test.ts` now also checks the previous generation and that no temporary file is left.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| B-1 | One failed mutator poisoned the store's write queue, so every later update rejected (F3, serverStore.ts). | fixed (test): a failed update rejects only itself; the queue carries on. |
+| B-2 | A store file that did not parse failed every read (F5). | fixed (test): the previous good generation (`server-store.json.prev`) is read instead. The bad file is kept aside as `.corrupt-<time>` on the next write. If neither generation is readable, the error says so. |
+| B-3 | An append after a torn event line lost the next event (F4, eventStore.ts). | fixed (test): an append starts on a new line when the file does not end with one. |
+| B-4 | No fsync before the rename in the atomic write (atomicWrite.ts). | fixed: the temp file is flushed before the rename. No unit test; it is a direct call to `FileHandle.sync`. |
+| B-5 | `read()` returned a shallow copy of one shared object (found in group A). | fixed (test, in group A). |
+
+Limits of this step:
+
+- The store is still rewritten whole on each update, and the previous generation adds one more copy per write. Deltas are not done yet.
+- The directory is not fsynced after the rename, so a new name can be lost in a power cut even when its data is on disk.

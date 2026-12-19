@@ -48,6 +48,23 @@ function redactSecrets(value: unknown, keyHint = ''): unknown {
   return value;
 }
 
+async function endsWithTornLine(filePath: string): Promise<boolean> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(filePath, 'r');
+    const { size } = await handle.stat();
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
 async function readJsonl(filePath: string): Promise<StoredAgentEvent[]> {
   try {
     const raw = await fs.readFile(filePath, 'utf8');
@@ -101,7 +118,9 @@ export class JsonlEventStore implements EventStore {
       sequence: current + 1,
     };
     this.sequences.set(runId, stored.sequence);
-    await fs.appendFile(this.fileForRun(runId), `${JSON.stringify(stored)}\n`, 'utf8');
+    // A crash mid-append leaves a line with no end. Starting this event on a new line keeps it readable (audit F4).
+    const prefix = (await endsWithTornLine(this.fileForRun(runId))) ? '\n' : '';
+    await fs.appendFile(this.fileForRun(runId), `${prefix}${JSON.stringify(stored)}\n`, 'utf8');
     for (const subscriber of this.subscribers.get(runId) ?? []) subscriber(stored);
     return stored;
   }

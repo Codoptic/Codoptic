@@ -67,27 +67,59 @@ function dataPath(): string {
 }
 
 export class JsonCodeSpaceStore {
-  private writeQueue = Promise.resolve();
+  private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly filePath = dataPath()) {}
 
+  /**
+   * A store file that does not parse is kept aside on the next write, and the previous good generation is read
+   * instead, so one bad write does not take every run with it (audit F5). Neither generation readable is an error.
+   */
   async read(): Promise<CodeSpaceServerData> {
+    return (await this.readWithSource()).data;
+  }
+
+  private async readWithSource(): Promise<{ data: CodeSpaceServerData; source: 'main' | 'previous' | 'empty' }> {
     try {
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      return { ...emptyData(), ...(JSON.parse(raw) as Partial<CodeSpaceServerData>) };
+      return { data: await this.parseFile(this.filePath), source: 'main' };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyData();
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { data: emptyData(), source: 'empty' };
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    try {
+      return { data: await this.parseFile(this.previousPath), source: 'previous' };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) {
+        throw new Error(`Code-space store is unreadable: ${this.filePath} is corrupt and no good previous generation exists.`);
+      }
       throw error;
     }
   }
 
+  private async parseFile(file: string): Promise<CodeSpaceServerData> {
+    const raw = await fs.readFile(file, 'utf8');
+    return { ...emptyData(), ...(JSON.parse(raw) as Partial<CodeSpaceServerData>) };
+  }
+
+  private get previousPath(): string {
+    return `${this.filePath}.prev`;
+  }
+
+  /**
+   * Each write is applied to the store as it stands, and a failed mutator rejects only its own update: the queue
+   * continues (audit F3). Before a write, the last good file is kept as the previous generation; a corrupt file is
+   * kept aside as `<file>.corrupt-<time>` rather than overwritten.
+   */
   async update(mutator: (data: CodeSpaceServerData) => void): Promise<CodeSpaceServerData> {
-    this.writeQueue = this.writeQueue.then(async () => {
-      const data = await this.read();
+    const run = this.writeQueue.then(async () => {
+      const { data, source } = await this.readWithSource();
       mutator(data);
+      if (source === 'main') await writeFileAtomic(this.previousPath, await fs.readFile(this.filePath, 'utf8'));
+      if (source === 'previous') await fs.rename(this.filePath, `${this.filePath}.corrupt-${Date.now()}`).catch(() => undefined);
       await writeFileAtomic(this.filePath, JSON.stringify(data, null, 2));
     });
-    await this.writeQueue;
+    this.writeQueue = run.then(() => undefined, () => undefined);
+    await run;
     return this.read();
   }
 

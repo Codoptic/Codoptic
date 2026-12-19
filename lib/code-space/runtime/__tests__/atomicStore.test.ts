@@ -30,6 +30,9 @@ describe('JsonCodeSpaceStore', () => {
     }
     await done;
     expect(reads).toBeGreaterThan(0);
-    expect(readdirSync(dir)).toEqual(['server-store.json']);
+    // The previous good generation is kept beside the store (audit F5); no temporary file may be left behind.
+    const names = readdirSync(dir).sort();
+    expect(names).toEqual(['server-store.json', 'server-store.json.prev']);
+    expect(names.some((name) => name.endsWith('.tmp'))).toBe(false);
   });
 });

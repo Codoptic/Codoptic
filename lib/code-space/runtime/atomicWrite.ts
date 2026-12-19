@@ -14,7 +14,14 @@ export async function writeFileAtomic(target: string, body: string, mode?: numbe
   await fs.mkdir(path.dirname(target), { recursive: true });
   const temp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    await fs.writeFile(temp, body, mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
+    // Flushed to disk before the rename, so a power cut cannot leave the new name pointing at unwritten data (audit B-fsync).
+    const handle = await fs.open(temp, 'w', mode ?? 0o666);
+    try {
+      await handle.writeFile(body, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await fs.rename(temp, target);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
