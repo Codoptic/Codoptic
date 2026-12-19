@@ -21,6 +21,8 @@ export interface SupervisorInput {
   implementationContract?: ImplementationContract;
   browserEvidenceRequired?: boolean;
   browserEvidenceCount?: number;
+  /** The coding loop's own outcome. A run that stopped without a successful completion is never verified (GM-1). */
+  loopOutcome?: { success: boolean; stopReason?: string };
 }
 
 /**
@@ -67,6 +69,9 @@ export class Supervisor {
     }
     if (input.delegationRequired && !input.delegationReconciled) {
       blockers.push('Automatic subagent delegation was required but not reconciled by the parent agent.');
+    }
+    if (input.loopOutcome && !input.loopOutcome.success) {
+      blockers.push(`The agent did not finish the task (${input.loopOutcome.stopReason ?? 'stopped without a successful completion'}); the changes are not verified.`);
     }
     if (input.browserEvidenceRequired && !input.browserEvidenceCount) {
       blockers.push('Browser/UI work requires preview evidence: at least one screenshot plus console/network inspection.');

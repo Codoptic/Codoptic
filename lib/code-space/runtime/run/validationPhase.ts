@@ -82,6 +82,7 @@ export async function runValidationPhase(
     subagentRunner: SubagentRunner;
     delegationReport?: DelegationReport;
     loopSummary?: string;
+    loopOutcome?: { success: boolean; stopReason?: string };
     emit: AgentRuntimeEmit;
     emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
     signal?: AbortSignal;
@@ -256,6 +257,7 @@ export async function runValidationPhase(
     implementationContract: ctx.implementationContract,
     browserEvidenceRequired: requiresBrowserEvidence(prompt, filesChanged),
     browserEvidenceCount: ctx.contextLedger?.list('browser').length ?? 0,
+    loopOutcome: params.loopOutcome,
   });
   const sanitizedVerdictBlockers = verdict.blockers.map(
     (blocker) => sanitizeAgentDisplayText(blocker) || blocker,

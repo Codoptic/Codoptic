@@ -690,6 +690,7 @@ async function runCode(
     subagentRunner,
     delegationReport,
     loopSummary: tightenedGateSummary,
+    loopOutcome: { success: loopResult.success === true, stopReason: loopResult.stopReason },
     emit,
     emitRuntime,
     signal,

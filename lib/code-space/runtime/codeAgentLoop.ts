@@ -542,7 +542,8 @@ export class CodeAgentLoop {
           continue;
         }
 
-        const success = call.input?.success !== false;
+        // Missing success is not success: a completion must say so (GM-4).
+        const success = call.input?.success === true;
         if (success && canMutateSource && opts.evidenceGate !== false) {
           const unverified = await this.evidence.check(ctx.root);
           if (unverified) {

@@ -68,10 +68,10 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| GM-1 | A partial edit with `attempt_completion(success=false)` still passes validation and reports "verified" | open (HIGH; next change) |
+| GM-1 | A partial edit with `attempt_completion(success=false)` still passes validation and reports "verified" | fixed (test): the loop outcome reaches the supervisor; a run that did not complete successfully is never verified |
 | GM-2 | "manual review" skipped row is verified with "validation green" | open |
 | GM-3 | Integration verifier downgrades a failed helper to advisory by regex; turn-exhausted helpers become non-blocking with no blocker shown | open |
-| GM-4 | A completion without `success` is treated as success | open |
+| GM-4 | A completion without `success` is treated as success | fixed (test): a completion without an explicit success is not a success |
 | GM-5 | Completion gate regex matches "test" anywhere in a command; `grep -n test` clears it | open (low) |
 | GM-6 | Unparseable critic verdict treated as no concern; a thrown critic is swallowed | open (low) |
 | GM-7 | Whitespace-only summary kept | open (low) |
