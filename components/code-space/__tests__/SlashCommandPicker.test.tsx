@@ -1,0 +1,128 @@
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SlashCommandPicker } from '../SlashCommandPicker';
+import type { SlashCommand } from '@/lib/code-space/client/commandRequests';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+const COMMANDS: SlashCommand[] = [
+  { name: 'review', description: 'Review the current diff', origin: 'project' },
+  { name: 'refactor', description: 'Refactor a file', origin: 'user', argumentHint: '<file>' },
+  { name: 'deploy', description: 'Ship it', origin: 'user' },
+];
+
+async function renderPicker(props: Partial<React.ComponentProps<typeof SlashCommandPicker>> = {}) {
+  const onPick = vi.fn();
+  const onDismiss = vi.fn();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(<SlashCommandPicker commands={COMMANDS} query="re" onPick={onPick} onDismiss={onDismiss} {...props} />);
+  });
+  return { rendered: container, onPick, onDismiss };
+}
+
+function options(): HTMLElement[] {
+  return Array.from(container?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
+}
+
+function press(key: string) {
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+}
+
+afterEach(() => {
+  if (root) act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  vi.unstubAllGlobals();
+});
+
+describe('SlashCommandPicker', () => {
+  it('renders a listbox of matching options with their names and descriptions', async () => {
+    const { rendered } = await renderPicker();
+
+    expect(rendered.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(options().map((option) => option.textContent)).toEqual([
+      expect.stringContaining('/review'),
+      expect.stringContaining('/refactor'),
+    ]);
+    expect(rendered.textContent).toContain('Review the current diff');
+    expect(rendered.textContent).toContain('<file>');
+    expect(rendered.textContent).not.toContain('/deploy');
+  });
+
+  it('highlights the first option and moves the highlight with the arrow keys', async () => {
+    await renderPicker();
+    const selected = () => options().map((option) => option.getAttribute('aria-selected'));
+
+    expect(selected()).toEqual(['true', 'false']);
+
+    press('ArrowDown');
+    expect(selected()).toEqual(['false', 'true']);
+
+    press('ArrowDown');
+    expect(selected()).toEqual(['true', 'false']);
+
+    press('ArrowUp');
+    expect(selected()).toEqual(['false', 'true']);
+  });
+
+  it('picks the highlighted command on Enter', async () => {
+    const { onPick } = await renderPicker();
+
+    press('ArrowDown');
+    press('Enter');
+
+    expect(onPick).toHaveBeenCalledWith('refactor');
+  });
+
+  it('picks the highlighted command on Tab', async () => {
+    const { onPick } = await renderPicker();
+
+    press('Tab');
+
+    expect(onPick).toHaveBeenCalledWith('review');
+  });
+
+  it('dismisses on Escape without picking', async () => {
+    const { onPick, onDismiss } = await renderPicker();
+
+    press('Escape');
+
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('picks a command when its option is clicked', async () => {
+    const { onPick } = await renderPicker();
+
+    await act(async () => {
+      options()[1]?.click();
+    });
+
+    expect(onPick).toHaveBeenCalledWith('refactor');
+  });
+
+  it('shows the empty state and lets Enter fall through to the composer when nothing matches', async () => {
+    const { rendered, onPick } = await renderPicker({ query: 'zzz' });
+    const passThrough = vi.fn();
+    document.addEventListener('keydown', passThrough);
+
+    press('Enter');
+
+    expect(rendered.textContent).toContain('No matching commands');
+    expect(options()).toHaveLength(0);
+    expect(onPick).not.toHaveBeenCalled();
+    expect(passThrough).toHaveBeenCalledTimes(1);
+    document.removeEventListener('keydown', passThrough);
+  });
+});

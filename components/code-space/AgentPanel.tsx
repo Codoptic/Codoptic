@@ -32,6 +32,9 @@ import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
 import { CollapsibleSection } from './CollapsibleSection';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
+import { SlashCommandPicker } from './SlashCommandPicker';
+import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
+import { filterCommands, slashQuery } from '@/lib/code-space/client/slashPicker';
 
 export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
@@ -94,6 +97,8 @@ interface AgentPanelProps {
   recentFiles?: ReadonlyArray<string>;
   currentEditorFilePath?: string;
   filePaths?: string[];
+  /** The open project's root, used to load its custom slash commands for the picker. */
+  projectRootPath?: string;
 }
 
 function renderMessageText(message: CodeSpaceMessage) {
@@ -407,9 +412,26 @@ export function AgentPanel({
   recentFiles,
   currentEditorFilePath,
   filePaths = [],
+  projectRootPath,
 }: AgentPanelProps) {
   const [prompt, setPrompt] = useState('');
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
+  const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
+  const [dismissedSlashPrompt, setDismissedSlashPrompt] = useState<string | null>(null);
+  const slashRootRequested = useRef<string | null>(null);
+  const slashText = slashQuery(prompt);
+  const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : [];
+  const showSlashPicker = slashText !== null && dismissedSlashPrompt !== prompt && filterCommands(slashCommands, slashText).length > 0;
+
+  // Load the project's commands once per root, the first time a slash starts the prompt.
+  useEffect(() => {
+    if (!projectRootPath || !prompt.startsWith('/')) return;
+    if (slashRootRequested.current === projectRootPath) return;
+    slashRootRequested.current = projectRootPath;
+    void fetchCommands(projectRootPath).then((outcome) => {
+      if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: outcome.commands });
+    });
+  }, [prompt, projectRootPath]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [steerError, setSteerError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -844,6 +866,17 @@ export function AgentPanel({
       <ActiveRunsNotice variant="always" />
       <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel projectId={session?.projectId ?? null} /></CollapsibleSection>
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
+        {showSlashPicker ? (
+          <SlashCommandPicker
+            commands={slashCommands}
+            query={slashText ?? ''}
+            onPick={(name) => {
+              setPrompt(`/${name} `);
+              setPromptMentions([]);
+            }}
+            onDismiss={() => setDismissedSlashPrompt(prompt)}
+          />
+        ) : null}
         <div className="rounded-xl border border-[#30363d] bg-[#161b22] px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
           <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
