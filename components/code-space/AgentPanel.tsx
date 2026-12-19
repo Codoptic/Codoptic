@@ -73,6 +73,8 @@ interface AgentPanelProps {
   onClarifyingAnswersChange?: React.Dispatch<SetStateAction<Record<string, string[]>>>;
   onEditPrompt: (messageId: string) => void;
   onCancelRun: () => void;
+  /** Try again after the connection to a still-running task was lost. */
+  onReconnect?: () => void;
   onAcceptDiff: (diffId: string) => void;
   onRejectDiff: (diffId: string) => void;
   onOpenDiffFile?: (filePath: string) => void;
@@ -385,6 +387,7 @@ export function AgentPanel({
   onClarifyingAnswersChange,
   onEditPrompt,
   onCancelRun,
+  onReconnect,
   onAcceptDiff,
   onRejectDiff,
   onOpenDiffFile,
@@ -802,6 +805,18 @@ export function AgentPanel({
                         ? 'Reconnected to the running task'
                         : getWorkingLabel(agentMode)}
                   </span>
+                </div>
+              )}
+              {!isRunning && session?.status === 'interrupted' && session.connectionLost && onReconnect && (
+                <div className="flex items-center gap-2 font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
+                  <span>Connection lost. The task may still be running.</span>
+                  <button
+                    type="button"
+                    onClick={onReconnect}
+                    className="rounded-md border border-[#3a3a3c] px-2 py-0.5 text-[12px] font-medium text-[#e5e5ea] hover:bg-[#2c2c2e]"
+                  >
+                    Try again
+                  </button>
                 </div>
               )}
             </div>

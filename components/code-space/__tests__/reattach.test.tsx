@@ -173,6 +173,18 @@ describe('selecting sessions to reattach', () => {
     expect(selectReattachCandidates([staleCursor], new Set())[0]?.lastEventId).toBe('0');
   });
 
+  it('follows an interrupted session again only when the user asks (Try again), and only if it lost its connection', () => {
+    const lost = inFlightSession({ status: 'interrupted', runtimeStatus: undefined, connectionLost: true, runCursor: { runId: 'run-1', sequence: 7 } });
+    expect(selectReattachCandidates([lost], new Set())).toEqual([]);
+    expect(selectReattachCandidates([lost], new Set(), new Set([lost.id]))).toEqual([{ session: lost, runId: 'run-1', lastEventId: '7' }]);
+    // A forced id never revives a session that did not lose its connection (the server said the run is gone).
+    const gone = inFlightSession({ status: 'interrupted', runtimeStatus: undefined, runCursor: { runId: 'run-1', sequence: 7 } });
+    expect(selectReattachCandidates([gone], new Set(), new Set([gone.id]))).toEqual([]);
+    // Nor a session that moved on (a new message, a finished run).
+    const moved = inFlightSession({ status: 'verified', runtimeStatus: 'verified', connectionLost: true });
+    expect(selectReattachCandidates([moved], new Set(), new Set([moved.id]))).toEqual([]);
+  });
+
   it('never selects terminal, parked or archived sessions', () => {
     for (const status of ['verified', 'needs_review', 'cancelled', 'blocked', 'interrupted', 'idle', 'waiting_review'] as const) {
       expect(isInFlightSession(inFlightSession({ status, runtimeStatus: undefined })), status).toBe(false);

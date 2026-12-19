@@ -122,7 +122,7 @@ describe('executeRunStream', () => {
     expect(env.running).toEqual([false]);
   });
 
-  it('reports failure only after the retry budget is exhausted', async () => {
+  it('offers Try again, not a failure, after the retry budget is exhausted', async () => {
     const env = makeEnv();
     const openResume = vi.fn(async () => {
       throw new Error('connection refused');
@@ -133,9 +133,11 @@ describe('executeRunStream', () => {
       policy: { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 1 },
     });
     expect(openResume).toHaveBeenCalledTimes(3);
-    expect(env.getSession().status).toBe('blocked');
+    // The server never said the run is gone, so the session stays reattachable instead of showing a failure.
+    expect(env.getSession().status).toBe('interrupted');
+    expect(env.getSession().connectionLost).toBe(true);
     const warning = env.getSession().messages.find((m) => m.role === 'system');
-    expect(warning?.content).toContain('could not reconnect after 3 attempts');
+    expect(warning?.content).toContain('Try again');
     expect(env.running).toEqual([false]);
   });
 

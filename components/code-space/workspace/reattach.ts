@@ -32,11 +32,20 @@ export interface ReattachCandidate {
   lastEventId: string;
 }
 
-/** Sessions to reattach on page load: in flight, with a run id, and not already attempted this page load. */
-export function selectReattachCandidates(sessions: CodeSpaceAgentSession[], attempted: ReadonlySet<string>): ReattachCandidate[] {
+/**
+ * Sessions to reattach on page load: in flight, with a run id, and not already attempted this page load.
+ * `forced` are sessions the user asked to reconnect (Try again): an interrupted session that lost its connection
+ * is followed again, because the run may still be going. A session the server said is gone is never forced.
+ */
+export function selectReattachCandidates(
+  sessions: CodeSpaceAgentSession[],
+  attempted: ReadonlySet<string>,
+  forced: ReadonlySet<string> = new Set(),
+): ReattachCandidate[] {
   const candidates: ReattachCandidate[] = [];
   for (const session of sessions) {
-    if (attempted.has(session.id) || !isInFlightSession(session)) continue;
+    const retry = forced.has(session.id) && session.status === 'interrupted' && session.connectionLost === true && !session.archived;
+    if ((attempted.has(session.id) && !retry) || (!retry && !isInFlightSession(session))) continue;
     const runId = latestRunId(session);
     if (!runId) continue;
     const cursor = session.runCursor?.runId === runId ? session.runCursor.sequence : 0;

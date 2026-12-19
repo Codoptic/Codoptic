@@ -40,7 +40,7 @@ export interface RunLifecycle {
   markTerminal: () => void;
   failRun: (message: string, options?: { buildFailed?: boolean }) => void;
   /** A reattached run the server no longer has: a clear non-running state, never a stale 'running'. */
-  interruptRun: (message: string) => void;
+  interruptRun: (message: string, options?: { connectionLost?: boolean }) => void;
   setPlanBuildStatus: (status: 'available' | 'running' | 'completed' | 'failed') => void;
   setConnection: (state: StreamConnectionState | null) => void;
   armWatchdog: () => void;
@@ -99,11 +99,11 @@ export function createRunLifecycle(options: RunLifecycleOptions): RunLifecycle {
       options.patchSession(sessionId, (current) => ({ ...current, status: 'blocked', updatedAt: Date.now() }));
       if (buildPlanPath && failOptions.buildFailed !== false) lifecycle.setPlanBuildStatus('failed');
     },
-    interruptRun(message) {
+    interruptRun(message, interruptOptions) {
       if (!isCurrent() || failureRecorded || terminalSeen) return;
       failureRecorded = true;
       options.appendSessionMessage(sessionId, { id: nowId('msg'), role: 'system', content: `⚠ ${message}`, createdAt: Date.now() });
-      options.patchSession(sessionId, (current) => applyRunInterrupted(current));
+      options.patchSession(sessionId, (current) => applyRunInterrupted(current, interruptOptions));
       if (buildPlanPath) lifecycle.setPlanBuildStatus('available');
     },
     armWatchdog() {

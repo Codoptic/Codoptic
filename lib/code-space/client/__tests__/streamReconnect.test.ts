@@ -191,3 +191,47 @@ describe('streamWithReconnect', () => {
     });
   });
 });
+
+describe('wake and offline handling', () => {
+  it('retries at once when the browser wakes, instead of finishing a backoff that a sleeping laptop never completes', async () => {
+    // The backoff timer never fires (the machine was asleep); the wake signal does.
+    const { options, resumeIds } = harness({ sleep: () => new Promise<void>(() => undefined), waitForWake: async () => undefined });
+    const result = await streamWithReconnect(options);
+    expect(result.outcome).toBe('terminal');
+    expect(resumeIds).toEqual(['1']);
+  });
+
+  it('pauses while offline without using up attempts, then resumes when the network is back', async () => {
+    let offline = true;
+    let waits = 0;
+    const { options } = harness({
+      policy: { maxAttempts: 1, baseDelayMs: 1, maxDelayMs: 1 },
+      isOffline: () => offline,
+      waitForOnline: async () => {
+        waits += 1;
+        if (waits === 3) offline = false;
+      },
+    });
+    const result = await streamWithReconnect(options);
+    expect(waits).toBe(3);
+    expect(result.outcome).toBe('terminal');
+  });
+
+  it('still gives up after the attempts when the network is up but the server is not answering', async () => {
+    const { options } = harness({
+      policy: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 1 },
+      isOffline: () => false,
+      openResume: async () => {
+        throw new Error('connection refused');
+      },
+    });
+    const result = await streamWithReconnect(options);
+    expect(result.outcome).toBe('resume_failed');
+  });
+
+  it('is more patient by default than a few seconds', async () => {
+    const { DEFAULT_RECONNECT_POLICY } = await import('../streamReconnect');
+    expect(DEFAULT_RECONNECT_POLICY.maxAttempts).toBeGreaterThanOrEqual(10);
+    expect(DEFAULT_RECONNECT_POLICY.maxDelayMs).toBeGreaterThanOrEqual(15_000);
+  });
+});

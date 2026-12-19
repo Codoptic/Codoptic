@@ -7,7 +7,9 @@ export interface ReconnectPolicy {
   maxDelayMs: number;
 }
 
-export const DEFAULT_RECONNECT_POLICY: ReconnectPolicy = { maxAttempts: 5, baseDelayMs: 500, maxDelayMs: 8000 };
+// Patient by default: a dropped connection should heal by itself. Waiting offline does not use attempts (see below),
+// and a wake signal ends a backoff early, so these bound only a server that is up on the network but not answering.
+export const DEFAULT_RECONNECT_POLICY: ReconnectPolicy = { maxAttempts: 12, baseDelayMs: 500, maxDelayMs: 20_000 };
 
 /** Exponential backoff with full jitter (AWS style): random in [0, min(max, base * 2^attempt)]. */
 export function backoffDelayMs(attempt: number, policy: ReconnectPolicy = DEFAULT_RECONNECT_POLICY, random: () => number = Math.random): number {
@@ -44,6 +46,11 @@ export interface StreamWithReconnectOptions {
   policy?: ReconnectPolicy;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   random?: () => number;
+  /** Ends a backoff wait early (network back, tab visible again after a sleep). */
+  waitForWake?: (signal: AbortSignal) => Promise<void>;
+  /** True while the device has no network: attempts are not used up, the client waits for `waitForOnline` instead. */
+  isOffline?: () => boolean;
+  waitForOnline?: (signal: AbortSignal) => Promise<void>;
 }
 
 export interface StreamWithReconnectResult {
@@ -53,6 +60,8 @@ export interface StreamWithReconnectResult {
   reconnectAttempts: number;
   /** Last network/HTTP error that triggered a reconnect, for the failure message. */
   lastError?: unknown;
+  /** With `resume_failed`: 'rejected' means the server answered that it will not serve this run (unknown run, auth); 'unreachable' means every attempt failed to connect. */
+  reason?: 'rejected' | 'unreachable';
 }
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -71,6 +80,25 @@ export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/** Waits out a backoff, or less if `wake` fires first. An abort of `signal` rejects either way. */
+async function sleepOrWake(
+  ms: number,
+  signal: AbortSignal,
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>,
+  wake?: (signal: AbortSignal) => Promise<void>,
+): Promise<void> {
+  if (!wake) return sleep(ms, signal);
+  const inner = new AbortController();
+  const forward = () => inner.abort();
+  signal.addEventListener('abort', forward, { once: true });
+  try {
+    await Promise.race([sleep(ms, inner.signal), wake(inner.signal)]);
+  } finally {
+    inner.abort();
+    signal.removeEventListener('abort', forward);
+  }
 }
 
 function isAbort(error: unknown): boolean {
@@ -145,13 +173,18 @@ export async function streamWithReconnect(options: StreamWithReconnectOptions): 
       // First reattach connection: no failure to back off from yet.
       immediateResume = false;
     } else {
+      // No network: wait for it instead of burning attempts that cannot succeed.
+      while (options.isOffline?.() && options.waitForOnline) {
+        options.onConnectionState?.({ kind: 'reconnecting', attempt: Math.max(1, consecutiveFailures), maxAttempts: policy.maxAttempts, delayMs: 0 });
+        await options.waitForOnline(options.signal);
+      }
       consecutiveFailures += 1;
       if (consecutiveFailures > policy.maxAttempts) {
-        return { outcome: 'resume_failed', lastEventId, malformedCount, reconnectAttempts, lastError };
+        return { outcome: 'resume_failed', lastEventId, malformedCount, reconnectAttempts, lastError, reason: 'unreachable' };
       }
       const delayMs = backoffDelayMs(consecutiveFailures, policy, options.random);
       options.onConnectionState?.({ kind: 'reconnecting', attempt: consecutiveFailures, maxAttempts: policy.maxAttempts, delayMs });
-      await sleep(delayMs, options.signal);
+      await sleepOrWake(delayMs, options.signal, sleep, options.waitForWake);
     }
     reconnectAttempts += 1;
     try {
@@ -160,7 +193,7 @@ export async function streamWithReconnect(options: StreamWithReconnectOptions): 
         lastError = new Error(`Resume request failed with HTTP ${response.status}.`);
         // A 4xx other than rate limiting will not heal by retrying (unknown run, auth).
         if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
-          return { outcome: 'resume_failed', lastEventId, malformedCount, reconnectAttempts, lastError };
+          return { outcome: 'resume_failed', lastEventId, malformedCount, reconnectAttempts, lastError, reason: 'rejected' };
         }
         continue;
       }

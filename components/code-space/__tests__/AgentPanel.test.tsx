@@ -448,6 +448,26 @@ describe('AgentPanel', () => {
       expect(container.querySelector('[role="status"]')?.textContent).toBe('Reconnected to the running task.');
     });
 
+    it('offers Try again after the connection to a task was lost, and only then', () => {
+      const lost = { ...createSession(), status: 'interrupted' as const, connectionLost: true };
+      const onReconnect = vi.fn();
+      const { container } = renderPanel(vi.fn(), { session: lost, sessions: [lost], onReconnect });
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Try again');
+      expect(button).toBeTruthy();
+      expect(container.textContent).toContain('Connection lost. The task may still be running.');
+      act(() => button!.click());
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not offer Try again for a run the server no longer has, or while a run is live', () => {
+      const gone = { ...createSession(), status: 'interrupted' as const };
+      const noFlag = renderPanel(vi.fn(), { session: gone, sessions: [gone], onReconnect: vi.fn() });
+      expect(noFlag.container.textContent).not.toContain('Try again');
+      const lost = { ...createSession(), status: 'interrupted' as const, connectionLost: true };
+      const running = renderPanel(vi.fn(), { session: lost, sessions: [lost], isRunning: true, onReconnect: vi.fn() });
+      expect(running.container.textContent).not.toContain('Try again');
+    });
+
     it('shows a distinct reconnecting state', () => {
       const { container } = renderPanel(vi.fn(), { isRunning: true, reconnecting: { attempt: 2, max: 5 } });
       expect(container.textContent).toContain('Connection lost. Reconnecting (2/5)');

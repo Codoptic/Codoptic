@@ -73,7 +73,8 @@ async function streamPost(url: string, body: unknown, sink: Sink, options: RunOp
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      // Headless: no reattach, so a killed client's run is cancelled after the server's lease and frees its slot.
+      headers: authHeaders({ 'Content-Type': 'application/json', 'x-codoptic-client': 'headless' }),
       body: JSON.stringify(body),
       signal: controller.signal,
     });

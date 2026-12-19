@@ -2,6 +2,7 @@ import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPr
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { registerRunAbort, composeAbortSignals, clearRunAbort } from './runAbortRegistry';
+import { describeActiveRuns } from './runClients';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
@@ -140,7 +141,7 @@ export class AgentRuntime implements RuntimeHost {
       clearRunAbort(runId);
       await emit({
         type: 'agent_error',
-        message: `Too many runs are active (${slot.active} of ${slot.limit}). Wait for one to finish, or raise CODE_SPACE_MAX_ACTIVE_RUNS.`,
+        message: `Too many runs are active (${slot.active} of ${slot.limit}). Wait for one to finish, or raise CODE_SPACE_MAX_ACTIVE_RUNS. ${describeActiveRuns()}`.trim(),
         recoverable: true,
       });
       return;

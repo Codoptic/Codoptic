@@ -428,7 +428,7 @@ export function useAgentRun(params: UseAgentRunParams) {
    * persisted session that still says it is running is followed again via the resume stream and the
    * replayed structured events settle it into its real terminal state. Idempotent per session.
    */
-  const reattachInFlightSessions = useCallback(() => {
+  const reattachInFlightSessions = useCallback((forced: ReadonlySet<string> = new Set()) => {
     const p = paramsRef.current;
     const sessions = p.sessionStore.sessionsRef.current;
     const attempted = reattachAttemptedRef.current;
@@ -439,9 +439,13 @@ export function useAgentRun(params: UseAgentRunParams) {
       p.sessionStore.appendSessionMessage(orphan.id, { id: nowId('msg'), role: 'system', content: `⚠ ${INTERRUPTED_NOTICE}`, createdAt: Date.now() });
     }
 
-    for (const candidate of selectReattachCandidates(sessions, attempted)) {
+    for (const candidate of selectReattachCandidates(sessions, attempted, forced)) {
       const { session, runId, lastEventId } = candidate;
       attempted.add(session.id);
+      // Try again: the session was interrupted by a lost connection, so show it running while the replay settles it.
+      if (forced.has(session.id)) {
+        p.sessionStore.patchSession(session.id, (current) => ({ ...current, status: 'running', connectionLost: undefined, runtimePhase: undefined, updatedAt: Date.now() }));
+      }
       const abortCtrl = new AbortController();
       const token = `reattach:${session.id}:${Date.now()}`;
       // Per-run ownership refs: a reattached run must not contend with (or be cancelled by) the single live-run slot.
@@ -503,6 +507,9 @@ export function useAgentRun(params: UseAgentRunParams) {
     };
   }, []);
 
+  /** Try again after a lost connection: follow the same run again from the last event seen. */
+  const reconnectSession = useCallback((sessionId: string) => reattachInFlightSessions(new Set([sessionId])), [reattachInFlightSessions]);
+
   /** Restore files for a run before an Edit-prompt rewind; the caller must not truncate chat on failure. */
   const restoreRunCheckpoint = useCallback(
     (runId: string) => restoreCheckpointForRun(runId, paramsRef.current.request),
@@ -521,6 +528,7 @@ export function useAgentRun(params: UseAgentRunParams) {
     handleCancelRun,
     restoreRunCheckpoint,
     reattachInFlightSessions,
+    reconnectSession,
     reattachedSessionIds,
   };
 }

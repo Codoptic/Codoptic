@@ -733,6 +733,7 @@ export function CodeSpaceWorkspace() {
             onClarifyingAnswersChange={handleClarifyingAnswersChange}
             onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
             onCancelRun={() => void agentRun.handleCancelRun()}
+            onReconnect={() => (activeSession ? agentRun.reconnectSession(activeSession.id) : undefined)}
             onAcceptDiff={(diffId) => void patchReview.acceptAllPendingHunks(diffId)}
             onRejectDiff={patchReview.rejectAllPendingHunks}
             onOpenDiffFile={openDiffFile}

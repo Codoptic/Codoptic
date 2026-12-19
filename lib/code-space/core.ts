@@ -283,6 +283,8 @@ export interface CodeSpaceAgentSession {
   }>;
   /** Last server event sequence seen for `runId`; lets a reloaded page reattach and replay only newer events. */
   runCursor?: { runId: string; sequence: number };
+  /** The page lost its connection to a run that may still be going. Offers Try again (reattach) while the session is interrupted. */
+  connectionLost?: boolean;
   runtimePhase?: string;
   runtimeStatus?: 'running' | 'verified' | 'needs_review' | 'failed' | 'cancelled';
   knowledgeGraph?: {

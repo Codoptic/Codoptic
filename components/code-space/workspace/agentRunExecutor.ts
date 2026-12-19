@@ -1,5 +1,6 @@
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { streamWithReconnect, type ReconnectPolicy } from '@/lib/code-space/client/streamReconnect';
+import { isOffline, waitForOnline, waitForWake } from '@/lib/code-space/client/networkWake';
 import { isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
 import { handleAgentEvent, normalizeStreamPayload, type AgentEventDeps, type RunEventState } from './agentEvents';
 import type { RunLifecycle } from './runLifecycle';
@@ -24,6 +25,8 @@ export const VALIDATION_STREAM_LABELS: RunStreamLabels = {
 };
 
 export const INTERRUPTED_NOTICE = 'Run was interrupted; the server no longer has it.';
+/** Every reconnect attempt failed, but the server never said it has lost the run: it may still be going. */
+export const CONNECTION_LOST_NOTICE = 'Lost the connection to the task. It may still be running on the server. Press Try again to reconnect.';
 export const REATTACH_EMPTY_REPLAY_MS = 5000;
 
 /**
@@ -67,6 +70,10 @@ export interface ExecuteRunStreamParams {
   policy?: ReconnectPolicy;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   random?: () => number;
+  /** Browser wake and network signals; default to the real window events. */
+  waitForWake?: (signal: AbortSignal) => Promise<void>;
+  isOffline?: () => boolean;
+  waitForOnline?: (signal: AbortSignal) => Promise<void>;
 }
 
 /** Drives one agent/validation stream to completion: reconnect on drop, classify the ending, settle the run. */
@@ -123,9 +130,16 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
       policy: params.policy,
       sleep: params.sleep,
       random: params.random,
+      waitForWake: params.waitForWake ?? waitForWake,
+      isOffline: params.isOffline ?? (() => isOffline()),
+      waitForOnline: params.waitForOnline ?? waitForOnline,
     });
-    if (reattach && result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
-      // 404 or an exhausted retry budget: the run cannot be followed any more, so say so instead of
+    if (result.outcome === 'resume_failed' && result.reason === 'unreachable' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
+      // Every attempt failed to connect: the server did not say the run is gone, so it may still be going. Keep the
+      // session reattachable (Try again) instead of reporting a failure.
+      lifecycle.interruptRun(CONNECTION_LOST_NOTICE, { connectionLost: true });
+    } else if (reattach && result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
+      // The server refused the run (unknown id, auth): it cannot be followed any more, so say so instead of
       // leaving the session looking live.
       lifecycle.interruptRun(INTERRUPTED_NOTICE);
     } else if (result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {

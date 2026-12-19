@@ -1,6 +1,7 @@
 import { getEventStore } from '@/lib/code-space/runtime';
 import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
+import { attachClient } from '@/lib/code-space/runtime/runClients';
 
 export const runtime = 'nodejs';
 
@@ -33,6 +34,12 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
         payload: { message: 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.' },
       });
     }
+  }
+  // Count this connection as a client of the run while it is open, so a headless run's lease starts only when none are left.
+  if (isLive) {
+    const detach = attachClient(params.runId);
+    if (req.signal.aborted) detach();
+    else req.signal.addEventListener('abort', detach, { once: true });
   }
   return new Response(store.stream(params.runId, req.signal, lastEventId ?? undefined), {
     headers: {

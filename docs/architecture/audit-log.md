@@ -528,3 +528,17 @@ The first G1 batch on 73564b6 recorded 2 of 80 passes. 77 runs stopped at once w
 
 Open: the server keeps a run going after its client disconnects and does not release its slot until the run ends. A bench kill therefore blocks the next batch. Cancel-on-disconnect is not decided; it is recorded as a follow-up.
 
+## Orphaned runs and a lost connection (decided with the user)
+
+Decision: a run stops only when the user presses Stop. A dropped connection (closed tab, reload, sleeping laptop) never cancels a browser run, and the page reconnects by itself and offers Try again if it cannot.
+
+- **Slots held by killed clients (fixed).** `runClients.ts` tracks which clients watch each run. A headless client (`x-codoptic-client: headless`, which the bench now sends) gets a lease: with no client attached for 60 s (`CODE_SPACE_HEADLESS_LEASE_MS`), the run is cancelled and its slot freed. Tests: `runClients.test.ts` (lease, reattach inside the lease, browser run never cancelled, bounded memory) and `runClientsEndToEnd.test.ts` (a stalled provider that ignores the abort: the run ends and `activeRunCount()` returns to 0 inside the lease).
+- **What holds the slots (fixed).** The "Too many runs are active" message now names each active run, its age and whether a client is attached. `GET /api/code-space/runs/active` lists them; `POST /api/code-space/runs/{id}/cancel` stops one. API-audit notes for the new route: read-only, behind the same per-launch token as every route, no input, bounded by the run cap (at most 64 rows), shows project names and run ids only. A UI list of active runs is not built.
+- **Reconnect (fixed).** The retry budget is 12 attempts with delays up to 20 s (was 5 and 8 s). The wait ends at once on the browser's `online` event or when the tab becomes visible, and attempts are not used up while the device is offline. Tests: `streamReconnect.test.ts`, `networkWake.test.ts`.
+- **Try again (fixed).** When every attempt fails to connect, the session is marked interrupted with `connectionLost`, the notice says the task may still be running, and a Try again button follows the same run again from the last event seen. A run the server says is gone (404) keeps the old notice and no button. Tests: `agentRunExecutor.test.tsx`, `reattach.test.tsx`, `AgentPanel.test.tsx`.
+- **Not done.** Try again is not offered after a page reload for a session interrupted earlier; a reload reattaches only sessions still marked running. A run waiting on an approval with no client attached still holds its slot until the 15-minute approval timeout.
+
+## Edit matching tiers (verified, peer question)
+
+The Codex audit says edit matching is exact-only. That is wrong. `lib/code-space/agent/editBlocks.ts` `findFuzzySearch` tries unicode folding, trailing whitespace, indentation and whitespace-run tiers after an exact match, and each tier must find exactly one window or it refuses. The OpenCode and code-intelligence audits are right.
+

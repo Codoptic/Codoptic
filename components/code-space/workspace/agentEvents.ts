@@ -194,9 +194,10 @@ function applyRunCompleted(deps: Pick<AgentEventDeps, 'patchSession' | 'sessionI
 }
 
 /** The server no longer has the run a reloaded page tried to reattach to. Clears every in-flight marker. */
-export function applyRunInterrupted(current: CodeSpaceAgentSession): CodeSpaceAgentSession {
+export function applyRunInterrupted(current: CodeSpaceAgentSession, options: { connectionLost?: boolean } = {}): CodeSpaceAgentSession {
   return {
     ...current,
+    connectionLost: options.connectionLost ? true : undefined,
     status: 'interrupted',
     runtimePhase: 'interrupted',
     runtimeStatus: undefined,

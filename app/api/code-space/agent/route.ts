@@ -12,6 +12,7 @@ import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { encodeSseEvent } from '@/lib/code-space/runtime/events';
 import { guardPath } from '@/lib/security/pathGuard';
 import { parseIdempotencyKey, runSubmissionKeys } from '@/lib/code-space/runtime/idempotencyKeys';
+import { attachClient, CLIENT_KIND_HEADER, isHeadlessClient, trackRun, untrackRun } from '@/lib/code-space/runtime/runClients';
 import { buildPlanImplementationPrompt, extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { createSafeSseWriter, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from '@/lib/code-space/runtime/safeSseWriter';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -122,8 +123,19 @@ export async function POST(req: NextRequest) {
       const writer = createSafeSseWriter(controller, req.signal);
       const keepAlive = setInterval(() => writer.write(SSE_KEEPALIVE_FRAME), SSE_KEEPALIVE_MS);
       let terminalEventSeen = false;
+      // A headless client cannot reattach, so a run it started is cancelled when no client has been attached for
+      // the lease. A browser run is never cancelled by a dropped connection (see runClients.ts).
+      const headless = isHeadlessClient(req.headers.get(CLIENT_KIND_HEADER));
+      const watch: { runId: string | null; detach: (() => void) | null } = { runId: null, detach: null };
       const send = (raw: AgentSSEEvent) => {
         const event = redactOutgoing(raw);
+        if (!watch.runId && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
+          watch.runId = event.event.runId;
+          trackRun(watch.runId, { projectName: runRequest.projectName ?? 'project', headless });
+          watch.detach = attachClient(watch.runId);
+          if (req.signal.aborted) watch.detach();
+          else req.signal.addEventListener('abort', () => watch.detach?.(), { once: true });
+        }
         if (event.type === 'agent_done' || event.type === 'agent_error') {
           terminalEventSeen = true;
         } else if (event.type === 'structured_event' && event.event.type === 'run.completed') {
@@ -153,6 +165,8 @@ export async function POST(req: NextRequest) {
         }
       } finally {
         clearInterval(keepAlive);
+        watch.detach?.();
+        if (watch.runId) untrackRun(watch.runId);
         if (!terminalEventSeen) {
           writer.write(
             encodeSseEvent({
