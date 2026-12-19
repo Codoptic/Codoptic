@@ -178,7 +178,7 @@ export async function runValidationPhase(
       });
       const criticVerdict = verdictOf(critic.verdict);
       if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
-      // No VERDICT line means the review said nothing usable; it must not read as a pass (audit GM-6).
+      // No recorded verdict means the review said nothing usable; it must not read as a pass (audit GM-6).
       if (criticVerdict.status === 'unknown') reviewUnavailable = 'the reviewer recorded no verdict';
       ctx.contextLedger?.add({
         kind: 'decision',

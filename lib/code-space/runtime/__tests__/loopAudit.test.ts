@@ -125,7 +125,7 @@ describe('an independent review that gives no verdict blocks the run (audit GM-6
       coherence: [],
       validationRuns: [passingRun],
       unresolvedEditFailures: '',
-      reviewUnavailable: 'the reviewer gave no VERDICT line',
+      reviewUnavailable: 'the reviewer recorded no verdict',
     });
     expect(verdict.status).toBe('needs_review');
     expect(verdict.blockers.join(' ')).toMatch(/did not return a verdict/);

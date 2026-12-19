@@ -29,7 +29,7 @@ export interface SupervisorInput {
   validationRuns: ValidationRunResult[];
   unresolvedEditFailures: string;
   subagentResults?: SubagentResult[];
-  /** Why the independent review gave no verdict (it threw, or its reply had no VERDICT line). Always blocks (audit GM-6). */
+  /** Why the independent review gave no verdict (it threw, or it recorded no verdict). Always blocks (audit GM-6). */
   reviewUnavailable?: string;
   delegationRequired?: boolean;
   delegationReconciled?: boolean;
