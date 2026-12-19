@@ -413,3 +413,18 @@ Tests: `toolDeadline.test.ts` (4), `app/api/code-space/runs/[runId]/stream/__tes
 | C-6 | The run stream wrote "the server restarted" for a run that had just finished or been cancelled (F15). | fixed (test): the failure is written only for a run the store still shows as running or queued. The text is the interrupted-run message. |
 
 Not done in this step: one shared retry budget across provider retries, fallbacks and loop retries (F7); the wall-clock timeout reported as a user cancel (F9); an idempotency key on `POST /agent`; enforcement of the scheduler's `maxWallClockMs`.
+
+### Long-horizon durability, group D (prompt, history and cache)
+
+Tests: `appendOnlyHistory.test.ts` (1), `toolOrderStable.test.ts` (2), `compactionTrigger.test.ts` (4), `overflowShrinkRetry.test.ts` (3), `lib/agent/__tests__/promptCaching.test.ts` (4). Two existing assertions were updated to the new contracts: `contextWindowManager.test.ts` (the trigger for a 32k model moved from 18,304 to 13,440, below the clip) and `missionLoop.test.ts` (a folder rule now shows in a tool result, which the test checks too).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| H1 | The loop wiped old tool results on every turn past 60% of the threshold, rewriting the prefix each request so the prompt cache missed (codeAgentLoop.ts ~274-278). | fixed (test): the wipe runs once, when the thread crosses the compaction threshold. Between compactions the history is append-only. |
+| H2 | The offered tool list took MCP tools in the server's own listing order, which can change between sessions. | fixed (test): loaded MCP tools are sorted by name. Core tools already kept a fixed order. |
+| H3 | The 32k fallback clipped at 16,800 while compaction triggered at 18,304, so the clip ran first and compaction never did. | fixed (test): the trigger is the smaller of the window formula and 80% of the hard limit. Large windows keep 100k. |
+| H4 | Compaction measured the thread with chars/4, which undercounts code and JSON. | fixed (test): the measure is the larger of the estimate and the prompt size the provider reported for the last request. The reported count is cleared after a wipe or summary, because it describes the earlier thread. |
+| H5 | Overflow retries stopped after one retry, and the Code-mode strip matched nothing, since only plan mode writes its marker. | fixed (test): four steps (0.85, 0.7, 0.5, 0.35 of the hard limit), each retried. The third step strips the seed evidence bodies. After the fourth failure the run ends with `ContextOverflowError`. |
+| H6 | A gateway or custom Anthropic endpoint never got `cache_control`. | partly fixed (test): `CODE_SPACE_PROMPT_CACHING=on|off` decides it explicitly. The default is unchanged (off on custom endpoints), because a compatible endpoint may reject the field. Turning it on by default for a known gateway is an open decision. |
+
+Not done in this step: usage-based limits in the mission budget beyond the trigger; the soak and real-model measurements that set the G8 thresholds (group F).

@@ -16,6 +16,18 @@ import { resolveMaxTokens } from './maxTokens';
 /** One bounded wait per call: retries and key rotation live in withRetry, not in the SDK (which retried timeouts for up to 30 min). */
 const SDK_TIMEOUT_MS = 240_000;
 
+/**
+ * Whether requests carry cache_control. The Anthropic API always accepts it. A custom or gateway endpoint may not, so it
+ * stays off there unless CODE_SPACE_PROMPT_CACHING says otherwise ("on" or "off"). Without that, a gateway that accepts
+ * caching never gets it (audit H6).
+ */
+export function promptCachingEnabled(endpoint: string | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  const forced = env.CODE_SPACE_PROMPT_CACHING?.trim().toLowerCase();
+  if (forced === 'on' || forced === '1' || forced === 'true') return true;
+  if (forced === 'off' || forced === '0' || forced === 'false') return false;
+  return !endpoint || /(^|\.)anthropic\.com(\/|$)/i.test(endpoint.replace(/^https?:\/\//, ''));
+}
+
 export class AnthropicProvider implements Provider {
   id = 'anthropic' as const;
   private client: Anthropic;
@@ -23,7 +35,7 @@ export class AnthropicProvider implements Provider {
   private promptCaching: boolean;
 
   constructor(cfg: ProviderConfig) {
-    this.promptCaching = !cfg.endpoint || /(^|\.)anthropic\.com(\/|$)/i.test(cfg.endpoint.replace(/^https?:\/\//, ''));
+    this.promptCaching = promptCachingEnabled(cfg.endpoint);
     this.client = new Anthropic({ apiKey: cfg.apiKey, baseURL: cfg.endpoint, maxRetries: 0, timeout: SDK_TIMEOUT_MS });
   }
 

@@ -224,7 +224,8 @@ describe('context window registry (audit C3/C5)', () => {
 
   it('sets the compaction threshold from the window, never above 100k', async () => {
     const { compactThresholdTokens } = await import('../compactionEngine');
-    expect(compactThresholdTokens({}, 'fr-code')).toBe(Math.floor(32_000 * 0.7) - 4_096);
+    // Below the hard clip, so compaction fires before the clip does (audit H3). At 32k the clip is 16,800.
+    expect(compactThresholdTokens({}, 'fr-code')).toBe(Math.floor(16_800 * 0.8));
     expect(compactThresholdTokens({}, 'gpt-4.1')).toBe(100_000);
     expect(compactThresholdTokens({ CODE_SPACE_COMPACT_TOKENS: '50000' }, 'fr-code')).toBe(50_000);
     expect(compactThresholdTokens({})).toBe(100_000);

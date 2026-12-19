@@ -106,7 +106,9 @@ async function scriptedReads(count: number): Promise<void> {
 let seenRequests: ChatMessage[][] = [];
 
 function countOf(messages: ChatMessage[], needle: string): number {
-  return messages.reduce((total, message) => total + (message.content.includes(needle) ? 1 : 0), 0);
+  // A folder rule arrives inside a read_file result (audit H1: history is no longer wiped between compactions), so the
+  // model sees it in either the message text or a tool result.
+  return messages.reduce((total, message) => total + (message.content.includes(needle) ? 1 : 0) + (message.toolResults ?? []).filter((result) => result.content.includes(needle)).length, 0);
 }
 
 describe('mission durability inside the loop', () => {
@@ -170,7 +172,7 @@ describe('mission durability inside the loop', () => {
 });
 
 describe('folder rules after a wipe', () => {
-  it('shows a folder rule again when a wipe clears the read that carried it (audit H3)', async () => {
+  it('keeps a folder rule visible to the model while the history is append-only (audit H1, H3)', async () => {
     await mkdir(path.join(tmpDir, 'pkg'), { recursive: true });
     await writeFile(path.join(tmpDir, 'pkg', 'AGENTS.md'), 'FOLDER-RULE-MARK-5 always use tabs in this folder.\n', 'utf8');
     await writeFile(path.join(tmpDir, 'pkg', 'a.txt'), `${'pkg file body line. '.repeat(20)}\n`, 'utf8');
@@ -199,7 +201,7 @@ describe('folder rules after a wipe', () => {
     await loop.run(makeContext(events), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(40, 60) });
     expect(compactionCount).toBe(0);
     const late = seenRequests.at(-1) ?? [];
-    expect(late.some((message) => message.content.includes('pkg/AGENTS.md'))).toBe(true);
+    expect(late.some((message) => message.content.includes('pkg/AGENTS.md') || (message.toolResults ?? []).some((result) => result.content.includes('pkg/AGENTS.md')))).toBe(true);
     expect(countOf(late, 'FOLDER-RULE-MARK-5')).toBeGreaterThanOrEqual(1);
   });
 });

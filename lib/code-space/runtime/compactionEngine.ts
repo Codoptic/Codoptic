@@ -413,7 +413,18 @@ export function compactThresholdTokens(env: Record<string, string | undefined> =
   if (!model) return 100_000;
   const window = contextWindowForModel(model, env);
   // The old 8k floor put the threshold above the whole window of 4k-8k models (audit D6).
-  return Math.max(2_000, Math.min(100_000, Math.floor(window * 0.7) - 4_096));
+  const byWindow = Math.min(100_000, Math.floor(window * 0.7) - 4_096);
+  // Compaction must fire before the hard clip (audit H3): at 32k the trigger sat at 18,304 and the clip at 16,800,
+  // so the clip ran first and compaction never did.
+  return Math.max(2_000, Math.min(byWindow, Math.floor(hardContextLimitTokens(model, env) * 0.8)));
+}
+
+/**
+ * The size compaction decides on: the larger of the chars/4 estimate and the prompt size the provider reported for
+ * the last request. The estimate undercounts code and JSON, so the provider's count is a floor (audit H4).
+ */
+export function measuredThreadTokens(messages: ChatMessage[], reportedPromptTokens?: number): number {
+  return Math.max(estimateThreadTokens(messages), reportedPromptTokens ?? 0);
 }
 
 /** Hard ceiling for a request: the window less room for the reply and the tool schemas. */

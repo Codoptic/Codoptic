@@ -278,6 +278,17 @@ export function isReduciblePromptError(err: unknown): boolean {
 }
 
 /**
+ * The thread still does not fit after every shrink step (audit H5). Carries the provider's error as its cause; the
+ * user sees the message, and the run ends instead of looping.
+ */
+export class ContextOverflowError extends Error {
+  constructor(cause: unknown) {
+    super('The conversation is still too long for this model after shrinking it. Start a new message, or use a model with a larger context window.', { cause });
+    this.name = 'ContextOverflowError';
+  }
+}
+
+/**
  * Compresses old tool-result messages in a conversation to reduce total token count.
  * Keeps the most recent `keepRecent` tool turns intact; older ones are trimmed to a summary.
  */

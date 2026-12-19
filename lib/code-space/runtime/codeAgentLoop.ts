@@ -25,13 +25,13 @@ import {
   type ContextSufficiencyReport,
 } from './workflowPolicy';
 import { formatAutonomyToolGuidance } from './autonomyPolicy';
-import { allocateContextBudget, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
+import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { buildStablePrefix } from './contextAssembler';
 import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
-import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
@@ -111,8 +111,13 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string): To
   return { ...rawCall, name: mapped.name, input: rebaseToolPaths(coerceToolInput(mapped.input, schema as never), root) };
 }
 
+/** Fractions of the hard limit a request is shrunk to after each overflow (audit H5). */
+const OVERFLOW_SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
+
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
+  /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
+  private reportedPromptTokens?: number;
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
   private overBudgetTurns = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
@@ -281,10 +286,18 @@ export class CodeAgentLoop {
   private stripSeedEvidence(): void {
     const seed = this.messages.find((m) => m.role === 'user');
     if (!seed) return;
-    seed.content = seed.content.replace(
-      /Initial evidence already gathered for you[\s\S]*$/,
-      'Initial evidence: stripped due to provider content limit — use read_file to load files on demand.',
-    );
+    // Code-mode seeds carry "--- FILE path (label) ---" blocks (buildCodeSeedMessage). Those bodies are what this
+    // strips; the plan-mode marker below is the other seed form. The old pattern matched only the plan form, so the
+    // Code-mode strip changed nothing (audit H5).
+    seed.content = seed.content
+      .replace(
+        /--- FILE ([^\s]+) \([^)]+\) ---\n[\s\S]*?(?=\n--- FILE |\nRepository file index|$)/g,
+        (_match, filePath: string) => `--- FILE ${filePath} (stripped due to provider content limit; use read_file to load it) ---\n`,
+      )
+      .replace(
+        /Initial evidence already gathered for you[\s\S]*$/,
+        'Initial evidence: stripped due to provider content limit — use read_file to load files on demand.',
+      );
   }
 
   private async continueUntilQuiescent(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
@@ -317,13 +330,18 @@ export class CodeAgentLoop {
       // Size-based compaction (was: any thread over 16 messages, which erased the task brief and
       // early findings after ~8 tool turns). Wipe stale tool output first; summarise only when the
       // thread is still near the context budget.
+      // Between compactions the history is append-only: wiping on every turn past 60% rewrote the prefix each
+      // request and the provider's prompt cache missed every time (audit H1). The wipe now runs once, when the
+      // thread crosses the compaction threshold, and only then can the prefix change.
       const threshold = compactThresholdTokens(process.env, opts.session.model);
-      if (estimateThreadTokens(this.messages) > threshold * 0.6) {
+      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold) {
         const wiped = wipeOldToolResults(this.messages);
         this.messages.splice(0, this.messages.length, ...wiped);
         this.restoreWipedRules(ctx);
+        // The reported count described the thread before the wipe; it is measured again on the next turn.
+        this.reportedPromptTokens = undefined;
       }
-      if (estimateThreadTokens(this.messages) > threshold || this.messages.length > 240) {
+      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold || this.messages.length > 240) {
         await ctx.onBeforeCompact?.();
         const work = buildWorkState(this.messages);
         const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
@@ -340,6 +358,8 @@ export class CodeAgentLoop {
         // Only a real summary rebuilds the thread. A short thread comes back unchanged, and re-adding
         // the rules and the todo board to it stacked another copy of both on every turn (audit D1).
         if (compacted.layer === 'summary') {
+          // The reported count described the thread before this summary; the next turn reports the new size.
+          this.reportedPromptTokens = undefined;
           const prefix = compacted.messages[0];
           // Harness reloads in the kept tail are rebuilt below; keeping the old copies duplicated them (audit M1).
           const tail = compacted.messages.slice(1).filter((message) => !(message.role === 'user' && RELOAD_MESSAGE.test(message.content)));
@@ -374,33 +394,39 @@ export class CodeAgentLoop {
       }
 
       opts.budget.recordTurn();
-      let turn: AssistantTurn;
-      try {
-        turn = await this.streamTurn(ctx, opts, this.resolveTools(ctx, opts));
-      } catch (err) {
-        learnContextWindow(opts.session.model, err);
-        if (isReduciblePromptError(err) && this.contextPruneCount < 2) {
+      // Each overflow shrinks the thread and tries again, until a step fits or the four steps are spent (audit H5).
+      let turn: AssistantTurn | undefined;
+      let attemptTools: ToolSpec[] = this.resolveTools(ctx, opts);
+      while (turn === undefined) {
+        try {
+          turn = await this.streamTurn(ctx, opts, attemptTools);
+        } catch (err) {
+          learnContextWindow(opts.session.model, err);
+          if (!isReduciblePromptError(err)) throw err;
+          // The first step compresses history and skeletonises the seed evidence; from the third, the seed evidence
+          // is stripped and the agent reads on demand.
+          const step = OVERFLOW_SHRINK_STEPS[this.contextPruneCount];
+          if (step === undefined) {
+            if (isContextLimitError(err)) throw new ContextOverflowError(err);
+            throw err;
+          }
           this.contextPruneCount++;
           if (this.contextPruneCount === 1) {
-            // First retry: skeletonize evidence files + compress old tool results.
             compressMessageHistory(this.messages);
             this.skeletonizeSeedEvidence();
-            // The provider said the request was too long, so the current turn's own results must shrink too.
-            fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * 0.75));
-          } else {
-            // Second retry: strip all evidence, agent reads on demand.
-            this.stripSeedEvidence();
-            fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * 0.5));
           }
+          if (this.contextPruneCount >= 3) this.stripSeedEvidence();
+          // The provider said the request was too long, so the current turn's own results must shrink too.
+          fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step));
           opts.budget.recordTurn();
-          turn = await this.streamTurn(ctx, opts, tools);
-        } else {
-          throw err;
+          attemptTools = tools;
         }
       }
 
       // The turn's text was already streamed to the chat in streamTurn.
       this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
+      // Recorded whether or not spend is tracked: it is the size the compaction check measures (audit H4).
+      this.reportedPromptTokens = turn.usage?.promptTokens;
       if (opts.spend) {
         // Tool messages carry their output in toolResults (content is ''), so count both (H14).
         const fallbackIn = Math.ceil(this.messages.reduce((sum, message) => sum + messageChars(message), 0) / 4);
