@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { invalidateRepositoryFileCache } from '../repoMap';
 import { ToolExecutor } from '../toolExecutor';
-import { windowAt } from '../tools/readTools';
+import { searchRegex, windowAt } from '../tools/readTools';
 import type { CodeAgentContext } from '../tools/context';
 
 // Findings of a search-tool audit against ripgrep / Claude Code Grep and Glob behaviour.
@@ -83,6 +83,117 @@ describe('search_text', () => {
     const result = await tool('search_text', { query: 'NEEDLE', mode: 'content' });
     expect(result.content).toContain('NEEDLE');
     expect(windowAt(`${'x'.repeat(1000)}MATCH`, 1000)).toContain('MATCH');
+  });
+});
+
+describe('search_text options', () => {
+  const rows = (text: string) => text.split('\n').filter((line) => line.startsWith('src/'));
+
+  it('mode count lists match counts, most matches first', async () => {
+    write('src/a.ts', 'hit\nhit\nhit\n');
+    write('src/b.ts', 'hit\n');
+    const result = await tool('search_text', { query: 'hit', mode: 'count' });
+    expect(result.content.split('\n').filter(Boolean).slice(0, 2)).toEqual(['src/a.ts: 3', 'src/b.ts: 1']);
+  });
+
+  it('headLimit caps the results and says how to fetch the next page', async () => {
+    for (const name of ['a', 'b', 'c', 'd', 'e']) write(`src/${name}.ts`, 'hit\n');
+    const result = await tool('search_text', { query: 'hit', headLimit: 2 });
+    expect(rows(result.content)).toHaveLength(2);
+    expect(result.content).toContain('… 3 more results. Call again with offset=2 to continue.');
+  });
+
+  it('offset pages through every result and the last page has no more-results line', async () => {
+    for (const name of ['a', 'b', 'c', 'd', 'e']) write(`src/${name}.ts`, 'hit\n');
+    const seen: string[] = [];
+    for (let offset = 0; offset < 5; offset += 2) {
+      const page = await tool('search_text', { query: 'hit', headLimit: 2, offset });
+      seen.push(...rows(page.content));
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
+    const last = await tool('search_text', { query: 'hit', headLimit: 2, offset: 4 });
+    expect(rows(last.content)).toHaveLength(1);
+    expect(last.content).not.toContain('more results');
+  });
+
+  it('multiline lets a pattern match across two lines', async () => {
+    write('src/m.ts', 'alpha\nbeta\n');
+    const result = await tool('search_text', { query: 'alpha\\s+beta', multiline: true, mode: 'content' });
+    expect(result.content).toContain('src/m.ts');
+    expect(result.content).toContain('alpha');
+    expect(result.content).toContain('beta');
+    const singleLine = await tool('search_text', { query: 'alpha\\s+beta', mode: 'content' });
+    expect(singleLine.content).not.toContain('src/m.ts');
+  });
+
+  it('multiline lets . cross a line break', async () => {
+    write('src/m.ts', 'open\nclose\n');
+    const result = await tool('search_text', { query: 'open.close', multiline: true, mode: 'files' });
+    expect(result.content).toContain('src/m.ts');
+  });
+
+  it('fileType searches only that language', async () => {
+    write('src/a.ts', 'needle\n');
+    write('scripts/b.py', 'needle\n');
+    const result = await tool('search_text', { query: 'needle', fileType: 'ts' });
+    expect(result.content).toContain('src/a.ts');
+    expect(result.content).not.toContain('b.py');
+  });
+
+  it('refuses a fileType that is not letters and digits', async () => {
+    write('src/a.ts', 'needle\n');
+    const result = await tool('search_text', { query: 'needle', fileType: 'ts --pre=/bin/sh' });
+    expect(result.isError).toBe(true);
+    expect(result.recoverable).toBe(true);
+  });
+
+  it('treats a pattern that starts with --pre= as text, never as an rg option', async () => {
+    write('src/p.ts', 'run --pre=/bin/sh now\n');
+    const result = await tool('search_text', { query: '--pre=/bin/sh', mode: 'content' });
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain('src/p.ts');
+  });
+
+  it('the in-process fallback compiles multiline with the s and m flags', () => {
+    expect(searchRegex('a.b', true, false, true)?.flags).toMatch(/s/);
+    expect(searchRegex('a.b', true, false, true)?.flags).toMatch(/m/);
+    expect(searchRegex('a.b', true, false)?.flags).not.toMatch(/[sm]/);
+  });
+});
+
+describe('search_text options in the in-process fallback', () => {
+  // With PATH empty, ripgrep cannot start and the search falls back to the in-process matcher.
+  const savedPath = process.env.PATH;
+  beforeEach(() => {
+    process.env.PATH = '';
+  });
+  afterEach(() => {
+    process.env.PATH = savedPath;
+  });
+
+  it('count mode sorts by count and pages with offset', async () => {
+    write('src/a.ts', 'hit\nhit\nhit\n');
+    write('src/b.ts', 'hit\n');
+    write('src/c.ts', 'hit\nhit\n');
+    const all = await tool('search_text', { query: 'hit', mode: 'count' });
+    expect(all.content.split('\n').filter(Boolean)).toEqual(['src/a.ts: 3', 'src/c.ts: 2', 'src/b.ts: 1']);
+    const page = await tool('search_text', { query: 'hit', mode: 'count', headLimit: 1, offset: 1 });
+    expect(page.content).toContain('src/c.ts: 2');
+    expect(page.content).toContain('… 1 more results. Call again with offset=2 to continue.');
+  });
+
+  it('multiline matches across two lines', async () => {
+    write('src/m.ts', 'alpha\nbeta\n');
+    const result = await tool('search_text', { query: 'alpha\\s+beta', multiline: true, mode: 'files' });
+    expect(result.content).toContain('src/m.ts');
+  });
+
+  it('says that fileType is ignored', async () => {
+    write('src/a.ts', 'needle\n');
+    const result = await tool('search_text', { query: 'needle', fileType: 'ts' });
+    expect(result.content).toContain('src/a.ts');
+    expect(result.content).toContain('fileType "ts" is ignored');
   });
 });
 

@@ -31,7 +31,7 @@ import { clipHeadTail } from '../outputClip';
 import { filterDiagnosticsToFiles, parseLintOutput } from '../lintService';
 import { ValidationRunner } from '../validationRunner';
 import { CodeAgentContext, ToolExecutionResult } from './context';
-import { RegexLineMatcher } from './regexLineMatcher';
+import { type LineHit, RegexLineMatcher } from './regexLineMatcher';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import { redactSecretText } from '@/lib/security/secrets';
 import { currentWorkspaceTrust, formatNestedRules, loadNestedInstructions } from '../instructionLoader';
@@ -509,9 +509,21 @@ export async function searchText(
   const query = str(call.input.query) || str(call.input.pattern);
   if (!query) return { content: 'search_text requires "query".', isError: true, recoverable: true };
   const glob = str(call.input.glob);
-  // "count" and "files_with_matches" are the files listing, which already carries counts.
-  const mode = str(call.input.mode) === 'content' ? 'content' : 'files';
+  const rawMode = str(call.input.mode);
+  // files: matching paths with counts; count: one "path: N" line per file, most matches first; content: the lines.
+  const mode: SearchMode = rawMode === 'content' ? 'content' : rawMode === 'count' ? 'count' : 'files';
   const fixedStrings = call.input.fixedStrings === true;
+  const multiline = call.input.multiline === true;
+  // fileType goes to rg as "--type <value>", so only a bare type name such as "ts" or "rust" may pass.
+  const fileType = str(call.input.fileType);
+  if (fileType && !FILE_TYPE_PATTERN.test(fileType)) {
+    return {
+      content: `fileType "${fileType}" is not valid: use letters and digits only, for example "ts", "py" or "rust".`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  const page = searchPage(call.input);
   const rawPath = normalizeContextPath(str(call.input.path));
   const searchPath = rawPath && rawPath !== '.' ? rawPath : '';
   if (searchPath) {
@@ -525,11 +537,18 @@ export async function searchText(
       ? Math.max(0, Math.min(6, Math.floor(call.input.contextLines)))
       : 1;
   const caseSensitive = call.input.caseSensitive === true;
-  const rgRaw = await searchWithRipgrep(host, ctx.root, query, glob, mode, contextLines, ctx.signal, caseSensitive, { searchPath, fixedStrings });
+  const rgRaw = await searchWithRipgrep(host, ctx.root, query, glob, mode, contextLines, ctx.signal, caseSensitive, {
+    searchPath,
+    fixedStrings,
+    multiline,
+    fileType,
+    page,
+  });
   // A value that matches the query must not carry a live key into the model thread, the event log
   // or an artifact; the same redactor guards terminal output and persisted events.
   const rg = rgRaw === null ? null : redactSecretText(rgRaw);
   if (rg !== null) {
+    const { body, moreLine } = splitMoreLine(rg);
     if (rg.length <= MAX_TOOL_OUTPUT) return { content: rg };
     const artifact = await writeAgentArtifact({
       projectRoot: ctx.root,
@@ -540,7 +559,7 @@ export async function searchText(
     });
     ctx.artifacts.set(artifact.artifactId, artifact);
     return {
-      content: `${rg.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full search output via read_artifact id=${artifact.artifactId} or grep_artifact]`,
+      content: `${body.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full search output via read_artifact id=${artifact.artifactId} or grep_artifact]${moreLine ? `\n${moreLine}` : ''}`,
     };
   }
   if (hasNestedQuantifier(query)) {
@@ -550,8 +569,12 @@ export async function searchText(
       recoverable: true,
     };
   }
-  const compiled = searchRegex(query, caseSensitive, fixedStrings);
-  const rx = compiled ?? (searchRegex(query, caseSensitive, true) as RegExp);
+  const compiled = searchRegex(query, caseSensitive, fixedStrings, multiline);
+  const rx = compiled ?? (searchRegex(query, caseSensitive, true, multiline) as RegExp);
+  const ceiling = searchCeiling(mode, page);
+  const typeNote = fileType
+    ? `\n[fileType "${fileType}" is ignored by the in-process fallback, which searches every file type]`
+    : '';
   const files = await listRepositoryFiles(ctx.root);
   const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files).filter(
     (file) => !isSecretFilePath(file) && (!searchPath || file === searchPath || file.startsWith(`${searchPath}/`)),
@@ -568,7 +591,7 @@ export async function searchText(
   const matcher = new RegexLineMatcher(rx.source, rx.flags);
   try {
     for (const file of candidates) {
-      if (matchCount >= MAX_SEARCH_MATCHES) break;
+      if (matchCount >= ceiling) break;
       if (Date.now() > deadline || ctx.signal?.aborted) {
         timedOut = true;
         break;
@@ -576,12 +599,16 @@ export async function searchText(
       const content = await safeReadTextFile(ctx.root, file);
       if (content == null || content.length > MAX_SEARCH_FILE_BYTES) continue;
       const lines = content.split('\n');
-      // Bound the work a single line can cost the regex engine.
-      const hits = await matcher.matchLines(
-        lines.map((line) => line.slice(0, MAX_REGEX_LINE_CHARS)),
-        deadline - Date.now(),
-        ctx.signal,
-      );
+      // Bound the work a single line can cost the regex engine. A multiline pattern needs the whole
+      // file as one text, because it may span lines.
+      const found = multiline
+        ? await matcher.matchLines([content], deadline - Date.now(), ctx.signal)
+        : await matcher.matchLines(
+            lines.map((line) => line.slice(0, MAX_REGEX_LINE_CHARS)),
+            deadline - Date.now(),
+            ctx.signal,
+          );
+      const hits = multiline ? wholeTextHits(content, found) : found;
       if (hits === null) {
         timedOut = true;
         break;
@@ -589,10 +616,10 @@ export async function searchText(
       if (!hits.length) continue;
       const atByLine = new Map(hits.map((hit) => [hit.index, hit.at]));
       for (const hit of hits) {
-        if (matchCount >= MAX_SEARCH_MATCHES) break;
+        if (matchCount >= ceiling) break;
         matchCount += 1;
         fileHits.set(file, (fileHits.get(file) ?? 0) + 1);
-        if (mode === 'files') continue;
+        if (mode !== 'content') continue;
         const from = Math.max(0, hit.index - contextLines);
         const to = Math.min(lines.length, hit.index + contextLines + 1);
         const snippet = lines
@@ -607,16 +634,25 @@ export async function searchText(
   }
   const partial =
     (timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '') +
-    (matchCount >= MAX_SEARCH_MATCHES ? `\n[stopped at ${MAX_SEARCH_MATCHES} matches; narrow the query, or set path or glob]` : '') +
-    (compiled ? '' : `\n["${query}" is not a valid regex; searched it as literal text]`);
-  if (mode === 'files') {
-    const listing = [...fileHits.entries()].map(([file, count]) => `${file} (${count})`).join('\n');
-    return { content: (listing || `No matches for "${query}".`) + partial };
+    (matchCount >= ceiling ? `\n[stopped at ${ceiling} matches; narrow the query, or set path or glob]` : '') +
+    (compiled ? '' : `\n["${query}" is not a valid regex; searched it as literal text]`) +
+    typeNote;
+  if (mode !== 'content') {
+    const counted = [...fileHits.entries()];
+    const items =
+      mode === 'count'
+        ? sortByCount(counted).map(([file, count]) => `${file}: ${count}`)
+        : counted.map(([file, count]) => `${file} (${count})`);
+    const { shown, moreLine } = pageResults(items, page);
+    const body = items.length ? shown.join('\n') : `No matches for "${query}".`;
+    return { content: `${body}${partial}${moreLine ? `\n${moreLine}` : ''}` };
   }
   await ctx.emitRuntime('tool.completed', { tool: 'search_text', matches: matchCount });
-  const rendered = blocks.length
-    ? `${matchCount} match(es):\n\n${blocks.join('\n\n')}${partial}`
+  const { shown, moreLine } = pageResults(blocks, page);
+  const body = blocks.length
+    ? `${matchCount} match(es):\n\n${shown.join('\n\n')}${partial}`
     : `No matches for "${query}".${partial}`;
+  const rendered = moreLine ? `${body}\n${moreLine}` : body;
   if (rendered.length > MAX_TOOL_OUTPUT) {
     const artifact = await writeAgentArtifact({
       projectRoot: ctx.root,
@@ -627,11 +663,102 @@ export async function searchText(
     });
     ctx.artifacts.set(artifact.artifactId, artifact);
     return {
-      content: `${rendered.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full search output via read_artifact id=${artifact.artifactId} or grep_artifact]`,
+      content: `${body.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated; read full search output via read_artifact id=${artifact.artifactId} or grep_artifact]${moreLine ? `\n${moreLine}` : ''}`,
     };
   }
   return { content: rendered };
 }
+
+/** How search_text lists its results: a file list, per-file match counts, or the matching lines. */
+export type SearchMode = 'files' | 'content' | 'count';
+
+/** The ripgrep file type name accepted by fileType: letters and digits only, so it can never read as an option. */
+export const FILE_TYPE_PATTERN = /^[a-z0-9]{1,16}$/i;
+
+/** Result window requested by headLimit and offset. */
+export interface SearchPage {
+  headLimit: number;
+  offset: number;
+  /** True when the caller passed headLimit or offset; without them the search keeps its per-file cap. */
+  explicit: boolean;
+}
+
+const MAX_HEAD_LIMIT = 500;
+/** Ceiling on matches gathered when the caller pages, so offset can reach the end of the results. */
+const PAGED_RESULT_CEILING = 5_000;
+
+/** Reads headLimit (1 to 500, default 80, the current cap) and offset (0 or more) from a tool call. */
+export function searchPage(input: Record<string, unknown>): SearchPage {
+  const limit = typeof input.headLimit === 'number' && Number.isFinite(input.headLimit) ? Math.floor(input.headLimit) : undefined;
+  const offset = typeof input.offset === 'number' && Number.isFinite(input.offset) ? Math.floor(input.offset) : undefined;
+  return {
+    headLimit: Math.max(1, Math.min(MAX_HEAD_LIMIT, limit ?? MAX_SEARCH_MATCHES)),
+    offset: Math.max(0, offset ?? 0),
+    explicit: limit !== undefined || offset !== undefined,
+  };
+}
+
+/** Matches gathered per file (rg) or in total (fallback): the default cap unless the caller pages or asks for counts. */
+export function searchCeiling(mode: SearchMode, page: SearchPage): number {
+  return page.explicit || mode === 'count' ? PAGED_RESULT_CEILING : MAX_SEARCH_MATCHES;
+}
+
+/** One page of result items, and the line that says how to fetch the next page when more exist. */
+export function pageResults(items: string[], page: SearchPage): { shown: string[]; moreLine: string } {
+  if (items.length && page.offset >= items.length) {
+    return { shown: [], moreLine: `No results at offset ${page.offset}: the search has ${items.length} in total.` };
+  }
+  const shown = items.slice(page.offset, page.offset + page.headLimit);
+  const next = page.offset + shown.length;
+  const remaining = items.length - next;
+  return {
+    shown,
+    moreLine: remaining > 0 ? `… ${remaining} more results. Call again with offset=${next} to continue.` : '',
+  };
+}
+
+const MORE_RESULTS_LINE = /\n(… \d+ more results\. Call again with offset=\d+ to continue\.|No results at offset \d+: [^\n]*)$/;
+
+/** Separates the trailing more-results line from a rendered search body, so truncation cannot cut it off. */
+export function splitMoreLine(text: string): { body: string; moreLine: string } {
+  const match = text.match(MORE_RESULTS_LINE);
+  if (!match) return { body: text, moreLine: '' };
+  return { body: text.slice(0, text.length - match[0].length), moreLine: match[1] ?? '' };
+}
+
+/** Per-file counts, most matches first, then by path. */
+function sortByCount(counts: Array<[string, number]>): Array<[string, number]> {
+  return [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+/** Converts line hits from a whole-file match into line index and column, for the snippet code. */
+function wholeTextHits(content: string, found: LineHit[] | null): LineHit[] | null {
+  if (!found) return null;
+  return found.map(({ at }) => {
+    const lineStart = at === 0 ? 0 : content.lastIndexOf('\n', at - 1) + 1;
+    return { index: content.slice(0, lineStart).split('\n').length - 1, at: at - lineStart };
+  });
+}
+
+/**
+ * Splits rg content output into one region per match: the match line and the context lines that belong to it.
+ * Each region is one result for paging, so a page never cuts a match from its context.
+ */
+export function contentRegions(lines: string[], contextLines: number): string[] {
+  const starts = lines.flatMap((line, index) => (RG_MATCH_LINE.test(line) ? [index] : []));
+  if (!starts.length) return lines.length ? [lines.join('\n')] : [];
+  // Between two matches the first contextLines lines are the earlier match's trailing context; the rest lead the next.
+  const cut = (k: number): number => {
+    if (k === 0) return 0;
+    if (k >= starts.length) return lines.length;
+    const gap = starts[k]! - starts[k - 1]! - 1;
+    return starts[k - 1]! + 1 + Math.min(contextLines, gap);
+  };
+  return starts.map((_, k) => lines.slice(cut(k), cut(k + 1)).join('\n'));
+}
+
+/** A ripgrep match line ("path:12:text"); context lines use "-" instead of ":" after the number. */
+const RG_MATCH_LINE = /^(.*?):\d+:/;
 
 const MAX_REGEX_LINE_CHARS = 4_000;
 /** Wall-clock budget for one search's fallback match and its window positions. */
@@ -1037,6 +1164,12 @@ export interface RipgrepOptions {
   searchPath?: string;
   /** Match the query as literal text, not a regex. */
   fixedStrings?: boolean;
+  /** Let the pattern span lines (rg -U --multiline-dotall). */
+  multiline?: boolean;
+  /** A ripgrep file type name such as "ts", already checked against FILE_TYPE_PATTERN. */
+  fileType?: string;
+  /** The result window; defaults to the first 80 results. */
+  page?: SearchPage;
 }
 
 /** Folders that are never project source; the file walker skips the same ones. */
@@ -1060,9 +1193,11 @@ export function windowAt(line: string, at: number, max = 400): string {
   return `${from > 0 ? '…' : ''}${line.slice(from, to)}${to < line.length ? `… [${line.length} chars]` : ''}`;
 }
 
-export function searchRegex(query: string, caseSensitive: boolean, fixedStrings: boolean): RegExp | null {
+export function searchRegex(query: string, caseSensitive: boolean, fixedStrings: boolean, multiline = false): RegExp | null {
   try {
-    return new RegExp(fixedStrings ? escapeRegex(query) : query, caseSensitive ? '' : 'i');
+    // Multiline: "s" lets "." cross line breaks and "m" anchors ^ and $ to each line, as ripgrep -U --multiline-dotall does.
+    const flags = `${caseSensitive ? '' : 'i'}${multiline ? 'sm' : ''}`;
+    return new RegExp(fixedStrings ? escapeRegex(query) : query, flags);
   } catch {
     return null;
   }
@@ -1073,7 +1208,7 @@ export async function searchWithRipgrep(
   root: string,
   query: string,
   glob: string,
-  mode: 'files' | 'content',
+  mode: SearchMode,
   contextLines = 0,
   signal?: AbortSignal,
   caseSensitive = false,
@@ -1081,6 +1216,10 @@ export async function searchWithRipgrep(
 ): Promise<string | null> {
   void host;
   const { spawn } = await import('node:child_process');
+  const page = options.page ?? searchPage({});
+  const ceiling = searchCeiling(mode, page);
+  // Validated again here: only a bare type name may become a "--type" argument.
+  const typeArgs = options.fileType && FILE_TYPE_PATTERN.test(options.fileType) ? ['--type', options.fileType] : [];
   const run = (fixed: boolean) => {
     const args = [
       '--no-config',
@@ -1093,9 +1232,13 @@ export async function searchWithRipgrep(
       '--max-filesize',
       '1M',
       '--max-count',
-      String(MAX_SEARCH_MATCHES),
+      String(ceiling),
+      ...(options.multiline ? ['-U', '--multiline-dotall'] : []),
+      // Paged results must come back in the same order on every call, or offset pages overlap and skip results.
+      ...(page.explicit ? ['--sort', 'path'] : []),
+      ...typeArgs,
       ...(fixed ? ['-F'] : []),
-      ...(mode === 'files' ? ['--count'] : ['-n', ...(contextLines ? ['-C', String(contextLines)] : [])]),
+      ...(mode === 'content' ? ['-n', ...(contextLines ? ['-C', String(contextLines)] : [])] : ['--count']),
     ];
     for (const exclude of RG_SECRET_EXCLUDES) args.push('-g', exclude);
     for (const folder of RG_SKIPPED_FOLDERS) args.push('-g', `!${folder}/`);
@@ -1103,10 +1246,11 @@ export async function searchWithRipgrep(
     args.push('-e', query, '--', options.searchPath || '.');
     // Async so a model-supplied pattern cannot freeze the server's event loop (spawnSync did for up to
     // 30s), and tied to the run's signal so Stop kills ripgrep instead of waiting it out.
-    return new Promise<{ status: number | null; stdout: string; failed: boolean; overflow: boolean }>((resolve) => {
+    return new Promise<{ status: number | null; stdout: string; failed: boolean; overflow: boolean; stderr: string }>((resolve) => {
       let stdout = '';
+      let stderr = '';
       let overflow = false;
-      const child = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
+      const child = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], signal });
       const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
@@ -1116,13 +1260,18 @@ export async function searchWithRipgrep(
           child.kill('SIGKILL');
         }
       });
+      // Kept short: its only use is to recognise an unknown --type name.
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        if (stderr.length < 4096) stderr += chunk;
+      });
       child.on('error', () => {
         clearTimeout(timer);
-        resolve({ status: null, stdout: '', failed: true, overflow: false });
+        resolve({ status: null, stdout: '', failed: true, overflow: false, stderr: '' });
       });
       child.on('close', (code) => {
         clearTimeout(timer);
-        resolve({ status: overflow ? 0 : code, stdout, failed: false, overflow });
+        resolve({ status: overflow ? 0 : code, stdout, failed: false, overflow, stderr });
       });
     });
   };
@@ -1132,6 +1281,9 @@ export async function searchWithRipgrep(
   let outcome = await run(fixed);
   if (signal?.aborted) return 'Search cancelled.';
   if (outcome.failed || outcome.status === 127 || outcome.status === null) return null;
+  if (options.fileType && /unrecognized file type/i.test(outcome.stderr)) {
+    return `fileType "${options.fileType}" is not a file type that ripgrep knows. Use a name such as "ts", "py" or "rust"; nothing was searched.`;
+  }
   // Status 2 with no output is a pattern error (for example "foo(" ); with output it is an unreadable
   // file next to real matches. A regex that matches nothing may have been meant literally ("foo(1)").
   const invalidRegex = !fixed && outcome.status === 2 && !outcome.stdout.trim();
@@ -1163,19 +1315,28 @@ export async function searchWithRipgrep(
       return !file || !isSecretFilePath(file);
     });
   if (!lines.some((line) => line && line !== '--')) return `No matches for "${query}".`;
-  const capNote = `\n[at most ${MAX_SEARCH_MATCHES} matches are shown per file; narrow the query, or set path or glob]`;
-  if (mode === 'files') {
+  const capNote = `\n[at most ${ceiling} matches are shown per file; narrow the query, or set path or glob]`;
+  if (mode !== 'content') {
     // rg --count prints "path:count"; match the fallback's "path (count)" format.
     let capped = false;
-    const listing = lines.map((line) =>
-      line.replace(/:(\d+)$/, (_, count: string) => {
-        if (Number(count) >= MAX_SEARCH_MATCHES) capped = true;
-        return ` (${count}${Number(count) >= MAX_SEARCH_MATCHES ? '+' : ''})`;
-      }),
-    );
-    return `${note}${listing.join('\n')}${capped ? capNote : ''}`;
+    const counted: Array<[string, number]> = [];
+    for (const line of lines) {
+      const match = line.match(/^(.*):(\d+)$/);
+      if (!match) continue;
+      const count = Number(match[2]);
+      if (count >= ceiling) capped = true;
+      counted.push([match[1]!, count]);
+    }
+    const mark = (count: number) => (count >= ceiling ? '+' : '');
+    const items =
+      mode === 'count'
+        ? sortByCount(counted).map(([file, count]) => `${file}: ${count}${mark(count)}`)
+        : counted.map(([file, count]) => `${file} (${count}${mark(count)})`);
+    const { shown, moreLine } = pageResults(items, page);
+    const body = items.length ? shown.join('\n') : `No matches for "${query}".`;
+    return `${note}${body}${capped ? capNote : ''}${moreLine ? `\n${moreLine}` : ''}`;
   }
-  const rx = searchRegex(query, caseSensitive, fixed);
+  const rx = searchRegex(query, caseSensitive, fixed, options.multiline === true);
   // Long lines are windowed around the match. The position comes from the worker, not from re-running the
   // model's regex here, so a catastrophic pattern cannot stall the server in this path either (audit SR-4).
   const prefixes = lines.map((line) => (line.length <= 400 ? '' : (line.match(/^.*?(?::\d+:|-\d+-)/)?.[0] ?? '')));
@@ -1202,8 +1363,9 @@ export async function searchWithRipgrep(
     const prefix = prefixes[index] ?? '';
     return prefix + windowAt(line.slice(prefix.length), positions.get(index) ?? 0);
   });
-  const capped = [...perFile.values()].some((count) => count >= MAX_SEARCH_MATCHES);
-  return `${note}${rendered.join('\n')}${capped ? capNote : ''}`;
+  const capped = [...perFile.values()].some((count) => count >= ceiling);
+  const { shown, moreLine } = pageResults(contentRegions(rendered, contextLines), page);
+  return `${note}${shown.join('\n')}${capped ? capNote : ''}${moreLine ? `\n${moreLine}` : ''}`;
 }
 
 /** Files ripgrep must never read: the content search would otherwise echo their secrets to the model. */
