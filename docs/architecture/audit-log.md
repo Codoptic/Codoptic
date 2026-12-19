@@ -20,7 +20,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | SEC-2 | `.git/`, `.ssh/`, `.aws/`, `.gnupg/` were readable by `read_file` | fixed (test) |
 | AUT-1 | Unrecognised `CODE_SPACE_MAX_AUTONOMY` (a typo) fell back to `full_access_local` | fixed (test); changed a previously tested decision, now fails closed to `suggest_only` |
 | AUT-2 | `organization_policy` is never clamped by the ceiling, so a client can ask for it under `suggest_only` | open: documented as intentional in autonomyCeiling.ts; the user should confirm |
-| API-5 | `agent/route.ts`: client `apiKey` with an arbitrary `endpoint` (server-side requests to loopback or LAN) | fixed (no test yet): link-local and cloud-metadata endpoints are refused; loopback and LAN stay allowed for local models, per the local-only decision |
+| API-5 | `agent/route.ts`: client `apiKey` with an arbitrary `endpoint` (server-side requests to loopback or LAN) | fixed (test: auditCoverageA.test.ts): link-local and cloud-metadata endpoints are refused; loopback and LAN stay allowed for local models, per the local-only decision |
 | API-6 | No concurrency cap per user on runs; `toolBudget` up to 500 | fixed (test): at most CODE_SPACE_MAX_ACTIVE_RUNS runs (default 4) are active per process, and a refused run is told why; toolBudget is capped at 200 (was 500). Per-user limits do not apply: the app serves one user per launch. |
 | API-7 | No request-body size cap on agent, patches, files, steer routes | fixed (test) for the agent, files, patches, steer and project-file save routes: a declared or streamed body over 8 MiB (content and agent) or 64 KiB (steer) is refused with 413. Other routes still use req.json() with no cap (open, low). |
 | API-8 | Raw Node errors with absolute paths returned (files, project file routes) | fixed (test): the remaining code-space routes (checkpoints and restores, git-status, git-diff, terminal, plan-zip, knowledge-graph, name-session, runs/validate, cancel, mention-index, projects, sessions/runs, patch apply, agent) now return a fixed message through toPublicError, keeping each route's status and shape. A static guard test (apiAudit.test.ts) fails if a code-space route returns error.message again. Deliberate messages such as the zip size limit are now their own PublicError. Not covered: the validation messages from zod schemas on the same routes, which are shown as they are, and patches route error objects with a code |
@@ -33,32 +33,32 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 |---|---|---|
 | SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | accepted by decision (the user, relayed through a peer): keep redacting. read_file and search output still redact secret values, as on main; no code change. Trade-off: an edit whose SEARCH text contains a redacted value can fail to match; the agent must read the surrounding text instead |
 | SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | fixed (test): large-file windows are cut by characters; the header names the real last line |
-| SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (no test yet): glob pages are cut at whole paths within the cap |
+| SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (test: auditCoverageA.test.ts): glob pages are cut at whole paths within the cap |
 | SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | fixed (test): the fallback search and the rg window step run the model's regex in a worker thread that is terminated at the 5 s budget or on abort, so one catastrophic line can no longer hold the server (measured: (a|a)*c on 26 chars takes 340 ms and grows exponentially). The nested-quantifier guard is kept as a first check. |
 | SR-5 | `list_files` shows secret file names; `path: ".git"` lists its internals | fixed (test): secret file names are not listed, and .git and credential folders are refused |
-| SR-6 | `rg` 16 MB overflow returns success with no truncation note | fixed (no test yet): search output cut at the 16 MB cap is flagged as incomplete |
+| SR-6 | `rg` 16 MB overflow returns success with no truncation note | fixed (test: auditCoverageA.test.ts): search output cut at the 16 MB cap is flagged as incomplete |
 
 ### Tool loop and permissions
 
 | ID | Finding | Status |
 |---|---|---|
-| TL-1 | Child subagent edits never charge the parent's mutation budget | fixed (no test yet): a subagent's mutations are charged to the parent run's mutation budget when it finishes |
+| TL-1 | Child subagent edits never charge the parent's mutation budget | fixed (test: auditCoverageA.test.ts): a subagent's mutations are charged to the parent run's mutation budget when it finishes |
 | TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | fixed (test): an approval without a path or command covers only its exact input |
 | TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | fixed by decision (relayed from the user, test): run_command keeps auto-running with catastrophic commands refused and risky segments parked below full access; restore_checkpoint asks first unless autonomy is full_access_local |
 | TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | fixed (test): the repeat guard ignores free-text justification fields such as reason |
-| TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | fixed (no test yet): job_kill stops only jobs the same run started; another run's job is refused |
-| TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | fixed (no test yet): a successful propose_memory_update is charged to the mutation budget |
+| TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | fixed (test: auditCoverageA.test.ts): job_kill stops only jobs the same run started; another run's job is refused |
+| TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | fixed (test: auditCoverageA.test.ts): a successful propose_memory_update is charged to the mutation budget |
 | TL-7 | Failed mutations are not charged; `approval_required` browser calls return an error and never park | fixed (test): browser approvals park for the user's decision; a failed mutation attempt is charged |
 
 ### Chat loop and runs
 
 | ID | Finding | Status |
 |---|---|---|
-| CL-1 | Stop during validation still runs the supervisor and emits `run.completed` | fixed (no test yet): a Stop during validation ends as cancelled, without the supervisor or run.completed |
-| CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | fixed (no test yet): a run that fails before its loop keeps the user's new message in the saved thread |
-| CL-3 | `.catch` swallows thread load, save and paused-plan save errors | fixed (no test yet): a failed thread or paused-plan save is reported as run.persistence.failed, not dropped |
+| CL-1 | Stop during validation still runs the supervisor and emits `run.completed` | fixed (test: auditCoverageA.test.ts): a Stop during validation ends as cancelled, without the supervisor or run.completed |
+| CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | fixed (test: auditCoverageA.test.ts): a run that fails before its loop keeps the user's new message in the saved thread |
+| CL-3 | `.catch` swallows thread load, save and paused-plan save errors | fixed (test: auditCoverageA.test.ts): a failed thread or paused-plan save is reported as run.persistence.failed, not dropped |
 | CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | fixed (test): the stream subscribes before reading history and holds live events until the history is sent; the route still closes at its own terminal event |
-| CL-5 | Coworking phase stays `executing` after Stop or an error | fixed (no test yet): a run that ends mid-phase moves the coworking view off executing or validating; UI impact not verified |
+| CL-5 | Coworking phase stays `executing` after Stop or an error | fixed (test: auditCoverageA.test.ts): a run that ends mid-phase moves the coworking view off executing or validating; UI impact not verified |
 | CL-6 | Truncated JSONL line makes `list()` reject | fixed (test): a truncated JSONL line is skipped and the complete events still read |
 | CL-7 | Concurrent cold-cache appends can reuse a sequence number | fixed (test): appends for one run are serialised, so concurrent appends on a cold cache get distinct sequence numbers |
 | CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | fixed (test: auditCoverageB.test.ts): the cancel summary does not promise a rewind when no checkpoint could be saved |
