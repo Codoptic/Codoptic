@@ -1,6 +1,8 @@
 # Code agent benchmark: baseline and gap matrix
 
-`scripts/agent-bench` runs thirteen fixed tasks against a running Codoptic server and grades each with hidden checks (tests the agent never sees, or a behaviour check). Results are written to `scripts/agent-bench/results/<label>.json`.
+`scripts/agent-bench` runs sixteen fixed tasks against a running Codoptic server and grades each with hidden checks (tests the agent never sees, or a behaviour check). Results are written to `scripts/agent-bench/results/<label>.json`. The sixteen tasks are: py-traceback, js-unlocalised, feature-json-format, large-file-edit, rename-everywhere, answer-question, git-archaeology, red-ci, ambiguous-ask, from-scratch-cli, terminal-long-build, search-large-repo, extract-module, long-session-followup, plan-then-build and no-test-command. The last one has no test script and must say what it did not verify. The rows below were run on sets of thirteen, fifteen or sixteen tasks, as each task was added (the two multi-turn tasks came next, then no-test-command), so compare only runs that covered the same set.
+
+The G1 run on the current build is recorded in the table below once it completes. Runs before 307029e predate the GM-2 verdict change, so their pass counts are not comparable for tasks that finish without a check.
 
 ```bash
 FREE_ROUTER_MODEL=fr-code npx tsx scripts/agent-bench/run.ts --base-url http://127.0.0.1:3201 --concurrency 3 --label <name>

@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from '../checkCommands';
+import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, isRecognisedCheckCommand } from '../checkCommands';
 import { buildCodeCompletionResponse } from '@/lib/code-space/agent/runResponses';
 import { Supervisor, hasPassingCheck } from '../supervisor';
 import { ValidationRunner, documentedCheckCommands, syntaxCheckChangedFiles } from '../validationRunner';
@@ -142,5 +142,45 @@ describe('final message names what ran and what did not (audit GM-2)', () => {
   it('lists a real check that passed, including one the agent ran itself', () => {
     const text = build([], ['npx vitest run src/a.test.ts']);
     expect(text).toMatch(/Checked and passed: `npx vitest run src\/a\.test\.ts`/);
+  });
+});
+
+describe('recognised check commands (audit GM-2)', () => {
+  it.each([
+    'npm test',
+    'npm run lint',
+    'npx vitest run src/a.test.ts',
+    'pnpm -r test',
+    'python3 -m pytest tests/x.py',
+    'node --test test/slug.hidden.test.mjs',
+    'cargo test',
+    'go test ./...',
+    'make check',
+    'tsc --noEmit',
+  ])('counts %s as a check', (command) => {
+    expect(isRecognisedCheckCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'python3 /work/no-test-command/validate.py --root x', // the path names a test, the program is a script
+    'node scripts/test-helper.mjs',
+    'grep test src/a.ts',
+    'git diff test',
+    'cat tests/README.md',
+    'npm install',
+    'cargo fmt',
+  ])('does not count %s as a check', (command) => {
+    expect(isRecognisedCheckCommand(command)).toBe(false);
+  });
+
+  it('a script run by path does not verify a no-test change, even when the agent ran it and it passed', () => {
+    const verdict = new Supervisor().reconcile({
+      ledgerSize: 1,
+      coherence: [],
+      unresolvedEditFailures: '',
+      validationRuns: [{ kind: 'syntax', command: SYNTAX_CHECK_COMMAND, status: 'passed', output: '', durationMs: 1 } as never],
+      passedChecks: ['python3 /work/no-test-command/validate.py --root x'].filter(isRecognisedCheckCommand),
+    });
+    expect(verdict.status).toBe('needs_review');
   });
 });

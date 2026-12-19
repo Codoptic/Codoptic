@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { clampAutonomy, clampScaleProfile } from '@/lib/code-space/runtime/autonomyCeiling';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
@@ -137,7 +138,7 @@ export async function POST(req: NextRequest) {
           AbortSignal.timeout(maxRunMs()),
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = toPublicError(error, 'The agent request failed.').message;
         if (!terminalEventSeen) {
           terminalEventSeen = true;
           writer.write(encodeSseEvent({ type: 'agent_error', message: redactSecretText(message), recoverable: true }));

@@ -134,3 +134,23 @@ describe('symlinks and assets (audit API-9)', () => {
     expect(await response.json()).toEqual({ error: 'Path resolves outside the project root (symlink).' });
   });
 });
+
+describe('code-space routes do not return raw error messages (audit API-8)', () => {
+  it('uses toPublicError or publicErrorResponse instead of sending error.message to the client', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const path = await import('node:path');
+    const offenders: string[] = [];
+    async function walk(dir: string): Promise<void> {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.name === 'route.ts') {
+          const source = await readFile(full, 'utf8');
+          if (/instanceof Error \? (?:error|err)\.message : String\((?:error|err)\)/.test(source)) offenders.push(path.relative(process.cwd(), full));
+        }
+      }
+    }
+    await walk(path.join(process.cwd(), 'app', 'api', 'code-space'));
+    expect(offenders).toEqual([]);
+  });
+});

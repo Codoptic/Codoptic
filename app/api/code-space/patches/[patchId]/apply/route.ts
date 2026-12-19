@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
@@ -56,6 +57,6 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     if (error instanceof PatchApplyError) {
       return NextResponse.json({ error: error.message, code: error.code, ...(typeof error.details === 'object' && error.details ? error.details : { details: error.details }) }, { status: error.status });
     }
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return NextResponse.json({ error: toPublicError(error, 'The patch could not be applied.').message }, { status: 500 });
   }
 }

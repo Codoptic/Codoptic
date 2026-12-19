@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextRequest } from 'next/server';
 import { promises as fs } from 'node:fs';
 import { z } from 'zod';
@@ -47,6 +48,6 @@ export async function POST(req: NextRequest) {
     await fs.access(htmlPath);
     return Response.json({ ok: true, metadata });
   } catch (error) {
-    return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return Response.json({ ok: false, error: toPublicError(error, 'The knowledge graph could not be built.').message }, { status: 500 });
   }
 }

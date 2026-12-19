@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AgentModeSchema, AutonomyLevelSchema } from '@/lib/code-space/domain';
@@ -24,7 +25,7 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     const run = await new RunManager().createRun({ sessionId: params.sessionId, ...parsed.data, autonomy }, { openTabs: parsed.data.openTabs });
     return NextResponse.json({ run }, { status: 201 });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+    return NextResponse.json({ error: toPublicError(error, 'The runs could not be listed.').message }, { status: 400 });
   }
 }
 

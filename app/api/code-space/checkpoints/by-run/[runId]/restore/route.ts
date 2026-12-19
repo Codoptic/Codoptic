@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { getCodeSpaceStore, getEventStore, ProjectManager, loadFileCheckpoint, restoreFileCheckpoint } from '@/lib/code-space/runtime';
 
@@ -22,6 +23,6 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
     await getEventStore().emit({ type: 'checkpoint.restored', projectId: project.id, runId, payload: { checkpointId: record.id, files } });
     return NextResponse.json({ restored: true, checkpointId: record.id, restoredAt: Date.now(), files });
   } catch (error) {
-    return NextResponse.json({ restored: false, error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return NextResponse.json({ restored: false, error: toPublicError(error, 'The restore failed.').message }, { status: 500 });
   }
 }

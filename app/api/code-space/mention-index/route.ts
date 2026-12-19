@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { promises as fs } from 'node:fs';
 import { NextResponse } from 'next/server';
 import fg from 'fast-glob';
@@ -117,7 +118,7 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: toPublicError(err, 'The mention index could not be built.').message },
       { status: 500 },
     );
   }

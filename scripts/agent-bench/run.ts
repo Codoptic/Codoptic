@@ -90,6 +90,8 @@ interface TaskResult {
   turns: number;
   tools: Record<string, number>;
   stop: string;
+  /** The supervisor verdict the run ended with, when the server reported one. */
+  verdict?: string;
   costUsd?: number;
   tokensIn?: number;
   tokensOut?: number;
@@ -112,6 +114,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
   let stop = '';
   let spend: Record<string, unknown> = {};
   let askedUser = false;
+  let verdict: string | undefined;
   const trace = Boolean(process.env.BENCH_TRACE);
   const turnList: Array<{ mode: 'ask' | 'plan' | 'code'; prompt: string }> = [
     { mode: task.mode, prompt: task.prompt },
@@ -163,6 +166,10 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
           if (inner?.type === 'model.turn' || inner?.type === 'model.request') turns += 1;
           if (inner?.type && /clarif|question|awaiting_user/.test(inner.type)) askedUser = true;
           if (inner?.type === 'run.completed' || inner?.type === 'run.failed' || inner?.type === 'run.cancelled') stop = inner.type;
+          if (inner?.type === 'supervisor.verdict') {
+            const status = inner.payload?.status ?? (inner as { status?: unknown }).status;
+            if (typeof status === 'string') verdict = status;
+          }
         } else if (event.type === 'agent_error') {
           stop = `agent_error: ${String(event.message).slice(0, 120)}`;
         }
@@ -174,7 +181,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
     // A failed turn ends the session: a later turn cannot build on work that never finished. Grading decides.
     if (stop.startsWith('agent_error') || stop === 'run.failed' || stop === 'run.cancelled') break;
   }
-  const run: BenchRun = { text: texts.join('\n'), tools, changedFiles: changedFiles(root), askedUser };
+  const run: BenchRun = { text: texts.join('\n'), tools, changedFiles: changedFiles(root), askedUser, verdict };
   let grade: Grade;
   try {
     grade = task.grade(root, run);
@@ -194,6 +201,7 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
     turns,
     tools: toolCounts,
     stop,
+    verdict,
     costUsd: typeof spend.costUsd === 'number' ? spend.costUsd : undefined,
     tokensIn: typeof spend.inputTokens === 'number' ? spend.inputTokens : undefined,
     tokensOut: typeof spend.outputTokens === 'number' ? spend.outputTokens : undefined,

@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createPtySession } from '@/lib/code-space/runtime/ptySessionManager';
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
       cwd: guarded.resolved,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to start terminal';
+    const message = toPublicError(error, 'Failed to start terminal.').message;
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

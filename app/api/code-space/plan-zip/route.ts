@@ -1,3 +1,4 @@
+import { PublicError, toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { inflateRawSync } from 'node:zlib';
 import { NextResponse } from 'next/server';
 import { validateFreshStartManifest } from '@/lib/code-space/core';
@@ -70,10 +71,19 @@ function readZipEntryContent(buffer: Buffer, entry: ZipEntry): string | null {
     entry.compressionMethod === 0
       ? compressed
       : entry.compressionMethod === 8
-        ? inflateRawSync(compressed, { maxOutputLength: MAX_FILE_BYTES })
+        ? inflateWithLimit(compressed)
         : null;
   if (!content || content.includes(0)) return null;
   return content.toString('utf8');
+}
+
+/** Inflate with the byte cap; a zip bomb gets a plain message instead of Node's internal buffer error. */
+function inflateWithLimit(compressed: Buffer): Buffer {
+  try {
+    return inflateRawSync(compressed, { maxOutputLength: MAX_FILE_BYTES });
+  } catch {
+    throw new PublicError('A file in the zip is larger than the limit when expanded.', 400);
+  }
 }
 
 export async function POST(req: Request) {
@@ -129,6 +139,6 @@ export async function POST(req: Request) {
       contextFiles,
     });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+    return NextResponse.json({ error: toPublicError(err, 'The plan could not be exported.').message }, { status: 400 });
   }
 }

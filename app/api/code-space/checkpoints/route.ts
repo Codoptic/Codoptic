@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
     // Only snapshot files inside the checkpoint directory load; anything else is a client error.
     checkpoint = await loadFileCheckpoint(parsed.data.checkpointRef);
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+    return NextResponse.json({ error: toPublicError(error, 'The checkpoint request failed.').message }, { status: 400 });
   }
   try {
     const existedBefore = new Map(checkpoint.files.map((file) => [file.path, file.existed]));
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
       restoredAt: Date.now(),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = toPublicError(error, 'The checkpoint request failed.').message;
     const status = /escapes project root|different project root/.test(message) ? 400 : 500;
     return NextResponse.json({ error: message }, { status });
   }

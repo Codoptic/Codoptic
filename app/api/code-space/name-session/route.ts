@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
@@ -46,7 +47,7 @@ Task: ${query}`;
     const name = raw.trim().replace(/^["']|["']$/g, ''); // strip any surrounding quotes
     return Response.json({ name });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unknown error';
+    const msg = toPublicError(err, 'The session could not be named.').message;
     return Response.json({ error: msg }, { status: 500 });
   }
 }

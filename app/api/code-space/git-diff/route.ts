@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { NextResponse } from 'next/server';
@@ -36,6 +37,6 @@ export async function POST(req: Request) {
     const stagedDiff = await git(guarded.resolved, ['diff', '--cached', '--', ...(parsed.data.path ? [parsed.data.path] : [])]);
     return NextResponse.json({ diff, stagedDiff });
   } catch (err) {
-    return NextResponse.json({ diff: '', stagedDiff: '', unavailable: err instanceof Error ? err.message : String(err) });
+    return NextResponse.json({ diff: '', stagedDiff: '', unavailable: toPublicError(err, 'Could not read the diff.').message });
   }
 }

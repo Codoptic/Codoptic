@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ProjectManager } from '@/lib/code-space/runtime';
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
     const project = await new ProjectManager().createProject(parsed.data);
     return NextResponse.json({ project }, { status: 201 });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+    return NextResponse.json({ error: toPublicError(error, 'The project could not be saved.').message }, { status: 400 });
   }
 }
 

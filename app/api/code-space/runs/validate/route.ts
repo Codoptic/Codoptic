@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextRequest } from 'next/server';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntime, ResumeValidationRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
           req.signal,
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = toPublicError(error, 'Validation could not run.').message;
         if (!terminalEventSeen) {
           terminalEventSeen = true;
           writer.write(encodeSseEvent({ type: 'agent_error', message, recoverable: true }));

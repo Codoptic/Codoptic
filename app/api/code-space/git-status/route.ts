@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { NextResponse } from 'next/server';
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
       ahead: 0,
       behind: 0,
       latestCommit: '',
-      unavailable: err instanceof Error ? err.message : String(err),
+      unavailable: toPublicError(err, 'Could not read the git status.').message,
     });
   }
 }

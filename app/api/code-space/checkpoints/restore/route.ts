@@ -1,3 +1,4 @@
+import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -25,6 +26,6 @@ export async function POST(req: Request) {
     const files = await restoreFileCheckpoint(guarded.resolved, checkpoint);
     return NextResponse.json({ checkpointId: checkpoint.id, restoredAt: Date.now(), files });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+    return NextResponse.json({ error: toPublicError(err, 'The restore failed.').message }, { status: 400 });
   }
 }
