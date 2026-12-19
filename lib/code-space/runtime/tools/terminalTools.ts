@@ -304,7 +304,8 @@ export async function jobOutput(_host: ToolHost, call: ToolCall): Promise<ToolEx
     }
   }
   const result = jobResults.get(jobId);
-  const state = !job.done ? 'running' : `finished (${result?.timedOut ? 'timed out' : `exit code ${result?.exitCode ?? 'unknown'}`})`;
+  // A job the server lost on restart has no exit code; saying so keeps the agent from reading it as a result (audit E2).
+  const state = !job.done ? 'running' : job.lost ? 'lost (the server restarted before it finished)' : `finished (${result?.timedOut ? 'timed out' : `exit code ${result?.exitCode ?? 'unknown'}`})`;
   return { content: `Job ${jobId} ${state}: ${job.command}\n${clipHeadTail(text, MAX_TOOL_OUTPUT, jobId) || '(no new output)'}` };
 }
 

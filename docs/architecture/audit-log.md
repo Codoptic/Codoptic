@@ -428,3 +428,18 @@ Tests: `appendOnlyHistory.test.ts` (1), `toolOrderStable.test.ts` (2), `compacti
 | H6 | A gateway or custom Anthropic endpoint never got `cache_control`. | partly fixed (test): `CODE_SPACE_PROMPT_CACHING=on|off` decides it explicitly. The default is unchanged (off on custom endpoints), because a compatible endpoint may reject the field. Turning it on by default for a known gateway is an open decision. |
 
 Not done in this step: usage-based limits in the mission budget beyond the trigger; the soak and real-model measurements that set the G8 thresholds (group F).
+
+### Long-horizon durability, group E (parked approvals and job records)
+
+Tests: `approvalPersistence.test.ts` (5), `backgroundJobsPersistence.test.ts` (3).
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| E1 | Parked approvals lived only in memory, so a restart lost them. | fixed (test): every change to the parked set is written to `<state>/approvals/parked.json` with its expiry, mode 0600. At boot, unexpired entries are restored for the record. A restored approval cannot be answered, because the run that asked has ended. |
+| E2 | Background job records lived only in memory, and a job's process was not tracked after a restart. | fixed (test): job records are written on start and completion, to `<state>/jobs/background.json`, with the last 8,000 characters of output. At boot a job still running is marked lost and its output says so. `job_output` reports it as lost, not as an unknown exit code. |
+| E3 | The 15-minute approval timeout existed only in memory. | fixed (test): each record carries its expiry. A restored record past its expiry is dropped. |
+
+Design notes:
+- Restored approvals can be listed but not answered. Resuming a run would need the agent loop to be re-entered, and that is out of scope here.
+- Parked tool inputs are written to disk as they are. MCP arguments can contain secrets, so the state folder must stay on the user's machine. Redacting these records is a follow-up.
+- Tests write nothing unless `CODOPTIC_STATE_DIR` names a temporary folder.

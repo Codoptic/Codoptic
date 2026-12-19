@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 /**
  * Human-in-the-loop approval for parked tool calls.
  *
@@ -24,11 +27,69 @@ export type ApprovalOutcome = ApprovalDecision | 'timeout';
 export const APPROVAL_TIMEOUT_MS = 15 * 60_000;
 
 const parked = new Map<string, ParkedToolCall>();
+/**
+ * Approvals a previous process parked, restored at boot for the record (audit E1). Their run is gone, so they can be
+ * listed but never answered: claimApprovalDecision refuses them.
+ */
+const restored = new Map<string, ParkedToolCall>();
 const early = new Map<string, ApprovalDecision>();
 const waiters = new Map<string, (decision: ApprovalOutcome) => void>();
 const sessionApprovals = new Set<string>();
 /** Calls whose one answer has been taken (audit API-5). Kept until the waiter consumes the decision. */
 const claimed = new Set<string>();
+
+/** Where parked approvals are written. Under CODOPTIC_STATE_DIR when set, otherwise the user's Codoptic folder. */
+function approvalsFile(): string {
+  const base = process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic');
+  return path.join(base, 'approvals', 'parked.json');
+}
+
+/**
+ * Writes every live parked or restored approval with its expiry. Tests write nothing unless CODOPTIC_STATE_DIR names a
+ * temporary folder, so a test run never touches the user's home folder.
+ */
+function persistParked(now = Date.now()): void {
+  if (process.env.VITEST && !process.env.CODOPTIC_STATE_DIR) return;
+  const entries = [...parked.values(), ...restored.values()]
+    .map((call) => ({ ...call, expiresAt: call.createdAt + APPROVAL_TIMEOUT_MS }))
+    .filter((entry) => entry.expiresAt > now);
+  const file = approvalsFile();
+  mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(entries, null, 2), { mode: 0o600 });
+  renameSync(temp, file);
+}
+
+/** Removes a parked call and records the change on disk. */
+function forgetParked(toolCallId: string): void {
+  parked.delete(toolCallId);
+  persistParked();
+}
+
+/**
+ * Restores the approvals a previous process left on disk. Those past their expiry are dropped. The rest are listed
+ * for the record and cannot be answered, because the run that parked them has ended (audit E1, E3).
+ */
+export function restoreParkedApprovals(now = Date.now()): ParkedToolCall[] {
+  let entries: Array<ParkedToolCall & { expiresAt?: number }> = [];
+  try {
+    entries = JSON.parse(readFileSync(approvalsFile(), 'utf8')) as typeof entries;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(entries)) return [];
+  for (const entry of entries) {
+    if (typeof entry.toolCallId !== 'string' || typeof entry.expiresAt !== 'number' || entry.expiresAt <= now) continue;
+    restored.set(entry.toolCallId, entry);
+  }
+  persistParked(now);
+  return [...restored.values()];
+}
+
+/** Approvals restored from disk after a restart. They are for the record only. */
+export function listRestoredApprovals(): ParkedToolCall[] {
+  return [...restored.values()];
+}
 
 /**
  * Parks a call awaiting an answer. Returns false, and parks nothing, when that id is already waiting: a second call
@@ -37,12 +98,13 @@ const claimed = new Set<string>();
 export function parkToolCall(call: ParkedToolCall): boolean {
   if (parked.has(call.toolCallId)) return false;
   parked.set(call.toolCallId, call);
+  persistParked();
   return true;
 }
 
 export function takeParkedToolCall(toolCallId: string): ParkedToolCall | undefined {
   const call = parked.get(toolCallId);
-  parked.delete(toolCallId);
+  forgetParked(toolCallId);
   return call;
 }
 
@@ -97,6 +159,7 @@ export type ClaimResult = { ok: true } | { ok: false; reason: 'not_waiting' | 'a
  * (a double approve used to apply a memory proposal twice).
  */
 export function claimApprovalDecision(toolCallId: string): ClaimResult {
+  if (restored.has(toolCallId)) return { ok: false, reason: 'not_waiting' };
   if (claimed.has(toolCallId)) return { ok: false, reason: 'already_answered' };
   if (!parked.has(toolCallId) && !waiters.has(toolCallId)) return { ok: false, reason: 'not_waiting' };
   claimed.add(toolCallId);
@@ -121,13 +184,13 @@ export function waitForApproval(
   const buffered = early.get(toolCallId);
   if (buffered) {
     early.delete(toolCallId);
-    parked.delete(toolCallId);
+    forgetParked(toolCallId);
     claimed.delete(toolCallId);
     return Promise.resolve(buffered);
   }
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      parked.delete(toolCallId);
+      forgetParked(toolCallId);
       claimed.delete(toolCallId);
       reject(new DOMException('Aborted', 'AbortError'));
       return;
@@ -141,7 +204,7 @@ export function waitForApproval(
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       waiters.delete(toolCallId);
-      parked.delete(toolCallId);
+      forgetParked(toolCallId);
       claimed.delete(toolCallId);
     };
     const onAbort = () => {
@@ -176,6 +239,7 @@ export function resolveApproval(toolCallId: string, decision: ApprovalDecision):
 /** Test hook. */
 export function resetPendingApprovals(): void {
   parked.clear();
+  restored.clear();
   early.clear();
   waiters.clear();
   sessionApprovals.clear();
