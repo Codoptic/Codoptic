@@ -841,6 +841,7 @@ export function AgentPanel({
           {steerError}
         </div>
       ) : null}
+      <ActiveRunsNotice variant="always" />
       <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel projectId={session?.projectId ?? null} /></CollapsibleSection>
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
         <div className="rounded-xl border border-[#30363d] bg-[#161b22] px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
