@@ -552,5 +552,26 @@ export function createDefaultToolRegistry(): ToolRegistry {
       timeoutMs: 120_000,
     }),
   );
+  // Names the specs offer but this registry did not hold. An unregistered name is now denied (toolExecutor.decide),
+  // so each one needs an explicit entry. The input schema lives in tools/specs.ts, which imports this module, so
+  // the entry carries only the permission record and a permissive placeholder schema (audit Phase 0).
+  const placeholder = objectSchema({});
+  const entries: Array<Pick<RuntimeToolDefinition, 'name' | 'description' | 'riskLevel' | 'permission'> & Partial<RuntimeToolDefinition>> = [
+    { name: 'attempt_completion', description: 'Finish the run with a summary. Handled by the agent loop.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'todo_write', description: 'Write the task list for this run.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'todo_update', description: 'Update one task on the list.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'read_skill', description: 'Read the full text of a skill from the skill index.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'propose_work_graph', description: 'Propose a work graph for review. Nothing runs from it.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'consult_advisor', description: 'Ask a second model for advice. Sends the question out of the workspace.', riskLevel: 'medium', permission: 'auto' },
+    { name: 'read_lints', description: 'Read lint diagnostics for the workspace.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'git_commit', description: 'Create a git commit of the staged changes.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'create_pull_request', description: 'Open a pull request for the current branch.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'exit_plan_mode', description: 'Leave plan mode so implementation tools are available.', riskLevel: 'medium', permission: 'approval_required' },
+    { name: 'ask_clarifying_questions', description: 'Ask the user a question before continuing.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'load_tools', description: 'Load on-demand tools into this run.', riskLevel: 'safe', permission: 'auto' },
+  ];
+  for (const entry of entries) {
+    if (!registry.get(entry.name)) registry.register(baseTool({ inputSchema: placeholder, ...entry }));
+  }
   return registry;
 }

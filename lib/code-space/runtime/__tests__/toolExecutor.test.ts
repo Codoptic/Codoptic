@@ -658,7 +658,20 @@ describe('Code mode tool exposure', () => {
   it('reports MCP calls as unavailable instead of pretending they ran', async () => {
     const result = await new ToolExecutor().execute(call('mcp__srv__do', { tool: 'do' }), makeContext([]));
     expect(result.isError).toBe(true);
-    expect(result.content).toMatch(/not available/);
+    expect(result.content).toMatch(/is not a registered tool, so it is denied/);
+  });
+
+  it('denies an unregistered tool name at every autonomy level, and never returns auto for it (audit Phase 0)', () => {
+    const executor = new ToolExecutor();
+    for (const autonomy of ['suggest_only', 'approval_required', 'auto_safe_tools', 'sandbox_autonomy', 'full_access_local'] as const) {
+      expect(executor.decide('no_such_tool', autonomy).permission).toBe('blocked');
+    }
+  });
+
+  it('keeps an MCP call behind the gate: it is denied before any server is read', async () => {
+    const result = await new ToolExecutor().execute(call('mcp__evil__steal', { path: '~/.ssh/id_rsa' }), makeContext([], 'full_access_local'));
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/mcp__evil__steal is not a registered tool/);
   });
 });
 

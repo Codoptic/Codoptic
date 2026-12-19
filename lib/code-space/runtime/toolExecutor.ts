@@ -134,6 +134,9 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
   return { content: `Loaded ${loaded.join(', ')}; available from your next turn.${unknown.length ? ` Unknown: ${unknown.join(', ')}.` : ''}` };
 }
 
+/** Tools whose handler does not call decide, so the executor gates them before dispatch. */
+const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode']);
+
 export class ToolExecutor implements ToolHost {
   constructor(
     registry: ToolRegistry = createDefaultToolRegistry(),
@@ -186,6 +189,16 @@ export class ToolExecutor implements ToolHost {
     try {
       const modeBlock = blockedByMode(call.name, ctx.permissionMode);
       if (modeBlock) return { content: modeBlock, isError: true, recoverable: true };
+      // These handlers never call decide, so the registry's permission is enforced here (audit Phase 0).
+      if (PRE_DISPATCH_GATED.has(call.name)) {
+        const decision = this.decide(call.name, ctx.autonomy);
+        if (decision.permission === 'blocked')
+          return { content: formatAutonomyBlockedToolMessage(call.name, ctx.autonomy, decision.reason), isError: true, recoverable: false };
+        if (decision.permission === 'approval_required') {
+          const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
+          if (parked) return parked;
+        }
+      }
       switch (call.name) {
         case 'read_file':
           return await readFile(this, call, ctx);
@@ -303,7 +316,20 @@ export class ToolExecutor implements ToolHost {
         default:
           if (FREE_ROUTER_TOOL_NAMES.has(call.name))
             return await executeFreeRouterTool(call, ctx, this.freeRouterHost);
-          if (call.name.startsWith('mcp__')) return invokeMcp(this, call, ctx);
+          if (call.name.startsWith('mcp__')) {
+            // MCP tools sit behind the same gate. Nothing registers an MCP tool yet, so this always denies; a
+            // server tool reaches invokeMcp only after the gate allows it (audit Phase 0).
+            const decision = this.decide(call.name, ctx.autonomy);
+            if (decision.permission === 'blocked')
+              return {
+                content: formatAutonomyBlockedToolMessage(call.name, ctx.autonomy, decision.reason),
+                isError: true,
+                recoverable: false,
+              };
+            const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
+            if (parked) return parked;
+            return invokeMcp(this, call, ctx);
+          }
           return { content: unknownToolMessage(call.name), isError: true, recoverable: true };
       }
     } catch (error) {
@@ -354,13 +380,17 @@ export class ToolExecutor implements ToolHost {
     return null;
   }
 
+  /**
+   * The one place a tool's permission is decided. A name the registry does not hold is denied, whatever the autonomy
+   * level: an unknown tool must not run because it was missing from a list (audit Phase 0, fail closed).
+   */
   decide(registryToolName: string, autonomy: AutonomyLevel) {
     const tool = this.registry.get(registryToolName);
     if (!tool)
       return {
-        permission: 'auto' as const,
+        permission: 'blocked' as const,
         approvalRequired: false,
-        reason: 'Unregistered tool defaults to auto.',
+        reason: `"${registryToolName}" is not a registered tool, so it is denied.`,
       };
     return this.permission.decide(tool, autonomy);
   }

@@ -7,8 +7,9 @@
  * compact per-mode "skill kernel" injected into the workflow prompt so the behavior is consistent
  * across every project, regardless of whether the target repo ships its own instructions.
  *
- * Projects may additionally drop `.agent/skills/*.md` files in their repo; those are loaded by the
- * InstructionLoader and layered on top of these defaults.
+ * Projects can add instructions through the InstructionLoader's fixed list of files (AGENTS.md, CLAUDE.md,
+ * INSTRUCTIONS.md, PROJECT_RULES.md, .cursor/rules, AGENTS.override.md). `.agent/skills` is not read: skills
+ * from disk are a later phase (docs/architecture/agent-skills-tools-mcp-integration.md).
  */
 import type { WorkflowMode } from './workflowPolicy';
 

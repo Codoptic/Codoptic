@@ -75,6 +75,8 @@ export function formatAutonomyBlockedToolMessage(
   autonomy: AutonomyLevel,
   reason: string,
 ): string {
+  // An unregistered name is denied at every autonomy level; approval would not help (audit Phase 0).
+  if (reason.includes('is not a registered tool')) return `${toolName} is not a registered tool, so it is denied. Do not retry it.`;
   if (autonomy !== 'suggest_only') {
     return `${toolName} requires approval under autonomy "${autonomy}". ${reason}`;
   }

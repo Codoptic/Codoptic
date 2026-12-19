@@ -79,7 +79,7 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     await writeFile(path.join(tmpDir, 'new.txt'), 'hello\n', 'utf8');
     const result = await new ToolExecutor().execute(
       call('git_commit', { message: 'add new file' }),
-      makeContext(tmpDir, 'auto_safe_tools'),
+      makeContext(tmpDir, 'full_access_local'),
     );
 
     expect(result.isError).toBeFalsy();
@@ -92,7 +92,7 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     await writeFile(path.join(tmpDir, 'tracked.txt'), 'two\n', 'utf8');
     const result = await new ToolExecutor().execute(
       call('git_commit', { message: 'update tracked' }),
-      makeContext(tmpDir, 'auto_safe_tools'),
+      makeContext(tmpDir, 'full_access_local'),
     );
 
     expect(result.isError).toBeFalsy();
@@ -105,7 +105,7 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     const before = await commitCount();
     const result = await new ToolExecutor().execute(
       call('git_commit', { message: 'nothing here' }),
-      makeContext(tmpDir, 'auto_safe_tools'),
+      makeContext(tmpDir, 'full_access_local'),
     );
 
     expect(result.isError).toBe(true);
@@ -117,7 +117,7 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     await writeFile(path.join(tmpDir, 'new.txt'), 'hello\n', 'utf8');
     const result = await new ToolExecutor().execute(
       call('git_commit', {}),
-      makeContext(tmpDir, 'auto_safe_tools'),
+      makeContext(tmpDir, 'full_access_local'),
     );
 
     expect(result).toEqual({ content: 'git_commit requires message.', isError: true });
@@ -160,11 +160,21 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
 
     const result = await new ToolExecutor().execute(
       call('git_commit', { message: 'no repo' }),
-      makeContext(outside, 'auto_safe_tools'),
+      makeContext(outside, 'full_access_local'),
     );
 
     expect(result.isError).toBe(true);
     expect(result.content).toMatch(/not a git repository/);
+  });
+
+  it('waits for approval before committing under auto_safe_tools, and commits nothing without it (audit Phase 0)', async () => {
+    await writeFile(path.join(tmpDir, 'pending.txt'), 'not yet\n', 'utf8');
+    // No one is present to approve: an aborted signal ends the wait exactly as Stop does.
+    await expect(
+      new ToolExecutor().execute(call('git_commit', { message: 'should wait' }), makeContext(tmpDir, 'auto_safe_tools', AbortSignal.abort())),
+    ).rejects.toThrow(/abort/i);
+    expect(await git(tmpDir, 'log', '--oneline')).not.toContain('should wait');
+    expect(await git(tmpDir, 'status', '--porcelain')).toContain('pending.txt');
   });
 });
 
