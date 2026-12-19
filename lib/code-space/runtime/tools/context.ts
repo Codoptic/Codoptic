@@ -129,6 +129,8 @@ export interface CodeAgentContext {
   writeAllowlist?: string[];
   frozenTestRoots?: string[];
   spendMeter?: import('../spendMeter').SpendMeter;
+  /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
+  chargeMutations?: (count: number) => void;
   onBeforeCompact?: () => Promise<void>;
   userHooks?: import('../userHooks').UserHooksConfig;
   planSnapshotHash?: string;

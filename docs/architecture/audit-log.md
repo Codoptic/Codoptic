@@ -42,11 +42,11 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| TL-1 | Child subagent edits never charge the parent's mutation budget | open |
+| TL-1 | Child subagent edits never charge the parent's mutation budget | fixed (no test yet): a subagent's mutations are charged to the parent run's mutation budget when it finishes |
 | TL-2 | Session approval target falls back to `*` for edit_file, create_files, browser_eval, terminal_write: one approval approves every later call of that tool | fixed (test): an approval without a path or command covers only its exact input |
 | TL-3 | `permissionManager`: `auto_safe_tools` and `sandbox_autonomy` ignore tool permission; `run_command` and `restore_checkpoint` auto-run | open: may be intended; the user should confirm |
 | TL-4 | `repeatGuard` keys on the full input, so a no-op field change resets the loop streak | fixed (test): the repeat guard ignores free-text justification fields such as reason |
-| TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | open |
+| TL-5 | `job_kill` and `mcp__` calls skip `decide()`; `jobControllers` is module-global | fixed (no test yet): job_kill stops only jobs the same run started; another run's job is refused |
 | TL-6 | `propose_memory_update` is listed read-only but writes `/memories` | fixed (no test yet): a successful propose_memory_update is charged to the mutation budget |
 | TL-7 | Failed mutations are not charged; `approval_required` browser calls return an error and never park | fixed (test): browser approvals park for the user's decision; a failed mutation attempt is charged |
 
@@ -58,7 +58,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | CL-2 | Thread not saved when the run throws before the loop exists; latest user message lost | fixed (no test yet): a run that fails before its loop keeps the user's new message in the saved thread |
 | CL-3 | `.catch` swallows thread load, save and paused-plan save errors | fixed (no test yet): a failed thread or paused-plan save is reported as run.persistence.failed, not dropped |
 | CL-4 | `eventStore.subscribe` runs after `list`: events in that window are missed; stream never closes on a terminal event | fixed (test): the stream subscribes before reading history and holds live events until the history is sent; the route still closes at its own terminal event |
-| CL-5 | Coworking phase stays `executing` after Stop or an error | open (UI impact UNVERIFIED) |
+| CL-5 | Coworking phase stays `executing` after Stop or an error | fixed (no test yet): a run that ends mid-phase moves the coworking view off executing or validating; UI impact not verified |
 | CL-6 | Truncated JSONL line makes `list()` reject | fixed (test): a truncated JSONL line is skipped and the complete events still read |
 | CL-7 | Concurrent cold-cache appends can reuse a sequence number | open (low, UNVERIFIED) |
 | CL-8 | Failed revert checkpoint is swallowed while the cancel summary promises a rewind | fixed (no test yet): the cancel summary does not promise a rewind when no checkpoint could be saved |
@@ -84,7 +84,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | MC-1 | `fitThreadToBudget` shrinks text but not tool-call inputs; a large edit payload stays over budget | fixed (test): tool-call inputs, including nested files[], are clipped with the text |
 | MC-2 | Tiny windows (8k): the budget goes negative and the smallest tier overflows | fixed (test): an 8k window fits the new tiny tier; below about 7k tokens still overflows (a 4k window cannot be served) |
 | MC-3 | Latest user message clipped to 400 characters in the work-state summary | fixed (test): the latest request is kept to 4,000 characters |
-| MC-4 | Saved paused-plan transcripts unredacted, written without mode 0600, temp name not unique | partly fixed (test): saved plan threads are 0600 with a unique temp name; redaction of transcripts is still open |
+| MC-4 | Saved paused-plan transcripts unredacted, written without mode 0600, temp name not unique | fixed (test): paused plan transcripts are redacted before they are written |
 | MC-5 | Paused-plan thread keyed on session id with no project check | fixed (test): a paused thread records its project and is not resumed in another |
 | MC-6 | Session save over the cap returns silently and leaves the previous file, which then loads | fixed (no test yet): the stale saved file is removed when a save gives up |
 | MC-7 | `memoryManager` creates folders before the symlink containment check | fixed (test): the nearest existing folder is checked before mkdir |

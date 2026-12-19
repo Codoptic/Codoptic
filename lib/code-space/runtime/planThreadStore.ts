@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
+import { redactSecretText } from '@/lib/security/secrets';
 
 /**
  * Paused plan threads, keyed by Code Space session.
@@ -30,7 +31,11 @@ function threadPath(sessionId: string): string {
 }
 
 export async function savePausedPlanThread(thread: PausedPlanThread): Promise<void> {
-  const body = JSON.stringify(thread);
+  // The transcript can hold text the model read from files or the terminal: redact every string before it is
+  // written, as the other stored outputs are (audit MC-4). A JSON reviver keeps the document valid JSON.
+  const body = JSON.stringify(JSON.parse(JSON.stringify(thread)), (_key, value: unknown) =>
+    typeof value === 'string' ? redactSecretText(value) : value,
+  );
   if (Buffer.byteLength(body) > MAX_BYTES) return; // Too large to be worth restoring; resume re-seeds.
   await fs.mkdir(threadDir(), { recursive: true });
   const target = threadPath(thread.sessionId);

@@ -146,7 +146,8 @@ export async function runCommand(
   if (call.input.background === true || call.input.run_in_background === true) {
     const job = startBackgroundJob(line);
     const controller = new AbortController();
-    jobControllers.set(job.jobId, controller);
+    // The owning run is recorded: a job_kill from another run must not stop this job (audit TL-5).
+    jobControllers.set(job.jobId, { runId: ctx.runId, controller });
     const stop = () => controller.abort();
     ctx.signal?.addEventListener('abort', stop, { once: true });
     const notify = str(call.input.notifyOnOutput);
@@ -239,7 +240,7 @@ function isInsideRoot(root: string, target: string): boolean {
   return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
-const jobControllers = new Map<string, AbortController>();
+const jobControllers = new Map<string, { runId: string; controller: AbortController }>();
 const jobResults = new Map<string, TerminalRunResult>();
 const jobReadOffsets = new Map<string, number>();
 
@@ -269,14 +270,17 @@ export async function jobOutput(_host: ToolHost, call: ToolCall): Promise<ToolEx
   return { content: `Job ${jobId} ${state}: ${job.command}\n${clipHeadTail(text, MAX_TOOL_OUTPUT, jobId) || '(no new output)'}` };
 }
 
-export async function jobKill(_host: ToolHost, call: ToolCall): Promise<ToolExecutionResult> {
+export async function jobKill(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const jobId = str(call.input.jobId) || str(call.input.id);
-  const controller = jobControllers.get(jobId);
-  if (!controller) {
+  const entry = jobControllers.get(jobId);
+  if (entry && entry.runId !== ctx.runId) {
+    return { content: `Job ${jobId} belongs to another run, so it was not stopped.`, isError: true, recoverable: true };
+  }
+  if (!entry) {
     const job = getBackgroundJob(jobId);
     return job ? { content: `Job ${jobId} already finished.` } : { content: `No running job "${jobId}".`, isError: true, recoverable: true };
   }
-  controller.abort();
+  entry.controller.abort();
   return { content: `Stopping job ${jobId} (SIGTERM, then SIGKILL after 3s).` };
 }
 

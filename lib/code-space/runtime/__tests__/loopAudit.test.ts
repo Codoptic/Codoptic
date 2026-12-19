@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { savePausedPlanThread } from '../planThreadStore';
 import { isValidationCommand } from '../completionEvidence';
 import { Supervisor } from '../supervisor';
 import { isRiskyTerminalCommand } from '../terminalPolicy';
@@ -69,5 +73,31 @@ describe('validation command detection (audit GM-5)', () => {
     expect(isValidationCommand('npm test')).toBe(true);
     expect(isValidationCommand('npx vitest run')).toBe(true);
     expect(isValidationCommand('/usr/bin/pytest -q')).toBe(true);
+  });
+});
+
+
+describe('paused plan transcripts are redacted (audit MC-4)', () => {
+  it('writes no secret value to the saved thread', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'plan-thread-'));
+    const previous = process.env.CODE_SPACE_PLAN_THREAD_DIR;
+    process.env.CODE_SPACE_PLAN_THREAD_DIR = dir;
+    try {
+      const secret = `sk-${'a1B2c3D4e5F6g7H8i9J0'}`;
+      await savePausedPlanThread({
+        sessionId: 'sess-mc4',
+        prompt: 'plan it',
+        messages: [{ role: 'tool', content: `the key is ${secret}` }],
+        savedAt: Date.now(),
+        root: dir,
+      } as never);
+      const saved = await readFile(path.join(dir, 'sess-mc4.json'), 'utf8');
+      expect(saved).not.toContain(secret);
+      expect(() => JSON.parse(saved)).not.toThrow();
+    } finally {
+      if (previous === undefined) delete process.env.CODE_SPACE_PLAN_THREAD_DIR;
+      else process.env.CODE_SPACE_PLAN_THREAD_DIR = previous;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

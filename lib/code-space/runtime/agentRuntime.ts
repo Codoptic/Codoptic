@@ -298,6 +298,14 @@ export class AgentRuntime implements RuntimeHost {
       await emitRuntime('run.failed', { message: display });
       await emit({ type: 'agent_error', message: display, recoverable: true });
     } finally {
+      // A run that ends mid-phase (Stop, an error, a crash) must not leave the coworking view on 'executing' or
+      // 'validating' forever (audit CL-5). Terminal phases are left alone.
+      const coworkingRun = await this.coworking.get(runId).catch(() => null);
+      if (coworkingRun && (coworkingRun.phase === 'executing' || coworkingRun.phase === 'validating')) {
+        await this.coworking
+          .transition(runId, 'blocked', 'The run ended before it finished; the changes are not verified.', [])
+          .catch(() => undefined);
+      }
       releaseWorkspaceLock(root, runId);
       clearRunAbort(runId);
       const undelivered = takeUndeliveredSteer(runId);

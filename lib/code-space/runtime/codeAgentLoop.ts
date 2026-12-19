@@ -139,6 +139,10 @@ export class CodeAgentLoop {
 
   /** Run the loop from the current thread state until the model is quiescent. */
   async run(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
+    // Subagents report their edits here, so they count against this run's mutation budget (audit TL-1).
+    ctx.chargeMutations = (count: number) => {
+      for (let index = 0; index < count; index += 1) opts.budget.charge('edit_file');
+    };
     return this.drive(ctx, opts);
   }
 

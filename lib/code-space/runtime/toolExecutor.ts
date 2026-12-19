@@ -234,7 +234,7 @@ export class ToolExecutor implements ToolHost {
         case 'job_output':
           return await jobOutput(this, call);
         case 'job_kill':
-          return await jobKill(this, call);
+          return await jobKill(this, call, ctx);
         case 'run_command':
           return await runCommand(this, call, ctx);
         case 'terminal_start':
