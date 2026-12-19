@@ -234,9 +234,11 @@ export async function editFile(
   // Root Cause vs Logic: a missing "replace" became "" (the matched text was deleted and the call
   // reported success) and an edit with no "path" was dropped silently. Both are malformed calls.
   for (const [index, edit] of rawEdits.entries()) {
-    if (!edit || typeof edit !== 'object') continue;
-    const record = edit as Record<string, unknown>;
-    const problem = !str(record.path)
+    // A non-object entry is refused, not dropped: dropping it applied the rest and reported success (CG-12).
+    const record = (edit && typeof edit === 'object' ? edit : {}) as Record<string, unknown>;
+    const problem = !edit || typeof edit !== 'object'
+      ? 'is not an object with path, search and replace'
+      : !str(record.path)
       ? 'has no "path"'
       : typeof record.replace !== 'string'
         ? 'has no "replace" string (use "" to delete the matched text)'

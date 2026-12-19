@@ -94,12 +94,22 @@ export function findFuzzySearch(haystack: string, needle: string): FuzzyMatch | 
   // Tier 0 (OpenCode pattern): models routinely turn straight quotes into curly ones, hyphens into
   // dashes and spaces into NBSP. The mapping is one character to one character, so an offset in
   // the normalised text is the same offset in the file.
-  const foldedHay = foldUnicode(haystack);
   const foldedNeedle = foldUnicode(needle.replace(/\r\n/g, '\n')).replace(/\n+$/, '');
-  if (foldedNeedle.trim() && (foldedHay !== haystack || foldedNeedle !== needle)) {
-    const first = foldedHay.indexOf(foldedNeedle);
-    if (first >= 0 && foldedHay.indexOf(foldedNeedle, first + 1) < 0) {
-      return { slice: haystack.slice(first, first + foldedNeedle.length), tier: 'unicode' };
+  if (foldedNeedle.trim()) {
+    // Fold character by character over text without CR before LF (CG-6), keeping an index map back to the
+    // file. Each fold replaces one code unit with one, so a match in the folded text maps to the same span.
+    const map: number[] = [];
+    let folded = '';
+    for (let i = 0; i < haystack.length; i += 1) {
+      if (haystack[i] === '\r' && haystack[i + 1] === '\n') continue;
+      folded += foldUnicode(haystack[i]!);
+      map.push(i);
+    }
+    const first = folded.indexOf(foldedNeedle);
+    if (first >= 0 && folded.indexOf(foldedNeedle, first + 1) < 0) {
+      const start = map[first]!;
+      const end = map[first + foldedNeedle.length - 1]! + 1;
+      return { slice: haystack.slice(start, end), tier: 'unicode' };
     }
   }
   const lines = haystack.split('\n');
@@ -133,8 +143,14 @@ export function findFuzzySearch(haystack: string, needle: string): FuzzyMatch | 
     return { slice: slice.join('\n'), tier: 'indentation', fromIndent: needleIndent, toIndent: commonIndent(slice) };
   }
 
-  const normalizedNeedle = normalizeWs(needle);
-  const whitespace = unique((slice) => normalizeWs(slice.join('\n')) === normalizedNeedle);
+  // Leading indentation must match in depth (CG-8): tabs count as four columns, so a tab SEARCH still matches
+  // a space-indented file, but a block at a different depth does not. Only runs inside a line collapse.
+  const keyOf = (line: string) => {
+    const body = line.slice(leadingWs(line).length).replace(/[ \t\r]+/g, ' ').trim();
+    return body ? leadingWs(line).replace(/\t/g, '    ') + body : '';
+  };
+  const neededKeys = needleLines.map(keyOf);
+  const whitespace = unique((slice) => slice.every((line, i) => keyOf(line) === neededKeys[i]));
   if (whitespace === null || whitespace === -1) return null;
   return { slice: window(whitespace).join('\n'), tier: 'whitespace' };
 }
@@ -143,8 +159,56 @@ export function findFuzzySearch(haystack: string, needle: string): FuzzyMatch | 
 function indentUnit(content: string): string {
   const lines = content.split(/\r?\n/).filter((line) => /^[\t ]+\S/.test(line));
   if (lines.filter((line) => line.startsWith('\t')).length > lines.length / 2) return '\t';
-  const widths = lines.map((line) => line.match(/^ +/)?.[0].length ?? 0).filter((width) => width > 0);
-  return ' '.repeat(widths.length ? Math.min(...widths) : 2);
+  return ' '.repeat(spaceWidth(content));
+}
+
+/** The smallest step of leading spaces in the file (two when it has none). */
+function spaceWidth(content: string): number {
+  const widths = content.split(/\r?\n/).map((line) => (/^ +\S/.test(line) ? (line.match(/^ +/)?.[0].length ?? 0) : 0)).filter((width) => width > 0);
+  return widths.length ? Math.min(...widths) : 2;
+}
+
+/**
+ * Lines the edit leaves unchanged keep the file's own characters (CG-4). The replacement is compared with
+ * the matched text line by line on folded characters; an equal line takes the original text.
+ */
+function keepUnchangedTypography(replacement: string, matched: string): string {
+  const original = matched.split('\n');
+  const edited = replacement.split('\n');
+  if (original.length * edited.length > 250_000) return replacement;
+  const key = (line: string) => foldUnicode(line.replace(/\r$/, ''));
+  const o = original.map(key);
+  const e = edited.map(key);
+  const table: number[][] = Array.from({ length: o.length + 1 }, () => new Array<number>(e.length + 1).fill(0));
+  for (let i = o.length - 1; i >= 0; i -= 1)
+    for (let j = e.length - 1; j >= 0; j -= 1)
+      table[i]![j] = o[i] === e[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < o.length && j < e.length) {
+    if (o[i] === e[j]) {
+      out.push(original[i]!.replace(/\r$/, '') + (edited[j]!.endsWith('\r') ? '\r' : ''));
+      i += 1;
+      j += 1;
+    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) i += 1;
+    else {
+      out.push(edited[j]!);
+      j += 1;
+    }
+  }
+  while (j < e.length) out.push(edited[j++]!);
+  return out.join('\n');
+}
+
+/** True when the line ending that closes the matched text is CRLF (CG-10), so a mixed file keeps each region's style. */
+function regionIsCrlf(content: string, search: string): boolean {
+  if (search.includes('\r\n')) return true;
+  const at = content.indexOf(search);
+  if (at < 0) return false;
+  const eol = content.indexOf('\n', at + search.length);
+  if (eol < 0) return content.includes('\r\n');
+  return content[eol - 1] === '\r';
 }
 
 /** Rewrite the replacement's leading tabs or spaces in the style of the matched region. */
@@ -156,7 +220,7 @@ function matchIndentStyle(replacement: string, matched: string, file: string): s
     return replacement.replace(/^\t+/gm, (tabs) => unit.repeat(tabs.length));
   }
   if (usesTabs && !usesSpaces && /^ +\S/m.test(replacement)) {
-    const unit = indentUnit(replacement).length || 2;
+    const unit = spaceWidth(file);
     return replacement.replace(/^ +/gm, (spaces) => '\t'.repeat(Math.floor(spaces.length / unit)) + ' '.repeat(spaces.length % unit));
   }
   return replacement;
@@ -166,7 +230,7 @@ function reindent(text: string, fromIndent: string, toIndent: string): string {
   if (fromIndent === toIndent) return text;
   return text
     .split('\n')
-    .map((line) => (!line.trim() ? line : line.startsWith(fromIndent) ? toIndent + line.slice(fromIndent.length) : toIndent + line.trimStart()))
+    .map((line) => (!line.trim() ? line : line.startsWith(fromIndent) ? toIndent + line.slice(fromIndent.length) : line))
     .join('\n');
 }
 
@@ -295,6 +359,33 @@ export function reescapeStringNewlines(text: string, filePath = ''): string {
       out += ch;
       continue;
     }
+    // A block comment is copied as it is, so an apostrophe inside it does not open a string (CG-5).
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop);
+      i = stop - 1;
+      continue;
+    }
+    // A regex literal (after an operator or opening bracket) is copied to its closing slash on the same line.
+    if (ch === '/' && text[i + 1] !== '/' && text[i + 1] !== '*' && /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\breturn)\s*$/.test(out.slice(-24))) {
+      let k = i + 1;
+      let inClass = false;
+      while (k < text.length && text[k] !== '\n') {
+        if (text[k] === '\\') k += 2;
+        else {
+          if (text[k] === '[') inClass = true;
+          else if (text[k] === ']') inClass = false;
+          else if (text[k] === '/' && !inClass) break;
+          k += 1;
+        }
+      }
+      if (k < text.length && text[k] === '/') {
+        out += text.slice(i, k + 1);
+        i = k;
+        continue;
+      }
+    }
     if ((ch === '/' && text[i + 1] === '/') || (hashComments && ch === '#')) {
       const end = text.indexOf('\n', i);
       const stop = end < 0 ? text.length : end;
@@ -377,8 +468,9 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
 
     let search = edit.search;
     let replacement = edit.replace;
-    const crlf = nextContent.includes('\r\n');
-    if (crlf && !search.includes('\r\n')) search = search.replace(/\n/g, '\r\n');
+    const lineEnds = nextContent.match(/\n/g)?.length ?? 0;
+    const wholeCrlf = lineEnds > 0 && (nextContent.match(/\r\n/g)?.length ?? 0) === lineEnds;
+    if (wholeCrlf && !search.includes('\r\n')) search = search.replace(/\n/g, '\r\n');
     let occurrences = countOccurrences(nextContent, search);
     if (occurrences === 0) {
       const fuzzy = findFuzzySearch(nextContent, edit.search);
@@ -389,6 +481,7 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
         if (fuzzy.tier === 'indentation') replacement = reindent(replacement.replace(/\r\n/g, '\n'), fuzzy.fromIndent ?? '', fuzzy.toIndent ?? '');
         // A looser match must not bring the model's tabs into a space-indented file (or the reverse).
         if (fuzzy.tier === 'whitespace') replacement = matchIndentStyle(replacement, search, nextContent);
+        if (fuzzy.tier === 'unicode') replacement = keepUnchangedTypography(replacement, search);
         // The matched window has no trailing newline; drop one the model added so lines do not merge or double.
         if (/\n$/.test(edit.search) && !search.endsWith('\n')) replacement = replacement.replace(/\r?\n$/, '');
       }
@@ -405,7 +498,7 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
       }
     }
     // Keep the file's own line endings.
-    if (crlf) replacement = replacement.replace(/\r?\n/g, '\r\n');
+    if (regionIsCrlf(nextContent, search)) replacement = replacement.replace(/\r?\n/g, '\r\n');
     if (occurrences === 0) {
       // Already applied: the REPLACE text is in the file and the SEARCH text is not (a retry after
       // an edit that did land, or two edits that overlap). Say so rather than send the model hunting.

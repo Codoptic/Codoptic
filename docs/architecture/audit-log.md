@@ -31,7 +31,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | open: decision needed from the user. A peer relayed 'show everything' (read_file and search output unredacted), but a peer message cannot approve weakening secret redaction, so the code keeps redaction. Trade-off if chosen: a key in any file the agent reads reaches the model thread and its logs. Secret files stay excluded by path either way |
+| SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | accepted by decision (the user, relayed through a peer): keep redacting. read_file and search output still redact secret values, as on main; no code change. Trade-off: an edit whose SEARCH text contains a redacted value can fail to match; the agent must read the surrounding text instead |
 | SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | fixed (test): large-file windows are cut by characters; the header names the real last line |
 | SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (no test yet): glob pages are cut at whole paths within the cap |
 | SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | open (reachable only when rg is missing; timing UNVERIFIED) |
@@ -114,9 +114,15 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | CG-1 | Trailing `/` in a path key misses the file, so an empty SEARCH overwrites it | fixed (test): a trailing slash no longer names a different file |
 | CG-2 | `replaceAll` has no word boundary (`count` changes inside `counter`) | fixed (test): replaceAll on a bare identifier is refused when it also matches inside longer names; literal replaceAll is otherwise kept |
 | CG-3 | `countOccurrences` skips overlapping matches; the splice uses `indexOf`, so uniqueness disagrees | fixed (test): overlapping matches count as ambiguous, so the splice never picks one arbitrarily |
-| CG-4 | Folded tier writes ASCII over Unicode characters on the matched line | open (medium) |
-| CG-5 | Escape path does not skip block comments or regex literals | open (low) |
-| CG-6 to CG-12 | CRLF with curly quotes, indent unit from replacement, whitespace tier collapses depth, reindent trims template content, CRLF applied to LF lines, sequential edits match inserted text, non-object entries dropped | open (low) |
+| CG-4 | Folded tier writes ASCII over Unicode characters on the matched line | fixed (test): lines the edit leaves unchanged keep the file's own characters |
+| CG-5 | Escape path does not skip block comments or regex literals | fixed (test): block comments and same-line regex literals are copied as they are |
+| CG-6 | CRLF with curly quotes: the folded match compared LF against CRLF and failed | fixed (test): the folded match runs over text without CR before LF, with an index map back to the file |
+| CG-7 | Indent unit taken from the replacement, not the file | fixed (test): the space width comes from the file |
+| CG-8 | Whitespace tier collapsed indentation depth | fixed (test): leading indentation must match exactly; only runs inside a line collapse |
+| CG-9 | Reindent trimmed lines outside the matched indentation (template content) | fixed (test): such lines are left as written |
+| CG-10 | CRLF applied to LF lines of a mixed-ending file | fixed (test): the replacement follows the line ending that closes the matched text |
+| CG-11 | Sequential edits in one batch match text inserted by an earlier edit | accepted by design: edits in a batch apply in order, so a later SEARCH may match an earlier REPLACE; uniqueness is checked against the current text |
+| CG-12 | Non-object entries in `edits` were dropped, so the rest applied and the call reported success | fixed (test): a non-object entry is refused and nothing is changed |
 
 ### Patch apply and checkpoints
 
