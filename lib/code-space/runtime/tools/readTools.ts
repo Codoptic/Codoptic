@@ -30,6 +30,7 @@ import {
 import { clipHeadTail } from '../outputClip';
 import { parseLintOutput } from '../lintService';
 import { CodeAgentContext, ToolExecutionResult } from './context';
+import { RegexLineMatcher } from './regexLineMatcher';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import { redactSecretText } from '@/lib/security/secrets';
 import { loadNestedInstructions } from '../instructionLoader';
@@ -407,35 +408,49 @@ export async function searchText(
   let matchCount = 0;
   // M2: the fallback runs a model-supplied regex in-process; bound its wall time so a
   // catastrophic pattern cannot stall the server.
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + SEARCH_BUDGET_MS;
   let timedOut = false;
-  for (const file of candidates) {
-    if (matchCount >= MAX_SEARCH_MATCHES) break;
-    if (Date.now() > deadline || ctx.signal?.aborted) {
-      timedOut = true;
-      break;
-    }
-    const content = await safeReadTextFile(ctx.root, file);
-    if (content == null || content.length > MAX_SEARCH_FILE_BYTES) continue;
-    const lines = content.split('\n');
-    for (let index = 0; index < lines.length && matchCount < MAX_SEARCH_MATCHES; index += 1) {
-      if (index % 2000 === 1999 && Date.now() > deadline) {
+  // SR-4: the match runs in a worker thread, so the deadline can stop a catastrophic pattern mid-line.
+  // A synchronous RegExp.test cannot be interrupted, and it used to hold the server for as long as it ran.
+  const matcher = new RegexLineMatcher(rx.source, rx.flags);
+  try {
+    for (const file of candidates) {
+      if (matchCount >= MAX_SEARCH_MATCHES) break;
+      if (Date.now() > deadline || ctx.signal?.aborted) {
         timedOut = true;
         break;
       }
+      const content = await safeReadTextFile(ctx.root, file);
+      if (content == null || content.length > MAX_SEARCH_FILE_BYTES) continue;
+      const lines = content.split('\n');
       // Bound the work a single line can cost the regex engine.
-      if (!rx.test((lines[index] ?? '').slice(0, MAX_REGEX_LINE_CHARS))) continue;
-      matchCount += 1;
-      fileHits.set(file, (fileHits.get(file) ?? 0) + 1);
-      if (mode === 'files') continue;
-      const from = Math.max(0, index - contextLines);
-      const to = Math.min(lines.length, index + contextLines + 1);
-      const snippet = lines
-        .slice(from, to)
-        .map((line, offset) => `${from + offset + 1}: ${windowLongLine(line, rx)}`)
-        .join('\n');
-      blocks.push(`${file}:\n${redactSecretText(snippet)}`);
+      const hits = await matcher.matchLines(
+        lines.map((line) => line.slice(0, MAX_REGEX_LINE_CHARS)),
+        deadline - Date.now(),
+        ctx.signal,
+      );
+      if (hits === null) {
+        timedOut = true;
+        break;
+      }
+      if (!hits.length) continue;
+      const atByLine = new Map(hits.map((hit) => [hit.index, hit.at]));
+      for (const hit of hits) {
+        if (matchCount >= MAX_SEARCH_MATCHES) break;
+        matchCount += 1;
+        fileHits.set(file, (fileHits.get(file) ?? 0) + 1);
+        if (mode === 'files') continue;
+        const from = Math.max(0, hit.index - contextLines);
+        const to = Math.min(lines.length, hit.index + contextLines + 1);
+        const snippet = lines
+          .slice(from, to)
+          .map((line, offset) => `${from + offset + 1}: ${windowAt(line, atByLine.get(from + offset) ?? 0)}`)
+          .join('\n');
+        blocks.push(`${file}:\n${redactSecretText(snippet)}`);
+      }
     }
+  } finally {
+    matcher.dispose();
   }
   const partial =
     (timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '') +
@@ -466,6 +481,8 @@ export async function searchText(
 }
 
 const MAX_REGEX_LINE_CHARS = 4_000;
+/** Wall-clock budget for one search's fallback match and its window positions. */
+const SEARCH_BUDGET_MS = 5_000;
 
 /** True for the classic catastrophic shape: a group containing a quantifier that is itself quantified, e.g. (a+)+ or (.*)*. */
 export function hasNestedQuantifier(pattern: string): boolean {
@@ -859,10 +876,10 @@ export function escapeRegex(text: string): string {
  * A long line (minified code, data) is cut to a window around its first match, so the match itself is
  * shown; ripgrep's --max-columns showed "[Omitted long matching line]" and the fallback only the start.
  */
-export function windowLongLine(line: string, rx: RegExp | null, max = 400): string {
+/** A long line cut to a window around `at`, the position of the match found by the worker (audit SR-4). */
+export function windowAt(line: string, at: number, max = 400): string {
   if (line.length <= max) return line;
-  const at = rx ? Math.max(0, line.slice(0, 1_000_000).search(rx)) : 0;
-  const from = Math.max(0, at - 150);
+  const from = Math.max(0, Math.min(at, line.length) - 150);
   const to = Math.min(line.length, from + max);
   return `${from > 0 ? '…' : ''}${line.slice(from, to)}${to < line.length ? `… [${line.length} chars]` : ''}`;
 }
@@ -983,13 +1000,31 @@ export async function searchWithRipgrep(
     return `${note}${listing.join('\n')}${capped ? capNote : ''}`;
   }
   const rx = searchRegex(query, caseSensitive, fixed);
+  // Long lines are windowed around the match. The position comes from the worker, not from re-running the
+  // model's regex here, so a catastrophic pattern cannot stall the server in this path either (audit SR-4).
+  const prefixes = lines.map((line) => (line.length <= 400 ? '' : (line.match(/^.*?(?::\d+:|-\d+-)/)?.[0] ?? '')));
+  const longIndexes = lines.flatMap((line, index) => (line.length <= 400 ? [] : [index]));
+  const positions = new Map<number, number>();
+  if (rx && longIndexes.length) {
+    const matcher = new RegexLineMatcher(rx.source, rx.flags);
+    try {
+      const hits = await matcher.matchLines(
+        longIndexes.map((index) => (lines[index] ?? '').slice(prefixes[index]!.length, prefixes[index]!.length + MAX_REGEX_LINE_CHARS)),
+        SEARCH_BUDGET_MS,
+        signal,
+      );
+      for (const hit of hits ?? []) positions.set(longIndexes[hit.index]!, hit.at);
+    } finally {
+      matcher.dispose();
+    }
+  }
   const perFile = new Map<string, number>();
-  const rendered = lines.map((line) => {
+  const rendered = lines.map((line, index) => {
     const head = line.match(/^(.*?):(\d+):/);
     if (head) perFile.set(head[1]!, (perFile.get(head[1]!) ?? 0) + 1);
     if (line.length <= 400) return line;
-    const prefix = line.match(/^.*?(?::\d+:|-\d+-)/)?.[0] ?? '';
-    return prefix + windowLongLine(line.slice(prefix.length), rx);
+    const prefix = prefixes[index] ?? '';
+    return prefix + windowAt(line.slice(prefix.length), positions.get(index) ?? 0);
   });
   const capped = [...perFile.values()].some((count) => count >= MAX_SEARCH_MATCHES);
   return `${note}${rendered.join('\n')}${capped ? capNote : ''}`;

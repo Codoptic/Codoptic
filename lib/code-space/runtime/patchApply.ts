@@ -78,9 +78,20 @@ export async function assertWritableTarget(root: string, target: string, display
   }
 }
 
+async function assertStillInside(root: string, target: string): Promise<void> {
+  if (!(await isRealPathInside(root, target))) {
+    throw new PatchApplyError(`Path resolves outside the project root: ${path.relative(root, target)}`, 'INVALID_PATH', undefined, 400);
+  }
+}
+
 /** Write via a sibling temp file and rename, so a crash never leaves a half-written file. */
-async function atomicWrite(target: string, content: string, fallbackMode?: number): Promise<void> {
+async function atomicWrite(root: string, target: string, content: string, fallbackMode?: number): Promise<void> {
+  // The containment check runs again at each step that touches the disk (audit PA-9). A parent folder swapped
+  // for a symlink after the first check is caught before the temp file is created and before the rename.
+  // Node's fs has no openat, so a swap inside the window between this check and the rename is not closed.
+  await assertStillInside(root, target);
   await fs.mkdir(path.dirname(target), { recursive: true });
+  await assertStillInside(root, target);
   const temp = `${target}.codoptic-${randomBytes(4).toString('hex')}.tmp`;
   // Keep the file's permissions (an executable script stays executable after an edit). A file that was
   // deleted has no mode on disk, so a rollback passes the mode recorded before the delete (audit PA-6).
@@ -88,6 +99,7 @@ async function atomicWrite(target: string, content: string, fallbackMode?: numbe
   try {
     await fs.writeFile(temp, content, mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
     if (mode !== undefined) await fs.chmod(temp, mode);
+    await assertStillInside(root, target);
     await fs.rename(temp, target);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
@@ -247,7 +259,7 @@ async function applyPatchFilesUnlocked({
       const prior = await fs.stat(target).catch(() => null);
       if (prior) priorModes.set(file.path, prior.mode & 0o7777);
       if (file.deleted) await fs.unlink(target);
-      else await atomicWrite(target, file.afterContent);
+      else await atomicWrite(root, target, file.afterContent);
       written.push(file);
     }
   } catch (error) {
@@ -259,7 +271,7 @@ async function applyPatchFilesUnlocked({
         // that did not exist is removed, not rewritten as an empty file.
         const existed = file.existedBefore ?? priorModes.has(file.path);
         if (!existed && !file.deleted) await fs.rm(target, { force: true });
-        else await atomicWrite(target, file.beforeContent, priorModes.get(file.path));
+        else await atomicWrite(root, target, file.beforeContent, priorModes.get(file.path));
       } catch {
         rollbackFailures.push(file.path);
       }

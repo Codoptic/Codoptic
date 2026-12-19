@@ -131,14 +131,18 @@ export async function runCommand(
   // A path that looks inside the project but resolves through a symlink to outside it, or into a credential
   // folder, needs approval below full access (audit TM-14). The lexical policy cannot see the symlink.
   const escapes = ctx.autonomy === 'full_access_local' ? [] : await symlinkEscapes(line, cwd, ctx.root);
+  const unresolved = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
   const needsApproval =
     decision.permission === 'approval_required' ||
     (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local') ||
-    escapes.length > 0;
+    escapes.length > 0 ||
+    unresolved.length > 0;
   if (needsApproval) {
     const reason =
       escapes.length > 0
         ? `${escapes.join(', ')} resolves through a symlink outside the project or into a credential folder`
+        : unresolved.length > 0
+          ? `${unresolved.join(', ')} is a write target whose path depends on a variable or a substitution, so where it lands cannot be checked`
         : shellDecision.verdict === 'ask'
           ? shellDecision.reasons.join('; ')
           : decision.reason;
@@ -386,6 +390,16 @@ export async function terminalWrite(
         recoverable: true,
       };
     }
+    const unresolvedInput = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
+    if (unresolvedInput.length > 0) {
+      const parked = await host.parkApproval(
+        call,
+        ctx,
+        'terminal_write',
+        `${unresolvedInput.join(', ')} is a write target whose path depends on a variable or a substitution, so where it lands cannot be checked`,
+      );
+      if (parked) return parked;
+    }
     if (judged.verdict === 'ask' && ctx.autonomy !== 'full_access_local') {
       const parked = await host.parkApproval(call, ctx, 'terminal_write', judged.reasons.join('; '));
       if (parked) return parked;
@@ -569,6 +583,17 @@ export function overwriteTargetsWithDirectory(line: string, startCwd: string): A
     }
   }
   return found;
+}
+
+/**
+ * Overwrite targets that still hold a variable or a command substitution after the known values are expanded
+ * (audit TM-10). The guard cannot tell where such a write lands, so it is not refused (scripts use `$OUT/x`
+ * legitimately) but it needs approval below full access.
+ */
+export function unresolvedOverwriteTargets(line: string, cwd: string): string[] {
+  return overwriteTargetsWithDirectory(line, cwd)
+    .map(({ target }) => target)
+    .filter((target) => /[$`]/.test(target));
 }
 
 async function unreadOverwrites(line: string, cwd: string, ctx: CodeAgentContext): Promise<string[]> {

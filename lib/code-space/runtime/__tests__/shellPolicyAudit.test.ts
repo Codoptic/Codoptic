@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { clampCommandTimeout } from '../terminalRunner';
-import { overwriteTargets, overwriteTargetsWithDirectory, symlinkEscapes, takeCwdMarker } from '../tools/terminalTools';
+import { overwriteTargets, overwriteTargetsWithDirectory, symlinkEscapes, takeCwdMarker, unresolvedOverwriteTargets } from '../tools/terminalTools';
 import { decideShellCommand } from '../shell/policy';
 
 const opts = { root: '/projects/app' };
@@ -114,5 +114,17 @@ describe('symlinks are resolved before a command reads through them (audit TM-14
     const root = path.join(base, 'project');
     expect(await symlinkEscapes('cat real.txt', root, root)).toEqual([]);
     expect(await symlinkEscapes('cat inner/new.txt', root, root)).toEqual([]);
+  });
+});
+
+describe('unresolved overwrite targets (audit TM-10)', () => {
+  it('flags a target whose path still holds a variable or a substitution', () => {
+    expect(unresolvedOverwriteTargets('echo x > "$OUT/log.txt"', '/proj')).toEqual(['$OUT/log.txt']);
+    expect(unresolvedOverwriteTargets('echo x > `pwd`/log.txt', '/proj')).toEqual(['`pwd`/log.txt']);
+  });
+
+  it('does not flag a target that known values resolve, or a plain path', () => {
+    expect(unresolvedOverwriteTargets('echo x > $PWD/log.txt', '/proj')).toEqual([]);
+    expect(unresolvedOverwriteTargets('echo x > log.txt', '/proj')).toEqual([]);
   });
 });

@@ -34,7 +34,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | SR-1 | `readFile` normal path returns unredacted content; large path and `search_text` redact | accepted by decision (the user, relayed through a peer): keep redacting. read_file and search output still redact secret values, as on main; no code change. Trade-off: an edit whose SEARCH text contains a redacted value can fail to match; the agent must read the surrounding text instead |
 | SR-2 | Large-file window chosen by line count, then cut at 24k chars; continuation skips the cut lines | fixed (test): large-file windows are cut by characters; the header names the real last line |
 | SR-3 | `glob` "offset" note sits inside the clip; a page over 24k chars loses its tail | fixed (no test yet): glob pages are cut at whole paths within the cap |
-| SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | open (reachable only when rg is missing; timing UNVERIFIED) |
+| SR-4 | ReDoS guard only checks a quantifier inside a quantified group; sync `rx.test` ignores the deadline | fixed (test): the fallback search and the rg window step run the model's regex in a worker thread that is terminated at the 5 s budget or on abort, so one catastrophic line can no longer hold the server (measured: (a|a)*c on 26 chars takes 340 ms and grows exponentially). The nested-quantifier guard is kept as a first check. |
 | SR-5 | `list_files` shows secret file names; `path: ".git"` lists its internals | fixed (test): secret file names are not listed, and .git and credential folders are refused |
 | SR-6 | `rg` 16 MB overflow returns success with no truncation note | fixed (no test yet): search output cut at the 16 MB cap is flagged as incomplete |
 
@@ -136,7 +136,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | PA-6 | File mode not kept on delete or rollback (executable bit lost) | fixed (no test yet): the mode recorded before a delete is restored on rollback |
 | PA-7 | Apply checkpoint is not upserted to the store | fixed (no test yet): the apply route saves the apply's checkpoint to the checkpoint store as well as emitting it, so the rewind point is listed |
 | PA-8 | `pendingValidation` writes file contents with default permissions into the shared temp folder | fixed (test): the pending store is owner-only (0600) |
-| PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
+| PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | mitigated (no test for the race): containment is re-checked before the temp file is created and again before the rename. Node has no openat, so a parent folder swapped for a symlink inside that window is not closed (low, UNVERIFIED). |
 | PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | fixed (no test yet): an unknown existedBefore is read from the disk state recorded before the write, so a new file is removed on rollback |
 
 ### Terminal and shell policy
@@ -152,7 +152,7 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | TM-7 | Overwrite guard missed `2>`, `&>`, `>|` and `>&file` (High) | fixed (test) |
 | TM-8 | Overwrite guard covered only the first `tee` target and plain `>`; `cp`, `sed -i` and `perl -i` not covered | fixed (test): cp destinations and in-place sed -i / perl -i targets are covered by the overwrite guard |
 | TM-9 | Overwrite targets resolve from the start directory, not an in-line `cd` | fixed (test): overwrite targets are resolved from the directory an in-line cd moves to |
-| TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | open (partial, low): `$PWD` and `$HOME` now expand; an unknown `$VAR` or a backtick target is still skipped by the overwrite guard |
+| TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | fixed (test): a target that still holds $VAR or a backtick after the known values expand is not refused, since scripts use $OUT/x, but it needs approval below full access in run_command and write_input. |
 | TM-11 | Interpreter check matches only exact `-e` / `-c` (`perl -i` edits files) | fixed (test): inline perl or node code in combined flags, and perl -i, ask before running |
 | TM-12 | Background job timeout requested 1 h, clamped to 10 min | fixed (test): a background job keeps its one-hour limit; the foreground ten-minute limit is unchanged |
 | TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | fixed (no test yet): the SIGKILL escalation stays armed after the shell exits |

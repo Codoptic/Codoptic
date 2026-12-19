@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { invalidateRepositoryFileCache } from '../repoMap';
 import { ToolExecutor } from '../toolExecutor';
-import { windowLongLine } from '../tools/readTools';
+import { windowAt } from '../tools/readTools';
 import type { CodeAgentContext } from '../tools/context';
 
 // Findings of a search-tool audit against ripgrep / Claude Code Grep and Glob behaviour.
@@ -82,7 +82,7 @@ describe('search_text', () => {
     write('src/min.js', `${'a'.repeat(2500)}NEEDLE${'b'.repeat(500)}\n`);
     const result = await tool('search_text', { query: 'NEEDLE', mode: 'content' });
     expect(result.content).toContain('NEEDLE');
-    expect(windowLongLine(`${'x'.repeat(1000)}MATCH`, /MATCH/)).toContain('MATCH');
+    expect(windowAt(`${'x'.repeat(1000)}MATCH`, 1000)).toContain('MATCH');
   });
 });
 
