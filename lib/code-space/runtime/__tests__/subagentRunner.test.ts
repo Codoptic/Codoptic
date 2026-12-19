@@ -8,6 +8,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext, LedgerEntry } from '../toolExecutor';
+import { alreadyRead } from './alreadyRead';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -55,7 +56,7 @@ function makeParent(): CodeAgentContext {
     proposedFiles: new Set(),
     proposedLedger: new Map(),
     editFailures: new Map(),
-    readFiles: new Set(),
+    readFiles: alreadyRead(),
     artifacts: new Map(),
     checkpoints: [],
     registry: createDefaultToolRegistry(),
@@ -88,6 +89,7 @@ describe('SubagentRunner', () => {
     await writeFile(testFile, 'old\n', 'utf8');
 
     mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't0', name: 'read_file', input: { path: '.agent/tests/run-1/t.ts' } }] }))
       .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'edit_file', input: { edits: [{ path: '.agent/tests/run-1/t.ts', search: 'old', replace: 'const added = 1;', reason: 'add test' }] } }] }))
       .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 't2', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Wrote a test.' } }] }));
 

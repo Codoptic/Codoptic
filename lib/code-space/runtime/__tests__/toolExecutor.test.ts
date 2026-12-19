@@ -9,6 +9,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
+import { alreadyRead } from './alreadyRead';
 
 let tmpDir: string;
 
@@ -35,7 +36,7 @@ function makeContext(events: AgentSSEEvent[], autonomy: AutonomyLevel = 'auto_sa
     proposedFiles: new Set(),
     proposedLedger: new Map(),
     editFailures: new Map(),
-    readFiles: new Set(),
+    readFiles: alreadyRead(),
     artifacts: new Map(),
     checkpoints: [],
     registry: createDefaultToolRegistry(),
@@ -953,6 +954,7 @@ describe('ToolExecutor.run_command overwrite guard (bench: test data written ove
     execFileSync('git', ['add', '-A'], { cwd: tmpDir });
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-qm', 'init'], { cwd: tmpDir });
     const ctx = makeContext([], 'full_access_local');
+    ctx.readFiles = new Set(); // this test is about a file the run has not read
     const executor = new ToolExecutor();
     const refused = await executor.execute(call('run_command', { command: 'mkdir -p data && echo "a,1" > data/sales.csv' }), ctx);
     expect(refused.isError).toBe(true);

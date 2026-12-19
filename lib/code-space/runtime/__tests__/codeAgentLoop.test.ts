@@ -11,6 +11,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { alreadyRead } from './alreadyRead';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -56,7 +57,7 @@ function makeContext(events: AgentSSEEvent[]): CodeAgentContext {
     proposedFiles: new Set(),
     proposedLedger: new Map(),
     editFailures: new Map(),
-    readFiles: new Set(),
+    readFiles: alreadyRead(),
     artifacts: new Map(),
     checkpoints: [],
     registry: createDefaultToolRegistry(),

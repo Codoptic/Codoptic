@@ -333,6 +333,15 @@ export async function editFile(
         };
       }
     }
+    // An existing file must have been read by this run (or already edited by it) first, so the edit rests on what is
+    // in the file now and not on a guess. Refused here, before anything is written.
+    if (disk != null && !ctx.readFiles.has(filePath) && !ctx.ledger.has(filePath)) {
+      return {
+        content: `Read ${filePath} with read_file before editing it, so the edit is based on what the file holds now. Nothing was changed.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
     currentFiles[filePath] = disk ?? '';
     existedBefore[filePath] = disk != null;
     // A file that no longer exists cannot be stale: an `rm` through run_command left the earlier read
