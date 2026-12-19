@@ -32,6 +32,7 @@ import {
   globFiles,
 } from './tools/readTools';
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
+import { recordDecision } from './tools/missionTools';
 import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
 import {
   runCommand,
@@ -330,6 +331,8 @@ export class ToolExecutor implements ToolHost {
           return writePlanArtifactTool(this, call, ctx);
         case 'record_verdict':
           return recordVerdict(call, ctx);
+        case 'record_decision':
+          return await recordDecision(call, ctx);
         case 'todo_write':
           return todoWrite(this, call, ctx);
         case 'todo_update':

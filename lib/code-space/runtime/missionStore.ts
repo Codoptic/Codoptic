@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { projectStatePath } from '../projectStateDir';
 import { writeFileAtomic } from './atomicWrite';
 
@@ -48,6 +49,31 @@ export interface MissionLimits {
   turnsMax?: number;
   spendMaxUsd?: number;
   wallMsMax?: number;
+}
+
+/**
+ * Whole-mission limits, counted across every message in a session. Spend is per mission in US dollars (a provider that
+ * is not billed by Codoptic records 0, so it never trips); time is the agent's own running time, not idle time between
+ * messages. A value of 0 turns that limit off.
+ */
+export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax'> {
+  const read = (name: string, fallback: number): number => {
+    const raw = env[name]?.trim();
+    if (!raw) return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+  };
+  const spend = read('CODE_SPACE_MAX_MISSION_USD', 40);
+  const wall = read('CODE_SPACE_MAX_MISSION_MS', 24 * 60 * 60 * 1000);
+  return { ...(spend > 0 ? { spendMaxUsd: spend } : {}), ...(wall > 0 ? { wallMsMax: wall } : {}) };
+}
+
+export const MISSION_ENTRY_CHARS = 1_000;
+
+/** A short entry for the record: one line of at most `MISSION_ENTRY_CHARS` characters. */
+export function clipEntry(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length <= MISSION_ENTRY_CHARS ? flat : `${flat.slice(0, MISSION_ENTRY_CHARS - 1)}…`;
 }
 
 export function missionFile(projectRoot: string, missionId: string): string {
@@ -121,9 +147,12 @@ export async function updateMission(
     mission.directions = mission.directions.slice(-LIST_CAP);
     mission.rejections = mission.rejections.slice(-LIST_CAP);
     mission.blockers = mission.blockers.slice(-LIST_CAP);
+    mission.openQuestions = mission.openQuestions.slice(-LIST_CAP);
     mission.seq += 1;
     mission.updatedAt = Date.now();
     await writeFileAtomic(file, `${JSON.stringify(mission, null, 2)}\n`);
+    // A readable view for the person. Nothing reads it back; losing it loses nothing.
+    await writeFileAtomic(path.join(path.dirname(file), 'SUMMARY.md'), renderMissionSummary(mission)).catch(() => undefined);
     return mission;
   });
   const tail = run.catch(() => undefined);
@@ -132,6 +161,43 @@ export async function updateMission(
     if (queues.get(file) === tail) queues.delete(file);
   });
   return run;
+}
+
+/** A readable view of the record for the person. Generated from `mission.json`; never read back by a resume or a prompt. */
+export function renderMissionSummary(mission: MissionRecord, limits: MissionLimits = {}): string {
+  const list = (items: string[]) => (items.length ? items.map((item) => `- ${item}`).join('\n') : '- none');
+  const budget = mission.budget;
+  return [
+    `# Mission ${mission.id}`,
+    '',
+    'Generated from mission.json. A view only: edit nothing here, it is rewritten on every update and never read back.',
+    '',
+    `Updated: ${mission.updatedAt ? new Date(mission.updatedAt).toISOString() : 'never'}`,
+    '',
+    '## Goal',
+    mission.goal || '(not recorded)',
+    '',
+    '## Decisions',
+    list(mission.decisions),
+    '',
+    '## Directions from the user',
+    list(mission.directions),
+    '',
+    '## Declined by the user',
+    list(mission.rejections),
+    '',
+    '## Open blockers',
+    list(mission.blockers),
+    '',
+    '## Open questions',
+    list(mission.openQuestions),
+    '',
+    '## Budget used so far',
+    `- turns ${budget.turnsUsed}${limits.turnsMax ? ` of ${limits.turnsMax}` : ''}`,
+    `- spend $${budget.spendUsd.toFixed(2)}${limits.spendMaxUsd ? ` of $${limits.spendMaxUsd.toFixed(2)}` : ''}`,
+    `- agent time ${Math.round(budget.wallMsUsed / 60_000)} min${limits.wallMsMax ? ` of ${Math.round(limits.wallMsMax / 60_000)} min` : ''}`,
+    '',
+  ].join('\n');
 }
 
 /** The block re-read after every compaction and on resume. Every field a model must not lose is in it. */
@@ -144,6 +210,7 @@ export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits
     `Decisions and directions:\n${list([...mission.decisions, ...mission.directions])}`,
     `Declined by the user (do not retry unless they ask):\n${list(mission.rejections)}`,
     `Open blockers:\n${list(mission.blockers)}`,
+    `Open questions (ask the user or settle them; mark each resolved with record_decision once answered):\n${list(mission.openQuestions)}`,
     `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.turnsMax ? ` of ${limits.turnsMax}` : ''}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,
   ];
   return lines.join('\n');

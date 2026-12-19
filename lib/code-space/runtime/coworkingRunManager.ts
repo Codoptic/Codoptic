@@ -142,6 +142,8 @@ export class CoworkingRunManager {
       [
         `# Coworking Plan: ${run.runId}`,
         '',
+        '> Generated view of the run store. Nothing reads this file back; edits here are overwritten.',
+        '',
         `Prompt: ${run.prompt}`,
         `Scale profile: ${run.scaleProfile}`,
         `Sync mode: ${run.syncMode}`,
@@ -158,6 +160,8 @@ export class CoworkingRunManager {
       path.join(dir, 'STATUS.md'),
       [
         `# Coworking Status: ${run.runId}`,
+        '',
+        '> Generated view of the run store. Nothing reads this file back; edits here are overwritten.',
         '',
         `Phase: ${run.phase}`,
         `Updated: ${new Date(run.updatedAt).toISOString()}`,
@@ -180,19 +184,13 @@ export class CoworkingRunManager {
       [
         `# Coworking Decisions: ${run.runId}`,
         '',
+        '> Generated view of the run store. Nothing reads this file back; edits here are overwritten.',
+        '',
         ...(decisionLines.length ? decisionLines : ['- No durable decisions recorded yet.']),
         '',
       ].join('\n'),
       'utf8',
     );
-  }
-
-  async appendDecision(runId: string, decision: string): Promise<void> {
-    const run = await this.get(runId);
-    if (!run) return;
-    const filePath = projectStatePath(run.projectRoot, 'runs', sanitizeRunId(run.runId), 'DECISIONS.md');
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.appendFile(filePath, `- ${new Date().toISOString()} ${decision}\n`, 'utf8');
   }
 }
 

@@ -487,6 +487,19 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'record_decision',
+    description:
+      'Write down something that was settled, or a question still open, so it survives compaction and a restart. Use kind "decision" for a choice the user made or you made and must not revisit, "open_question" for something you need answered, and "resolved" with a few words of the question once it is answered. One short sentence each.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['decision', 'open_question', 'resolved'] },
+        text: { type: 'string' },
+      },
+      required: ['kind', 'text'],
+    },
+  },
+  {
     name: 'todo_write',
     description:
       'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses.',
@@ -646,6 +659,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'job_kill',
   'run_validation_matrix',
   'todo_write',
+  'record_decision',
   'ask_clarifying_questions',
   'spawn_subagent',
   'research_web',

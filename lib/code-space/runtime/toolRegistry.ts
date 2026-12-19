@@ -562,6 +562,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'tool_search', description: 'Search the tool catalogue for tools that are not loaded yet. Lists names only.', riskLevel: 'safe', permission: 'auto' },
     { name: 'write_plan_artifact', description: 'Write the plan artifact for this run and pause for the user.', riskLevel: 'safe', permission: 'auto' },
     { name: 'record_verdict', description: 'Record the critic verdict as a structured result. Only the critic role is offered it.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'record_decision', description: 'Record a decision or open question in the mission record (project state folder, not the repository).', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_write', description: 'Write the task list for this run.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_update', description: 'Update one task on the list.', riskLevel: 'safe', permission: 'auto' },
     { name: 'read_skill', description: 'Read the full text of a skill from the skill index.', riskLevel: 'safe', permission: 'auto' },

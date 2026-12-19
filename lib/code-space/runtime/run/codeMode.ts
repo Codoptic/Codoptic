@@ -41,7 +41,7 @@ import {
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
 } from '../codeAgentLoop';
-import { clipGoal, updateMission } from '../missionStore';
+import { clipGoal, missionLimitsFromEnv, updateMission } from '../missionStore';
 import { stopRunJobs } from '../tools/terminalTools';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
@@ -309,7 +309,7 @@ async function runCode(
     spend: ctx.spendMeter,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
-    mission: request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: budget.max } } : undefined,
+    mission: request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: budget.max, ...missionLimitsFromEnv() } } : undefined,
   };
 
   const subagentRunner = new SubagentRunner(ctx, session, request.projectName);

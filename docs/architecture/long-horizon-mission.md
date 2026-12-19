@@ -10,7 +10,8 @@ A mission is the work a session carries across messages, compactions and restart
 - `decisions`, `directions`: what the user settled or asked for after the brief.
 - `rejections`: actions the user refused. They are not retried unless the user asks.
 - `blockers`: the run's open errors, replaced at each compaction.
-- `budget`: turns used across the mission (spend and wall clock fields exist and are not yet filled).
+- `openQuestions`: what is still unanswered; the model records and resolves them with `record_decision`.
+- `budget`: turns, spend and agent running time used across the mission. The whole-mission limits count these across every message.
 
 ## Where it is read and written
 
@@ -32,6 +33,6 @@ Writes go through one queue per mission file. Each write is an atomic temp-file 
 
 ## Limits
 
-- Decisions reach the record only through the store's API. No tool lets the model record one yet.
+- Decisions reach the record through `record_decision` and the store's API. A readable `SUMMARY.md` is generated beside `mission.json`; it is never read back.
 - Running processes are not reattached after a restart. A run that was active is marked failed with a reason, and the user can send a message to continue from the saved thread.
 - The mission id is the session id.

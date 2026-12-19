@@ -32,7 +32,7 @@ import { buildStablePrefix } from './contextAssembler';
 import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
-import { formatMissionBlock, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
+import { formatMissionBlock, loadMission, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { runPreToolUseHooks } from './userHooks';
@@ -148,6 +148,11 @@ export class CodeAgentLoop {
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
   private constitutionSeeded = false;
   private turnsSynced = 0;
+  /** Spend and wall clock already written to the mission record, and what the mission had used before this message. */
+  private spendSynced = 0;
+  private wallSyncedAt = Date.now();
+  private missionBase: { spendUsd: number; wallMsUsed: number } = { spendUsd: 0, wallMsUsed: 0 };
+  private runStartedAt = Date.now();
   private budgetWarned = false;
   private contextPruneCount = 0;
 
@@ -190,6 +195,14 @@ export class CodeAgentLoop {
   private async drive(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.seedConstitution(opts.constitution);
     this.turnsSynced = opts.budget.turnsUsed;
+    this.runStartedAt = Date.now();
+    this.wallSyncedAt = this.runStartedAt;
+    this.spendSynced = 0;
+    if (opts.mission) {
+      // What the mission used in earlier messages. The whole-mission limits count this plus the current message.
+      const earlier = await loadMission(opts.mission.projectRoot, opts.mission.missionId).catch(() => null);
+      this.missionBase = { spendUsd: earlier?.budget.spendUsd ?? 0, wallMsUsed: earlier?.budget.wallMsUsed ?? 0 };
+    }
     await this.restoreMissionBlock(opts);
     try {
       return await this.continueUntilQuiescent(ctx, opts);
@@ -198,7 +211,25 @@ export class CodeAgentLoop {
         return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
       }
       throw error;
+    } finally {
+      // The last stretch since the previous sync (and the whole of a short run) would otherwise never reach the record.
+      if (opts.mission) await this.syncMission(opts, opts.mission).catch(() => undefined);
     }
+  }
+
+  /** The reason a whole-mission limit is spent, counting earlier messages, or null while there is room. */
+  private missionLimitReached(opts: CodeAgentLoopOptions): string | null {
+    const limits = opts.mission?.limits;
+    if (!limits) return null;
+    const spent = this.missionBase.spendUsd + (opts.spend?.usd() ?? 0);
+    if (limits.spendMaxUsd && spent >= limits.spendMaxUsd) {
+      return `Mission spend limit reached (${'$'}${spent.toFixed(2)} of ${'$'}${limits.spendMaxUsd.toFixed(2)} across all messages in this session). Raise CODE_SPACE_MAX_MISSION_USD, or start a new session.`;
+    }
+    const wall = this.missionBase.wallMsUsed + (Date.now() - this.runStartedAt);
+    if (limits.wallMsMax && wall >= limits.wallMsMax) {
+      return `Mission time limit reached (${Math.round(wall / 60_000)} of ${Math.round(limits.wallMsMax / 60_000)} minutes of agent time across all messages in this session). Raise CODE_SPACE_MAX_MISSION_MS, or start a new session.`;
+    }
+    return null;
   }
 
   /**
@@ -243,9 +274,17 @@ export class CodeAgentLoop {
   private async syncMission(opts: CodeAgentLoopOptions, target: NonNullable<CodeAgentLoopOptions['mission']>, work?: WorkState): Promise<MissionRecord> {
     const turnsDelta = Math.max(0, opts.budget.turnsUsed - this.turnsSynced);
     this.turnsSynced = opts.budget.turnsUsed;
+    const spendNow = opts.spend?.usd() ?? 0;
+    const spendDelta = Math.max(0, spendNow - this.spendSynced);
+    this.spendSynced = spendNow;
+    const now = Date.now();
+    const wallDelta = Math.max(0, now - this.wallSyncedAt);
+    this.wallSyncedAt = now;
     return updateMission(target.projectRoot, target.missionId, (mission) => {
       if (!mission.goal && opts.task) mission.goal = opts.task;
       mission.budget.turnsUsed += turnsDelta;
+      mission.budget.spendUsd += spendDelta;
+      mission.budget.wallMsUsed += wallDelta;
       if (work) {
         mission.blockers = work.openErrors.slice(0, 20);
         for (const rejection of work.rejections) if (!mission.rejections.includes(rejection)) mission.rejections.push(rejection);
@@ -331,7 +370,12 @@ export class CodeAgentLoop {
       if (opts.signal?.aborted) return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
       if (opts.spend?.exhausted()) {
         await ctx.onBeforeCompact?.();
-        return { completed: false, success: false, summary: 'Spend limit reached. Ledger flushed; wake from STATUS.md.', stopReason: 'spend_exhausted' };
+        return { completed: false, success: false, summary: 'Spend limit reached. Ledger flushed; the mission record keeps the goal, decisions and open errors, and the next message resumes from it.', stopReason: 'spend_exhausted' };
+      }
+      const missionLimit = this.missionLimitReached(opts);
+      if (missionLimit) {
+        await ctx.onBeforeCompact?.();
+        return { completed: false, success: false, summary: missionLimit, stopReason: 'spend_exhausted' };
       }
       this.loopTurn += 1;
       if (ctx.todoBoard?.hasOpenItems()) {
@@ -457,7 +501,7 @@ export class CodeAgentLoop {
         const snapshot = opts.spend.record(turn.usage ?? {}, fallbackIn, fallbackOut);
         await ctx.emitRuntime('spend.updated', snapshot);
         if (opts.spend.warnSoft()) {
-          this.messages.push({ role: 'user', content: 'Spend is past 70%. Finish with the smallest remaining change and flush STATUS/DECISIONS before more tools.' });
+          this.messages.push({ role: 'user', content: 'Spend is past 70%. Finish with the smallest remaining change and record any open decision with record_decision before more tools.' });
         }
         if (opts.spend.exhausted()) {
           await ctx.onBeforeCompact?.();

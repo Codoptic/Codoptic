@@ -346,7 +346,7 @@ Peer workstream, group A. Design note: [long-horizon-mission.md](long-horizon-mi
 | A-5 | Folder rules were not shown again after a wipe (H3). | fixed (test): a wipe that clears a rule's read puts any missing rule back once, matched by its `--- path ---` marker. `loadNestedInstructions` marks a file as seen only after it is read. |
 | A-6 | Runs still `running` or `queued` after a restart stayed that way (F1 pattern). | fixed (test): `markInterruptedRuns` marks such runs failed with a reason. It touches only runs created before the process started. `instrumentation.ts` calls it at server start. |
 | A-7 | Resume after a restart had no mission in the thread (F2). | fixed (test): a resumed thread gets the mission block once, after its system contract. |
-| A-8 | `STATUS.md`, `PLAN.md` and `DECISIONS.md` are written and never read (audit: STATUS.md named as the resume point). | **open**: the files are still written and nothing reads them. The mission record now holds that role. Remove the files or make the resume read them: a decision for the peer. |
+| A-8 | `STATUS.md`, `PLAN.md` and `DECISIONS.md` are written and never read (audit: STATUS.md named as the resume point). | fixed (peer decision: generated views). The run files now say they are generated and are never read back. The mission record writes its own readable `SUMMARY.md` next to `mission.json` on every update (test: editing it changes nothing). The prompt no longer sends the model to STATUS.md: the spend-limit stop says the mission record resumes the work, and the 70% warning asks for `record_decision`. The dead `appendDecision` writer is removed. |
 | A-9 | Shared empty store: `read()` returned a shallow copy of one constant, so every store in the process wrote into the same arrays. Found while testing A-6. | fixed (test): each read returns a fresh copy. This is group B work, done here because the boot test exposed it. |
 
 Mutation checks: with the reload filter and the brief guard both removed (the original behaviour), the constitution test fails with a count of 2. Each protection alone is masked by the other, so the pair is what the test pins. With the mission block removed, the budget and decision tests fail.
@@ -562,4 +562,20 @@ The first manual CI run on Linux (after the lockfile fix) failed on the test ste
 - **Test assumed the temp folder is a blocked path.** `repoSource.test.ts` used `tmpdir()` as a sensitive path; it is blocked on macOS (`/private/var`) but not on Linux. It now uses `/etc/…`, blocked on both.
 
 **Gate rule corrected.** My local gate summarised vitest with a grep for "Tests" and "FAIL" lines, which hid the "Unhandled Errors" section and a non-zero exit. The gate is now judged by the exit code of each command, and CI stays the cross-platform check.
+
+### Long-horizon durability, group A leftovers
+
+Tests: `missionBudget.test.ts` (4), `missionDecisions.test.ts` (11). Gate after this change: all green by exit code.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| A-10 | Spend and wall-clock fields on the mission were never filled, so whole-mission limits could not hold. | fixed (test): each message records its spend delta and its running time on the mission, including the last stretch after the final compaction (the sync also runs when a run ends). |
+| A-11 | A second message reset the budget picture, so limits applied per message only. | fixed (test, red before): the loop loads what the mission used in earlier messages and counts it with the current message. A mission already over its spend or time limit stops before the first model call, with a message naming the variable to raise; a fresh session with the same script runs on. Limits come from `CODE_SPACE_MAX_MISSION_USD` (default 40, a provider not billed by Codoptic records 0) and `CODE_SPACE_MAX_MISSION_MS` (default 24 hours of agent time, not idle time); 0 turns one off. These defaults are mine; the user set whole-mission limits but not the numbers. |
+| A-12 | No model-facing way to record a decision or an open question. | fixed (test): `record_decision` (decision, open_question, resolved) writes to `mission.json` in the project state folder, never the repository. Plan and ask mode do not reach it. Entries are one line, at most 1,000 characters, and deduplicated. It is in the core tool set. The re-injected mission block now lists open questions. |
+| A-13 | A run marked failed at server start: is it continued from the mission record? | verified (test): `markInterruptedRuns` fails the old run, and the next message on a saved thread gets the mission block with the goal and decisions. No code change needed. |
+
+Limits of this step:
+
+- A limit stop reuses the `spend_exhausted` stop reason, so the UI shows it as a spend stop with the specific message.
+- Wall time is the sum of each message's running time. A run killed by a restart loses the time since its last sync (at most one compaction interval).
 
