@@ -286,6 +286,7 @@ describe('sensitive path opt-in', () => {
   it('ignores a client allowSensitive flag unless the server opts in', async () => {
     delete process.env.CODOPTIC_ALLOW_SENSITIVE_PATHS;
     const { resolveRepoSource } = await import('../repo/repoSource');
-    await expect(resolveRepoSource({ path: join(tmpdir(), 'anything'), allowSensitive: true })).rejects.toThrow(/blocked by default/);
+    // /etc is blocked on macOS and Linux alike; the temp folder is not blocked on Linux, so it cannot stand in.
+    await expect(resolveRepoSource({ path: '/etc/codoptic-anything', allowSensitive: true })).rejects.toThrow(/blocked by default/);
   });
 });

@@ -553,3 +553,13 @@ The Codex audit says edit matching is exact-only. That is wrong. `lib/code-space
 
 When a run is refused for lack of a slot, the agent panel lists the runs holding the slots with a Stop button for each (`ActiveRunsNotice`, `fetchActiveRuns`). The refusal prefix is one shared constant (`runLimitMessage.ts`) so the runtime and the panel cannot drift. Built by a haiku subagent in its own worktree, reviewed line by line, cherry-picked.
 
+## Linux CI caught three faults the macOS gate missed
+
+The first manual CI run on Linux (after the lockfile fix) failed on the test step. Causes, all fixed with a failing test first where it could be reproduced on macOS:
+
+- **Hook timeout leaked child processes (real bug).** `runShell` in `userHooks.ts` killed only the shell on a timeout. On Linux `sh -c 'sleep 30'` does not exec, so `sleep` kept the output pipe open and the hook never finished, and the call was never blocked. The hook now runs in its own process group and the whole group is killed. New test: a hook of `sleep 30; echo done` with a 300 ms timeout ends in under 3 s (failed before the fix on macOS too).
+- **Unhandled rejection in the MCP loopback listener (real bug).** When discovery failed or the server was already authorised, `close()` rejected a callback promise that nothing awaited. An unobserved rejection ends a Node process. The promise is now marked handled at creation; the later `await` still sees the rejection. Vitest reported it as an "Unhandled Error" locally too.
+- **Test assumed the temp folder is a blocked path.** `repoSource.test.ts` used `tmpdir()` as a sensitive path; it is blocked on macOS (`/private/var`) but not on Linux. It now uses `/etc/…`, blocked on both.
+
+**Gate rule corrected.** My local gate summarised vitest with a grep for "Tests" and "FAIL" lines, which hid the "Unhandled Errors" section and a non-zero exit. The gate is now judged by the exit code of each command, and CI stays the cross-platform check.
+

@@ -118,6 +118,18 @@ describe('trust before execution (audit H-01, T-H1, T-H3)', () => {
     expect(decision.block).toBe(true);
   });
 
+  it('a timeout kills a hook that started a child process, not just the shell', async () => {
+    // The shell cannot exec a command followed by another, so `sleep` is a child that keeps the pipe open (Linux CI).
+    await writeHooks({ hooks: { PreToolUse: [{ command: 'sleep 30; echo done' }] } });
+    const config = await loadUserHooks(repo);
+    await grantHookTrust(repo, config.pinned!.digest);
+    const started = Date.now();
+    const decision = await runPreToolUseHooks(await loadUserHooks(repo), { ...payload, root: repo }, { timeoutMs: 300 });
+    expect(decision.block).toBe(true);
+    expect(decision.reason).toMatch(/timed out/);
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
   it('a timeout kills the hook and blocks the call', async () => {
     await writeHooks({ hooks: { PreToolUse: [{ command: 'sleep 30' }] } });
     const config = await loadUserHooks(repo);

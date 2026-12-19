@@ -196,14 +196,21 @@ function runShell(command: string, root: string, stdin: string, timeoutMs: numbe
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn('/bin/sh', ['-c', command], { cwd: root, env: scrubbedEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+      // Own process group, so a timeout can kill the hook's children too. Killing only the shell leaves a child such as
+      // `sleep` holding the output pipe open, and the hook never finishes.
+      child = spawn('/bin/sh', ['-c', command], { cwd: root, env: scrubbedEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     } catch (error) {
       finish({ code: null, timedOut: false, error: error instanceof Error ? error.message : String(error), stdout, stderr });
       return;
     }
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      try {
+        if (process.platform !== 'win32' && child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
     }, timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => {
       if (stdout.length < OUTPUT_LIMIT_BYTES) stdout += chunk.toString('utf8');

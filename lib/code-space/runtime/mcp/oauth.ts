@@ -177,6 +177,9 @@ export async function startLoopbackAuthorization(options: {
     resolveCallback = resolve;
     rejectCallback = reject;
   });
+  // close() rejects this promise. When discovery fails or the server is already authorised, nothing awaits it, and an
+  // unobserved rejection crashes a Node server. The `complete` task below still awaits it and sees the rejection.
+  callback.catch(() => undefined);
   const server: Server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (url.pathname !== CALLBACK_PATH) {
