@@ -1,15 +1,31 @@
 /**
  * Client-side view of tool calls waiting for a human decision. Pure and framework-free so the
  * reducer can be unit tested and shared by every Code Space stream handler.
+ *
+ * What the person approves must be what runs (audit API-H2). So nothing here cuts the text: the full
+ * command, every edit's search and replace text, and the directory it runs in are kept. Control,
+ * bidirectional-override and zero-width characters are rendered as escapes (`\u202E`) instead of
+ * being passed through, because they change how a command reads on screen without changing what runs.
  */
 export interface PendingToolApproval {
   toolCallId: string;
   runId?: string;
   tool: string;
   reason: string;
-  /** One-line description of what will run, e.g. "npm install left-pad" or "src/app.ts". */
+  /** The full one-line description of what will run, with invisible characters escaped. */
   target: string;
+  /** Whole blocks of text the card shows in full: edit contents, the input as JSON, and similar. */
+  details: ApprovalDetail[];
+  /** Directory the call runs in, when the runtime knows it. */
+  cwd?: string;
+  /** How many control, bidi or zero-width characters were escaped. The card warns when this is above zero. */
+  hiddenCharacters: number;
   requestedAt: number;
+}
+
+export interface ApprovalDetail {
+  label: string;
+  text: string;
 }
 
 export interface ApprovalStructuredEvent {
@@ -18,37 +34,90 @@ export interface ApprovalStructuredEvent {
   payload?: unknown;
 }
 
-function describeTarget(tool: string, input: Record<string, unknown> | undefined): string {
-  if (!input) return tool;
-  const command = typeof input.command === 'string' ? input.command : '';
+/**
+ * Characters that change the look of text without changing its meaning for a shell or a file:
+ * C0 and C1 controls (other than tab and newline), the Arabic letter mark, zero-width joiners and spaces,
+ * the bidi embeddings and overrides (U+202A–U+202E), the bidi isolates (U+2066–U+2069), word joiners
+ * (U+2060–U+2064) and the byte order mark (U+FEFF).
+ */
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+export function escapeInvisibleCharacters(text: string): { text: string; count: number } {
+  let count = 0;
+  const escaped = text.replace(INVISIBLE, (char) => {
+    count += 1;
+    return `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+  });
+  return { text: escaped, count };
+}
+
+function stringField(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function describeTarget(tool: string, input: Record<string, unknown> | undefined): { target: string; details: ApprovalDetail[] } {
+  if (!input) return { target: tool, details: [] };
+  const command = stringField(input.command);
   const args = Array.isArray(input.args) ? input.args.filter((arg): arg is string => typeof arg === 'string') : [];
-  if (command) return [command, ...args].join(' ').slice(0, 400);
-  if (typeof input.path === 'string') return input.path;
-  if (Array.isArray(input.edits)) {
-    const paths = input.edits
-      .map((edit) => (edit && typeof edit === 'object' && typeof (edit as { path?: unknown }).path === 'string' ? (edit as { path: string }).path : ''))
-      .filter(Boolean);
-    return [...new Set(paths)].join(', ') || tool;
+  if (command) {
+    // Arguments that contain a newline or spaces are shown as they were passed, so the separation stays visible.
+    const details = args.length > 0 ? [{ label: 'arguments', text: args.map((arg, index) => `${index + 1}: ${arg}`).join('\n') }] : [];
+    return { target: [command, ...args].join(' '), details };
   }
-  if (typeof input.url === 'string') return input.url;
-  if (typeof input.prompt === 'string') return input.prompt.slice(0, 200);
-  return tool;
+  if (typeof input.path === 'string') {
+    const details = typeof input.content === 'string' ? [{ label: 'new contents', text: input.content }] : [];
+    return { target: input.path, details };
+  }
+  if (Array.isArray(input.edits)) {
+    const edits = input.edits.filter((edit): edit is Record<string, unknown> => Boolean(edit) && typeof edit === 'object');
+    const paths = [...new Set(edits.map((edit) => stringField(edit.path)).filter(Boolean))];
+    const details = edits.map((edit, index) => ({
+      label: `edit ${index + 1} of ${edits.length}: ${stringField(edit.path) || 'no path'}`,
+      text: [`search:\n${stringField(edit.search)}`, `replace:\n${stringField(edit.replace)}`].join('\n\n'),
+    }));
+    return { target: paths.join(', ') || tool, details };
+  }
+  if (Array.isArray(input.files)) {
+    const files = input.files.filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object');
+    const details = files.map((file) => ({ label: stringField(file.path) || 'file', text: stringField(file.content) }));
+    return { target: files.map((file) => stringField(file.path)).filter(Boolean).join(', ') || tool, details };
+  }
+  if (typeof input.url === 'string') return { target: input.url, details: [] };
+  if (typeof input.prompt === 'string') return { target: input.prompt, details: [] };
+  // Anything else: show the whole input, so no argument can sit out of sight.
+  return { target: tool, details: [{ label: 'input', text: JSON.stringify(input, null, 2) }] };
+}
+
+function visible(text: string): { text: string; count: number } {
+  return escapeInvisibleCharacters(text);
 }
 
 export function reduceToolApprovals(state: PendingToolApproval[], event: ApprovalStructuredEvent): PendingToolApproval[] {
-  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; input?: Record<string, unknown> };
+  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown> };
   switch (event.type) {
     case 'tool.approval.required': {
       if (!payload.toolCallId) return state; // propose-only notices carry no call to approve
       if (state.some((item) => item.toolCallId === payload.toolCallId)) return state;
+      const described = describeTarget(payload.tool ?? 'tool', payload.input);
+      const target = visible(described.target);
+      const details = described.details.map((detail) => {
+        const label = visible(detail.label);
+        const text = visible(detail.text);
+        return { label: label.text, text: text.text, hidden: label.count + text.count };
+      });
+      const cwd = visible(stringField(payload.cwd));
+      const hidden = target.count + cwd.count + details.reduce((sum, detail) => sum + detail.hidden, 0);
       return [
         ...state,
         {
           toolCallId: payload.toolCallId,
           runId: event.runId,
-          tool: payload.tool ?? 'tool',
-          reason: payload.reason ?? 'This action needs your approval.',
-          target: describeTarget(payload.tool ?? 'tool', payload.input),
+          tool: visible(payload.tool ?? 'tool').text,
+          reason: visible(payload.reason ?? 'This action needs your approval.').text,
+          target: target.text,
+          details: details.map(({ label, text }) => ({ label, text })),
+          cwd: cwd.text || undefined,
+          hiddenCharacters: hidden,
           requestedAt: Date.now(),
         },
       ];

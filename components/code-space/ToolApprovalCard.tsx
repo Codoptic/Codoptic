@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
@@ -46,6 +46,10 @@ async function sendDecision(toolCallId: string, decision: Decision, signal?: Abo
 /**
  * Approval gate for parked tool calls. Without it, approval-gated runs had no way to continue:
  * the runtime parked run_command or edit_file and waited until it timed out.
+ *
+ * One press, one decision (audit API-H2): a decision disarms the keyboard until the key is released,
+ * and a decision already in flight blocks another. A held or repeated Enter, or a second press that lands
+ * while the first request is still going, cannot approve the card that moved into focus.
  */
 export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProps) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -53,6 +57,11 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   const pendingFocusRef = useRef<{ resolvedId: string; nextId: string | null } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /** Synchronous lock: state updates are too slow to stop a second keypress in the same tick. */
+  const inFlightRef = useRef(false);
+  /** Keyboard is armed again only after a key is released, so one press never counts twice. */
+  const armedRef = useRef(true);
+  const uid = useId();
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -73,6 +82,9 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
   if (!approvals.length) return null;
 
   const decide = async (toolCallId: string, decision: Decision) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    armedRef.current = false;
     setBusy(toolCallId);
     setError(null);
     const controller = new AbortController();
@@ -85,6 +97,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
       if (isAbortError(err) && controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlightRef.current = false;
       setBusy(null);
     }
   };
@@ -94,6 +107,9 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
       data-testid="tool-approval-card"
       aria-label="Actions waiting for your approval"
       aria-live="polite"
+      onKeyUp={(event) => {
+        if (event.key === 'Enter' || event.key === 'Escape') armedRef.current = true;
+      }}
       className="shrink-0 rounded border border-[#9e6a03] bg-[#1c1708] p-3"
     >
       <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#d29922]">
@@ -101,8 +117,10 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
         <span>{approvals.length === 1 ? 'Waiting for your approval' : `${approvals.length} actions waiting for approval`}</span>
       </div>
       <ul className="flex flex-col gap-3">
-        {approvals.map((item) => {
+        {approvals.map((item, index) => {
           const disabled = busy !== null;
+          const titleId = `${uid}-${index}-title`;
+          const bodyId = `${uid}-${index}-body`;
           return (
             <li
               key={item.toolCallId}
@@ -111,26 +129,54 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 else itemRefs.current.delete(item.toolCallId);
               }}
               tabIndex={0}
+              aria-labelledby={titleId}
+              aria-describedby={bodyId}
               aria-keyshortcuts="Enter Escape"
-              aria-label={`${item.tool}: Enter approves, Escape rejects`}
               onKeyDown={(event) => {
                 // Only the card itself: Enter on an inner button must keep activating that button.
                 if (event.target !== event.currentTarget || busy !== null) return;
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  void decide(item.toolCallId, 'once');
-                } else if (event.key === 'Escape') {
-                  event.preventDefault();
-                  void decide(item.toolCallId, 'reject');
-                }
+                if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                event.preventDefault();
+                // A repeat from a held key, or a press before the last decision's key was released, does nothing.
+                if (event.repeat || !armedRef.current || inFlightRef.current) return;
+                void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject');
               }}
               className="flex flex-col gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
             >
               <div className="text-xs text-[#e6edf3]">
-                <span className="font-semibold">{item.tool}</span>
-                <code className="mt-1 block max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9]">
+                <span id={titleId} className="font-semibold">{item.tool}</span>
+                {item.cwd && (
+                  <p className="mt-1 text-[11px] text-[#8b949e]">
+                    In <code className="break-all text-[#c9d1d9]">{item.cwd}</code>
+                  </p>
+                )}
+                <pre
+                  id={bodyId}
+                  role="region"
+                  aria-label="Full command or change"
+                  tabIndex={0}
+                  className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
+                >
                   {item.target}
-                </code>
+                </pre>
+                {item.hiddenCharacters > 0 && (
+                  <p role="note" className="mt-1 text-[11px] text-[#d29922]">
+                    {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.
+                  </p>
+                )}
+                {item.details.map((detail, detailIndex) => (
+                  <details key={`${detail.label}-${detailIndex}`} open className="mt-1">
+                    <summary className="cursor-pointer text-[11px] text-[#8b949e]">{detail.label}</summary>
+                    <pre
+                      role="region"
+                      aria-label={`Full text: ${detail.label}`}
+                      tabIndex={0}
+                      className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
+                    >
+                      {detail.text}
+                    </pre>
+                  </details>
+                ))}
                 <p className="mt-1 text-[11px] text-[#8b949e]">{item.reason}</p>
               </div>
               <div className="flex flex-wrap gap-2">

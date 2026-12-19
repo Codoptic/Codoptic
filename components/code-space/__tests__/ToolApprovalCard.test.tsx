@@ -7,8 +7,15 @@ import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
-const approval = (id: string): PendingToolApproval =>
-  ({ toolCallId: id, tool: 'run_command', target: `cmd ${id}`, reason: 'needs approval' }) as PendingToolApproval;
+const approval = (id: string): PendingToolApproval => ({
+  toolCallId: id,
+  tool: 'run_command',
+  target: `cmd ${id}`,
+  reason: 'needs approval',
+  details: [],
+  hiddenCharacters: 0,
+  requestedAt: 0,
+});
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -75,7 +82,9 @@ describe('ToolApprovalCard keyboard and focus', () => {
     render([approval('b')]);
     expect(document.activeElement).toBe(items()[0]!);
 
+    // The Enter that approved card a is released before the next key on card b (one press, one decision).
     act(() => {
+      document.querySelector('[data-testid="tool-approval-card"]')!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
       items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     await flush();
@@ -106,5 +115,84 @@ describe('ToolApprovalCard keyboard and focus', () => {
     await flush();
     expect(resolved).toEqual([]);
     expect(document.querySelector('[role="alert"]')?.textContent).toBe('Already resolved');
+  });
+});
+
+describe('ToolApprovalCard shows what will run (audit API-H2)', () => {
+  it('shows a long command in full, not cut at 400 characters', () => {
+    const long = `echo ${'x'.repeat(1500)} END-OF-COMMAND`;
+    mount([{ ...approval('a'), target: long }], () => undefined);
+    const body = document.querySelector<HTMLElement>('pre[role="region"][aria-label="Full command or change"]');
+    expect(body?.textContent).toBe(long);
+    expect(body?.textContent?.endsWith('END-OF-COMMAND')).toBe(true);
+  });
+
+  it('shows the directory the call runs in and every edit in full', () => {
+    mount(
+      [
+        {
+          ...approval('a'),
+          tool: 'edit_file',
+          target: 'src/app.ts',
+          cwd: '/work/project/sub',
+          details: [{ label: 'edit 1 of 1: src/app.ts', text: 'search:\nold line\n\nreplace:\nnew line' }],
+        },
+      ],
+      () => undefined,
+    );
+    expect(document.body.textContent).toContain('/work/project/sub');
+    const detail = document.querySelector<HTMLElement>('pre[aria-label="Full text: edit 1 of 1: src/app.ts"]');
+    expect(detail?.textContent).toBe('search:\nold line\n\nreplace:\nnew line');
+  });
+
+  it('says how many hidden characters were escaped', () => {
+    mount([{ ...approval('a'), target: 'rm -rf \\u202E', hiddenCharacters: 2 }], () => undefined);
+    expect(document.querySelector('[role="note"]')?.textContent).toContain('2 hidden or control characters');
+  });
+
+  it('labels the card from its tool name and command, without hiding the content behind aria-label', () => {
+    mount([approval('a')], () => undefined);
+    const li = document.querySelector<HTMLLIElement>('li[tabindex="0"]')!;
+    expect(li.hasAttribute('aria-label')).toBe(false);
+    const title = document.getElementById(li.getAttribute('aria-labelledby')!);
+    expect(title?.textContent).toBe('run_command');
+    const body = document.getElementById(li.getAttribute('aria-describedby')!);
+    expect(body?.textContent).toBe('cmd a');
+  });
+
+  it('one press makes one decision: a held key or a second press before release approves nothing more', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const render = mount([approval('a'), approval('b')], () => undefined);
+    const items = () => Array.from(document.querySelectorAll<HTMLLIElement>('li[tabindex="0"]'));
+    act(() => items()[0]!.focus());
+    act(() => {
+      items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await flush();
+    render([approval('b')]);
+    // Enter still held on card b: a repeat, then a press with no release in between.
+    act(() => {
+      items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }));
+      items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not decide a second card while the first request is still in flight', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    const fetchMock = vi.fn().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    vi.stubGlobal('fetch', fetchMock);
+    mount([approval('a'), approval('b')], () => undefined);
+    const approve = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Approve')!;
+    act(() => approve.click());
+    const card = document.querySelectorAll<HTMLLIElement>('li[tabindex="0"]')[1]!;
+    act(() => {
+      card.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+      card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ ok: true, json: async () => ({}) }));
   });
 });

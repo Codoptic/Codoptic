@@ -365,6 +365,8 @@ export class ToolExecutor implements ToolHost {
       reason,
       toolCallId: call.id,
       input,
+      // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
+      cwd: ctx.shellCwd ?? ctx.root,
     });
     const verdict = await waitForApproval(call.id, ctx.signal);
     if (verdict === 'timeout') {
