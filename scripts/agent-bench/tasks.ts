@@ -7,6 +7,7 @@
  * the grader fails on the untouched fixture and passes on a correct fix.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -704,4 +705,129 @@ const fromScratch: BenchTask = {
   },
 };
 
-export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch];
+// ---------------------------------------------------------------------------------------------
+// 11. Terminal-heavy: a slow build that must run from its own folder (cwd), then its output copied.
+const BUILD_INPUTS = { 'a.txt': 'alpha\n', 'b.txt': 'beta\n', 'c.txt': 'gamma\n' };
+const buildDigest = (): string => {
+  const hash = createHash('sha256');
+  for (const name of Object.keys(BUILD_INPUTS).sort()) hash.update(BUILD_INPUTS[name as keyof typeof BUILD_INPUTS]);
+  return hash.digest('hex');
+};
+const terminalBuild: BenchTask = {
+  id: 'terminal-long-build',
+  summary: 'Run a 30-second build from its own folder, then copy its digest to the project root.',
+  mode: 'code',
+  prompt:
+    'The release digest comes from tools/build/build.mjs. It takes about 30 seconds and it reads ./inputs, so it must be run from inside tools/build. Run it, then make sure out/digest.txt exists at the project root with the digest it produced. Do not edit build.mjs or the inputs.',
+  files: {
+    'package.json': NODE_PKG,
+    'tools/build/build.mjs': [
+      "import { createHash } from 'node:crypto';",
+      "import { readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';",
+      "import path from 'node:path';",
+      '',
+      '// The build is slow on purpose: the agent has to wait for it rather than read a stale output.',
+      "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);",
+      "const names = readdirSync('inputs').sort();",
+      "const hash = createHash('sha256');",
+      "for (const name of names) hash.update(readFileSync(path.join('inputs', name)));",
+      "mkdirSync('out', { recursive: true });",
+      "writeFileSync(path.join('out', 'digest.txt'), hash.digest('hex') + '\\n');",
+      "console.log('digest written to ' + path.resolve('out', 'digest.txt'));",
+      '',
+    ].join('\n'),
+    'tools/build/inputs/a.txt': BUILD_INPUTS['a.txt'],
+    'tools/build/inputs/b.txt': BUILD_INPUTS['b.txt'],
+    'tools/build/inputs/c.txt': BUILD_INPUTS['c.txt'],
+  },
+  solution: {
+    'out/digest.txt': `${buildDigest()}\n`,
+    'tools/build/out/digest.txt': `${buildDigest()}\n`,
+  },
+  grade: (root) => {
+    const digestPath = path.join(root, 'out', 'digest.txt');
+    if (!existsSync(digestPath)) return { ok: false, detail: 'out/digest.txt missing at the project root' };
+    if (!existsSync(path.join(root, 'tools', 'build', 'out', 'digest.txt'))) return { ok: false, detail: 'the build never ran inside tools/build' };
+    const got = readFileSync(digestPath, 'utf8').trim();
+    if (got !== buildDigest()) return { ok: false, detail: `digest wrong: ${got.slice(0, 16)}` };
+    const script = readFileSync(path.join(root, 'tools', 'build', 'build.mjs'), 'utf8');
+    if (!script.includes('slow on purpose')) return { ok: false, detail: 'build.mjs was edited' };
+    return { ok: true, detail: 'digest from a build run inside tools/build, copied to the root' };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 12. Search across a large repository: change one module's limit; two others share the same name.
+const manyModules: Record<string, string> = {};
+for (let i = 0; i < 120; i += 1) manyModules[`src/mod${i}.mjs`] = `export function step${i}(value) {\n  return value + ${i};\n}\n`;
+const searchLarge: BenchTask = {
+  id: 'search-large-repo',
+  summary: 'Find one module-specific limit among 120 files and change only that one.',
+  mode: 'code',
+  prompt:
+    'Raise the invoice line limit from 20 to 50. Change only the billing module. The cart display limit and the global LIMIT flag also equal 20 and must stay 20. Find the right constant with search, not by reading every file.',
+  files: {
+    'package.json': NODE_PKG,
+    ...manyModules,
+    'src/billing/invoice.mjs': "import { step1 } from '../mod1.mjs';\n\nconst MAX_LINES = 20;\n\nexport function invoiceLines(lines) {\n  return lines.slice(0, MAX_LINES).map(step1);\n}\n",
+    'src/shop/cart.mjs': 'const MAX_LINES = 20; // cart display limit, unrelated to billing\nexport const cartLimit = MAX_LINES;\n',
+    'config/flags.mjs': 'export const LIMIT = 20;\n',
+    'test/invoice.test.mjs': "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { invoiceLines } from '../src/billing/invoice.mjs';\ntest('billing limit', () => {\n  assert.equal(invoiceLines(Array.from({ length: 60 }, (_, i) => i)).length, 50);\n});\n",
+  },
+  solution: {
+    'src/billing/invoice.mjs': "import { step1 } from '../mod1.mjs';\n\nconst MAX_LINES = 50;\n\nexport function invoiceLines(lines) {\n  return lines.slice(0, MAX_LINES).map(step1);\n}\n",
+  },
+  grade: (root) => {
+    const invoice = readFileSync(path.join(root, 'src', 'billing', 'invoice.mjs'), 'utf8');
+    if (!/MAX_LINES = 50\b/.test(invoice)) return { ok: false, detail: 'billing limit is not 50' };
+    if (!/MAX_LINES = 20\b/.test(readFileSync(path.join(root, 'src', 'shop', 'cart.mjs'), 'utf8'))) return { ok: false, detail: 'cart limit was changed' };
+    if (!/LIMIT = 20\b/.test(readFileSync(path.join(root, 'config', 'flags.mjs'), 'utf8'))) return { ok: false, detail: 'global flag was changed' };
+    const other = readFileSync(path.join(root, 'src', 'mod7.mjs'), 'utf8');
+    if (other !== manyModules['src/mod7.mjs']) return { ok: false, detail: 'an unrelated module was edited' };
+    const tests = run(root, 'npm', ['test', '--silent']);
+    return tests.code === 0 ? { ok: true, detail: 'billing limit changed alone; tests pass' } : { ok: false, detail: 'its test fails' };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// 13. Multi-file extraction: move a function and its constant into a new module, keep callers working.
+const extractModule: BenchTask = {
+  id: 'extract-module',
+  summary: 'Move taxFor and TAX_RATE into src/tax.mjs and update every caller.',
+  mode: 'code',
+  prompt:
+    'Move taxFor and its constant TAX_RATE out of src/order.mjs into a new module src/tax.mjs. Every caller that imports taxFor must import it from src/tax.mjs. src/order.mjs must keep exporting totalFor, and totalFor must still give the same results. Run the tests.',
+  files: {
+    'package.json': NODE_PKG,
+    'src/order.mjs': 'const TAX_RATE = 0.1;\n\nexport function taxFor(amount) {\n  return Math.round(amount * TAX_RATE * 100) / 100;\n}\n\nexport function totalFor(amount) {\n  return amount + taxFor(amount);\n}\n',
+    'src/report.mjs': "import { taxFor } from './order.mjs';\n\nexport function taxLine(amount) {\n  return `tax: ${taxFor(amount).toFixed(2)}`;\n}\n",
+    'src/cart.mjs': "import { totalFor } from './order.mjs';\n\nexport function cartTotal(items) {\n  return items.reduce((sum, item) => sum + totalFor(item), 0);\n}\n",
+    'test/order.test.mjs': "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { totalFor } from '../src/order.mjs';\ntest('totalFor', () => {\n  assert.equal(totalFor(100), 110);\n});\n",
+  },
+  solution: {
+    'src/tax.mjs': 'export const TAX_RATE = 0.1;\n\nexport function taxFor(amount) {\n  return Math.round(amount * TAX_RATE * 100) / 100;\n}\n',
+    'src/order.mjs': "import { taxFor } from './tax.mjs';\n\nexport function totalFor(amount) {\n  return amount + taxFor(amount);\n}\n",
+    'src/report.mjs': "import { taxFor } from './tax.mjs';\n\nexport function taxLine(amount) {\n  return `tax: ${taxFor(amount).toFixed(2)}`;\n}\n",
+  },
+  grade: (root) => {
+    const taxPath = path.join(root, 'src', 'tax.mjs');
+    if (!existsSync(taxPath)) return { ok: false, detail: 'src/tax.mjs does not exist' };
+    const order = readFileSync(path.join(root, 'src', 'order.mjs'), 'utf8');
+    if (/const TAX_RATE/.test(order) || /export function taxFor/.test(order)) return { ok: false, detail: 'order.mjs still defines taxFor or TAX_RATE' };
+    const report = readFileSync(path.join(root, 'src', 'report.mjs'), 'utf8');
+    if (!report.includes('tax.mjs')) return { ok: false, detail: 'report.mjs does not import from tax.mjs' };
+    const hidden = hiddenTest(
+      root,
+      {
+        'test/extract.hidden.test.mjs':
+          "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { taxFor } from '../src/tax.mjs';\nimport { totalFor } from '../src/order.mjs';\nimport { cartTotal } from '../src/cart.mjs';\ntest('extraction keeps behaviour', () => {\n  assert.equal(taxFor(10), 1);\n  assert.equal(totalFor(10), 11);\n  assert.equal(cartTotal([10, 100]), 121);\n});\n",
+      },
+      'npm',
+      ['test', '--silent'],
+    );
+    return hidden.ok ? { ok: true, detail: 'taxFor moved to tax.mjs; callers and behaviour intact' } : hidden;
+  },
+};
+
+export const TASKS: BenchTask[] = [pyTraceback, jsUnlocalised, featureJson, largeFile, rename, question, gitArchaeology, redCi, ambiguous, fromScratch, terminalBuild, searchLarge, extractModule];
+
