@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
@@ -239,10 +240,15 @@ export class PlanningEngine {
     return this.writePlanContent(root, sessionId, content);
   }
 
-  /** Persist plan markdown to the canonical .agent/plans/<sessionId>.md path. */
+  /**
+   * Persist plan markdown to its own file. The name carries the content hash, so a later plan in the
+   * same session never overwrites the file an earlier build points to (audit PL-3: a build could start
+   * from another prompt's plan).
+   */
   async writePlanContent(root: string, sessionId: string, content: string): Promise<{ filePath: string; content: string }> {
-    const filePath = `.agent/plans/${sessionId.replace(/[^a-zA-Z0-9_.-]+/g, '-')}.md`;
     const sanitizedContent = sanitizePlanMarkdown(content);
+    const digest = createHash('sha256').update(sanitizedContent).digest('hex').slice(0, 12);
+    const filePath = `.agent/plans/${sessionId.replace(/[^a-zA-Z0-9_.-]+/g, '-')}-${digest}.md`;
     await fs.mkdir(path.dirname(path.join(root, filePath)), { recursive: true });
     await fs.writeFile(path.join(root, filePath), sanitizedContent, 'utf8');
     return { filePath, content: sanitizedContent };

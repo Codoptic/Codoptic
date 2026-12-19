@@ -319,7 +319,7 @@ describe('AgentRuntime workflow contracts', () => {
     );
 
     const planEvent = events.find((event) => event.type === 'plan_markdown_created');
-    expect(planEvent?.filePath).toBe('.agent/plans/session-plan-llm.md');
+    expect(planEvent?.filePath).toMatch(/^\.agent\/plans\/session-plan-llm-[0-9a-f]{12}\.md$/);
     expect(planEvent?.content).toBe(`${PLAN_MARKDOWN}\n`);
     expect(planEvent?.content).toContain('## Summary');
     // Read-only invariant: planning never proposes or applies file changes.
@@ -467,13 +467,13 @@ describe('AgentRuntime workflow contracts', () => {
     );
 
     const planEvent = events.find((event) => event.type === 'plan_markdown_created');
-    expect(planEvent?.filePath).toBe('.agent/plans/session-plan-fallback.md');
+    expect(planEvent?.filePath).toMatch(/^\.agent\/plans\/session-plan-fallback-[0-9a-f]{12}\.md$/);
     expect(planEvent?.content).toContain('## Summary');
     expect(planEvent?.content).toContain('## New Implementations');
     // The escalation pushed the model to finalize before falling back.
     expect(mockedTurn.mock.calls.length).toBeGreaterThan(1);
     const done = events.find((event) => event.type === 'agent_done');
-    expect(done?.filesChanged).toContain('.agent/plans/session-plan-fallback.md');
+    expect(done?.filesChanged?.some((file) => /^\.agent\/plans\/session-plan-fallback-[0-9a-f]{12}\.md$/.test(file))).toBe(true);
   });
 
   it('keeps private runbook diagnostics out of deterministic plan artifacts', () => {

@@ -28,6 +28,16 @@ export function drainSteerQueue(runId: string): SteerMessage[] {
   return items.filter((item) => item.text);
 }
 
+/**
+ * Messages typed during a run that never reached the model (the run ended first, for example at a
+ * question pause). They are returned so the run can report them, instead of disappearing (audit AU-2).
+ */
+export function takeUndeliveredSteer(runId: string): string[] {
+  const items = queues.get(runId) ?? [];
+  queues.delete(runId);
+  return items.map((item) => item.text).filter(Boolean);
+}
+
 /** Drop anything still queued for a run that has ended, so it cannot leak or reach a later run. */
 export function clearSteerQueue(runId: string): void {
   queues.delete(runId);

@@ -27,7 +27,8 @@ import { finishPlan } from './run/planMode';
 import { finishCode } from './run/codeMode';
 import { resumeValidation } from './run/validationPhase';
 import { ensureAgentStateExcluded } from './localGitExclude';
-import { clearSteerQueue } from './steerQueue';
+import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
+import { pausedPlanPrompt } from './planThreadStore';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
 
@@ -111,6 +112,20 @@ export class AgentRuntime implements RuntimeHost {
         ? findOriginalPlanPrompt(request.messages, latestUserMessage.content)
         : latestUserMessage.content;
     const buildPlanPath = extractBuildPlanPath(latestUserMessage.content);
+    // An answer to a paused plan's questions belongs to Plan mode. In another mode it would start a fresh
+    // run and drop the paused plan, so it is refused with a pointer back (audit AU-3).
+    if (
+      mode !== 'plan' &&
+      latestUserMessage.content.startsWith('Plan clarification answers:') &&
+      (await pausedPlanPrompt(request.sessionId))
+    ) {
+      await emit({
+        type: 'agent_error',
+        message: 'These answers belong to a plan that is waiting for them. Switch to Plan mode and send them again.',
+        recoverable: true,
+      });
+      return;
+    }
     // Root Cause vs Logic (H17): run.created was emitted between acquiring the lock and the try,
     // so an event-store failure there left the workspace locked until restart. Everything after a
     // successful acquire now runs inside the try whose finally releases it.
@@ -285,6 +300,8 @@ export class AgentRuntime implements RuntimeHost {
     } finally {
       releaseWorkspaceLock(root, runId);
       clearRunAbort(runId);
+      const undelivered = takeUndeliveredSteer(runId);
+      if (undelivered.length) await emitRuntime('user.steering.undelivered', { messages: undelivered }).catch(() => undefined);
       clearSteerQueue(runId);
       disposeRunPtySessions(runId);
       clearSessionApprovals(runId);

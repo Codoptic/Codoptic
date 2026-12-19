@@ -94,17 +94,17 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 
 | ID | Finding | Status |
 |---|---|---|
-| AU-1 | An unrelated request sent straight after a paused plan is treated as the answer | open (medium; a design question for the user, AskUserQuestion) |
-| AU-2 | Composer text sent during a run is lost when the run pauses | open (medium) |
-| AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | open (medium) |
-| AU-4 | `includes` vs `startsWith` for the answer marker | open (low) |
+| AU-1 | An unrelated request sent straight after a paused plan is treated as the answer | accepted by decision: a typed reply after questions is the answer and resumes the paused plan (relayed user decision) |
+| AU-2 | Composer text sent during a run is lost when the run pauses | fixed (test): text that never reached the model is reported as user.steering.undelivered; the composer restore is still to do in the UI |
+| AU-3 | Mode switched to Build before answering: the paused plan is neither resumed nor cleared | fixed (no test yet): an answer to a paused plan sent outside Plan mode is refused with a pointer back |
+| AU-4 | `includes` vs `startsWith` for the answer marker | fixed (no test yet): the answer test is a prefix match, as in the runtime |
 | AU-5 | Expired paused threads are never deleted unless answered | open (low) |
 | AU-6 | Paused thread deleted before the resumed run succeeds; a retry restarts without research | open (low) |
 | AU-7 | Two ask calls in one turn: the second overwrites the first question set | open (low) |
 | AU-8 | Whitespace-only questions pass validation | open (low) |
 | PL-1 | Plan finalised with zero files read | fixed (no test yet) |
 | PL-2 | Plan marked ready with no validation command | fixed (no test yet) |
-| PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | open (medium) |
+| PL-3 | Build can start from another prompt's plan (file per session; the snapshot hash is never read) | fixed (test): each plan has its own file, named from its content hash; builds cannot pick up a later plan |
 | PL-4 | Plan store under `process.cwd()`, shared across projects; `.agent/` excluded from git hides plans | open (low) |
 
 ### Code generation and edit format
