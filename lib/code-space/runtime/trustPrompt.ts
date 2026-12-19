@@ -8,14 +8,9 @@
 import { dropApprovalClaim, parkToolCall, getParkedToolCall, takeParkedToolCall, type ParkedToolCall } from './pendingToolApproval';
 import { grantHookTrust, grantWorkspaceTrust, revokeHookTrust, revokeWorkspaceTrust, type TrustableFile } from './workspaceTrust';
 
-export const TRUST_TOOL = 'trust_workspace';
-/** The trust question for a repository's command hooks (audit H-01). */
-export const HOOK_TRUST_TOOL = 'trust_hooks';
+import { HOOK_TRUST_TOOL, TRUST_TOOL, isTrustPrompt } from '../approvalKinds';
 
-/** True for the trust questions the approve and reject routes answer without running a tool. */
-export function isTrustPrompt(name: string): boolean {
-  return name === TRUST_TOOL || name === HOOK_TRUST_TOOL;
-}
+export { HOOK_TRUST_TOOL, TRUST_TOOL, isTrustPrompt };
 
 export function hookTrustPromptId(digest: string): string {
   return `hooks:${digest.slice(0, 24)}`;

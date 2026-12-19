@@ -45,6 +45,21 @@ describe('a headless client meeting an approval', () => {
     expect(cancels).toEqual(['/api/code-space/runs/run%3A1%3Aabc/cancel']);
   });
 
+  it('ignores a trust question, which never holds the run', async () => {
+    for (const tool of ['trust_workspace', 'trust_hooks']) {
+      const baseUrl = await start((res) => {
+        res.write(frame({ type: 'structured_event', event: { type: 'tool.approval.required', runId: 'run:1:abc', payload: { tool, reason: 'This folder has instruction files.' } } }));
+        res.write(frame({ type: 'text_delta', delta: 'done' }));
+        res.end();
+      });
+      const result = await runAgent(BODY, { baseUrl, timeoutMs: 20_000, failOnApproval: true });
+      expect(result.text, tool).toBe('done');
+      expect(cancels, tool).toEqual([]);
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = null;
+    }
+  });
+
   it('keeps reading when the option is off, as before', async () => {
     const baseUrl = await start((res) => {
       res.write(frame({ type: 'structured_event', event: { type: 'tool.approval.required', runId: 'run:1:abc', payload: { tool: 'run_command', reason: 'x' } } }));

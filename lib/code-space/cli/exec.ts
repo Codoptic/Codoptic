@@ -13,6 +13,7 @@
  * or refused the request, 124 timed out.
  */
 import path from 'node:path';
+import { approvalHoldsRun } from '../approvalKinds';
 
 export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, timeout: 124 } as const;
 
@@ -268,6 +269,8 @@ export class ExecState {
             if (typeof payload.snapshotId === 'string') this.snapshotId = payload.snapshotId;
             return null;
           case 'tool.approval.required': {
+            // A trust question does not hold the run: it goes on with those files shown as data.
+            if (!approvalHoldsRun(String(payload.tool ?? ''))) return null;
             const approval: Approval = { toolCallId: String(payload.toolCallId ?? ''), tool: String(payload.tool ?? ''), reason: typeof payload.reason === 'string' ? payload.reason : undefined, input: payload.input };
             this.approvals.push(approval);
             return { type: 'approval_required', tool_call_id: approval.toolCallId, tool: approval.tool, reason: approval.reason, input: approval.input };

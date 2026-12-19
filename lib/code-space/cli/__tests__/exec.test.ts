@@ -172,6 +172,16 @@ describe('codoptic exec against a server', () => {
     expect(result.result).not.toContain('never printed');
   });
 
+  it('does not stop for a trust question, which never holds the run (found by the G1 bench)', async () => {
+    for (const tool of ['trust_workspace', 'trust_hooks']) {
+      const h = harness(() => sse([structured('tool.approval.required', { toolCallId: 'trust:1', tool, reason: 'This folder has instruction files.' }), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
+      const code = await runExec(ok(['--output-format', 'json', 'x']), h.deps);
+      expect(code, tool).toBe(0);
+      expect(h.calls, tool).toHaveLength(1); // no cancel call
+      expect(JSON.parse(h.out.join('').trim()), tool).toMatchObject({ subtype: 'success', permission_denials: [] });
+    }
+  });
+
   it('with --on-approval wait, keeps the run going', async () => {
     const h = harness(() => sse([structured('tool.approval.required', { toolCallId: 'c', tool: 'run_command' }), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
     const code = await runExec(ok(['--on-approval', 'wait', 'x']), h.deps);
