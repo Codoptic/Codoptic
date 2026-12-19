@@ -26,7 +26,10 @@ export interface ShellDecision {
 }
 
 const TOKEN_REFERENCE = /api-token|codoptic_session|\.codoptic-cache/i;
-const FORK_BOMB = /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/;
+// A self-piping function that re-spawns itself, under any name ("bomb(){ bomb|bomb& };bomb", ":(){ :|:& };:").
+const FORK_BOMB = /(:|[A-Za-z_]\w*)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\s*\1/;
+/** Variables the shell or a tool reads as a program hook: setting one runs code before the command. */
+const HOOK_VARIABLES = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_EDITOR|GIT_ASKPASS|GIT_CONFIG|GIT_CONFIG_\w+|PAGER|EDITOR|VISUAL|BASH_ENV|ENV|PS4|PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT)$/;
 const MAX_DEPTH = 4;
 
 /** Programs whose only job is to run another command; their payload is judged instead. */
@@ -64,7 +67,14 @@ function judgeRedirect(op: string, target: string, root: string, cwd: string): s
 }
 
 function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, reasons: { deny: string[]; ask: string[] }): void {
-  const argv = stripWrappers(cmd.argv);
+  // "GIT_EXTERNAL_DIFF='touch x' git diff" runs the value as a program: ask before any such prefix.
+  const leading = cmd.argv.findIndex((arg) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg));
+  const assignments = leading === -1 ? cmd.argv : cmd.argv.slice(0, leading);
+  for (const assignment of assignments) {
+    const key = assignment.split('=')[0] ?? '';
+    if (HOOK_VARIABLES.test(key) || /^GIT_/.test(key)) reasons.ask.push(`sets ${key}, which can run a program (${assignment.slice(0, 80)})`);
+  }
+  const argv = leading === -1 ? [] : stripWrappers(cmd.argv.slice(leading));
   for (const redirect of cmd.redirects) {
     const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value);
     if (issue) (/API token/.test(issue) ? reasons.deny : reasons.ask).push(issue);
@@ -77,7 +87,8 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     return;
   }
   if (name === 'cd' || name === 'pushd') {
-    const dest = argv[1];
+    // "cd -P ~/.ssh" is still a directory change: skip the option flags before reading the target.
+    const dest = argv.slice(1).find((arg) => !/^-[LPe]+$/.test(arg) && arg !== '--');
     if (!dest || dest === '~' || dest.startsWith('~/') || dest.startsWith('$')) {
       reasons.ask.push(`changes directory out of the project (${display})`);
       return;
@@ -92,7 +103,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     reasons.deny.push(`blocked as destructive (${display.slice(0, 80)})`);
     return;
   }
-  if (name === 'rm' && argv.slice(1).some((arg) => /^(\/|~|\$HOME|\/\*|~\/?\*?|\.\.\/?\*?)$/.test(arg)) && argv.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || arg === '--recursive')) {
+  if (name === 'rm' && argv.slice(1).some((arg) => /^(\/|~|\$HOME|\$\{HOME\}|\$HOME\/\*|\$\{HOME\}\/\*|\/\*|~\/?\*?|\.\.\/?\*?)$/.test(arg)) && argv.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || arg === '--recursive')) {
     reasons.deny.push(`recursive delete of a top-level path (${display.slice(0, 80)})`);
     return;
   }

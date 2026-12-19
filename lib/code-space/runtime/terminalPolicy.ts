@@ -98,9 +98,12 @@ export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIs
     while (index < args.length && args[index]!.startsWith('-')) index += args[index] === '-C' || args[index] === '-c' ? 2 : 1;
     const sub = args[index]?.toLowerCase() ?? '';
     const rest = args.slice(index + 1);
+    // "-c key=value" can set core.fsmonitor or diff.external, which run a program on status and diff.
+    if (args.slice(0, index).some((arg) => arg === '-c' || arg.startsWith('--config-env') || arg.startsWith('--exec-path'))) return true;
     if (GIT_RISKY.has(sub)) return true;
     if (sub === 'reset' && rest.includes('--hard')) return true;
-    if ((sub === 'checkout' || sub === 'restore') && (rest.includes('.') || rest.includes('--'))) return true;
+    // checkout and restore overwrite working-tree edits; switch can too. Each asks.
+    if (sub === 'checkout' || sub === 'restore' || sub === 'switch') return true;
     if (sub === 'branch' && (hasFlag(rest, 'D') || rest.includes('--delete'))) return true;
     if (sub === 'stash' && (rest[0] === 'drop' || rest[0] === 'clear')) return true;
     if (sub === 'rebase' || sub === 'tag' && hasFlag(rest, 'd')) return true;

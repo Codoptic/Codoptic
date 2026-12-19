@@ -133,9 +133,25 @@ Pass 1 used haiku read-only auditors, which reported from reading the code. Thei
 | PA-9 | Symlink check then write with no recheck (needs a concurrent local actor) | open (low, UNVERIFIED) |
 | PA-10 | New-file rollback writes '' when `existedBefore` is undefined instead of deleting | open (low, UNVERIFIED) |
 
-### Terminal
+### Terminal and shell policy
 
-Terminal audit report was not received at the time of writing. Status: open until it is triaged.
+| ID | Finding | Status |
+|---|---|---|
+| TM-1 | `terminal_write` skipped the shell policy, the circuit breaker and the overwrite guard (High) | fixed (no test on the write path; the policy and guard tests cover the same judgement) |
+| TM-2 | `cd -P ~/.ssh` skipped the outside-project ask (High) | fixed (test) |
+| TM-3 | `git -c core.fsmonitor=…` and `GIT_EXTERNAL_DIFF=… git diff` ran unapproved (High) | fixed (test) |
+| TM-4 | `git checkout -f` and `git restore <file>` discard edits without an ask (High) | fixed (test; checkout, restore and switch now always ask) |
+| TM-5 | `rm -rf ${HOME}` was ask-only, not denied (High) | fixed (test) |
+| TM-6 | Fork-bomb deny matched only the name `:` (High) | fixed (test) |
+| TM-7 | Overwrite guard missed `2>`, `&>`, `>|` and `>&file` (High) | fixed (test) |
+| TM-8 | Overwrite guard covered only the first `tee` target and plain `>`; `cp`, `sed -i` and `perl -i` not covered | open: needs a per-command rule for file-writing tools |
+| TM-9 | Overwrite targets resolve from the start directory, not an in-line `cd` | open (medium; needs per-command cwd tracking) |
+| TM-10 | `$VAR` and backtick targets are skipped by the overwrite guard | open (medium; the policy already denies a `$` target outside the project) |
+| TM-11 | Interpreter check matches only exact `-e` / `-c` (`perl -i` edits files) | open (medium) |
+| TM-12 | Background job timeout requested 1 h, clamped to 10 min | open (low) |
+| TM-13 | SIGKILL escalation cancelled on `close`; a TERM-ignoring child with no pipes survives | open (medium) |
+| TM-14 | Path checks are lexical; a repo symlink to `~/.ssh` is not resolved | open (medium; needs realpath in the policy, which is synchronous today) |
+| TM-15 | A command-printed cwd marker is honoured when the trailer is skipped (in-root only) | open (low) |
 
 ### Architecture and quality
 

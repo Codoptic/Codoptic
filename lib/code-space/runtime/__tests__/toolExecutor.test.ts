@@ -921,7 +921,7 @@ describe('ToolExecutor.run_command overwrite guard (bench: test data written ove
     const { overwriteTargets } = await import('../tools/terminalTools');
     expect(overwriteTargets('echo a > data/x.csv')).toEqual(['data/x.csv']);
     expect(overwriteTargets('cat > "my file.txt" <<EOF')).toEqual(['my file.txt']);
-    expect(overwriteTargets('echo a >> log.txt; cmd 2> err.log; cmd 2>&1; cmd > /dev/null')).toEqual(['/dev/null']);
+    expect(overwriteTargets('echo a >> log.txt; cmd 2> err.log; cmd 2>&1; cmd > /dev/null')).toEqual(['err.log', '/dev/null']);
     expect(overwriteTargets('npm test | tee out.txt && echo x | tee -a keep.txt')).toEqual(['out.txt']);
   });
 

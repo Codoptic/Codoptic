@@ -347,6 +347,31 @@ export async function terminalWrite(
   if (gated) return gated;
   const sessionId = str(call.input.sessionId);
   const data = str(call.input.data);
+  // Text written into a live shell runs as commands, so it gets the same judgement as run_command
+  // (audit: terminal_write skipped the shell policy, the circuit breaker and the overwrite guard).
+  const cwd = ctx.shellCwd ?? ctx.root;
+  for (const line of data.split(/\r\n|\r|\n/).map((item) => item.trim()).filter(Boolean)) {
+    const judged = decideShellCommand(line, { root: ctx.root, cwd });
+    if (judged.verdict === 'deny') {
+      return {
+        content: `Input refused (blocked at every autonomy level): ${judged.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
+    const clobbered = await unreadOverwrites(line, cwd, ctx);
+    if (clobbered.length) {
+      return {
+        content: `Input refused: it would overwrite ${clobbered.join(', ')}, a tracked project file this run has not read. Read it first, or write a new file.`,
+        isError: true,
+        recoverable: true,
+      };
+    }
+    if (judged.verdict === 'ask' && ctx.autonomy !== 'full_access_local') {
+      const parked = await host.parkApproval(call, ctx, 'terminal_write', judged.reasons.join('; '));
+      if (parked) return parked;
+    }
+  }
   if (!writePtySession(sessionId, data))
     return { content: `Unknown terminal session: ${sessionId}`, isError: true, recoverable: true };
   await ctx.emitRuntime('terminal.output', { sessionId, stream: 'stdin', chunk: data });
@@ -449,7 +474,9 @@ export async function terminalClose(
 export function overwriteTargets(line: string): string[] {
   const unquote = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2');
   const targets: string[] = [];
-  for (const match of line.matchAll(/(?:^|[^<>&0-9])>(?![>&|])\s*("[^"]+"|'[^']+'|[^\s;&|<>()]+)/g)) targets.push(unquote(match[1]!));
+  // "2>" and "&>" write files too; ">|" forces an overwrite; ">&file" writes a file, ">&1" does not.
+  for (const match of line.matchAll(/(?:^|[^<>])>(?![>&])\|?\s*("[^"]+"|'[^']+'|[^\s;&|<>()]+)/g)) targets.push(unquote(match[1]!));
+  for (const match of line.matchAll(/(?:^|[^<>])>&\s*(?![\d-])("[^"]+"|'[^']+'|[^\s;&|<>()]+)/g)) targets.push(unquote(match[1]!));
   for (const match of line.matchAll(/\btee\s+((?:-[a-zA-Z-]+\s+)*)("[^"]+"|'[^']+'|[^\s;&|<>()-][^\s;&|<>()]*)/g)) {
     if (!/(^|\s)-(a|-append)\b/.test(match[1] ?? '')) targets.push(unquote(match[2]!));
   }
@@ -464,8 +491,10 @@ export function overwriteTargets(line: string): string[] {
 async function unreadOverwrites(line: string, cwd: string, ctx: CodeAgentContext): Promise<string[]> {
   const found: string[] = [];
   for (const target of overwriteTargets(line)) {
-    if (/^[$~]|^\/dev\//.test(target)) continue;
-    const abs = path.resolve(cwd, target);
+    // "~/x" writes under the home folder: expand it so the project check sees the real path.
+    const expanded = target.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, target.slice(2)) : target;
+    if (/^[$~`]|^\/dev\//.test(expanded)) continue;
+    const abs = path.resolve(cwd, expanded);
     if (!isInsideRoot(ctx.root, abs)) continue;
     const rel = path.relative(ctx.root, abs).split(path.sep).join('/');
     if (ctx.readFiles.has(rel) || ctx.ledger.has(rel)) continue;
