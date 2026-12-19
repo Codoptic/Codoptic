@@ -124,7 +124,12 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
       prompt: typeof followUp.prompt === 'function' ? followUp.prompt(root) : followUp.prompt,
     })),
   ];
-  for (const turn of turnList) {
+  // A headless run has no one to answer a question, so a run that stops on one gets one nudge to proceed (G1 re-prompt).
+  // The attempt still counts, and the question stays recorded in askedUser.
+  let nudged = false;
+  for (let index = 0; index < turnList.length; index += 1) {
+    const turn = turnList[index]!;
+    const askedAtStart = askedUser;
     history.push({ role: 'user', content: turn.prompt });
     const body: AgentRequestBody = {
       sessionId,
@@ -180,6 +185,13 @@ async function runTask(task: BenchTask, attempt: number, baseUrl: string, creds:
     history.push({ role: 'assistant', content: result.text.slice(-4_000) || '(no reply)' });
     // A failed turn ends the session: a later turn cannot build on work that never finished. Grading decides.
     if (stop.startsWith('agent_error') || stop === 'run.failed' || stop === 'run.cancelled') break;
+    if (askedUser && !askedAtStart && !nudged && index === turnList.length - 1) {
+      nudged = true;
+      turnList.push({
+        mode: task.mode,
+        prompt: 'Nobody will answer questions in this run. Choose the most reasonable option from the task and carry on to the end. Do not ask again.',
+      });
+    }
   }
   const run: BenchRun = { text: texts.join('\n'), tools, changedFiles: changedFiles(root), askedUser, verdict };
   let grade: Grade;

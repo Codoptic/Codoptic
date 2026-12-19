@@ -86,7 +86,7 @@ Real-model part (LH-1 to LH-4 in the benchmark spec): **not run.** Its threshold
 
 | Gate | Status | Evidence |
 |---|---|---|
-| G1 Reliability | **Not green.** Codoptic passed 13 of 13 on `e3fd1d8` (one attempt per task) and 13 of 13 on `29b684f` (three tasks rerun after a token error at server start). The bar is 5 of 5 repeats per task, which has not been run. | [agent-bench.md](agent-bench.md) `main-e3fd1d8-frcode`, `main-29b684f-frcode` |
+| G1 Reliability | **Not green.** Latest full run `g1-2a19a3f` (fr-code, 16 tasks x 5, concurrency 3): 78 of 80 pass (97.5%), median 156 s, mean 13.1 tool calls. Both failures are first attempts: `py-traceback#1` (agent_error: workspace locked by another run, started 07:08 UTC; not traced to this batch) and `terminal-long-build#1` (run completed, but `out/digest.txt` missing at the project root; root cause open). The 5-of-5 bar is not met. Earlier: 13 of 13 on `29b684f`. | agent-bench.md; `g1-2a19a3f.json` in the bench worktree |
 | G2 Coverage | **Not green.** Terminal-heavy and large-repository search have tasks. Long-session follow-up (`long-session-followup`) and plan-then-build (`plan-then-build`) have tasks, and the runner supports their follow-up turns. Both are unmeasured at the current commit. | agent-bench.md |
 | G3 No regression | **Not measured against a fixed baseline.** Edit-failure counts per task are in the bench logs (`editErr`); only rename-everywhere and from-scratch-cli recorded any on `29b684f`. | agent-bench.md |
 | G4 Budgets | **Not green.** Median wall time is 146 s across 13 tasks. `rename-everywhere` (560 s on `29b684f`) and `from-scratch-cli` (402 to 443 s) remain over their budgets. | agent-bench.md |
