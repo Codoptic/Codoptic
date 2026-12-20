@@ -402,3 +402,27 @@ describe('streamed tool calls cut off mid-arguments', () => {
     expect(final && final.type === 'final' ? final.turn.stopReason : null).toBe('tool_use');
   });
 });
+
+describe('a key rejected as invalid while streaming', () => {
+  it('names the variable to fix and goes on with the next key', async () => {
+    process.env.FREE_ROUTER_API_KEY_1 = 'sk-fr-dead';
+    process.env.FREE_ROUTER_API_KEY_2 = 'sk-fr-live';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const auth = (init.headers as Record<string, string>).Authorization;
+        if (auth === 'Bearer sk-fr-dead') return new Response('{"error":{"message":"invalid api key"}}', { status: 401 });
+        return sseResponse([frame({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }), 'data: [DONE]\n\n']);
+      }),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const provider = new FreeRouterProvider({ apiKey: '' });
+    const events = await collect(provider.chatWithToolsStream({ model: 'm', messages: [{ role: 'user', content: 'hi' }], tools: [] } as never));
+    const status = events.find((e) => e.type === 'status') as { message: string } | undefined;
+    expect(status?.message).toMatch(/^FREE_ROUTER_API_KEY_1 was rejected as invalid .*replace or remove it/);
+    expect(status?.message).not.toContain('sk-fr-dead');
+    expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'ok' } });
+    expect(warn.mock.calls.some(([line]) => /FREE_ROUTER_API_KEY_1 \(freerouter\) was rejected as invalid/.test(String(line)))).toBe(true);
+    warn.mockRestore();
+  });
+});
