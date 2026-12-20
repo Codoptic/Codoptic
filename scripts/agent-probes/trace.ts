@@ -14,6 +14,11 @@ export interface Frame {
 }
 
 /** Steps the runtime emits as tool events before the model's first turn; not model tool calls. */
+/** A step the runtime runs for itself (the saved plan, context loading) has an id from its own `emitTool`: `tool:<time>:<name>:<salt>`. */
+export function isRuntimeStep(event: { toolCallId?: unknown }): boolean {
+  return typeof event.toolCallId === 'string' && event.toolCallId.startsWith('tool:');
+}
+
 export const INTERNAL_STEPS: ReadonlySet<string> = new Set([
   'classify_task',
   'load_project_rules',
@@ -109,7 +114,7 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
     }
     if (event.type === 'tool_start') {
       const tool = String(event.tool);
-      if (INTERNAL_STEPS.has(tool)) continue;
+      if (INTERNAL_STEPS.has(tool) || isRuntimeStep(event as { toolCallId?: unknown })) continue;
       const input = (event.input ?? {}) as Record<string, unknown>;
       step += 1;
       toolNames.push(tool);
@@ -134,7 +139,7 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
     }
     if (event.type === 'tool_result') {
       const tool = String(event.tool);
-      if (INTERNAL_STEPS.has(tool)) continue;
+      if (INTERNAL_STEPS.has(tool) || isRuntimeStep(event as { toolCallId?: unknown })) continue;
       const started = pending.shift();
       const input = started?.tool === tool ? started.input : {};
       const output = String(event.output ?? '');

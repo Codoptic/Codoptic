@@ -136,3 +136,23 @@ describe('parseExitCode', () => {
     expect(parseExitCode('Exit code 0 · 1s\n$ echo\nExit code 5')).toBe(0);
   });
 });
+
+describe('steps the runtime runs for itself are not the model\'s tool calls', () => {
+  it('a write_plan_artifact the runtime emits to save the plan does not count as a second call', () => {
+    const modelStart: Frame = { t: 1, event: { type: 'tool_start', toolCallId: 'call-7f6a8c0c-8fec', tool: 'write_plan_artifact', input: { planMarkdown: '## Plan' } } };
+    const modelDone: Frame = { t: 2, event: { type: 'tool_result', toolCallId: 'call-7f6a8c0c-8fec', tool: 'write_plan_artifact', output: 'Plan artifact recorded.' } };
+    const runtimeStart: Frame = { t: 3, event: { type: 'tool_start', toolCallId: 'tool:1797736086215:write_plan_artifact:5syb', tool: 'write_plan_artifact', input: { inspectedFiles: ['a.mjs'] } } };
+    const runtimeDone: Frame = { t: 4, event: { type: 'tool_result', toolCallId: 'tool:1797736086215:write_plan_artifact:5syb', tool: 'write_plan_artifact', output: { filePath: '.agent/plans/x.md' } } };
+    const metrics = analyzeTrace([modelStart, modelDone, runtimeStart, runtimeDone]);
+    expect(metrics.toolNames).toEqual(['write_plan_artifact']);
+  });
+
+  it('a call whose id comes from the provider still counts, whatever the name', () => {
+    const frames: Frame[] = [
+      { t: 1, event: { type: 'tool_start', toolCallId: 'toolu_01A', tool: 'read_file', input: { path: 'a' } } },
+      { t: 2, event: { type: 'tool_start', toolCallId: 'call_9', tool: 'read_file', input: { path: 'b' } } },
+    ];
+    expect(analyzeTrace(frames).toolNames).toEqual(['read_file', 'read_file']);
+  });
+});
+
