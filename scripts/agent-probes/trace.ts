@@ -139,6 +139,12 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
   let step = 0;
 
   for (const { t, event } of frames) {
+    // After the runtime compacts the thread the model has lost what it read: reading it again is needed, not a repeat.
+    if (event.type === 'structured_event' && (event.event as { type?: string } | undefined)?.type === 'context.compacted') {
+      readsSince.clear();
+      lastCallKey = '';
+      continue;
+    }
     if (event.type === 'text_delta') {
       if (ttftMs === null) ttftMs = t;
       answer += String(event.delta ?? '');

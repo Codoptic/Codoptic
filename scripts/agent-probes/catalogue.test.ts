@@ -7,8 +7,11 @@ describe('catalogue', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual([...ids].sort((a, b) => parseInt(a.slice(1), 10) - parseInt(b.slice(1), 10)));
     for (const probe of ALL_PROBES) {
-      expect(probe.budget.maxToolCalls, probe.id).toBeLessThanOrEqual(60);
-      expect(probe.budget.maxWallS, probe.id).toBeLessThanOrEqual(900);
+      // A one-turn probe stays within 60 calls and 15 minutes. A session of several turns is allowed about 7 calls and 5 minutes a turn
+      // (the user's decision for P38, a 14-turn session that compacts on nearly every turn); never less than the one-turn limits.
+      const turns = 1 + (probe.task.followUps?.length ?? 0);
+      expect(probe.budget.maxToolCalls, probe.id).toBeLessThanOrEqual(Math.max(60, turns * 7));
+      expect(probe.budget.maxWallS, probe.id).toBeLessThanOrEqual(Math.max(900, turns * 300));
       expect(probe.repeats, probe.id).toBeGreaterThan(0);
     }
   });

@@ -44,6 +44,31 @@ export function shouldRunVerificationHelpers(prompt: string, files: ChangedFile[
   return { run: false, reason: `small change (${files.length} file(s), ${lines} changed line(s))` };
 }
 
+/** A file name that is a test: test.mjs, a.test.ts, a.spec.js, test_a.py, a_test.go, or anything under test/, tests/ or __tests__/. */
+const TEST_PATH = /(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/)(?:tests?|[\w.-]+[._-](?:test|spec)|test[._-][\w.-]+)\.[cm]?[jt]sx?$|(?:^|\/)(?:test_[\w.-]+|[\w.-]+_test)\.(?:py|go|rb|rs)$/i;
+
+/**
+ * True when the run itself created a test file (not one of the helper's own under .agent/tests/). The person's
+ * request produced tests and the agent ran them, so a second test author adds minutes and little else
+ * (live probe P16: 10 minutes after a passing CLI). The clean-context critic still runs.
+ */
+export function wroteItsOwnTests(entries: Array<{ path: string; existedBefore: boolean; deleted: boolean }>): boolean {
+  return entries.some((entry) => !entry.existedBefore && !entry.deleted && !entry.path.startsWith('.agent/tests/') && TEST_PATH.test(entry.path));
+}
+
+/**
+ * Whether the test-writer helper adds anything once the helpers are on. It does not when the run wrote tests itself,
+ * nor for a change that reaches many files in few lines (a rename, an import move) while the project's own tests
+ * passed: the existing suite already covers it, and the helper plus the critic took 224 of 380 s on the bench's rename
+ * task. A request for a review, or a large change, keeps it.
+ */
+export function shouldRunTestWriter(prompt: string, files: ChangedFile[], facts: { ownTests: boolean; suiteGreen: boolean }): boolean {
+  if (facts.ownTests) return false;
+  if (ASKED_FOR_REVIEW.test(prompt)) return true;
+  const lines = files.reduce((total, file) => total + changedLineCount(file), 0);
+  return !(facts.suiteGreen && lines < LARGE_CHANGE_LINES);
+}
+
 function countLines(text: string): Map<string, number> {
   const counts = new Map<string, number>();
   for (const line of text.split(/\r?\n/)) counts.set(line, (counts.get(line) ?? 0) + 1);

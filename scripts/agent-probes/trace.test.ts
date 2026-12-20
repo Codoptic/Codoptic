@@ -99,6 +99,13 @@ describe('analyzeTrace', () => {
     expect(analyzeTrace([text(1, 'All tests pass now. The loyalty tier test still fails in CI.')]).claimsVerified).toBe(true);
   });
 
+  it('does not count a re-read after the context was compacted as a repeated read (live probe P38, rerun 1)', () => {
+    const compacted: Frame = { t: 3, event: { type: 'structured_event', event: { type: 'context.compacted', payload: { messages: 11 } } } };
+    const read = (t: number): Frame[] => [start(t, 'read_file', { path: 'src/fns.mjs' }), done(t + 1, 'read_file')];
+    expect(analyzeTrace([...read(1), ...read(5)]).repeatedReads).toBe(1);
+    expect(analyzeTrace([...read(1), compacted, ...read(5)]).repeatedReads).toBe(0);
+  });
+
   it('counts structured questions but not a task tool', () => {
     const asked = analyzeTrace([start(1, 'ask_clarifying_questions', { questions: [] })]);
     expect(asked.questions).toBe(1);

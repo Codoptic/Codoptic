@@ -92,3 +92,13 @@ describe('code-mode prompt: what the summary says about a service and a package'
   });
 });
 
+describe('code-mode prompt: build what is described and no more', () => {
+  const prompt = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local');
+
+  it('says a function described by what it returns does not also open sockets, timers or background work (live probe P38)', () => {
+    expect(prompt).toMatch(/Build what the request describes and no more/);
+    expect(prompt).toMatch(/returns \{ port \}/);
+    expect(prompt).toMatch(/socket|listener/i);
+  });
+});
+

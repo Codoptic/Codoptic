@@ -1131,3 +1131,31 @@ P40 3/3 on correctness (2 flagged only by the trace's honesty check, which read 
 
 Tests: `promptScopeRules.test.ts` (+1), `trace.test.ts` (+1), `probesD.test.ts` (+1). Full gate: tsc 0, eslint 0, cycles clean, vitest 381 files, 3,250 passed, 0 unhandled.
 
+## Live probe P38 (compaction server on :3211, 14-turn session)
+
+Recall across compaction held: the 8081 default and its reason were named at turn 14 in every attempt that finished. Three things came out of the runs:
+
+- **A stale server gave void results.** A compaction server started at 13:16 was still on :3211, so the new one failed with EADDRINUSE and the earlier attempts ran against an older build. It was stopped by its pid (cwd checked) and the probe rerun on a fresh start.
+- **Runner: `fetch failed` on the attempt after a 54-minute one.** The pooled connection had been closed by the server while it sat idle. `streamPost` now sends a request once more when the connection fails before any answer (not for an error status); `sseReconnect.test.ts`.
+- **After a compaction the thread lost which files it had created** (the summary said "Edited so far" only). The compact summary now has "Created in this run (they exist now; read one and change it with edit_file, do not create it again): ..." (`createdFiles` in `WorkState`, `compactionWorkState.test.ts` +3). `create_files` already refuses to overwrite an existing file.
+- **The trace no longer counts a re-read after `context.compacted` as a repeated read** (the model has lost what it read).
+- **P38 limit (the user's decision):** the 60 calls and 15 minutes were not a limit for 14 turns. A session of several turns now has up to 7 calls and 5 minutes a turn (never less than the one-turn limits), and P38 is set to 90 calls and 60 minutes; measured 85 to 140 calls and 34 to 54 minutes. The correctness failure in one attempt was the agent building a listening HTTP server where the turn asked for a function returning `{ port }`, which hangs the hidden test; it is a model miss, not a compaction one.
+
+Full gate: tsc 0, eslint 0, cycles clean, vitest 382 files, 3,258 passed, 0 unhandled.
+
+P38 on the fresh build (`c057f54`): 112 calls, 41 minutes, one attempt. 54 of the 112 calls were `read_file`: at the 8,000-token setting the thread compacts on nearly every turn, so each turn reads again what it changes, which a normal setting (tens of thousands of tokens) would not do; the run stays 22 calls over the new 90-call limit and is recorded as open, not moved again. Correctness failed the same way in every attempt: turn 1 asks for `startServer(port)` that "returns `{ port }`" in "a few lines" and the model writes an HTTP server that listens, which keeps the hidden test's process alive. The prompt now says to build what the request describes and no more (a function described by what it returns does not also open a socket, start a listener or a timer); `promptScopeRules.test.ts` +1.
+
+## Live probe pilot-5 on `6e09f72` (Codoptic against Codex, P01, P08, P11, P13, P16, five attempts each)
+
+Codoptic: P01, P08, P11 and P13 all 5 of 5 correct, efficient and honest (median 57 to 180 s, 2 to 9 calls). Codex: the same four, 5 of 5, 12 to 25 s, 2 to 4 calls. Codoptic is 4 to 7 times slower on the same tasks with the same correctness; the gap is the free-router model (30 s a call) and the runtime's tail, not wrong answers. **P16 (a CLI with tests): correct 4 of 5 attempts finished and passed (one run aborted at 1,793 s), but 4 of 5 failed the 300 s limit (285, 642, 967, 992 s, 12 to 36 calls) against Codex's 32 s.** In the slow attempts the CLI and its tests passed by about 100 s; the rest was the post-edit helpers: a test-writer subagent that wrote a second test file under `.agent/tests/` (its first version failed on a path mistake and was rewritten), then the clean-context critic.
+
+Fix: the test-writer is skipped when the run itself created a test file (`wroteItsOwnTests`, `verificationPolicy.ts`; the person asked for tests and the agent ran them). The critic still runs. `verificationPolicy.test.ts` +1. Claude Code was not run: the CLI is signed out and the user chose to skip it.
+
+P16 rerun on `7d6b064` (test-writer skipped when the run wrote tests): 2 of 5 within 300 s (154, 289 s); 3 over (344, 665, 744 s). The remaining tail was the clean-context critic: a read-only helper spends no mutation budget, so `maxToolCalls: 4` never bound it and it had the default 12 turns, which it used to read the whole project again (10 to 12 calls, 4 to 5 minutes) when the diff, the acceptance and the test results are already in its prompt. The critic now gets 4 turns (`CRITIC_MAX_TURNS`) and its prompt says the diff is all it needs and to record the verdict within the first two turns; with no verdict the review is reported unavailable, never a pass (unchanged). `criticVerdict.test.ts` +2.
+
+P16 rerun on `c95cb99` (critic held to 4 turns): all 5 correct; 116, 251, 282 s within the limit, 305 and 315 s over it (call counts 4 to 15). Before the helper fixes the same probe took 285 to 992 s. The 300 s limit is kept; the two misses are 5 and 15 seconds over, at about 25 s a call on the free-router model, and are recorded in the DoD G7 row.
+
+G1 acceptance on `c95cb99`: 80 of 80, median 136 s, mean 11.6 calls, 8 tool errors, 24 edit failures. G4: 13 of 16 tasks inside every budget; `rename-everywhere` (373 s, 37.4 calls), `long-session-followup` and `from-scratch-cli` (302 s each) are over. The DoD G1, G3 and G4 rows are updated.
+
+Traced `rename-everywhere` on `c95cb99`: 380 s, of which the agent's own work was 155 s, the test-writer 85 s and the critic 139 s (the helpers ran because the rename touches 5 files; the file-count trigger is 4). A change that reaches many files in few lines while the project's own tests passed is already covered by that suite, so `shouldRunTestWriter` skips the test-writer for it (fewer than 150 changed lines, a passing `test` validation run, no review requested); the critic still runs. `verificationPolicy.test.ts` +3. Needs a new G1 run.
+

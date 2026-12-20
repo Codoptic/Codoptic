@@ -77,12 +77,19 @@ async function streamPost(url: string, body: unknown, sink: Sink, options: RunOp
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 240_000);
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      // Headless: no reattach, so a killed client's run is cancelled after the server's lease and frees its slot.
-      headers: authHeaders({ 'Content-Type': 'application/json', 'x-codoptic-client': 'headless' }),
-      body: JSON.stringify(body),
-      signal: controller.signal,
+    const send = () =>
+      fetch(url, {
+        method: 'POST',
+        // Headless: no reattach, so a killed client's run is cancelled after the server's lease and frees its slot.
+        headers: authHeaders({ 'Content-Type': 'application/json', 'x-codoptic-client': 'headless' }),
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    // A pooled connection the server closed while it sat idle fails with "fetch failed" before anything is answered (live probe P38, the
+    // attempt after a 54-minute one). One more send opens a new connection. An answer with an error status is not retried.
+    const res = await send().catch((error: unknown) => {
+      if (controller.signal.aborted || !(error instanceof TypeError)) throw error;
+      return send();
     });
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '');
