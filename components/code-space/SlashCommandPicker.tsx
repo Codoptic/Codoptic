@@ -53,7 +53,12 @@ export function SlashCommandPicker({ commands, query, onPick, onDismiss }: Slash
 
   return (
     <div role="listbox" aria-label="Slash commands" className="mb-2 flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-xl border border-[#30363d] bg-[#161b22] p-1 font-sans text-[12px] leading-5 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
-      {matches.length === 0 ? <div className="px-2 py-1.5 text-[#8e8e93]">No matching commands</div> : null}
+      {matches.length === 0 && commands.length === 0 ? (
+        <div className="px-2 py-1.5 text-[#8e8e93]">
+          No custom commands for this project. Add prompt files in .codoptic/commands/ (commands from the repository load once you trust the workspace).
+        </div>
+      ) : null}
+      {matches.length === 0 && commands.length > 0 ? <div className="px-2 py-1.5 text-[#8e8e93]">No matching commands</div> : null}
       {matches.map((command, position) => (
         <div
           key={`${command.origin}:${command.name}`}

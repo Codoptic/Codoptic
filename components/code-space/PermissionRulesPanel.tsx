@@ -19,7 +19,7 @@ const EFFECTS: Array<{ effect: RuleEffect; heading: string }> = [
  * The project's allow, ask and deny rules for the Code Space agent. Lists them by effect, lets the person remove
  * one, and adds a new one through the same routes the agent is held to. Server refusals are shown as they are.
  */
-export function PermissionRulesPanel({ projectId }: { projectId: string | null }) {
+export function PermissionRulesPanel({ rootPath }: { rootPath: string | null }) {
   const [rules, setRules] = useState<PermissionRuleSet | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,10 +30,10 @@ export function PermissionRulesPanel({ projectId }: { projectId: string | null }
   useEffect(() => {
     setRules(null);
     setError(null);
-    if (!projectId) return;
+    if (!rootPath) return;
     let cancelled = false;
     setLoading(true);
-    void fetchRules(projectId).then((outcome) => {
+    void fetchRules(rootPath).then((outcome) => {
       if (cancelled) return;
       if (outcome.ok) setRules(outcome.rules);
       else setError(outcome.error);
@@ -42,7 +42,7 @@ export function PermissionRulesPanel({ projectId }: { projectId: string | null }
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [rootPath]);
 
   const runChange = useCallback(
     async (change: () => Promise<{ ok: true; rules: PermissionRuleSet } | { ok: false; error: string }>) => {
@@ -57,7 +57,7 @@ export function PermissionRulesPanel({ projectId }: { projectId: string | null }
     [],
   );
 
-  if (!projectId) {
+  if (!rootPath) {
     return (
       <div role="region" aria-label="Permission rules" className="font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
         Open a project to see its permission rules.
@@ -69,7 +69,7 @@ export function PermissionRulesPanel({ projectId }: { projectId: string | null }
     event.preventDefault();
     const rule = draft.trim();
     if (!rule || busy) return;
-    const added = await runChange(() => addRule(projectId, effect, rule));
+    const added = await runChange(() => addRule(rootPath, effect, rule));
     if (added) setDraft('');
   };
 
@@ -97,7 +97,7 @@ export function PermissionRulesPanel({ projectId }: { projectId: string | null }
                           type="button"
                           aria-label={`Remove ${groupEffect} rule ${rule}`}
                           disabled={busy}
-                          onClick={() => void runChange(() => removeRule(projectId, groupEffect, rule))}
+                          onClick={() => void runChange(() => removeRule(rootPath, groupEffect, rule))}
                           className="ml-auto shrink-0 rounded-md border border-[#30363d] px-2 py-0.5 text-[12px] font-medium text-[#8e8e93] hover:bg-[#21262d] disabled:opacity-40"
                         >
                           Remove

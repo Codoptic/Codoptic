@@ -421,7 +421,10 @@ export function AgentPanel({
   const slashRootRequested = useRef<string | null>(null);
   const slashText = slashQuery(prompt);
   const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : [];
-  const showSlashPicker = slashText !== null && dismissedSlashPrompt !== prompt && filterCommands(slashCommands, slashText).length > 0;
+  // Shown once the list has loaded: with matches, or (for a bare "/") to say there are none and why.
+  const slashLoaded = slashCatalog !== null && slashCatalog.rootPath === projectRootPath;
+  const showSlashPicker =
+    slashText !== null && dismissedSlashPrompt !== prompt && slashLoaded && (filterCommands(slashCommands, slashText).length > 0 || slashText === '');
 
   // Load the project's commands once per root, the first time a slash starts the prompt.
   useEffect(() => {
@@ -864,7 +867,7 @@ export function AgentPanel({
         </div>
       ) : null}
       <ActiveRunsNotice variant="always" />
-      <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel projectId={session?.projectId ?? null} /></CollapsibleSection>
+      <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
         {showSlashPicker ? (
           <SlashCommandPicker

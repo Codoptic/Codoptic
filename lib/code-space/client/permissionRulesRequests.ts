@@ -14,9 +14,8 @@ type Fetcher = (input: RequestInfo | URL, init?: FetchWithTimeoutInit) => Promis
 
 const TIMEOUT_MS = 10_000;
 
-function rulesUrl(projectId: string): string {
-  return `/api/code-space/projects/${encodeURIComponent(projectId)}/permissions`;
-}
+// The browser names the project's folder: its own project ids are not server records. See app/api/code-space/permission-rules.
+const RULES_URL = '/api/code-space/permission-rules';
 
 async function describeFailure(response: Response, fallback: string): Promise<string> {
   try {
@@ -37,12 +36,13 @@ function readRules(payload: unknown): PermissionRuleSet | null {
 
 async function send(
   fetcher: Fetcher,
-  projectId: string,
+  rootPath: string,
   init: FetchWithTimeoutInit,
   fallback: string,
 ): Promise<PermissionRulesOutcome> {
+  const url = init.method === 'GET' ? `${RULES_URL}?rootPath=${encodeURIComponent(rootPath)}` : RULES_URL;
   try {
-    const response = await fetcher(rulesUrl(projectId), { timeoutMs: TIMEOUT_MS, ...init });
+    const response = await fetcher(url, { timeoutMs: TIMEOUT_MS, ...init });
     if (!response.ok) return { ok: false, error: await describeFailure(response, fallback) };
     const rules = readRules(await response.json());
     if (!rules) return { ok: false, error: `${fallback}: the server sent no rules.` };
@@ -52,27 +52,27 @@ async function send(
   }
 }
 
-/** The project's permission rules. Resolves ok=false (never throws) so the panel can show the error. */
-export function fetchRules(projectId: string, fetcher: Fetcher = fetchWithTimeout): Promise<PermissionRulesOutcome> {
-  return send(fetcher, projectId, { method: 'GET' }, 'Could not load the permission rules');
+/** The permission rules of the project in a folder. Resolves ok=false (never throws) so the panel can show the error. */
+export function fetchRules(rootPath: string, fetcher: Fetcher = fetchWithTimeout): Promise<PermissionRulesOutcome> {
+  return send(fetcher, rootPath, { method: 'GET' }, 'Could not load the permission rules');
 }
 
 /** Add one rule to one list. */
-export function addRule(projectId: string, effect: RuleEffect, rule: string, fetcher: Fetcher = fetchWithTimeout): Promise<PermissionRulesOutcome> {
+export function addRule(rootPath: string, effect: RuleEffect, rule: string, fetcher: Fetcher = fetchWithTimeout): Promise<PermissionRulesOutcome> {
   return send(
     fetcher,
-    projectId,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effect, rule }) },
+    rootPath,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rootPath, effect, rule }) },
     'The rule could not be added',
   );
 }
 
 /** Remove one rule from one list. */
-export function removeRule(projectId: string, effect: RuleEffect, rule: string, fetcher: Fetcher = fetchWithTimeout): Promise<PermissionRulesOutcome> {
+export function removeRule(rootPath: string, effect: RuleEffect, rule: string, fetcher: Fetcher = fetchWithTimeout): Promise<PermissionRulesOutcome> {
   return send(
     fetcher,
-    projectId,
-    { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effect, rule }) },
+    rootPath,
+    { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rootPath, effect, rule }) },
     'The rule could not be removed',
   );
 }

@@ -171,6 +171,28 @@ describe('AgentPanel', () => {
     expect(buildButton?.textContent).toContain('Build');
   });
 
+  it('loads the permission rules for the open project folder, whatever the session project id is', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ rules: { allow: [], ask: [], deny: [] } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const session = { ...createSession(), projectId: undefined } as unknown as ReturnType<typeof createSession>;
+      const { container } = renderPanel(vi.fn(), { session, projectRootPath: '/work/proj-open' });
+      const header = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Permission rules'));
+      await act(async () => {
+        header?.click();
+      });
+      // Let the rules request and its state update finish inside act, before the environment goes away.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const urls = fetchMock.mock.calls.map((call) => String((call as unknown as [string])[0]));
+      expect(urls.some((url) => url.includes('/api/code-space/permission-rules?rootPath=%2Fwork%2Fproj-open'))).toBe(true);
+      expect(container.textContent).not.toMatch(/Open a project to see its permission rules/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('renders icon-only planner shortcuts with hover labels', () => {
     const { container } = renderPanel();
     const buttons = Array.from(container.querySelectorAll('button'));

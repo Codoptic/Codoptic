@@ -125,4 +125,18 @@ describe('SlashCommandPicker', () => {
     expect(passThrough).toHaveBeenCalledTimes(1);
     document.removeEventListener('keydown', passThrough);
   });
+
+  it('explains an empty list instead of showing nothing', async () => {
+    const { rendered } = await renderPicker({ commands: [], query: '' });
+    expect(rendered.textContent).toMatch(/No custom commands for this project/);
+    expect(rendered.textContent).toMatch(/\.codoptic\/commands/);
+    expect(rendered.textContent).toMatch(/trust/i);
+    expect(options()).toHaveLength(0);
+  });
+
+  it('keeps "No matching commands" for a project that has commands but none match', async () => {
+    const { rendered } = await renderPicker({ query: 'zzz' });
+    expect(rendered.textContent).toMatch(/No matching commands/);
+    expect(rendered.textContent).not.toMatch(/No custom commands/);
+  });
 });

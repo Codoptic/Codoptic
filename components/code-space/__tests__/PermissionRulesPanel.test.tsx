@@ -9,7 +9,9 @@ import { PermissionRulesPanel } from '../PermissionRulesPanel';
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
-const URL_FOR_PROJECT = '/api/code-space/projects/project-1/permissions';
+const ROOT = '/work/project-1';
+const GET_URL = `/api/code-space/permission-rules?rootPath=${encodeURIComponent(ROOT)}`;
+const CHANGE_URL = '/api/code-space/permission-rules';
 const RULES = {
   allow: ['Bash(git status)'],
   ask: ['edit_file(src/**)'],
@@ -20,12 +22,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-async function renderPanel(projectId: string | null) {
+async function renderPanel(rootPath: string | null) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root?.render(<PermissionRulesPanel projectId={projectId} />);
+    root?.render(<PermissionRulesPanel rootPath={rootPath} />);
   });
   return container;
 }
@@ -57,10 +59,10 @@ describe('PermissionRulesPanel', () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ rules: RULES }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const rendered = await renderPanel('project-1');
+    const rendered = await renderPanel(ROOT);
 
     expect(rendered.querySelector('[role="region"][aria-label="Permission rules"]')).not.toBeNull();
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(URL_FOR_PROJECT);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(GET_URL);
     expect(group('Allow rules')?.textContent).toContain('Bash(git status)');
     expect(group('Ask rules')?.textContent).toContain('edit_file(src/**)');
     expect(group('Deny rules')?.textContent).toContain('Bash(rm -rf:*)');
@@ -76,7 +78,7 @@ describe('PermissionRulesPanel', () => {
       .mockResolvedValueOnce(jsonResponse({ rules: afterAdd }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const rendered = await renderPanel('project-1');
+    const rendered = await renderPanel(ROOT);
     const select = rendered.querySelector('select') as HTMLSelectElement;
     const input = rendered.querySelector('input[type="text"]') as HTMLInputElement;
     await act(async () => {
@@ -88,9 +90,9 @@ describe('PermissionRulesPanel', () => {
     });
 
     const [addUrl, addInit] = fetchMock.mock.calls[1] ?? [];
-    expect(addUrl).toBe(URL_FOR_PROJECT);
+    expect(addUrl).toBe(CHANGE_URL);
     expect(addInit).toMatchObject({ method: 'POST' });
-    expect(JSON.parse(String((addInit as RequestInit).body))).toEqual({ effect: 'ask', rule: 'edit_file(docs/**)' });
+    expect(JSON.parse(String((addInit as RequestInit).body))).toEqual({ rootPath: ROOT, effect: 'ask', rule: 'edit_file(docs/**)' });
     expect(group('Ask rules')?.textContent).toContain('edit_file(docs/**)');
   });
 
@@ -102,15 +104,15 @@ describe('PermissionRulesPanel', () => {
       .mockResolvedValueOnce(jsonResponse({ rules: afterRemove }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await renderPanel('project-1');
+    await renderPanel(ROOT);
     await act(async () => {
       findButton('Remove deny rule Bash(rm -rf:*)')?.click();
     });
 
     const [removeUrl, removeInit] = fetchMock.mock.calls[1] ?? [];
-    expect(removeUrl).toBe(URL_FOR_PROJECT);
+    expect(removeUrl).toBe(CHANGE_URL);
     expect(removeInit).toMatchObject({ method: 'DELETE' });
-    expect(JSON.parse(String((removeInit as RequestInit).body))).toEqual({ effect: 'deny', rule: 'Bash(rm -rf:*)' });
+    expect(JSON.parse(String((removeInit as RequestInit).body))).toEqual({ rootPath: ROOT, effect: 'deny', rule: 'Bash(rm -rf:*)' });
     expect(findButton('Remove deny rule Bash(rm -rf:*)')).toBeUndefined();
     expect(group('Deny rules')?.textContent).toContain('No deny rules');
   });
@@ -123,7 +125,7 @@ describe('PermissionRulesPanel', () => {
       .mockResolvedValueOnce(jsonResponse({ error: message }, 400));
     vi.stubGlobal('fetch', fetchMock);
 
-    const rendered = await renderPanel('project-1');
+    const rendered = await renderPanel(ROOT);
     const input = rendered.querySelector('input[type="text"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(input, 'not a rule (');
@@ -139,7 +141,7 @@ describe('PermissionRulesPanel', () => {
   it('shows an empty state for each group when there are no rules', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ rules: { allow: [], ask: [], deny: [] } })));
 
-    const rendered = await renderPanel('project-1');
+    const rendered = await renderPanel(ROOT);
 
     expect(rendered.textContent).toContain('No allow rules');
     expect(rendered.textContent).toContain('No ask rules');
