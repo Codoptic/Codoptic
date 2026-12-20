@@ -84,6 +84,36 @@ describe('mission store', () => {
 
   it('rejects an id that could escape the mission folder', async () => {
     await expect(updateMission(root, '../escape', () => undefined)).rejects.toThrow(/mission id/);
+    for (const bad of ['', 'a/b', 'a\\b', '..', 'a\u0000b', 'tab\there', 'x'.repeat(257)]) {
+      expect(() => missionFile(root, bad)).toThrow(/mission id/);
+    }
+  });
+
+  // QA pass 3, QA-01: the browser names a session `session:<ms>:<rand>` (workspace/helpers.ts nowId). The colon failed
+  // the folder-name check, so every browser prompt in a session stopped with "Invalid mission id" before the model call.
+  it('accepts a browser session id with colons and keeps the raw id in the record (QA-01)', async () => {
+    const browserId = 'session:1797732539295:4mdmv6';
+    await updateMission(root, browserId, (m) => { m.goal = 'browser goal'; });
+    const loaded = await loadMission(root, browserId);
+    expect(loaded?.goal).toBe('browser goal');
+    expect(loaded?.id).toBe(browserId);
+    const file = missionFile(root, browserId);
+    expect(file.startsWith(stateDir)).toBe(true);
+    expect(path.basename(path.dirname(file))).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+
+  it('gives two ids that differ only in punctuation two separate records (QA-01)', async () => {
+    await updateMission(root, 'session:1:a', (m) => { m.goal = 'first'; });
+    await updateMission(root, 'session_1_a', (m) => { m.goal = 'second'; });
+    await updateMission(root, 'session.1.a', (m) => { m.goal = 'third'; });
+    expect(new Set([missionFile(root, 'session:1:a'), missionFile(root, 'session_1_a'), missionFile(root, 'session.1.a')]).size).toBe(3);
+    expect((await loadMission(root, 'session:1:a'))?.goal).toBe('first');
+    expect((await loadMission(root, 'session_1_a'))?.goal).toBe('second');
+    expect((await loadMission(root, 'session.1.a'))?.goal).toBe('third');
+  });
+
+  it('keeps the folder name of an id that was already safe, so existing records are still found (QA-01)', () => {
+    expect(path.basename(path.dirname(missionFile(root, 'sess-1')))).toBe('sess-1');
   });
 
   it('clips a long brief keeping its head and its tail, and says so', () => {

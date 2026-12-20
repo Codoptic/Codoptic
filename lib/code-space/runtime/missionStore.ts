@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '../projectStateDir';
@@ -18,7 +19,10 @@ import { withFileLock } from './fileLock';
 
 export const MISSION_GOAL_CHARS = 20_000;
 const LIST_CAP = 60;
-const MISSION_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/** A folder name a mission id may use as it is. */
+const SAFE_FOLDER = /^[A-Za-z0-9_-]{1,120}$/;
+/** Any printable ASCII character but a space; separators and `..` are refused separately. */
+const MISSION_ID_ALLOWED = /^[\x21-\x7e]{1,256}$/;
 
 export interface MissionBudget {
   turnsUsed: number;
@@ -83,9 +87,25 @@ export function clipEntry(text: string): string {
   return flat.length <= MISSION_ENTRY_CHARS ? flat : `${flat.slice(0, MISSION_ENTRY_CHARS - 1)}…`;
 }
 
+/**
+ * The folder a mission's record lives in. The mission id is the session id, and the browser names sessions
+ * `session:<ms>:<rand>` (QA pass 3, QA-01), so the id is not used as a folder name directly: an id that is already a
+ * safe folder name keeps it, so records written before this change are still found; any other id gets a readable
+ * stem plus a hash of the whole id, so two ids that differ only in punctuation never share a record. Ids with a path
+ * separator, `..`, a control character or a space, or longer than 256 characters, are refused outright.
+ */
+function missionFolder(missionId: string): string {
+  if (!MISSION_ID_ALLOWED.test(missionId) || missionId.includes('..') || /[\\/]/.test(missionId)) {
+    throw new Error(`Invalid mission id: ${JSON.stringify(missionId.slice(0, 40))}`);
+  }
+  if (SAFE_FOLDER.test(missionId)) return missionId;
+  const stem = missionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+  const digest = createHash('sha256').update(missionId).digest('hex').slice(0, 16);
+  return `${stem}-h${digest}`;
+}
+
 export function missionFile(projectRoot: string, missionId: string): string {
-  if (!MISSION_ID.test(missionId)) throw new Error(`Invalid mission id: ${missionId.slice(0, 40)}`);
-  return projectStatePath(projectRoot, 'missions', missionId, 'mission.json');
+  return projectStatePath(projectRoot, 'missions', missionFolder(missionId), 'mission.json');
 }
 
 /** Keeps the head and the tail of a long brief. A middle cut is marked, so the model knows the text was shortened. */
