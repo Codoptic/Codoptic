@@ -27,7 +27,7 @@ import { canonicalJson } from './pendingToolApproval';
 import { isHookTrusted } from './workspaceTrust';
 import { safeReadTextFile } from './repoMap';
 
-export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop'] as const;
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit', 'SessionStart'] as const;
 export type UserHookEvent = (typeof HOOK_EVENTS)[number];
 
 export interface UserHookDecision {
@@ -60,7 +60,7 @@ export interface UserHooksConfig {
  * The events the file declares that this version does not run. They are reported to the user at the start of a run,
  * so a configured guard that never runs is visible, not silent (audit H-01).
  */
-const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop'];
+const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'SessionStart'];
 export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
   return HOOK_EVENTS.filter((event) => !RUN_EVENTS.includes(event) && (config.hooks?.[event]?.length ?? 0) > 0);
 }
@@ -316,7 +316,7 @@ interface CommandResult {
   stderr: string;
 }
 
-function runShell(command: string, root: string, stdin: string, timeoutMs: number, event: UserHookEvent): Promise<CommandResult> {
+function runShell(command: string, root: string, stdin: string, timeoutMs: number, event: UserHookEvent, outputLimit: number = OUTPUT_LIMIT_BYTES): Promise<CommandResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -352,7 +352,7 @@ function runShell(command: string, root: string, stdin: string, timeoutMs: numbe
       finish({ code: null, timedOut: true, stdout, stderr });
     }, timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdout.length < OUTPUT_LIMIT_BYTES) stdout += chunk.toString('utf8');
+      if (stdout.length < outputLimit) stdout += chunk.toString('utf8');
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       if (stderr.length < OUTPUT_LIMIT_BYTES) stderr += chunk.toString('utf8');
@@ -524,4 +524,78 @@ export async function runStopHooks(
     }
   }
   return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };
+}
+
+/** What a UserPromptSubmit or SessionStart hook adds to a run, at most this many characters in all. */
+const PROMPT_CONTEXT_CHARS = 8_000;
+
+export interface PromptHookResult {
+  /** UserPromptSubmit only: a hook stopped the prompt before any model call. `reason` says why. */
+  block: boolean;
+  reason?: string;
+  /** What the hooks printed, joined. It is added to this run's task as context. */
+  context?: string;
+  /** A hook that could not run (failed, timed out, changed): shown to the user, and it does not hold the run. */
+  notice?: string;
+}
+
+/**
+ * Run the UserPromptSubmit commands when the person sends a prompt, or the SessionStart commands when a conversation begins
+ * (Claude Code parity). Plain text on a clean exit is added to the run as context; a JSON `{"decision":"block"}` or exit 2
+ * stops a UserPromptSubmit prompt (a SessionStart hook cannot stop anything: its exit 2 is a notice). Like a Stop hook, one
+ * that fails, times out or changed after trust never holds the run.
+ */
+export async function runPromptHooks(
+  config: UserHooksConfig | undefined,
+  event: 'UserPromptSubmit' | 'SessionStart',
+  call: { root: string; runId: string; prompt?: string; source?: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<PromptHookResult> {
+  const found = await hooksToRun(config, event, call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE(event)}; they did not run.` };
+  const input = capStdin(event, { prompt: (call.prompt ?? '').slice(0, 8_000), source: call.source, cwd: call.root, runId: call.runId }, { prompt: '', source: call.source, cwd: call.root, runId: call.runId });
+  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
+  const notices: string[] = [];
+  const parts: string[] = [];
+  let cut = false;
+  for (const entry of found.entries) {
+    const result = await runShell(entry.command, call.root, input, timeoutMs, event, PROMPT_CONTEXT_CHARS + 1);
+    if (result.timedOut) {
+      notices.push(`${event} hook timed out after ${Math.round(timeoutMs / 1000)} s, so it added nothing.`);
+    } else if (result.error) {
+      notices.push(`${event} hook could not start (${cleanText(result.error)}), so it added nothing.`);
+    } else if (result.code === 0) {
+      const decision = parseHookDecision(result.stdout);
+      if (decision?.decision === 'block') {
+        if (event === 'UserPromptSubmit') return { block: true, reason: decision.reason ?? 'A UserPromptSubmit hook stopped this prompt.' };
+        notices.push(`${event} hook answered "block", which a ${event} hook cannot do.`);
+      } else if (decision) {
+        // An "approve" decision carries no context.
+      } else {
+        const text = stripControl(result.stdout).trim();
+        if (text.length > PROMPT_CONTEXT_CHARS) cut = true;
+        if (text) parts.push(text.slice(0, PROMPT_CONTEXT_CHARS));
+      }
+    } else if (result.code === 2 && event === 'UserPromptSubmit') {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A UserPromptSubmit hook stopped this prompt.' };
+    } else if (result.code === 2) {
+      notices.push(`${event} hook exited with code 2: ${cleanText(result.stderr || result.stdout) || 'no reason given'}.`);
+    } else {
+      notices.push(`${event} hook exited with code ${result.code ?? 'unknown'}, so it added nothing.`);
+    }
+  }
+  let context = parts.join('\n');
+  if (context.length > PROMPT_CONTEXT_CHARS) {
+    context = context.slice(0, PROMPT_CONTEXT_CHARS);
+    cut = true;
+  }
+  if (cut) context += '\n[hook output cut]';
+  return { block: false, ...(context ? { context } : {}), ...(notices.length ? { notice: notices.join(' ') } : {}) };
+}
+
+/** Control characters out, newlines and tabs kept: hook output becomes prompt text, not a terminal line. */
+function stripControl(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
 }

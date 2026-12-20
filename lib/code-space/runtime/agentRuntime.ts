@@ -34,7 +34,7 @@ import { ensureAgentStateExcluded } from './localGitExclude';
 import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
-import { describeHooks, loadUserHooks, unrunHookEvents } from './userHooks';
+import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommand, userCommandsRoot } from './customCommands';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
@@ -126,7 +126,7 @@ export class AgentRuntime implements RuntimeHost {
       }
     })();
     const userText = slash ? slash.expanded : latestUserMessage.content;
-    const prompt =
+    let prompt =
       mode === 'plan'
         ? findOriginalPlanPrompt(request.messages, userText)
         : userText;
@@ -232,8 +232,25 @@ export class AgentRuntime implements RuntimeHost {
       }
       const notRun = unrunHookEvents(hooksAtStart);
       if (notRun.length) {
-        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version. PreToolUse, PostToolUse and Stop hooks run.` });
+        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version. PreToolUse, PostToolUse, Stop, UserPromptSubmit and SessionStart hooks run.` });
       }
+      // UserPromptSubmit runs on every prompt and SessionStart on the first one of a conversation (Claude Code parity). What they
+      // print is added to this run's task; a UserPromptSubmit block ends the run before any model call. Same trust as the other hooks.
+      const hookContext: string[] = [];
+      const firstPrompt = request.messages.filter((message) => message.role === 'user').length <= 1;
+      for (const event of firstPrompt ? (['SessionStart', 'UserPromptSubmit'] as const) : (['UserPromptSubmit'] as const)) {
+        const ran = await runPromptHooks(hooksAtStart, event, { root, runId, prompt: userText, source: 'startup' });
+        if (ran.notice) await emitRuntime('hook.notice', { event, message: ran.notice });
+        if (ran.block) {
+          const reason = ran.reason ?? 'no reason given';
+          await emitRuntime('hook.prompt_blocked', { event, reason });
+          await emitRuntime('run.cancelled', { status: 'cancelled', reason: 'hook', filesChanged: [] });
+          emit({ type: 'agent_done', summary: `A ${event} hook stopped this prompt before the agent ran: ${reason}`, filesChanged: [] });
+          return;
+        }
+        if (ran.context) hookContext.push(ran.context);
+      }
+      if (hookContext.length) prompt = `${prompt}\n\n[Context added by this project's hooks, which the person trusted]\n${hookContext.join('\n')}`;
       // MCP servers that are not approved yet are asked about here, without holding the run (MCP audit F24).
       for (const item of await unapprovedMcpServers(root)) {
         await requestMcpServerApproval({ root, spec: item.spec, card: item.card, emitRuntime: (type, payload) => emitRuntime(type, payload) });

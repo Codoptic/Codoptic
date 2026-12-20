@@ -82,6 +82,7 @@ export type AgentEventType =
   | 'hook.stop_blocked'
   | 'hook.stop_limit'
   | 'hook.notice'
+  | 'hook.prompt_blocked'
   | 'memory.loaded'
   | 'memory.read'
   | 'memory.update.proposed'
