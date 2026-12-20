@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,8 @@ import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { CodeAgentLoop } from '../../codeAgentLoop';
+import { JsonlEventStore } from '../../eventStore';
+import { createAgentEvent, type AgentEventType } from '../../events';
 import { estimateThreadTokens, hardContextLimitTokens } from '../../compactionEngine';
 import { updateMission } from '../../missionStore';
 import { PermissionManager } from '../../permissionManager';
@@ -61,7 +63,7 @@ afterEach(async () => {
   await rm(state, { recursive: true, force: true });
 });
 
-function makeContext(events: AgentSSEEvent[], compactions: number[], calls: { count: number }): CodeAgentContext {
+function makeContext(events: AgentSSEEvent[], compactions: number[], calls: { count: number }, store?: JsonlEventStore): CodeAgentContext {
   return {
     root: repo,
     runId: 'run-soak',
@@ -71,8 +73,10 @@ function makeContext(events: AgentSSEEvent[], compactions: number[], calls: { co
     emit: (event) => {
       events.push(event);
     },
-    emitRuntime: async (type: string) => {
+    emitRuntime: async (type: string, payload?: unknown) => {
       if (type === 'context.compacted') compactions.push(calls.count);
+      // The same events go to a real event log, so its numbering can be checked after thousands of appends (spec assertion 9).
+      await store?.append(createAgentEvent({ type: type as AgentEventType, runId: 'run-soak', payload: payload ?? {} }));
     },
     ledger: new Map(),
     proposedFiles: new Set(),
@@ -97,8 +101,9 @@ function stepFor(i: number, CALLS: number): AssistantTurn {
   if (i % 97 === 96) {
     return { text: notes, stopReason: 'tool_use', toolCalls: [{ id: `s-${i}`, name: 'search_text', input: { query: `value${i % FILES}_1\\b` } }] };
   }
+  // Every (file, start) pair is different for any i below 18,000, so the repeat guard cannot be what keeps the run going (spec 1.3).
   const file = i % FILES;
-  const start = 1 + ((i * 7) % 50);
+  const start = 1 + Math.floor(i / FILES);
   return { text: notes, stopReason: 'tool_use', toolCalls: [{ id: `r-${i}`, name: 'read_file', input: { path: `src/f${file}.ts`, startLine: start } }] };
 }
 
@@ -114,6 +119,8 @@ describe('long run soak (benchmark spec 1.3)', () => {
     });
     const events: AgentSSEEvent[] = [];
     const compactions: number[] = [];
+    const eventLog = await mkdtemp(path.join(os.tmpdir(), 'soak-events-'));
+    const store = new JsonlEventStore(eventLog);
     const loop = new CodeAgentLoop();
     loop.seed(
       'System contract. Read every file, then complete.',
@@ -125,7 +132,7 @@ describe('long run soak (benchmark spec 1.3)', () => {
       mission.goal = `Read every file in src/ and report. ${GOAL}`;
       mission.decisions.push(DECISION);
     });
-    const result = await loop.run(makeContext(events, compactions, calls), {
+    const result = await loop.run(makeContext(events, compactions, calls, store), {
       session: { id: 'openai', model: 'test', apiKey: '' },
       budget: new ToolBudget(1, total + 500),
       task: `Read every file in src/ and report. ${GOAL}`,
@@ -178,5 +185,27 @@ describe('long run soak (benchmark spec 1.3)', () => {
     expect(prefixStableRate).toBeGreaterThanOrEqual(0.98);
     // 7. The thread stays under the 240-message bound at every request.
     expect(Math.max(...requests.map((request) => request.length))).toBeLessThanOrEqual(240);
+    // 7b. The inputs were all different, so no repeat guard shaped the run: every read asked for a new (file, start).
+    const asked = new Set<string>();
+    for (let index = 0; index < total; index += 1) {
+      const step = stepFor(index, total).toolCalls[0];
+      if (step?.name === 'read_file') asked.add(`${String(step.input.path)}@${String(step.input.startLine)}`);
+    }
+    expect(asked.size).toBeGreaterThanOrEqual(total - Math.ceil(total / 97) - 1);
+    // 8. The loop counted each model turn once.
+    expect((loop as unknown as { loopTurn: number }).loopTurn).toBe(calls.count);
+    // 9. The event log has sequences 1..N with no gap and no duplicate, after thousands of appends.
+    const logged = await store.list('run-soak');
+    expect(logged.length).toBeGreaterThan(compactions.length);
+    expect(logged.map((event) => event.sequence)).toEqual(logged.map((_, position) => position + 1));
+    // 10. The run left no stray file in the repository.
+    const top = await readdir(repo);
+    expect(top.sort()).toEqual(['src', 'tests']);
+    expect((await readdir(path.join(repo, 'src'))).filter((name) => !/^f\d+\.ts$/.test(name))).toEqual([]);
+    // 11. The result is typed: a boolean verdict and a summary string.
+    expect(typeof result.completed).toBe('boolean');
+    expect(typeof result.success).toBe('boolean');
+    expect(typeof result.summary).toBe('string');
+    await rm(eventLog, { recursive: true, force: true });
   }, 300_000);
 });

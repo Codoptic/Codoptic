@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serverFor, stopAllLspServers } from '../manager';
 import { setLspServersForTests } from '../servers';
 
@@ -48,4 +48,35 @@ describe('a language server that crashes after it starts', () => {
     }
     expect(await spawns()).toBe(1);
   }, 20_000);
+});
+
+describe('a language server that keeps crashing is turned off (QA2-8)', () => {
+  it('stops being started after five crashes in a row, and says so', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const file = path.join(root, 'a.fake');
+      for (let round = 1; round <= 5; round += 1) {
+        const state = await serverFor(root, file);
+        expect(state.status, `start ${round}`).toBe('ready');
+        if (state.status !== 'ready') return;
+        await state.client.syncAndDiagnose(file, 'hello\n', 'plaintext', { waitMs: 300 }).catch(() => undefined);
+        for (let i = 0; i < 80 && state.client.isAlive(); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(state.client.isAlive()).toBe(false);
+        // The crash is counted when the next call notices it; then the wait for the next try passes.
+        await serverFor(root, file);
+        vi.setSystemTime(Date.now() + 10 * 60_000);
+      }
+      const spawnsBefore = await spawns();
+      expect(spawnsBefore).toBe(5);
+      for (let again = 0; again < 3; again += 1) {
+        vi.setSystemTime(Date.now() + 60 * 60_000);
+        const state = await serverFor(root, file);
+        expect(state.status).toBe('unavailable');
+        if (state.status === 'unavailable') expect(state.reason).toMatch(/crashed 5 times/i);
+      }
+      expect(await spawns()).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
 });

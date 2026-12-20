@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { getCodeSpaceStore, getEventStore, ProjectManager, loadFileCheckpoint, restoreFileCheckpoint } from '@/lib/code-space/runtime';
 import { changesSince, restoreSnapshot, snapshotForRun } from '@/lib/code-space/runtime/snapshots/shadowGit';
 import { projectForRun } from '@/lib/code-space/runtime/snapshots/runProject';
-import { workspaceLockOwner } from '@/lib/code-space/runtime/workspaceLock';
+import { acquireWorkspaceLock, releaseWorkspaceLock, workspaceLockOwner } from '@/lib/code-space/runtime/workspaceLock';
 
 export const runtime = 'nodejs';
 
@@ -32,7 +32,20 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
       // A paused or blocked run can resume while the files are being put back, so it counts as busy too (QA SNAP-6).
       const busy = (owner !== undefined && owner !== runId) || data.runs.some((entry) => entry.projectId === snapshotProject.id && entry.id !== runId && (entry.status === 'running' || entry.status === 'queued' || entry.status === 'paused' || entry.status === 'blocked'));
       if (busy) return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
-      const outcome = await restoreSnapshot(snapshotProject.rootPath, snapshot.id);
+      // Hold the project while the files are put back: a run that starts now is refused by the same lock a run takes, and a
+      // second restore sees it too (QA2-7). Checking and taking it happen with no await between them.
+      const lockId = `restore:${runId}`;
+      try {
+        acquireWorkspaceLock(snapshotProject.rootPath, lockId);
+      } catch {
+        return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
+      }
+      let outcome: Awaited<ReturnType<typeof restoreSnapshot>>;
+      try {
+        outcome = await restoreSnapshot(snapshotProject.rootPath, snapshot.id);
+      } finally {
+        releaseWorkspaceLock(snapshotProject.rootPath, lockId);
+      }
       if (!outcome.ok) return NextResponse.json({ restored: false, error: outcome.reason, ...(outcome.undoSnapshotId ? { undoSnapshotId: outcome.undoSnapshotId } : {}) }, { status: 500 });
       await getEventStore().emit({
         type: 'snapshot.restored',

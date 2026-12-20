@@ -26,6 +26,7 @@ import { describeImage, isImagePath, isPdfPath, loadImageForModel, readPdf } fro
 import { freeRouterConfigured } from '@/lib/agent/freerouter/client';
 import { refreshIndex } from '../symbols/store';
 import { renderRepoMap } from '../symbols/render';
+import { unindexedSourceNote } from '../symbols/languages';
 import { symbolParsingAvailable } from '../symbols/tags';
 import { type TerminalCommand } from '../terminalPolicy';
 import {
@@ -722,10 +723,10 @@ export function searchCeiling(mode: SearchMode, page: SearchPage): number {
 }
 
 /** One page of result items, and the line that says how to fetch the next page when more exist. */
-export function pageResults(items: string[], page: SearchPage): { shown: string[]; moreLine: string } {
+export function pageResults(items: string[], page: SearchPage, ceiling = page.explicit ? PAGED_RESULT_CEILING : MAX_SEARCH_MATCHES): { shown: string[]; moreLine: string } {
   if (items.length && page.offset >= items.length) {
-    // The search stops collecting at the ceiling, so a full list is a lower bound, not a total (QA L4).
-    const total = items.length >= PAGED_RESULT_CEILING ? `at least ${items.length} (it stops collecting there)` : `${items.length} in total`;
+    // The search stops collecting at the ceiling it actually used, so a full list is a lower bound, not a total (QA L4, QA2 F6).
+    const total = items.length >= ceiling ? `at least ${items.length} (it stops collecting there)` : `${items.length} in total`;
     return { shown: [], moreLine: `No results at offset ${page.offset}: the search has ${total}.` };
   }
   const shown = items.slice(page.offset, page.offset + page.headLimit);
@@ -836,10 +837,11 @@ async function symbolSection(call: ToolCall, ctx: CodeAgentContext, files: strin
     const budgetTokens = Number.isFinite(requested) ? Math.min(8_000, Math.max(200, Math.floor(requested))) : 1_500;
     const pathPrefix = typeof call.input.path === 'string' ? call.input.path : '';
     const snapshot = await refreshIndex(ctx.root, files, { timeBudgetMs: 8_000 });
-    if (!snapshot.indexed) return 'Symbols: no source files in a supported language (TypeScript, JavaScript, Python, Go, Rust).';
+    const unindexed = unindexedSourceNote(files);
+    if (!snapshot.indexed) return `Symbols: no source files in a supported language (TypeScript, JavaScript, Python, Go, Rust).${unindexed ? ` ${unindexed}.` : ''}`;
     const map = renderRepoMap(snapshot.tags, { budgetTokens, focus, pathPrefix });
     const partial = snapshot.indexed < snapshot.total || snapshot.stale > 0;
-    const head = `Symbols, ranked by how much other code uses them (${snapshot.indexed} of ${snapshot.total} source files indexed${snapshot.stale > 0 ? `; ${snapshot.stale} changed since they were indexed, so their symbols may be out of date` : ''}${partial ? '; call repo_map again to index the rest' : ''}${focus.length ? `; focused on ${focus.join(', ')}` : ''}):`;
+    const head = `Symbols, ranked by how much other code uses them (${snapshot.indexed} of ${snapshot.total} source files indexed${snapshot.stale > 0 ? `; ${snapshot.stale} changed since they were indexed, so their symbols may be out of date` : ''}${partial ? '; call repo_map again to index the rest' : ''}${focus.length ? `; focused on ${focus.join(', ')}` : ''}${unindexed ? `; ${unindexed}` : ''}):`;
     const missing = focus.filter((item) => !/[/.]/.test(item) && !map.matchedFocus.includes(item));
     const notes = missing.length ? `\nNot defined in the indexed files: ${missing.join(', ')}.` : '';
     return map.text ? `${head}\n${map.text}${notes}` : `${head}\n(no definitions${pathPrefix ? ` under ${pathPrefix}` : ''})${notes}`;

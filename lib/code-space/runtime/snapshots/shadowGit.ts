@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { HARDENED_GIT_ARGS } from '@/lib/security/gitSafety';
+import { createHash } from 'node:crypto';
 import { isRealPathInside } from '../filePaths';
+import { isSecretFilePath } from '../repoMap';
 
 /**
  * Whole-tree snapshots in a shadow git repository (parity: Claude Code checkpoints, OpenCode snapshots).
@@ -31,6 +33,8 @@ export interface SnapshotInfo {
   createdAt: number;
   files: number;
   skippedLarge: number;
+  /** Files that were owner-only when the snapshot was taken (a rewind that recreates one gives it that mode back). Capped. */
+  privateFiles?: string[];
 }
 
 export type CaptureResult = { ok: true; snapshot: SnapshotInfo } | { ok: false; reason: string };
@@ -53,6 +57,10 @@ const GIT_TIMEOUT_MS = 60_000;
 const DEFAULT_KEEP = 100;
 const DEFAULT_MAX_AGE_DAYS = 30;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+/** The size cap, read each time so a test or an operator can set it. */
+export const maxSnapshotBytes = () => numberFromEnv('CODE_SPACE_SNAPSHOT_MAX_BYTES', DEFAULT_MAX_BYTES);
+/** The store's size is measured on every tenth capture, so a store with few but very large snapshots is still trimmed (QA2-11). */
+const SIZE_CHECK_EVERY = 10;
 const REF_PREFIX = 'refs/codoptic/snap/';
 
 /** Patterns no snapshot may contain, whatever the project's .gitignore says. */
@@ -61,11 +69,19 @@ const ALWAYS_EXCLUDED = [
   '.env', '.env.*', '!.env.example', '!.env.sample', '!.env.template',
   '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa', 'id_rsa.*', 'id_ed25519', 'id_ed25519.*', '*.keystore', '.npmrc', '.netrc',
   // The same kinds of file the project's own secret check refuses to read (QA SNAP-4). A copy of one outlives the project's edits.
-  'credentials', 'credentials.json', 'credentials.*.json', 'secrets', 'secrets.json', 'secrets.yml', 'secrets.yaml', 'secrets.toml', '*.secret', '*.secrets',
+  // A FILE named credentials or secrets, not a source folder of that name: the two `!` lines put the folders back (QA2-4).
+  'credentials', 'secrets', '!credentials/', '!secrets/',
+  'credentials.json', 'credentials.*.json', 'credentials.yaml', 'credentials.yml', 'credentials.toml', 'credentials.ini', 'credentials.xml',
+  'secrets.json', 'secrets.yml', 'secrets.yaml', 'secrets.toml', 'secrets.env', 'secret*.env', '*.secret', '*.secrets',
+  // Kinds the project's own check also refuses to read, and the ones the pass 2 tester found a snapshot still took (QA2-5).
+  '.envrc', '*.env', 'kubeconfig', '.kube/', '.azure/', '.dockercfg', '.pypirc', '.my.cnf', '.s3cfg', '*.p8', '*.ppk', 'auth.json', '.vault-token',
+  'api-token', 'mcp.json', '.mcp.json', '.codoptic-cache/', 'service_account*.json',
   '*.tfstate', '*.tfstate.*', '*.tfvars', '.aws/', '.ssh/', '.gnupg/', '.docker/config.json', '.pgpass', '.git-credentials', '.htpasswd', '*.kdbx',
   'service-account*.json', 'serviceaccount*.json', 'client_secret*.json', '*.jks', '*.asc',
 ];
 const EXCLUDE_FILE_TEXT = `${ALWAYS_EXCLUDED.join('\n')}\n`;
+/** Names the list and the secret-name filter together, so a change to either purges snapshots made under the old one (QA2-6). */
+const RULE_VERSION = createHash('sha256').update(EXCLUDE_FILE_TEXT).update('|secret-filter-v1').digest('hex').slice(0, 16);
 
 function numberFromEnv(name: string, fallback: number): number {
   const parsed = Number(process.env[name]);
@@ -144,6 +160,7 @@ async function ensureRepository(root: string): Promise<void> {
     await fs.access(path.join(gitDir, 'HEAD'));
     // A repository made before a rule existed gets the current list, and its folder is kept private (QA SNAP-4, SNAP-5).
     await refreshRepositorySettings(gitDir);
+    await purgeIfRulesChanged(root, gitDir);
     return;
   } catch {
     // First snapshot of this project.
@@ -157,6 +174,30 @@ async function ensureRepository(root: string): Promise<void> {
   ] as const) await runGit(root, ['config', key, value]);
   await fs.mkdir(path.join(gitDir, 'info'), { recursive: true });
   await fs.writeFile(path.join(gitDir, 'info', 'exclude'), EXCLUDE_FILE_TEXT);
+  await fs.writeFile(path.join(gitDir, 'info', 'exclude-version'), RULE_VERSION);
+}
+
+/**
+ * Snapshots taken under an older exclude list may hold a file the list now excludes, and a rewind would write it back. When
+ * the rule version changes, every snapshot whose tree holds an excluded path is removed (QA2-6). Run once per version.
+ */
+async function purgeIfRulesChanged(root: string, gitDir: string): Promise<void> {
+  const versionFile = path.join(gitDir, 'info', 'exclude-version');
+  if ((await fs.readFile(versionFile, 'utf8').catch(() => '')) === RULE_VERSION) return;
+  const manifest = await readManifest(root);
+  const doomed = new Set<string>();
+  for (const item of manifest) {
+    const names = (await runGit(root, ['ls-tree', '-r', '-z', '--name-only', item.tree]).catch(() => Buffer.alloc(0))).toString('utf8').split('\0').filter(Boolean);
+    if (names.some((name) => isSecretFilePath(name))) {
+      doomed.add(item.id);
+      continue;
+    }
+    if (!names.length) continue;
+    const ignored = await runGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], { input: `${names.join('\0')}\0` }).catch(() => Buffer.alloc(0));
+    if (ignored.length) doomed.add(item.id);
+  }
+  if (doomed.size) await finishRemoval(root, manifest, doomed);
+  await fs.writeFile(versionFile, RULE_VERSION);
 }
 
 async function refreshRepositorySettings(gitDir: string): Promise<void> {
@@ -206,7 +247,10 @@ interface TreeResult {
   tree: string;
   files: number;
   skippedLarge: number;
+  privateFiles: string[];
 }
+
+const MAX_PRIVATE_FILES = 1000;
 
 /** Hash every file the project does not ignore into a temporary index and write its tree. Nothing is committed. */
 async function hashWorkTree(root: string): Promise<TreeResult | { reason: string }> {
@@ -215,6 +259,7 @@ async function hashWorkTree(root: string): Promise<TreeResult | { reason: string
   if (candidates.length > maxSnapshotFiles()) return { reason: `This project has too many files to snapshot (${candidates.length}; the limit is ${maxSnapshotFiles()}). Raise CODE_SPACE_SNAPSHOT_MAX_FILES or ignore build folders.` };
   const limit = maxSnapshotFileBytes();
   const keep: string[] = [];
+  const privateFiles: string[] = [];
   let skippedLarge = 0;
   let cursor = 0;
   const worker = async () => {
@@ -222,9 +267,14 @@ async function hashWorkTree(root: string): Promise<TreeResult | { reason: string
       const index = cursor++;
       if (index >= candidates.length) return;
       const rel = candidates[index]!;
+      // The project's own secret check, on top of the exclude list: a name it refuses to read is never copied (QA2-5).
+      if (isSecretFilePath(rel)) continue;
       try {
         const info = await fs.lstat(path.join(root, rel));
-        if (info.isSymbolicLink() || (info.isFile() && info.size <= limit)) keep.push(rel);
+        if (info.isSymbolicLink() || (info.isFile() && info.size <= limit)) {
+          keep.push(rel);
+          if (info.isFile() && (info.mode & 0o077) === 0 && privateFiles.length < MAX_PRIVATE_FILES) privateFiles.push(rel);
+        }
         else if (info.isFile()) skippedLarge += 1;
       } catch {
         // Gone while we looked.
@@ -237,7 +287,7 @@ async function hashWorkTree(root: string): Promise<TreeResult | { reason: string
   try {
     if (keep.length) await runGit(root, ['update-index', '--add', '-z', '--stdin'], { input: `${keep.join('\0')}\0`, env: { GIT_INDEX_FILE: indexFile } });
     const tree = await text(root, ['write-tree'], { env: { GIT_INDEX_FILE: indexFile } });
-    return { tree, files: keep.length, skippedLarge };
+    return { tree, files: keep.length, skippedLarge, privateFiles: privateFiles.sort() };
   } finally {
     await fs.rm(indexFile, { force: true });
   }
@@ -262,13 +312,13 @@ export async function captureSnapshot(root: string, options: { runId?: string; l
       });
       if (options.abandoned?.()) return { ok: false as const, reason: 'The snapshot finished after the run had started, so it was not kept.' };
       await runGit(root, ['update-ref', `${REF_PREFIX}${id}`, id]);
-      const snapshot: SnapshotInfo = { id, tree: hashed.tree, ...(options.runId ? { runId: options.runId } : {}), label: options.label, createdAt, files: hashed.files, skippedLarge: hashed.skippedLarge };
+      const snapshot: SnapshotInfo = { id, tree: hashed.tree, ...(options.runId ? { runId: options.runId } : {}), label: options.label, createdAt, files: hashed.files, skippedLarge: hashed.skippedLarge, ...(hashed.privateFiles.length ? { privateFiles: hashed.privateFiles } : {}) };
       const manifest = await readManifest(root);
       manifest.push(snapshot);
       await writeManifest(root, manifest);
       // Past the count, or holding anything past the age limit, so retention does not wait for a hundred snapshots (QA SNAP-3).
       const oldest = Math.min(...manifest.map((item) => item.createdAt));
-      if (manifest.length > DEFAULT_KEEP + 10 || oldest < Date.now() - DEFAULT_MAX_AGE_DAYS * 86_400_000) await pruneLocked(root, {});
+      if (manifest.length > DEFAULT_KEEP + 10 || manifest.length % SIZE_CHECK_EVERY === 0 || oldest < Date.now() - DEFAULT_MAX_AGE_DAYS * 86_400_000) await pruneLocked(root, {});
       return { ok: true as const, snapshot };
     } catch (error) {
       return { ok: false as const, reason: error instanceof Error ? error.message : 'the snapshot failed' };
@@ -394,6 +444,7 @@ export async function restoreSnapshot(root: string, id: string): Promise<Restore
     try {
       const changes = parseRaw(await runGit(resolvedRoot, ['diff-tree', '-r', '-z', '--no-renames', safety.snapshot.tree, target.tree]));
       for (const change of changes) if (!safeRelative(change.path)) return { ok: false as const, reason: `Nothing was restored: the snapshot holds an unsafe path (${change.path}).` };
+      const privateAtCapture = new Set(target.privateFiles ?? []);
       const deleted: string[] = [];
       const restored: string[] = [];
       const skipped: string[] = [];
@@ -432,7 +483,8 @@ export async function restoreSnapshot(root: string, id: string): Promise<Restore
           continue;
         }
         // Git keeps only the exec bit, so a file that is there keeps its other permissions (a 0600 file is not made world-readable).
-        const kept = existing?.isFile() ? existing.mode & 0o777 : 0o644;
+        // A file the rewind must create has no mode on disk: use the owner-only mode the snapshot recorded for it, else 0644 (QA2-3).
+        const kept = existing?.isFile() ? existing.mode & 0o777 : privateAtCapture.has(change.path) ? 0o600 : 0o644;
         const mode = change.mode === '100755' ? kept | 0o111 : existing?.isFile() ? kept & ~0o111 : kept;
         if (existing) await fs.rm(absolute, { force: true, recursive: existing.isDirectory() });
         await fs.writeFile(absolute, blob, { mode });
@@ -472,7 +524,7 @@ async function pruneLocked(root: string, options: { keep?: number; maxAgeDays?: 
   const survivors = () => manifest.filter((item) => !doomed.has(item.id));
   if (doomed.size) await finishRemoval(root, manifest, doomed);
   let removed = doomed.size;
-  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  const maxBytes = options.maxBytes ?? maxSnapshotBytes();
   while (survivors().length > 1 && (await directorySize(snapshotGitDir(root))) > maxBytes) {
     const oldest = survivors().at(-1)!;
     doomed.add(oldest.id);

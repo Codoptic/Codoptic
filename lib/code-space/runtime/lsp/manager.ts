@@ -18,6 +18,8 @@ const START_TIMEOUT_MS = 15_000;
 // starts over once a server has stayed up for a minute (QA LSP-2).
 const CRASH_BACKOFF_MS = 5_000;
 const STABLE_MS = 60_000;
+/** After this many crashes in a row the server is left off until Codoptic restarts: a server that always dies is not worth a 15 s wait (QA2-8). */
+const MAX_CRASHES = 5;
 
 export type ServerState =
   | { status: 'ready'; client: LspClient; spec: LspServerSpec }
@@ -140,6 +142,9 @@ export async function serverFor(root: string, file: string): Promise<ServerState
     crashes.set(key, { count: stable || !before ? 1 : before.count + 1, at: Date.now() });
   }
   const crashed = crashes.get(key);
+  if (crashed && crashed.count >= MAX_CRASHES) {
+    return { status: 'unavailable', spec, reason: `the server crashed ${crashed.count} times in a row, so it is turned off for this project until Codoptic restarts` };
+  }
   if (crashed && Date.now() - crashed.at < Math.min(RETRY_AFTER_MS, CRASH_BACKOFF_MS * 2 ** (crashed.count - 1))) {
     return { status: 'unavailable', spec, reason: 'the server crashed recently and will be tried again shortly' };
   }

@@ -170,6 +170,15 @@ describe('paging past the end (QA L4)', () => {
     const small = pageResults(['a', 'b'], { headLimit: 10, offset: 6000, explicit: true });
     expect(small.moreLine).toBe('No results at offset 6000: the search has 2 in total.');
   });
+
+  it('says "at least" for a list that stopped at the default cap of 80 (QA2 F6)', async () => {
+    const { pageResults, searchPage } = await import('../tools/readTools');
+    const eighty = Array.from({ length: 80 }, (_, i) => `r${i}`);
+    // A search that stopped at its own ceiling: the ceiling is named by the caller.
+    expect(pageResults(eighty, searchPage({ offset: 100 }), 80).moreLine).toMatch(/at least 80/);
+    // The same 80 results from a search that could have gone on to 5,000 are a real total.
+    expect(pageResults(eighty, searchPage({ offset: 100 })).moreLine).toBe('No results at offset 100: the search has 80 in total.');
+  });
 });
 
 describe('search_text options in the in-process fallback', () => {

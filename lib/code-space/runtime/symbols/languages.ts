@@ -106,3 +106,35 @@ export function languageForPath(filePath: string): LanguageSpec | null {
   if (dot < 0) return null;
   return BY_EXTENSION.get(filePath.slice(dot).toLowerCase()) ?? null;
 }
+
+/** Extensions of source code in languages the symbol index has no grammar for. Data, markup and config files are not counted. */
+const UNINDEXED_SOURCE_EXTENSIONS = new Set([
+  '.java', '.kt', '.kts', '.scala', '.swift', '.c', '.h', '.cc', '.cpp', '.hpp', '.cxx', '.hxx', '.hh', '.cs', '.php', '.rb', '.dart', '.lua',
+  '.ex', '.exs', '.erl', '.hrl', '.hs', '.lhs', '.ml', '.mli', '.clj', '.cljs', '.cljc', '.r', '.jl', '.zig', '.nim', '.v', '.sv', '.groovy',
+  '.pl', '.pm', '.ps1', '.psm1', '.m', '.mm', '.fs', '.fsx', '.cu', '.cuh', '.sh', '.bash', '.zsh', '.sql', '.vue', '.svelte', '.astro',
+]);
+
+/**
+ * Source files the symbol index cannot read because its grammars cover six languages only, counted by extension. The repo map
+ * says so, so "N of N source files indexed" is not read as "the whole project" (QA2 F5).
+ */
+export function unindexedSourceFiles(files: string[]): { count: number; byExtension: Array<[string, number]> } {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    if (languageForPath(file)) continue;
+    const dot = file.lastIndexOf('.');
+    if (dot < 0 || file.lastIndexOf('/') > dot) continue;
+    const extension = file.slice(dot).toLowerCase();
+    if (UNINDEXED_SOURCE_EXTENSIONS.has(extension)) counts.set(extension, (counts.get(extension) ?? 0) + 1);
+  }
+  const byExtension = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return { count: byExtension.reduce((sum, [, n]) => sum + n, 0), byExtension };
+}
+
+/** One sentence for the repo-map header, or an empty string when every source file has a grammar. */
+export function unindexedSourceNote(files: string[]): string {
+  const { count, byExtension } = unindexedSourceFiles(files);
+  if (!count) return '';
+  const list = byExtension.slice(0, 4).map(([extension, n]) => `${extension} ${n}`).join(', ');
+  return `${count} other source file${count === 1 ? '' : 's'} (${list}${byExtension.length > 4 ? ', …' : ''}) are in languages without a symbol index; search_text and glob still find them`;
+}

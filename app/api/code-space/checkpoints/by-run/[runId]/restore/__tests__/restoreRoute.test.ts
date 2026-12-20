@@ -126,3 +126,18 @@ describe('restore by run', () => {
     expect((await response.json()).error).toMatch(/checkpoint not found/i);
   });
 });
+
+describe('a restore holds the workspace lock (QA2-7)', () => {
+  it('refuses a second restore, or a run, that starts while the files are being put back, and frees the lock afterwards', async () => {
+    await writeFile(path.join(project, 'keep.txt'), 'original');
+    await addRun('run-1', 'completed');
+    await addRun('run-2', 'completed'); // the server store is a process singleton: clear what an earlier test left running
+    expect((await captureSnapshot(project, { runId: 'run-1', label: 'prompt' })).ok).toBe(true);
+    await writeFile(path.join(project, 'keep.txt'), 'edited');
+    const [first, second] = await Promise.all([post('run-1'), post('run-1')]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    // The lock is released once the restore ends, so a run (or a later restore) can start.
+    expect(() => acquireWorkspaceLock(project, 'run-next')).not.toThrow();
+    releaseWorkspaceLock(project, 'run-next');
+  });
+});
