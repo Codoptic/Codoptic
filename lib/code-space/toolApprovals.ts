@@ -62,10 +62,25 @@ function describeTarget(tool: string, input: Record<string, unknown> | undefined
   if (tool === 'trust_workspace') {
     // The trust question names the folder and each instruction file, so the user sees what would be trusted.
     const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string') : [];
-    return {
-      target: `Trust the instruction files in ${stringField(input.root) || 'this folder'}`,
-      details: [{ label: 'instruction files', text: files.join('\n') || '(none)' }],
-    };
+    const target = `Trust the instruction files in ${stringField(input.root) || 'this folder'}`;
+    const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+    const previews = Array.isArray(input.previews)
+      ? input.previews.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      : null;
+    // A question from before the card carried text: the paths alone, as it always showed.
+    if (!previews) return { target, details: [{ label: 'instruction files', text: files.join('\n') || '(none)' }] };
+    // Approving a file is approving what it says (QA pass 3 X-08): each new or changed file is shown, with how much of it.
+    const details: ApprovalDetail[] = previews.map((preview) => {
+      const size = typeof preview.size === 'number' ? preview.size : 0;
+      const shown = typeof preview.shown === 'number' ? preview.shown : size;
+      const cut = shown < size ? ` (first ${shown} of ${size} characters)` : '';
+      return { label: `${stringField(preview.status) || 'new'}: ${stringField(preview.path) || 'file'}${cut}`, text: stringField(preview.content) };
+    });
+    const omitted = strings(input.omitted);
+    if (omitted.length) details.push({ label: 'new or changed files, not shown here (too much text for the card); read them in the folder before you trust', text: omitted.join('\n') });
+    const unchanged = strings(input.unchanged);
+    if (unchanged.length) details.push({ label: 'unchanged since you last trusted this folder (not shown)', text: unchanged.join('\n') });
+    return { target, details: details.length ? details : [{ label: 'instruction files', text: files.join('\n') || '(none)' }] };
   }
   if (tool === 'trust_hooks') {
     // Hook trust shows every command the hooks file would run, exactly, so the user approves what runs (audit H-01).

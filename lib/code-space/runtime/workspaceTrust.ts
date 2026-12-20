@@ -26,6 +26,11 @@ export interface TrustableFile {
 interface TrustRecord {
   instructionHash: string;
   trustedAt: string;
+  /**
+   * A digest of each file in the set the person approved, by path. The next question uses it to say which files are new or
+   * changed since then, and shows only those in full (QA pass 3 X-08). Absent in a record written before this existed.
+   */
+  files?: Record<string, string>;
 }
 
 interface HookTrustRecord {
@@ -56,6 +61,11 @@ export function instructionHash(files: TrustableFile[]): string {
     hash.update(file.path).update('\u0000').update(file.fullDigest ?? file.content).update('\u0001');
   }
   return hash.digest('hex');
+}
+
+/** The digest of one file for the per-file comparison: the digest of the whole file when the text was cut, else of the text. */
+export function fileDigest(file: TrustableFile): string {
+  return createHash('sha256').update(file.fullDigest ?? file.content).digest('hex');
 }
 
 /** Where trust is recorded. Outside the repository, so a repository cannot grant itself trust. */
@@ -117,12 +127,22 @@ function assertStoreOutside(root: string): void {
   }
 }
 
-export async function grantWorkspaceTrust(root: string, hash: string): Promise<void> {
+export async function grantWorkspaceTrust(root: string, hash: string, files?: Record<string, string>): Promise<void> {
   assertStoreOutside(root);
   const key = await workspaceKey(root);
   await updateStore((store) => {
-    store.workspaces[key] = { instructionHash: hash, trustedAt: new Date().toISOString() };
+    store.workspaces[key] = { instructionHash: hash, trustedAt: new Date().toISOString(), ...(files ? { files } : {}) };
   });
+}
+
+/** The per-file digests of the set this folder's person last approved, or none when nothing is approved or the record has no list. */
+export async function approvedFileDigests(root: string): Promise<Record<string, string>> {
+  const store = await readStore();
+  const record = store.workspaces[await workspaceKey(root)];
+  if (!isRecord(record) || !record.files || typeof record.files !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [file, digest] of Object.entries(record.files)) if (typeof digest === 'string') out[file] = digest;
+  return out;
 }
 
 export async function revokeWorkspaceTrust(root: string): Promise<void> {

@@ -6,7 +6,8 @@
  * their own path (grant or revoke trust) and never run a tool for it.
  */
 import { dropApprovalClaim, parkToolCall, getParkedToolCall, takeParkedToolCall, type ParkedToolCall } from './pendingToolApproval';
-import { grantHookTrust, grantWorkspaceTrust, revokeHookTrust, revokeWorkspaceTrust, type TrustableFile } from './workspaceTrust';
+import { redactSecretText } from '@/lib/security/secrets';
+import { approvedFileDigests, fileDigest, grantHookTrust, grantWorkspaceTrust, revokeHookTrust, revokeWorkspaceTrust, type TrustableFile } from './workspaceTrust';
 
 import { HOOK_TRUST_TOOL, TRUST_TOOL, isTrustPrompt } from '../approvalKinds';
 
@@ -41,6 +42,47 @@ export function trustPromptId(hash: string): string {
   return `trust:${hash.slice(0, 24)}`;
 }
 
+/** What the trust card shows of one new or changed file. The longest piece of one file, and of all of them together. */
+const PREVIEW_CHARS_PER_FILE = 8_000;
+const PREVIEW_CHARS_TOTAL = 60_000;
+
+export interface TrustPreview {
+  path: string;
+  status: 'new' | 'changed';
+  content: string;
+  /** The length of the file's text as read, so a cut is visible. */
+  size: number;
+  shown: number;
+}
+
+/**
+ * Sorts the set into what the card shows in full (new or changed since the last approval), what it names by path (unchanged), and
+ * what it could not fit (named too, so nothing is approved unseen). Secret-shaped values are removed from the text first.
+ */
+export function describeTrustSet(files: TrustableFile[], approved: Record<string, string>): { previews: TrustPreview[]; unchanged: string[]; omitted: string[] } {
+  const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const previews: TrustPreview[] = [];
+  const unchanged: string[] = [];
+  const omitted: string[] = [];
+  let budget = PREVIEW_CHARS_TOTAL;
+  for (const file of sorted) {
+    const before = approved[file.path];
+    if (before !== undefined && before === fileDigest(file)) {
+      unchanged.push(file.path);
+      continue;
+    }
+    const text = redactSecretText(file.content);
+    const shown = Math.min(text.length, PREVIEW_CHARS_PER_FILE, budget);
+    if (shown <= 0 && text.length > 0) {
+      omitted.push(file.path);
+      continue;
+    }
+    budget -= shown;
+    previews.push({ path: file.path, status: before === undefined ? 'new' : 'changed', content: text.slice(0, shown), size: text.length, shown });
+  }
+  return { previews, unchanged, omitted };
+}
+
 /** Parks the question once per instruction set. Returns true when a new question was raised. */
 export async function requestWorkspaceTrust(options: {
   root: string;
@@ -50,15 +92,24 @@ export async function requestWorkspaceTrust(options: {
 }): Promise<boolean> {
   const toolCallId = trustPromptId(options.hash);
   if (getParkedToolCall(toolCallId)) return false;
+  const { previews, unchanged, omitted } = describeTrustSet(options.files, await approvedFileDigests(options.root));
   const input = {
     root: options.root,
     instructionHash: options.hash,
     files: options.files.map((file) => file.path),
+    // What a new or changed file says, so the person approves the text and not only its name. `fileDigests` is kept for the approval.
+    previews,
+    unchanged,
+    omitted,
+    fileDigests: Object.fromEntries(options.files.map((file) => [file.path, fileDigest(file)])),
   };
   parkToolCall({ toolCallId, runId: '', name: TRUST_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
+  const changes = previews.length + omitted.length;
   await options.emitRuntime('tool.approval.required', {
     tool: TRUST_TOOL,
-    reason: 'This folder has instruction files. Trust them to shape how the agent works here; until then they are shown as data only.',
+    reason:
+      'This folder has instruction files. Trust them to shape how the agent works here; until then they are shown as data only.' +
+      (changes > 0 ? ` ${changes} of ${options.files.length} are new or changed since you last trusted this folder and are shown below.` : ''),
     toolCallId,
     input,
     cwd: options.root,
@@ -82,7 +133,9 @@ export async function answerWorkspaceTrust(toolCallId: string, decision: 'approv
   }
   const hash = typeof parked.input.instructionHash === 'string' ? parked.input.instructionHash : '';
   if (!hash) return false;
-  if (decision === 'approved') await grantWorkspaceTrust(root, hash);
+  const digests = parked.input.fileDigests;
+  const fileDigests = digests && typeof digests === 'object' ? (digests as Record<string, string>) : undefined;
+  if (decision === 'approved') await grantWorkspaceTrust(root, hash, fileDigests);
   else await revokeWorkspaceTrust(root);
   return decision === 'approved';
 }

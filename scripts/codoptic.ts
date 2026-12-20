@@ -74,7 +74,9 @@ async function main(argv: string[]): Promise<number> {
       const root = typeof input.root === 'string' ? path.resolve(input.root) : '';
       const hash = typeof input.instructionHash === 'string' ? input.instructionHash : '';
       if (tool !== 'trust_workspace' || !hash || root !== path.resolve(options.cwd)) return;
-      await grantWorkspaceTrust(root, hash);
+      // Keep the per-file digests the question carried, so the next question can say which files changed since this approval.
+      const digests = input.fileDigests && typeof input.fileDigests === 'object' ? (input.fileDigests as Record<string, string>) : undefined;
+      await grantWorkspaceTrust(root, hash, digests);
     },
   });
 }
