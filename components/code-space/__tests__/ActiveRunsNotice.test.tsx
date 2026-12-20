@@ -186,8 +186,8 @@ describe('ActiveRunsNotice variant "always"', () => {
     expect(rendered.textContent).toBe('');
   });
 
-  // REAL BUG: stop() sets the error, then load() runs and clears it on the successful reload, so a failed Stop never shows its message.
-  it.skip('shows the server error when stopping a run fails', async () => {
+  // A failed Stop must keep its message through the reload that follows it.
+  it('shows the server error when stopping a run fails', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ runs: [ALPHA] }))

@@ -704,6 +704,7 @@ export function CodeSpaceWorkspace() {
             sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
             projectKnowledgeGraph={activeProjectKnowledgeGraph}
             activeProjectName={activeProject?.name}
+            projectRootPath={activeProject?.rootPath ?? undefined}
             isRunning={agentRunning}
             reattached={sessionReattached}
             reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}

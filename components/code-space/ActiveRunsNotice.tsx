@@ -65,8 +65,9 @@ export function ActiveRunsNotice({ variant = 'limit' }: { variant?: ActiveRunsVa
     setStoppingRunId(runId);
     setError(null);
     const outcome = await sendCancelRequest(runId);
-    if (!outcome.ok) setError(outcome.error ?? 'The run could not be stopped.');
+    // Reload first: a successful reload clears the error, so a failed Stop's message is set after it.
     await load();
+    if (!outcome.ok) setError(outcome.error ?? 'The run could not be stopped.');
     setStoppingRunId(null);
   };
 
