@@ -445,6 +445,17 @@ describe('AgentPanel', () => {
       expect(composerText(container)).toContain('use the other API');
     });
 
+    it('says the run is waiting for an approval when the steer reply reports it, and clears the note once the run is no longer running', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: true, waitingForApproval: true });
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'also add a test', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      const note = container.querySelector('[data-testid="steer-waiting-note"]');
+      expect(note?.textContent).toMatch(/waiting for your approval/i);
+      expect(note?.getAttribute('role')).toBe('status');
+      expect(container.querySelector('[role="alert"][class*="5b1d1d"]')).toBeNull();
+    });
+
     it('Send now steers the run immediately instead of queueing the message', async () => {
       const onSteer = vi.fn().mockResolvedValue({ ok: true });
       const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'switch to postgres', draftPromptVersion: 1 });

@@ -40,6 +40,13 @@ describe('run requests', () => {
     expect(outcome).toEqual({ ok: false, error: 'offline' });
   });
 
+  it('steer passes on that the run is waiting for an approval, with the queued message id', async () => {
+    const fetcher = async () => new Response(JSON.stringify({ message: { id: 'm9' }, waitingForApproval: true }));
+    expect(await sendSteerRequest('r', 'hi', 'queue', fetcher)).toEqual({ ok: true, messageId: 'm9', waitingForApproval: true });
+    // Absent or false stays out of the outcome, so existing callers see no change.
+    expect(await sendSteerRequest('r', 'hi', 'queue', async () => new Response(JSON.stringify({ message: { id: 'm1' }, waitingForApproval: false })))).toEqual({ ok: true, messageId: 'm1' });
+  });
+
   it('steer succeeds on ok', async () => {
     expect(await sendSteerRequest('r', 'hi', 'queue', async () => new Response('{}'))).toEqual({ ok: true });
   });

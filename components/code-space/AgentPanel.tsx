@@ -73,7 +73,7 @@ interface AgentPanelProps {
   onDeleteSession: (session: CodeSpaceAgentSession) => void;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
   /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
-  onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string } | void> | void;
+  onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string; waitingForApproval?: boolean } | void> | void;
   /** Edit or remove a message that was queued during the run, before the agent reads it. */
   onEditQueued?: (messageId: string, text: string) => Promise<{ ok: boolean; error?: string; gone?: boolean }>;
   onRemoveQueued?: (messageId: string) => Promise<{ ok: boolean; error?: string; gone?: boolean }>;
@@ -443,6 +443,17 @@ export function AgentPanel({
   }, [prompt, projectRootPath]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [steerError, setSteerError] = useState<string | null>(null);
+  // The run read nothing yet because it waits at an approval card; say so until the card is answered or the run ends.
+  const [steerWaiting, setSteerWaiting] = useState(false);
+  const approvalCount = pendingApprovals.length;
+  const previousApprovalCount = useRef(approvalCount);
+  useEffect(() => {
+    if (previousApprovalCount.current > 0 && approvalCount === 0) setSteerWaiting(false);
+    previousApprovalCount.current = approvalCount;
+  }, [approvalCount]);
+  useEffect(() => {
+    if (!isRunning) setSteerWaiting(false);
+  }, [isRunning]);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const prevMessageCountRef = useRef(0);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -502,11 +513,13 @@ export function AgentPanel({
   const sendSteer = (value: string, mentions: SelectedMention[], mode: 'queue' | 'steer' = 'queue') => {
     if (!onSteer) return;
     setSteerError(null);
+    setSteerWaiting(false);
     setPrompt('');
     setPromptMentions([]);
     void Promise.resolve(onSteer(value, mode))
       .then((outcome) => {
         if (outcome && !outcome.ok) throw new Error(outcome.error || 'The run did not accept the message.');
+        if (outcome?.waitingForApproval) setSteerWaiting(true);
       })
       .catch((err) => {
         setPrompt((current) => (current ? current : value));
@@ -872,6 +885,11 @@ export function AgentPanel({
       {steerError ? (
         <div role="alert" className="flex-shrink-0 border-t border-[#5b1d1d] bg-[#2a1214] px-3 py-1.5 font-sans text-[11px] text-[#ffa198]">
           {steerError}
+        </div>
+      ) : null}
+      {steerWaiting && isRunning ? (
+        <div role="status" aria-live="polite" data-testid="steer-waiting-note" className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-3 py-1.5 font-sans text-[11px] text-[#8b949e]">
+          The agent is waiting for your approval above. It reads your message as soon as you answer.
         </div>
       ) : null}
       {isRunning && onEditQueued && onRemoveQueued ? (

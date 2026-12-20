@@ -865,3 +865,7 @@ The page rebuilds its queued-message list from the event replay: the server's ec
 ### Rewind containment (B-F16), checked
 
 The restore already refuses an unsafe snapshot path (`safeRelative`: absolute, `..`, backslash, `.git`), replaces a symlinked folder in the way with a real one instead of writing through it, and skips a snapshot symlink that points outside the project. `shadowGit.test.ts` has a test for each (a symlink kept as a link, replaced and not written through, a directory symlink pointing out of the project, and a symlink recreated only when it stays inside). No code change was needed, so the earlier "not done" line is closed.
+
+### Waiting-for-approval wording on a steer
+
+The steer reply's `waitingForApproval` flag now reaches the page (`RequestOutcome.waitingForApproval`), and the panel shows a status line under the run, "The agent is waiting for your approval above. It reads your message as soon as you answer.", until the approval card is answered, the run ends, or the next message is sent. Tests: `boundedAndRequests.test.ts` (the flag passes through and stays out when false) and `AgentPanel.test.tsx` (the note appears, with `role="status"`, and no red alert is raised). Not verified in a browser; the component test renders it.

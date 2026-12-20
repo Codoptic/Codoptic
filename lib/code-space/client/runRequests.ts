@@ -9,6 +9,8 @@ export interface RequestOutcome {
   messageId?: string;
   /** The server says the message is gone: the run already read it, or the run ended. */
   gone?: boolean;
+  /** The run is stopped at an approval, so it reads a queued message only after the user answers that card. */
+  waitingForApproval?: boolean;
 }
 
 async function describeFailure(response: Response, fallback: string): Promise<string> {
@@ -39,19 +41,22 @@ export async function sendSteerRequest(
       body: JSON.stringify({ text, mode }),
     });
     if (!response.ok) return { ok: false, error: await describeFailure(response, 'The agent did not accept the message') };
-    const messageId = await queuedMessageId(response);
-    return messageId ? { ok: true, messageId } : { ok: true };
+    const { messageId, waitingForApproval } = await steerReply(response);
+    return { ok: true, ...(messageId ? { messageId } : {}), ...(waitingForApproval ? { waitingForApproval: true } : {}) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
-async function queuedMessageId(response: Response): Promise<string | undefined> {
+async function steerReply(response: Response): Promise<{ messageId?: string; waitingForApproval?: boolean }> {
   try {
-    const payload = (await response.clone().json()) as { message?: { id?: unknown } };
-    return typeof payload.message?.id === 'string' ? payload.message.id : undefined;
+    const payload = (await response.clone().json()) as { message?: { id?: unknown }; waitingForApproval?: unknown };
+    return {
+      messageId: typeof payload.message?.id === 'string' ? payload.message.id : undefined,
+      waitingForApproval: payload.waitingForApproval === true,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
