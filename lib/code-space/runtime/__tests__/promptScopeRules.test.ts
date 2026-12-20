@@ -106,4 +106,9 @@ describe('code-mode prompt: build what is described and no more', () => {
     expect(prompt).toMatch(/--format json/);
     expect(prompt).toMatch(/run that exact command/i);
   });
+
+  it('says a new command-line option works in any position among the arguments, before or after the file (bench feature-json-format: `--format json` handled only before the file name)', () => {
+    expect(prompt).toMatch(/any position/i);
+    expect(prompt).toMatch(/before or after/i);
+  });
 });
