@@ -1153,3 +1153,5 @@ Fix: the test-writer is skipped when the run itself created a test file (`wroteI
 
 P16 rerun on `7d6b064` (test-writer skipped when the run wrote tests): 2 of 5 within 300 s (154, 289 s); 3 over (344, 665, 744 s). The remaining tail was the clean-context critic: a read-only helper spends no mutation budget, so `maxToolCalls: 4` never bound it and it had the default 12 turns, which it used to read the whole project again (10 to 12 calls, 4 to 5 minutes) when the diff, the acceptance and the test results are already in its prompt. The critic now gets 4 turns (`CRITIC_MAX_TURNS`) and its prompt says the diff is all it needs and to record the verdict within the first two turns; with no verdict the review is reported unavailable, never a pass (unchanged). `criticVerdict.test.ts` +2.
 
+P16 rerun on `c95cb99` (critic held to 4 turns): all 5 correct; 116, 251, 282 s within the limit, 305 and 315 s over it (call counts 4 to 15). Before the helper fixes the same probe took 285 to 992 s. The 300 s limit is kept; the two misses are 5 and 15 seconds over, at about 25 s a call on the free-router model, and are recorded in the DoD G7 row.
+
