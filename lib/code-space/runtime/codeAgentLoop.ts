@@ -2,6 +2,7 @@ import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
+import { isOpenEndedRequest, OPEN_ENDED_HOLD } from './openEndedRequest';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
@@ -142,6 +143,8 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 /** Fractions of the hard limit a request is shrunk to after each overflow (audit H5). */
 const OVERFLOW_SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
 
+const EDIT_TOOLS = new Set(['edit_file', 'create_files', 'apply_patch']);
+
 /** Pictures kept in the thread at once. */
 const MAX_IMAGES_IN_THREAD = 3;
 
@@ -177,7 +180,11 @@ export class CodeAgentLoop {
   constructor(private readonly executor: ToolExecutor = new ToolExecutor()) {}
 
   /** Seed the thread with the system contract and the task brief. */
-  seed(systemPrompt: string, userPrompt: string): void {
+  /** The user's own words, when this run starts a fresh conversation. Set by seed; an open-ended request holds the first edit once. */
+  private openEndedHoldPending = false;
+
+  seed(systemPrompt: string, userPrompt: string, rawRequest?: string): void {
+    this.openEndedHoldPending = rawRequest !== undefined && isOpenEndedRequest(rawRequest);
     this.messages.length = 0;
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
@@ -707,6 +714,12 @@ export class CodeAgentLoop {
             isError: true,
             content: `Not run: your reply hit the output token limit, so the arguments for ${call.name} may be cut off. Retry with a smaller call (fewer or shorter edits per edit_file, one file per create_files).`,
           });
+          continue;
+        }
+        // A terse, open-ended request: the first edit is a guess, so hold it once and point at the question tool.
+        if (this.openEndedHoldPending && canMutateSource && EDIT_TOOLS.has(call.name)) {
+          this.openEndedHoldPending = false;
+          toolResults.push({ toolCallId: call.id, content: OPEN_ENDED_HOLD, isError: true });
           continue;
         }
         if (call.name === 'attempt_completion') {

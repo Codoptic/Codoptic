@@ -451,6 +451,7 @@ async function runCode(
         contextLedger.summarize(),
         request.autonomy,
       ),
+      prompt,
     );
   }
 
