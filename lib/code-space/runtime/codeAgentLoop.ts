@@ -8,7 +8,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
-import { CompletionEvidence, claimsWorkVerified, isTestPath, isValidationCommand, requestAllowsTestEdit, namedFilesOf, unnamedNewFiles } from './completionEvidence';
+import { CompletionEvidence, announcesWorkNotDone, claimsWorkVerified, isTestPath, isValidationCommand, requestAllowsTestEdit, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -376,6 +376,8 @@ export class CodeAgentLoop {
   /** The last recognised test run, when its output reported failing tests and no later run passed. */
   private lastFailedCheck: { command: string; names: string[] } | null = null;
   private verifiedClaimTurnedBack = false;
+  /** A reply that only promised work was sent back once this run (bench from-scratch-cli, a 59 s run that had changed nothing). */
+  private announcedWorkTurnedBack = false;
   private reaskTurnedBack = false;
 
   /** Replace the thread with a previously exported one. */
@@ -617,6 +619,21 @@ export class CodeAgentLoop {
         const recoverableFeedback = buildRecoverableFailureDirective(ctx);
         if (recoverableFeedback && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
           this.messages.push({ role: 'user', content: recoverableFeedback });
+          continue;
+        }
+        // The last words promise work ("I'll build the CLI ...") and nothing has been changed: the run would end having done none of it.
+        // Once per run, and not for a helper or a question the model is waiting on.
+        if (
+          turn.stopReason === 'end_turn' &&
+          !this.announcedWorkTurnedBack &&
+          this.mutationEpoch === 0 &&
+          opts.evidenceGate !== false &&
+          !ctx.isSubagent &&
+          !opts.budget.turnsExhausted() &&
+          announcesWorkNotDone(turn.text)
+        ) {
+          this.announcedWorkTurnedBack = true;
+          this.messages.push({ role: 'user', content: 'You said what you will do next, but nothing has been changed yet and no tool was called, so the run would end here. Do the work now with your tools. If the request needs no change, answer it in full instead of promising.' });
           continue;
         }
         // A reply that ends the run with text is the agent saying it is done, so Stop hooks run here too (QA C-5).
@@ -1247,6 +1264,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '- For work with several steps, keep a short todo list with todo_write and update it as you go.',
     '- When you already asked and the person has replied, do not ask again, even if the reply leaves a part open ("Cache it in Redis" without saying which function). Use what the reply settled, take the most reasonable reading of the code for the rest (the option you listed first, or the one with the most effect), go on, and say what you assumed so the person can correct it.',
     '- Build what the request describes and no more. A function described as "returns { port }" returns it; it does not also open a socket, start a listener or a timer, or run in the background, because that keeps a process alive and changes what the person gets. A "few lines" request is a few lines. Add a behaviour the request did not name only when it cannot work without it, and say so.',
+    '- Use the exact spelling the request gives for a flag, a name, a path or an output shape, and run that exact command before you finish. `--format json` is two arguments: handling only `--format=json` is a different interface. If you also accept another spelling, accept the requested one first. Unless the request fixes the order, a new command-line option works in any position among the arguments, before or after the file or other positional ones, as it does in the tools people already use.',
     '- In your summary, name the package you installed. When your tests replace a real service (Redis, a database, a network call) with a mock, fake or stub, say that the real service was not exercised, so a passing test run is not read as proof it works against the service.',
     "- If the request is genuinely ambiguous and a wrong guess would waste work, ask with ask_clarifying_questions before editing. A short request that does not say where or what (\"Add caching.\" when several functions could be cached, \"make it faster\" with no target) is ambiguous: look at the code briefly, then ask, with options drawn from what you found, and make no edit until the person answers: choosing one function yourself and building it, with its tests, is the wrong guess this rule is about. Otherwise choose sensibly from the code's conventions and say what you chose.",
     '- If the user only asks a question, answer it from the code without changing any file. Trace each value to where it is actually set: a default can be overridden by a caller, a config file or the environment, so search for the callers (search_text) before you answer, and work any arithmetic through step by step.',

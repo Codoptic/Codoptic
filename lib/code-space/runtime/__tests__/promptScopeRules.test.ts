@@ -100,5 +100,15 @@ describe('code-mode prompt: build what is described and no more', () => {
     expect(prompt).toMatch(/returns \{ port \}/);
     expect(prompt).toMatch(/socket|listener/i);
   });
-});
 
+  it('says to use the spelling the request gives for a flag, name or command, and to run that exact command (bench feature-json-format: `--format json` built as `--format=json` only)', () => {
+    expect(prompt).toMatch(/exact spelling/i);
+    expect(prompt).toMatch(/--format json/);
+    expect(prompt).toMatch(/run that exact command/i);
+  });
+
+  it('says a new command-line option works in any position among the arguments, before or after the file (bench feature-json-format: `--format json` handled only before the file name)', () => {
+    expect(prompt).toMatch(/any position/i);
+    expect(prompt).toMatch(/before or after/i);
+  });
+});
