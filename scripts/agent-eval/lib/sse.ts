@@ -114,7 +114,7 @@ async function streamPost(url: string, body: unknown, sink: Sink, options: RunOp
         options.onEvent?.(event);
         if (options.failOnApproval && event.type === 'structured_event' && event.event && typeof event.event === 'object') {
           const wanted = event.event as { type?: string; runId?: string; payload?: Record<string, unknown> };
-          if (wanted.type === 'tool.approval.required' && approvalHoldsRun(String(wanted.payload?.tool ?? ''))) {
+          if (wanted.type === 'tool.approval.required' && approvalHoldsRun(String(wanted.payload?.tool ?? ''), String(wanted.payload?.toolCallId ?? ''))) {
             if (wanted.runId) {
               await fetch(`${options.baseUrl}/api/code-space/runs/${encodeURIComponent(wanted.runId)}/cancel`, {
                 method: 'POST',

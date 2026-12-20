@@ -18,6 +18,8 @@ export interface LiveOutputOptions {
 
 const DEFAULT_INTERVAL_MS = 250;
 const DEFAULT_MAX_BYTES = 200_000;
+/** The longest unfinished line held back, in characters. */
+const MAX_UNFINISHED_LINE = 4096;
 
 export class LiveOutput {
   private readonly marker: string;
@@ -38,12 +40,23 @@ export class LiveOutput {
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   }
 
-  push(stream: LiveStream, text: string): void {
-    if (this.capped || !text) return;
-    const combined = this.partial[stream] + text;
+  push(stream: LiveStream, raw: string): void {
+    if (this.capped || !raw) return;
+    // What reaches the chat is text: colour and cursor codes and NUL bytes out, and a progress bar that rewrites its line
+    // with a carriage return shows its last frame. A \r\n line ending stays.
+    // eslint-disable-next-line no-control-regex
+    const text = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007|\u0000/g, '');
+    if (!text) return;
+    const combined = (this.partial[stream] + text).replace(/[^\n]*\r(?!\n|$)/g, '');
     const cut = combined.lastIndexOf('\n');
     if (cut < 0) {
-      this.partial[stream] = combined;
+      // A line that never ends is sent in pieces rather than held, so a command printing megabytes with no newline
+      // cannot grow this buffer (QA C-1).
+      if (combined.length > MAX_UNFINISHED_LINE) {
+        this.ready[stream] += `${combined.slice(0, MAX_UNFINISHED_LINE)}\n`;
+        this.partial[stream] = combined.slice(MAX_UNFINISHED_LINE);
+        this.schedule();
+      } else this.partial[stream] = combined;
       return;
     }
     this.ready[stream] += combined.slice(0, cut + 1);

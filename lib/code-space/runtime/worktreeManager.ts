@@ -36,6 +36,24 @@ export function removeWorktree(root: string, packageId: string): boolean {
   return result.status === 0;
 }
 
+/**
+ * Deletes the codoptic/helper-* branches that are already merged into HEAD, and returns their names. A helper's work waits
+ * on its branch for the parent to merge it; once merged the branch is clutter and nothing removed it (QA C-8). An unmerged
+ * branch holds work and is never touched, nor is the checked-out one. Never throws.
+ */
+export function pruneMergedHelperBranches(root: string): string[] {
+  const run = (args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  const listed = run(['branch', '--merged', 'HEAD', '--format=%(refname:short)', '--list', 'codoptic/helper-*']);
+  if (listed.status !== 0) return [];
+  const current = run(['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+  const removed: string[] = [];
+  for (const name of listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean)) {
+    if (name === current || !/^codoptic\/helper-[A-Za-z0-9_-]+$/.test(name)) continue;
+    if (run(['branch', '-d', name]).status === 0) removed.push(name);
+  }
+  return removed;
+}
+
 export interface WorktreeHandoff {
   /** The branch holding the helper's work, or null when it changed nothing. */
   branch: string | null;
@@ -52,6 +70,7 @@ const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=he
  * commit fails the folder is kept, so the work is not lost.
  */
 export function handOffWorktree(root: string, packageId: string, branch: string, message: string): WorktreeHandoff {
+  pruneMergedHelperBranches(root);
   const dest = worktreePath(root, packageId);
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
   const status = run(['status', '--porcelain']);

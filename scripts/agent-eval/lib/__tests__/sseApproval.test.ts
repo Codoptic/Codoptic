@@ -36,7 +36,7 @@ describe('a headless client meeting an approval', () => {
   it('cancels the run and fails with the reason instead of waiting', async () => {
     const baseUrl = await start((res) => {
       res.write(frame({ type: 'text_delta', delta: 'working' }));
-      res.write(frame({ type: 'structured_event', event: { type: 'tool.approval.required', runId: 'run:1:abc', payload: { tool: 'run_command', reason: 'needs approval: rm -rf build' } } }));
+      res.write(frame({ type: 'structured_event', event: { type: 'tool.approval.required', runId: 'run:1:abc', payload: { toolCallId: 'call-1', tool: 'run_command', reason: 'needs approval: rm -rf build' } } }));
       // The server now waits for an answer and sends nothing more.
     });
     const started = Date.now();

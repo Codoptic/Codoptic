@@ -129,6 +129,33 @@ describe('Stop in the loop', () => {
     expect(runtime.some(([type]) => type === 'hook.stop_limit')).toBe(true);
   });
 
+  it('also runs when the model ends its turn with text and no completion call (QA C-5)', async () => {
+    const runtime: Array<[string, unknown]> = [];
+    const flag = path.join(tmpDir, 'ok2');
+    const ctx = await context({ Stop: [{ command: `test -f ${flag} || { echo "create the ok2 file first" >&2; exit 2; }` }] }, runtime);
+    mockedTurn
+      .mockResolvedValueOnce(turn({ text: 'All done, nothing more to do.', stopReason: 'end_turn' }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't2', name: 'create_files', input: { files: [{ path: 'ok2', content: 'x' }] } }] }))
+      .mockResolvedValueOnce(turn({ text: 'Now it is really done.', stopReason: 'end_turn' }));
+    const { result, loop } = await run(ctx);
+    expect(result.summary).toBe('Now it is really done.');
+    expect(result.stopReason).toBe('provider_end');
+    expect(runtime.filter(([type]) => type === 'hook.stop_blocked')).toHaveLength(1);
+    const sentBack = loop.messages.find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('create the ok2 file first'));
+    expect(sentBack).toBeTruthy();
+  });
+
+  it('counts the blocks for the run, not for one loop instance, so a second loop on the same run cannot start the cap again (QA C-6)', async () => {
+    const runtime: Array<[string, unknown]> = [];
+    const ctx = await context({ Stop: [{ command: 'echo "never satisfied" >&2; exit 2' }] }, runtime);
+    for (let i = 1; i <= 8; i += 1) mockedTurn.mockResolvedValueOnce(done(`t${i}`));
+    await run(ctx);
+    expect(runtime.filter(([type]) => type === 'hook.stop_blocked')).toHaveLength(3);
+    // The validation phase runs a second loop on the same context.
+    await run(ctx);
+    expect(runtime.filter(([type]) => type === 'hook.stop_blocked')).toHaveLength(3);
+  });
+
   it('does not run in a helper agent, whose finish is not the run finishing', async () => {
     const runtime: Array<[string, unknown]> = [];
     const ctx = await context({ Stop: [{ command: 'exit 2' }] }, runtime);

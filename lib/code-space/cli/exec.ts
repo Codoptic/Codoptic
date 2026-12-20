@@ -13,7 +13,7 @@
  * or refused the request, 124 timed out.
  */
 import path from 'node:path';
-import { approvalHoldsRun } from '../approvalKinds';
+import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
 
 export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, timeout: 124 } as const;
 
@@ -35,6 +35,8 @@ export interface ExecOptions {
   timeoutSeconds: number;
   onApproval: OnApproval;
   verbose: boolean;
+  /** Record trust for the folder's instruction files when the server asks, so the next run loads them. Never for hooks or MCP servers. */
+  trustWorkspace: boolean;
 }
 
 export type ParseResult = { ok: true; options: ExecOptions } | { ok: false; error: string } | { ok: false; help: true };
@@ -57,6 +59,9 @@ Options:
   --max-tool-calls <n>     Tool call budget (default: 60)
   --timeout <seconds>      Give up and cancel after this long (default: 1800)
   --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000)
+  --trust-workspace        Trust this folder's instruction files (AGENTS.md, CLAUDE.md, .cursor/rules) from the next run on.
+                           Without it they are not loaded, and the output lists what was skipped. Repository hooks and
+                           MCP servers are never trusted by this flag; answer those in the browser.
   --verbose                Print each tool call to stderr
   -h, --help               Show this help
 
@@ -77,6 +82,7 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     timeoutSeconds: 1800,
     onApproval: 'fail',
     verbose: false,
+    trustWorkspace: false,
   };
   const words: string[] = [];
   let readStdin = false;
@@ -98,6 +104,9 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
         return { ok: false, help: true };
       case '--verbose':
         options.verbose = true;
+        break;
+      case '--trust-workspace':
+        options.trustWorkspace = true;
         break;
       case '-':
         readStdin = true;
@@ -209,6 +218,8 @@ export class ExecState {
   stop: '' | 'run.completed' | 'run.failed' | 'run.cancelled' = '';
   errorMessage = '';
   approvals: Approval[] = [];
+  /** Repository items the run did not load because they are untrusted, and the question the server raised for each. */
+  skipped: Array<{ kind: 'instructions' | 'hooks' | 'mcp_server'; reason?: string; tool: string; input: Record<string, unknown>; granted?: boolean }> = [];
   tools: ToolRecord[] = [];
   toolErrors = 0;
   costUsd: number | undefined;
@@ -269,8 +280,14 @@ export class ExecState {
             if (typeof payload.snapshotId === 'string') this.snapshotId = payload.snapshotId;
             return null;
           case 'tool.approval.required': {
-            // A trust question does not hold the run: it goes on with those files shown as data.
-            if (!approvalHoldsRun(String(payload.tool ?? ''))) return null;
+            // A trust question does not hold the run: it goes on with those files shown as data. It is recorded, so the
+            // output says what was left out.
+            const kind = untrustedKind(String(payload.tool ?? ''));
+            if (kind) {
+              this.skipped.push({ kind, tool: String(payload.tool), ...(typeof payload.reason === 'string' ? { reason: payload.reason } : {}), input: payload.input && typeof payload.input === 'object' ? (payload.input as Record<string, unknown>) : {} });
+              return null;
+            }
+            if (!approvalHoldsRun(String(payload.tool ?? ''), String(payload.toolCallId ?? ''))) return null;
             const approval: Approval = { toolCallId: String(payload.toolCallId ?? ''), tool: String(payload.tool ?? ''), reason: typeof payload.reason === 'string' ? payload.reason : undefined, input: payload.input };
             this.approvals.push(approval);
             return { type: 'approval_required', tool_call_id: approval.toolCallId, tool: approval.tool, reason: approval.reason, input: approval.input };
@@ -305,6 +322,8 @@ export interface ResultSummary {
   tokens_in?: number;
   tokens_out?: number;
   permission_denials: Array<{ tool: string; tool_call_id: string; reason?: string }>;
+  /** Repository items not loaded because they are untrusted: instruction files, command hooks, MCP servers. */
+  skipped_untrusted: Array<{ kind: 'instructions' | 'hooks' | 'mcp_server'; reason?: string }>;
 }
 
 export function summarise(state: ExecState, options: ExecOptions, outcome: 'done' | 'timeout' | 'connection', startedAt: number, now: number, detail = ''): ResultSummary {
@@ -333,6 +352,7 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
     ...(state.tokensIn !== undefined ? { tokens_in: state.tokensIn } : {}),
     ...(state.tokensOut !== undefined ? { tokens_out: state.tokensOut } : {}),
     permission_denials: state.approvals.map((item) => ({ tool: item.tool, tool_call_id: item.toolCallId, ...(item.reason ? { reason: item.reason } : {}) })),
+    skipped_untrusted: state.skipped.map((item) => ({ kind: item.kind, ...(item.reason ? { reason: item.reason } : {}) })),
   };
 }
 
@@ -346,6 +366,8 @@ export interface ExecDeps {
   /** Request headers carrying the API token. */
   headers: () => Record<string, string>;
   creds: { providerId: string; apiKey: string; endpoint?: string; model: string };
+  /** Records trust for a folder's instruction files. Only called for --trust-workspace and only for the instruction question. */
+  grantTrust?: (tool: string, input: Record<string, unknown>) => Promise<void>;
 }
 
 async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEvent> {
@@ -407,6 +429,14 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   const finish = (outcome: 'done' | 'timeout' | 'connection', detail = ''): number => {
     clearTimeout(timer);
     const summary = summarise(state, options, outcome, startedAt, deps.now(), detail);
+    if (summary.skipped_untrusted.length && options.outputFormat === 'text') {
+      const names = { instructions: 'instruction files', hooks: 'command hooks', mcp_server: 'MCP servers' } as const;
+      const kinds = [...new Set(summary.skipped_untrusted.map((item) => names[item.kind]))].join(', ');
+      const granted = state.skipped.some((item) => item.granted);
+      deps.stderr(granted
+        ? `codoptic: trusted this folder's instruction files; they load from the next run. Not loaded this run: ${kinds}.\n`
+        : `codoptic: not loaded (untrusted): this folder's ${kinds}. Pass --trust-workspace to trust the instruction files, or answer in the browser.\n`);
+    }
     if (options.outputFormat === 'text') {
       if (summary.is_error) deps.stderr(`codoptic: ${summary.result}\n`);
       else deps.stdout(`${summary.result}\n`);
@@ -428,6 +458,15 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       if (line) {
         emitLine(line);
         if (options.verbose && line.type === 'tool_use') deps.stderr(`  tool: ${String(line.tool)}\n`);
+      }
+      if (options.trustWorkspace && deps.grantTrust) {
+        // Only the instruction-files question, and only because the person typed the flag. Hooks and MCP servers run
+        // programs, so those stay a decision made in the browser.
+        for (const item of state.skipped) {
+          if (item.tool !== 'trust_workspace' || item.granted) continue;
+          item.granted = true;
+          await deps.grantTrust(item.tool, item.input).catch(() => undefined);
+        }
       }
       if (state.approvals.length && options.onApproval === 'fail') {
         await cancelRun();

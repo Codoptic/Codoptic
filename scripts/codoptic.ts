@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT, USAGE, parseExecArgs, runExec } from '../lib/code-space/cli/exec';
+import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
 import { resolveEvalCreds } from './agent-eval/lib/env';
 import { authHeaders } from './agent-eval/lib/token';
 
@@ -68,6 +69,13 @@ async function main(argv: string[]): Promise<number> {
     stderr: (text) => void process.stderr.write(text),
     headers: () => authHeaders(),
     creds,
+    // The person typed --trust-workspace, so this one question is theirs to answer. Only for the folder this run is in.
+    grantTrust: async (tool, input) => {
+      const root = typeof input.root === 'string' ? path.resolve(input.root) : '';
+      const hash = typeof input.instructionHash === 'string' ? input.instructionHash : '';
+      if (tool !== 'trust_workspace' || !hash || root !== path.resolve(options.cwd)) return;
+      await grantWorkspaceTrust(root, hash);
+    },
   });
 }
 

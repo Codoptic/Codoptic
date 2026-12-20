@@ -127,6 +127,8 @@ export interface CodeAgentContext {
   };
   /** True inside a helper subagent: its text is shown as a status line, not as chat messages. */
   isSubagent?: boolean;
+  /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */
+  stopHookBlocks?: number;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */
   spawnSubagent?: (request: SubagentSpawnRequest) => Promise<SubagentResult>;
   /** Durable memory update proposals captured during this run; never written directly. */

@@ -42,6 +42,26 @@ describe('falling back when an endpoint rejects cache_control', () => {
     expect(isCacheControlRejection('nope')).toBe(false);
   });
 
+  it('keeps caching on for a 400 that mentions cache_control but is not a rejection of the field (QA C-2)', () => {
+    const notRejections = [
+      'A maximum of 4 blocks with cache_control may be provided. Found 5.',
+      'too many cache_control breakpoints in the request',
+      'messages.0.content.0.cache_control.ttl: input should be 5m or 1h',
+      'cache_control blocks exceed the maximum allowed',
+      'prompt is too long: 250000 tokens > 200000 maximum (cache_control was set)',
+    ];
+    for (const text of notRejections) expect(isCacheControlRejection(Object.assign(new Error(`400 ${text}`), { status: 400 })), text).toBe(false);
+    const rejections = [
+      'Extra inputs are not permitted: system.0.cache_control',
+      'Unknown field: cache_control',
+      'cache_control is not supported by this endpoint',
+      'Unrecognized request argument supplied: cache_control',
+      'unexpected property "cache_control" in system[0]',
+      'Additional properties are not allowed (\'cache_control\' was unexpected)',
+    ];
+    for (const text of rejections) expect(isCacheControlRejection(Object.assign(new Error(`400 ${text}`), { status: 400 })), text).toBe(true);
+  });
+
   it('retries once without the field, answers the call, and keeps caching off for later calls', async () => {
     const seen: Array<Record<string, unknown>> = [];
     const create = vi.fn(async (body: Record<string, unknown>) => {

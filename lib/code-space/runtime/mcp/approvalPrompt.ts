@@ -12,7 +12,8 @@ import { serverConfigCard } from './manager';
  * is refused and the question must be asked again.
  */
 
-export const MCP_APPROVAL_TOOL = 'approve_mcp_server';
+export { MCP_APPROVAL_TOOL } from '../../approvalKinds';
+import { MCP_APPROVAL_TOOL } from '../../approvalKinds';
 
 export function isMcpApprovalPrompt(name: string): boolean {
   return name === MCP_APPROVAL_TOOL;

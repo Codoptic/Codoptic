@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolCall } from '@/lib/agent/providers';
 import { decideShellCommand } from '../shell/policy';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
+import { helperCreatedPaths } from '../tools/terminalTools';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
@@ -79,7 +80,13 @@ describe('through run_command in a helper context', () => {
       ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(),
       checkpoints: [], registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
     }) as unknown as CodeAgentContext;
-  const run = (command: string) => new ToolExecutor().execute({ id: 'c', name: 'run_command', input: { command } } as ToolCall, ctx());
+  // The helper wrote t.mjs through its edit tool, so the ledger knows it created the file.
+  const helperCtx = (): CodeAgentContext => {
+    const base = ctx();
+    base.ledger.set('.agent/tests/run-1/t.mjs', { beforeContent: '', afterContent: 'x\n', deleted: false, existedBefore: false } as never);
+    return base;
+  };
+  const run = (command: string) => new ToolExecutor().execute({ id: 'c', name: 'run_command', input: { command } } as ToolCall, helperCtx());
   const exists = (rel: string) => stat(path.join(root, rel)).then(() => true, () => false);
 
   it('removes the helper scratch folder without parking', async () => {
@@ -91,5 +98,57 @@ describe('through run_command in a helper context', () => {
   it('leaves everything outside the write area alone', async () => {
     await run('rm -rf .agent/tests/run-1');
     expect(await exists('src/keep.mjs')).toBe(true);
+  });
+});
+
+describe('a helper deletes only what it created (QA F11)', () => {
+  const created = new Set(['.agent/tests/run-1', '.agent/tests/run-1/t.mjs']);
+  const judged = (line: string, createdPaths: Set<string> | null = created) => decideShellCommand(line, { root: ROOT, deletableUnder: ALLOWED, ...(createdPaths ? { createdPaths } : {}) }).verdict;
+
+  it('allows a file or folder the helper created', () => {
+    expect(judged('rm -rf .agent/tests/run-1')).toBe('allow');
+    expect(judged('rm .agent/tests/run-1/t.mjs')).toBe('allow');
+  });
+  it('asks for a file or folder it did not create, even inside its own write area', () => {
+    expect(judged('rm -rf .agent/tests/tracked-dir')).toBe('ask');
+    expect(judged('rm -f .agent/tests/tracked.mjs')).toBe('ask');
+    expect(judged('rm -rf .agent/tests/run-1 .agent/tests/tracked-dir')).toBe('ask');
+  });
+  it('without a created list the old rule holds, for callers that have none', () => {
+    expect(judged('rm -rf .agent/tests/tracked-dir', null)).toBe('allow');
+  });
+});
+
+describe('helperCreatedPaths', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(process.cwd(), '.tmp-created-paths-'));
+    await mkdir(path.join(root, '.agent', 'tests', 'mine'), { recursive: true });
+    await mkdir(path.join(root, '.agent', 'tests', 'mixed'), { recursive: true });
+    await mkdir(path.join(root, '.agent', 'tests', 'theirs'), { recursive: true });
+    await writeFile(path.join(root, '.agent', 'tests', 'mine', 'a.mjs'), 'a\n');
+    await writeFile(path.join(root, '.agent', 'tests', 'mixed', 'b.mjs'), 'b\n');
+    await writeFile(path.join(root, '.agent', 'tests', 'mixed', 'old.mjs'), 'old\n');
+    await writeFile(path.join(root, '.agent', 'tests', 'theirs', 'c.mjs'), 'c\n');
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('lists created files, and a folder only when everything in it was created', async () => {
+    const ledger = new Map<string, unknown>([
+      ['.agent/tests/mine/a.mjs', { beforeContent: '', afterContent: 'a\n', deleted: false, existedBefore: false }],
+      ['.agent/tests/mixed/b.mjs', { beforeContent: '', afterContent: 'b\n', deleted: false, existedBefore: false }],
+      ['.agent/tests/theirs/c.mjs', { beforeContent: 'c\n', afterContent: 'c2\n', deleted: false, existedBefore: true }],
+    ]);
+    const paths = await helperCreatedPaths({ root, writeAllowlist: ['.agent/tests/'], ledger } as unknown as CodeAgentContext);
+    expect(paths.has('.agent/tests/mine/a.mjs')).toBe(true);
+    expect(paths.has('.agent/tests/mine')).toBe(true);
+    expect(paths.has('.agent/tests/mixed/b.mjs')).toBe(true);
+    expect(paths.has('.agent/tests/mixed')).toBe(false); // old.mjs was there before
+    expect(paths.has('.agent/tests/mixed/old.mjs')).toBe(false);
+    expect(paths.has('.agent/tests/theirs/c.mjs')).toBe(false); // edited, not created
+    expect(paths.has('.agent/tests/theirs')).toBe(false);
+    expect(paths.has('.agent/tests')).toBe(false); // never the allowed folder itself
   });
 });

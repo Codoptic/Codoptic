@@ -31,8 +31,26 @@ export function isCacheControlRejection(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const status = (error as { status?: number }).status;
   const message = (error as { message?: string }).message ?? '';
-  return status === 400 && /cache[_ ]control/i.test(message);
+  if (status !== 400 || !/cache[_ ]control/i.test(message)) return false;
+  // Only "this endpoint does not take the field". A 400 about how many blocks there are, a bad ttl or the prompt length also
+  // names cache_control, and one such error must not switch caching off for the process (QA C-2).
+  if (/\b(maximum|too many|at most|exceeds?|ttl|too long)\b/i.test(message)) return false;
+  return REJECTS_THE_FIELD.test(message);
 }
+
+const REJECTS_THE_FIELD = new RegExp(
+  [
+    'extra inputs? (is|are) not permitted',
+    'unknown (field|parameter|property|argument|key)',
+    'unrecogni[sz]ed',
+    'unexpected (field|key|property|parameter)',
+    'additional properties (are|is) not allowed',
+    'not (supported|accepted|allowed|permitted|recognised|recognized)',
+    'unsupported',
+    'invalid (field|parameter|argument)',
+  ].join('|'),
+  'i',
+);
 
 export class AnthropicProvider implements Provider {
   id = 'anthropic' as const;
@@ -127,6 +145,7 @@ export class AnthropicProvider implements Provider {
       if (!this.promptCaching || !isCacheControlRejection(error)) throw error;
       // The endpoint does not take cache_control: stop sending it, and answer this call without it.
       this.promptCaching = false;
+      console.warn('[anthropic] the endpoint rejected cache_control; prompt caching is off for this provider from now on.');
       res = await this.client.messages.create(this.toolsBody(params, false), { signal: params.signal });
     }
 
@@ -165,6 +184,7 @@ export class AnthropicProvider implements Provider {
       } catch (error) {
         if (!isCacheControlRejection(error)) throw error;
         this.promptCaching = false;
+        console.warn('[anthropic] the endpoint rejected cache_control; prompt caching is off for this provider from now on.');
         yield* this.streamTools(params, false);
         return;
       }

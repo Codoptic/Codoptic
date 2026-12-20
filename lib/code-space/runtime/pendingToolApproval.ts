@@ -202,6 +202,8 @@ export function waitForApproval(
     early.delete(toolCallId);
     forgetParked(toolCallId);
     claimed.delete(toolCallId);
+    // A Stop beats an approval that arrived first: the tool must not run once the person has stopped the run (QA P-2).
+    if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
     return Promise.resolve(buffered);
   }
   return new Promise((resolve, reject) => {

@@ -21,6 +21,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { canonicalJson } from './pendingToolApproval';
 import { isHookTrusted } from './workspaceTrust';
@@ -107,21 +108,42 @@ export function parseHooksFile(raw: string): { hooks: UserHooksConfig['hooks']; 
   return { hooks };
 }
 
-/** Files a command names that sit inside the project, read and hashed. A missing file hashes as absent. */
+const OUTSIDE_FILE_LIMIT_BYTES = 2 * 1024 * 1024;
+
+/** True for a compiled program (ELF, Mach-O, PE): installed software, not a script a repository could swap. */
+async function isNativeBinary(file: string): Promise<boolean> {
+  const handle = await fs.open(file, 'r').catch(() => null);
+  if (!handle) return false;
+  try {
+    const head = Buffer.alloc(4);
+    await handle.read(head, 0, 4, 0);
+    const hex = head.toString('hex');
+    return hex === '7f454c46' || /^(feedface|feedfacf|cefaedfe|cffaedfe|cafebabe)$/.test(hex) || head.subarray(0, 2).toString('latin1') === 'MZ';
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Files a command names, read and hashed: those inside the project, and scripts outside it. A missing file hashes as absent. */
 async function namedFiles(root: string, command: string): Promise<Array<{ path: string; sha: string }>> {
   const out: Array<{ path: string; sha: string }> = [];
   const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
   for (const token of command.split(/[\s;&|()<>]+/)) {
     const word = token.replace(/^["']+|["']+$/g, '');
     if (!word || word.startsWith('-')) continue;
-    const abs = path.resolve(realRoot, word);
+    const expanded = word.startsWith('~/') ? path.join(os.homedir(), word.slice(2)) : word;
+    const abs = path.resolve(realRoot, expanded);
     const rel = path.relative(realRoot, abs);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    if (!rel) continue;
+    const outside = rel.startsWith('..') || path.isAbsolute(rel);
     try {
       const stat = await fs.stat(abs);
       if (!stat.isFile()) continue;
+      // A script outside the project is pinned too, or it could change after the user trusted the command and still run
+      // (QA C-3). An installed program (a binary: /bin/sh, node) is not, so an operating system update does not ask again.
+      if (outside && (stat.size > OUTSIDE_FILE_LIMIT_BYTES || (await isNativeBinary(abs)))) continue;
       const bytes = await fs.readFile(abs);
-      out.push({ path: rel.split(path.sep).join('/'), sha: createHash('sha256').update(bytes).digest('hex') });
+      out.push({ path: outside ? `abs:${abs.split(path.sep).join('/')}` : rel.split(path.sep).join('/'), sha: createHash('sha256').update(bytes).digest('hex') });
     } catch {
       /* not a file: the command names something else, such as a program on PATH */
     }

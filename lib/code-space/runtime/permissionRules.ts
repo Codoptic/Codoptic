@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { analyzeShellCommand } from './shell/parse';
+import { normalisedArgv } from './shell/argv';
 
 /**
  * Permission rules (parity audit, Claude Code): allow, ask and deny rules for one project, kept outside the repository.
@@ -62,7 +63,7 @@ function toolMatches(ruleTool: string, name: string): boolean {
   return false;
 }
 
-function globToRegExp(glob: string): RegExp {
+function globToRegExp(glob: string, ignoreCase = false): RegExp {
   let out = '';
   for (let i = 0; i < glob.length; i += 1) {
     const ch = glob[i]!;
@@ -74,7 +75,7 @@ function globToRegExp(glob: string): RegExp {
     else if (ch === '?') out += '[^/]';
     else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${out}$`);
+  return new RegExp(`^${out}$`, ignoreCase ? 'i' : '');
 }
 
 function matchesCommandText(specifier: string, command: string): boolean {
@@ -95,27 +96,37 @@ function commandParts(line: string): string[] | null {
   return parts.length ? parts : null;
 }
 
+/** A redirect that writes nowhere that matters: a descriptor copy (2>&1) or the bit bucket. */
+function harmlessRedirect(redirect: { op: string; target: string }): boolean {
+  return !/>/.test(redirect.op) || redirect.target.startsWith('&') || /^\d+$/.test(redirect.target) || redirect.target === '/dev/null';
+}
+
 function matchesCommand(specifier: string, effect: RuleEffect, line: string): boolean {
   if (effect === 'allow') {
     const parts = commandParts(line);
     // A pipe or redirect to a file changes what runs, so only whole simple commands qualify.
     if (!parts) return false;
+    const analysis = analyzeShellCommand(line);
+    if (analysis.commands.some((command) => command.redirects.some((redirect) => !harmlessRedirect(redirect)))) return false;
     return parts.every((part) => matchesCommandText(specifier, part));
   }
-  // ask and deny: any part, any substitution, or the line as written.
+  // ask and deny: any part, any substitution, or the line as written, also with wrappers, variable prefixes and git's
+  // global options taken off, so `git -C . push` and `env rm x` are the commands a rule about `git push` or `rm` means.
   if (matchesCommandText(specifier, line)) return true;
   const analysis = analyzeShellCommand(line);
+  const argvs = [
+    ...analysis.commands.map((command) => command.argv),
+    ...analysis.substitutions.flatMap((inner) => analyzeShellCommand(inner).commands.map((command) => command.argv)),
+  ];
   const texts = [
-    ...analysis.commands.map((command) => command.argv.join(' ')),
-    ...analysis.substitutions.flatMap((inner) => {
-      const nested = analyzeShellCommand(inner);
-      return [inner, ...nested.commands.map((command) => command.argv.join(' '))];
-    }),
+    ...argvs.map((argv) => argv.join(' ')),
+    ...argvs.map((argv) => normalisedArgv(argv).join(' ')),
+    ...analysis.substitutions,
   ].filter(Boolean);
   return texts.some((text) => matchesCommandText(specifier, text));
 }
 
-const PATH_KEYS = ['path', 'filePath', 'file', 'target', 'destination'];
+const PATH_KEYS = ['path', 'filePath', 'file', 'target', 'destination', 'newPath', 'oldPath', 'fileName', 'filename', 'filepath'];
 
 /** Every file path a call names, as written. */
 function pathsOf(input: Record<string, unknown>): string[] {
@@ -143,12 +154,12 @@ function relativeToRoot(file: string, root: string): string | null {
   return relative || '.';
 }
 
-function matchesPath(specifier: string, file: string, root: string): boolean {
+function matchesPath(specifier: string, file: string, root: string, ignoreCase: boolean): boolean {
   const relative = relativeToRoot(file, root);
   if (relative === null) return false;
   const pattern = specifier.replace(/^\.\//, '').replace(/^\//, '');
   const target = pattern.includes('/') ? relative : path.posix.basename(relative);
-  return globToRegExp(pattern).test(target);
+  return globToRegExp(pattern, ignoreCase).test(target);
 }
 
 function hostOf(url: string): string | null {
@@ -183,7 +194,10 @@ export function matchesRule(rule: ParsedRule, effect: RuleEffect, name: string, 
   if (FILE_TOOLS.has(name)) {
     const files = pathsOf(input);
     if (!files.length) return false;
-    return effect === 'allow' ? files.every((file) => matchesPath(rule.specifier!, file, root)) : files.some((file) => matchesPath(rule.specifier!, file, root));
+    // A deny or ask rule protects a file, and the file system may treat `.ENV` as `.env` (APFS and NTFS do), so those ignore
+    // case. An allow rule stays exact: on a case-sensitive file system `SRC/x` is another file than `src/x` (QA F7).
+    if (effect === 'allow') return files.every((file) => matchesPath(rule.specifier!, file, root, false));
+    return files.some((file) => matchesPath(rule.specifier!, file, root, true));
   }
   return false;
 }

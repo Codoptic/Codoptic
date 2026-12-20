@@ -22,6 +22,21 @@ describe('pending tool approval', () => {
     expect(getParkedToolCall('a')).toBeUndefined();
   });
 
+  it('a Stop beats an approval that was buffered before the waiter registered (QA P-2)', async () => {
+    park('stop-1');
+    resolveApproval('stop-1', 'approved');
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(waitForApproval('stop-1', stopped.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getParkedToolCall('stop-1')).toBeUndefined();
+  });
+
+  it('a buffered approval still wins when nothing was stopped', async () => {
+    park('stop-2');
+    resolveApproval('stop-2', 'approved');
+    await expect(waitForApproval('stop-2', new AbortController().signal)).resolves.toBe('approved');
+  });
+
   it('times out and clears the parked call', async () => {
     park('b');
     await expect(waitForApproval('b', undefined, 5)).resolves.toBe('timeout');

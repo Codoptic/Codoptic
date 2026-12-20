@@ -502,6 +502,8 @@ export class ToolExecutor implements ToolHost {
     }
     if (verdict !== 'approved')
       return { content: `User rejected ${name}.`, isError: true, recoverable: true };
+    // Stopped between the answer and the run: the tool does not start (QA P-2).
+    if (ctx.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     return null;
   }
 

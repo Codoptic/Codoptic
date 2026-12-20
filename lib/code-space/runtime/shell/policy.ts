@@ -14,8 +14,10 @@
  */
 import path from 'node:path';
 import { analyzeShellCommand, type SimpleCommand } from './parse';
+import { stripWrappers } from './argv';
 import { isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
 import { referencesTokenLocation } from '@/lib/security/tokenReference';
+import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
 
 export type ShellVerdict = 'allow' | 'ask' | 'deny';
 
@@ -32,22 +34,6 @@ const FORK_BOMB = /(:|[A-Za-z_]\w*)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\
 const HOOK_VARIABLES = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_EDITOR|GIT_ASKPASS|GIT_CONFIG|GIT_CONFIG_\w+|PAGER|EDITOR|VISUAL|BASH_ENV|ENV|PS4|PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT)$/;
 const MAX_DEPTH = 4;
 
-/** Programs whose only job is to run another command; their payload is judged instead. */
-const WRAPPERS = new Set(['time', 'nice', 'nohup', 'env', 'command', 'builtin', 'stdbuf', 'timeout', 'caffeinate']);
-
-function stripWrappers(argv: string[]): string[] {
-  let rest = argv;
-  while (rest.length && WRAPPERS.has(path.basename(rest[0]!))) {
-    const name = path.basename(rest[0]!);
-    rest = rest.slice(1);
-    if (name === 'env') while (rest.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[0]!) || rest[0]!.startsWith('-'))) rest = rest.slice(1);
-    else if (name === 'timeout') while (rest.length && (rest[0]!.startsWith('-') || /^\d+[smhd]?$/.test(rest[0]!))) rest = rest.slice(1);
-    else if (name === 'nice') while (rest.length && (rest[0]!.startsWith('-') || /^-?\d+$/.test(rest[0]!))) rest = rest.slice(1);
-    else while (rest.length && rest[0]!.startsWith('-')) rest = rest.slice(1);
-  }
-  return rest;
-}
-
 function isInside(root: string, target: string): boolean {
   const rel = path.relative(root, target);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
@@ -55,15 +41,144 @@ function isInside(root: string, target: string): boolean {
 
 const SAFE_WRITE_TARGETS = [/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/, /^\/tmp\//, /^\/private\/tmp\//, /^\/var\/folders\//];
 
-function judgeRedirect(op: string, target: string, root: string, cwd: string): string | null {
-  if (!/>/.test(op) || target.startsWith('&') || /^\d+$/.test(target)) return null;
-  if (referencesTokenLocation(target)) return `writes to the API token location (${target})`;
-  if (/^\$|`|\$\(/.test(target)) return `writes to a path built from a variable (${target})`;
+/** What is wrong with writing to one path, or null. `deny` is for Codoptic's own token and trust state. */
+interface WriteIssue {
+  level: 'deny' | 'ask';
+  text: string;
+}
+
+/**
+ * Judges one place a command writes to, whatever wrote it (a redirect, cp, tee, sed -i, an output flag): the API token or
+ * trust state is refused, a path that cannot be read is asked about, a place outside the project is asked about, and so is
+ * a file that shapes later runs (git hooks and config, instruction files, hooks and MCP config) even inside the project.
+ */
+function judgeWritePath(target: string, root: string, cwd: string, verb: string): WriteIssue | null {
+  if (referencesTokenLocation(target)) return { level: 'deny', text: `writes to the API token location (${target})` };
+  if (/\$|`/.test(target) || /^~[^/]/.test(target)) return { level: 'ask', text: `${verb} a path built from a variable (${target})` };
   const expanded = target.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', target.slice(1)) : target;
   const abs = path.resolve(cwd, expanded);
   if (SAFE_WRITE_TARGETS.some((re) => re.test(abs)) || (process.env.TMPDIR && abs.startsWith(process.env.TMPDIR))) return null;
-  if (!isInside(root, abs)) return `writes outside the project (${target})`;
+  if (!isInside(root, abs)) return { level: 'ask', text: `${verb} outside the project (${target})` };
+  const relative = path.relative(root, abs).split(path.sep).join('/');
+  if (isDeniedWritePath(relative)) return { level: 'deny', text: `writes Codoptic's trust or token state (${target})` };
+  if (isProtectedWritePath(relative)) return { level: 'ask', text: `${verb} a file that shapes later runs (${target})` };
   return null;
+}
+
+function judgeRedirect(op: string, target: string, root: string, cwd: string): WriteIssue | null {
+  if (!/>/.test(op) || target.startsWith('&') || /^\d+$/.test(target)) return null;
+  return judgeWritePath(target, root, cwd, 'writes to');
+}
+
+/** Option letters that take the next word as a value, per program, so the value is not read as a file. */
+const VALUE_FLAGS: Record<string, string> = { cp: 'tS', mv: 'tS', install: 'mogStT', touch: 'tdr', truncate: 'sr', tee: '', sed: 'efl', sort: 'oTSkt', ditto: '', dd: '' };
+
+/** The words that are not options. `--` ends option reading. Flags that take a value skip it. */
+function positionals(name: string, args: string[]): string[] {
+  const takesValue = VALUE_FLAGS[name] ?? '';
+  const out: string[] = [];
+  let optionsEnded = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (!optionsEnded && arg === '--') { optionsEnded = true; continue; }
+    if (!optionsEnded && arg.startsWith('--')) continue;
+    if (!optionsEnded && arg.startsWith('-') && arg.length > 1) {
+      const letters = arg.slice(1);
+      const last = letters[letters.length - 1]!;
+      // "-m 755" gives the value as the next word; "-m755" and a cluster ending in a letter without a value do not.
+      if (letters.length === 1 && takesValue.includes(last)) i += 1;
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
+/** The value of a `-t DIR` or `--target-directory=DIR` option, when the program has one. */
+function targetDirectory(args: string[]): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '-t' || arg === '--target-directory') return args[i + 1] ?? null;
+    if (arg.startsWith('--target-directory=')) return arg.slice('--target-directory='.length);
+    if (/^-t.+/.test(arg)) return arg.slice(2);
+  }
+  return null;
+}
+
+/** Every place a program writes to, read from its arguments. Reads are not listed. */
+function writeTargets(name: string, args: string[]): string[] {
+  switch (name) {
+    case 'cp': case 'install': case 'ditto': {
+      const dir = targetDirectory(args);
+      const files = positionals(name, args);
+      return dir ? [dir] : files.length > 1 ? [files[files.length - 1]!] : [];
+    }
+    case 'mv': {
+      // A move also removes its sources, so a source outside the project is a write there too.
+      const dir = targetDirectory(args);
+      return [...positionals(name, args), ...(dir ? [dir] : [])];
+    }
+    case 'tee': case 'touch': case 'truncate':
+      return positionals(name, args);
+    case 'sed': {
+      const inPlace = args.some((arg) => arg === '--in-place' || arg.startsWith('--in-place=') || (/^-[A-Za-z]*i/.test(arg) && !arg.startsWith('--')));
+      if (!inPlace) return [];
+      const hasScriptFlag = args.some((arg) => arg === '-e' || arg === '-f' || arg.startsWith('--expression') || arg.startsWith('--file') || /^-[A-Za-z]*[ef]/.test(arg) && !arg.startsWith('--'));
+      const files = positionals(name, args);
+      return hasScriptFlag ? files : files.slice(1);
+    }
+    case 'sort': {
+      const out: string[] = [];
+      for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i]!;
+        if (arg === '-o' || arg === '--output') { if (args[i + 1]) out.push(args[i + 1]!); i += 1; }
+        else if (arg.startsWith('--output=')) out.push(arg.slice('--output='.length));
+        else if (/^-o.+/.test(arg)) out.push(arg.slice(2));
+      }
+      return out;
+    }
+    case 'find': {
+      const out: string[] = [];
+      for (let i = 0; i < args.length; i += 1) if (/^-(fprint0?|fprintf|fls)$/.test(args[i]!) && args[i + 1]) { out.push(args[i + 1]!); i += 1; }
+      return out;
+    }
+    case 'git': {
+      const out: string[] = [];
+      for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i]!;
+        if (arg === '--output' && args[i + 1]) { out.push(args[i + 1]!); i += 1; }
+        else if (arg.startsWith('--output=')) out.push(arg.slice('--output='.length));
+      }
+      return out;
+    }
+    default:
+      return [];
+  }
+}
+
+/** Programs that start, schedule or configure something outside the shell command itself. */
+const OUTSIDE_PROGRAMS = new Set(['open', 'osascript', 'xdg-open', 'gio', 'crontab', 'at', 'defaults', 'security', 'dscl', 'systemsetup', 'scutil', 'pmset', 'networksetup']);
+
+/** git's own options, read up to the subcommand: they can move git out of the project or make it run a program. */
+const DANGEROUS_GIT_CONFIG = /^(core\.(pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy|attributesfile|excludesfile)|alias\.|credential\.|diff\.[^=]*\.(textconv|command)|filter\.|uploadpack\.|receive\.|http\.|url\.|protocol\.|include)/i;
+
+function judgeGitGlobalOptions(args: string[], root: string, cwd: string, reasons: Judgement): void {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (!arg.startsWith('-')) return; // the subcommand: everything after it is the subcommand's own
+    const place = (value: string | undefined, label: string) => {
+      if (!value) return;
+      if (/\$|`/.test(value) || !isInside(root, path.resolve(cwd, value.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', value.slice(1)) : value))) reasons.ask.push(`git ${label} points outside the project (${value.slice(0, 80)})`);
+    };
+    if (arg === '-C') { place(args[i + 1], '-C'); i += 1; }
+    else if (arg === '--git-dir' || arg === '--work-tree') { place(args[i + 1], arg); i += 1; }
+    else if (arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) place(arg.split('=').slice(1).join('='), arg.split('=')[0]!);
+    else if (arg === '-c') {
+      const setting = args[i + 1] ?? '';
+      if (DANGEROUS_GIT_CONFIG.test(setting)) reasons.ask.push(`git -c ${setting.slice(0, 60)} can run a program`);
+      i += 1;
+    } else if (arg === '--exec-path' || arg.startsWith('--exec-path=')) reasons.ask.push('git --exec-path changes which programs git runs');
+  }
 }
 
 /** What the analysis collects: what is refused, what needs approval, and the folders a recursive delete may reach. */
@@ -72,6 +187,8 @@ interface Judgement {
   ask: string[];
   /** Project-relative folders the caller may delete inside (a helper's write area). Never the folder itself. */
   deletable?: string[];
+  /** When given, a delete must also name one of these project-relative paths: what the caller itself created. */
+  created?: Set<string>;
 }
 
 /**
@@ -79,7 +196,7 @@ interface Judgement {
  * variable, a substitution, a glob or a home shortcut cannot be checked, so it is not inside. Judged on the path as
  * written (the symlink check for lower autonomy levels is separate).
  */
-function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: string[] | undefined): boolean {
+function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: string[] | undefined, created?: Set<string>): boolean {
   if (!allowed?.length) return false;
   const rest = argv.slice(1);
   const dashDash = rest.indexOf('--');
@@ -91,7 +208,9 @@ function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: s
   return targets.every((target) => {
     if (/[$`~*?[\]{}!\\]/.test(target)) return false;
     const resolved = path.resolve(cwd, target);
-    return bases.some((base) => resolved.startsWith(base + path.sep) && resolved !== base);
+    if (!bases.some((base) => resolved.startsWith(base + path.sep) && resolved !== base)) return false;
+    // A helper clears what it made, not what was already in its write area (a tracked or hand-written file).
+    return !created || created.has(path.relative(root, resolved).split(path.sep).join('/'));
   });
 }
 
@@ -106,7 +225,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   const argv = leading === -1 ? [] : stripWrappers(cmd.argv.slice(leading));
   for (const redirect of cmd.redirects) {
     const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value);
-    if (issue) (/API token/.test(issue) ? reasons.deny : reasons.ask).push(issue);
+    if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (!argv.length) return;
   const name = path.basename(argv[0]!);
@@ -114,6 +233,12 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   if (referencesTokenLocation(display)) {
     reasons.deny.push(`touches the per-launch API token (${display.slice(0, 80)})`);
     return;
+  }
+  if (OUTSIDE_PROGRAMS.has(name)) reasons.ask.push(`starts or configures something outside the shell (${display.slice(0, 80)})`);
+  if (name === 'git') judgeGitGlobalOptions(argv.slice(1), root, cwd.value, reasons);
+  for (const target of writeTargets(name, argv.slice(1))) {
+    const issue = judgeWritePath(target, root, cwd.value, 'writes');
+    if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (name === 'cd' || name === 'pushd') {
     // "cd -P ~/.ssh" is still a directory change: skip the option flags before reading the target.
@@ -138,7 +263,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   }
   // A helper clears its own scratch folder: a delete (a file or a folder tree, with -r and -f as it likes) strictly inside
   // the folders it may write needs no one's approval. Without this a headless run parked on `rm -rf .agent/tests/run-x` and waited for nobody.
-  if (name === 'rm' && removesOnlyInside(argv, root, cwd.value, reasons.deletable)) return;
+  if (name === 'rm' && removesOnlyInside(argv, root, cwd.value, reasons.deletable, reasons.created)) return;
   if (isRiskyTerminalCommand(command, { modelIssued: true })) reasons.ask.push(`needs approval: ${display.slice(0, 100)}`);
 }
 
@@ -175,13 +300,16 @@ export function writesProtectedFile(line: string): boolean {
   return PROTECTED_NAMES.test(line) && WRITE_OPERATOR.test(line);
 }
 
-export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[] }): ShellDecision {
-  const reasons: Judgement = { deny: [], ask: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}) };
+export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[]; createdPaths?: Set<string> }): ShellDecision {
+  const reasons: Judgement = { deny: [], ask: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (!line.trim()) return { verdict: 'deny', reasons: ['empty command'], commands };
   if (writesTrustState(line)) reasons.deny.push("writes Codoptic's trust or token state");
   if (writesProtectedFile(line)) reasons.ask.push('changes an instruction, hook or MCP config file');
+  // A command that starts outside the project (a helper's cwd pointing at its parent tree, say) is judged by the person,
+  // since the rest of this policy measures what it writes against the project root (QA C-4).
+  if (opts.cwd && !isInside(opts.root, opts.cwd)) reasons.ask.push(`runs in a folder outside the project (${opts.cwd.slice(0, 80)})`);
   analyse(line, opts.root, { value: opts.cwd ?? opts.root }, reasons, commands, 0);
   if (reasons.deny.length) return { verdict: 'deny', reasons: reasons.deny, commands };
   if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands };

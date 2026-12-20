@@ -174,8 +174,6 @@ export class CodeAgentLoop {
   /** Successful file edits so far; a refusal only counts as stuck while this has not moved. */
   private mutationEpoch = 0;
   private readonly completionRefusals = new Map<string, number>();
-  /** How many times a Stop hook has sent this run back to work (capped at MAX_STOP_BLOCKS). */
-  private stopHookBlocks = 0;
 
   constructor(private readonly executor: ToolExecutor = new ToolExecutor()) {}
 
@@ -189,7 +187,6 @@ export class CodeAgentLoop {
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
     this.noEditCompletionQuestioned = false;
-    this.stopHookBlocks = 0;
     this.constitutionSeeded = false;
     this.messages.push({ role: 'system', content: systemPrompt });
     this.messages.push({ role: 'user', content: userPrompt });
@@ -205,6 +202,27 @@ export class CodeAgentLoop {
     // read_file attaches a picture only when this run's model can take one.
     ctx.imageInput = modelAcceptsImages(opts.session.id, opts.session.model);
     return this.drive(ctx, opts);
+  }
+
+  /**
+   * Runs the Stop hooks when the agent says it is done. A hook may send the run back to work; a helper finishing is not the run
+   * finishing, and the number of times a hook can do this is capped for the whole run (it is kept on the context, so the
+   * validation phase's second loop does not start the count again), so a hook that is never satisfied cannot hold a run forever.
+   */
+  private async stopHookGate(ctx: CodeAgentContext, summary: string, success: boolean): Promise<{ block: true; reason: string } | { block: false }> {
+    if (ctx.isSubagent || !ctx.userHooks?.hooks?.Stop?.length) return { block: false };
+    const blocks = ctx.stopHookBlocks ?? 0;
+    const check = blocks < MAX_STOP_BLOCKS
+      ? await runStopHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, summary, success, stopHookActive: blocks > 0 })
+      : { block: false as const, notice: undefined };
+    if (check.block) {
+      ctx.stopHookBlocks = blocks + 1;
+      await ctx.emitRuntime('hook.stop_blocked', { reason: check.reason, attempt: ctx.stopHookBlocks, of: MAX_STOP_BLOCKS });
+      return { block: true, reason: check.reason ?? 'a Stop hook blocked this' };
+    }
+    if (blocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { blocks });
+    if (check.notice) await ctx.emitRuntime('hook.notice', { event: 'Stop', message: check.notice });
+    return { block: false };
   }
 
   /**
@@ -574,6 +592,14 @@ export class CodeAgentLoop {
           this.messages.push({ role: 'user', content: recoverableFeedback });
           continue;
         }
+        // A reply that ends the run with text is the agent saying it is done, so Stop hooks run here too (QA C-5).
+        if (turn.stopReason === 'end_turn' && turn.text.trim()) {
+          const stopped = await this.stopHookGate(ctx, turn.text, true);
+          if (stopped.block) {
+            this.messages.push({ role: 'user', content: `A Stop hook sent this run back to work: ${stopped.reason}\nFix that, then finish again.` });
+            continue;
+          }
+        }
         return {
           completed: false,
           // A reply with no text and no tool call is not a finished answer.
@@ -809,22 +835,14 @@ export class CodeAgentLoop {
           }
           // A Stop hook may send the run back to work. A helper agent finishing is not the run finishing, and the number
           // of times a hook can do this is capped, so a hook that is never satisfied cannot hold a run forever.
-          if (!ctx.isSubagent && ctx.userHooks?.hooks?.Stop?.length) {
-            const stopCheck = this.stopHookBlocks < MAX_STOP_BLOCKS
-              ? await runStopHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, summary: summary || '', success, stopHookActive: this.stopHookBlocks > 0 })
-              : { block: false as const, notice: undefined };
-            if (stopCheck.block) {
-              this.stopHookBlocks += 1;
-              await ctx.emitRuntime('hook.stop_blocked', { reason: stopCheck.reason, attempt: this.stopHookBlocks, of: MAX_STOP_BLOCKS });
-              toolResults.push({
-                toolCallId: call.id,
-                isError: true,
-                content: `A Stop hook sent this run back to work: ${stopCheck.reason}\nFix that, then call attempt_completion again.`,
-              });
-              continue;
-            }
-            if (this.stopHookBlocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { blocks: this.stopHookBlocks });
-            if (stopCheck.notice) await ctx.emitRuntime('hook.notice', { event: 'Stop', message: stopCheck.notice });
+          const stopped = await this.stopHookGate(ctx, summary || '', success);
+          if (stopped.block) {
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `A Stop hook sent this run back to work: ${stopped.reason}\nFix that, then call attempt_completion again.`,
+            });
+            continue;
           }
           completion = { completed: true, success, summary: summary || (success ? 'Task completed.' : 'Task could not be completed.'), stopReason: 'completed' };
           toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });

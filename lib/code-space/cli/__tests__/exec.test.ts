@@ -182,6 +182,68 @@ describe('codoptic exec against a server', () => {
     }
   });
 
+  it('does not stop for an MCP server approval, or a notice that carries no call to approve (QA F9)', async () => {
+    const cases: Array<Record<string, unknown>> = [
+      { toolCallId: 'mcp:1', tool: 'approve_mcp_server', reason: 'A repository MCP server wants to start.' },
+      { toolCallId: '', tool: 'edit_file', reason: 'Propose-only edit notice' },
+      { tool: 'edit_file', reason: 'No call id at all' },
+    ];
+    for (const payload of cases) {
+      const h = harness(() => sse([structured('tool.approval.required', payload), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
+      const code = await runExec(ok(['--output-format', 'json', 'x']), h.deps);
+      expect(code, String(payload.tool)).toBe(0);
+      expect(h.calls, String(payload.tool)).toHaveLength(1);
+    }
+  });
+
+  it('says which repository items were not loaded because they are untrusted (QA F10)', async () => {
+    const h = harness(() =>
+      sse([
+        structured('tool.approval.required', { toolCallId: 'trust:1', tool: 'trust_workspace', reason: 'This folder has instruction files.', input: { root: '/work/proj', instructionHash: 'abc' } }),
+        structured('tool.approval.required', { toolCallId: 'trust:2', tool: 'trust_hooks', reason: 'This folder has command hooks.', input: { root: '/work/proj', digest: 'def' } }),
+        structured('tool.approval.required', { toolCallId: 'mcp:1', tool: 'approve_mcp_server', reason: 'A repository MCP server wants to start.', input: { name: 'db' } }),
+        { type: 'text_delta', delta: 'finished' },
+        structured('run.completed'),
+      ]),
+    );
+    const code = await runExec(ok(['--output-format', 'json', 'x']), h.deps);
+    expect(code).toBe(0);
+    const result = JSON.parse(h.out.join('').trim());
+    expect(result.skipped_untrusted).toEqual([
+      { kind: 'instructions', reason: 'This folder has instruction files.' },
+      { kind: 'hooks', reason: 'This folder has command hooks.' },
+      { kind: 'mcp_server', reason: 'A repository MCP server wants to start.' },
+    ]);
+    // The text format tells a person on standard error and leaves the answer on standard output clean.
+    const text = harness(() => sse([structured('tool.approval.required', { toolCallId: 'trust:1', tool: 'trust_workspace', reason: 'This folder has instruction files.' }), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
+    await runExec(ok(['x']), text.deps);
+    expect(text.out.join('')).toBe('finished\n');
+    expect(text.err.join('')).toMatch(/not loaded.*untrusted.*instruction files.*--trust-workspace/is);
+  });
+
+  it('--trust-workspace records trust for the folder the server asked about, so the next run loads it (QA, no auto-trust)', async () => {
+    const granted: Array<{ tool: string; input: Record<string, unknown> }> = [];
+    const h = harness(() => sse([structured('tool.approval.required', { toolCallId: 'trust:1', tool: 'trust_workspace', input: { root: '/work/proj', instructionHash: 'abc' } }), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
+    h.deps.grantTrust = async (tool, input) => void granted.push({ tool, input });
+    expect(await runExec(ok(['--trust-workspace', 'x']), h.deps)).toBe(0);
+    expect(granted).toEqual([{ tool: 'trust_workspace', input: { root: '/work/proj', instructionHash: 'abc' } }]);
+    expect(h.err.join('')).toMatch(/trusted/i);
+    // Without the flag nothing is granted.
+    const plain = harness(() => sse([structured('tool.approval.required', { toolCallId: 'trust:1', tool: 'trust_workspace', input: { root: '/work/proj', instructionHash: 'abc' } }), structured('run.completed')]));
+    const never: unknown[] = [];
+    plain.deps.grantTrust = async (...args) => void never.push(args);
+    await runExec(ok(['x']), plain.deps);
+    expect(never).toEqual([]);
+  });
+
+  it('--trust-workspace never grants a hooks or MCP question: those stay a decision made in the browser', async () => {
+    const granted: string[] = [];
+    const h = harness(() => sse([structured('tool.approval.required', { toolCallId: 'trust:2', tool: 'trust_hooks', input: { root: '/work/proj', digest: 'def' } }), structured('tool.approval.required', { toolCallId: 'mcp:1', tool: 'approve_mcp_server', input: { name: 'db' } }), structured('run.completed')]));
+    h.deps.grantTrust = async (tool) => void granted.push(tool);
+    await runExec(ok(['--trust-workspace', 'x']), h.deps);
+    expect(granted).toEqual([]);
+  });
+
   it('with --on-approval wait, keeps the run going', async () => {
     const h = harness(() => sse([structured('tool.approval.required', { toolCallId: 'c', tool: 'run_command' }), { type: 'text_delta', delta: 'finished' }, structured('run.completed')]));
     const code = await runExec(ok(['--on-approval', 'wait', 'x']), h.deps);

@@ -55,6 +55,45 @@ export function isValidationLikeCommand(command: string, output: string): boolea
   );
 }
 
+/**
+ * What a helper itself created inside the folders it may write: the files its edit tool made (the ledger says the file did
+ * not exist before), and a folder only when every file in it was created that way. These are the only things the helper may
+ * delete without approval; a file that was already there, tracked or hand-written, is not its to remove (QA F11).
+ */
+export async function helperCreatedPaths(ctx: Pick<CodeAgentContext, 'root' | 'writeAllowlist' | 'ledger'>): Promise<Set<string>> {
+  const created = new Set<string>();
+  for (const [file, entry] of ctx.ledger) if (!entry.deleted && entry.existedBefore === false) created.add(file.replace(/\\/g, '/'));
+  const result = new Set<string>();
+  let visited = 0;
+  const walk = async (relative: string): Promise<boolean> => {
+    if (visited > 5000) return false;
+    visited += 1;
+    let entries;
+    try {
+      entries = await fs.readdir(path.join(ctx.root, relative), { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    let allCreated = true;
+    for (const entry of entries) {
+      const child = `${relative.replace(/\/$/, '')}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (!(await walk(child))) allCreated = false;
+      } else if (created.has(child)) result.add(child);
+      else allCreated = false;
+    }
+    if (allCreated) result.add(relative.replace(/\/$/, ''));
+    return allCreated;
+  };
+  for (const folder of ctx.writeAllowlist ?? []) {
+    const base = folder.replace(/\/$/, '');
+    await walk(base);
+    // The folder itself is never deletable, even when everything in it was created.
+    result.delete(base);
+  }
+  return result;
+}
+
 export const INLINE_SCRIPT = /^(?:node|python3?|ruby|perl|php|deno|bun)$/i;
 
 /** Say what to do instead of a gated command; "ask the user" sent models into a dozen rewordings of the same one-liner. */
@@ -102,6 +141,11 @@ export async function runCommand(
   const line = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
   const cwdInput = str(call.input.cwd);
   const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.shellCwd && isInsideRoot(ctx.root, ctx.shellCwd) ? ctx.shellCwd : ctx.root;
+  // A working folder outside the project is refused here, as terminal_start does: the rest of the shell policy measures what a
+  // command writes against the project root (QA C-4).
+  if (cwdInput && !isInsideRoot(ctx.root, cwd)) {
+    return { content: `Command skipped: cwd "${cwdInput.slice(0, 120)}" is outside the project. Run it from a folder inside the project.`, isError: true, recoverable: true };
+  }
 
   const readOnlyLine = ctx.autonomy === 'suggest_only' && isReadOnlyShellLine(line);
   const decision = readOnlyLine
@@ -114,7 +158,7 @@ export async function runCommand(
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
     };
   }
-  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist } : {}) });
+  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
   if (shellDecision.verdict === 'deny') {
     return {
       content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,

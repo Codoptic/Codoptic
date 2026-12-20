@@ -14,7 +14,23 @@ export function isTrustPrompt(name: string): boolean {
   return name === TRUST_TOOL || name === HOOK_TRUST_TOOL;
 }
 
-/** True when a run is waiting for this approval to continue. */
-export function approvalHoldsRun(tool: string): boolean {
-  return !isTrustPrompt(tool);
+/** The question for a repository's MCP server. Raised before any start, and the run goes on without that server. */
+export const MCP_APPROVAL_TOOL = 'approve_mcp_server';
+
+/** What a skipped, untrusted repository item is called in a headless run's output. */
+export function untrustedKind(tool: string): 'instructions' | 'hooks' | 'mcp_server' | null {
+  if (tool === TRUST_TOOL) return 'instructions';
+  if (tool === HOOK_TRUST_TOOL) return 'hooks';
+  if (tool === MCP_APPROVAL_TOOL) return 'mcp_server';
+  return null;
+}
+
+/**
+ * True when a run is waiting for this approval to continue. Trust questions and MCP server questions do not hold it, and
+ * a notice that names no call has nothing to approve (a propose-only edit): none of them is a reason for a client that
+ * cannot answer to stop. Pass the call id when the event has one; an event with an empty id holds nothing.
+ */
+export function approvalHoldsRun(tool: string, toolCallId?: string): boolean {
+  if (untrustedKind(tool)) return false;
+  return toolCallId === undefined ? true : toolCallId.length > 0;
 }
