@@ -59,6 +59,7 @@ These are targets for a strict bar. Some tasks are over them today (see the stat
 - No commit carries an attribution trailer. Check with `git log -1 --format=%B`.
 - The working tree has no uncommitted changes to agent code.
 - CI (`.github/workflows/ci.yml`) runs on pull requests and on demand (`gh workflow run CI`), not on every push to main, to keep the free-plan minutes. Before every push, the full local gate above runs. At the end of each milestone, one CI run is started with `gh workflow run CI` and watched once with `gh run watch`. The workflow's actions must declare a Node 24 runtime. `npm ci` must pass on a fresh clone (the lockfile is regenerated with npm 10, which Node 22 bundles).
+- The lockfile is regenerated with npm 10 (`npx -y npm@10 install --package-lock-only --ignore-scripts`), never with the npm that ships with Node 24: that one drops the `@emnapi/core` and `@emnapi/runtime` 1.11.3 entries and `npm ci` then fails in CI (this happened twice: at 04ee343 and again after the MCP SDK was installed, found by the CI run on 6145fc6). After any dependency change, check `grep -c '"node_modules/@emnapi/runtime"' package-lock.json` prints 1.
 
 ### G7. Comparison with other tools
 
