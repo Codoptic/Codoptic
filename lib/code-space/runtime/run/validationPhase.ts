@@ -19,7 +19,7 @@ import { getCodeSpaceStore } from '../serverStore';
 import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
-import { shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
+import { shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
 import { buildCleanCriticPrompt, CRITIC_MAX_TURNS, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
@@ -168,7 +168,8 @@ export async function runValidationPhase(
   const helperPolicy = shouldRunVerificationHelpers(prompt, Array.from(ctx.ledger.values()));
   // The run already wrote tests and ran them: a second test author costs minutes and adds little. The critic still runs.
   const ownTests = wroteItsOwnTests(Array.from(ctx.ledger, ([filePath, entry]) => ({ path: filePath, existedBefore: entry.existedBefore, deleted: entry.deleted })));
-  const testScripts = helperPolicy.run && !ownTests
+  const suiteGreen = validationRuns.some((run) => run.kind === 'test' && run.status === 'passed');
+  const testScripts = helperPolicy.run && shouldRunTestWriter(prompt, Array.from(ctx.ledger.values()), { ownTests, suiteGreen })
     ? await verifier.generateAndRunTestScripts(ctx, runId, prompt)
     : { folder: '', scripts: [] as string[], result: undefined };
   if (!helperPolicy.run)

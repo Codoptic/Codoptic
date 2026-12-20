@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { onlyCommentsChanged, shouldRunVerificationHelpers, userOptedOutOfHelpers, wroteItsOwnTests } from '../verificationPolicy';
+import { onlyCommentsChanged, shouldRunVerificationHelpers, shouldRunTestWriter, userOptedOutOfHelpers, wroteItsOwnTests } from '../verificationPolicy';
 
 describe('verification helper policy', () => {
   it('recognises requests that opt out of helpers', () => {
@@ -39,5 +39,23 @@ describe('verification helper policy', () => {
     expect(wroteItsOwnTests([entry('.agent/tests/run-1/test.mjs', false)])).toBe(false);
     expect(wroteItsOwnTests([entry('src/contest.ts', false), entry('src/latest.mjs', false)])).toBe(false);
     expect(wroteItsOwnTests([])).toBe(false);
+  });
+
+  describe('the test-writer helper', () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`).join('\n');
+    const small = (count: number) => Array.from({ length: count }, () => ({ beforeContent: 'a()', afterContent: 'b()', deleted: false }));
+    const big = [{ beforeContent: '', afterContent: lines(160), deleted: false }];
+
+    it('is skipped when the run wrote its own tests', () => {
+      expect(shouldRunTestWriter('Add the feature', big, { ownTests: true, suiteGreen: false })).toBe(false);
+    });
+    it('is skipped for a change that touches many files in few lines when the project tests passed (live probe rename-everywhere: the test-writer and critic took 224 of 380 s)', () => {
+      expect(shouldRunTestWriter('Rename fetchUser to loadUser everywhere', small(5), { ownTests: false, suiteGreen: true })).toBe(false);
+    });
+    it('still runs for many files when no project test passed, for a large change, and when a review was asked for', () => {
+      expect(shouldRunTestWriter('Rename it', small(5), { ownTests: false, suiteGreen: false })).toBe(true);
+      expect(shouldRunTestWriter('Add the feature', big, { ownTests: false, suiteGreen: true })).toBe(true);
+      expect(shouldRunTestWriter('Rename it and double-check it', small(5), { ownTests: false, suiteGreen: true })).toBe(true);
+    });
   });
 });
