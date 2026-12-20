@@ -9,6 +9,16 @@ import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
  */
 const RUN_REDIRECT = new URL('http://127.0.0.1/callback');
 
+/**
+ * Whether a run may start MCP servers at all. Instruction files that are not trusted yet keep every server off (F15). A workspace
+ * with no instruction file has nothing to trust, so an empty list counts as trusted; before this, a project with only an
+ * mcp.json never started an approved server and said nothing (live probe P37). Each server still needs its own approval, which
+ * is bound to its exact configuration.
+ */
+export function mcpWorkspaceTrusted(instructions: ReadonlyArray<{ trusted?: boolean }>): boolean {
+  return instructions.every((item) => item.trusted === true);
+}
+
 /** Code-only seams, never read from configuration: tests give a fetch that reaches a loopback fixture, a token store, and the servers. */
 export interface RunMcpSeams {
   fetch?: FetchLike;

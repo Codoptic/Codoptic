@@ -1,7 +1,7 @@
 import { safeReadTextFile } from '../repoMap';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
-import { startRunMcp } from '../mcp/runtime';
+import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
 import { askAboutHeldMcpTools } from '../mcp/approvalPrompt';
 import { preloadedMcpNames } from '../mcp/loadout';
 import { promises as fs } from 'node:fs';
@@ -237,7 +237,7 @@ async function runCode(
   };
 
   const diskSkills = await resolveRunSkills(root, loadedInstructions);
-  const runMcp = await startRunMcp(root, loadedInstructions.some((item) => item.trusted === true));
+  const runMcp = await startRunMcp(root, mcpWorkspaceTrusted(loadedInstructions));
   holder.cleanup = () => runMcp.manager.close();
   // An approved server that changed a tool, or added one, since the person accepted it: its tools are held back and the person is asked.
   await askAboutHeldMcpTools({ root, specs: runMcp.servers, manager: runMcp.manager, emitRuntime: (type, payload) => emitRuntime(type, payload) });

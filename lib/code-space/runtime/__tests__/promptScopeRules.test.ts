@@ -23,6 +23,16 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(prompt).toMatch(/take it back out of the manifest/i);
   });
 
+  it('forbids changing an existing test to make it pass, and says to name the failing test instead (live probe P40)', () => {
+    expect(prompt).toMatch(/Never change an existing test so that it passes/);
+    expect(prompt).toMatch(/name each failing test/);
+  });
+
+  it('tells the model to save a remembered preference with propose_memory_update, not to treat it as a code change (live probe P35)', () => {
+    expect(prompt).toMatch(/asks you to remember[^.]*propose_memory_update/i);
+    expect(prompt).toMatch(/not (a|an) (edit|code change)/i);
+  });
+
   it('keeps "verified" for a check that ran, and calls a hand-worked example reasoning (live probe P33)', () => {
     expect(prompt).toMatch(/Say "verified", "tested" or "tests pass" only for a check you ran in this run/);
     expect(prompt).toMatch(/worked by hand is reasoning/i);
