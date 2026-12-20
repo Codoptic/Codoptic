@@ -85,7 +85,8 @@ function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: s
   const dashDash = rest.indexOf('--');
   const flags = (dashDash === -1 ? rest : rest.slice(0, dashDash)).filter((arg) => arg.startsWith('-'));
   const targets = [...(dashDash === -1 ? rest.filter((arg) => !arg.startsWith('-')) : rest.slice(dashDash + 1))];
-  if (!flags.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || arg === '--recursive') || !targets.length) return false;
+  // Only the usual flags (recursive, force, interactive, verbose); anything else is not this narrow case.
+  if (!flags.every((arg) => /^-[rRfiv]+$/.test(arg) || arg === '--recursive' || arg === '--force' || arg === '--verbose') || !targets.length) return false;
   const bases = allowed.map((folder) => path.resolve(root, folder));
   return targets.every((target) => {
     if (/[$`~*?[\]{}!\\]/.test(target)) return false;
@@ -135,8 +136,8 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     reasons.deny.push(`recursive delete of a top-level path (${display.slice(0, 80)})`);
     return;
   }
-  // A helper clears its own scratch folder: a recursive delete strictly inside the folders it may write needs no one's
-  // approval. Without this a headless run parked on `rm -rf .agent/tests/run-x` and waited for nobody.
+  // A helper clears its own scratch folder: a delete (a file or a folder tree, with -r and -f as it likes) strictly inside
+  // the folders it may write needs no one's approval. Without this a headless run parked on `rm -rf .agent/tests/run-x` and waited for nobody.
   if (name === 'rm' && removesOnlyInside(argv, root, cwd.value, reasons.deletable)) return;
   if (isRiskyTerminalCommand(command, { modelIssued: true })) reasons.ask.push(`needs approval: ${display.slice(0, 100)}`);
 }

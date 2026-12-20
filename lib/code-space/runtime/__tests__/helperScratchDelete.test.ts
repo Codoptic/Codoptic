@@ -25,6 +25,23 @@ describe('recursive delete inside a helper write area', () => {
     expect(verdict('mkdir -p .agent/tests/run-1 && rm -rf .agent/tests/run-1/sub')).toBe('allow');
   });
 
+  // G1 on 49d5d49 (rename-everywhere#2, feature-json-format#5): the helper removed one scratch file, not a folder.
+  it('allows removing a single file inside an allowed folder, with or without -f', () => {
+    expect(verdict('rm -f .agent/tests/run-1/test-rename.mjs')).toBe('allow');
+    expect(verdict('rm .agent/tests/run-1/test-rename.mjs')).toBe('allow');
+    expect(verdict('rm -fv .agent/tests/run-1/a.mjs .agent/tests/run-1/b.mjs')).toBe('allow');
+    expect(verdict('rm -f -- .agent/tests/run-1/a.mjs')).toBe('allow');
+  });
+
+  it('asks for a single-file delete that leaves the allowed folder', () => {
+    expect(verdict('rm -f src/index.mjs')).toBe('ask');
+    expect(verdict('rm -f .agent/tests')).toBe('ask');
+    expect(verdict('rm -f .agent/tests/run-1/a.mjs src/a.mjs')).toBe('ask');
+    expect(verdict('rm -f .agent/tests/run-1/../../src/a.mjs')).toBe('ask');
+    expect(verdict('rm -f .agent/tests/*.mjs')).toBe('ask');
+    expect(verdict('rm -f .agent/tests/run-1/a.mjs', null)).toBe('ask');
+  });
+
   it('still asks for anything else', () => {
     expect(verdict('rm -rf .agent/tests/run-1', null)).toBe('ask'); // no helper write area: the existing rule
     expect(verdict('rm -rf .agent/tests')).toBe('ask'); // the whole allowed folder, not a place inside it
