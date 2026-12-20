@@ -29,7 +29,7 @@ export async function requestHookTrust(options: {
   parkToolCall({ toolCallId, runId: '', name: HOOK_TRUST_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
   await options.emitRuntime('tool.approval.required', {
     tool: HOOK_TRUST_TOOL,
-    reason: 'This folder defines command hooks in .agent/hooks.json. They run on tool calls only if you trust them; until then they do nothing.',
+    reason: 'This folder defines command hooks in .agent/hooks.json. They run on tool calls only if you trust them; until then they do nothing. Trust covers hooks.json, the files each command names and the folder those files sit in (package.json for npm, pnpm, yarn, bun and npx; the Makefile for make). Code a script loads from anywhere else is not covered, and a change in what is covered asks again.',
     toolCallId,
     input,
     cwd: options.root,

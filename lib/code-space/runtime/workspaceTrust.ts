@@ -19,6 +19,8 @@ import { safeEqual } from '@/lib/security/apiToken';
 export interface TrustableFile {
   path: string;
   content: string;
+  /** Digest of the whole file, set when `content` is a cut of it, so a change past the cut still changes the hash (QA pass 3 X-10). */
+  fullDigest?: string;
 }
 
 interface TrustRecord {
@@ -49,7 +51,7 @@ interface TrustStore {
 export function instructionHash(files: TrustableFile[]): string {
   const hash = createHash('sha256');
   for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
-    hash.update(file.path).update('\u0000').update(file.content).update('\u0001');
+    hash.update(file.path).update('\u0000').update(file.fullDigest ?? file.content).update('\u0001');
   }
   return hash.digest('hex');
 }

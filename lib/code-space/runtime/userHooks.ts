@@ -143,9 +143,73 @@ function hashFile(file: string): Promise<string> {
   });
 }
 
+/** Folders the agent itself writes under `.agent`; they must not change a hook's pin. */
+const AGENT_OWN_DIRS = new Set(['plans', 'plan-threads', 'tests', 'tests-other', 'scratch', 'environment', 'snapshots']);
+/** The most files and bytes one script folder adds to a pin. Past either, the pin says so and covers the first ones in name order. */
+const MAX_TREE_FILES = 300;
+const MAX_TREE_BYTES = 16 * 1024 * 1024;
+/**
+ * The pin is checked before every hooked tool call, so a folder's files are not re-read each time: a digest is reused while the
+ * file's size, modification time and status-change time are as they were. The status-change time cannot be set by a program, so
+ * putting the old modification time back does not hide an edit.
+ */
+const treeDigestMemo = new Map<string, string>();
+const MAX_MEMO = 2_000;
+/** A command that runs a script written in package.json (or a Makefile) pins that file too. */
+const PACKAGE_RUNNERS = new Map([['npm', 'package.json'], ['npx', 'package.json'], ['pnpm', 'package.json'], ['pnpx', 'package.json'], ['yarn', 'package.json'], ['bun', 'package.json'], ['bunx', 'package.json'], ['make', 'Makefile']]);
+
+/**
+ * Every file under a script's folder (QA pass 3 X-04): code the named script loads (`require('./lib.js')`, `source lib.sh`) sits
+ * beside it, and used to be outside the pin. node_modules and .git are not walked; under `.agent`, the folders the agent writes
+ * itself are skipped. A symlink is pinned by its target text, so swapping a file for a link changes the pin.
+ */
+async function treeEntries(realRoot: string, relDir: string, budget: { files: number; bytes: number; truncated: boolean }): Promise<Array<{ path: string; sha: string }>> {
+  const out: Array<{ path: string; sha: string }> = [];
+  const visit = async (rel: string): Promise<void> => {
+    const entries = await fs.readdir(path.join(realRoot, rel), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (budget.truncated) return;
+      const childRel = `${rel}/${entry.name}`;
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      if (rel === '.agent' && AGENT_OWN_DIRS.has(entry.name)) continue;
+      const abs = path.join(realRoot, childRel);
+      if (entry.isSymbolicLink()) {
+        const target = await fs.readlink(abs).catch(() => '');
+        out.push({ path: childRel, sha: `link:${createHash('sha256').update(target).digest('hex')}` });
+      } else if (entry.isDirectory()) {
+        await visit(childRel);
+      } else if (entry.isFile()) {
+        const size = await fs.stat(abs).then((info) => info.size, () => 0);
+        if (budget.files + 1 > MAX_TREE_FILES || budget.bytes + size > MAX_TREE_BYTES) {
+          budget.truncated = true;
+          return;
+        }
+        budget.files += 1;
+        budget.bytes += size;
+        const info = await fs.stat(abs).catch(() => null);
+        const key = info ? `${abs}|${info.size}|${info.mtimeMs}|${info.ctimeMs}|${info.ino}` : '';
+        let sha = key ? treeDigestMemo.get(key) : undefined;
+        if (!sha) {
+          sha = await hashFile(abs).catch(() => 'unreadable');
+          if (key && sha !== 'unreadable') {
+            if (treeDigestMemo.size >= MAX_MEMO) treeDigestMemo.clear();
+            treeDigestMemo.set(key, sha);
+          }
+        }
+        out.push({ path: childRel, sha });
+      }
+    }
+  };
+  await visit(relDir);
+  return out;
+}
+
 /** Files a command names, read and hashed: those inside the project, and scripts outside it. A missing file hashes as absent. */
 async function namedFiles(root: string, command: string): Promise<Array<{ path: string; sha: string }>> {
   const out: Array<{ path: string; sha: string }> = [];
+  const treeBudget = { files: 0, bytes: 0, truncated: false };
+  const pinnedDirs = new Set<string>();
+  const realRootForTrees = await fs.realpath(root).catch(() => path.resolve(root));
   const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
   for (const token of command.split(/[\s;&|()<>]+/)) {
     const word = token.replace(/^["']+|["']+$/g, '');
@@ -162,11 +226,31 @@ async function namedFiles(root: string, command: string): Promise<Array<{ path: 
       // (QA C-3). An installed program (a binary: /bin/sh, node) is not, so an operating system update does not ask again.
       if (outside && (await isNativeBinary(abs))) continue;
       out.push({ path: outside ? `abs:${abs.split(path.sep).join('/')}` : rel.split(path.sep).join('/'), sha: await hashFile(abs) });
+      // A script in a folder of the project pins the folder; one at the project root pins only itself, not the repository.
+      if (!outside) {
+        const dir = path.dirname(rel).split(path.sep).join('/');
+        if (dir && dir !== '.' && !pinnedDirs.has(dir)) {
+          pinnedDirs.add(dir);
+          out.push(...(await treeEntries(realRootForTrees, dir, treeBudget)));
+        }
+      }
     } catch {
       /* not a file: the command names something else, such as a program on PATH */
     }
   }
-  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // npm run x, pnpm x, make x: the script is written in package.json or the Makefile, which the command never names.
+  for (const word of command.split(/[\s;&|()<>]+/)) {
+    const file = PACKAGE_RUNNERS.get(word.replace(/^["']+|["']+$/g, ''));
+    if (!file) continue;
+    const abs = path.join(realRootForTrees, file);
+    const sha = await hashFile(abs).catch(() => 'absent');
+    if (!out.some((item) => item.path === file)) out.push({ path: file, sha });
+  }
+  if (treeBudget.truncated) out.push({ path: '!script folder cap', sha: `${MAX_TREE_FILES} files, ${MAX_TREE_BYTES} bytes` });
+  const seen = new Set<string>();
+  return out
+    .filter((item) => (seen.has(item.path) ? false : (seen.add(item.path), true)))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /** Digest the user trusts: the exact hooks.json bytes and the bytes of each file its commands name. */

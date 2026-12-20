@@ -55,6 +55,11 @@ export function invalidateRepositoryFileCache(root?: string): void {
  * Every file that is not ignored or secret, of any type. `glob` uses it, because a pattern the person names (`**\/*.svg`) should
  * reach any file, as Claude Code's Glob does. The context list above stays the default for the repo map, ranking and the index.
  */
+/** Every project file that is not ignored, listed now: no cache read or write. For a check that must see a file written a moment ago. */
+export async function listAllProjectFilesFresh(root: string): Promise<string[]> {
+  return walkRepositoryFiles(root, EVERY_FILE_GLOBS);
+}
+
 export async function listAllProjectFiles(root: string): Promise<string[]> {
   const cached = allFileListCache.get(root);
   if (cached && Date.now() - cached.at < FILE_LIST_TTL_MS) return [...(await cached.files)];

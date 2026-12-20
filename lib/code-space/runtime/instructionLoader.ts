@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
-import { safeReadTextFile } from './repoMap';
+import { listAllProjectFilesFresh, safeReadTextFile } from './repoMap';
 import { scanProjectAgents } from './customAgents';
 import { scanProjectCommands } from './customCommands';
 import { scanProjectSkills } from './skillLoader';
@@ -14,6 +15,8 @@ export interface LoadedInstruction {
   kind?: 'instruction' | 'skill';
   summary: string;
   content: string;
+  /** Digest of the whole file when `content` is only its first 20,000 characters; the trust hash uses it (QA pass 3 X-10). */
+  fullDigest?: string;
   /**
    * True only when the user has trusted this workspace's instruction files (audit SK-1). Untrusted files are
    * shown to the model as data, never as system instructions.
@@ -51,6 +54,13 @@ export class InstructionLoader {
     for (const agent of (await scanProjectAgents(root)).files) {
       loaded.push({ path: agent.path, precedence: 42, summary: agent.description, content: agent.content, kind: 'skill' });
     }
+    // Nested AGENTS.md and CLAUDE.md files are read when the agent touches a file under their folder, and then obeyed in a
+    // trusted workspace. They join the trust unit here, so adding or changing one asks again (QA pass 3 X-03). They are hash-only:
+    // the model is not told about them as top-level instructions.
+    for (const file of await listNestedInstructionFiles(root)) {
+      const content = await safeReadTextFile(root, file);
+      if (content) loaded.push({ ...toInstruction(file, 30, content), kind: 'skill' });
+    }
     if (!loaded.length) return loaded;
     const trusted = await isWorkspaceTrusted(root, instructionHash(loaded));
     return loaded.map((item) => ({ ...item, trusted }));
@@ -84,6 +94,17 @@ export function reloadNestedRules(shown: Map<string, string>): string {
 }
 
 const NESTED_INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'];
+/** The most nested rule files that join the trust unit. A repository with more asks the person to look at the extra ones by name. */
+const MAX_NESTED_INSTRUCTION_FILES = 100;
+
+/** Every AGENTS.md and CLAUDE.md below the root (not ignored, not in node_modules), listed fresh so one written a moment ago counts. */
+async function listNestedInstructionFiles(root: string): Promise<string[]> {
+  const files = await listAllProjectFilesFresh(root).catch(() => [] as string[]);
+  return files
+    .filter((file) => file.includes('/') && NESTED_INSTRUCTION_FILES.includes(file.slice(file.lastIndexOf('/') + 1)))
+    .sort()
+    .slice(0, MAX_NESTED_INSTRUCTION_FILES);
+}
 const MAX_CURSOR_RULE_FILES = 12;
 
 async function listCursorRules(root: string): Promise<string[]> {
@@ -121,12 +142,14 @@ export async function loadNestedInstructions(root: string, relativePath: string,
 
 function toInstruction(filePath: string, precedence: number, content: string): LoadedInstruction {
   const redacted = redactSecretText(content.slice(0, 20_000));
+  const fullDigest = content.length > 20_000 ? createHash('sha256').update(content).digest('hex') : undefined;
   const summary = redacted.split(/\r?\n/).find((line) => line.trim())?.slice(0, 220) ?? 'Project instruction file';
   return {
     path: filePath,
     precedence,
     content: redacted,
     summary,
+    ...(fullDigest ? { fullDigest } : {}),
   };
 }
 

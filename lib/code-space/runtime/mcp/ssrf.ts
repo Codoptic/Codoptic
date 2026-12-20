@@ -69,7 +69,9 @@ export function isPublicAddress(address: string): boolean {
   if (v6 === null) return false;
   const mapped = v6 >> 32n === 0xffffn;
   if (mapped) return isPublicAddress(`${Number((v6 >> 24n) & 0xffn)}.${Number((v6 >> 16n) & 0xffn)}.${Number((v6 >> 8n) & 0xffn)}.${Number(v6 & 0xffn)}`);
-  if (v6 === 0n || v6 === 1n) return false;
+  // ::/96 is the old IPv4-compatible form (::127.0.0.1 and ::a9fe:a9fe carry a private IPv4 in the low 32 bits), and it holds ::
+  // and ::1 as well. fec0::/10 is the deprecated site-local range (QA pass 3 X-11).
+  if (v6 >> 32n === 0n || inV6(v6, 'fec0::', 10)) return false;
   if (inV6(v6, '2001:db8::', 32) || inV6(v6, 'fc00::', 7) || inV6(v6, 'fe80::', 10) || inV6(v6, 'ff00::', 8)) return false;
   if (inV6(v6, '64:ff9b::', 96) || inV6(v6, '100::', 64) || inV6(v6, '2002::', 16)) return false;
   return true;

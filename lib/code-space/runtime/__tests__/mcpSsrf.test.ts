@@ -95,3 +95,18 @@ describe('createPinnedFetch (F13)', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('IPv4-compatible and site-local IPv6 addresses are not public (QA pass 3 X-11)', () => {
+  it.each(['::a9fe:a9fe', '::127.0.0.1', '::7f00:1', '::a00:1', 'fec0::1', 'feff:ffff::1'])('%s is refused', (address) => {
+    expect(isPublicAddress(address)).toBe(false);
+  });
+
+  it('a real public IPv6 address and the neighbours of those ranges are still allowed', () => {
+    expect(isPublicAddress('2606:4700:4700::1111')).toBe(true);
+    expect(isPublicAddress('2001:4860:4860::8888')).toBe(true);
+    // The first address past ::/96 and just outside fec0::/10 (fec0 to feff is the /10; 2000:: is global unicast).
+    expect(isPublicAddress('0:1::1')).toBe(true);
+    expect(isPublicAddress('fe00::1')).toBe(true);
+  });
+});
+
