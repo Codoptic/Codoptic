@@ -24,6 +24,8 @@ export interface MissionBudget {
   turnsUsed: number;
   spendUsd: number;
   wallMsUsed: number;
+  /** Input and output tokens across every message, for every provider. Absent in a record written before this field. */
+  tokensUsed?: number;
 }
 
 export interface MissionRecord {
@@ -50,6 +52,8 @@ export interface MissionLimits {
   turnsMax?: number;
   spendMaxUsd?: number;
   wallMsMax?: number;
+  /** Tokens across the whole mission. Counts for every provider, including ones that record $0 (search F8). */
+  tokensMax?: number;
 }
 
 /**
@@ -57,7 +61,7 @@ export interface MissionLimits {
  * is not billed by Codoptic records 0, so it never trips); time is the agent's own running time, not idle time between
  * messages. A value of 0 turns that limit off.
  */
-export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax'> {
+export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax' | 'tokensMax'> {
   const read = (name: string, fallback: number): number => {
     const raw = env[name]?.trim();
     if (!raw) return fallback;
@@ -66,7 +70,9 @@ export function missionLimitsFromEnv(env: Record<string, string | undefined> = p
   };
   const spend = read('CODE_SPACE_MAX_MISSION_USD', 40);
   const wall = read('CODE_SPACE_MAX_MISSION_MS', 24 * 60 * 60 * 1000);
-  return { ...(spend > 0 ? { spendMaxUsd: spend } : {}), ...(wall > 0 ? { wallMsMax: wall } : {}) };
+  // Tokens bound a mission on a gateway or self-hosted model, where the dollars are $0 and the spend limit never trips.
+  const tokens = read('CODE_SPACE_MAX_MISSION_TOKENS', 60_000_000);
+  return { ...(spend > 0 ? { spendMaxUsd: spend } : {}), ...(wall > 0 ? { wallMsMax: wall } : {}), ...(tokens > 0 ? { tokensMax: tokens } : {}) };
 }
 
 export const MISSION_ENTRY_CHARS = 1_000;
@@ -101,7 +107,7 @@ function emptyMission(id: string): MissionRecord {
     rejections: [],
     blockers: [],
     openQuestions: [],
-    budget: { turnsUsed: 0, spendUsd: 0, wallMsUsed: 0 },
+    budget: { turnsUsed: 0, spendUsd: 0, wallMsUsed: 0, tokensUsed: 0 },
     updatedAt: 0,
     seq: 0,
   };
@@ -227,6 +233,7 @@ export function renderMissionSummary(mission: MissionRecord, limits: MissionLimi
     `- turns ${budget.turnsUsed}${limits.turnsMax ? ` (up to ${limits.turnsMax} in one message)` : ''}`,
     `- spend $${budget.spendUsd.toFixed(2)}${limits.spendMaxUsd ? ` of $${limits.spendMaxUsd.toFixed(2)}` : ''}`,
     `- agent time ${Math.round(budget.wallMsUsed / 60_000)} min${limits.wallMsMax ? ` of ${Math.round(limits.wallMsMax / 60_000)} min` : ''}`,
+    `- tokens ${(budget.tokensUsed ?? 0).toLocaleString('en-US')}${limits.tokensMax ? ` of ${limits.tokensMax.toLocaleString('en-US')}` : ''}`,
     '',
   ].join('\n');
 }

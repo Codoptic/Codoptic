@@ -162,7 +162,8 @@ export class CodeAgentLoop {
   /** Spend and wall clock already written to the mission record, and what the mission had used before this message. */
   private spendSynced = 0;
   private wallSyncedAt = Date.now();
-  private missionBase: { spendUsd: number; wallMsUsed: number } = { spendUsd: 0, wallMsUsed: 0 };
+  private missionBase: { spendUsd: number; wallMsUsed: number; tokensUsed: number } = { spendUsd: 0, wallMsUsed: 0, tokensUsed: 0 };
+  private tokensSynced = 0;
   private runStartedAt = Date.now();
   private budgetWarned = false;
   private contextPruneCount = 0;
@@ -246,7 +247,7 @@ export class CodeAgentLoop {
         const reason = error instanceof Error ? error.message : String(error);
         return { completed: false, success: false, summary: `Stopped before the first model call: the mission record could not be read (${reason.slice(0, 200)}). The whole-mission spend limit cannot be checked, so the run does not start.`, stopReason: 'spend_exhausted' };
       }
-      this.missionBase = { spendUsd: earlier?.budget.spendUsd ?? 0, wallMsUsed: earlier?.budget.wallMsUsed ?? 0 };
+      this.missionBase = { spendUsd: earlier?.budget.spendUsd ?? 0, wallMsUsed: earlier?.budget.wallMsUsed ?? 0, tokensUsed: earlier?.budget.tokensUsed ?? 0 };
     }
     await this.restoreMissionBlock(opts);
     try {
@@ -269,6 +270,10 @@ export class CodeAgentLoop {
     const spent = this.missionBase.spendUsd + (opts.spend?.usd() ?? 0);
     if (limits.spendMaxUsd && spent >= limits.spendMaxUsd) {
       return `Mission spend limit reached (${'$'}${spent.toFixed(2)} of ${'$'}${limits.spendMaxUsd.toFixed(2)} across all messages in this session). Raise CODE_SPACE_MAX_MISSION_USD, or start a new session.`;
+    }
+    const tokens = this.missionBase.tokensUsed + (opts.spend?.tokens() ?? 0);
+    if (limits.tokensMax && tokens >= limits.tokensMax) {
+      return `Mission token limit reached (${tokens.toLocaleString('en-US')} of ${limits.tokensMax.toLocaleString('en-US')} tokens across all messages in this session, whatever the provider charges). Raise CODE_SPACE_MAX_MISSION_TOKENS, or start a new session.`;
     }
     const wall = this.missionBase.wallMsUsed + (Date.now() - this.runStartedAt);
     if (limits.wallMsMax && wall >= limits.wallMsMax) {
@@ -325,6 +330,9 @@ export class CodeAgentLoop {
     const spendNow = opts.spend?.usd() ?? 0;
     const spendDelta = Math.max(0, spendNow - this.spendSynced);
     this.spendSynced = spendNow;
+    const tokensNow = opts.spend?.tokens() ?? 0;
+    const tokensDelta = Math.max(0, tokensNow - this.tokensSynced);
+    this.tokensSynced = tokensNow;
     const now = Date.now();
     const wallDelta = Math.max(0, now - this.wallSyncedAt);
     this.wallSyncedAt = now;
@@ -332,6 +340,7 @@ export class CodeAgentLoop {
       if (!mission.goal && opts.task) mission.goal = opts.task;
       mission.budget.turnsUsed += turnsDelta;
       mission.budget.spendUsd += spendDelta;
+      mission.budget.tokensUsed = (mission.budget.tokensUsed ?? 0) + tokensDelta;
       mission.budget.wallMsUsed += wallDelta;
       if (work) {
         mission.blockers = work.openErrors.slice(0, 20);

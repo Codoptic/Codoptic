@@ -283,14 +283,37 @@ async function hashWorkTree(root: string): Promise<TreeResult | { reason: string
   };
   await Promise.all(Array.from({ length: 32 }, worker));
   keep.sort();
-  const indexFile = path.join(snapshotGitDir(root), `index.${process.pid}.${Date.now()}.tmp`);
+  const gitDir = snapshotGitDir(root);
+  // The persistent index remembers each file's size and times, so git skips the files that did not change (QA2-9: hashing all
+  // 20,000 again took 1.5 s on every prompt). Another process holding it, or a damaged one, falls back to a temporary index.
+  const persistent = path.join(gitDir, 'index.persist');
   try {
-    if (keep.length) await runGit(root, ['update-index', '--add', '-z', '--stdin'], { input: `${keep.join('\0')}\0`, env: { GIT_INDEX_FILE: indexFile } });
+    const tree = await treeFromPersistentIndex(root, persistent, keep);
+    return { tree, files: keep.length, skippedLarge, privateFiles: privateFiles.sort() };
+  } catch (error) {
+    // A lock another process holds is theirs; only an index that cannot be read is removed.
+    if (!/\.lock|File exists/i.test(error instanceof Error ? error.message : '')) await fs.rm(persistent, { force: true });
+  }
+  const indexFile = path.join(gitDir, `index.${process.pid}.${Date.now()}.tmp`);
+  try {
+    if (keep.length) await runGit(root, ['update-index', '--add', '--replace', '-z', '--stdin'], { input: `${keep.join('\0')}\0`, env: { GIT_INDEX_FILE: indexFile } });
     const tree = await text(root, ['write-tree'], { env: { GIT_INDEX_FILE: indexFile } });
     return { tree, files: keep.length, skippedLarge, privateFiles: privateFiles.sort() };
   } finally {
     await fs.rm(indexFile, { force: true });
   }
+}
+
+/** Brings the persistent index to exactly `keep`: stale entries go, the rest is added (unchanged files are not read again). */
+async function treeFromPersistentIndex(root: string, indexFile: string, keep: string[]): Promise<string> {
+  const env = { GIT_INDEX_FILE: indexFile };
+  const wanted = new Set(keep);
+  const current = (await runGit(root, ['ls-files', '-z'], { env })).toString('utf8').split('\0').filter(Boolean);
+  const stale = current.filter((name) => !wanted.has(name));
+  if (stale.length) await runGit(root, ['update-index', '--force-remove', '-z', '--stdin'], { input: `${stale.join('\0')}\0`, env });
+  // --replace: a file that became a folder (or the reverse) is a conflict git must resolve, not an error.
+  if (keep.length) await runGit(root, ['update-index', '--add', '--replace', '-z', '--stdin'], { input: `${keep.join('\0')}\0`, env });
+  return text(root, ['write-tree'], { env });
 }
 
 // ---- capture -----------------------------------------------------------------------------------------------------

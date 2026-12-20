@@ -35,11 +35,35 @@ export function isPathInside(root: string, relativePath: string): boolean {
 
 const FILE_LIST_TTL_MS = 2_000;
 const fileListCache = new Map<string, { at: number; files: Promise<string[]> }>();
+const allFileListCache = new Map<string, { at: number; files: Promise<string[]> }>();
+
+/** The same ignore rules as the context list, without its file-type filter: every file the project has that is not ignored. */
+const EVERY_FILE_GLOBS = ['**/*', ...CODE_SPACE_CONTEXT_GLOBS.filter((pattern) => pattern.startsWith('!'))];
 
 /** Forget the cached file list for a workspace; call after anything that can add or remove files. */
 export function invalidateRepositoryFileCache(root?: string): void {
-  if (root) fileListCache.delete(root);
-  else fileListCache.clear();
+  if (root) {
+    fileListCache.delete(root);
+    allFileListCache.delete(root);
+  } else {
+    fileListCache.clear();
+    allFileListCache.clear();
+  }
+}
+
+/**
+ * Every file that is not ignored or secret, of any type. `glob` uses it, because a pattern the person names (`**\/*.svg`) should
+ * reach any file, as Claude Code's Glob does. The context list above stays the default for the repo map, ranking and the index.
+ */
+export async function listAllProjectFiles(root: string): Promise<string[]> {
+  const cached = allFileListCache.get(root);
+  if (cached && Date.now() - cached.at < FILE_LIST_TTL_MS) return [...(await cached.files)];
+  const files = walkRepositoryFiles(root, EVERY_FILE_GLOBS);
+  allFileListCache.set(root, { at: Date.now(), files });
+  files.catch(() => {
+    if (allFileListCache.get(root)?.files === files) allFileListCache.delete(root);
+  });
+  return [...(await files)];
 }
 
 /**
@@ -50,7 +74,7 @@ export function invalidateRepositoryFileCache(root?: string): void {
 export async function listRepositoryFiles(root: string): Promise<string[]> {
   const cached = fileListCache.get(root);
   if (cached && Date.now() - cached.at < FILE_LIST_TTL_MS) return [...(await cached.files)];
-  const files = walkRepositoryFiles(root);
+  const files = walkRepositoryFiles(root, CODE_SPACE_CONTEXT_GLOBS);
   fileListCache.set(root, { at: Date.now(), files });
   // A failed walk must not be remembered.
   files.catch(() => {
@@ -80,12 +104,12 @@ async function gitVisibleFiles(root: string): Promise<Set<string> | null> {
   return new Set(listed.stdout.split('\0').filter(Boolean).map(normalizeContextPath));
 }
 
-async function walkRepositoryFiles(root: string): Promise<string[]> {
+async function walkRepositoryFiles(root: string, patterns: string[]): Promise<string[]> {
   // As ripgrep does, a gitignored file (build output, generated code) is not part of the project the
   // agent searches, globs or lists; before this only a fixed folder list was skipped.
   const [visible, walked] = await Promise.all([
     gitVisibleFiles(root).catch(() => null),
-    fg(CODE_SPACE_CONTEXT_GLOBS, {
+    fg(patterns, {
       cwd: root,
       onlyFiles: true,
       dot: true,

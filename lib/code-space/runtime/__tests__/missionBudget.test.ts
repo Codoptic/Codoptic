@@ -80,7 +80,7 @@ function makeContext(sessionId: string): CodeAgentContext {
 const expensive = (extra: Partial<AssistantTurn> = {}) => turn({ usage: { promptTokens: 1_000_000, completionTokens: 0 }, ...extra });
 const meter = () => new SpendMeter({}, { inputUsdPerM: 10, outputUsdPerM: 10 });
 
-async function runMessage(sessionId: string, limits: { spendMaxUsd?: number; wallMsMax?: number }, spend = meter()) {
+async function runMessage(sessionId: string, limits: { spendMaxUsd?: number; wallMsMax?: number; tokensMax?: number }, spend = meter()) {
   const loop = new CodeAgentLoop();
   loop.seed('system', 'Task: build the thing');
   const result = await loop.run(makeContext(sessionId), {
@@ -140,6 +140,46 @@ describe('whole-mission spend and wall clock', () => {
     expect(result.stopReason).toBe('spend_exhausted');
     expect(result.summary).toMatch(/mission.*time|time.*mission/i);
     expect(mockedTurn).not.toHaveBeenCalled();
+  });
+});
+
+describe('the whole-mission token ceiling counts for every provider (search F8)', () => {
+  // A gateway or self-hosted model records $0, so the dollar limit never trips. Tokens count the same for all of them.
+  const free = () => new SpendMeter({}, { inputUsdPerM: 0, outputUsdPerM: 0 });
+
+  it('records tokens on the mission and carries them into the next message', async () => {
+    mockedTurn.mockImplementation(async () => expensive({ stopReason: 'end_turn', toolCalls: DONE.toolCalls }));
+    const first = free();
+    await runMessage('sess-t1', { tokensMax: 100_000_000 }, first);
+    expect(first.tokens()).toBeGreaterThanOrEqual(1_000_000);
+    expect((await loadMission(tmpDir, 'sess-t1'))!.budget.tokensUsed).toBe(first.tokens());
+    const second = free();
+    await runMessage('sess-t1', { tokensMax: 100_000_000 }, second);
+    expect((await loadMission(tmpDir, 'sess-t1'))!.budget.tokensUsed).toBe(first.tokens() + second.tokens());
+  });
+
+  it('stops a later message once the whole mission has used its tokens, with $0 spent', async () => {
+    await updateMission(tmpDir, 'sess-t2', (mission) => { mission.budget.tokensUsed = 4_500_000; });
+    let calls = 0;
+    mockedTurn.mockImplementation(async () => {
+      calls += 1;
+      return calls === 1 ? expensive({ text: 'reading', toolCalls: [{ id: 'g', name: 'list_files', input: { path: '.' } }] }) : DONE;
+    });
+    const stopped = await runMessage('sess-t2', { tokensMax: 5_000_000 }, free());
+    expect(stopped.stopReason).toBe('spend_exhausted');
+    expect(stopped.summary).toMatch(/mission token/i);
+    expect(stopped.summary).toMatch(/CODE_SPACE_MAX_MISSION_TOKENS/);
+    expect(calls).toBe(1);
+  });
+
+  it('is off when the limit is not given, and reads a default from the environment', async () => {
+    const { missionLimitsFromEnv } = await import('../missionStore');
+    expect(missionLimitsFromEnv({}).tokensMax).toBe(60_000_000);
+    expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_TOKENS: '1234' }).tokensMax).toBe(1234);
+    expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_TOKENS: '0' }).tokensMax).toBeUndefined();
+    mockedTurn.mockImplementation(async () => DONE);
+    const result = await runMessage('sess-t3', {}, free());
+    expect(result.stopReason).not.toBe('spend_exhausted');
   });
 });
 

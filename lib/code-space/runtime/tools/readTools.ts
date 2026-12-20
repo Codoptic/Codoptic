@@ -6,6 +6,7 @@ import {
   resolvesToSecret,
   safeReadTextFile,
   describeUnreadableFile,
+  listAllProjectFiles,
   listRepositoryFiles,
   readLargeTextRange,
   resolveWorkspacePath,
@@ -494,7 +495,8 @@ export async function globFiles(
   const prefix = base === '.' || base === '' ? '' : `${base.replace(/\/+$/, '')}/`;
   const limit = Math.max(1, Math.min(GLOB_MAX_LIMIT, Math.floor(Number(call.input.limit ?? GLOB_DEFAULT_LIMIT)) || GLOB_DEFAULT_LIMIT));
   const offset = Math.max(0, Math.floor(Number(call.input.offset ?? 0)) || 0);
-  const all = await listRepositoryFiles(ctx.root);
+  // Any file that is not ignored or secret, so a pattern such as **/*.svg is not limited to the context file types (search F4).
+  const all = await listAllProjectFiles(ctx.root);
   const hits = all.filter(
     (file) => (!prefix || file.startsWith(prefix)) && !isSecretFilePath(file) && matchesGlob(prefix ? file.slice(prefix.length) : file, pattern),
   );
