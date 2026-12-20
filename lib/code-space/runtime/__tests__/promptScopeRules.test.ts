@@ -51,5 +51,10 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(spec?.description).toMatch(/did not ask for/);
     expect(spec?.description).toMatch(/named the file or function/);
   });
+
+  it('says to fix the call, not the project configuration, when a command fails because of how it was called (live probe P27, attempt 1)', () => {
+    expect(prompt).toMatch(/fails because of how you called it/);
+    expect(prompt).toMatch(/Do not edit package\.json, a lockfile or other project configuration to make your own command work/);
+  });
 });
 

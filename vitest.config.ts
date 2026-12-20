@@ -13,5 +13,9 @@ export default defineConfig({
     exclude: ['tests/e2e/**', 'node_modules/**', '.next/**'],
     globals: false,
     setupFiles: ['./vitest.setup.ts'],
+    // Many tests run a real runtime, git or a shell. The 5 s default failed two of them (taking 1.8 s to 5 s alone) when a probe run or the
+    // typecheck shared the machine; a test that really hangs still fails, only later.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });
