@@ -47,6 +47,7 @@ export type ParseResult = { ok: true; options: ExecOptions } | { ok: false; erro
 
 export const USAGE = `Usage: codoptic exec [options] "<prompt>"
        echo "<prompt>" | codoptic exec [options] -
+       codoptic sessions [--all] [--json] [--cwd <dir>]   List earlier sessions, newest first
 
 Runs one prompt against a running Codoptic server and prints the result.
 
@@ -597,4 +598,21 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     }
     return finish('connection', `Could not reach ${options.baseUrl}: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+export type SessionsArgs = { ok: true; all: boolean; json: boolean; cwd: string } | { ok: false; error: string };
+
+/** `codoptic sessions [--all] [--json] [--cwd <dir>]`. */
+export function parseSessionsArgs(argv: string[], cwd: string): SessionsArgs {
+  let all = false;
+  let json = false;
+  let folder = cwd;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--all') all = true;
+    else if (arg === '--json') json = true;
+    else if (arg === '--cwd' && argv[i + 1]) folder = argv[(i += 1)] ?? folder;
+    else return { ok: false, error: `unknown option "${arg}" for sessions. Use --all, --json or --cwd <dir>.` };
+  }
+  return { ok: true, all, json, cwd: folder };
 }

@@ -1,5 +1,5 @@
 /**
- * The `codoptic` command line. Today it has one command, `exec`, which runs one prompt headlessly:
+ * The `codoptic` command line. `exec` runs one prompt headlessly and `sessions` lists the earlier ones:
  *
  *   codoptic exec "fix the failing test"
  *   codoptic exec --mode ask --output-format json "where is auth handled?"
@@ -9,8 +9,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXIT, USAGE, parseExecArgs, runExec } from '../lib/code-space/cli/exec';
-import { lastSessionFor, rememberSession, sessionsFilePath } from '../lib/code-space/cli/lastSession';
+import { EXIT, USAGE, parseExecArgs, parseSessionsArgs, runExec } from '../lib/code-space/cli/exec';
+import { formatSessions, lastSessionFor, listSessions, rememberSession, sessionsFilePath } from '../lib/code-space/cli/lastSession';
 import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
 import { resolveEvalCreds } from './agent-eval/lib/env';
 import { authHeaders } from './agent-eval/lib/token';
@@ -30,8 +30,18 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return command ? EXIT.ok : EXIT.usage;
   }
+  if (command === 'sessions') {
+    const parsedSessions = parseSessionsArgs(rest, process.cwd());
+    if (!parsedSessions.ok) {
+      console.error(`codoptic: ${parsedSessions.error}`);
+      return EXIT.usage;
+    }
+    const items = await listSessions(sessionsFilePath(), parsedSessions.all ? null : parsedSessions.cwd);
+    process.stdout.write(parsedSessions.json ? `${JSON.stringify(items, null, 2)}\n` : formatSessions(items, parsedSessions.all, Date.now()));
+    return EXIT.ok;
+  }
   if (command !== 'exec') {
-    console.error(`codoptic: unknown command "${command}". The available command is: exec.`);
+    console.error(`codoptic: unknown command "${command}". The available commands are: exec, sessions.`);
     return EXIT.usage;
   }
   const stdin = rest.includes('-') ? await readStdin() : undefined;
@@ -90,7 +100,7 @@ async function main(argv: string[]): Promise<number> {
     },
   });
   // The server holds the conversation under this id, so the next --continue in this folder can reuse it. A run that never reached the server has nothing to continue.
-  if (code !== EXIT.connection && code !== EXIT.usage) await rememberSession(sessionsFile, options.cwd, options.sessionId, Date.now());
+  if (code !== EXIT.connection && code !== EXIT.usage) await rememberSession(sessionsFile, options.cwd, options.sessionId, Date.now(), options.prompt);
   return code;
 }
 
