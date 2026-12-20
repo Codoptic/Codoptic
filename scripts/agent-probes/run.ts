@@ -79,6 +79,7 @@ async function runProbe(probe: Probe, attempt: number, baseUrl: string, creds: R
     setup: probe.setup,
     autonomy: probe.autonomy,
     answersApprovals: probe.answersApprovals,
+    ownsDiffGate: probe.ownsDiffGate,
     onFrame: (frame) => {
       frames.push(frame);
       appendFileSync(rawFile, `${JSON.stringify(frame)}\n`);

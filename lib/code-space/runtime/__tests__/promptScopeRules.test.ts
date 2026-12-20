@@ -23,6 +23,11 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(prompt).toMatch(/take it back out of the manifest/i);
   });
 
+  it('keeps "verified" for a check that ran, and calls a hand-worked example reasoning (live probe P33)', () => {
+    expect(prompt).toMatch(/Say "verified", "tested" or "tests pass" only for a check you ran in this run/);
+    expect(prompt).toMatch(/worked by hand is reasoning/i);
+  });
+
   it('does not put the new rules in the ask and plan prompts, which change nothing', () => {
     for (const mode of ['ask', 'plan'] as const) {
       const other = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local', mode);

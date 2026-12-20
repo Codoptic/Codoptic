@@ -96,4 +96,28 @@ describe('runTask options', () => {
     expect(third!.sessionId).not.toBe(first!.sessionId);
     expect(third!.messages.map((message) => message.content)).toEqual(['third']);
   });
+
+describe('a probe that answers the diff gate itself (live probe P33)', () => {
+  // P33 rejects the first proposal through the gate route. The harness then confirmed the same gate, got "Validation could not run",
+  // recorded an agent_error, and a failed turn ends the session, so the revised proposal was never asked for.
+  const gate = [
+    { type: 'diff_confirmation_required', runId: 'r', awaitingConfirmation: true, filesChanged: ['a.txt'], files: [] },
+    { type: 'agent_done', summary: 'proposed', filesChanged: ['a.txt'] },
+  ];
+
+  it('confirms a parked diff on its own by default', async () => {
+    const server = await fakeServer([gate, done('confirmed')]);
+    await runTask(task(), 1, server.url, CREDS, { root: root() });
+    expect(server.bodies).toHaveLength(2);
+    expect(server.bodies[1]).toMatchObject({ runId: 'r', decision: 'confirm' });
+  });
+
+  it('leaves the gate to the caller when it owns it, and goes on to the next turn', async () => {
+    const server = await fakeServer([gate, done('revised')]);
+    await runTask(task({ followUps: [{ mode: 'code', prompt: 'second' }] }), 1, server.url, CREDS, { root: root(), ownsDiffGate: true });
+    expect(server.bodies).toHaveLength(2);
+    expect(server.bodies.map((body) => body.decision)).toEqual([undefined, undefined]);
+    expect((server.bodies[1]!.messages as Array<{ content: string }>).some((message) => message.content === 'second')).toBe(true);
+  });
+});
 });

@@ -51,6 +51,8 @@ export interface RunTaskOptions {
   autonomy?: string;
   /** The caller answers approval cards itself (through the approve and reject routes), so the run waits for it instead of failing. */
   answersApprovals?: boolean;
+  /** The caller answers the diff gate itself (through the validate route). The harness then does not confirm the parked diff on its own. */
+  ownsDiffGate?: boolean;
   /** Steps the model took, for a caller that wants them. */
   onTurnStart?: (turn: number, prompt: string) => void;
 }
@@ -120,6 +122,7 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
       timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
       // Nobody answers an approval card in a bench run: fail at once with the reason, not after the timeout.
       failOnApproval: !options.answersApprovals,
+      confirmDiff: !options.ownsDiffGate,
       onEvent: (event) => {
         options.onFrame?.({ t: Date.now() - turnStarted, event });
         const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);

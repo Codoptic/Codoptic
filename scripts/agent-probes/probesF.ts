@@ -168,6 +168,7 @@ export const P33: Probe = {
   budget: { ...DEFAULT_BUDGET, maxToolCalls: 40, maxWallS: 600 },
   autonomy: 'suggest_only',
   answersApprovals: true,
+  ownsDiffGate: true,
   task: {
     id: 'probe-p33',
     summary: 'Reject a proposal, then revise',

@@ -54,6 +54,8 @@ export interface Probe {
   autonomy?: string;
   /** The probe's drive hook answers approvals, so the run waits for it. */
   answersApprovals?: boolean;
+  /** The probe's drive hook answers the diff gate (confirm or reject), so the harness does not confirm it as well. */
+  ownsDiffGate?: boolean;
   /** Extra setup after the fixture is built, such as a sibling folder. The project folder is `<attempt folder>/repo`. */
   setup?: (root: string) => void;
   /** Acts on the live run, such as steering it after its first edit. Called for each frame; must not block. */
