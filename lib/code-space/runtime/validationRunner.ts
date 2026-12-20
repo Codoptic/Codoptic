@@ -38,17 +38,22 @@ export class ValidationRunner {
 
   async detectValidationCommands(rootPath: string, changedPaths: string[] = []): Promise<TerminalCommand[]> {
     const commands: TerminalCommand[] = [];
-    const packageJsonPath = await findFirst(rootPath, ['package.json', 'frontend/package.json', 'client/package.json', 'app/package.json', 'web/package.json']);
+    // A change that sits inside one nested package is validated in that package. The root's own script can fail for a reason that is not
+    // the change's (live probe P27), and the person who named one package did not ask for the whole repository to be fixed.
+    const nested = await nestedPackageFor(rootPath, changedPaths);
+    const packageJsonPath = nested ?? (await findFirst(rootPath, ['package.json', 'frontend/package.json', 'client/package.json', 'app/package.json', 'web/package.json']));
     if (packageJsonPath) {
       const absolute = path.join(rootPath, packageJsonPath);
       const pkg = JSON.parse(await fs.readFile(absolute, 'utf8')) as { scripts?: Record<string, string>; packageManager?: string };
       const packageRoot = path.dirname(packageJsonPath);
       const cwd = path.join(rootPath, packageRoot);
-      const packageManager = await detectPackageManager(cwd, pkg.packageManager);
+      let packageManager = await detectPackageManager(cwd, pkg.packageManager);
+      // A workspace package has no lock file of its own: the manager is the repository's.
+      if (nested && packageManager === 'npm') packageManager = await detectPackageManager(rootPath, await rootPackageManager(rootPath));
       const scripts = pkg.scripts ?? {};
       if (scripts.typecheck) commands.push({ kind: 'typecheck', command: packageManager, args: ['run', 'typecheck'], cwd, reason: 'TypeScript/no-emit validation is available.', timeoutMs: 120_000 });
       if (scripts.lint) commands.push({ kind: 'lint', command: packageManager, args: ['run', 'lint'], cwd, reason: 'Lint validation is available.', timeoutMs: 120_000 });
-      const focusedTestTargets = focusTestTargets(changedPaths);
+      const focusedTestTargets = focusTestTargets(nested ? changedPaths.map((item) => path.posix.relative(packageRoot.replace(/\\/g, '/'), item.replace(/\\/g, '/'))) : changedPaths);
       if (scripts.test && focusedTestTargets.length) {
         commands.push({
           kind: 'test',
@@ -228,6 +233,51 @@ async function detectPackageManager(rootPath: string, packageManager?: string): 
   if (await pathExists(rootPath, 'yarn.lock')) return 'yarn';
   if (await pathExists(rootPath, 'bun.lockb')) return 'bun';
   return 'npm';
+}
+
+const PACKAGE_CHECK_SCRIPTS = ['typecheck', 'lint', 'test', 'build'];
+
+async function rootPackageManager(rootPath: string): Promise<string | undefined> {
+  try {
+    const pkg = JSON.parse(await fs.readFile(path.join(rootPath, 'package.json'), 'utf8')) as { packageManager?: unknown };
+    return typeof pkg.packageManager === 'string' ? pkg.packageManager : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The `package.json` of the one nested package that holds every changed file, when it has a check of its own. Nothing when a changed file
+ * is at the root, outside the repository, or in another package, when a folder on the way is not a package, or when there are no changes:
+ * the caller then validates at the root, as before.
+ */
+export async function nestedPackageFor(rootPath: string, changedPaths: string[]): Promise<string | null> {
+  if (!changedPaths.length) return null;
+  let found: string | null = null;
+  for (const raw of changedPaths) {
+    const normalised = raw.replace(/\\/g, '/');
+    if (path.posix.isAbsolute(normalised) || normalised.split('/').includes('..')) return null;
+    let folder = path.posix.dirname(normalised);
+    let own: string | null = null;
+    while (folder && folder !== '.' && folder !== '/') {
+      if (folder.split('/').includes('node_modules')) return null;
+      if (await pathExists(rootPath, path.posix.join(folder, 'package.json'))) {
+        own = path.posix.join(folder, 'package.json');
+        break;
+      }
+      folder = path.posix.dirname(folder);
+    }
+    if (!own) return null;
+    if (found && found !== own) return null;
+    found = own;
+  }
+  if (!found) return null;
+  try {
+    const pkg = JSON.parse(await fs.readFile(path.join(rootPath, found), 'utf8')) as { scripts?: Record<string, unknown> };
+    return PACKAGE_CHECK_SCRIPTS.some((name) => typeof pkg.scripts?.[name] === 'string') ? found : null;
+  } catch {
+    return null;
+  }
 }
 
 function focusTestTargets(changedPaths: string[]): string[] {
