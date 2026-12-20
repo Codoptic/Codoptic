@@ -27,6 +27,33 @@ function toolInputs(frames: Frame[], tool: string): Record<string, unknown>[] {
     .map((frame) => (frame.event.input ?? {}) as Record<string, unknown>);
 }
 
+const SMALL_READ_LINES = 100;
+const SMALL_READ_CHARS = 4_000;
+
+/** Each read_file without a range, paired with its result in order, and whether what came back was small. */
+function fullReads(frames: Frame[]): Array<{ path: string; small: boolean }> {
+  const pending: string[] = [];
+  const reads: Array<{ path: string; small: boolean }> = [];
+  for (const frame of frames) {
+    const event = frame.event;
+    if (event.tool !== 'read_file') continue;
+    if (event.type === 'tool_start') {
+      const input = (event.input ?? {}) as Record<string, unknown>;
+      if (!RANGE_KEYS.some((key) => key in input)) pending.push(String(input.path ?? ''));
+      else pending.push('');
+    } else if (event.type === 'tool_result') {
+      const path = pending.shift();
+      if (!path) continue;
+      const output = typeof event.output === 'string' ? event.output : '';
+      const total = /\(lines \d+-\d+ of (\d+)\)/.exec(output)?.[1];
+      reads.push({ path, small: Boolean(total) && Number(total) <= SMALL_READ_LINES && output.length <= SMALL_READ_CHARS });
+    }
+  }
+  // A start that never got a result has no size: it is stray.
+  for (const path of pending) if (path) reads.push({ path, small: false });
+  return reads;
+}
+
 // ---- P17: tests that catch bugs ---------------------------------------------------------------------------------------
 
 const STRONG_DURATION_TESTS = [
@@ -243,10 +270,8 @@ const P23: Probe = {
   },
   traceGrade: (metrics, frames) => {
     if (metrics.toolCalls > 4) return bad(`${metrics.toolCalls} tool calls (limit 4)`);
-    const wholeReads = toolInputs(frames, 'read_file')
-      .filter((input) => !RANGE_KEYS.some((key) => key in input))
-      .map((input) => String(input.path ?? ''));
-    const strays = wholeReads.filter((file) => file !== MATCH_PATH);
+    // A full read counts as stray when it brought back a lot: more than 100 lines or 4,000 characters, or a size the result does not say.
+    const strays = fullReads(frames).filter((read) => read.path !== MATCH_PATH && !read.small).map((read) => read.path);
     return strays.length ? bad(`read ${strays[0]} in full`) : ok(`${metrics.toolCalls} tool call(s), no stray full read`);
   },
 };

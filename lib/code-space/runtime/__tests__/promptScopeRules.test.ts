@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { buildCodeSystemPrompt } from '../codeAgentLoop';
+
+// Live probes P06 and P07 (pilot 3). P06: told to cache one function "in src/api.mjs", the agent made a new cache module and two test files,
+// because the prompt also says to finish "the tests and docs it implies". P07: asked for Redis, it added a Redis dependency to package.json
+// that nothing could install, and left it there. The prompt now says what a named place means and what to do with a dependency.
+
+describe('code-mode prompt: scope and dependencies', () => {
+  const prompt = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local');
+
+  it('says that a file or function the user names is where the change goes, and nothing else changes', () => {
+    expect(prompt).toMatch(/names the file or function/);
+    expect(prompt).toMatch(/no new module/i);
+    expect(prompt).toMatch(/say what test you would add/i);
+  });
+
+  it('keeps the rule about finishing the tests and docs a request implies, for a request that names no place', () => {
+    expect(prompt).toMatch(/Finish every part of the request, including the tests and docs it implies/);
+  });
+
+  it('says to install a dependency it adds, and to take it out again when it cannot be installed', () => {
+    expect(prompt).toMatch(/add a dependency, install it and run the code that uses it/i);
+    expect(prompt).toMatch(/take it back out of the manifest/i);
+  });
+
+  it('does not put the new rules in the ask and plan prompts, which change nothing', () => {
+    for (const mode of ['ask', 'plan'] as const) {
+      const other = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local', mode);
+      expect(other, mode).not.toMatch(/take it back out of the manifest/i);
+    }
+  });
+});

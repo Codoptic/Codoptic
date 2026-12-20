@@ -12,6 +12,8 @@ import type { CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy'
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+// Every panel a test mounts, so a test that renders more than once cannot leave one behind.
+const mounted: Array<{ root: Root; container: HTMLDivElement }> = [];
 
 function createSession(): CodeSpaceAgentSession {
   return {
@@ -51,14 +53,20 @@ function createSession(): CodeSpaceAgentSession {
   };
 }
 
+/** A new container and root for one panel, tracked so it is unmounted when the test ends. */
+function mountRoot(): void {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  mounted.push({ root, container });
+}
+
 function renderPanel(
   onOpenPlanFile = vi.fn(),
   overrides: Partial<React.ComponentProps<typeof AgentPanel>> = {},
 ) {
   const session = createSession();
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mountRoot();
 
   act(() => {
     root?.render(
@@ -92,16 +100,20 @@ function renderPanel(
     );
   });
 
-  return { container, onOpenPlanFile };
+  return { container: container as unknown as HTMLDivElement, onOpenPlanFile };
 }
 
 afterEach(() => {
-  if (root) {
-    act(() => root?.unmount());
+  // Unmounting a root that a test already unmounted does nothing.
+  for (const panel of mounted.splice(0)) {
+    act(() => panel.root.unmount());
+    panel.container.remove();
   }
-  container?.remove();
   root = null;
   container = null;
+  // Nothing may stay mounted once a test ends. A test that renders twice used to leave its first panel behind; its effects were still
+  // flushing when the environment was torn down, and the full run failed once with "window is not defined" from react-dom.
+  expect(document.body.childElementCount).toBe(0);
 });
 
 describe('AgentPanel', () => {
@@ -133,9 +145,7 @@ describe('AgentPanel', () => {
   it('hides the build button once the plan has been built', () => {
     const session = createSession();
     session.planMarkdown = { ...session.planMarkdown!, buildStatus: 'completed' };
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
+    mountRoot();
 
     act(() => {
       root?.render(
@@ -168,7 +178,7 @@ describe('AgentPanel', () => {
       );
     });
 
-    const buildButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Build'));
+    const buildButton = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Build'));
     expect(buildButton).toBeUndefined();
   });
 

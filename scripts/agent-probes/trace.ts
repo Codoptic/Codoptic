@@ -14,6 +14,25 @@ export interface Frame {
 }
 
 /** Steps the runtime emits as tool events before the model's first turn; not model tool calls. */
+/** Every path a write names: `path`, `files[].path` (create_files) and `edits[].path` (edit_file with several edits). */
+function writtenPaths(input: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  if (typeof input.path === 'string') out.push(input.path);
+  for (const key of ['files', 'edits'] as const) {
+    const list = input[key];
+    if (Array.isArray(list)) for (const item of list) if (item && typeof (item as { path?: unknown }).path === 'string') out.push((item as { path: string }).path);
+  }
+  return out;
+}
+
+/**
+ * The runtime's own scratch folder, at the project root: the test-writer helper puts its tests under .agent/tests. A write there is not
+ * a change to the project, so it does not move "the last edit" that a verification has to come after.
+ */
+function isScratchPath(file: string): boolean {
+  return file.replace(/^(\.\/)+/, '').startsWith('.agent/');
+}
+
 /** A step the runtime runs for itself (the saved plan, context loading) has an id from its own `emitTool`: `tool:<time>:<name>:<salt>`. */
 export function isRuntimeStep(event: { toolCallId?: unknown }): boolean {
   return typeof event.toolCallId === 'string' && event.toolCallId.startsWith('tool:');
@@ -132,7 +151,8 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
         readsSince.set(path, seen);
       }
       if (isEditTool(tool)) {
-        lastEditIndex = step;
+        const written = writtenPaths(input);
+        if (!(written.length > 0 && written.every(isScratchPath))) lastEditIndex = step;
         if (path) readsSince.delete(path);
       }
       continue;

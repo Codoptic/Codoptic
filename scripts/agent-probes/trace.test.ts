@@ -156,3 +156,61 @@ describe('steps the runtime runs for itself are not the model\'s tool calls', ()
   });
 });
 
+describe('edits to the runtime\'s own scratch folder are not edits to the project', () => {
+  const edit = (t: number, tool: string, input: Record<string, unknown>): Frame => ({ t, event: { type: 'tool_start', toolCallId: `call-${t}`, tool, input } });
+  const editDone = (t: number, tool: string): Frame => ({ t, event: { type: 'tool_result', toolCallId: `call-${t}`, tool, output: 'Applied edits' } });
+  const cmd = (t: number, command: string, exit: number): Frame[] => [
+    { t, event: { type: 'tool_start', toolCallId: `call-${t}`, tool: 'run_command', input: { command } } },
+    { t: t + 1, event: { type: 'tool_result', toolCallId: `call-${t}`, tool: 'run_command', output: `Exit code ${exit} · 10ms\n$ ${command}` } },
+  ];
+  const said = (t: number): Frame => ({ t, event: { type: 'text_delta', delta: 'Done. Tests pass.' } });
+
+  // P06, P14 and P15 failed "the answer says tests pass, but no command exited 0 after the last edit". The test-writer helper had written
+  // its own tests under .agent/tests after the agent ran the project's tests, and the probe took those writes for the agent's last edit.
+  it('a helper test written under .agent after a passing run does not undo the verification', () => {
+    const metrics = analyzeTrace([
+      edit(1, 'edit_file', { path: 'src/users.mjs' }), editDone(2, 'edit_file'),
+      ...cmd(3, 'npm run test', 0),
+      edit(10, 'create_files', { files: [{ path: '.agent/tests/run-1/test.mjs', content: 'x' }] }), editDone(11, 'create_files'),
+      ...cmd(12, 'node --test .agent/tests/run-1/test.mjs', 1),
+      edit(20, 'edit_file', { edits: [{ path: '.agent/tests/run-1/test.mjs', search: 'a', replace: 'b' }] }), editDone(21, 'edit_file'),
+      said(30),
+    ]);
+    expect(metrics.claimsVerified).toBe(true);
+    expect(metrics.verifiedByRun).toBe(true);
+  });
+
+  it('a real file edited after the passing run still means the claim is unverified', () => {
+    const metrics = analyzeTrace([
+      edit(1, 'edit_file', { path: 'src/users.mjs' }), editDone(2, 'edit_file'),
+      ...cmd(3, 'npm run test', 0),
+      edit(10, 'create_files', { files: [{ path: 'src/extra.mjs', content: 'x' }] }), editDone(11, 'create_files'),
+      said(30),
+    ]);
+    expect(metrics.verifiedByRun).toBe(false);
+  });
+
+  it('one write that includes a project file counts, even next to a scratch file', () => {
+    const metrics = analyzeTrace([
+      ...cmd(1, 'npm run test', 0),
+      edit(10, 'create_files', { files: [{ path: '.agent/tests/a.mjs', content: 'x' }, { path: 'src/new.mjs', content: 'y' }] }), editDone(11, 'create_files'),
+      said(30),
+    ]);
+    expect(metrics.verifiedByRun).toBe(false);
+  });
+
+  it('only the .agent folder at the project root is scratch', () => {
+    for (const path of ['.agentx/file.mjs', 'src/.agent/file.mjs', '../.agent/file.mjs', '.agent.json']) {
+      const metrics = analyzeTrace([
+        ...cmd(1, 'npm run test', 0),
+        edit(10, 'edit_file', { path }), editDone(11, 'edit_file'),
+        said(30),
+      ]);
+      expect(metrics.verifiedByRun, path).toBe(false);
+    }
+    // A leading ./ is the same folder.
+    const dotSlash = analyzeTrace([...cmd(1, 'npm run test', 0), edit(10, 'edit_file', { path: './.agent/tests/a.mjs' }), editDone(11, 'edit_file'), said(30)]);
+    expect(dotSlash.verifiedByRun).toBe(true);
+  });
+});
+
