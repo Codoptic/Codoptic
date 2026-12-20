@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -79,4 +79,41 @@ describe('withFileLock', () => {
     });
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(`${process.pid}:someone-else`);
   });
+
+  // A lock file that exists but holds nothing yet is a lock being created: `writeFile` with `wx` makes the empty file first and
+  // writes the owner second. Under load a second process saw that gap, read no pid, called the lock stale and removed it, and both
+  // ran their body at once (a mission update lost: 119 of 120 in the two-process test).
+  it('does not take over a lock that has just been created and is still empty', async () => {
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(`${target}.lock`, '');
+    let ran = false;
+    await expect(withFileLock(target, async () => { ran = true; }, { timeoutMs: 300 })).rejects.toThrow(/Could not get the lock/);
+    expect(ran).toBe(false);
+    expect(await exists(`${target}.lock`)).toBe(true);
+  });
+
+  it('does take over an empty lock once it has gone untouched for the stale time (a creator that died before writing)', async () => {
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(`${target}.lock`, '');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await expect(withFileLock(target, async () => 'ran', { staleMs: 40, timeoutMs: 2000 })).resolves.toBe('ran');
+  });
+
+  it('never leaves a lock file that is visible without its owner written in it', async () => {
+    // A watcher polls the lock path while many callers take and release it. Every file it sees must name an owner.
+    let seenEmpty = 0;
+    let watching = true;
+    const watcher = (async () => {
+      while (watching) {
+        const content = await readFile(`${target}.lock`, 'utf8').catch(() => null);
+        if (content === '') seenEmpty += 1;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
+    await Promise.all(Array.from({ length: 60 }, () => withFileLock(target, async () => undefined)));
+    watching = false;
+    await watcher;
+    expect(seenEmpty).toBe(0);
+  });
 });
+

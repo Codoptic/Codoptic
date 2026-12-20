@@ -101,6 +101,17 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
     return this.pending.value;
   }
 
+  /** Whether this is the state issued for the current authorization. Does not consume it, so a wrong guess cannot use it up. */
+  stateMatches(value: string): boolean {
+    const pending = this.pending;
+    if (!pending || pending.used) return false;
+    if (this.now() - pending.createdAt > OAUTH_TTL_MS) return false;
+    if (pending.value.length !== value.length) return false;
+    let difference = 0;
+    for (let index = 0; index < value.length; index += 1) difference |= pending.value.charCodeAt(index) ^ value.charCodeAt(index);
+    return difference === 0;
+  }
+
   /** Checks a callback's state. Single use: a second callback with the same state is refused. */
   consumeState(value: string): boolean {
     const pending = this.pending;
@@ -180,6 +191,8 @@ export async function startLoopbackAuthorization(options: {
   // close() rejects this promise. When discovery fails or the server is already authorised, nothing awaits it, and an
   // unobserved rejection crashes a Node server. The `complete` task below still awaits it and sees the rejection.
   callback.catch(() => undefined);
+  // Set once the provider exists, below. A request that arrives before then has no state to match and is refused.
+  const active: { provider?: LoopbackOAuthProvider } = {};
   const server: Server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (url.pathname !== CALLBACK_PATH) {
@@ -192,6 +205,12 @@ export async function startLoopbackAuthorization(options: {
       response.writeHead(400, { 'content-type': 'text/plain' }).end('The authorisation response is incomplete.');
       return;
     }
+    // The state is checked here, before the single callback is spent. A program or page that sends a wrong state first used to
+    // end the authorisation (QA pass 3 X-12); now it is refused with a 400 and the real callback can still arrive until the time limit.
+    if (!active.provider?.stateMatches(state)) {
+      response.writeHead(400, { 'content-type': 'text/plain' }).end('The authorisation response does not match this request.');
+      return;
+    }
     response.writeHead(200, { 'content-type': 'text/plain' }).end('Authorisation received. You can close this tab and return to Codoptic.');
     resolveCallback({ code, state });
   });
@@ -202,6 +221,7 @@ export async function startLoopbackAuthorization(options: {
   const port = (server.address() as { port: number }).port;
   const redirect = new URL(`http://127.0.0.1:${port}${CALLBACK_PATH}`);
   const provider = new LoopbackOAuthProvider(options.store, options.key, redirect, options.now);
+  active.provider = provider;
   let closed = false;
   const close = () => {
     if (closed) return;

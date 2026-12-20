@@ -7,8 +7,11 @@ import path from 'node:path';
  * cannot see the other process, so two of them reading, changing and writing the same file lost about half their
  * updates (QA pass 2). The lock is a file next to the target, created with `O_EXCL` so only one process can make it.
  *
- * It holds the owner's pid and a random token. A lock is taken over when its process no longer exists, or when nothing
- * has touched it for `staleMs` (a hung process). The owner removes the lock only if it still holds its own token, so a
+ * It holds the owner's pid and a random token, written before the lock becomes visible: the owner goes into a private temp
+ * file that is hard-linked to the lock path, and `link` fails if the lock exists, so the lock is created whole or not at all.
+ * (`writeFile` with `wx` makes an empty file first and writes the owner second. A process that looked in that gap read no pid,
+ * judged the lock stale and removed it, and both ran their body at once: one mission update lost in the two-process test.)
+ * A lock is taken over when its process no longer exists, or when nothing has touched it for `staleMs` (a hung process). The owner removes the lock only if it still holds its own token, so a
  * body that outlived `staleMs` cannot delete the lock of whoever took over.
  */
 export interface FileLockOptions {
@@ -36,8 +39,11 @@ function processAlive(pid: number): boolean {
 async function isStale(lock: string, staleMs: number): Promise<{ stale: boolean; content: string }> {
   const [content, info] = await Promise.all([fs.readFile(lock, 'utf8').catch(() => null), fs.stat(lock).catch(() => null)]);
   if (content === null || !info) return { stale: false, content: '' };
+  const aged = Date.now() - info.mtimeMs > staleMs;
+  // A lock with no owner written is being made, or its maker died before writing: only age decides, never the missing pid.
+  if (content === '') return { stale: aged, content };
   const pid = Number.parseInt(content.split(':')[0] ?? '', 10);
-  return { stale: !processAlive(pid) || Date.now() - info.mtimeMs > staleMs, content };
+  return { stale: !processAlive(pid) || aged, content };
 }
 
 export async function withFileLock<T>(target: string, body: () => Promise<T>, options: FileLockOptions = {}): Promise<T> {
@@ -47,9 +53,15 @@ export async function withFileLock<T>(target: string, body: () => Promise<T>, op
   await fs.mkdir(path.dirname(lock), { recursive: true });
   const mine = `${process.pid}:${randomBytes(6).toString('hex')}`;
   const deadline = Date.now() + timeoutMs;
+  const pending = `${lock}.${mine.split(':')[1]}.new`;
   for (;;) {
     try {
-      await fs.writeFile(lock, mine, { flag: 'wx' });
+      await fs.writeFile(pending, mine, { flag: 'wx' });
+      try {
+        await fs.link(pending, lock);
+      } finally {
+        await fs.rm(pending, { force: true }).catch(() => undefined);
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;

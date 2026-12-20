@@ -7,6 +7,7 @@ import { McpManager } from '../mcp/manager';
 import { createPinnedFetch } from '../mcp/ssrf';
 import { LoopbackOAuthProvider, TokenStore, startLoopbackAuthorization, tokenKey } from '../mcp/oauth';
 import { McpSession } from '../mcp/session';
+import { startRunMcp } from '../mcp/runtime';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { grantMcpServerApproval, grantWorkspaceTrust, instructionHash } from '../workspaceTrust';
 
@@ -165,15 +166,31 @@ describe('OAuth for remote servers (F12, F14)', () => {
     await session.close();
   });
 
-  it('refuses a callback whose state does not match, and the flow does not complete', async () => {
+  it('refuses a callback whose state does not match with a 400, and the flow stays open for the real one (QA pass 3 X-12)', async () => {
     const server = await startFixture('oauth');
-    const authorization = await startLoopbackAuthorization({ serverUrl: server.url, store, key: tokenKey(root, 'docs'), fetchFn: testingFetch() });
+    const key = tokenKey(root, 'docs');
+    const authorization = await startLoopbackAuthorization({ serverUrl: server.url, store, key, fetchFn: testingFetch() });
     const redirect = new URL(new URL(authorization.authorizationUrl).searchParams.get('redirect_uri') ?? '');
     redirect.searchParams.set('code', 'anything');
     redirect.searchParams.set('state', 'not-the-issued-state');
-    await browserOpen(redirect.toString());
-    await expect(authorization.complete).rejects.toMatchObject({ code: 'mcp_oauth_state' });
-    expect((await store.read(tokenKey(root, 'docs'))).tokens).toBeUndefined();
+    // Another program or page sends a wrong state first, twice. Each is refused and neither ends the authorisation.
+    expect(await browserOpen(redirect.toString())).toBe(400);
+    expect(await browserOpen(redirect.toString())).toBe(400);
+    expect((await store.read(key)).tokens).toBeUndefined();
+    // The real callback still arrives and completes the login.
+    expect(await browserOpen(authorization.authorizationUrl)).toBe(200);
+    await authorization.complete;
+    expect((await store.read(key)).tokens?.access_token).toMatch(/^fx-/);
+  });
+
+  it('a wrong state does not extend the time limit: the flow still gives up when it expires', async () => {
+    const server = await startFixture('oauth');
+    const authorization = await startLoopbackAuthorization({ serverUrl: server.url, store, key: tokenKey(root, 'docs'), fetchFn: testingFetch(), ttlMs: 400 });
+    const redirect = new URL(new URL(authorization.authorizationUrl).searchParams.get('redirect_uri') ?? '');
+    redirect.searchParams.set('code', 'x');
+    redirect.searchParams.set('state', 'wrong');
+    expect(await browserOpen(redirect.toString())).toBe(400);
+    await expect(authorization.complete).rejects.toMatchObject({ code: 'mcp_oauth_expired' });
   });
 
   it('accepts a state once: a second callback with the same state is refused', async () => {
@@ -205,3 +222,50 @@ describe('OAuth for remote servers (F12, F14)', () => {
     expect(tokenKey(root, 'docs')).not.toBe(tokenKey(path.join(root, 'elsewhere'), 'docs'));
   });
 });
+
+describe('a run uses the tokens the person authorised (QA pass 3 X-05)', () => {
+  async function authorise(server: { url: string }, key: string) {
+    const authorization = await startLoopbackAuthorization({ serverUrl: server.url, store, key, fetchFn: testingFetch() });
+    expect(await browserOpen(authorization.authorizationUrl)).toBe(200);
+    await authorization.complete;
+    return (await store.read(key)).tokens?.access_token as string;
+  }
+
+  it('starts an OAuth server with the stored token, so its tools appear in the run', async () => {
+    const server = await startFixture('oauth');
+    const spec = remote('docs', server.url);
+    const token = await authorise(server, tokenKey(root, 'docs'));
+    await grantWorkspaceTrust(root, instructionHash([]));
+    await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(spec));
+    const { manager } = await startRunMcp(root, true, undefined, { fetch: testingFetch(), tokenStore: store, servers: [spec] });
+    expect([...manager.knownToolNames()].sort()).toEqual(['mcp__docs__echo', 'mcp__docs__ping']);
+    expect(server.requests.some((request) => request.auth === `Bearer ${token}`)).toBe(true);
+    const echoed = await manager.invoke('mcp__docs__echo', { text: 'via token' });
+    expect(echoed.text).toBe('via token');
+    await manager.close();
+  });
+
+  it('with no stored token the server gives no tools and no request carries a bearer', async () => {
+    const server = await startFixture('oauth');
+    const spec = remote('docs', server.url);
+    await grantWorkspaceTrust(root, instructionHash([]));
+    await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(spec));
+    const { manager } = await startRunMcp(root, true, undefined, { fetch: testingFetch(), tokenStore: store, servers: [spec] });
+    expect([...manager.knownToolNames()]).toEqual([]);
+    expect(server.requests.filter((request) => request.auth)).toHaveLength(0);
+    await manager.close();
+  });
+
+  it('a token stored for one server is not sent to another server', async () => {
+    const server = await startFixture('oauth');
+    const token = await authorise(server, tokenKey(root, 'docs'));
+    const other = remote('other', server.url);
+    await grantWorkspaceTrust(root, instructionHash([]));
+    await grantMcpServerApproval(root, 'other', mcpServerFingerprint(other));
+    const { manager } = await startRunMcp(root, true, undefined, { fetch: testingFetch(), tokenStore: store, servers: [other] });
+    expect([...manager.knownToolNames()]).toEqual([]);
+    expect(server.requests.some((request) => request.auth === `Bearer ${token}`)).toBe(false);
+    await manager.close();
+  });
+});
+

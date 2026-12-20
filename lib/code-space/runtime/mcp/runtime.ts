@@ -1,18 +1,47 @@
-import { loadMcpServers } from './configFile';
+import { loadMcpServers, type McpServerSpec } from './configFile';
 import { McpManager } from './manager';
+import { LoopbackOAuthProvider, TokenStore, mcpTokenStorePath, tokenKey } from './oauth';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+
+/**
+ * Where a login would send the browser. A run never starts a login (it has no one to ask); the address only has to be a valid
+ * loopback URL for the provider, which uses the stored tokens and refreshes them.
+ */
+const RUN_REDIRECT = new URL('http://127.0.0.1/callback');
+
+/** Code-only seams, never read from configuration: tests give a fetch that reaches a loopback fixture, a token store, and the servers. */
+export interface RunMcpSeams {
+  fetch?: FetchLike;
+  tokenStore?: TokenStore;
+  servers?: McpServerSpec[];
+}
 
 /**
  * Starts the MCP servers for one run (MCP audit section 4 and F15). Only the project's and the user's configuration
  * files are read, strictly. A server starts only when the caller says the workspace is trusted and that server is
  * approved; the caller closes the returned manager when the run ends.
+ *
+ * A remote server gets the tokens the person authorised for it (QA pass 3 X-05): the provider reads this workspace's tokens for
+ * that server name, so another server or another workspace never receives them. With no token, or one that cannot be refreshed,
+ * the server answers 401 and gives no tools; the run does not start a login.
  */
 export async function startRunMcp(
   root: string,
   workspaceTrusted: boolean,
   userFile?: string,
+  seams: RunMcpSeams = {},
 ): Promise<{ manager: McpManager; findings: string[] }> {
-  const { servers, findings } = await loadMcpServers(root, userFile);
-  const manager = new McpManager({ root, workspaceTrusted, servers });
+  const loaded = seams.servers ? { servers: seams.servers, findings: [] as string[] } : await loadMcpServers(root, userFile);
+  const store = seams.tokenStore ?? new TokenStore(mcpTokenStorePath());
+  const manager = new McpManager({
+    root,
+    workspaceTrusted,
+    servers: loaded.servers,
+    remote: {
+      ...(seams.fetch ? { fetch: seams.fetch } : {}),
+      authProvider: (spec) => new LoopbackOAuthProvider(store, tokenKey(root, spec.name), RUN_REDIRECT),
+    },
+  });
   await manager.prepare();
-  return { manager, findings };
+  return { manager, findings: loaded.findings };
 }
