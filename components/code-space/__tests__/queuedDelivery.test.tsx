@@ -19,10 +19,27 @@ describe('queued messages follow what the run has read', () => {
     expect(env.getSession().queuedMessages).toEqual([{ id: 'm2', text: 'two' }]);
   });
 
-  it('ignores the echo the server sends when it queues a message (it names one id, not a delivery)', () => {
+  it('does not add a queued message it already holds when the server echoes it', () => {
     const { env, send } = envWithQueue();
     send(steering({ id: 'm1', text: 'one', mode: 'queue' }));
     expect(env.getSession().queuedMessages).toHaveLength(3);
+  });
+
+  it('rebuilds the list from the replay after a reload: echo, edit, removal and delivery in order (QA2 leftover)', () => {
+    const env = makeEnv({ session: createSession('p1') });
+    const send = (event: Event) => handleAgentEvent(event, env.deps, env.state);
+    const kind = (type: string, payload: unknown) => ({ type: 'structured_event', event: { type, runId: 'r1', payload } }) as unknown as Event;
+    send(steering({ id: 'a', text: 'first', mode: 'queue' }));
+    send(steering({ id: 'b', text: 'second', mode: 'queue' }));
+    send(steering({ id: 'c', text: 'third', mode: 'queue' }));
+    send(steering({ id: 'x', text: 'stop now', mode: 'interrupt' })); // an interrupt is not a queued message
+    send(kind('user.steering.edited', { id: 'b', text: 'second, reworded' }));
+    send(kind('user.steering.removed', { id: 'c' }));
+    expect(env.getSession().queuedMessages).toEqual([{ id: 'a', text: 'first' }, { id: 'b', text: 'second, reworded' }]);
+    send(steering({ messages: [{ id: 'a', text: 'first', mode: 'queue' }] }));
+    expect(env.getSession().queuedMessages).toEqual([{ id: 'b', text: 'second, reworded' }]);
+    send(steering({ messages: [{ id: 'b', text: 'second, reworded', mode: 'queue' }] }));
+    expect(env.getSession().queuedMessages).toBeUndefined();
   });
 
   it('clears the list when the run ends', () => {

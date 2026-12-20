@@ -397,7 +397,8 @@ export function useAgentRun(params: UseAgentRunParams) {
       const id = outcome.messageId;
       paramsRef.current.sessionStore.patchSession(sessionId, (current) => ({
         ...current,
-        queuedMessages: [...(current.queuedMessages ?? []), { id, text: text.trim() }],
+        // The server's echo may have arrived first and already added it.
+        queuedMessages: (current.queuedMessages ?? []).some((item) => item.id === id) ? current.queuedMessages : [...(current.queuedMessages ?? []), { id, text: text.trim() }],
       }));
     }
     return outcome;

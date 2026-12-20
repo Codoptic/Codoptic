@@ -112,20 +112,40 @@ function slotWaitAfter(event: AgentSSEEvent, current: boolean | undefined): bool
   return current;
 }
 
-/** The queued messages after this event: the ones the run just read are dropped, and the list ends with the run. */
+/**
+ * The queued messages after this event. A message the server queues is echoed with its id, text and mode, so a page that was
+ * reloaded mid-run rebuilds its list from the replay; one the page already holds (it recorded the id from its own request) is not
+ * added twice. An edit or a removal updates the entry, delivery drops the messages the agent read, and the list ends with the run.
+ */
 function queueAfter(event: AgentSSEEvent, current: CodeSpaceAgentSession['queuedMessages']): CodeSpaceAgentSession['queuedMessages'] {
-  if (!current?.length) return current;
   if (event.type === 'agent_done' || event.type === 'agent_error') return undefined;
   if (event.type !== 'structured_event') return current;
   const type = event.event.type;
   if (type === 'run.completed' || type === 'run.failed' || type === 'run.cancelled') return undefined;
+  const payload = event.event.payload as { id?: unknown; text?: unknown; mode?: unknown; messages?: Array<{ id?: unknown }> } | undefined;
+  const queue = current ?? [];
+  if (type === 'user.steering.edited') {
+    if (typeof payload?.id !== 'string' || typeof payload.text !== 'string') return current;
+    const text = payload.text;
+    return queue.some((item) => item.id === payload.id) ? queue.map((item) => (item.id === payload.id ? { ...item, text } : item)) : current;
+  }
+  if (type === 'user.steering.removed') {
+    if (typeof payload?.id !== 'string') return current;
+    const rest = queue.filter((item) => item.id !== payload.id);
+    return rest.length ? rest : undefined;
+  }
   if (type !== 'user.steering') return current;
-  // Delivery names the messages it gave the agent. The echo the server sends when it queues one names a single id and is not delivery.
-  const delivered = (event.event.payload as { messages?: Array<{ id?: unknown }> } | undefined)?.messages;
-  if (!Array.isArray(delivered)) return current;
-  const ids = new Set(delivered.map((item) => item.id));
-  const rest = current.filter((item) => !ids.has(item.id));
-  return rest.length ? rest : undefined;
+  // Delivery names the messages it gave the agent.
+  if (Array.isArray(payload?.messages)) {
+    const ids = new Set(payload.messages.map((item) => item.id));
+    const rest = queue.filter((item) => !ids.has(item.id));
+    return rest.length ? rest : undefined;
+  }
+  // The echo of a message the server queued: a "queue" message the agent has not read yet belongs in the list.
+  if (payload?.mode === 'queue' && typeof payload.id === 'string' && typeof payload.text === 'string' && !queue.some((item) => item.id === payload.id)) {
+    return [...queue, { id: payload.id, text: payload.text }];
+  }
+  return current;
 }
 
 function recordFeed(deps: AgentEventDeps, event: AgentSSEEvent) {
