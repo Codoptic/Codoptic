@@ -681,7 +681,7 @@ const fromScratch: BenchTask = {
   mode: 'code',
   prompt: [
     'Build a Node CLI called todo.mjs at the repo root (ES modules, no dependencies):',
-    '- `node todo.mjs add <text>` adds an item; `node todo.mjs list` prints one line per item as `<id>. [ ] <text>` or `<id>. [x] <text>`; `node todo.mjs done <id>` marks it done.',
+    '- `node todo.mjs add <text>` adds an item (the text is every argument after `add`, joined by spaces, so `add buy milk` adds `buy milk` without quotes); `node todo.mjs list` prints one line per item as `<id>. [ ] <text>` or `<id>. [x] <text>`; `node todo.mjs done <id>` marks it done.',
     '- Ids start at 1. Store items as JSON in the file named by the TODO_FILE environment variable, defaulting to todos.json in the current directory.',
     '- Add tests and a package.json test script.',
   ].join('\n'),
