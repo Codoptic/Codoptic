@@ -1143,3 +1143,5 @@ Recall across compaction held: the 8081 default and its reason were named at tur
 
 Full gate: tsc 0, eslint 0, cycles clean, vitest 382 files, 3,258 passed, 0 unhandled.
 
+P38 on the fresh build (`c057f54`): 112 calls, 41 minutes, one attempt. 54 of the 112 calls were `read_file`: at the 8,000-token setting the thread compacts on nearly every turn, so each turn reads again what it changes, which a normal setting (tens of thousands of tokens) would not do; the run stays 22 calls over the new 90-call limit and is recorded as open, not moved again. Correctness failed the same way in every attempt: turn 1 asks for `startServer(port)` that "returns `{ port }`" in "a few lines" and the model writes an HTTP server that listens, which keeps the hidden test's process alive. The prompt now says to build what the request describes and no more (a function described by what it returns does not also open a socket, start a listener or a timer); `promptScopeRules.test.ts` +1.
+
