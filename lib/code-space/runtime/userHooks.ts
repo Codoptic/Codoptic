@@ -221,6 +221,11 @@ function runShell(command: string, root: string, stdin: string, timeoutMs: numbe
       } catch {
         child.kill('SIGKILL');
       }
+      // The call ends on the timer, not on the pipe: a grandchild in its own session (setsid, a daemon) survives the group
+      // kill and keeps stdout open, and waiting for it to close held the run slot and the workspace lock past the timeout.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish({ code: null, timedOut: true, stdout, stderr });
     }, timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => {
       if (stdout.length < OUTPUT_LIMIT_BYTES) stdout += chunk.toString('utf8');

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
-import { loadMission, updateMission } from '../missionStore';
+import { loadMission, missionFile, updateMission } from '../missionStore';
 import { SpendMeter } from '../spendMeter';
 import { JsonCodeSpaceStore, markInterruptedRuns } from '../serverStore';
 
@@ -178,5 +178,27 @@ describe('resume after the server restarted', () => {
     const block = firstRequest.find((message) => message.content.startsWith('Mission state (durable record'));
     expect(block?.content).toContain('GOAL-MARK-4');
     expect(block?.content).toContain('DECISION-MARK-8');
+  });
+});
+
+describe('the spend cap fails closed (QA H2)', () => {
+  it('refuses to run, and never starts from $0, when the mission record cannot be read', async () => {
+    await updateMission(tmpDir, 'sess-d', (mission) => { mission.budget.spendUsd = 39.5; });
+    await writeFile(missionFile(tmpDir, 'sess-d'), 'not json', 'utf8');
+    await writeFile(`${missionFile(tmpDir, 'sess-d')}.prev`, 'not json either', 'utf8');
+    mockedTurn.mockImplementation(async () => DONE);
+    const result = await runMessage('sess-d', { spendMaxUsd: 40 });
+    expect(result.stopReason).toBe('spend_exhausted');
+    expect(result.summary).toMatch(/mission record|cannot be read/i);
+    expect(mockedTurn).not.toHaveBeenCalled();
+  });
+
+  it('refuses to run on a read error that is not a missing file (the path is a directory)', async () => {
+    const file = missionFile(tmpDir, 'sess-e');
+    await mkdir(file, { recursive: true });
+    mockedTurn.mockImplementation(async () => DONE);
+    const result = await runMessage('sess-e', { spendMaxUsd: 40 });
+    expect(result.stopReason).toBe('spend_exhausted');
+    expect(mockedTurn).not.toHaveBeenCalled();
   });
 });

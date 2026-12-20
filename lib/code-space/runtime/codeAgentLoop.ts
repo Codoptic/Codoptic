@@ -220,7 +220,14 @@ export class CodeAgentLoop {
     this.spendSynced = 0;
     if (opts.mission) {
       // What the mission used in earlier messages. The whole-mission limits count this plus the current message.
-      const earlier = await loadMission(opts.mission.projectRoot, opts.mission.missionId).catch(() => null);
+      let earlier: Awaited<ReturnType<typeof loadMission>>;
+      try {
+        earlier = await loadMission(opts.mission.projectRoot, opts.mission.missionId);
+      } catch (error) {
+        // Fail closed: a record that cannot be read must not start the limits again from $0 (QA H2).
+        const reason = error instanceof Error ? error.message : String(error);
+        return { completed: false, success: false, summary: `Stopped before the first model call: the mission record could not be read (${reason.slice(0, 200)}). The whole-mission spend limit cannot be checked, so the run does not start.`, stopReason: 'spend_exhausted' };
+      }
       this.missionBase = { spendUsd: earlier?.budget.spendUsd ?? 0, wallMsUsed: earlier?.budget.wallMsUsed ?? 0 };
     }
     await this.restoreMissionBlock(opts);

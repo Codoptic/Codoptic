@@ -142,6 +142,22 @@ describe('trust before execution (audit H-01, T-H1, T-H3)', () => {
   });
 });
 
+describe('the timeout bounds the call (QA pass 1, HIGH)', () => {
+  it('settles on the timer even when a grandchild in its own session still holds the output pipe', async () => {
+    // The grandchild is detached, so killing the hook's process group does not reach it, and it keeps stdout open for 8 s.
+    // The call used to wait for the pipe to close, which held the run slot and the workspace lock.
+    const grandchild = "require('child_process').spawn('sleep', ['8'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }).unref(); setTimeout(() => {}, 8000);";
+    await writeHooks({ hooks: { PreToolUse: [{ command: `node -e "${grandchild}"` }] } });
+    const config = await loadUserHooks(repo);
+    await grantHookTrust(repo, config.pinned!.digest);
+    const started = Date.now();
+    const decision = await runPreToolUseHooks(await loadUserHooks(repo), { ...payload, root: repo }, { timeoutMs: 500 });
+    expect(decision.block).toBe(true);
+    expect(decision.reason).toMatch(/timed out/);
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+});
+
 describe('pinned bytes (audit H-01, TOCTOU)', () => {
   it('a script changed after trust is not run; the call is blocked (fail closed)', async () => {
     const script = path.join(repo, 'guard.sh');

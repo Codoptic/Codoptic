@@ -42,7 +42,7 @@ import {
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
 } from '../codeAgentLoop';
-import { clipGoal, missionLimitsFromEnv, updateMission } from '../missionStore';
+import { clipGoal, updateMission } from '../missionStore';
 import { stopRunJobs } from '../tools/terminalTools';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
@@ -65,6 +65,7 @@ import {
   resolveProviderCredentials,
   streamAnswer,
   finishCancelled,
+  missionFor,
 } from './shared';
 import type { RuntimeHost } from './host';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
@@ -311,7 +312,7 @@ async function runCode(
     spend: ctx.spendMeter,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
-    mission: request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: budget.max, ...missionLimitsFromEnv() } } : undefined,
+    mission: missionFor(request, root, budget.max),
   };
 
   // The user's and a trusted repository's custom agents. A failure to read them never stops the run.

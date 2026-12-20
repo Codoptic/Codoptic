@@ -94,10 +94,23 @@ export function sandboxEnabled(env: Record<string, string | undefined> = process
   return sandboxStatus(env).active;
 }
 
-/** Folders tools write to as a matter of course. Only those that exist are listed. */
+/**
+ * Folders tools write to as a matter of course. Only those that exist are listed. Only cache and registry folders: a
+ * folder whose files a later, unsandboxed run would execute (a bin or shim folder, a toolchain) is not here, because a
+ * binary written there from inside the sandbox would persist and run outside it (QA F1).
+ */
 const TOOL_CACHES = [
-  '.npm', '.cache', '.yarn', '.pnpm-store', '.bun', '.deno', '.cargo', '.rustup', '.gradle', '.m2', '.nuget', '.node-gyp',
-  '.local/share', '.local/state', '.config/configstore', 'go', 'Library/Caches', 'Library/pnpm', 'Library/Logs',
+  '.npm/_cacache', '.npm/_logs', '.yarn/berry', '.yarn/cache', '.pnpm-store', 'Library/pnpm/store', '.bun/install/cache', '.deno/deps', '.deno/gen',
+  '.cargo/registry', '.cargo/git', '.gradle', '.m2/repository', '.nuget/packages', '.node-gyp', '.cache', 'go/pkg', 'Library/Caches', 'Library/Logs',
+  '.config/configstore', '.local/state',
+];
+
+/**
+ * Folders that hold programs and shims. Denied after the allowances (the last matching rule wins), so nothing above can
+ * reopen them, and denied whether or not they exist yet.
+ */
+const TOOL_BIN_DENY = [
+  '.cargo/bin', '.rustup/toolchains', '.local/bin', '.deno/bin', '.bun/bin', 'go/bin', '.yarn/bin', 'Library/pnpm/bin', '.npm-global', '.pyenv/shims', '.rbenv/shims', '.nodenv/shims', '.asdf/shims', '.volta/bin',
 ];
 
 function quoted(value: string): string {
@@ -138,13 +151,16 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   }
   const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), '(deny file-write*)'];
   for (const dir of writable) rules.push(`(allow file-write* (subpath "${quoted(dir)}"))`);
-  // A hook is code that runs later, outside this sandbox; the config can point git at one. Only what exists is
-  // protected, so `git init` in a fresh folder still works.
+  for (const bin of TOOL_BIN_DENY) {
+    for (const item of spellings(path.join(home, bin))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  }
+  // A hook is code that runs later, outside this sandbox; the config can point git at one. Once the repository exists
+  // both are denied by path, whether or not they exist yet, so a command cannot create one that was missing when the
+  // profile was built. In a folder with no .git yet nothing is denied, so `git init` still works (QA F4).
   for (const rootSpelling of spellings(input.root)) {
-    const hooks = path.join(rootSpelling, '.git', 'hooks');
-    const config = path.join(rootSpelling, '.git', 'config');
-    if (existsSync(hooks)) rules.push(`(deny file-write* (subpath "${quoted(hooks)}"))`);
-    if (existsSync(config)) rules.push(`(deny file-write* (literal "${quoted(config)}"))`);
+    if (!existsSync(path.join(rootSpelling, '.git'))) continue;
+    rules.push(`(deny file-write* (subpath "${quoted(path.join(rootSpelling, '.git', 'hooks'))}"))`);
+    rules.push(`(deny file-write* (literal "${quoted(path.join(rootSpelling, '.git', 'config'))}"))`);
   }
   return rules.join('');
 }

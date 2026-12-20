@@ -23,7 +23,7 @@ import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '../c
 import { formatConstitution } from '../contextAssembler';
 import { tightenAgentSummary } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
-import { finishCancelled, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import { finishCancelled, missionFor, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
 
@@ -120,6 +120,7 @@ export async function finishAsk(
     tools: ASK_MODE_TOOL_SPECS,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
+    mission: missionFor(request, root, budget.max),
   });
   if (result.stopReason === 'aborted' || signal?.aborted) {
     await finishCancelled(ctx, emit, emitRuntime);

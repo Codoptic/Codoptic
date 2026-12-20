@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,6 +63,34 @@ describe('Seatbelt profile', () => {
     expect(repo).toContain(`(deny file-write* (subpath "${path.join(dir, '.git', 'hooks')}"))`);
     expect(repo).toContain(`(deny file-write* (literal "${path.join(dir, '.git', 'config')}"))`);
     expect(repo.indexOf('(allow file-write*')).toBeLessThan(repo.indexOf('.git/hooks'));
+  });
+
+  it('allows only cache and registry folders, never a folder whose files a later unsandboxed run would execute (QA F1)', async () => {
+    const home = await mkdtemp(path.join(process.cwd(), '.tmp-home-'));
+    try {
+      for (const folder of ['.cargo/registry', '.cargo/bin', '.cargo/git', '.npm/_cacache', '.local/bin', '.local/share', '.deno/bin', '.bun/bin', '.bun/install/cache', 'go/pkg', 'go/bin', '.rustup/toolchains', 'Library/pnpm/store', '.yarn/berry', '.yarn/bin']) {
+        await mkdir(path.join(home, folder), { recursive: true });
+      }
+      const profile = buildSeatbeltProfile({ root: dir, home, network: true });
+      const allowed = (folder: string) => profile.includes(`(allow file-write* (subpath "${path.join(home, folder)}"))`);
+      const denied = (folder: string) => profile.includes(`(deny file-write* (subpath "${path.join(home, folder)}"))`);
+      for (const folder of ['.cargo/registry', '.cargo/git', '.npm/_cacache', 'go/pkg', 'Library/pnpm/store', '.bun/install/cache']) expect(allowed(folder), folder).toBe(true);
+      // The allowance is narrow, and the bin and shim folders are denied after it, whatever else is allowed above them.
+      for (const folder of ['.cargo/bin', '.local/bin', '.deno/bin', '.bun/bin', 'go/bin', '.rustup/toolchains', '.yarn/bin']) {
+        expect(denied(folder), folder).toBe(true);
+        expect(profile.lastIndexOf(`(deny file-write* (subpath "${path.join(home, folder)}"))`)).toBeGreaterThan(profile.lastIndexOf('(allow file-write*'));
+      }
+      for (const folder of ['.cargo', '.npm', '.local/share', '.rustup', 'go']) expect(allowed(folder), `${folder} as a whole`).toBe(false);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('denies git hooks and config by path once .git exists, whether or not they exist yet (QA F4)', async () => {
+    await mkdir(path.join(dir, '.git'), { recursive: true });
+    const profile = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true });
+    expect(profile).toContain(`(deny file-write* (subpath "${path.join(dir, '.git', 'hooks')}"))`);
+    expect(profile).toContain(`(deny file-write* (literal "${path.join(dir, '.git', 'config')}"))`);
   });
 
   it('escapes a folder name with a quote so it cannot end the string', async () => {

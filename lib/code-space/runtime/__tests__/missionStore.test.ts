@@ -58,12 +58,28 @@ describe('mission store', () => {
     expect(loaded?.seq).toBe(60);
   });
 
-  it('quarantines a corrupt mission file instead of failing every later read (F5 pattern)', async () => {
-    await updateMission(root, 'sess-1', (m) => { m.goal = 'g'; });
+  it('recovers the previous generation, with the spent totals, when the mission file is corrupt (QA M1)', async () => {
+    await updateMission(root, 'sess-1', (m) => { m.goal = 'g'; m.budget.spendUsd = 39.5; });
+    await updateMission(root, 'sess-1', (m) => { m.decisions.push('d1'); });
     await writeFile(missionFile(root, 'sess-1'), '{"goal": "tru', 'utf8');
-    expect(await loadMission(root, 'sess-1')).toBeNull();
+    const loaded = await loadMission(root, 'sess-1');
+    // The budget used to reset to $0 here, which switched the whole-mission cap off.
+    expect(loaded?.budget.spendUsd).toBe(39.5);
+    expect(loaded?.goal).toBe('g');
     const names = await readdir(path.dirname(missionFile(root, 'sess-1')));
     expect(names.some((name) => name.startsWith('mission.json.corrupt-'))).toBe(true);
+    // The recovered record is the live one again.
+    expect((await loadMission(root, 'sess-1'))?.budget.spendUsd).toBe(39.5);
+  });
+
+  it('fails closed, and keeps the file, when the mission file and its previous generation are both unreadable (QA M1)', async () => {
+    await updateMission(root, 'sess-2', (m) => { m.budget.spendUsd = 39.5; });
+    await writeFile(missionFile(root, 'sess-2'), 'not json', 'utf8');
+    await writeFile(`${missionFile(root, 'sess-2')}.prev`, 'also not json', 'utf8');
+    await expect(loadMission(root, 'sess-2')).rejects.toThrow(/mission record.*unreadable|cannot be read/i);
+    // Not quarantined: a later read must not find an empty slot and start from $0.
+    await expect(loadMission(root, 'sess-2')).rejects.toThrow();
+    await expect(updateMission(root, 'sess-2', () => undefined)).rejects.toThrow();
   });
 
   it('rejects an id that could escape the mission folder', async () => {

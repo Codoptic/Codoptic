@@ -110,6 +110,32 @@ async function quarantine(file: string): Promise<void> {
   await fs.rename(file, `${file}.corrupt-${Date.now()}`).catch(() => undefined);
 }
 
+/** The mission record cannot be read and no earlier generation of it can either. Never treated as "no mission": the spend would restart at $0. */
+export class MissionUnreadableError extends Error {
+  constructor(missionId: string) {
+    super(`The mission record for ${missionId.slice(0, 40)} cannot be read, and no earlier copy of it can either, so its spend limit cannot be checked. Start a new mission to continue.`);
+    this.name = 'MissionUnreadableError';
+  }
+}
+
+function parseMission(raw: string): MissionRecord | null {
+  try {
+    const parsed = JSON.parse(raw) as MissionRecord;
+    return parsed?.version === 1 && typeof parsed.id === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The previous generation of the record, written before each update. It is what a corrupt file falls back to. */
+function previousFile(file: string): string {
+  return `${file}.prev`;
+}
+
+/**
+ * Null only when there is no mission yet. A file that cannot be read for any other reason, or that is corrupt with no
+ * earlier copy, throws: returning null there made the whole-mission spend and wall limits start again from zero (QA H2, M1).
+ */
 export async function loadMission(projectRoot: string, missionId: string): Promise<MissionRecord | null> {
   const file = missionFile(projectRoot, missionId);
   let raw: string;
@@ -119,14 +145,15 @@ export async function loadMission(projectRoot: string, missionId: string): Promi
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
-  try {
-    const parsed = JSON.parse(raw) as MissionRecord;
-    if (parsed?.version !== 1 || typeof parsed.id !== 'string') throw new Error('unexpected shape');
-    return parsed;
-  } catch {
-    await quarantine(file);
-    return null;
-  }
+  const current = parseMission(raw);
+  if (current) return current;
+  // Corrupt. The previous generation keeps the spent totals, at most one update behind.
+  const previousRaw = await fs.readFile(previousFile(file), 'utf8').catch(() => '');
+  const previous = parseMission(previousRaw);
+  if (!previous) throw new MissionUnreadableError(missionId);
+  await quarantine(file);
+  await writeFileAtomic(file, `${JSON.stringify(previous, null, 2)}\n`);
+  return previous;
 }
 
 const queues = new Map<string, Promise<unknown>>();
@@ -150,6 +177,8 @@ export async function updateMission(
     mission.openQuestions = mission.openQuestions.slice(-LIST_CAP);
     mission.seq += 1;
     mission.updatedAt = Date.now();
+    // The generation being replaced, so a corrupt write can be recovered with its totals (QA M1).
+    await fs.copyFile(file, previousFile(file)).catch(() => undefined);
     await writeFileAtomic(file, `${JSON.stringify(mission, null, 2)}\n`);
     // A readable view for the person. Nothing reads it back; losing it loses nothing.
     await writeFileAtomic(path.join(path.dirname(file), 'SUMMARY.md'), renderMissionSummary(mission)).catch(() => undefined);

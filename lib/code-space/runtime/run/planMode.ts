@@ -25,7 +25,7 @@ import { formatConstitution } from '../contextAssembler';
 import { discardPausedPlanThread, pausedPlanPrompt, readPausedPlanThread, savePausedPlanThread } from '../planThreadStore';
 import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
-import { emitTool, finishCancelled, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import { emitTool, finishCancelled, missionFor, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
 
@@ -124,6 +124,7 @@ export async function finishPlan(
     tools: PLAN_MODE_TOOL_SPECS,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
+    mission: missionFor(request, root, budget.max),
   };
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
