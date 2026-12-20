@@ -42,3 +42,24 @@ export function isRecognisedCheckCommand(command: string): boolean {
   if (program === 'node') return tokens.includes('--test');
   return false;
 }
+
+/**
+ * Whether a test command's own output says it ran no tests ("tests 0", "No tests found", "collected 0 items", "[no test files]"). Such a
+ * run exited 0 and checked nothing, so it must not be reported as a check that passed. Each pattern is anchored to the shape the runner
+ * prints, so a line that only mentions "0 tests" in prose does not match.
+ */
+export function ranNoTests(output: string): boolean {
+  if (!output) return false;
+  return [
+    /^\s*ℹ tests 0\s*$/m, // node --test
+    /No test files found/i, // vitest
+    /^\s*Tests\s+no tests\b/im, // vitest
+    /No tests found/i, // jest
+    /\bno tests ran\b/i, // pytest
+    /^collected 0 items\b/m, // pytest
+    /^\s*0 passing\b/m, // mocha
+    /^Ran 0 tests\b/m, // unittest
+    /\[no tests to run\]|\[no test files\]/, // go
+    /^running 0 tests\b/m, // cargo
+  ].some((pattern) => pattern.test(output));
+}

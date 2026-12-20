@@ -9,7 +9,7 @@ import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { CompletionEvidence, isValidationCommand } from './completionEvidence';
-import { isRecognisedCheckCommand } from './checkCommands';
+import { isRecognisedCheckCommand, ranNoTests } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
@@ -909,7 +909,7 @@ export class CodeAgentLoop {
             this.evidence.noteValidationPassed();
             // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run
             // validation covers run_validation_matrix, and a script run by path is not a check.
-            if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command)) (ctx.passedChecks ??= []).push(result.command);
+            if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) (ctx.passedChecks ??= []).push(result.command);
           }
         }
         // A blocked call did not run: recording its message would reset the streak it is blocking.

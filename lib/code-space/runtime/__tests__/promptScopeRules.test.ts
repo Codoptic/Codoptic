@@ -44,4 +44,12 @@ describe('code-mode prompt: scope and dependencies', () => {
       expect(other, mode).not.toMatch(/take it back out of the manifest/i);
     }
   });
+
+  it('repeats the named-place rule where files are created, since the model reads a tool description at the moment it creates one (live probe P06, attempt 1)', async () => {
+    const { CODE_MODE_TOOL_SPECS } = await import('../tools/specs');
+    const spec = CODE_MODE_TOOL_SPECS.find((item) => item.name === 'create_files');
+    expect(spec?.description).toMatch(/did not ask for/);
+    expect(spec?.description).toMatch(/named the file or function/);
+  });
 });
+
