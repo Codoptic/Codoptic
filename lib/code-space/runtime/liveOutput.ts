@@ -21,6 +21,22 @@ const DEFAULT_MAX_BYTES = 200_000;
 /** The longest unfinished line held back, in characters. */
 const MAX_UNFINISHED_LINE = 4096;
 
+/**
+ * A progress bar that rewrites its line with a carriage return shows its last frame; a \r\n line ending stays. Read line by
+ * line, so the cost grows with the text and not with its square.
+ */
+function collapseCarriageReturns(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const crlf = line.endsWith('\r');
+      const body = crlf ? line.slice(0, -1) : line;
+      const last = body.lastIndexOf('\r');
+      return (last >= 0 ? body.slice(last + 1) : body) + (crlf ? '\r' : '');
+    })
+    .join('\n');
+}
+
 export class LiveOutput {
   private readonly marker: string;
   private readonly emitChunk: LiveOutputOptions['emit'];
@@ -47,21 +63,26 @@ export class LiveOutput {
     // eslint-disable-next-line no-control-regex
     const text = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007|\u0000/g, '');
     if (!text) return;
-    const combined = (this.partial[stream] + text).replace(/[^\n]*\r(?!\n|$)/g, '');
+    const joined = this.partial[stream] + text;
+    const combined = joined.includes('\r') ? collapseCarriageReturns(joined) : joined;
     const cut = combined.lastIndexOf('\n');
-    if (cut < 0) {
-      // A line that never ends is sent in pieces rather than held, so a command printing megabytes with no newline
-      // cannot grow this buffer (QA C-1).
-      if (combined.length > MAX_UNFINISHED_LINE) {
-        this.ready[stream] += `${combined.slice(0, MAX_UNFINISHED_LINE)}\n`;
-        this.partial[stream] = combined.slice(MAX_UNFINISHED_LINE);
-        this.schedule();
-      } else this.partial[stream] = combined;
-      return;
+    if (cut >= 0) this.ready[stream] += combined.slice(0, cut + 1);
+    // A line that never ends is sent in pieces rather than held, so a command printing megabytes with no newline cannot
+    // grow this buffer (QA C-1). The slices are taken in one pass: cutting from the front of a shrinking string
+    // copies it again each time (QA2 F1).
+    let offset = cut + 1;
+    let moved = false;
+    while (combined.length - offset > MAX_UNFINISHED_LINE) {
+      this.ready[stream] += `${combined.slice(offset, offset + MAX_UNFINISHED_LINE)}\n`;
+      offset += MAX_UNFINISHED_LINE;
+      moved = true;
     }
-    this.ready[stream] += combined.slice(0, cut + 1);
-    this.partial[stream] = combined.slice(cut + 1);
-    this.schedule();
+    this.partial[stream] = combined.slice(offset);
+    if (cut >= 0 || moved) {
+      // Past the cap already: say so now instead of holding megabytes until the timer fires.
+      if (this.sent + this.ready.stdout.length + this.ready.stderr.length > this.maxBytes) this.flush();
+      else this.schedule();
+    }
   }
 
   /** The command ended: send what is left, including an unfinished last line. */

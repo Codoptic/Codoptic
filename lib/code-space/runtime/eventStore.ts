@@ -4,6 +4,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 import type { StoredAgentEvent } from '@/lib/code-space/domain';
 import { createAgentEvent, encodeSseEvent, type AgentEvent, type AgentEventType } from './events';
 import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from './safeSseWriter';
+import { withFileLock } from './fileLock';
 
 type EventSubscriber = (event: StoredAgentEvent) => void;
 
@@ -134,7 +135,7 @@ const SEQUENCE_CACHE_RUNS = 256;
 export class JsonlEventStore implements EventStore {
   private readonly subscribers = new Map<string, Set<EventSubscriber>>();
   /** Last sequence per run, least recently used first. Bounded: a run evicted from here is read back from its file. */
-  private readonly sequences = new Map<string, number>();
+  private readonly sequences = new Map<string, { sequence: number; size: number }>();
   private readonly queues = new Map<string, Promise<unknown>>();
 
   constructor(private readonly root = storeRoot()) {}
@@ -162,26 +163,35 @@ export class JsonlEventStore implements EventStore {
 
   private async appendLocked<TPayload>(runId: string, event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>> {
     await fs.mkdir(this.root, { recursive: true });
-    const current = this.sequences.get(runId) ?? (await lastSequenceInFile(this.fileForRun(runId)));
-    const stored: StoredAgentEvent<TPayload> = {
-      ...event,
-      payload: redactSecrets(event.payload) as TPayload,
-      sequence: current + 1,
-    };
-    // A crash mid-append leaves a line with no end. Starting this event on a new line keeps it readable (audit F4).
-    const prefix = (await endsWithTornLine(this.fileForRun(runId))) ? '\n' : '';
-    await fs.appendFile(this.fileForRun(runId), `${prefix}${JSON.stringify(stored)}\n`, 'utf8');
-    // The counter moves only once the line is written, so a failed write leaves no gap (QA L6). Re-insert so the most recently
-    // used run is last, then drop the least recently used beyond the bound (audit F22).
-    this.sequences.delete(runId);
-    this.sequences.set(runId, stored.sequence);
-    while (this.sequences.size > SEQUENCE_CACHE_RUNS) {
-      const oldest = this.sequences.keys().next().value;
-      if (oldest === undefined) break;
-      this.sequences.delete(oldest);
-    }
-    for (const subscriber of this.subscribers.get(runId) ?? []) subscriber(stored);
-    return stored;
+    const file = this.fileForRun(runId);
+    // The lock orders this append against another process (or store) writing the same run file. Inside it, the cached
+    // sequence is trusted only if the file is the size this store left it: any other size means someone else appended, so
+    // the last number is read from the file again (QA2 F3).
+    return withFileLock(file, async () => {
+      const cached = this.sequences.get(runId);
+      const size = await fs.stat(file).then((info) => info.size, () => 0);
+      const current = cached && cached.size === size ? cached.sequence : await lastSequenceInFile(file);
+      const stored: StoredAgentEvent<TPayload> = {
+        ...event,
+        payload: redactSecrets(event.payload) as TPayload,
+        sequence: current + 1,
+      };
+      // A crash mid-append leaves a line with no end. Starting this event on a new line keeps it readable (audit F4).
+      const prefix = (await endsWithTornLine(file)) ? '\n' : '';
+      const line = `${prefix}${JSON.stringify(stored)}\n`;
+      await fs.appendFile(file, line, 'utf8');
+      // The counter moves only once the line is written, so a failed write leaves no gap (QA L6). Re-insert so the most recently
+      // used run is last, then drop the least recently used beyond the bound (audit F22).
+      this.sequences.delete(runId);
+      this.sequences.set(runId, { sequence: stored.sequence, size: size + Buffer.byteLength(line, 'utf8') });
+      while (this.sequences.size > SEQUENCE_CACHE_RUNS) {
+        const oldest = this.sequences.keys().next().value;
+        if (oldest === undefined) break;
+        this.sequences.delete(oldest);
+      }
+      for (const subscriber of this.subscribers.get(runId) ?? []) subscriber(stored);
+      return stored;
+    });
   }
 
   emit<TPayload>(input: {

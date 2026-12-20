@@ -811,3 +811,14 @@ Source: `research_notes/QA pass 2/safety.md`. Every case below is a probe the te
 | QA2-10 | `MZ` alone, a 2 MB limit and the fat Mach-O magic left some outside hook scripts unpinned. | fixed: a PE file needs its `PE\0\0` signature, a fat Mach-O needs a small architecture count (a Java class file is pinned), and large files are hashed as a stream. |
 
 Not done: QA2-01 to QA2-03 are name and option checks, so a program renamed by a copy in the project (`cp /bin/cp ./x; ./x ...`) is judged as `x`; the sandbox, not the policy, contains that on macOS, and nothing contains it on Linux (F5, still open). The tester's `screen -X` runtime result was not verified by them either; `screen` and `tmux` now ask.
+
+## QA pass 2, second batch: the High findings from the loop, search and snapshot notes
+
+| ID | Finding | Outcome |
+|---|---|---|
+| Loop F1, F8 | `LiveOutput.push` re-scanned its whole buffer with a regex on every chunk, so one 64 KB chunk with no newline took about 24 s of event-loop time, and the speed test used fake timers, so it could not fail. | fixed: the carriage-return pass runs only when a `\r` is present and reads line by line; the unfinished line is sliced in one pass and never held past 4 KB; a buffer already past the cap flushes at once. The speed tests use real timers (16 MB of unbroken output in 64 KB chunks runs in well under 2 s). |
+| LSP QA2-1 | A TypeScript server found on PATH started with no `tsserver.path`, so it loaded the project's own TypeScript and the plugins its tsconfig names (project code, no approval). | fixed: every TypeScript launch names Codoptic's own TypeScript (the install folder, then the app folder). With none to name, the server does not start. |
+| Search F1, F3 | Two servers on one state folder lost 49% of mission updates (981 of 2,000) and wrote duplicate event sequence numbers (`1, 2, 2, 3`). | fixed: `fileLock.ts` (`O_EXCL` lock file with the owner's pid and a token, taken over when the owner is gone or the lock is 15 s old, removed only by its owner) wraps each mission update and each event append. The event store trusts its cached sequence only when the file is the size it left it. Tests start two real processes. |
+| Search F2 | The validate-and-repair run after an approval had no spend meter and no mission, so its calls were never counted. | fixed: `resumeLoopOptions` gives it the run's meter and the session's mission, as a first run has, and refuses a mission with no meter. |
+
+Not done in this batch: the lock does not cover the SUMMARY.md view (a view only, rewritten on every update) or the first creation of the state folder by two processes at once (both create it, which is harmless). The lock is a file lock, so a state folder on a network share that does not honour `O_EXCL` is not protected.

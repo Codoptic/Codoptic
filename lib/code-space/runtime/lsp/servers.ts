@@ -143,17 +143,38 @@ export interface ResolvedLaunch {
   env?: Record<string, string>;
 }
 
+/**
+ * The TypeScript a TypeScript server must run: Codoptic's own, from its install folder or its app folder. The server
+ * prefers the TypeScript in the project's node_modules when none is named, and that TypeScript loads the plugins a
+ * tsconfig lists, which is project code running with no approval (QA2-1).
+ */
+async function codopticTsserver(): Promise<string | null> {
+  const appRoot = process.env.CODOPTIC_APP_ROOT || process.cwd();
+  for (const base of [path.join(lspHome(), 'npm'), appRoot]) {
+    const file = path.join(base, 'node_modules', 'typescript', 'lib', 'tsserver.js');
+    try {
+      await fs.access(file);
+      return file;
+    } catch {
+      /* try the next place */
+    }
+  }
+  return null;
+}
+
 /** How to start this server now, or null when it is neither on PATH nor installed by Codoptic. */
 export async function resolveLaunch(spec: LspServerSpec): Promise<ResolvedLaunch | null> {
+  // Version 6 of typescript-language-server takes the TypeScript to use as an initialization option, not a flag.
+  const typescript = spec.id === 'typescript' ? await codopticTsserver() : null;
+  if (spec.id === 'typescript' && !typescript) return null;
+  const options = spec.initializationOptions ?? (typescript ? { tsserver: { path: typescript } } : undefined);
   const onPath = await findOnPath(spec.command);
-  if (onPath) return { command: onPath, args: spec.args, source: 'path', initializationOptions: spec.initializationOptions, env: spec.env };
+  if (onPath) return { command: onPath, args: spec.args, source: 'path', initializationOptions: options, env: spec.env };
   if (spec.npmBin) {
     const script = path.join(lspHome(), 'npm', 'node_modules', spec.npmBin.package, spec.npmBin.script);
     try {
       await fs.access(script);
-      // Version 6 of typescript-language-server takes the TypeScript to use as an initialization option, not a flag.
-      const initializationOptions = spec.initializationOptions ?? (spec.id === 'typescript' ? { tsserver: { path: path.join(lspHome(), 'npm', 'node_modules', 'typescript', 'lib', 'tsserver.js') } } : undefined);
-      return { command: process.execPath, args: [script, ...spec.args], source: 'installed', initializationOptions, env: spec.env };
+      return { command: process.execPath, args: [script, ...spec.args], source: 'installed', initializationOptions: options, env: spec.env };
     } catch {
       return null;
     }

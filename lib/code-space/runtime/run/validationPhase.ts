@@ -46,16 +46,36 @@ import { TerminalRunner } from '../terminalRunner';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ToolBudget } from '../toolBudget';
+import { createRunSpendMeter, type SpendMeter } from '../spendMeter';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { AgentRuntimeEmit, AgentRuntimeRequest, ResumeValidationRequest } from './schemas';
 import {
   buildAggregatedDiff,
   readPlanMarkdown,
   resolveMaxTurns,
+  missionFor,
   resolveProviderCredentials,
   streamAnswer,
 } from './shared';
 import type { RuntimeHost } from './host';
+
+/**
+ * The loop options of a validate-and-repair run that resumes after an approval. They carry the run's spend meter and the
+ * session's mission, as a first run's do: without them the repair turns were never counted against the run's dollar and token
+ * limits or the mission's totals (QA2 F2). A mission with no meter is refused, since its spend would go uncounted.
+ */
+export function resumeLoopOptions(input: {
+  session: ProviderSession;
+  budget: ToolBudget;
+  signal: AbortSignal | undefined;
+  spend: SpendMeter | undefined;
+  root: string;
+  sessionId: string | undefined;
+}): CodeAgentLoopOptions {
+  const mission = missionFor({ sessionId: input.sessionId }, input.root, input.budget.max);
+  if (mission && !input.spend) throw new Error('A resumed run with a mission needs a spend meter; its spend would not be counted.');
+  return { session: input.session, budget: input.budget, signal: input.signal, spend: input.spend, mission };
+}
 
 export function requiresBrowserEvidence(prompt: string, filesChanged: string[]): boolean {
   const haystack = `${prompt}\n${filesChanged.join('\n')}`;
@@ -487,6 +507,7 @@ export async function resumeValidation(
     terminal: new TerminalRunner(),
     onCheckpoint: persistCheckpoint,
     signal,
+    spendMeter: createRunSpendMeter(request.providerId),
   };
   emit({ type: 'coverage_updated', contract: ctx.implementationContract! });
 
@@ -514,7 +535,7 @@ export async function resumeValidation(
     endpoint: credentials.endpoint,
     apiKey: credentials.apiKey || 'local',
   };
-  const loopOptions: CodeAgentLoopOptions = { session, budget, signal };
+  const loopOptions = resumeLoopOptions({ session, budget, signal, spend: ctx.spendMeter, root, sessionId: record.sessionId });
   const subagentRunner = new SubagentRunner(ctx, session, projectId);
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
 

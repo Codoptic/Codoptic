@@ -92,10 +92,16 @@ describe('an unfinished line is bounded and the screen gets clean text (QA C-1)'
   });
 
   it('is fast for a long unfinished line: pushing 4 MB takes far less than a second', () => {
-    const { live } = make();
-    const started = Date.now();
-    for (let i = 0; i < 4096; i += 1) live.push('stdout', 'y'.repeat(1024));
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Real timers: with fake ones the clock does not move during synchronous code, so a slow push could not fail (QA2 F8).
+    vi.useRealTimers();
+    try {
+      const { live } = make();
+      const started = performance.now();
+      for (let i = 0; i < 4096; i += 1) live.push('stdout', 'y'.repeat(1024));
+      expect(performance.now() - started).toBeLessThan(1000);
+    } finally {
+      vi.useFakeTimers();
+    }
   });
 
   it('removes colour codes and NUL bytes, and keeps the last frame of a carriage-return progress line', () => {
@@ -107,5 +113,61 @@ describe('an unfinished line is bounded and the screen gets clean text (QA C-1)'
     live.push('stdout', '\n');
     vi.advanceTimersByTime(100);
     expect(sent.map((item) => item.chunk).join('')).toBe('green text\nprogress 100%\nwindows line\r\nsplit crlf\r\n');
+  });
+});
+
+describe('large chunks with no newline (QA2 F1)', () => {
+  const heldPartial = (live: LiveOutput) => (live as unknown as { partial: { stdout: string } }).partial.stdout.length;
+
+  it('holds at most one line cap after any push, however large the chunk', () => {
+    vi.useRealTimers();
+    try {
+      for (const size of [4096, 16_384, 65_536, 262_144]) {
+        const { live } = make({ maxBytes: 100_000_000 });
+        live.push('stdout', 'z'.repeat(size));
+        expect(heldPartial(live), `one push of ${size}`).toBeLessThanOrEqual(4096);
+      }
+      const { live } = make({ maxBytes: 100_000_000 });
+      for (let i = 0; i < 8; i += 1) live.push('stdout', 'z'.repeat(8192));
+      expect(heldPartial(live)).toBeLessThanOrEqual(4096);
+    } finally {
+      vi.useFakeTimers();
+    }
+  });
+
+  it('holds at most one line cap when a huge unfinished line follows a finished one', () => {
+    const { live } = make({ maxBytes: 100_000_000 });
+    live.push('stdout', `done\n${'q'.repeat(50_000)}`);
+    expect(heldPartial(live)).toBeLessThanOrEqual(4096);
+  });
+
+  it('takes 64 KB pipe chunks at speed: 16 MB of unbroken output in under two seconds', () => {
+    vi.useRealTimers();
+    try {
+      const { live } = make({ maxBytes: 100_000_000 });
+      const chunk = 'x'.repeat(65_536);
+      const started = performance.now();
+      for (let i = 0; i < 256; i += 1) live.push('stdout', chunk);
+      expect(performance.now() - started).toBeLessThan(2000);
+      expect(heldPartial(live)).toBeLessThanOrEqual(4096);
+    } finally {
+      vi.useFakeTimers();
+    }
+  });
+
+  it('stops showing output at the cap even when no timer has fired yet', () => {
+    const { live, sent } = make({ maxBytes: 10_000, intervalMs: 60_000 });
+    live.push('stdout', 'a'.repeat(1_000_000));
+    // The held lines passed the cap before the timer, so the cap notice goes out at once and nothing else follows.
+    expect(sent.map((item) => item.chunk).join('')).toMatch(/more output is not shown live/);
+    expect(sent.map((item) => item.chunk).join('').length).toBeLessThan(10_300);
+  });
+
+  it('keeps the carriage-return rules: the last frame shows, CRLF stays, a lone CR before a newline stays', () => {
+    const { live, sent } = make({ intervalMs: 100 });
+    live.push('stdout', 'a\r\r\n');
+    live.push('stdout', 'x\ry\rz\n');
+    vi.advanceTimersByTime(100);
+    expect(sent.map((item) => item.chunk).join('')).toBe('\r\nz\n');
   });
 });

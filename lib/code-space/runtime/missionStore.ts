@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '../projectStateDir';
 import { writeFileAtomic } from './atomicWrite';
+import { withFileLock } from './fileLock';
 
 /**
  * The durable mission record (long-horizon audit, group A). A mission is the work a session carries across
@@ -166,7 +167,8 @@ export async function updateMission(
 ): Promise<MissionRecord> {
   const file = missionFile(projectRoot, missionId);
   const previous = queues.get(file) ?? Promise.resolve();
-  const run = previous.catch(() => undefined).then(async () => {
+  // The queue orders this process's writers; the file lock orders them against another process on the same state folder.
+  const run = previous.catch(() => undefined).then(() => withFileLock(file, async () => {
     const mission = (await loadMission(projectRoot, missionId)) ?? emptyMission(missionId);
     mutate(mission);
     mission.goal = mission.goal ? clipGoal(mission.goal) : mission.goal;
@@ -183,7 +185,7 @@ export async function updateMission(
     // A readable view for the person. Nothing reads it back; losing it loses nothing.
     await writeFileAtomic(path.join(path.dirname(file), 'SUMMARY.md'), renderMissionSummary(mission)).catch(() => undefined);
     return mission;
-  });
+  }));
   const tail = run.catch(() => undefined);
   queues.set(file, tail);
   void tail.then(() => {
