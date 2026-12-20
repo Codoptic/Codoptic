@@ -94,6 +94,8 @@ export type AgentEventType =
   | 'coworking.hook.completed'
   | 'coworking.deliverable.recorded'
   | 'user.steering'
+  | 'user.steering.edited'
+  | 'user.steering.removed'
   | 'user.steering.undelivered'
   | 'context.compacted'
   | 'spend.updated'

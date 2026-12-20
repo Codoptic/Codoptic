@@ -30,6 +30,7 @@ import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
+import { QueuedMessages } from './QueuedMessages';
 import { CollapsibleSection } from './CollapsibleSection';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { SlashCommandPicker } from './SlashCommandPicker';
@@ -73,6 +74,9 @@ interface AgentPanelProps {
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
   /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
   onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string } | void> | void;
+  /** Edit or remove a message that was queued during the run, before the agent reads it. */
+  onEditQueued?: (messageId: string, text: string) => Promise<{ ok: boolean; error?: string; gone?: boolean }>;
+  onRemoveQueued?: (messageId: string) => Promise<{ ok: boolean; error?: string; gone?: boolean }>;
   /** Set while the event stream is being re-established after a drop. */
   reconnecting?: { attempt: number; max: number } | null;
   /** The page reloaded mid-run and re-attached to the server-side run. */
@@ -391,6 +395,8 @@ export function AgentPanel({
   onDeleteSession,
   onSubmitPrompt,
   onSteer,
+  onEditQueued,
+  onRemoveQueued,
   reconnecting = null,
   reattached = false,
   onClarifyingAnswersChange,
@@ -833,9 +839,11 @@ export function AgentPanel({
                   <span>
                     {reconnecting
                       ? `Connection lost. Reconnecting (${reconnecting.attempt}/${reconnecting.max})…`
-                      : reattached
-                        ? 'Reconnected to the running task'
-                        : getWorkingLabel(agentMode)}
+                      : session?.waitingForSlot
+                        ? 'Approved. Waiting for a free run slot; the task continues when one opens.'
+                        : reattached
+                          ? 'Reconnected to the running task'
+                          : getWorkingLabel(agentMode)}
                   </span>
                 </div>
               )}
@@ -859,12 +867,15 @@ export function AgentPanel({
       </div>
 
       <div role="status" aria-live="polite" className="sr-only">
-        {describeRunStatus({ isRunning, reconnecting, reattached, sessionStatus: session?.status })}
+        {describeRunStatus({ isRunning, reconnecting, reattached, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status })}
       </div>
       {steerError ? (
         <div role="alert" className="flex-shrink-0 border-t border-[#5b1d1d] bg-[#2a1214] px-3 py-1.5 font-sans text-[11px] text-[#ffa198]">
           {steerError}
         </div>
+      ) : null}
+      {isRunning && onEditQueued && onRemoveQueued ? (
+        <QueuedMessages messages={session?.queuedMessages ?? []} onEdit={onEditQueued} onRemove={onRemoveQueued} />
       ) : null}
       <ActiveRunsNotice variant="always" />
       <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>

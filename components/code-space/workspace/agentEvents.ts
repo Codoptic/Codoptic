@@ -100,10 +100,40 @@ function isDeltaEvent(event: AgentSSEEvent): boolean {
   return event.type === 'text_delta' || event.type === 'agent_reasoning_delta';
 }
 
+/** The run waits for a free slot after an approval (set), until its tool starts or the run ends (cleared). Other events leave it. */
+function slotWaitAfter(event: AgentSSEEvent, current: boolean | undefined): boolean | undefined {
+  if (event.type === 'structured_event') {
+    const type = event.event.type;
+    if (type === 'run.waiting_for_slot') return true;
+    if (type === 'run.completed' || type === 'run.failed' || type === 'run.cancelled') return undefined;
+    return current;
+  }
+  if (event.type === 'tool_start' || event.type === 'tool_result' || event.type === 'agent_done' || event.type === 'agent_error') return undefined;
+  return current;
+}
+
+/** The queued messages after this event: the ones the run just read are dropped, and the list ends with the run. */
+function queueAfter(event: AgentSSEEvent, current: CodeSpaceAgentSession['queuedMessages']): CodeSpaceAgentSession['queuedMessages'] {
+  if (!current?.length) return current;
+  if (event.type === 'agent_done' || event.type === 'agent_error') return undefined;
+  if (event.type !== 'structured_event') return current;
+  const type = event.event.type;
+  if (type === 'run.completed' || type === 'run.failed' || type === 'run.cancelled') return undefined;
+  if (type !== 'user.steering') return current;
+  // Delivery names the messages it gave the agent. The echo the server sends when it queues one names a single id and is not delivery.
+  const delivered = (event.event.payload as { messages?: Array<{ id?: unknown }> } | undefined)?.messages;
+  if (!Array.isArray(delivered)) return current;
+  const ids = new Set(delivered.map((item) => item.id));
+  const rest = current.filter((item) => !ids.has(item.id));
+  return rest.length ? rest : undefined;
+}
+
 function recordFeed(deps: AgentEventDeps, event: AgentSSEEvent) {
   if (isDeltaEvent(event)) return;
   deps.patchSession(deps.sessionId, (current) => ({
     ...current,
+    waitingForSlot: slotWaitAfter(event, current.waitingForSlot),
+    queuedMessages: queueAfter(event, current.queuedMessages),
     runFeed: appendRunFeedEvent(current.runFeed ?? [], event),
     patchHistory: appendPatchHistory(current.patchHistory ?? [], event),
     coverageLedger: event.type === 'coverage_updated' ? event.contract : current.coverageLedger,

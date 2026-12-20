@@ -731,6 +731,8 @@ export function CodeSpaceWorkspace() {
             onDeleteSession={(session) => removeSessionRecord(session)}
             onSubmitPrompt={agentRun.handleRunAgent}
             onSteer={agentRun.handleSteer}
+            onEditQueued={agentRun.handleEditQueued}
+            onRemoveQueued={agentRun.handleRemoveQueued}
             onClarifyingAnswersChange={handleClarifyingAnswersChange}
             onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
             onCancelRun={() => void agentRun.handleCancelRun()}

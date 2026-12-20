@@ -5,6 +5,10 @@ type Fetcher = (input: RequestInfo | URL, init?: FetchWithTimeoutInit) => Promis
 export interface RequestOutcome {
   ok: boolean;
   error?: string;
+  /** The server's id for a message it queued, so the page can edit or remove it while it waits. */
+  messageId?: string;
+  /** The server says the message is gone: the run already read it, or the run ended. */
+  gone?: boolean;
 }
 
 async function describeFailure(response: Response, fallback: string): Promise<string> {
@@ -35,6 +39,48 @@ export async function sendSteerRequest(
       body: JSON.stringify({ text, mode }),
     });
     if (!response.ok) return { ok: false, error: await describeFailure(response, 'The agent did not accept the message') };
+    const messageId = await queuedMessageId(response);
+    return messageId ? { ok: true, messageId } : { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function queuedMessageId(response: Response): Promise<string | undefined> {
+  try {
+    const payload = (await response.clone().json()) as { message?: { id?: unknown } };
+    return typeof payload.message?.id === 'string' ? payload.message.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function queuedMessageUrl(runId: string, messageId: string): string {
+  return `/api/code-space/runs/${encodeURIComponent(runId)}/steer/${encodeURIComponent(messageId)}`;
+}
+
+/** Change the text of a queued message before the run reads it. `gone` is set when it was already read. */
+export async function editQueuedMessageRequest(runId: string, messageId: string, text: string, fetcher: Fetcher = fetchWithTimeout): Promise<RequestOutcome> {
+  try {
+    const response = await fetcher(queuedMessageUrl(runId, messageId), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (response.status === 404) return { ok: false, gone: true, error: await describeFailure(response, 'The message was already read') };
+    if (!response.ok) return { ok: false, error: await describeFailure(response, 'The message could not be changed') };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Take a queued message back before the run reads it. `gone` is set when it was already read. */
+export async function removeQueuedMessageRequest(runId: string, messageId: string, fetcher: Fetcher = fetchWithTimeout): Promise<RequestOutcome> {
+  try {
+    const response = await fetcher(queuedMessageUrl(runId, messageId), { method: 'DELETE' });
+    if (response.status === 404) return { ok: false, gone: true, error: await describeFailure(response, 'The message was already read') };
+    if (!response.ok) return { ok: false, error: await describeFailure(response, 'The message could not be removed') };
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

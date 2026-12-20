@@ -12,7 +12,7 @@ import { extractBuildPlanPath, type CodeSpacePromptOptions } from '@/lib/code-sp
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { appendCapped } from '@/lib/code-space/client/boundedBuffer';
 import type { StreamConnectionState } from '@/lib/code-space/client/streamReconnect';
-import { restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
+import { editQueuedMessageRequest, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
 import { buildAgentRuntimeHistory } from '../agentRuntimeHistory';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { handleValidationEvent, createRunEventState, type AgentEventDeps } from './agentEvents';
@@ -391,7 +391,53 @@ export function useAgentRun(params: UseAgentRunParams) {
     const reattachedRunId = sessionId ? reattachedRunsRef.current.get(sessionId)?.runId : undefined;
     const runId = reattachedRunId ?? lastRunIdRef.current;
     if (!runId) return { ok: false, error: 'The run has not started yet, so your message could not be delivered.' };
-    return sendSteerRequest(runId, text, mode, paramsRef.current.request);
+    const outcome = await sendSteerRequest(runId, text, mode, paramsRef.current.request);
+    // A queued message stays editable until the agent reads it, so keep its id with the session.
+    if (outcome.ok && mode === 'queue' && outcome.messageId && sessionId) {
+      const id = outcome.messageId;
+      paramsRef.current.sessionStore.patchSession(sessionId, (current) => ({
+        ...current,
+        queuedMessages: [...(current.queuedMessages ?? []), { id, text: text.trim() }],
+      }));
+    }
+    return outcome;
+  }, []);
+
+  /** The run id the active session's messages go to, or null before it has started. */
+  const activeRunIdFor = (sessionId: string | null | undefined): string | null => {
+    const reattachedRunId = sessionId ? reattachedRunsRef.current.get(sessionId)?.runId : undefined;
+    return reattachedRunId ?? lastRunIdRef.current ?? null;
+  };
+
+  const handleEditQueued = useCallback(async (messageId: string, text: string): Promise<RequestOutcome> => {
+    const sessionId = paramsRef.current.activeSessionId;
+    const runId = activeRunIdFor(sessionId);
+    if (!runId || !sessionId) return { ok: false, error: 'The run is not active.' };
+    const outcome = await editQueuedMessageRequest(runId, messageId, text, paramsRef.current.request);
+    const patch = outcome.ok
+      ? (queued: NonNullable<CodeSpaceAgentSession['queuedMessages']>) => queued.map((item) => (item.id === messageId ? { ...item, text: text.trim() } : item))
+      : outcome.gone
+        ? (queued: NonNullable<CodeSpaceAgentSession['queuedMessages']>) => queued.filter((item) => item.id !== messageId)
+        : null;
+    if (patch) paramsRef.current.sessionStore.patchSession(sessionId, (current) => ({ ...current, queuedMessages: patch(current.queuedMessages ?? []) }));
+    return outcome;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleRemoveQueued = useCallback(async (messageId: string): Promise<RequestOutcome> => {
+    const sessionId = paramsRef.current.activeSessionId;
+    const runId = activeRunIdFor(sessionId);
+    if (!runId || !sessionId) return { ok: false, error: 'The run is not active.' };
+    const outcome = await removeQueuedMessageRequest(runId, messageId, paramsRef.current.request);
+    // Gone means the agent already read it: it is no longer queued either way.
+    if (outcome.ok || outcome.gone) {
+      paramsRef.current.sessionStore.patchSession(sessionId, (current) => ({
+        ...current,
+        queuedMessages: (current.queuedMessages ?? []).filter((item) => item.id !== messageId),
+      }));
+    }
+    return outcome;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Stop: ask the server to cancel, then stop reading, then record 'cancelled' (not blocked/failed). */
@@ -525,6 +571,8 @@ export function useAgentRun(params: UseAgentRunParams) {
     handleRunAgent,
     handleDiffDecision,
     handleSteer,
+    handleEditQueued,
+    handleRemoveQueued,
     handleCancelRun,
     restoreRunCheckpoint,
     reattachInFlightSessions,

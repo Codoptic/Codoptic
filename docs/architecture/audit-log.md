@@ -785,3 +785,10 @@ Each fix has a test that failed first.
   - READ-1, READ-2: a PDF page range does not reduce extraction work, and the 20 s timeout does not cancel it. Low; a heavy PDF was not measured.
   - LSP-4 (SIGKILL after SIGTERM at exit) and LSP-5 (`didClose`): Low; the server dies with its process group, and the documents are held for the server's idle time.
   - L1, L2, L3, L5, L7: Low, not changed.
+
+## Browser: slot wait notice and queued-message editing
+
+- **Waiting for a run slot.** `run.waiting_for_slot` now reaches the page. The session carries a `waitingForSlot` flag, set by that event and cleared by the next tool call, a finished or failed run, or a terminal run event. The banner and the screen-reader status read "Approved. Waiting for a free run slot; the task continues when one opens." (`waitingForSlot.test.tsx`, written red first.)
+- **Queued messages can be edited or taken back.** A message typed while the agent is busy is read at the next turn boundary. Until then it is listed under the composer with Edit and Remove. New routes: `GET /runs/{id}/steer` (the waiting `queue` messages), `PATCH` and `DELETE /runs/{id}/steer/{messageId}`. Both return 404 when the run already read the message, the message was a `steer` or `interrupt` one (they act at once), or the run is not live; the page then says "The agent already read this message" and drops it from the list. The list follows delivery: the `user.steering` event that carries `messages` removes exactly those ids, and the run ending clears it. Edits emit `user.steering.edited` and removals `user.steering.removed`. Tests: `queued.test.ts` (queue operations and routes), `queuedMessages.test.ts` (client requests), `QueuedMessages.test.tsx` (the list), `queuedDelivery.test.tsx` (events), and a panel test that the list shows only while a run is live.
+- Gate: tsc 0, vitest 333 files / 2,711 tests, 0 unhandled, eslint 0, cycles clean.
+- Not done: the list is per page. A page that reloads mid-run re-attaches to the run but does not call `GET /runs/{id}/steer`, so earlier queued messages are not listed until the client fetches them on re-attach.

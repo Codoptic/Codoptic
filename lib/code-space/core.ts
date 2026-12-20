@@ -285,6 +285,10 @@ export interface CodeSpaceAgentSession {
   runCursor?: { runId: string; sequence: number };
   /** The page lost its connection to a run that may still be going. Offers Try again (reattach) while the session is interrupted. */
   connectionLost?: boolean;
+  /** The run was approved and is waiting for a free run slot to continue. Set by `run.waiting_for_slot`, cleared when the tool runs. */
+  waitingForSlot?: boolean;
+  /** Messages sent during the run that the agent has not read yet. They can be edited or removed until it reads them. */
+  queuedMessages?: Array<{ id: string; text: string }>;
   runtimePhase?: string;
   runtimeStatus?: 'running' | 'verified' | 'needs_review' | 'failed' | 'cancelled';
   knowledgeGraph?: {

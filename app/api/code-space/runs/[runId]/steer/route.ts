@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
+import { enqueueSteer, listQueuedSteer } from '@/lib/code-space/runtime/steerQueue';
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { getEventStore } from '@/lib/code-space/runtime';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
@@ -28,4 +28,12 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   if (parsed.data.mode === 'interrupt') abortRun(params.runId, parsed.data.text);
   await getEventStore().emit({ type: 'user.steering', runId: params.runId, payload: message });
   return NextResponse.json({ message });
+}
+
+/** The messages this run has not read yet, so the page can show them and let the person edit or remove one. */
+export async function GET(_req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
+  const params = await paramsPromise;
+  const live = getRunAbortSignal(params.runId);
+  if (!live || live.aborted) return NextResponse.json({ messages: [] });
+  return NextResponse.json({ messages: listQueuedSteer(params.runId) });
 }

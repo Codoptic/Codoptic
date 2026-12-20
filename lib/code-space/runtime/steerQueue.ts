@@ -65,6 +65,35 @@ export function clearSteerQueue(runId: string): void {
   listeners.delete(runId);
 }
 
+/**
+ * Changes the text of a message that is still waiting for the turn boundary, keeping its place in the queue. Only a `queue`
+ * message can change: a `steer` or `interrupt` message has already acted on the run.
+ */
+export function editQueuedSteer(runId: string, id: string, text: string): SteerMessage | 'not_found' | 'not_queued' | 'empty' {
+  const item = (queues.get(runId) ?? []).find((entry) => entry.id === id);
+  if (!item) return 'not_found';
+  if (item.mode !== 'queue') return 'not_queued';
+  const next = text.trim();
+  if (!next) return 'empty';
+  item.text = next;
+  return item;
+}
+
+/** Takes a waiting `queue` message out before the run reads it. */
+export function removeQueuedSteer(runId: string, id: string): 'removed' | 'not_found' | 'not_queued' {
+  const items = queues.get(runId) ?? [];
+  const index = items.findIndex((entry) => entry.id === id);
+  if (index < 0) return 'not_found';
+  if (items[index]!.mode !== 'queue') return 'not_queued';
+  items.splice(index, 1);
+  return 'removed';
+}
+
+/** The `queue` messages still waiting for the run to reach a turn boundary. */
+export function listQueuedSteer(runId: string): SteerMessage[] {
+  return (queues.get(runId) ?? []).filter((item) => item.mode === 'queue' && item.text);
+}
+
 export function peekSteerQueue(runId: string): SteerMessage[] {
   return [...(queues.get(runId) ?? [])];
 }

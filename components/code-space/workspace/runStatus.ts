@@ -5,6 +5,8 @@ export interface RunStatusInput {
   isRunning: boolean;
   reconnecting?: { attempt: number; max: number } | null;
   reattached?: boolean;
+  /** Approved, and waiting for a free run slot. */
+  waitingForSlot?: boolean;
   sessionStatus?: string | null;
   steerError?: string | null;
 }
@@ -14,6 +16,7 @@ export function describeRunStatus(input: RunStatusInput): string {
   if (input.isRunning && input.reconnecting) {
     return `Connection lost. Reconnecting, attempt ${input.reconnecting.attempt} of ${input.reconnecting.max}.`;
   }
+  if (input.isRunning && input.waitingForSlot) return 'Approved. Waiting for a free run slot; the task continues when one opens.';
   if (input.isRunning && input.reattached) return 'Reconnected to the running task.';
   if (input.isRunning) return 'Agent is working.';
   switch (input.sessionStatus) {

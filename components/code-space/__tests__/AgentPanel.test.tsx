@@ -105,6 +105,18 @@ afterEach(() => {
 });
 
 describe('AgentPanel', () => {
+  it('lists the messages queued during a run, and only while it runs', () => {
+    const queued = { ...createSession(), queuedMessages: [{ id: 'm1', text: 'also add tests' }] };
+    const props = { onEditQueued: vi.fn(), onRemoveQueued: vi.fn(), onSteer: vi.fn() };
+    const running = renderPanel(vi.fn(), { session: queued, sessions: [queued], isRunning: true, ...props });
+    expect(running.container.textContent).toContain('also add tests');
+    expect(running.container.textContent).toMatch(/Sent when the agent finishes its current step/);
+    act(() => root?.unmount());
+    container?.remove();
+    const idle = renderPanel(vi.fn(), { session: queued, sessions: [queued], isRunning: false, ...props });
+    expect(idle.container.textContent).not.toContain('also add tests');
+  });
+
   it('forwards View plan clicks to the open-plan handler', () => {
     const { container, onOpenPlanFile } = renderPanel();
     const viewPlanButton = Array.from(container.querySelectorAll('button')).find((button) =>
