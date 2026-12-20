@@ -222,3 +222,72 @@ describe('a Last-Event-ID that is not a sequence number (QA2 F2)', () => {
     await reader.cancel();
   });
 });
+
+describe('a long run is stored in segments (QA pass 1 M10, F9)', () => {
+  const emit = (store: JsonlEventStore, index: number) =>
+    store.emit({ type: 'tool.completed', runId: 'run:seg', payload: { index, filler: 'x'.repeat(300) } });
+
+  it('seals the active file once it is big enough, and sequences run on without a gap', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const store = new JsonlEventStore(tmpDir, { segmentBytes: 4_000 });
+    const sequences: number[] = [];
+    for (let index = 0; index < 60; index += 1) sequences.push((await emit(store, index)).sequence);
+    expect(sequences).toEqual(Array.from({ length: 60 }, (_, i) => i + 1));
+    const { readdir } = await import('node:fs/promises');
+    const names = await readdir(tmpDir);
+    expect(names.filter((name) => /\.seg-\d+\.jsonl$/.test(name)).length).toBeGreaterThanOrEqual(3);
+    const all = await store.list('run:seg');
+    expect(all.map((event) => event.sequence)).toEqual(sequences);
+  });
+
+  it('lists only what comes after a sequence, without reading the sealed segments before it', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const store = new JsonlEventStore(tmpDir, { segmentBytes: 4_000 });
+    for (let index = 0; index < 60; index += 1) await emit(store, index);
+    const opened: string[] = [];
+    const realReadFile = fsPromises.readFile.bind(fsPromises);
+    const spy = vi.spyOn(fsPromises, 'readFile').mockImplementation(((file: unknown, ...rest: unknown[]) => {
+      opened.push(String(file));
+      return (realReadFile as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+    }) as typeof fsPromises.readFile);
+    try {
+      const tail = await store.list('run:seg', 55);
+      expect(tail.map((event) => event.sequence)).toEqual([56, 57, 58, 59, 60]);
+      expect(opened.filter((file) => file.includes('.seg-')).length).toBeLessThan(
+        (await (await import('node:fs/promises')).readdir(tmpDir)).filter((name) => name.includes('.seg-')).length,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a second store (a restart) carries on from the last sequence, also when the active file is empty', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const first = new JsonlEventStore(tmpDir, { segmentBytes: 4_000 });
+    for (let index = 0; index < 30; index += 1) await emit(first, index);
+    // Force an empty active file by sealing it: write until just rotated is hard to time, so remove the active file instead.
+    const { rm: remove } = await import('node:fs/promises');
+    await remove(path.join(tmpDir, `${encodeURIComponent('run:seg')}.jsonl`), { force: true });
+    const second = new JsonlEventStore(tmpDir, { segmentBytes: 4_000 });
+    const next = await emit(second, 99);
+    const sealedLast = Math.max(...(await (await import('node:fs/promises')).readdir(tmpDir)).map((name) => Number(/\.seg-(\d+)\.jsonl$/.exec(name)?.[1] ?? 0)));
+    expect(next.sequence).toBe(sealedLast + 1);
+  });
+
+  it('a reconnecting stream gets what it missed, across a segment boundary, and nothing it already has', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const store = new JsonlEventStore(tmpDir, { segmentBytes: 4_000 });
+    for (let index = 0; index < 40; index += 1) await emit(store, index);
+    const controller = new AbortController();
+    const reader = store.stream('run:seg', controller.signal, '10').getReader();
+    const seen: number[] = [];
+    const decoder = new TextDecoder();
+    while (seen.length < 30) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      for (const match of decoder.decode(value).matchAll(/^id: (\d+)$/gm)) seen.push(Number(match[1]));
+    }
+    controller.abort();
+    expect(seen.slice(0, 30)).toEqual(Array.from({ length: 30 }, (_, i) => i + 11));
+  });
+});

@@ -20,7 +20,8 @@ export interface EventStore {
     runId?: string;
     payload: TPayload;
   }): Promise<StoredAgentEvent<TPayload>>;
-  list(runId: string): Promise<StoredAgentEvent[]>;
+  /** A run's events in order. With `after`, only those with a higher sequence, and sealed segments wholly before it are not read. */
+  list(runId: string, after?: number): Promise<StoredAgentEvent[]>;
   subscribe(runId: string, subscriber: EventSubscriber): () => void;
   stream(runId: string, signal?: AbortSignal, lastEventId?: string): ReadableStream<Uint8Array>;
 }
@@ -142,13 +143,28 @@ export function parseLastEventId(value: string | undefined | null): number {
 /** Runs whose last sequence number is kept in memory. */
 const SEQUENCE_CACHE_RUNS = 256;
 
+/** The active file is sealed into a segment once it reaches this size, so a reconnect or a list never reads an unbounded file (QA pass 1 M10). */
+const DEFAULT_SEGMENT_BYTES = 32 * 1024 * 1024;
+
+function segmentBytesFromEnv(): number {
+  const value = Number(process.env.CODE_SPACE_EVENT_SEGMENT_BYTES);
+  return Number.isFinite(value) && value >= 1024 ? Math.floor(value) : DEFAULT_SEGMENT_BYTES;
+}
+
 export class JsonlEventStore implements EventStore {
   private readonly subscribers = new Map<string, Set<EventSubscriber>>();
   /** Last sequence per run, least recently used first. Bounded: a run evicted from here is read back from its file. */
   private readonly sequences = new Map<string, { sequence: number; size: number }>();
   private readonly queues = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly root = storeRoot()) {}
+  private readonly segmentBytes: number;
+
+  constructor(
+    private readonly root = storeRoot(),
+    options: { segmentBytes?: number } = {},
+  ) {
+    this.segmentBytes = options.segmentBytes ?? segmentBytesFromEnv();
+  }
 
   /** How many runs the sequence cache holds right now. Used by tests to check the bound. */
   sequenceCacheSize(): number {
@@ -179,8 +195,15 @@ export class JsonlEventStore implements EventStore {
     // the last number is read from the file again (QA2 F3).
     return withFileLock(file, async () => {
       const cached = this.sequences.get(runId);
-      const size = await fs.stat(file).then((info) => info.size, () => 0);
-      const current = cached && cached.size === size ? cached.sequence : await lastSequenceInFile(file);
+      let size = await fs.stat(file).then((info) => info.size, () => 0);
+      // An empty or missing active file after a rotation (or a restart) carries on from the last sealed segment.
+      const current = cached && cached.size === size ? cached.sequence : (await lastSequenceInFile(file)) || (await this.lastSealedSequence(runId));
+      if (size >= this.segmentBytes && current > 0) {
+        // Seal the active file under the last sequence it holds; this event starts the next one. The rename is atomic, and the
+        // lock keeps another writer of this run out meanwhile.
+        await fs.rename(file, this.segmentFile(runId, current));
+        size = 0;
+      }
       const stored: StoredAgentEvent<TPayload> = {
         ...event,
         payload: redactSecrets(event.payload) as TPayload,
@@ -214,8 +237,33 @@ export class JsonlEventStore implements EventStore {
     return this.append(createAgentEvent(input));
   }
 
-  list(runId: string): Promise<StoredAgentEvent[]> {
-    return readJsonl(this.fileForRun(runId));
+  async list(runId: string, after = 0): Promise<StoredAgentEvent[]> {
+    const sealed = await this.sealedSegments(runId);
+    // A sealed segment named for its last sequence holds nothing newer than that, so one at or below `after` is skipped unread.
+    const needed = sealed.filter((segment) => segment.last > after);
+    const events: StoredAgentEvent[] = [];
+    for (const segment of needed) events.push(...(await readJsonl(segment.file)));
+    events.push(...(await readJsonl(this.fileForRun(runId))));
+    return after > 0 ? events.filter((event) => event.sequence > after) : events;
+  }
+
+  /** The sealed segments of a run, oldest first. Named `<run>.seg-<last sequence>.jsonl`. */
+  private async sealedSegments(runId: string): Promise<Array<{ last: number; file: string }>> {
+    const prefix = `${encodeURIComponent(runId)}.seg-`;
+    const names = await fs.readdir(this.root).catch(() => [] as string[]);
+    return names
+      .filter((name) => name.startsWith(prefix) && name.endsWith('.jsonl'))
+      .map((name) => ({ last: Number(name.slice(prefix.length, -'.jsonl'.length)), file: path.join(this.root, name) }))
+      .filter((segment) => Number.isSafeInteger(segment.last) && segment.last > 0)
+      .sort((a, b) => a.last - b.last);
+  }
+
+  private async lastSealedSequence(runId: string): Promise<number> {
+    return (await this.sealedSegments(runId)).at(-1)?.last ?? 0;
+  }
+
+  private segmentFile(runId: string, last: number): string {
+    return path.join(this.root, `${encodeURIComponent(runId)}.seg-${last}.jsonl`);
   }
 
   subscribe(runId: string, subscriber: EventSubscriber): () => void {
@@ -256,7 +304,7 @@ export class JsonlEventStore implements EventStore {
           else send(event);
         });
         let highest = lastSequence;
-        for (const event of await this.list(runId)) {
+        for (const event of await this.list(runId, lastSequence)) {
           if (event.sequence > lastSequence) {
             send(event);
             highest = Math.max(highest, event.sequence);

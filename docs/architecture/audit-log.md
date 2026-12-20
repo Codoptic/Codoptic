@@ -934,3 +934,10 @@ Closes "Not done: Linux" (shell sandbox section) and the Linux half of QA2 F5 an
 - **Known environment quirk, not a product fault.** With the project on a macOS bind mount (virtiofs) inside Docker, Landlock refused writes the rule allowed; on the container's own filesystem it behaved. Ordinary Linux file systems are the supported case.
 - **Not verified:** a Landlock run on a real Linux host kernel (the container shares Docker Desktop's VM kernel), and the one manual Ubuntu CI run, which the user asked for at the milestone.
 
+
+## QA pass 1 M10 and F9: the event log is stored in segments
+
+- **Problem.** A long run wrote one file, and `list` and every stream reconnect read all of it, so a reconnect after hours of work cost the whole file (test: `eventStore.test.ts`, "a long run is stored in segments").
+- **Change.** When the active file reaches 32 MiB (`CODE_SPACE_EVENT_SEGMENT_BYTES`, minimum 1 KiB) it is sealed under the last sequence it holds, as `<run>.seg-<last sequence>.jsonl`, and the next event starts a new active file. Sequences continue without a gap, also after a restart with an empty active file (the number is taken from the newest sealed segment). `list(runId, after)` skips a sealed segment whose last sequence is not past `after` without reading it, and the stream and the `events` route pass the client's last sequence, so a reconnect reads the segments and the active file from where the client stopped, at most about 32 MiB plus what it missed. `list(runId)` with no `after` still returns every event in order, for the CLI, resume and snapshots.
+- **Not done:** deleting old segments of finished runs (history is kept; a retention rule belongs with the run list's own clean-up), and a per-segment index for the active file (it is bounded by the segment size).
+- **Also confirmed already in place (earlier batches):** F4/C-7 (a steer during a parked approval is answered with `waitingForApproval` and the panel says so), and the `run.waiting_for_slot` notice.
