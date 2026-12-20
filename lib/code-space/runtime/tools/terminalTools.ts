@@ -257,7 +257,12 @@ export async function runCommand(
   // The output reaches the screen while the command runs; the saved result below is still the whole output.
   const live = new LiveOutput({
     marker,
-    emit: (chunk, stream) => ctx.emit({ type: 'terminal_chunk', chunk, stream, command: line, toolCallId: call.id }),
+    emit: async (chunk, stream) => {
+      await ctx.emit({ type: 'terminal_chunk', chunk, stream, command: line, toolCallId: call.id });
+      // Also stored, so a page that reloads or reattaches mid-command sees what was printed so far. The store redacts secrets;
+      // a failed write never reaches the command (LiveOutput ignores a rejected send).
+      await ctx.emitRuntime('terminal.output', { command: line, stream, chunk, toolCallId: call.id });
+    },
   });
   let ran;
   try {

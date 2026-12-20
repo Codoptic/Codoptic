@@ -72,3 +72,31 @@ describe('run_command shows output while it runs', () => {
     expect(ctx.shellCwd).toBe(path.join(ctx.root, 'sub'));
   });
 });
+
+describe('run_command output is also stored, so a page that reattaches sees it', () => {
+  it('writes the live lines to the event store, tied to the tool call, and keeps the directory trailer out', async () => {
+    const events: Array<{ at: number; event: AgentSSEEvent }> = [];
+    const stored: Array<{ type: string; payload: unknown }> = [];
+    const ctx = makeContext(events);
+    ctx.emitRuntime = async (type, payload) => { stored.push({ type, payload }); };
+    await new ToolExecutor().execute({ id: 'tc-store', name: 'run_command', input: { command: 'echo alpha; echo beta 1>&2' } }, ctx);
+    const output = stored.filter((item) => item.type === 'terminal.output').map((item) => item.payload as { chunk: string; stream: string; toolCallId?: string; command?: string });
+    expect(output.length).toBeGreaterThan(0);
+    expect(output.every((item) => item.toolCallId === 'tc-store')).toBe(true);
+    const text = output.map((item) => item.chunk).join('');
+    expect(text).toContain('alpha');
+    expect(text).toContain('beta');
+    expect(text).not.toContain('__CODOPTIC_CWD_');
+    expect(output.some((item) => item.stream === 'stderr')).toBe(true);
+  });
+
+  it('a failing store write never reaches the command', async () => {
+    const events: Array<{ at: number; event: AgentSSEEvent }> = [];
+    const ctx = makeContext(events);
+    ctx.emitRuntime = async () => { throw new Error('disk full'); };
+    const result = await new ToolExecutor().execute({ id: 'tc-fail', name: 'run_command', input: { command: 'echo still-works' } }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(String(result.content)).toContain('still-works');
+  });
+});
+

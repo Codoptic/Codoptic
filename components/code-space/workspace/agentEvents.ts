@@ -600,6 +600,22 @@ export function normalizeStreamPayload(data: unknown, source: 'initial' | 'resum
   if (!data || typeof data !== 'object') return null;
   const record = data as { type?: unknown };
   if (typeof record.type !== 'string') return null;
-  if (source === 'resume') return { type: 'structured_event', event: data as Extract<AgentSSEEvent, { type: 'structured_event' }>['event'] };
+  if (source === 'resume') {
+    // The live stream already sends each chunk as `terminal_chunk`. What a reloaded or reattached page has is only the stored
+    // copy, so on the resume stream that copy becomes the terminal text (QA: live output was lost on reattach).
+    if (record.type === 'terminal.output') {
+      const payload = (data as { payload?: { chunk?: unknown; stream?: unknown; command?: unknown; toolCallId?: unknown } | null }).payload;
+      if (payload && typeof payload.chunk === 'string' && (payload.stream === 'stdout' || payload.stream === 'stderr')) {
+        return {
+          type: 'terminal_chunk',
+          chunk: payload.chunk,
+          stream: payload.stream,
+          ...(typeof payload.command === 'string' ? { command: payload.command } : {}),
+          ...(typeof payload.toolCallId === 'string' ? { toolCallId: payload.toolCallId } : {}),
+        };
+      }
+    }
+    return { type: 'structured_event', event: data as Extract<AgentSSEEvent, { type: 'structured_event' }>['event'] };
+  }
   return data as AgentSSEEvent;
 }
