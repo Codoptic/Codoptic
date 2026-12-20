@@ -36,6 +36,7 @@ import {
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import type { ToolHost } from './host';
+import { isInsideReal } from '../realPath';
 
 export function isValidationLikeCommand(command: string, output: string): boolean {
   const combined = `${command}\n${output}`;
@@ -327,7 +328,13 @@ export function takeCwdMarker(output: string, marker: string): { output: string;
   return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined };
 }
 
+/** Inside the project by where the path really leads, so a link to a folder outside it does not count (QA2-06). */
 function isInsideRoot(root: string, target: string): boolean {
+  return isInsideReal(root, target);
+}
+
+/** Inside the project as the path is spelled, without following links. */
+function isSpelledInside(root: string, target: string): boolean {
   return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
@@ -416,11 +423,7 @@ export async function terminalStart(
   if (gated) return gated;
   const cwdInput = str(call.input.cwd);
   const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.root;
-  if (
-    cwd !== ctx.root &&
-    !cwd.startsWith(`${ctx.root}${path.sep}`) &&
-    ctx.autonomy !== 'full_access_local'
-  ) {
+  if (!isInsideRoot(ctx.root, cwd) && ctx.autonomy !== 'full_access_local') {
     return {
       content:
         'terminal_start cwd escapes workspace root; use full_access_local for trusted broader access.',
@@ -634,10 +637,11 @@ export async function symlinkEscapes(line: string, cwd: string, root: string): P
     const word = raw.replace(/^["']|["']$/g, '');
     if (!word || word.startsWith('-') || /[$`*?]/.test(word)) continue;
     const abs = path.resolve(cwd, word);
-    if (!isInsideRoot(root, abs)) continue;
+    // A word that names a project path as written; where it really leads is judged next.
+    if (!isSpelledInside(root, abs)) continue;
     const real = await realpathOfPossiblyMissing(abs);
     const segments = real.split(path.sep);
-    if (!isInsideRoot(realRoot, real) || segments.some((segment) => CREDENTIAL_FOLDERS.includes(segment))) found.push(word);
+    if (!isSpelledInside(realRoot, real) || segments.some((segment) => CREDENTIAL_FOLDERS.includes(segment))) found.push(word);
   }
   return found;
 }

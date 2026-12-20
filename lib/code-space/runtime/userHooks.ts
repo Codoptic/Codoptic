@@ -20,7 +20,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { canonicalJson } from './pendingToolApproval';
@@ -108,20 +108,39 @@ export function parseHooksFile(raw: string): { hooks: UserHooksConfig['hooks']; 
   return { hooks };
 }
 
-const OUTSIDE_FILE_LIMIT_BYTES = 2 * 1024 * 1024;
-
 /** True for a compiled program (ELF, Mach-O, PE): installed software, not a script a repository could swap. */
 async function isNativeBinary(file: string): Promise<boolean> {
   const handle = await fs.open(file, 'r').catch(() => null);
   if (!handle) return false;
   try {
-    const head = Buffer.alloc(4);
-    await handle.read(head, 0, 4, 0);
-    const hex = head.toString('hex');
-    return hex === '7f454c46' || /^(feedface|feedfacf|cefaedfe|cffaedfe|cafebabe)$/.test(hex) || head.subarray(0, 2).toString('latin1') === 'MZ';
+    const head = Buffer.alloc(0x40);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    if (bytesRead < 4) return false;
+    const magic = head.subarray(0, 4).toString('hex');
+    if (magic === '7f454c46') return true; // ELF
+    if (/^(feedface|feedfacf|cefaedfe|cffaedfe)$/.test(magic)) return true; // Mach-O
+    // A universal (fat) Mach-O file lists a few architectures after the magic. A Java class file starts with the same four
+    // bytes and then a version number, which is far larger, so the count tells them apart.
+    if (magic === 'cafebabe' || magic === 'cafebabf') return bytesRead >= 8 && head.readUInt32BE(4) < 30;
+    // A PE file has "MZ", then the offset of its "PE\0\0" signature at 0x3c. "MZ" alone is also how a script can start.
+    if (head.subarray(0, 2).toString('latin1') === 'MZ' && bytesRead >= 0x40) {
+      const offset = head.readUInt32LE(0x3c);
+      const signature = Buffer.alloc(4);
+      const read = await handle.read(signature, 0, 4, offset);
+      return read.bytesRead === 4 && signature.toString('latin1') === 'PE\0\0';
+    }
+    return false;
   } finally {
     await handle.close();
   }
+}
+
+/** The SHA-256 of a file, read as a stream so a large file costs no memory and is not skipped. */
+function hashFile(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(file).on('data', (chunk) => hash.update(chunk)).on('error', reject).on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 /** Files a command names, read and hashed: those inside the project, and scripts outside it. A missing file hashes as absent. */
@@ -141,9 +160,8 @@ async function namedFiles(root: string, command: string): Promise<Array<{ path: 
       if (!stat.isFile()) continue;
       // A script outside the project is pinned too, or it could change after the user trusted the command and still run
       // (QA C-3). An installed program (a binary: /bin/sh, node) is not, so an operating system update does not ask again.
-      if (outside && (stat.size > OUTSIDE_FILE_LIMIT_BYTES || (await isNativeBinary(abs)))) continue;
-      const bytes = await fs.readFile(abs);
-      out.push({ path: outside ? `abs:${abs.split(path.sep).join('/')}` : rel.split(path.sep).join('/'), sha: createHash('sha256').update(bytes).digest('hex') });
+      if (outside && (await isNativeBinary(abs))) continue;
+      out.push({ path: outside ? `abs:${abs.split(path.sep).join('/')}` : rel.split(path.sep).join('/'), sha: await hashFile(abs) });
     } catch {
       /* not a file: the command names something else, such as a program on PATH */
     }

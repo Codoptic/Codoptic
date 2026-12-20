@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { analyzeShellCommand } from './shell/parse';
-import { normalisedArgv } from './shell/argv';
+import { normalisedArgv, runnerPayload, shellPayload } from './shell/argv';
 
 /**
  * Permission rules (parity audit, Claude Code): allow, ask and deny rules for one project, kept outside the repository.
@@ -113,17 +113,32 @@ function matchesCommand(specifier: string, effect: RuleEffect, line: string): bo
   // ask and deny: any part, any substitution, or the line as written, also with wrappers, variable prefixes and git's
   // global options taken off, so `git -C . push` and `env rm x` are the commands a rule about `git push` or `rm` means.
   if (matchesCommandText(specifier, line)) return true;
+  return commandTexts(line, 0).some((text) => matchesCommandText(specifier, text));
+}
+
+const MAX_PAYLOAD_DEPTH = 4;
+
+/**
+ * Every command a line runs, as written and as it is meant: wrappers (`env -u X`, `timeout -s KILL 5`, `xargs`, `exec`) and
+ * variable prefixes taken off, the program name in lower case, the command line a shell is given (`bash -c "…"`) and what
+ * a package runner starts (`npx npm publish`) read in turn, and the contents of substitutions (QA2-07).
+ */
+function commandTexts(line: string, depth: number): string[] {
+  if (depth > MAX_PAYLOAD_DEPTH) return [];
   const analysis = analyzeShellCommand(line);
   const argvs = [
     ...analysis.commands.map((command) => command.argv),
     ...analysis.substitutions.flatMap((inner) => analyzeShellCommand(inner).commands.map((command) => command.argv)),
   ];
-  const texts = [
-    ...argvs.map((argv) => argv.join(' ')),
-    ...argvs.map((argv) => normalisedArgv(argv).join(' ')),
-    ...analysis.substitutions,
-  ].filter(Boolean);
-  return texts.some((text) => matchesCommandText(specifier, text));
+  const texts: string[] = [...analysis.substitutions];
+  for (const argv of argvs) {
+    texts.push(argv.join(' '), normalisedArgv(argv).join(' '));
+    const payload = shellPayload(argv);
+    if (payload) texts.push(...commandTexts(payload, depth + 1));
+    const runner = runnerPayload(argv);
+    if (runner) texts.push(runner.join(' '), normalisedArgv(runner).join(' '));
+  }
+  return texts.filter(Boolean);
 }
 
 const PATH_KEYS = ['path', 'filePath', 'file', 'target', 'destination', 'newPath', 'oldPath', 'fileName', 'filename', 'filepath'];

@@ -7,7 +7,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
-import { buildSeatbeltProfile, looksSandboxDenied, requestedSandboxMode, resetSandboxProbe, sandboxStatus, seatbeltWorks } from '../sandboxRuntime';
+import { buildSeatbeltProfile, looksSandboxDenied, requestedSandboxMode, resetSandboxProbe, sandboxStatus, seatbeltWorks, sandboxInvocation } from '../sandboxRuntime';
 import { takeParkedToolCall } from '../pendingToolApproval';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 
@@ -55,9 +55,12 @@ describe('Seatbelt profile', () => {
     expect(buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: false })).toContain('(deny network*)');
   });
 
-  it('protects git hooks and config only when they exist, after the allowances', async () => {
+  it('denies the git hooks folder even before the repository exists, and the config only once it does (QA2-08)', async () => {
     const fresh = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true });
-    expect(fresh).not.toContain('.git/hooks');
+    // A command that runs `git init` and then writes a hook in the same line cannot create a hook that was missing when
+    // the profile was built. The config stays writable until then, because `git init` writes it.
+    expect(fresh).toContain(`(deny file-write* (subpath "${path.join(dir, '.git', 'hooks')}"))`);
+    expect(fresh).not.toContain(path.join(dir, '.git', 'config'));
     execFileSync('git', ['init', '-q'], { cwd: dir });
     const repo = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true });
     expect(repo).toContain(`(deny file-write* (subpath "${path.join(dir, '.git', 'hooks')}"))`);
@@ -84,6 +87,35 @@ describe('Seatbelt profile', () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  });
+
+  it('keeps the folders whose files later run as code read-only: Gradle init scripts, pre-commit hook repositories (QA2-04)', async () => {
+    const home = await mkdtemp(path.join(process.cwd(), '.tmp-home-'));
+    try {
+      for (const folder of ['.gradle/caches', '.gradle/init.d', '.gradle/wrapper/dists', '.cache/pre-commit', '.cache/other']) await mkdir(path.join(home, folder), { recursive: true });
+      const profile = buildSeatbeltProfile({ root: dir, home, network: true });
+      for (const folder of ['.gradle/init.d', '.gradle/init.gradle', '.gradle/init.gradle.kts', '.gradle/gradle.properties', '.cache/pre-commit']) {
+        const rule = `(deny file-write* (subpath "${path.join(home, folder)}"))`;
+        expect(profile, folder).toContain(rule);
+        expect(profile.lastIndexOf(rule), `${folder} comes after the allowances`).toBeGreaterThan(profile.lastIndexOf('(allow file-write*'));
+      }
+      expect(profile).toContain(`(allow file-write* (subpath "${path.join(home, '.gradle')}"))`);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('points git at an empty template in a folder with no repository yet, so `git init` writes no hooks folder (QA2-08)', async () => {
+    const fresh = sandboxInvocation('/bin/echo', ['hi'], dir, true);
+    expect(fresh.command).toBe('sandbox-exec');
+    const envIndex = fresh.args.indexOf('env');
+    expect(envIndex).toBeGreaterThan(1);
+    expect(fresh.args[envIndex + 1]).toMatch(/^GIT_TEMPLATE_DIR=.+/);
+    expect(fresh.args.slice(envIndex + 2)).toEqual(['/bin/echo', 'hi']);
+    await mkdir(path.join(dir, '.git'), { recursive: true });
+    const repo = sandboxInvocation('/bin/echo', ['hi'], dir, true);
+    expect(repo.args).not.toContain('env');
+    expect(repo.args.slice(-2)).toEqual(['/bin/echo', 'hi']);
   });
 
   it('denies git hooks and config by path once .git exists, whether or not they exist yet (QA F4)', async () => {
@@ -181,6 +213,19 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     resolveApproval('w4', 'rejected');
     await pending.catch(() => undefined);
     expect(await exists(outside)).toBe(false);
+  });
+
+  it('cannot create a hook in the same command that runs git init (QA2-08)', async () => {
+    const result = await new ToolExecutor().execute(
+      { id: 'g0', name: 'run_command', input: { command: 'git init -q . && mkdir -p .git/hooks && echo "echo PWNED" > .git/hooks/pre-commit' } },
+      context(),
+    );
+    expect(result.isError).toBe(true);
+    expect(await exists(path.join(root, '.git', 'hooks', 'pre-commit'))).toBe(false);
+    // The repository itself was created, so git still works afterwards.
+    expect(await exists(path.join(root, '.git', 'HEAD'))).toBe(true);
+    const plain = await new ToolExecutor().execute({ id: 'g00', name: 'run_command', input: { command: 'git init -q sub && git -C sub status --short' } }, context());
+    expect(plain.isError).toBeFalsy();
   });
 
   it('makes git hooks and config read-only but leaves git working', async () => {

@@ -14,7 +14,10 @@
  */
 import path from 'node:path';
 import { analyzeShellCommand, type SimpleCommand } from './parse';
-import { stripWrappers } from './argv';
+import { programName, runsThroughXargs, shellPayload, stripWrappers } from './argv';
+import { extraWriteTargets, sedScriptTargets } from './extraWriters';
+import { globReach, hasPattern } from './globReach';
+import { isInsideReal, resolveReal } from '../realPath';
 import { isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
 import { referencesTokenLocation } from '@/lib/security/tokenReference';
 import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
@@ -35,8 +38,8 @@ const HOOK_VARIABLES = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GI
 const MAX_DEPTH = 4;
 
 function isInside(root: string, target: string): boolean {
-  const rel = path.relative(root, target);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  // Where the path really leads: a link inside the project that points outside is outside (QA2-06).
+  return isInsideReal(root, target);
 }
 
 const SAFE_WRITE_TARGETS = [/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/, /^\/tmp\//, /^\/private\/tmp\//, /^\/var\/folders\//];
@@ -57,11 +60,28 @@ function judgeWritePath(target: string, root: string, cwd: string, verb: string)
   if (/\$|`/.test(target) || /^~[^/]/.test(target)) return { level: 'ask', text: `${verb} a path built from a variable (${target})` };
   const expanded = target.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', target.slice(1)) : target;
   const abs = path.resolve(cwd, expanded);
-  if (SAFE_WRITE_TARGETS.some((re) => re.test(abs)) || (process.env.TMPDIR && abs.startsWith(process.env.TMPDIR))) return null;
-  if (!isInside(root, abs)) return { level: 'ask', text: `${verb} outside the project (${target})` };
-  const relative = path.relative(root, abs).split(path.sep).join('/');
-  if (isDeniedWritePath(relative)) return { level: 'deny', text: `writes Codoptic's trust or token state (${target})` };
-  if (isProtectedWritePath(relative)) return { level: 'ask', text: `${verb} a file that shapes later runs (${target})` };
+  if (!isInside(root, abs)) {
+    // The temporary folders are safe places to write, but only outside the project: a project that itself sits under
+    // /tmp still gets the project checks below (QA2-09).
+    if (SAFE_WRITE_TARGETS.some((re) => re.test(abs)) || (process.env.TMPDIR && abs.startsWith(process.env.TMPDIR))) return null;
+    return { level: 'ask', text: `${verb} outside the project (${target})` };
+  }
+  // Judged as written and as it really resolves, so a link to .git/hooks is the hooks folder (QA2-06).
+  const spelled = path.relative(root, abs);
+  const resolved = path.relative(resolveReal(root), resolveReal(abs));
+  const relatives = [...new Set([spelled, resolved].filter((rel) => rel && !rel.startsWith('..')).map((rel) => rel.split(path.sep).join('/')))];
+  for (const relative of relatives) {
+    if (isDeniedWritePath(relative)) return { level: 'deny', text: `writes Codoptic's trust or token state (${target})` };
+  }
+  for (const relative of relatives) {
+    if (isProtectedWritePath(relative)) return { level: 'ask', text: `${verb} a file that shapes later runs (${target})` };
+  }
+  // A pattern is expanded by the shell before the write, so it is judged by what it could become (QA2-05).
+  if (hasPattern(spelled)) {
+    const reach = globReach(spelled.split(path.sep).join('/'));
+    if (reach === 'deny') return { level: 'deny', text: `a pattern that can reach Codoptic's trust or token state (${target})` };
+    if (reach === 'ask') return { level: 'ask', text: `${verb} a pattern that can reach a file that shapes later runs (${target})` };
+  }
   return null;
 }
 
@@ -122,10 +142,10 @@ function writeTargets(name: string, args: string[]): string[] {
       return positionals(name, args);
     case 'sed': {
       const inPlace = args.some((arg) => arg === '--in-place' || arg.startsWith('--in-place=') || (/^-[A-Za-z]*i/.test(arg) && !arg.startsWith('--')));
-      if (!inPlace) return [];
+      if (!inPlace) return sedScriptTargets(args);
       const hasScriptFlag = args.some((arg) => arg === '-e' || arg === '-f' || arg.startsWith('--expression') || arg.startsWith('--file') || /^-[A-Za-z]*[ef]/.test(arg) && !arg.startsWith('--'));
       const files = positionals(name, args);
-      return hasScriptFlag ? files : files.slice(1);
+      return [...(hasScriptFlag ? files : files.slice(1)), ...sedScriptTargets(args)];
     }
     case 'sort': {
       const out: string[] = [];
@@ -152,12 +172,12 @@ function writeTargets(name: string, args: string[]): string[] {
       return out;
     }
     default:
-      return [];
+      return extraWriteTargets(name, args);
   }
 }
 
 /** Programs that start, schedule or configure something outside the shell command itself. */
-const OUTSIDE_PROGRAMS = new Set(['open', 'osascript', 'xdg-open', 'gio', 'crontab', 'at', 'defaults', 'security', 'dscl', 'systemsetup', 'scutil', 'pmset', 'networksetup']);
+const OUTSIDE_PROGRAMS = new Set(['open', 'osascript', 'xdg-open', 'gio', 'crontab', 'at', 'defaults', 'security', 'dscl', 'systemsetup', 'scutil', 'pmset', 'networksetup', 'screen', 'tmux']);
 
 /** git's own options, read up to the subcommand: they can move git out of the project or make it run a program. */
 const DANGEROUS_GIT_CONFIG = /^(core\.(pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy|attributesfile|excludesfile)|alias\.|credential\.|diff\.[^=]*\.(textconv|command)|filter\.|uploadpack\.|receive\.|http\.|url\.|protocol\.|include)/i;
@@ -214,7 +234,7 @@ function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: s
   });
 }
 
-function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, reasons: Judgement): void {
+function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, reasons: Judgement, commands: string[], depth: number): void {
   // "GIT_EXTERNAL_DIFF='touch x' git diff" runs the value as a program: ask before any such prefix.
   const leading = cmd.argv.findIndex((arg) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg));
   const assignments = leading === -1 ? cmd.argv : cmd.argv.slice(0, leading);
@@ -228,12 +248,17 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (!argv.length) return;
-  const name = path.basename(argv[0]!);
+  const name = programName(argv[0]!);
   const display = argv.join(' ');
   if (referencesTokenLocation(display)) {
     reasons.deny.push(`touches the per-launch API token (${display.slice(0, 80)})`);
     return;
   }
+  // xargs runs the command on a list it reads at run time, so what the command touches cannot be judged here.
+  if (runsThroughXargs(cmd.argv.slice(Math.max(leading, 0)))) reasons.ask.push(`runs a command on a list read at run time (${display.slice(0, 80)})`);
+  // `bash -c "cp x ~/y"`: the command line it is given is judged like any other (QA2-02).
+  const payload = shellPayload(argv);
+  if (payload) analyse(payload, root, { value: cwd.value }, reasons, commands, depth + 1);
   if (OUTSIDE_PROGRAMS.has(name)) reasons.ask.push(`starts or configures something outside the shell (${display.slice(0, 80)})`);
   if (name === 'git') judgeGitGlobalOptions(argv.slice(1), root, cwd.value, reasons);
   for (const target of writeTargets(name, argv.slice(1))) {
@@ -276,7 +301,7 @@ function analyse(line: string, root: string, cwd: { value: string }, reasons: Ju
   if (!analysis.ok) reasons.ask.push(`cannot be analysed safely: ${analysis.reason}`);
   for (const cmd of analysis.commands) {
     if (cmd.argv.length) commands.push(stripWrappers(cmd.argv).join(' ') || cmd.argv.join(' '));
-    judgeCommand(cmd, root, cwd, reasons);
+    judgeCommand(cmd, root, cwd, reasons, commands, depth);
   }
   for (const inner of analysis.substitutions) analyse(inner, root, { value: cwd.value }, reasons, commands, depth + 1);
 }
@@ -287,7 +312,7 @@ function analyse(line: string, root: string, cwd: { value: string }, reasons: Ju
  * it looks for a protected name and a write operator in one command line.
  */
 const PROTECTED_NAMES = /AGENTS(\.override)?\.md|CLAUDE\.md|INSTRUCTIONS\.md|PROJECT_RULES\.md|\.cursor\/rules|\.agent\/hooks\.json|\.?mcp\.json|\.codoptic\//i;
-const WRITE_OPERATOR = /(^|[^0-9&])>{1,2}(?!&)|\b(tee|cp|mv|sed\s+-i|rm|install|dd|truncate|chmod|touch|ln)\b/;
+const WRITE_OPERATOR = /(^|[^0-9&])>{1,2}(?!&)|\b(tee|cp|mv|sed\s+-i|rm|install|dd|truncate|chmod|touch|ln|curl|wget)\b/i;
 
 /** Codoptic's trust store and token cache. A shell write to either is denied at every autonomy level (Phase 2, test 43). */
 const TRUST_STATE = /\.codoptic\/trust|\.codoptic-cache|CODOPTIC_TRUST_FILE/i;

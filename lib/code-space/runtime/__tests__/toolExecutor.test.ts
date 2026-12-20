@@ -603,6 +603,24 @@ describe('ToolExecutor.run_command skipped results', () => {
   });
 });
 
+describe('ToolExecutor.run_command through a link that leaves the project (QA2-06)', () => {
+  it('refuses a cwd that is a link to a folder outside the project, for run_command and terminal_start', async () => {
+    const outside = await mkdtemp(path.join(process.cwd(), '.tmp-outside-link-'));
+    try {
+      const { symlink } = await import('node:fs/promises');
+      await symlink(outside, path.join(tmpDir, 'link-out'));
+      const run = await new ToolExecutor().execute(call('run_command', { command: 'echo hi > out.txt', cwd: 'link-out' }), makeContext([]));
+      expect(run.isError).toBe(true);
+      expect(run.content).toMatch(/outside the project/i);
+      const start = await new ToolExecutor().execute(call('terminal_start', { command: 'echo hi', cwd: 'link-out' }), makeContext([]));
+      expect(start.isError).toBe(true);
+      expect(start.content).toMatch(/escapes workspace root/i);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('nested project rules', () => {
   it('shows a folder AGENTS.md the first time a file below it is read, and only once', async () => {
     await mkdir(path.join(tmpDir, 'pkg', 'api'), { recursive: true });

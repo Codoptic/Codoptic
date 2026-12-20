@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -110,6 +110,9 @@ const TOOL_CACHES = [
  * reopen them, and denied whether or not they exist yet.
  */
 const TOOL_BIN_DENY = [
+  // Files a later, unsandboxed run executes without being asked: Gradle runs every init script at the start of a build, and
+  // pre-commit runs the hook repositories it caches (QA2-04). Their parent folders stay writable for the caches next to them.
+  '.gradle/init.d', '.gradle/init.gradle', '.gradle/init.gradle.kts', '.gradle/gradle.properties', '.cache/pre-commit',
   '.cargo/bin', '.rustup/toolchains', '.local/bin', '.deno/bin', '.bun/bin', 'go/bin', '.yarn/bin', 'Library/pnpm/bin', '.npm-global', '.pyenv/shims', '.rbenv/shims', '.nodenv/shims', '.asdf/shims', '.volta/bin',
 ];
 
@@ -158,9 +161,11 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   // both are denied by path, whether or not they exist yet, so a command cannot create one that was missing when the
   // profile was built. In a folder with no .git yet nothing is denied, so `git init` still works (QA F4).
   for (const rootSpelling of spellings(input.root)) {
-    if (!existsSync(path.join(rootSpelling, '.git'))) continue;
+    // The hooks folder is denied before the repository exists too, so one command line cannot run `git init` and then write
+    // a hook (QA2-08). The config stays writable until then, because `git init` writes it; the empty template given to
+    // `git init` (see sandboxInvocation) is what keeps it from trying to create the hooks folder.
     rules.push(`(deny file-write* (subpath "${quoted(path.join(rootSpelling, '.git', 'hooks'))}"))`);
-    rules.push(`(deny file-write* (literal "${quoted(path.join(rootSpelling, '.git', 'config'))}"))`);
+    if (existsSync(path.join(rootSpelling, '.git'))) rules.push(`(deny file-write* (literal "${quoted(path.join(rootSpelling, '.git', 'config'))}"))`);
   }
   return rules.join('');
 }
@@ -174,8 +179,26 @@ export function wrapSandboxedCommand(
   if (options.disabled) return { command, args };
   const status = sandboxStatus();
   if (!status.active) return { command, args };
-  const profile = buildSeatbeltProfile({ root, network: status.mode !== 'strict' });
-  return { command: 'sandbox-exec', args: ['-p', profile, command, ...args] };
+  return sandboxInvocation(command, args, root, status.mode !== 'strict');
+}
+
+/** A folder with nothing in it, outside every folder the sandbox may write, for `git init` to copy its template from. */
+function emptyGitTemplate(): string {
+  const dir = path.join(os.tmpdir(), 'codoptic-empty-git-template');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * The `sandbox-exec` command line for one command. In a folder with no repository yet, git is given an empty template, so
+ * `git init` creates no hooks folder (it would be refused, since the profile denies that path) and the repository is
+ * still created.
+ */
+export function sandboxInvocation(command: string, args: string[], root: string, network: boolean): { command: string; args: string[] } {
+  const profile = buildSeatbeltProfile({ root, network });
+  const noRepository = !existsSync(path.join(root, '.git'));
+  const prefix = noRepository ? ['env', `GIT_TEMPLATE_DIR=${emptyGitTemplate()}`] : [];
+  return { command: 'sandbox-exec', args: ['-p', profile, ...prefix, command, ...args] };
 }
 
 /** True when a failed command's output looks like the sandbox stopped a write. */
