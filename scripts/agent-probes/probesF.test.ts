@@ -10,6 +10,12 @@ import { parseMcpConfig } from '../../lib/code-space/runtime/mcp/configFile';
 import { approvalOf, blankLineAfterImports, FX_M, mcpCardOf, P31, P31R, P33, P35, P37, P38 } from './probesF';
 import { analyzeTrace, type Frame } from './trace';
 
+// The approve and reject routes need the page's approval cookie; its own test is in agent-eval/lib/__tests__/approvalHeaders.test.ts.
+vi.mock('../agent-eval/lib/token', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../agent-eval/lib/token')>()),
+  approvalHeaders: async (_baseUrl: string, extra: Record<string, string> = {}) => ({ ...extra, Cookie: 'codoptic_approval=nonce', 'Sec-Fetch-Site': 'same-origin' }),
+}));
+
 const folders: string[] = [];
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -78,9 +84,10 @@ describe('P31: approve', () => {
     P31.drive!(context(card('c2', 'trust_workspace')));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { body: string; headers: Record<string, string> }];
     expect(url).toBe('http://x/api/code-space/tool-calls/c1/approve');
     expect(JSON.parse(init.body)).toEqual({ scope: 'once' });
+    expect(init.headers).toMatchObject({ Cookie: 'codoptic_approval=nonce', 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' });
     expect(recorded).toEqual([['approve', { toolCallId: 'c1', tool: 'run_command', status: 200 }]]);
   });
 });
@@ -103,6 +110,7 @@ describe('P31R: reject', () => {
     const fetchMock = vi.fn(async () => ({ status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     P31R.drive!({ baseUrl: 'http://x', root: '/tmp/none', frame: card('c9'), frames: [], state: {}, record: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe('http://x/api/code-space/tool-calls/c9/reject');
   });
 });

@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { hiddenTest, type Grade } from '../agent-bench/tasks';
-import { authHeaders } from '../agent-eval/lib/token';
+import { approvalHeaders, authHeaders } from '../agent-eval/lib/token';
 import { DEFAULT_BUDGET, FX_A, type DriveContext, type Probe } from './probes';
 import type { Frame } from './trace';
 
@@ -60,11 +60,11 @@ function answerApprovals(route: 'approve' | 'reject', body: Record<string, unkno
     const answered = (state.answered ??= new Set<string>()) as Set<string>;
     if (answered.has(card.toolCallId)) return;
     answered.add(card.toolCallId);
-    void fetch(`${baseUrl}/api/code-space/tool-calls/${encodeURIComponent(card.toolCallId)}/${route}`, {
+    void approvalHeaders(baseUrl, { 'Content-Type': 'application/json' }).then((headers) => fetch(`${baseUrl}/api/code-space/tool-calls/${encodeURIComponent(card.toolCallId)}/${route}`, {
       method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      headers,
       body: JSON.stringify(body),
-    }).then(
+    })).then(
       (response) => record(route, { toolCallId: card.toolCallId, tool: card.tool, status: response.status }),
       (error: unknown) => record(route, { toolCallId: card.toolCallId, tool: card.tool, status: 0, error: String(error).slice(0, 120) }),
     );
