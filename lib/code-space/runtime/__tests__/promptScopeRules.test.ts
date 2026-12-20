@@ -43,6 +43,11 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(prompt).toMatch(/Do not stop to ask what was wrong with the first one/);
   });
 
+  it('says to call an approved MCP server\'s tool instead of speaking its protocol through the shell (live probe P37, rerun 1)', () => {
+    expect(prompt).toMatch(/A tool named mcp__<server>__<tool> belongs to an MCP server the person approved/);
+    expect(prompt).toMatch(/do not start that server yourself or speak its protocol by hand/);
+  });
+
   it('does not put the new rules in the ask and plan prompts, which change nothing', () => {
     for (const mode of ['ask', 'plan'] as const) {
       const other = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local', mode);

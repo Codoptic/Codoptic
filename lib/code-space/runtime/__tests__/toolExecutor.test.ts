@@ -672,6 +672,10 @@ describe('ToolExecutor.propose_memory_update (audit C6)', () => {
     expect(wrongName.content).toMatch(/content/);
     expect(wrongName.content).toMatch(/memories\/[a-z-]+\.md/);
     expect(wrongName.content).toMatch(/Send the whole call again/);
+    // The text sent as `text` is taken as the content when the path is there.
+    const aliased = await new ToolExecutor().execute(call('propose_memory_update', { path: 'memories/pref.md', text: 'Put a blank line after imports.', kind: 'decision' }), makeContext(events));
+    expect(aliased.content).toMatch(/^Saved memory/);
+    expect(await readFile(path.join(tmpDir, 'memories', 'pref.md'), 'utf8')).toContain('blank line after imports');
     const noContent = await new ToolExecutor().execute(call('propose_memory_update', { path: 'a.md' }), makeContext(events));
     expect(noContent.content).toMatch(/content/);
     expect(noContent.content).not.toMatch(/\bpath\b.*missing/);

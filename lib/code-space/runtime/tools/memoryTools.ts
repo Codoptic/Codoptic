@@ -48,7 +48,8 @@ export async function proposeMemoryUpdate(
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
   const normalized = normalizeMemoryPath(str(call.input.path));
-  const content = str(call.input.content).trim();
+  // Weaker models send the text as `text` (live probe P35, rerun 1, attempts 2 and 3); the text is unambiguous, so take it.
+  const content = (str(call.input.content) || str(call.input.text)).trim();
   const reason = str(call.input.reason).trim();
   if (!normalized || !content) {
     // Name every field that is missing at once, with an example: a model that sent the right text under the wrong name
