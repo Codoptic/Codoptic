@@ -7,6 +7,7 @@ import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { CodeAgentLoop } from '../../codeAgentLoop';
 import { estimateThreadTokens, hardContextLimitTokens } from '../../compactionEngine';
+import { updateMission } from '../../missionStore';
 import { PermissionManager } from '../../permissionManager';
 import { TerminalRunner } from '../../terminalRunner';
 import { ToolBudget } from '../../toolBudget';
@@ -31,11 +32,15 @@ vi.mock('@/lib/agent/providers', () => {
 const mockedTurn = vi.mocked(chatTurnWithTools);
 const GOAL = 'GOAL-7F3A';
 const FILES = 300;
-const envBefore = { compact: process.env.CODE_SPACE_COMPACT_TOKENS };
+const DECISION = 'DECISION-SOAK-5 never touch tests/';
+const envBefore = { compact: process.env.CODE_SPACE_COMPACT_TOKENS, state: process.env.CODOPTIC_STATE_DIR };
 let repo: string;
+let state: string;
 
 beforeEach(async () => {
   repo = await mkdtemp(path.join(os.tmpdir(), 'soak-long-'));
+  state = await mkdtemp(path.join(os.tmpdir(), 'soak-state-'));
+  process.env.CODOPTIC_STATE_DIR = state;
   await mkdir(path.join(repo, 'src'), { recursive: true });
   await mkdir(path.join(repo, 'tests'), { recursive: true });
   for (let index = 0; index < FILES; index += 1) {
@@ -50,7 +55,10 @@ beforeEach(async () => {
 afterEach(async () => {
   if (envBefore.compact === undefined) delete process.env.CODE_SPACE_COMPACT_TOKENS;
   else process.env.CODE_SPACE_COMPACT_TOKENS = envBefore.compact;
+  if (envBefore.state === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = envBefore.state;
   await rm(repo, { recursive: true, force: true });
+  await rm(state, { recursive: true, force: true });
 });
 
 function makeContext(events: AgentSSEEvent[], compactions: number[], calls: { count: number }): CodeAgentContext {
@@ -111,9 +119,17 @@ describe('long run soak (benchmark spec 1.3)', () => {
       'System contract. Read every file, then complete.',
       `Read every file in src/ and report. ${GOAL}: do not edit tests/. Each file is an independent check.`,
     );
+    // A real mission record, so the durable block that every compaction re-reads is part of the run (QA M8). The decision is in
+    // no message the thread holds: only the record carries it.
+    await updateMission(repo, 'sess-soak', (mission) => {
+      mission.goal = `Read every file in src/ and report. ${GOAL}`;
+      mission.decisions.push(DECISION);
+    });
     const result = await loop.run(makeContext(events, compactions, calls), {
       session: { id: 'openai', model: 'test', apiKey: '' },
       budget: new ToolBudget(1, total + 500),
+      task: `Read every file in src/ and report. ${GOAL}`,
+      mission: { projectRoot: repo, missionId: 'sess-soak', limits: { turnsMax: total + 500 } },
     });
 
     // 1. Completes and is successful.
@@ -135,6 +151,9 @@ describe('long run soak (benchmark spec 1.3)', () => {
       return request.some((message) => message.content.includes(GOAL));
     });
     expect(retained.length).toBe(compactions.length);
+    // 5b. So is a decision that only the mission record holds, which the brief and the summary do not carry.
+    const decisionKept = compactions.filter((at) => (requests[at] ?? []).some((message) => message.content.includes(DECISION)));
+    expect(decisionKept.length).toBe(compactions.length);
     // 6. The system prompt is identical in every request.
     const system = requests[0]?.[0]?.content;
     expect(requests.every((request) => request[0]?.content === system)).toBe(true);
@@ -155,7 +174,8 @@ describe('long run soak (benchmark spec 1.3)', () => {
     }
     const prefixStableRate = pairs === 0 ? 1 : stable / pairs;
     console.log(`SOAK-METRICS calls=${calls.count} compactions=${compactions.length} goalRetention=${retained.length / compactions.length} prefixStableRate=${prefixStableRate.toFixed(4)} wipes=${wipes}`);
-    expect(wipes).toBeLessThanOrEqual(compactions.length * 2);
+    expect(wipes).toBeLessThanOrEqual(Math.ceil(compactions.length * 0.1));
+    expect(prefixStableRate).toBeGreaterThanOrEqual(0.98);
     // 7. The thread stays under the 240-message bound at every request.
     expect(Math.max(...requests.map((request) => request.length))).toBeLessThanOrEqual(240);
   }, 300_000);

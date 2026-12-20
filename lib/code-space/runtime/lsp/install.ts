@@ -25,7 +25,17 @@ export interface InstallResult {
   message: string;
 }
 
-const SOURCE_DIR = path.join(process.cwd(), 'lib/code-space/runtime/lsp/servers');
+/**
+ * The folder with the pinned manifest and lockfile. It is found from the Codoptic folder (the CLI launcher sets
+ * CODOPTIC_APP_ROOT, and a server runs from its own folder), never from the project being edited: a project that had this path
+ * could otherwise choose what gets installed and run as a language server (QA LSP-6).
+ */
+export function languageServerSourceDir(env: Record<string, string | undefined> = process.env, cwd: string = process.cwd()): string {
+  return path.join(env.CODOPTIC_APP_ROOT || cwd, 'lib/code-space/runtime/lsp/servers');
+}
+
+const SOURCE_DIR = languageServerSourceDir();
+const MANIFEST_NAME = 'codoptic-language-servers';
 const NPM_TIMEOUT_MS = 240_000;
 
 let inFlight: Promise<InstallResult> | null = null;
@@ -42,6 +52,8 @@ export async function readInstalled(): Promise<InstalledServer[]> {
 async function installNow(sourceDir: string): Promise<InstallResult> {
   const target = path.join(lspHome(), 'npm');
   try {
+    const source = JSON.parse(await fs.readFile(path.join(sourceDir, 'package.json'), 'utf8').catch(() => '{}')) as { name?: string };
+    if (source.name !== MANIFEST_NAME) throw new Error(`${sourceDir} is not Codoptic's language server manifest, so nothing was installed`);
     await fs.mkdir(target, { recursive: true });
     for (const file of ['package.json', 'package-lock.json']) await fs.copyFile(path.join(sourceDir, file), path.join(target, file));
     const extra: Record<string, string> = { npm_config_ignore_scripts: 'true', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false' };

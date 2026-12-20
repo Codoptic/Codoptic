@@ -310,9 +310,12 @@ export class CodeAgentLoop {
    */
   private async restoreMissionBlock(opts: CodeAgentLoopOptions): Promise<void> {
     if (!opts.mission || this.messages.length <= 2) return;
-    if (this.messages.some((message) => message.content.startsWith('Mission state (durable record'))) return;
     const mission = await this.syncMission(opts, opts.mission);
-    this.messages.splice(1, 0, { role: 'user', content: formatMissionBlock(mission, opts.mission.limits) });
+    const block = formatMissionBlock(mission, opts.mission.limits);
+    // A block already in the thread is from an earlier compaction, so what was decided since is not in it. It is replaced, not kept (QA M3).
+    const stale = this.messages.findIndex((message) => message.content.startsWith('Mission state (durable record'));
+    if (stale >= 0) this.messages[stale] = { ...this.messages[stale]!, content: block };
+    else this.messages.splice(1, 0, { role: 'user', content: block });
   }
 
   /** Writes what this run knows into the mission record. The record is what a compaction re-reads. */

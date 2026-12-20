@@ -11,6 +11,11 @@ export interface RankInput {
   tags: Map<string, FileTags>;
   /** Files the task is about; ranking is centred on them and what they use. */
   focusFiles?: string[];
+  /**
+   * How long ranking may take (default 1.5 s). It runs on the request path, and on a very large project the graph is expensive,
+   * so past this it stops adding edges and stops iterating, and what it has is the answer (QA M9).
+   */
+  budgetMs?: number;
 }
 
 export interface RankResult {
@@ -22,6 +27,9 @@ export interface RankResult {
 const MAX_DEFINERS = 8;
 const DAMPING = 0.85;
 const ITERATIONS = 40;
+const DEFAULT_BUDGET_MS = 1_500;
+// A file's strongest uses only: the long tail adds edges, not signal.
+const MAX_REFS_USED_PER_FILE = 120;
 
 function nameWeight(name: string, uses: number): number {
   let weight = Math.sqrt(uses);
@@ -40,6 +48,7 @@ export function isTestPath(file: string): boolean {
 const TEST_USE_WEIGHT = 0.25;
 
 export function rankFiles(input: RankInput): RankResult {
+  const deadline = Date.now() + (input.budgetMs ?? DEFAULT_BUDGET_MS);
   const files = [...input.tags.keys()];
   const index = new Map(files.map((file, position) => [file, position]));
   const definers = new Map<string, number[]>();
@@ -51,10 +60,16 @@ export function rankFiles(input: RankInput): RankResult {
     }
   });
 
+  let expired = false;
   const out: Array<Map<number, number>> = files.map(() => new Map());
   const incoming = new Map<string, Map<string, number>>();
   files.forEach((file, from) => {
-    for (const [name, uses] of Object.entries(input.tags.get(file)!.refs)) {
+    // Out of time: the files not reached have no edges, so they rank by the base share only.
+    if (!expired && from % 64 === 0 && Date.now() > deadline) expired = true;
+    if (expired) return;
+    const refs = Object.entries(input.tags.get(file)!.refs);
+    const used = refs.length > MAX_REFS_USED_PER_FILE ? refs.sort((a, b) => b[1] - a[1]).slice(0, MAX_REFS_USED_PER_FILE) : refs;
+    for (const [name, uses] of used) {
       const list = definers.get(name);
       if (!list || list.length > MAX_DEFINERS) continue;
       const weight = (nameWeight(name, uses) / list.length) * (isTestPath(file) ? TEST_USE_WEIGHT : 1);
@@ -77,6 +92,8 @@ export function rankFiles(input: RankInput): RankResult {
   let rank = Float64Array.from(personal);
   const totals = out.map((edges) => [...edges.values()].reduce((sum, value) => sum + value, 0));
   for (let step = 0; step < ITERATIONS; step += 1) {
+    // A few steps already give a usable order; more only sharpen it.
+    if (step >= 5 && Date.now() > deadline) break;
     const next = new Float64Array(count);
     let dangling = 0;
     for (let from = 0; from < count; from += 1) {

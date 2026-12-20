@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { snapshotsEnabled, takeRunSnapshot } from '../runSnapshot';
-import { snapshotForRun } from '../shadowGit';
+import { captureSnapshot, listSnapshots, snapshotForRun } from '../shadowGit';
 
 let root: string;
 let state: string;
@@ -55,6 +55,23 @@ describe('the snapshot taken when a run starts', () => {
     expect(snapshotsEnabled({ VITEST: '1' })).toBe(false);
     expect(snapshotsEnabled({ VITEST: '1', CODE_SPACE_SNAPSHOTS: 'on' })).toBe(true);
     expect(snapshotsEnabled({})).toBe(true);
+  });
+
+  it('does not record a capture that finished after the run was let go (QA SNAP-1)', async () => {
+    // The run starts without waiting once the budget is spent, and edits files at once. A capture that lands later holds
+    // those edits, so a rewind to it would not go back to before the prompt.
+    const events: string[] = [];
+    await takeRunSnapshot(root, 'run-13', 'x', async (type) => void events.push(type), 1);
+    expect(events).toEqual(['snapshot.skipped']);
+    await writeFile(path.join(root, 'edited-by-the-run.txt'), 'late');
+    expect(await listSnapshots(root)).toEqual([]);
+    expect(await snapshotForRun(root, 'run-13')).toBeNull();
+  });
+
+  it('stops a capture that is told to give up before it records anything', async () => {
+    const result = await captureSnapshot(root, { runId: 'run-14', label: 'x', abandoned: () => true });
+    expect(result.ok).toBe(false);
+    expect(await listSnapshots(root)).toEqual([]);
   });
 
   it('never throws, even for a folder that does not exist', async () => {

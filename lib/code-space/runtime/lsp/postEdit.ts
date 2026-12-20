@@ -11,13 +11,29 @@ import type { LspDiagnostic } from './client';
  * Matching is by code and message with multiplicity, never by line, because an edit shifts every line below it.
  * A server that is slow, missing or still installing yields no note rather than a wrong "clean" claim, and the whole
  * step has a time limit so an edit never waits on a language server for long.
+ *
+ * After three slow checks in a row for one project and language, checks pause for a few minutes (and the model is told once,
+ * so the absence of errors is not read as a clean check), then one is tried again. The pause is per project, and it ends:
+ * a slow start or a busy machine no longer silences a language for the rest of the process (QA LSP-3).
  */
 const BUDGET_MS = 9_000;
-const WAIT_MS = 4_000;
+let waitMs = 4_000;
+let cooldownMs = 3 * 60_000;
 const MAX_ISSUES = 5;
 const SLOW_STRIKES = 3;
 
-const strikes = new Map<string, number>();
+interface Slowness {
+  count: number;
+  pausedUntil: number;
+  told: boolean;
+}
+const slowness = new Map<string, Slowness>();
+
+/** Test hook: shorter waits and pauses. Pass nothing to restore the real ones. */
+export function setLspPostEditTimingForTests(timing?: { waitMs?: number; cooldownMs?: number }): void {
+  waitMs = timing?.waitMs ?? 4_000;
+  cooldownMs = timing?.cooldownMs ?? 3 * 60_000;
+}
 
 const sameKey = (item: LspDiagnostic) => `${item.code ?? ''}:${item.message}`;
 
@@ -75,20 +91,34 @@ async function checkEdit(root: string, absolute: string, relativePath: string, b
   if (state.status === 'installing') return `The ${state.spec.label} language server is being installed (pinned, no install scripts). Diagnostics for ${state.spec.label} edits start once it is ready.`;
   if (state.status === 'unavailable') return '';
   const { client, spec } = state;
-  if ((strikes.get(spec.id) ?? 0) >= SLOW_STRIKES) return '';
+  const key = `${path.resolve(root)}\u0000${spec.id}`;
+  const slow = slowness.get(key);
+  if (slow && slow.count >= SLOW_STRIKES) {
+    if (Date.now() < slow.pausedUntil) {
+      if (slow.told) return '';
+      slow.told = true;
+      return `${spec.label} diagnostics are paused for a few minutes because the language server has been slow to answer. No errors reported here does not mean this edit is a clean check: run the project's own check (read_lints or the test command) before relying on it.`;
+    }
+    // The pause is over: one more try. A slow answer pauses again at once.
+    slow.count = SLOW_STRIKES - 1;
+    slow.told = false;
+  }
   const languageId = languageIdFor(spec, absolute);
-  const baseline = before === undefined ? { settled: true, items: [] as LspDiagnostic[] } : await client.syncAndDiagnose(absolute, before, languageId, { waitMs: WAIT_MS });
-  const current = await client.syncAndDiagnose(absolute, after, languageId, { waitMs: WAIT_MS });
+  const baseline = before === undefined ? { settled: true, items: [] as LspDiagnostic[] } : await client.syncAndDiagnose(absolute, before, languageId, { waitMs });
+  const current = await client.syncAndDiagnose(absolute, after, languageId, { waitMs });
   if (!current.settled) {
-    strikes.set(spec.id, (strikes.get(spec.id) ?? 0) + 1);
+    const next: Slowness = slowness.get(key) ?? { count: 0, pausedUntil: 0, told: false };
+    next.count += 1;
+    if (next.count >= SLOW_STRIKES) next.pausedUntil = Date.now() + cooldownMs;
+    slowness.set(key, next);
     return '';
   }
-  strikes.set(spec.id, 0);
+  slowness.delete(key);
   // Without a settled baseline the comparison is unsafe: every old error would look new.
   if (!baseline.settled) return '';
   return formatLspIssues(relativePath, spec.label, newErrors(baseline.items, current.items));
 }
 
 export function resetLspPostEdit(): void {
-  strikes.clear();
+  slowness.clear();
 }

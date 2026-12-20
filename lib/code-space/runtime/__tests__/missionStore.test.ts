@@ -108,6 +108,8 @@ describe('mission store', () => {
     expect(block).toContain('parseRow returns frozen objects');
     expect(block).toContain('rm -rf dist');
     expect(block).toContain('tests/parse.test.ts fails');
-    expect(block).toMatch(/turns 12 of 60/);
+    // The 60 is what one message may use, not a cap on the whole mission, so the block says so (QA M2).
+    expect(block).toMatch(/turns 12 \(up to 60 in one message\)/);
+    expect(block).not.toMatch(/turns 12 of 60/);
   });
 });

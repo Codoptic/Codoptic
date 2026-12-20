@@ -144,7 +144,7 @@ describe('mission durability inside the loop', () => {
     const late = seenRequests.at(-1) ?? [];
     expect(countOf(late, 'Mission state (durable record')).toBe(1);
     expect(countOf(late, 'GOAL-TAIL-9')).toBeGreaterThanOrEqual(1);
-    expect(countOf(late, 'of 60')).toBe(1);
+    expect(countOf(late, 'up to 60 in one message')).toBe(1);
     expect(countOf(late, 'GOAL-HEAD-1')).toBeGreaterThanOrEqual(1);
   });
 
@@ -233,5 +233,37 @@ describe('resume restores the mission', () => {
     const first = seenRequests[0] ?? [];
     expect(countOf(first, 'Mission state (durable record')).toBe(1);
     expect(countOf(first, 'DECISION-MARK-9')).toBeGreaterThanOrEqual(1);
+  });
+
+  it('replaces a stale mission block with the current record, so decisions made after the last compaction are not lost (QA M3)', async () => {
+    await updateMission(tmpDir, 'sess-stale', (mission) => {
+      mission.goal = BRIEF;
+      mission.decisions.push('OLD-DECISION-1 keep the parser');
+      mission.decisions.push('NEW-DECISION-2 drop the cache layer');
+      mission.rejections.push('REJECTED-NEW-4 npm install left-pad');
+    });
+    seenRequests = [];
+    mockedTurn.mockImplementation(async (_session, messages) => {
+      seenRequests.push(messages.map((message) => ({ ...message })));
+      return turn({ stopReason: 'end_turn', toolCalls: [{ id: 'done', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Resumed.' } }] });
+    });
+    const loop = new CodeAgentLoop();
+    loop.importThread([
+      { role: 'system', content: 'System contract.' },
+      { role: 'user', content: 'Mission state (durable record, re-read after every compaction; trust it over memory):\nDecisions and directions:\n- OLD-DECISION-1 keep the parser' },
+      { role: 'user', content: `Task: ${BRIEF}` },
+      { role: 'assistant', content: 'Earlier answer.' },
+    ]);
+    loop.appendUserMessage('Continue from where you stopped.');
+    await loop.run(makeContext([]), {
+      session: { id: 'openai', model: 'test', apiKey: '' },
+      budget: new ToolBudget(40, 60),
+      task: BRIEF,
+      mission: { projectRoot: tmpDir, missionId: 'sess-stale' },
+    });
+    const first = seenRequests[0] ?? [];
+    expect(countOf(first, 'Mission state (durable record')).toBe(1);
+    expect(countOf(first, 'NEW-DECISION-2')).toBeGreaterThanOrEqual(1);
+    expect(countOf(first, 'REJECTED-NEW-4')).toBeGreaterThanOrEqual(1);
   });
 });

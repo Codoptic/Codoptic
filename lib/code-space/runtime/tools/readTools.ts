@@ -606,7 +606,7 @@ export async function searchText(
   let timedOut = false;
   // SR-4: the match runs in a worker thread, so the deadline can stop a catastrophic pattern mid-line.
   // A synchronous RegExp.test cannot be interrupted, and it used to hold the server for as long as it ran.
-  const matcher = new RegexLineMatcher(rx.source, rx.flags);
+  const matcher = new RegexLineMatcher(rx.source, rx.flags, multiline);
   try {
     for (const file of candidates) {
       if (matchCount >= ceiling) break;
@@ -724,7 +724,9 @@ export function searchCeiling(mode: SearchMode, page: SearchPage): number {
 /** One page of result items, and the line that says how to fetch the next page when more exist. */
 export function pageResults(items: string[], page: SearchPage): { shown: string[]; moreLine: string } {
   if (items.length && page.offset >= items.length) {
-    return { shown: [], moreLine: `No results at offset ${page.offset}: the search has ${items.length} in total.` };
+    // The search stops collecting at the ceiling, so a full list is a lower bound, not a total (QA L4).
+    const total = items.length >= PAGED_RESULT_CEILING ? `at least ${items.length} (it stops collecting there)` : `${items.length} in total`;
+    return { shown: [], moreLine: `No results at offset ${page.offset}: the search has ${total}.` };
   }
   const shown = items.slice(page.offset, page.offset + page.headLimit);
   const next = page.offset + shown.length;
@@ -836,8 +838,8 @@ async function symbolSection(call: ToolCall, ctx: CodeAgentContext, files: strin
     const snapshot = await refreshIndex(ctx.root, files, { timeBudgetMs: 8_000 });
     if (!snapshot.indexed) return 'Symbols: no source files in a supported language (TypeScript, JavaScript, Python, Go, Rust).';
     const map = renderRepoMap(snapshot.tags, { budgetTokens, focus, pathPrefix });
-    const partial = snapshot.indexed < snapshot.total;
-    const head = `Symbols, ranked by how much other code uses them (${snapshot.indexed} of ${snapshot.total} source files indexed${partial ? '; call repo_map again to index the rest' : ''}${focus.length ? `; focused on ${focus.join(', ')}` : ''}):`;
+    const partial = snapshot.indexed < snapshot.total || snapshot.stale > 0;
+    const head = `Symbols, ranked by how much other code uses them (${snapshot.indexed} of ${snapshot.total} source files indexed${snapshot.stale > 0 ? `; ${snapshot.stale} changed since they were indexed, so their symbols may be out of date` : ''}${partial ? '; call repo_map again to index the rest' : ''}${focus.length ? `; focused on ${focus.join(', ')}` : ''}):`;
     const missing = focus.filter((item) => !/[/.]/.test(item) && !map.matchedFocus.includes(item));
     const notes = missing.length ? `\nNot defined in the indexed files: ${missing.join(', ')}.` : '';
     return map.text ? `${head}\n${map.text}${notes}` : `${head}\n(no definitions${pathPrefix ? ` under ${pathPrefix}` : ''})${notes}`;

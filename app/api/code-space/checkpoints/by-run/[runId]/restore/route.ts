@@ -29,10 +29,11 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
     const snapshot = await snapshotForRun(snapshotProject.rootPath, runId);
     if (snapshot) {
       const owner = workspaceLockOwner(snapshotProject.rootPath);
-      const busy = (owner !== undefined && owner !== runId) || data.runs.some((entry) => entry.projectId === snapshotProject.id && entry.id !== runId && (entry.status === 'running' || entry.status === 'queued'));
+      // A paused or blocked run can resume while the files are being put back, so it counts as busy too (QA SNAP-6).
+      const busy = (owner !== undefined && owner !== runId) || data.runs.some((entry) => entry.projectId === snapshotProject.id && entry.id !== runId && (entry.status === 'running' || entry.status === 'queued' || entry.status === 'paused' || entry.status === 'blocked'));
       if (busy) return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
       const outcome = await restoreSnapshot(snapshotProject.rootPath, snapshot.id);
-      if (!outcome.ok) return NextResponse.json({ restored: false, error: outcome.reason }, { status: 500 });
+      if (!outcome.ok) return NextResponse.json({ restored: false, error: outcome.reason, ...(outcome.undoSnapshotId ? { undoSnapshotId: outcome.undoSnapshotId } : {}) }, { status: 500 });
       await getEventStore().emit({
         type: 'snapshot.restored',
         projectId: snapshotProject.id,

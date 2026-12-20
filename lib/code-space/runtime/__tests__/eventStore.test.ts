@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { promises as fsPromises } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { JsonlEventStore, redactEventPayloadForTest } from '../eventStore';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { JsonlEventStore, lastSequenceInFile, redactEventPayloadForTest } from '../eventStore';
 import { createAgentEvent } from '../events';
 
 let tmpDir: string | null = null;
@@ -12,6 +13,61 @@ afterEach(async () => {
     await rm(tmpDir, { recursive: true, force: true });
     tmpDir = null;
   }
+});
+
+describe('the last sequence of a run (QA M10, L6)', () => {
+  const line = (sequence: number, filler = '') => `${JSON.stringify({ type: 'run.started', sequence, createdAt: sequence, payload: { filler } })}\n`;
+
+  it('is read from the end of the file, so a long run is not read in full to append one event', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const file = path.join(tmpDir, 'run.jsonl');
+    let body = '';
+    for (let i = 1; i <= 3000; i += 1) body += line(i, 'x'.repeat(200));
+    await writeFile(file, body);
+    const reads: Array<number | undefined> = [];
+    const realOpen = fsPromises.open.bind(fsPromises);
+    const spy = vi.spyOn(fsPromises, 'open').mockImplementation(async (...args) => {
+      const handle = await realOpen(...(args as Parameters<typeof realOpen>));
+      const realRead = handle.read.bind(handle) as (...inner: unknown[]) => Promise<{ bytesRead: number }>;
+      (handle as unknown as { read: typeof realRead }).read = async (...inner: unknown[]) => {
+        const result = await realRead(...inner);
+        reads.push(result.bytesRead);
+        return result;
+      };
+      return handle;
+    });
+    try {
+      expect(await lastSequenceInFile(file)).toBe(3000);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(reads.reduce<number>((sum, bytes) => sum + (bytes ?? 0), 0)).toBeLessThan(200_000);
+  });
+
+  it('skips a torn last line, finds an event bigger than the tail, and is 0 for a missing or empty file', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const file = path.join(tmpDir, 'run.jsonl');
+    await writeFile(file, `${line(1)}${line(2)}{"type":"run.sta`);
+    expect(await lastSequenceInFile(file)).toBe(2);
+    await writeFile(file, `${line(1)}${line(2, 'y'.repeat(300_000))}`);
+    expect(await lastSequenceInFile(file)).toBe(2);
+    await writeFile(file, '');
+    expect(await lastSequenceInFile(file)).toBe(0);
+    expect(await lastSequenceInFile(path.join(tmpDir, 'none.jsonl'))).toBe(0);
+  });
+
+  it('does not move the counter when the write fails, so there is no gap', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const store = new JsonlEventStore(tmpDir);
+    await store.append(createAgentEvent({ type: 'run.created', runId: 'run-gap', payload: {} }));
+    const spy = vi.spyOn(fsPromises, 'appendFile').mockRejectedValueOnce(new Error('disk full'));
+    await expect(store.append(createAgentEvent({ type: 'run.started', runId: 'run-gap', payload: {} }))).rejects.toThrow('disk full');
+    spy.mockRestore();
+    const next = await store.append(createAgentEvent({ type: 'run.started', runId: 'run-gap', payload: {} }));
+    expect(next.sequence).toBe(2);
+    expect((await store.list('run-gap')).map((event) => event.sequence)).toEqual([1, 2]);
+    await appendFile(path.join(tmpDir, 'unused'), '').catch(() => undefined);
+  });
 });
 
 describe('JsonlEventStore', () => {

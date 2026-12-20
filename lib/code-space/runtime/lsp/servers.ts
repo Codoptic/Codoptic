@@ -23,6 +23,11 @@ export interface LspServerSpec {
   noDiagnosticsFor?: string[];
   /** Sent in `initialize`. Used to stop a server running the project's own code (see rust below). */
   initializationOptions?: Record<string, unknown>;
+  /**
+   * Added to the server's environment. Used to stop a server running the project's own code outside the shell tool's approvals
+   * and sandbox: a Go toolchain named in go.mod, cgo, a cargo rustc wrapper (QA LSP-1).
+   */
+  env?: Record<string, string>;
 }
 
 export const LSP_SERVERS: LspServerSpec[] = [
@@ -45,7 +50,17 @@ export const LSP_SERVERS: LspServerSpec[] = [
     args: ['--stdio'],
     npmBin: { package: 'pyright', script: 'langserver.index.js' },
   },
-  { id: 'go', label: 'Go', extensions: ['.go'], languageIds: { '.go': 'go' }, command: 'gopls', args: [] },
+  {
+    id: 'go',
+    label: 'Go',
+    extensions: ['.go'],
+    languageIds: { '.go': 'go' },
+    command: 'gopls',
+    args: [],
+    // `go list` can download the toolchain a go.mod names and run it, and cgo runs a C compiler on the project's files. Neither
+    // happens here, and no module is downloaded or go.mod rewritten.
+    env: { GOTOOLCHAIN: 'local', GOFLAGS: '-mod=readonly', CGO_ENABLED: '0', GOPROXY: 'off' },
+  },
   {
     id: 'rust',
     label: 'Rust',
@@ -56,6 +71,9 @@ export const LSP_SERVERS: LspServerSpec[] = [
     // rust-analyzer runs build scripts and procedural macros by default, which is the project's own code running
     // outside the shell tool's approvals and sandbox. Both are switched off, and so is the cargo check on save.
     initializationOptions: { cargo: { buildScripts: { enable: false } }, procMacro: { enable: false }, checkOnSave: false },
+    // `cargo metadata` runs the rustc named by a project's .cargo/config.toml wrapper settings. These override them, and no
+    // crate is fetched.
+    env: { RUSTC_WRAPPER: '', RUSTC_WORKSPACE_WRAPPER: '', CARGO_NET_OFFLINE: 'true' },
   },
 ];
 
@@ -122,19 +140,20 @@ export interface ResolvedLaunch {
   args: string[];
   source: 'path' | 'installed';
   initializationOptions?: Record<string, unknown>;
+  env?: Record<string, string>;
 }
 
 /** How to start this server now, or null when it is neither on PATH nor installed by Codoptic. */
 export async function resolveLaunch(spec: LspServerSpec): Promise<ResolvedLaunch | null> {
   const onPath = await findOnPath(spec.command);
-  if (onPath) return { command: onPath, args: spec.args, source: 'path', initializationOptions: spec.initializationOptions };
+  if (onPath) return { command: onPath, args: spec.args, source: 'path', initializationOptions: spec.initializationOptions, env: spec.env };
   if (spec.npmBin) {
     const script = path.join(lspHome(), 'npm', 'node_modules', spec.npmBin.package, spec.npmBin.script);
     try {
       await fs.access(script);
       // Version 6 of typescript-language-server takes the TypeScript to use as an initialization option, not a flag.
       const initializationOptions = spec.initializationOptions ?? (spec.id === 'typescript' ? { tsserver: { path: path.join(lspHome(), 'npm', 'node_modules', 'typescript', 'lib', 'tsserver.js') } } : undefined);
-      return { command: process.execPath, args: [script, ...spec.args], source: 'installed', initializationOptions };
+      return { command: process.execPath, args: [script, ...spec.args], source: 'installed', initializationOptions, env: spec.env };
     } catch {
       return null;
     }

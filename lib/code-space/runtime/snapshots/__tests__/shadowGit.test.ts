@@ -239,6 +239,92 @@ describe('what changed, and restore', () => {
   });
 });
 
+describe('QA pass 1 findings', () => {
+  it('never takes a secret-shaped file, in a snapshot repository made before the rule existed too (SNAP-4)', async () => {
+    await write('credentials.json', '{"secret":"x"}');
+    await write('infra/terraform.tfstate', '{"secret":"x"}');
+    await write('config/secrets.json', '{"secret":"x"}');
+    await write('.aws/credentials', 'x');
+    await write('src/keep.ts', 'export {};\n');
+    const first = await captureSnapshot(root, { label: 'one' });
+    expect(first.ok && first.snapshot.files).toBe(1);
+    // An older repository only had the original exclusions in its info/exclude.
+    await writeFile(path.join(snapshotGitDir(root), 'info', 'exclude'), '.env\n');
+    const second = await captureSnapshot(root, { label: 'two' });
+    expect(second.ok && second.snapshot.files).toBe(1);
+  });
+
+  it('does not delete content that is in neither tree when a file path became a folder (SNAP-2)', async () => {
+    await write('config', 'plain file\n');
+    await write('keep.txt', 'keep\n');
+    const taken = await captureSnapshot(root, { label: 'before' });
+    expect(taken.ok).toBe(true);
+    if (!taken.ok) return;
+    await rm(path.join(root, 'config'));
+    await write('config/.env', 'SECRET=1\n');
+    await write('config/new.txt', 'made after\n');
+    const outcome = await restoreSnapshot(root, taken.snapshot.id);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(await read('config/.env')).toBe('SECRET=1\n');
+    expect(outcome.skipped).toContain('config');
+  });
+
+  it('still replaces a folder whose every file is in the current tree', async () => {
+    await write('config', 'plain file\n');
+    const taken = await captureSnapshot(root, { label: 'before' });
+    if (!taken.ok) throw new Error('capture failed');
+    await rm(path.join(root, 'config'));
+    await write('config/new.txt', 'made after\n');
+    const outcome = await restoreSnapshot(root, taken.snapshot.id);
+    expect(outcome.ok).toBe(true);
+    expect(await read('config')).toBe('plain file\n');
+  });
+
+  it('keeps the permissions of a file it restores (SNAP-5)', async () => {
+    await write('private.txt', 'one\n');
+    await chmod(path.join(root, 'private.txt'), 0o600);
+    const taken = await captureSnapshot(root, { label: 'before' });
+    if (!taken.ok) throw new Error('capture failed');
+    await write('private.txt', 'two\n');
+    expect((await restoreSnapshot(root, taken.snapshot.id)).ok).toBe(true);
+    expect(await read('private.txt')).toBe('one\n');
+    expect((await stat(path.join(root, 'private.txt'))).mode & 0o777).toBe(0o600);
+  });
+
+  it('keeps the snapshot folder private to the user (SNAP-5)', async () => {
+    await write('a.txt', 'a');
+    await captureSnapshot(root, { label: 'one' });
+    expect((await stat(snapshotGitDir(root))).mode & 0o077).toBe(0);
+  });
+
+  it('removes snapshots past the age limit when a new one is taken, not only after 110 (SNAP-3)', async () => {
+    await write('a.txt', 'a');
+    const sixtyDays = Date.now() - 60 * 86_400_000;
+    for (let i = 0; i < 3; i += 1) await captureSnapshot(root, { label: `old ${i}`, now: sixtyDays + i });
+    await captureSnapshot(root, { label: 'new' });
+    const left = await listSnapshots(root);
+    expect(left.map((item) => item.label)).toEqual(['new']);
+  });
+
+  it('a failed restore still names the undo snapshot (SNAP-7)', async () => {
+    await write('a.txt', 'a');
+    const taken = await captureSnapshot(root, { label: 'before' });
+    if (!taken.ok) throw new Error('capture failed');
+    await write('a.txt', 'b');
+    await write('b.txt', 'made after');
+    // Make the restore fail part-way: a file the restore must write is under a folder that cannot be written.
+    await rm(path.join(root, 'a.txt'));
+    await mkdir(path.join(root, 'a.txt'));
+    await write('a.txt/inner.txt', 'x');
+    await chmod(path.join(root, 'a.txt'), 0o500);
+    const outcome = await restoreSnapshot(root, taken.snapshot.id);
+    await chmod(path.join(root, 'a.txt'), 0o700);
+    if (outcome.ok) return; // a platform that lets root write anywhere
+    expect(outcome.undoSnapshotId).toMatch(/^[0-9a-f]{40}$/);
+  });
+});
+
 describe('retention', () => {
   it('keeps the newest snapshots and reclaims the space of the rest', async () => {
     const ids: string[] = [];
@@ -258,10 +344,11 @@ describe('retention', () => {
 
   it('drops snapshots older than the age limit but never the newest one', async () => {
     await write('a.txt', '1');
-    await captureSnapshot(root, { label: 'old', now: Date.now() - 40 * 86_400_000 });
+    // Both are recent when taken (a capture now also prunes what is already old), then the clock moves on 40 days.
+    await captureSnapshot(root, { label: 'old', now: Date.now() - 2000 });
     await write('a.txt', '2');
-    await captureSnapshot(root, { label: 'older still', now: Date.now() - 50 * 86_400_000 });
-    const removed = await pruneSnapshots(root, { maxAgeDays: 30 });
+    await captureSnapshot(root, { label: 'older still', now: Date.now() - 3000 });
+    const removed = await pruneSnapshots(root, { maxAgeDays: 30, now: Date.now() + 40 * 86_400_000 });
     expect(removed).toBe(1);
     expect((await listSnapshots(root)).length).toBe(1);
   });

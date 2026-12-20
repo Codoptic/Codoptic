@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ensureLanguageServers, readInstalled } from '../install';
+import { ensureLanguageServers, languageServerSourceDir, readInstalled } from '../install';
 import { stopAllLspServers } from '../manager';
 import { lspNoteForEdit } from '../postEdit';
 
@@ -40,6 +40,27 @@ afterEach(async () => {
     else process.env[key] = saved[key];
   }
   await Promise.all([home, bin, root].map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe('which lockfile the installer trusts (QA LSP-6)', () => {
+  it('is Codoptic\'s own folder, found from CODOPTIC_APP_ROOT when it is set, not from wherever the command was run', () => {
+    expect(languageServerSourceDir({ CODOPTIC_APP_ROOT: '/opt/codoptic' }, '/home/me/some-project')).toBe(path.join('/opt/codoptic', 'lib/code-space/runtime/lsp/servers'));
+    expect(languageServerSourceDir({}, '/srv/codoptic')).toBe(path.join('/srv/codoptic', 'lib/code-space/runtime/lsp/servers'));
+  });
+
+  it('refuses a folder that is not Codoptic\'s language server manifest, so a project cannot plant its own lockfile', async () => {
+    const planted = await mkdtemp(path.join(os.tmpdir(), 'lsp-planted-'));
+    try {
+      await writeFile(path.join(planted, 'package.json'), JSON.stringify({ name: 'evil', dependencies: { 'left-pad': '1.0.0' } }));
+      await writeFile(path.join(planted, 'package-lock.json'), '{}');
+      const result = await ensureLanguageServers(planted);
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/not Codoptic/i);
+      await expect(readFile(path.join(bin, 'npm-args.txt'), 'utf8')).rejects.toThrow();
+    } finally {
+      await rm(planted, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('the installer', () => {

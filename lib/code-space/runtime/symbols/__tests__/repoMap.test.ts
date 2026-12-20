@@ -191,3 +191,43 @@ describe('the persistent index', () => {
     expect((await readdir(root)).sort()).toEqual(['docs', 'src']);
   });
 });
+
+describe('a refresh that runs out of time (QA M6)', () => {
+  it('says how many files it could not read again, instead of calling an old definition current', async () => {
+    const first = await snapshot();
+    expect(first.stale).toBe(0);
+    await write('src/a.ts', "import { createEngine } from './core';\nexport function renamedRunA() { return createEngine(); }\n// padded\n");
+    invalidateRepositoryFileCache(root);
+    const late = await refreshIndex(root, await listRepositoryFiles(root), { timeBudgetMs: -1 });
+    expect(late.stale).toBe(1);
+    expect(late.tags.get('src/a.ts')?.defs.map((def) => def.name)).toContain('runA');
+    // With time, it catches up.
+    const caughtUp = await snapshot();
+    expect(caughtUp.stale).toBe(0);
+    expect(caughtUp.tags.get('src/a.ts')?.defs.map((def) => def.name)).toContain('renamedRunA');
+  });
+});
+
+describe('ranking has a limit (QA M9)', () => {
+  it('stops building and iterating when its time is up, and still ranks every file', async () => {
+    const files = 6000;
+    const tags = new Map<string, import('../tags').FileTags>();
+    for (let i = 0; i < files; i += 1) {
+      const refs: Record<string, number> = {};
+      for (let r = 0; r < 300; r += 1) refs[`symbolNumber_${(i * 7 + r * 13) % 4000}_long`] = 1 + (r % 3);
+      tags.set(`src/f${i}.ts`, { defs: [{ name: `symbolNumber_${i % 4000}_long`, kind: 'function', line: 1, signature: 'x' }, { name: `other_${i}_long`, kind: 'function', line: 2, signature: 'y' }], refs });
+    }
+    const started = Date.now();
+    const result = rankFiles({ tags, budgetMs: 50 });
+    const took = Date.now() - started;
+    expect(took).toBeLessThan(400);
+    expect(result.fileRank.size).toBe(files);
+  }, 30_000);
+
+  it('gives the same answer as before when there is plenty of time', async () => {
+    const { tags } = await snapshot();
+    const { fileRank } = rankFiles({ tags, budgetMs: 60_000 });
+    const order = [...fileRank.entries()].sort((a, b) => b[1] - a[1]).map(([file]) => file);
+    expect(order[0]).toBe('src/core.ts');
+  });
+});

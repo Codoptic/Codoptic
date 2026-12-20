@@ -162,6 +162,16 @@ describe('search_text options', () => {
   });
 });
 
+describe('paging past the end (QA L4)', () => {
+  it('does not call a capped list the total', async () => {
+    const { pageResults } = await import('../tools/readTools');
+    const capped = pageResults(Array.from({ length: 5000 }, (_, i) => `r${i}`), { headLimit: 10, offset: 6000, explicit: true });
+    expect(capped.moreLine).toMatch(/at least 5000/);
+    const small = pageResults(['a', 'b'], { headLimit: 10, offset: 6000, explicit: true });
+    expect(small.moreLine).toBe('No results at offset 6000: the search has 2 in total.');
+  });
+});
+
 describe('search_text options in the in-process fallback', () => {
   // With PATH empty, ripgrep cannot start and the search falls back to the in-process matcher.
   const savedPath = process.env.PATH;
@@ -187,6 +197,12 @@ describe('search_text options in the in-process fallback', () => {
     write('src/m.ts', 'alpha\nbeta\n');
     const result = await tool('search_text', { query: 'alpha\\s+beta', multiline: true, mode: 'files' });
     expect(result.content).toContain('src/m.ts');
+  });
+
+  it('counts every match of a multiline pattern in a file, as ripgrep does, not one per file (QA M5)', async () => {
+    write('src/a.ts', 'needle 1\nneedle 2\nneedle 3\n');
+    const result = await tool('search_text', { query: 'needle\\s\\d', multiline: true, mode: 'count' });
+    expect(result.content).toContain('src/a.ts: 3');
   });
 
   it('says that fileType is ignored', async () => {

@@ -34,6 +34,8 @@ export interface IndexSnapshot {
   indexed: number;
   /** Files skipped because they are too large or could not be read. */
   skipped: number;
+  /** Files that changed but were not read again because time ran out; their entries are from before the change. */
+  stale: number;
 }
 
 const memory = new Map<string, Map<string, Entry>>();
@@ -117,8 +119,13 @@ async function refresh(root: string, listedFiles: string[], options: { timeBudge
       if (!known || known.m !== Math.floor(stat.mtimeMs) || known.s !== stat.size) stale.push({ file, m: Math.floor(stat.mtimeMs), s: stat.size });
     });
   }
+  let notReread = 0;
   for (const item of stale) {
-    if (Date.now() > deadline) break;
+    if (Date.now() > deadline) {
+      // An entry that exists is out of date (a file never indexed simply is not counted as indexed).
+      if (entries.has(item.file)) notReread += 1;
+      continue;
+    }
     const text = await safeReadTextFile(root, item.file);
     const tags = text === null ? null : await extractTags(item.file, text);
     if (!tags) {
@@ -135,5 +142,5 @@ async function refresh(root: string, listedFiles: string[], options: { timeBudge
     if (entry) tags.set(file, entry.t);
   }
   const total = sources.length - skipped;
-  return { tags, total: Math.max(total, tags.size), indexed: tags.size, skipped };
+  return { tags, total: Math.max(total, tags.size), indexed: tags.size, skipped, stale: notReread };
 }

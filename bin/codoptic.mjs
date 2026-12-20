@@ -18,6 +18,7 @@ try {
 const child = spawn(process.execPath, ['--import', tsxEntry, path.join(root, 'scripts', 'codoptic.ts'), ...process.argv.slice(2)], {
   stdio: 'inherit',
   cwd: process.cwd(),
-  env: process.env,
+  // The installer finds its pinned lockfile from here, not from the project the command runs in.
+  env: { ...process.env, CODOPTIC_APP_ROOT: root },
 });
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

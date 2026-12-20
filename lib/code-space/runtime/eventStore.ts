@@ -86,6 +86,48 @@ async function readJsonl(filePath: string): Promise<StoredAgentEvent[]> {
   }
 }
 
+const TAIL_CHUNK_BYTES = 64 * 1024;
+const TAIL_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The highest sequence in a run's file, read from the end: appending one event to a long run used to read and parse the whole
+ * file when the run's counter was not in memory (QA M10). The tail grows only when one line is bigger than the chunk, up to a
+ * limit, past which the whole file is read as before. A torn last line is skipped. 0 for a missing or empty file.
+ */
+export async function lastSequenceInFile(filePath: string): Promise<number> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(filePath, 'r');
+    const { size } = await handle.stat();
+    if (size === 0) return 0;
+    for (let span = TAIL_CHUNK_BYTES; ; span *= 4) {
+      const length = Math.min(size, span);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      const lines = buffer.toString('utf8').split(/\r?\n/);
+      // Unless the read reached the start of the file, the first piece may be the end of a line cut off at the chunk's edge.
+      if (length < size) lines.shift();
+      let highest = 0;
+      for (const text of lines) {
+        if (!text) continue;
+        try {
+          const sequence = (JSON.parse(text) as { sequence?: unknown }).sequence;
+          if (typeof sequence === 'number' && sequence > highest) highest = sequence;
+        } catch {
+          /* a torn or corrupt line is skipped */
+        }
+      }
+      if (highest > 0 || length >= size) return highest;
+      if (span >= TAIL_MAX_BYTES) return (await readJsonl(filePath)).at(-1)?.sequence ?? 0;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
 /** Runs whose last sequence number is kept in memory. */
 const SEQUENCE_CACHE_RUNS = 256;
 
@@ -120,13 +162,17 @@ export class JsonlEventStore implements EventStore {
 
   private async appendLocked<TPayload>(runId: string, event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>> {
     await fs.mkdir(this.root, { recursive: true });
-    const current = this.sequences.get(runId) ?? (await readJsonl(this.fileForRun(runId))).at(-1)?.sequence ?? 0;
+    const current = this.sequences.get(runId) ?? (await lastSequenceInFile(this.fileForRun(runId)));
     const stored: StoredAgentEvent<TPayload> = {
       ...event,
       payload: redactSecrets(event.payload) as TPayload,
       sequence: current + 1,
     };
-    // Re-insert so the most recently used run is last, then drop the least recently used beyond the bound (audit F22).
+    // A crash mid-append leaves a line with no end. Starting this event on a new line keeps it readable (audit F4).
+    const prefix = (await endsWithTornLine(this.fileForRun(runId))) ? '\n' : '';
+    await fs.appendFile(this.fileForRun(runId), `${prefix}${JSON.stringify(stored)}\n`, 'utf8');
+    // The counter moves only once the line is written, so a failed write leaves no gap (QA L6). Re-insert so the most recently
+    // used run is last, then drop the least recently used beyond the bound (audit F22).
     this.sequences.delete(runId);
     this.sequences.set(runId, stored.sequence);
     while (this.sequences.size > SEQUENCE_CACHE_RUNS) {
@@ -134,9 +180,6 @@ export class JsonlEventStore implements EventStore {
       if (oldest === undefined) break;
       this.sequences.delete(oldest);
     }
-    // A crash mid-append leaves a line with no end. Starting this event on a new line keeps it readable (audit F4).
-    const prefix = (await endsWithTornLine(this.fileForRun(runId))) ? '\n' : '';
-    await fs.appendFile(this.fileForRun(runId), `${prefix}${JSON.stringify(stored)}\n`, 'utf8');
     for (const subscriber of this.subscribers.get(runId) ?? []) subscriber(stored);
     return stored;
   }

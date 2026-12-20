@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { formatLspIssues, lspNoteForEdit, newErrors, resetLspPostEdit } from '../postEdit';
+import { formatLspIssues, lspNoteForEdit, newErrors, resetLspPostEdit, setLspPostEditTimingForTests } from '../postEdit';
 import { stopAllLspServers } from '../manager';
 import { LSP_SERVERS, diagnosticsWanted, lspEnabled, lspInstallEnabled, resolveLaunch, setLspServersForTests, specForFile, type LspServerSpec } from '../servers';
 
@@ -114,6 +114,41 @@ describe('the note added to an edit', () => {
   it('says nothing when the server is too slow to settle, instead of claiming the file is clean', async () => {
     setLspServersForTests([fakeSpec({ args: [FAKE, '--delay=6000'] })]);
     expect(await lspNoteForEdit(root, 'slow.fake', undefined, 'BAD')).toBe('');
+  }, 20_000);
+});
+
+describe('a server that is slow for a while (QA LSP-3)', () => {
+  afterEach(() => setLspPostEditTimingForTests());
+
+  it('pauses after three slow checks, says so once, and checks again after the pause, so one slow project does not mute a language for good', async () => {
+    setLspPostEditTimingForTests({ waitMs: 150, cooldownMs: 700 });
+    setLspServersForTests([fakeSpec({ args: [FAKE, '--delay=900'] })]);
+    for (let i = 0; i < 3; i += 1) expect(await lspNoteForEdit(root, 'slow.fake', undefined, 'BAD'), `slow check ${i + 1}`).toBe('');
+    const paused = await lspNoteForEdit(root, 'slow.fake', undefined, 'BAD');
+    expect(paused).toMatch(/paused/i);
+    expect(paused).toMatch(/not a clean check|does not mean/i);
+    expect(await lspNoteForEdit(root, 'slow.fake', undefined, 'BAD')).toBe('');
+
+    // The server recovers, and after the pause an edit with a real error is reported again.
+    await stopAllLspServers();
+    setLspServersForTests([fakeSpec()]);
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(await lspNoteForEdit(root, 'slow.fake', 'fine', 'BAD')).toMatch(/BAD is not allowed/);
+  }, 20_000);
+
+  it('is kept per project: a slow project does not pause the same language in another', async () => {
+    setLspPostEditTimingForTests({ waitMs: 150, cooldownMs: 60_000 });
+    setLspServersForTests([fakeSpec({ args: [FAKE, '--delay=900'] })]);
+    for (let i = 0; i < 3; i += 1) await lspNoteForEdit(root, 'slow.fake', undefined, 'BAD');
+    expect(await lspNoteForEdit(root, 'slow.fake', undefined, 'BAD')).toMatch(/paused/i);
+    const other = await mkdtemp(path.join(process.cwd(), '.tmp-lsp-other-'));
+    try {
+      await stopAllLspServers();
+      setLspServersForTests([fakeSpec()]);
+      expect(await lspNoteForEdit(other, 'a.fake', 'fine', 'BAD')).toMatch(/BAD is not allowed/);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   }, 20_000);
 });
 

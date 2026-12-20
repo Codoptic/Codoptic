@@ -41,7 +41,8 @@ export interface RestoreResult {
   skipped: string[];
   undoSnapshotId: string;
 }
-export type RestoreOutcome = RestoreResult | { ok: false; reason: string };
+/** A failed restore that had already taken its safety snapshot names it, so what was written before the failure can be undone. */
+export type RestoreOutcome = RestoreResult | { ok: false; reason: string; undoSnapshotId?: string };
 export interface SnapshotChange {
   path: string;
   status: 'added' | 'modified' | 'deleted';
@@ -59,7 +60,12 @@ const ALWAYS_EXCLUDED = [
   '.git/', 'node_modules/', '.next/', '__pycache__/', '.venv/', 'venv/', '.DS_Store',
   '.env', '.env.*', '!.env.example', '!.env.sample', '!.env.template',
   '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa', 'id_rsa.*', 'id_ed25519', 'id_ed25519.*', '*.keystore', '.npmrc', '.netrc',
+  // The same kinds of file the project's own secret check refuses to read (QA SNAP-4). A copy of one outlives the project's edits.
+  'credentials', 'credentials.json', 'credentials.*.json', 'secrets', 'secrets.json', 'secrets.yml', 'secrets.yaml', 'secrets.toml', '*.secret', '*.secrets',
+  '*.tfstate', '*.tfstate.*', '*.tfvars', '.aws/', '.ssh/', '.gnupg/', '.docker/config.json', '.pgpass', '.git-credentials', '.htpasswd', '*.kdbx',
+  'service-account*.json', 'serviceaccount*.json', 'client_secret*.json', '*.jks', '*.asc',
 ];
+const EXCLUDE_FILE_TEXT = `${ALWAYS_EXCLUDED.join('\n')}\n`;
 
 function numberFromEnv(name: string, fallback: number): number {
   const parsed = Number(process.env[name]);
@@ -136,18 +142,31 @@ async function ensureRepository(root: string): Promise<void> {
   const gitDir = snapshotGitDir(root);
   try {
     await fs.access(path.join(gitDir, 'HEAD'));
+    // A repository made before a rule existed gets the current list, and its folder is kept private (QA SNAP-4, SNAP-5).
+    await refreshRepositorySettings(gitDir);
     return;
   } catch {
     // First snapshot of this project.
   }
-  await fs.mkdir(gitDir, { recursive: true });
+  await fs.mkdir(gitDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(gitDir, 0o700).catch(() => undefined);
   await runGit(root, ['init', '--quiet']);
   for (const [key, value] of [
     ['core.autocrlf', 'false'], ['core.safecrlf', 'false'], ['core.quotepath', 'false'], ['core.symlinks', 'true'], ['core.untrackedCache', 'false'],
     ['commit.gpgsign', 'false'], ['gc.auto', '0'], ['core.hooksPath', os.devNull],
   ] as const) await runGit(root, ['config', key, value]);
   await fs.mkdir(path.join(gitDir, 'info'), { recursive: true });
-  await fs.writeFile(path.join(gitDir, 'info', 'exclude'), `${ALWAYS_EXCLUDED.join('\n')}\n`);
+  await fs.writeFile(path.join(gitDir, 'info', 'exclude'), EXCLUDE_FILE_TEXT);
+}
+
+async function refreshRepositorySettings(gitDir: string): Promise<void> {
+  await fs.chmod(gitDir, 0o700).catch(() => undefined);
+  await fs.chmod(path.dirname(gitDir), 0o700).catch(() => undefined);
+  const file = path.join(gitDir, 'info', 'exclude');
+  if ((await fs.readFile(file, 'utf8').catch(() => '')) !== EXCLUDE_FILE_TEXT) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, EXCLUDE_FILE_TEXT);
+  }
 }
 
 // ---- one capture at a time per project ---------------------------------------------------------------------------
@@ -226,22 +245,30 @@ async function hashWorkTree(root: string): Promise<TreeResult | { reason: string
 
 // ---- capture -----------------------------------------------------------------------------------------------------
 
-export async function captureSnapshot(root: string, options: { runId?: string; label: string; now?: number }): Promise<CaptureResult> {
+/**
+ * `abandoned` says the caller stopped waiting (the run started without this snapshot). A capture that finishes after that holds
+ * files the run has already edited, so it is checked before anything is recorded and a late capture records nothing.
+ */
+export async function captureSnapshot(root: string, options: { runId?: string; label: string; now?: number; abandoned?: () => boolean }): Promise<CaptureResult> {
   return serialised(root, async () => {
     try {
       await ensureRepository(root);
       const hashed = await hashWorkTree(root);
       if ('reason' in hashed) return { ok: false as const, reason: hashed.reason };
+      if (options.abandoned?.()) return { ok: false as const, reason: 'The snapshot finished after the run had started, so it was not kept.' };
       const createdAt = options.now ?? Date.now();
       const id = await text(root, ['commit-tree', hashed.tree, '-m', options.label.slice(0, 200) || 'snapshot'], {
         env: { GIT_AUTHOR_DATE: `${Math.floor(createdAt / 1000)} +0000`, GIT_COMMITTER_DATE: `${Math.floor(createdAt / 1000)} +0000` },
       });
+      if (options.abandoned?.()) return { ok: false as const, reason: 'The snapshot finished after the run had started, so it was not kept.' };
       await runGit(root, ['update-ref', `${REF_PREFIX}${id}`, id]);
       const snapshot: SnapshotInfo = { id, tree: hashed.tree, ...(options.runId ? { runId: options.runId } : {}), label: options.label, createdAt, files: hashed.files, skippedLarge: hashed.skippedLarge };
       const manifest = await readManifest(root);
       manifest.push(snapshot);
       await writeManifest(root, manifest);
-      if (manifest.length > DEFAULT_KEEP + 10) await pruneLocked(root, {});
+      // Past the count, or holding anything past the age limit, so retention does not wait for a hundred snapshots (QA SNAP-3).
+      const oldest = Math.min(...manifest.map((item) => item.createdAt));
+      if (manifest.length > DEFAULT_KEEP + 10 || oldest < Date.now() - DEFAULT_MAX_AGE_DAYS * 86_400_000) await pruneLocked(root, {});
       return { ok: true as const, snapshot };
     } catch (error) {
       return { ok: false as const, reason: error instanceof Error ? error.message : 'the snapshot failed' };
@@ -322,6 +349,28 @@ async function ensureRealDirectory(root: string, relativeDir: string): Promise<v
   }
 }
 
+/**
+ * True when `relative` is a folder that holds a file the current tree does not know: one that is ignored, excluded or too large,
+ * so it is in neither snapshot and removing the folder would lose it for good (QA SNAP-2).
+ */
+async function holdsUnsavedContent(root: string, relative: string, currentTree: string): Promise<boolean> {
+  const known = new Set((await runGit(root, ['ls-tree', '-r', '-z', '--name-only', currentTree, '--', `${relative}/`])).toString('utf8').split('\0').filter(Boolean));
+  let seen = 0;
+  const walk = async (dir: string): Promise<boolean> => {
+    const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (await walk(rel)) return true;
+      } else if (!known.has(rel)) return true;
+      seen += 1;
+      if (seen > 5000) return true;
+    }
+    return false;
+  };
+  return walk(relative);
+}
+
 async function removeEmptyParents(root: string, relative: string): Promise<void> {
   let dir = path.dirname(path.join(root, relative));
   while (dir !== root && dir.startsWith(`${root}${path.sep}`)) {
@@ -378,14 +427,21 @@ export async function restoreSnapshot(root: string, id: string): Promise<Restore
         await ensureRealDirectory(resolvedRoot, path.dirname(change.path) === '.' ? '' : path.dirname(change.path));
         // Replace whatever is there, so a symlink is never written through.
         const existing = await fs.lstat(absolute).catch(() => null);
+        if (existing?.isDirectory() && (await holdsUnsavedContent(resolvedRoot, change.path, safety.snapshot.tree))) {
+          skipped.push(change.path);
+          continue;
+        }
+        // Git keeps only the exec bit, so a file that is there keeps its other permissions (a 0600 file is not made world-readable).
+        const kept = existing?.isFile() ? existing.mode & 0o777 : 0o644;
+        const mode = change.mode === '100755' ? kept | 0o111 : existing?.isFile() ? kept & ~0o111 : kept;
         if (existing) await fs.rm(absolute, { force: true, recursive: existing.isDirectory() });
-        await fs.writeFile(absolute, blob, { mode: change.mode === '100755' ? 0o755 : 0o644 });
-        if (change.mode === '100755') await fs.chmod(absolute, 0o755);
+        await fs.writeFile(absolute, blob, { mode });
+        await fs.chmod(absolute, mode);
         restored.push(change.path);
       }
       return { ok: true as const, restored: restored.sort(), deleted: deleted.sort(), skipped: skipped.sort(), undoSnapshotId: safety.snapshot.id };
     } catch (error) {
-      return { ok: false as const, reason: error instanceof Error ? error.message : 'the restore failed' };
+      return { ok: false as const, reason: error instanceof Error ? error.message : 'the restore failed', undoSnapshotId: safety.snapshot.id };
     }
   });
 }

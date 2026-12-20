@@ -8,12 +8,23 @@ import { Worker } from 'node:worker_threads';
 
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require('node:worker_threads');
-const rx = new RegExp(workerData.source, workerData.flags);
+const rx = new RegExp(workerData.source, workerData.all && !workerData.flags.includes('g') ? workerData.flags + 'g' : workerData.flags);
+const MAX_HITS = 5000;
 parentPort.on('message', (lines) => {
   const hits = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const match = rx.exec(lines[i]);
-    if (match) hits.push([i, match.index]);
+    if (workerData.all) {
+      // Every match in the entry (a whole file, for a multiline pattern), not only the first.
+      rx.lastIndex = 0;
+      let match;
+      while (hits.length < MAX_HITS && (match = rx.exec(lines[i]))) {
+        hits.push([i, match.index]);
+        if (match[0].length === 0) rx.lastIndex += 1;
+      }
+    } else {
+      const match = rx.exec(lines[i]);
+      if (match) hits.push([i, match.index]);
+    }
   }
   parentPort.postMessage(hits);
 });
@@ -28,6 +39,8 @@ export class RegexLineMatcher {
   constructor(
     private readonly source: string,
     private readonly flags: string,
+    /** Report every match in each entry, not only the first. For a multiline pattern the entry is the whole file. */
+    private readonly all = false,
   ) {}
 
   /**
@@ -79,7 +92,7 @@ export class RegexLineMatcher {
     if (!this.worker) {
       this.worker = new Worker(WORKER_SOURCE, {
         eval: true,
-        workerData: { source: this.source, flags: this.flags },
+        workerData: { source: this.source, flags: this.flags, all: this.all },
       });
       this.worker.unref();
     }

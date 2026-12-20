@@ -222,7 +222,7 @@ export function renderMissionSummary(mission: MissionRecord, limits: MissionLimi
     list(mission.openQuestions),
     '',
     '## Budget used so far',
-    `- turns ${budget.turnsUsed}${limits.turnsMax ? ` of ${limits.turnsMax}` : ''}`,
+    `- turns ${budget.turnsUsed}${limits.turnsMax ? ` (up to ${limits.turnsMax} in one message)` : ''}`,
     `- spend $${budget.spendUsd.toFixed(2)}${limits.spendMaxUsd ? ` of $${limits.spendMaxUsd.toFixed(2)}` : ''}`,
     `- agent time ${Math.round(budget.wallMsUsed / 60_000)} min${limits.wallMsMax ? ` of ${Math.round(limits.wallMsMax / 60_000)} min` : ''}`,
     '',
@@ -240,7 +240,7 @@ export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits
     `Declined by the user (do not retry unless they ask):\n${list(mission.rejections)}`,
     `Open blockers:\n${list(mission.blockers)}`,
     `Open questions (ask the user or settle them; mark each resolved with record_decision once answered):\n${list(mission.openQuestions)}`,
-    `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.turnsMax ? ` of ${limits.turnsMax}` : ''}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,
+    `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.turnsMax ? ` (up to ${limits.turnsMax} in one message)` : ''}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,
   ];
   return lines.join('\n');
 }

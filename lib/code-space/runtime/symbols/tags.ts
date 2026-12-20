@@ -122,9 +122,10 @@ export async function extractTags(relativePath: string, text: string): Promise<F
   if (!ready || !host) return null;
   parser ??= new host.mod.Parser();
   const lines = text.split('\n');
+  let tree: ReturnType<typeof parser.parse> | null = null;
   try {
     parser.setLanguage(ready.language);
-    const tree = parser.parse(text);
+    tree = parser.parse(text);
     if (!tree) return null;
     const defs: Definition[] = [];
     const refs = new Map<string, number>();
@@ -145,11 +146,13 @@ export async function extractTags(relativePath: string, text: string): Promise<F
         }
       }
     }
-    tree.delete?.();
     defs.sort((a, b) => a.line - b.line);
     const top = [...refs.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX_REFS_PER_FILE);
     return { defs, refs: Object.fromEntries(top.map(([name, count]) => [name, Math.round(count * 100) / 100])) };
   } catch {
     return null;
+  } finally {
+    // The parse tree lives in WebAssembly memory, so it is freed on every path, including a failed query (QA L8).
+    tree?.delete?.();
   }
 }

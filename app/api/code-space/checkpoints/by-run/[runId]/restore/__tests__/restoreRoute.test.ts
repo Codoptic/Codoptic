@@ -105,6 +105,19 @@ describe('restore by run', () => {
     expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('changed by run 2');
   });
 
+  it('also refuses while another run on the project is paused or blocked, because it can resume mid-restore (QA SNAP-6)', async () => {
+    for (const status of ['paused', 'blocked']) {
+      await writeFile(path.join(project, 'a.txt'), 'a');
+      await addRun(`run-1-${status}`, 'completed');
+      await addRun(`run-2-${status}`, status);
+      await captureSnapshot(project, { runId: `run-1-${status}`, label: 'prompt' });
+      await writeFile(path.join(project, 'a.txt'), `changed while ${status}`);
+      expect((await post(`run-1-${status}`)).status, status).toBe(409);
+      expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe(`changed while ${status}`);
+      await getCodeSpaceStore().upsert('runs', { id: `run-2-${status}`, sessionId: 's', projectId: 'p1', status: 'cancelled', mode: 'code', autonomy: 'approval_required', prompt: 'x', createdAt: 1, updatedAt: 2 } as never);
+    }
+  });
+
   it('falls back to the file checkpoint path when the run has no snapshot', async () => {
     await addRun('run-3', 'completed');
     expect((await (await get('run-3')).json()).available).toBe(false);

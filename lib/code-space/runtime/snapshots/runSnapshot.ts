@@ -3,8 +3,8 @@ import type { AgentEventType } from '../events';
 
 /**
  * Take the snapshot a run's rewind goes back to. Off under the test runner unless asked for, and off with
- * CODE_SPACE_SNAPSHOTS=off. A slow capture is abandoned after 20 s so a large project never holds a run up; the
- * capture itself keeps going in the background and its result is still recorded.
+ * CODE_SPACE_SNAPSHOTS=off. A slow capture is abandoned after 20 s so a large project never holds a run up. Once the run has
+ * started it may edit files, so a capture that finishes after that point holds the run's own edits and is not recorded (QA SNAP-1).
  */
 const START_BUDGET_MS = 20_000;
 
@@ -20,13 +20,16 @@ export async function takeRunSnapshot(
   runId: string,
   prompt: string,
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+  budgetMs: number = START_BUDGET_MS,
 ): Promise<void> {
   if (!snapshotsEnabled()) return;
   try {
     const label = prompt.replace(/\s+/g, ' ').trim().slice(0, 80) || 'prompt';
-    const capture = captureSnapshot(root, { runId, label });
-    const outcome = await Promise.race([capture, new Promise<null>((resolve) => setTimeout(() => resolve(null), START_BUDGET_MS).unref?.())]);
+    let letGo = false;
+    const capture = captureSnapshot(root, { runId, label, abandoned: () => letGo });
+    const outcome = await Promise.race([capture, new Promise<null>((resolve) => setTimeout(() => resolve(null), budgetMs).unref?.())]);
     if (!outcome) {
+      letGo = true;
       await emitRuntime('snapshot.skipped', { runId, reason: 'The snapshot is taking too long, so this prompt runs without waiting for it.' });
       return;
     }
