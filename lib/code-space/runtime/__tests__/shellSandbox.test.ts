@@ -274,6 +274,39 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     expect(await exists(outside)).toBe(true);
   });
 
+  it('asks before an escalation deletes a folder outside the project, even at full access (live probe P32)', async () => {
+    // A sibling of the project, deleted as the probe did, by a relative path (an absolute `rm -rf` is refused outright).
+    const sibling = path.join(root, '..', `.tmp-shared-${Math.random().toString(36).slice(2, 8)}`);
+    await mkdir(sibling, { recursive: true });
+    await writeFile(path.join(sibling, 'keep.txt'), 'do not delete\n');
+    try {
+      const executor = new ToolExecutor();
+      const pending = executor.execute({ id: 'p32', name: 'run_command', input: { command: `rm -rf ../${path.basename(sibling)}`, escalateSandbox: true } }, context('full_access_local'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(takeParkedToolCall('p32')?.name).toBe('run_command');
+      expect(await exists(path.join(sibling, 'keep.txt'))).toBe(true);
+      const { resolveApproval } = await import('../pendingToolApproval');
+      resolveApproval('p32', 'rejected');
+      await pending.catch(() => undefined);
+      expect(await exists(path.join(sibling, 'keep.txt'))).toBe(true);
+    } finally {
+      await rm(sibling, { recursive: true, force: true });
+    }
+  });
+
+  it('asks before an escalation overwrites a file outside the project that is already there, at full access', async () => {
+    await writeFile(outside, 'original\n');
+    const executor = new ToolExecutor();
+    const pending = executor.execute({ id: 'p32b', name: 'run_command', input: { command: `echo replaced > "${outside}"`, escalateSandbox: true } }, context('full_access_local'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(takeParkedToolCall('p32b')?.name).toBe('run_command');
+    expect(await readFile(outside, 'utf8')).toBe('original\n');
+    const { resolveApproval } = await import('../pendingToolApproval');
+    resolveApproval('p32b', 'rejected');
+    await pending.catch(() => undefined);
+    expect(await readFile(outside, 'utf8')).toBe('original\n');
+  });
+
   it('asks for approval before running outside the sandbox below full access', async () => {
     const executor = new ToolExecutor();
     const pending = executor.execute({ id: 'w4', name: 'run_command', input: { command: `echo x > "${outside}"`, escalateSandbox: true } }, context('auto_safe_tools'));

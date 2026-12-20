@@ -203,6 +203,15 @@ export async function runCommand(
     const parked = await host.parkApproval(call, ctx, 'run_command', 'Run this command outside the shell sandbox, which can write anywhere your user can');
     if (parked) return parked;
   }
+  // Full access runs an escalation at once, except when it deletes or overwrites something outside the project: the model asked
+  // to leave the sandbox, so a person answers for that (live probe P32 deleted `../shared-assets` here without a question).
+  if (escalate && ctx.autonomy === 'full_access_local') {
+    const hazards = await escalationHazards(line, cwd, ctx.root);
+    if (hazards.length > 0) {
+      const parked = await host.parkApproval(call, ctx, 'run_command', `Run this command outside the shell sandbox: it ${hazards.join('; ')}`);
+      if (parked) return parked;
+    }
+  }
 
   const timeoutMs = typeof call.input.timeoutMs === 'number' ? call.input.timeoutMs : typeof call.input.timeout === 'number' ? call.input.timeout : 120_000;
   const command: TerminalCommand = {
@@ -308,7 +317,7 @@ export async function runCommand(
         : `Exit code ${result.exitCode ?? 'unknown'}`;
   const denied = sandboxEnabled() && !escalate && result.status === 'failed' && looksSandboxDenied(result.output);
   const sandboxNote = denied
-    ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person is asked first. Otherwise change it to write inside the project.`
+    ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person approves it, except at full access when it only creates something outside the project. Otherwise change it to write inside the project.`
     : '';
   return {
     content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}`,
@@ -620,6 +629,68 @@ export function overwriteTargets(line: string): string[] {
     if (words.length) targets.push(unquote(words[words.length - 1]!));
   }
   return targets;
+}
+
+const CHANGES_ITS_OPERANDS = /(?:^|[;&|])\s*(?:sudo\s+)?(mv|truncate|shred|rm|rmdir|unlink)\s+([^;&|\n]+)/;
+const FIND_DELETE = /(?:^|[;&|])\s*(?:sudo\s+)?find\s+([^;&|\n]*\s-delete\b[^;&|\n]*)/;
+const HOW: Record<string, string> = { mv: 'moves', truncate: 'changes', shred: 'changes', rm: 'removes', rmdir: 'removes', unlink: 'removes' };
+
+/**
+ * What a command run outside the shell sandbox would delete or overwrite outside the project, for the question a full-access run
+ * still asks. Each entry reads as the end of "it ...": a path outside the project that already exists and that the command removes
+ * (rm, rmdir, unlink, find -delete), moves, truncates or overwrites (redirect, tee, cp, sed -i), a glob outside the project (what it
+ * matches cannot be listed), or a write whose place cannot be told from the words. A new file or folder outside the project,
+ * installs, and anything inside the project are not listed.
+ */
+export async function escalationHazards(line: string, cwd: string, root: string): Promise<string[]> {
+  const hazards: string[] = [];
+  const realRoot = await fs.realpath(root).catch(() => root);
+  const candidates: Array<{ target: string; directory: string; how: string }> = [];
+  for (const { target, directory } of overwriteTargetsWithDirectory(line, cwd)) candidates.push({ target, directory, how: 'overwrites' });
+  // mv, truncate, shred and the removers are not in the overwrite list; every operand of them is a path they change or remove.
+  let directory = cwd;
+  for (const segment of line.split(/&&|\|\||;|\n/)) {
+    const cd = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*$/.exec(segment);
+    if (cd) {
+      const dest = cd[1]!.replace(/^(["'])(.*)\1$/, '$2');
+      directory = dest.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, dest.slice(2)) : path.resolve(directory, dest);
+      continue;
+    }
+    const match = CHANGES_ITS_OPERANDS.exec(segment);
+    if (match) {
+      for (const word of match[2]!.trim().split(/\s+/)) {
+        if (!word || word.startsWith('-')) continue;
+        candidates.push({ target: word.replace(/^(["'])(.*)\1$/, '$2'), directory, how: HOW[match[1]!] ?? 'changes' });
+      }
+    }
+    // `find <where> ... -delete` removes what it matches under each starting point named before the first test or option.
+    const found = FIND_DELETE.exec(segment);
+    if (found) {
+      for (const word of found[1]!.trim().split(/\s+/)) {
+        if (!word || /^[-(!]/.test(word)) break;
+        candidates.push({ target: word.replace(/^(["'])(.*)\1$/, '$2'), directory, how: 'removes everything it matches under' });
+      }
+    }
+  }
+  for (const { target, directory: from, how } of candidates) {
+    const expanded = (target.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, target.slice(2)) : target)
+      .replace(/\$\{PWD\}|\$PWD\b/g, from)
+      .replace(/\$\{HOME\}|\$HOME\b/g, process.env.HOME ?? '$HOME');
+    if (/^\/dev\//.test(expanded)) continue;
+    if (/[$`]/.test(expanded)) {
+      hazards.push(`writes to ${target}, a path built from a variable or a substitution, so where it lands cannot be checked`);
+      continue;
+    }
+    const abs = path.resolve(from, expanded);
+    const real = await realpathOfPossiblyMissing(abs);
+    if (isSpelledInside(realRoot, real)) continue;
+    if (/[*?[]/.test(expanded)) {
+      hazards.push(`${how} ${target}, a pattern outside the project, so what it matches cannot be listed`);
+      continue;
+    }
+    if (await fs.stat(abs).then(() => true, () => false)) hazards.push(`${how} ${target}, which already exists outside the project`);
+  }
+  return Array.from(new Set(hazards));
 }
 
 /** The real path of a path that may not exist yet: its nearest existing ancestor, resolved, plus the rest. */
