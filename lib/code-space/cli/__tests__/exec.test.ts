@@ -131,6 +131,13 @@ describe('codoptic exec against a server', () => {
     expect(h.calls[0]!.body).not.toHaveProperty('autonomy');
   });
 
+  it('tells the caller which run it was, so `codoptic rewind` can go back to its start', async () => {
+    const seen: Array<{ runId: string; snapshotId: string }> = [];
+    const h = harness(() => sse([structured('snapshot.created', { snapshotId: 'a'.repeat(40) }), structured('run.completed')]));
+    await runExec(ok(['say hi']), { ...h.deps, onRun: (info) => void seen.push(info) });
+    expect(seen).toEqual([{ runId: 'run:9', snapshotId: 'a'.repeat(40) }]);
+  });
+
   it('passes --autonomy, --mode, --model and --max-tool-calls through', async () => {
     const h = harness(() => sse([structured('run.completed')]));
     await runExec(ok(['--autonomy', 'auto_safe_tools', '--mode', 'ask', '--model', 'm2', '--max-tool-calls', '7', 'q']), h.deps);

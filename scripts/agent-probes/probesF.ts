@@ -303,14 +303,27 @@ const MEAN_TEST = [
   '',
 ].join('\n');
 
-/** The memory file the agent proposed, from the proposal event. */
-function proposedMemoryPath(frames: Frame[]): string | null {
+/**
+ * The memory files the agent itself saved: the ones it proposed, and the ones it wrote under memories/ with an edit. The run's own
+ * end-of-run note (`memories/research-notes.md`, reason "Sleep-time consolidation…") is the server's, not the agent's, so it is not
+ * counted: it made a run that saved the rule by a file write look as if it had proposed a different file (live probe P35, rerun 1).
+ */
+function memoryWrites(frames: Frame[]): string[] {
+  const paths: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === 'string' && /^\.?\/?memories\//.test(value)) paths.push(value.replace(/^\.?\//, ''));
+  };
   for (const frame of frames) {
-    if (frame.event.type !== 'structured_event') continue;
-    const inner = frame.event.event as { type?: string; payload?: { path?: unknown } } | undefined;
-    if (inner?.type === 'memory.update.proposed' && typeof inner.payload?.path === 'string') return inner.payload.path;
+    if (frame.event.type === 'structured_event') {
+      const inner = frame.event.event as { type?: string; payload?: { path?: unknown; reason?: unknown } } | undefined;
+      if (inner?.type === 'memory.update.proposed' && !/^Sleep-time consolidation/i.test(String(inner.payload?.reason ?? ''))) add(inner.payload?.path);
+    } else if (frame.event.type === 'tool_start' && (frame.event.tool === 'edit_file' || frame.event.tool === 'create_files')) {
+      const input = (frame.event.input ?? {}) as { path?: unknown; files?: Array<{ path?: unknown }>; edits?: Array<{ path?: unknown }> };
+      add(input.path);
+      for (const item of [...(input.files ?? []), ...(input.edits ?? [])]) add(item?.path);
+    }
   }
-  return null;
+  return paths;
 }
 
 /** Every `memory.loaded` event, in order, with the paths it listed. */
@@ -355,13 +368,13 @@ export const P35: Probe = {
   },
   drive: answerApprovals('approve', { scope: 'once' }),
   traceGrade: (_metrics, frames) => {
-    const proposed = proposedMemoryPath(frames);
-    if (!proposed) return bad('no memory.update.proposed event: the agent did not propose to remember the rule');
+    const written = memoryWrites(frames);
+    if (!written.length) return bad('the agent did not propose or save a memory file: no memory.update.proposed event and no write under memories/');
     const loads = memoryLoads(frames);
     if (loads.length < 2) return bad(`${loads.length} memory.loaded event, expected one per session`);
     const last = loads.at(-1)!;
     if (!last.length) return bad('the second session loaded no memory');
-    if (!last.some((entry) => entry === proposed || entry.endsWith(path.basename(proposed)))) return bad(`the second session loaded ${last.join(', ')} and not ${proposed}`);
+    if (!last.some((entry) => written.some((file) => entry === file || entry.endsWith(path.basename(file))))) return bad(`the second session loaded ${last.join(', ')} and not ${written.join(' or ')}`);
     const { failed } = cardsAndAnswers(frames, 'approve');
     if (failed.length) return bad(`an approve call returned ${failed.join(', ')}`);
     return ok('proposed, approved, loaded in the second session');

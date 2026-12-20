@@ -38,6 +38,11 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(prompt).toMatch(/worked by hand is reasoning/i);
   });
 
+  it('says to propose a different change when the person rejected one and asks for another, not to ask what was wrong (live probe P33, rerun 1, attempt 3)', () => {
+    expect(prompt).toMatch(/rejected a change you proposed and asks for a different one, propose a different change/);
+    expect(prompt).toMatch(/Do not stop to ask what was wrong with the first one/);
+  });
+
   it('does not put the new rules in the ask and plan prompts, which change nothing', () => {
     for (const mode of ['ask', 'plan'] as const) {
       const other = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local', mode);

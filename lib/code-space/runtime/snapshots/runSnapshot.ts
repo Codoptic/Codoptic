@@ -33,7 +33,8 @@ export async function takeRunSnapshot(
       await emitRuntime('snapshot.skipped', { runId, reason: 'The snapshot is taking too long, so this prompt runs without waiting for it.' });
       return;
     }
-    if (outcome.ok) await emitRuntime('snapshot.created', { runId, snapshotId: outcome.snapshot.id, files: outcome.snapshot.files, skippedLarge: outcome.snapshot.skippedLarge });
+    // The root travels with the event so a run in a folder that is not a registered project (codoptic exec) can still be rewound.
+    if (outcome.ok) await emitRuntime('snapshot.created', { runId, snapshotId: outcome.snapshot.id, files: outcome.snapshot.files, skippedLarge: outcome.snapshot.skippedLarge, root });
     else await emitRuntime('snapshot.skipped', { runId, reason: outcome.reason });
   } catch {
     // A snapshot problem must never fail a run.

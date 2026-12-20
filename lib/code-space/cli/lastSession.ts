@@ -18,6 +18,8 @@ interface HistoryItem {
   sessionId: string;
   at: number;
   firstPrompt: string;
+  /** The session's newest run on the server, so `codoptic rewind` knows which run to go back to. */
+  runId?: string;
 }
 
 interface Store {
@@ -52,6 +54,13 @@ export async function lastSessionFor(file: string, folder: string): Promise<stri
   return record && typeof record.sessionId === 'string' && record.sessionId ? record.sessionId : null;
 }
 
+/** The newest run a folder's sessions made, for `codoptic rewind`. A session whose run never reached the server is skipped. */
+export async function lastRunFor(file: string, folder: string): Promise<string | null> {
+  const record = (await read(file)).folders[await folderKey(folder)];
+  for (const item of record?.history ?? []) if (item && typeof item.runId === 'string' && item.runId) return item.runId;
+  return null;
+}
+
 /** One line, no control characters, at most PROMPT_CHARS: the list shows what a conversation opened with, not the whole prompt. */
 function oneLine(text: string): string {
   // eslint-disable-next-line no-control-regex
@@ -59,7 +68,7 @@ function oneLine(text: string): string {
   return flat.length > PROMPT_CHARS ? `${flat.slice(0, PROMPT_CHARS - 1)}…` : flat;
 }
 
-export async function rememberSession(file: string, folder: string, sessionId: string, at: number, prompt = ''): Promise<void> {
+export async function rememberSession(file: string, folder: string, sessionId: string, at: number, prompt = '', runId = ''): Promise<void> {
   try {
     const key = await folderKey(folder);
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -68,7 +77,7 @@ export async function rememberSession(file: string, folder: string, sessionId: s
       const earlier = store.folders[key]?.history ?? [];
       const known = earlier.find((item) => item.sessionId === sessionId);
       // A later turn of a session moves it to the top and keeps the prompt that opened it.
-      const history = [{ sessionId, at, firstPrompt: known?.firstPrompt ?? oneLine(prompt) }, ...earlier.filter((item) => item.sessionId !== sessionId)].slice(0, MAX_HISTORY);
+      const history = [{ sessionId, at, firstPrompt: known?.firstPrompt ?? oneLine(prompt), ...(runId || known?.runId ? { runId: runId || known?.runId } : {}) }, ...earlier.filter((item) => item.sessionId !== sessionId)].slice(0, MAX_HISTORY);
       store.folders[key] = { sessionId, at, history };
       const kept = Object.entries(store.folders)
         .sort((a, b) => b[1].at - a[1].at)

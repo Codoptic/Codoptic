@@ -663,6 +663,19 @@ describe('ToolExecutor.propose_memory_update (audit C6)', () => {
     expect(plan.content).toMatch(/NOT saved/);
     await expect(stat(path.join(tmpDir, 'memories', 'a.md'))).rejects.toThrow();
   });
+
+  it('names every field a call left out, with an example path, so the model can send it again (live probe P35, rerun 1: it sent "text" and gave the tool up)', async () => {
+    const events: AgentSSEEvent[] = [];
+    const wrongName = await new ToolExecutor().execute(call('propose_memory_update', { text: 'Put a blank line after imports.' }), makeContext(events));
+    expect(wrongName.isError).toBe(true);
+    expect(wrongName.content).toMatch(/path/);
+    expect(wrongName.content).toMatch(/content/);
+    expect(wrongName.content).toMatch(/memories\/[a-z-]+\.md/);
+    expect(wrongName.content).toMatch(/Send the whole call again/);
+    const noContent = await new ToolExecutor().execute(call('propose_memory_update', { path: 'a.md' }), makeContext(events));
+    expect(noContent.content).toMatch(/content/);
+    expect(noContent.content).not.toMatch(/\bpath\b.*missing/);
+  });
 });
 
 describe('Code mode tool exposure', () => {

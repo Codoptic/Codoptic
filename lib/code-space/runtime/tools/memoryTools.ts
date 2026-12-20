@@ -50,19 +50,19 @@ export async function proposeMemoryUpdate(
   const normalized = normalizeMemoryPath(str(call.input.path));
   const content = str(call.input.content).trim();
   const reason = str(call.input.reason).trim();
-  if (!normalized)
+  if (!normalized || !content) {
+    // Name every field that is missing at once, with an example: a model that sent the right text under the wrong name
+    // (`text`) or left the path out gave the tool up after a one-field message (live probe P35).
+    const missing = [
+      ...(!normalized ? ['"path" (a file under memories/ ending in .md, .txt or .json, for example memories/user-preferences.md)'] : []),
+      ...(!content ? ['"content" (the text to remember, not empty)'] : []),
+    ];
     return {
-      content:
-        'propose_memory_update requires a path under /memories with extension .md, .txt, or .json.',
+      content: `propose_memory_update is missing ${missing.join(' and ')}. Send the whole call again with "path", "content" and "reason".`,
       isError: true,
       recoverable: true,
     };
-  if (!content)
-    return {
-      content: 'propose_memory_update requires non-empty content.',
-      isError: true,
-      recoverable: true,
-    };
+  }
   ctx.memoryUpdateProposals ??= [];
   ctx.memoryUpdateProposals.push({ path: normalized, content, reason });
   await ctx.emitRuntime('memory.update.proposed', { path: normalized, reason });

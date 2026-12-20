@@ -80,6 +80,28 @@ describe('restore by run', () => {
     expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('before');
   });
 
+  it('rewinds a run in a folder that is not a registered project, using the root the server recorded when it took the snapshot', async () => {
+    // `codoptic exec` runs in any folder; it has no project record, and its events name only a derived project id.
+    await writeFile(path.join(project, 'a.txt'), 'before');
+    await getEventStore().emit({ type: 'run.created', projectId: 'unregistered-folder', sessionId: 's', runId: 'run-cli', payload: {} });
+    await captureSnapshot(project, { runId: 'run-cli', label: 'prompt' });
+    await getEventStore().emit({ type: 'snapshot.created', projectId: 'unregistered-folder', sessionId: 's', runId: 'run-cli', payload: { runId: 'run-cli', snapshotId: 'x', files: 1, skippedLarge: 0, root: project } });
+    await writeFile(path.join(project, 'a.txt'), 'after');
+    await writeFile(path.join(project, 'made.txt'), 'new');
+    const preview = await (await get('run-cli')).json();
+    expect(preview.available).toBe(true);
+    expect(preview.files).toEqual([{ path: 'a.txt', status: 'modified' }, { path: 'made.txt', status: 'added' }]);
+    expect((await post('run-cli')).status).toBe(200);
+    expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('before');
+    await expect(readFile(path.join(project, 'made.txt'), 'utf8')).rejects.toThrow();
+  });
+
+  it('does not trust a root in an event when that folder holds no snapshot for the run', async () => {
+    await getEventStore().emit({ type: 'snapshot.created', projectId: 'unregistered-folder', sessionId: 's', runId: 'run-forged', payload: { runId: 'run-forged', snapshotId: 'x', files: 1, skippedLarge: 0, root: os.tmpdir() } });
+    expect((await (await get('run-forged')).json()).available).toBe(false);
+    expect((await post('run-forged')).status).toBe(404);
+  });
+
   it('refuses while a run that is still going holds the project, even without a stored record', async () => {
     await writeFile(path.join(project, 'a.txt'), 'a');
     await getEventStore().emit({ type: 'run.created', projectId: 'p1', sessionId: 's', runId: 'run-old', payload: {} });

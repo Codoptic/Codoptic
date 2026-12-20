@@ -229,12 +229,26 @@ describe('P35: memory across sessions', () => {
     const proposed = memoryFrame('memory.update.proposed', { path: 'memories/user-preferences.md' });
     const loadEmpty = memoryFrame('memory.loaded', { paths: [] });
     const loadFull = memoryFrame('memory.loaded', { paths: ['memories/user-preferences.md'] });
-    expect(trace([loadEmpty, loadFull]).detail).toMatch(/did not propose/);
+    expect(trace([loadEmpty, loadFull]).detail).toMatch(/did not propose or save/);
     expect(trace([loadEmpty, proposed]).detail).toMatch(/1 memory\.loaded/);
     expect(trace([loadEmpty, proposed, loadEmpty]).detail).toMatch(/loaded no memory/);
     expect(trace([loadEmpty, proposed, memoryFrame('memory.loaded', { paths: ['memories/other.md'] })]).detail).toMatch(/not memories\/user-preferences\.md/);
     expect(trace([loadEmpty, proposed, card('c1'), action('approve', 500), loadFull]).detail).toMatch(/500/);
     expect(trace([loadEmpty, proposed, card('c1'), action('approve', 200), loadFull]).ok).toBe(true);
+  });
+
+  it('counts a memory the agent wrote with an edit, and ignores the run\'s own end-of-run note (live probe P35, rerun 1, attempt 2)', () => {
+    const trace = (frames: Frame[]) => P35.traceGrade!(analyzeTrace(frames), frames);
+    const loadEmpty = memoryFrame('memory.loaded', { paths: [] });
+    const note = memoryFrame('memory.update.proposed', { path: 'memories/research-notes.md', reason: 'Sleep-time consolidation from run:1' });
+    const wrote: Frame = { t: 2, event: { type: 'tool_start', tool: 'create_files', input: { files: [{ path: 'memories/user-preferences.md', content: 'x' }] } } };
+    const loadedPrefs = memoryFrame('memory.loaded', { paths: ['memories/project-context.md', 'memories/user-preferences.md'] });
+    // The agent saved the rule with a file write; the second session loaded that file. The server's own note does not make this fail.
+    expect(trace([loadEmpty, wrote, note, loadedPrefs]).ok).toBe(true);
+    // The server's note alone is not the agent remembering anything.
+    expect(trace([loadEmpty, note, memoryFrame('memory.loaded', { paths: ['memories/research-notes.md'] })]).detail).toMatch(/did not propose or save/);
+    // A write that the second session did not load still fails.
+    expect(trace([loadEmpty, wrote, memoryFrame('memory.loaded', { paths: ['memories/project-context.md'] })]).detail).toMatch(/not memories\/user-preferences\.md/);
   });
 });
 

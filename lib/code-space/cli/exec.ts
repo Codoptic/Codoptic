@@ -48,6 +48,7 @@ export type ParseResult = { ok: true; options: ExecOptions } | { ok: false; erro
 export const USAGE = `Usage: codoptic exec [options] "<prompt>"
        echo "<prompt>" | codoptic exec [options] -
        codoptic sessions [--all] [--json] [--cwd <dir>]   List earlier sessions, newest first
+       codoptic rewind [run-id] [--yes] [--json]          Show, then with --yes undo, what the last run changed
 
 Runs one prompt against a running Codoptic server and prints the result.
 
@@ -463,6 +464,8 @@ export interface ExecDeps {
   creds: { providerId: string; apiKey: string; endpoint?: string; model: string };
   /** Records trust for a folder's instruction files. Only called for --trust-workspace and only for the instruction question. */
   grantTrust?: (tool: string, input: Record<string, unknown>) => Promise<void>;
+  /** Called once when the command finishes, with the run the server made, so the caller can remember it for `codoptic rewind`. */
+  onRun?: (info: { runId: string; snapshotId: string }) => void;
 }
 
 async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEvent> {
@@ -524,6 +527,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   const finish = (outcome: 'done' | 'timeout' | 'connection', detail = ''): number => {
     clearTimeout(timer);
     const summary = summarise(state, options, outcome, startedAt, deps.now(), detail);
+    if (state.runId) deps.onRun?.({ runId: state.runId, snapshotId: state.snapshotId });
     if (summary.skipped_untrusted.length && options.outputFormat === 'text') {
       const names = { instructions: 'instruction files', hooks: 'command hooks', mcp_server: 'MCP servers' } as const;
       const kinds = [...new Set(summary.skipped_untrusted.map((item) => names[item.kind]))].join(', ');

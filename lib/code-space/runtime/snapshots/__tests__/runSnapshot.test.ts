@@ -34,7 +34,7 @@ describe('the snapshot taken when a run starts', () => {
     const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
     await takeRunSnapshot(root, 'run-9', '  fix the\n login   bug ', async (type, payload) => void events.push({ type, payload: payload as Record<string, unknown> }));
     expect(events.map((event) => event.type)).toEqual(['snapshot.created']);
-    expect(events[0]!.payload).toMatchObject({ runId: 'run-9', files: 1, skippedLarge: 0 });
+    expect(events[0]!.payload).toMatchObject({ runId: 'run-9', files: 1, skippedLarge: 0, root });
     expect((await snapshotForRun(root, 'run-9'))?.label).toBe('fix the login bug');
   });
 
