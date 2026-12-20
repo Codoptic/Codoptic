@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { abortRun, getRunAbortSignal } from '../runAbortRegistry';
+import { enqueueSteer } from '../steerQueue';
 
 let seen: { live: boolean; signal?: AbortSignal } = { live: false };
 vi.mock('../run/validationPhase', () => ({
   resumeValidation: vi.fn(async (_host: unknown, request: { runId: string }, _emit: unknown, signal?: AbortSignal) => {
     seen = { live: Boolean(getRunAbortSignal(request.runId)), signal };
+    // The events a phase emits carry the session, which is how the runtime learns it.
+    await (_emit as (event: unknown) => Promise<void>)({ type: 'structured_event', event: { type: 'run.created', sessionId: 's-1', runId: request.runId, payload: {} } });
     await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
   }),
 }));
@@ -34,4 +37,17 @@ describe('the validation phase of a run', () => {
     await done;
     expect(getRunAbortSignal('run:v2')).toBeUndefined();
   });
+
+  it('reports a message typed during validation that nothing read, instead of dropping it', async () => {
+    const emitted: Array<{ type: string; event?: { type: string; payload: { messages: string[] } } }> = [];
+    const controller = new AbortController();
+    const done = new AgentRuntime().resumeValidation({ runId: 'run:v3', projectRoot: '/tmp/x', projectName: 'p' } as never, async (event) => void emitted.push(event as never), controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    enqueueSteer('run:v3', 'also add a test', 'queue');
+    controller.abort();
+    await done;
+    const note = emitted.find((item) => item.event?.type === 'user.steering.undelivered');
+    expect(note?.event?.payload.messages).toEqual(['also add a test']);
+  });
 });
+

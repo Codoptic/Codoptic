@@ -39,4 +39,13 @@ describe('a steering message in the transcript', () => {
     expect(env.getSession().messages.filter((m) => m.role === 'user')).toHaveLength(0);
     expect(env.getSession().queuedMessages).toEqual([{ id: 'q1', text: 'later' }]);
   });
+
+  it('says so, with the text to send again, when the run ended before the agent read a message', () => {
+    const env = makeEnv();
+    handleAgentEvent({ type: 'structured_event', event: { type: 'user.steering.undelivered', runId: 'run:1', payload: { messages: ['also add a test'] } } } as Parameters<typeof handleAgentEvent>[0], env.deps, env.state);
+    const note = env.getSession().messages.find((m) => m.role === 'system');
+    expect(note?.content).toMatch(/ended before the agent read your message/);
+    expect(note?.content).toContain('> also add a test');
+  });
 });
+

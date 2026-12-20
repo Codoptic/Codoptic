@@ -98,10 +98,24 @@ export class AgentRuntime implements RuntimeHost {
     // Validation and repair take minutes. The run is registered for that time so Stop and steer reach it; they answered 404 "not
     // active" because only the first phase of a run was registered.
     const abort = registerRunAbort(request.runId);
+    let sessionId = '';
+    const tap: AgentRuntimeEmit = async (event) => {
+      if (event.type === 'structured_event' && !sessionId) sessionId = event.event.sessionId ?? '';
+      return emit(event);
+    };
     try {
-      return await resumeValidation(this, request, emit, composeAbortSignals(signal, abort.signal));
+      return await resumeValidation(this, request, tap, composeAbortSignals(signal, abort.signal));
     } finally {
       if (getRunAbortSignal(request.runId) === abort.signal) clearRunAbort(request.runId);
+      // A message typed during validation that the repair loop never read is reported, not dropped: the run ends and the queue is cleared.
+      const undelivered = takeUndeliveredSteer(request.runId);
+      if (undelivered.length && sessionId) {
+        const event = await this.events
+          .append(createAgentEvent({ type: 'user.steering.undelivered', projectId: request.projectName, sessionId, runId: request.runId, payload: { messages: undelivered } }))
+          .catch(() => null);
+        if (event) await Promise.resolve(emit({ type: 'structured_event', event })).catch(() => undefined);
+      }
+      clearSteerQueue(request.runId);
     }
   }
 

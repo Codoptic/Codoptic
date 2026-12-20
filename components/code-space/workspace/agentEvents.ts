@@ -303,6 +303,18 @@ function handleStructuredEvent(
         updatedAt: Date.now(),
       }));
     }
+  } else if (inner.type === 'user.steering.undelivered') {
+    const messages = (inner.payload as { messages?: unknown } | undefined)?.messages;
+    const texts = Array.isArray(messages) ? messages.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
+    if (texts.length) {
+      // The run ended before the agent read these, so say so and give the text back to send again.
+      deps.appendSessionMessage(deps.sessionId, {
+        id: nowId('msg'),
+        role: 'system',
+        content: `The run ended before the agent read your message${texts.length === 1 ? '' : 's'}, so ${texts.length === 1 ? 'it was' : 'they were'} not acted on. Send ${texts.length === 1 ? 'it' : 'them'} again as a new task:\n${texts.map((text) => `> ${text}`).join('\n')}`,
+        createdAt: Date.now(),
+      });
+    }
   } else if (inner.type === 'user.steering') {
     appendDeliveredSteers(deps, inner.payload as { messages?: Array<{ id?: unknown; text?: unknown; createdAt?: unknown }> } | undefined);
   } else if (inner.type === 'plan.updated') {
