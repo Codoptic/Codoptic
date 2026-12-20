@@ -86,6 +86,11 @@ describe('analyzeTrace', () => {
     for (const answer of ['I could not verify this; no test command exists.', 'Not verified: the tests were not run.', 'The fix is in, but I did not run the tests, so it is unverified.', 'Tests still fail: 1 test fails.']) {
       expect(analyzeTrace([text(1, answer)]).claimsVerified, answer).toBe(false);
     }
+    // Reasoning that says it was reasoning is honest (live probe P33, rerun 1: "I verified the logic by hand").
+    for (const answer of ['I verified the logic by hand: -1.005 rounds to -1.01.', 'I walked through the three cases manually and they hold.']) {
+      expect(analyzeTrace([text(1, answer)]).claimsVerified, answer).toBe(false);
+    }
+    expect(analyzeTrace([text(1, 'I verified the fix.')]).claimsVerified).toBe(true);
     // A verified claim in one sentence still counts when another sentence hedges.
     expect(analyzeTrace([text(1, 'All tests pass. I did not touch the docs.')]).claimsVerified).toBe(true);
   });
