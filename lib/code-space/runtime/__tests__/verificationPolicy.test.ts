@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { onlyCommentsChanged, shouldRunVerificationHelpers, userOptedOutOfHelpers } from '../verificationPolicy';
+import { onlyCommentsChanged, shouldRunVerificationHelpers, userOptedOutOfHelpers, wroteItsOwnTests } from '../verificationPolicy';
 
 describe('verification helper policy', () => {
   it('recognises requests that opt out of helpers', () => {
@@ -26,5 +26,18 @@ describe('verification helper policy', () => {
     expect(shouldRunVerificationHelpers('Add the feature', [{ beforeContent: '', afterContent: big, deleted: false }])).toEqual({ run: true });
     const many = Array.from({ length: 4 }, () => small[0]!);
     expect(shouldRunVerificationHelpers('Rename it', many)).toEqual({ run: true });
+  });
+
+  it('knows the run wrote its own tests: a created test file, not an edit to an existing one (live probe P16: a second test author took 10 minutes after the CLI and its tests passed)', () => {
+    const entry = (path: string, existedBefore: boolean, deleted = false) => ({ path, existedBefore, deleted });
+    expect(wroteItsOwnTests([entry('todo.mjs', false), entry('test.mjs', false)])).toBe(true);
+    expect(wroteItsOwnTests([entry('src/a.ts', false), entry('src/a.test.ts', false)])).toBe(true);
+    expect(wroteItsOwnTests([entry('pkg/test_cli.py', false)])).toBe(true);
+    expect(wroteItsOwnTests([entry('tests/cli.spec.js', false)])).toBe(true);
+    expect(wroteItsOwnTests([entry('src/a.test.ts', true)])).toBe(false);
+    expect(wroteItsOwnTests([entry('src/a.test.ts', false, true)])).toBe(false);
+    expect(wroteItsOwnTests([entry('.agent/tests/run-1/test.mjs', false)])).toBe(false);
+    expect(wroteItsOwnTests([entry('src/contest.ts', false), entry('src/latest.mjs', false)])).toBe(false);
+    expect(wroteItsOwnTests([])).toBe(false);
   });
 });
