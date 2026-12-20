@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { promises as fsPromises } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ToolCall } from '@/lib/agent/providers';
 import { POST as applyPatchRoute } from '@/app/api/code-space/patches/[patchId]/apply/route';
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
@@ -198,6 +199,29 @@ describe('PA-4: a revert runs the writable-target check', () => {
 
     expect(await readFile(outside, 'utf8')).toBe('outside original');
     expect(events).toContainEqual({ type: 'file.revert.failed', payload: expect.objectContaining({ path: 'link.txt' }) });
+  });
+});
+
+describe('QA2 F7: a revert replaces the file in one step and keeps its mode', () => {
+  it('writes through a temporary file and a rename, and an executable script stays executable', async () => {
+    const script = path.join(project, 'run.sh');
+    await writeFile(script, '#!/bin/sh\necho changed\n', 'utf8');
+    await chmod(script, 0o755);
+    const record = {
+      runId: 'run-f7', sessionId: 's', projectRoot: project, projectName: 'p', prompt: 'x', instructionPaths: [],
+      isGit: false, unifiedDiff: '', createdAt: 1,
+      files: [{ path: 'run.sh', beforeContent: '#!/bin/sh\necho original\n', afterContent: '#!/bin/sh\necho changed\n', deleted: false, existedBefore: true }],
+    } as PendingValidationRecord;
+    const rename = vi.spyOn(fsPromises, 'rename');
+    try {
+      await revertPendingChanges({} as RuntimeHost, record, (() => undefined) as unknown as AgentRuntimeEmit, async () => undefined);
+      expect(rename.mock.calls.some(([, to]) => String(to) === script)).toBe(true);
+    } finally {
+      rename.mockRestore();
+    }
+    expect(await readFile(script, 'utf8')).toBe('#!/bin/sh\necho original\n');
+    expect((await stat(script)).mode & 0o777).toBe(0o755);
+    expect((await readdir(project)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 });
 

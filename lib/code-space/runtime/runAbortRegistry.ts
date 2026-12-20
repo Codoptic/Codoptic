@@ -11,8 +11,14 @@ export function abortRun(runId: string, reason = 'Run cancelled.'): boolean {
   const controller = registry.get(runId);
   if (!controller) return false;
   if (!controller.signal.aborted) controller.abort(reason);
-  registry.delete(runId);
+  // The entry stays until the run clears it in its own `finally`, so a stream that attaches while the run is still writing its
+  // ending sees a run winding down, not one that vanished (QA2 F5). An aborted entry is not "live" to any caller that checks.
   return true;
+}
+
+/** True while a run has been told to stop but has not yet cleared its entry, so its ending may not be written. */
+export function isRunWindingDown(runId: string): boolean {
+  return registry.get(runId)?.signal.aborted === true;
 }
 
 export function getRunAbortSignal(runId: string): AbortSignal | undefined {

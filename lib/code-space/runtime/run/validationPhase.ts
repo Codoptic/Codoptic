@@ -46,6 +46,7 @@ import { TerminalRunner } from '../terminalRunner';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ToolBudget } from '../toolBudget';
+import { writeFileAtomic } from '../atomicWrite';
 import { createRunSpendMeter, type SpendMeter } from '../spendMeter';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { AgentRuntimeEmit, AgentRuntimeRequest, ResumeValidationRequest } from './schemas';
@@ -589,7 +590,10 @@ export async function revertPendingChanges(
       await assertWritableTarget(record.projectRoot, absolute, file.path);
       if (file.existedBefore) {
         await fs.mkdir(path.dirname(absolute), { recursive: true });
-        await fs.writeFile(absolute, file.beforeContent, 'utf8');
+        // Replaced in one step, so a reader (or a crash) never sees half a file; the mode is kept, since the rename
+        // would otherwise give the file the default one and drop an executable bit (QA2 F7).
+        const mode = await fs.stat(absolute).then((info) => info.mode & 0o777, () => undefined);
+        await writeFileAtomic(absolute, file.beforeContent, mode);
       } else {
         await fs.rm(absolute, { force: true });
       }

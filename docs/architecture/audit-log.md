@@ -822,3 +822,18 @@ Not done: QA2-01 to QA2-03 are name and option checks, so a program renamed by a
 | Search F2 | The validate-and-repair run after an approval had no spend meter and no mission, so its calls were never counted. | fixed: `resumeLoopOptions` gives it the run's meter and the session's mission, as a first run has, and refuses a mission with no meter. |
 
 Not done in this batch: the lock does not cover the SUMMARY.md view (a view only, rewritten on every update) or the first creation of the state folder by two processes at once (both create it, which is harmless). The lock is a file lock, so a state folder on a network share that does not honour `O_EXCL` is not protected.
+
+## QA pass 2, third batch: the reconnect and loop findings
+
+Source: `research_notes/QA pass 2/loop_reconnect.md`. Each has a test, written red first.
+
+| ID | Finding | Outcome |
+|---|---|---|
+| F2 | A non-numeric `Last-Event-ID` (`abc`, `1e9`, `2.5`, `NaN`, a number past the safe range) skipped the whole history and silenced the live stream, because `sequence > NaN` is never true. | fixed: `parseLastEventId` accepts only a whole safe non-negative number; anything else replays the whole history. |
+| F3 | A gateway that rejected `cache_control` stayed rejected for the life of one provider object, and a fresh object is built per call, so each model turn paid a failed 400 round trip and a log line. | fixed: rejections are recorded per endpoint for an hour and shared by every provider object; one notice per endpoint; the field is tried again after the hour; other endpoints are unaffected. The log text no longer says "from now on". |
+| F4 | A message sent while the run waited for an approval gave the page nothing to show. | fixed in the answer: the steer route returns `waitingForApproval: true`, and the queued-message list already shows the message until the agent reads it. Not done: the page does not yet turn that flag into the words "waiting for your approval first". |
+| F5 | Stop or an interrupt deleted the abort entry at once, so a stream that attached before the run wrote its ending recorded a false "the server restarted" failure. | fixed: the aborted entry stays until the run clears it in its own `finally`; the stream route reports no restart for a run winding down. Every route that checks the entry already treats an aborted one as not live. |
+| F6 | A restored approval's expiry was recomputed at each write from the current timeout setting. | fixed: a restored record keeps the expiry it was stored with. |
+| F7 | The revert wrote files in place, so a crash mid-revert could leave a truncated file. | fixed: the revert uses `writeFileAtomic`, keeping the file's mode (an executable script stays executable). |
+
+Not done: F1 (live output) and F8 are in the previous batch. A run that is winding down keeps its abort entry if the run's process dies before its `finally`; the next start of the server begins with an empty registry, so nothing is kept across a restart.

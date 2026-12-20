@@ -1,6 +1,6 @@
 import { getEventStore } from '@/lib/code-space/runtime';
 import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
-import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
+import { getRunAbortSignal, isRunWindingDown } from '@/lib/code-space/runtime/runAbortRegistry';
 import { attachClient } from '@/lib/code-space/runtime/runClients';
 
 export const runtime = 'nodejs';
@@ -20,7 +20,8 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
     return Response.json({ error: `Run not found: ${params.runId}` }, { status: 404 });
   }
   const last = events[events.length - 1];
-  if (!isLive && last && !TERMINAL.has(last.type)) {
+  // A run told to stop is still writing its ending: no restart is reported for it (QA2 F5).
+  if (!isLive && !isRunWindingDown(params.runId) && last && !TERMINAL.has(last.type)) {
     // A run the store already shows as finished or cancelled may not have written its last event yet (a Stop race).
     // That is not a restart, so it gets no ending from here (audit F15).
     const record = (await getCodeSpaceStore().read()).runs.find((run) => run.id === params.runId);

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -94,5 +94,28 @@ describe('parked approvals survive a restart (audit E1, E3)', () => {
     await expect(waitForApproval('tc-5', undefined, 5)).resolves.toBe('timeout');
     const file = JSON.parse(await readFile(path.join(stateDir, 'approvals', 'parked.json'), 'utf8')) as unknown[];
     expect(file).toEqual([]);
+  });
+});
+
+describe('a restored approval keeps the expiry it was stored with (QA2 F6)', () => {
+  it('is not dropped or extended when the timeout setting differs after the restart', async () => {
+    const now = Date.now();
+    const storedExpiry = now + 5 * 60 * 60_000;
+    await mkdir(path.join(stateDir, 'approvals'), { recursive: true });
+    await writeFile(
+      path.join(stateDir, 'approvals', 'parked.json'),
+      JSON.stringify([{ toolCallId: 'tc-old', runId: 'run-old', name: 'run_command', input: {}, createdAt: now - 2 * 60 * 60_000, expiresAt: storedExpiry }]),
+    );
+    const savedTimeout = process.env.CODE_SPACE_APPROVAL_TIMEOUT_MS;
+    process.env.CODE_SPACE_APPROVAL_TIMEOUT_MS = '900000'; // 15 minutes: createdAt + 15 min is long past
+    try {
+      restoreParkedApprovals(now);
+      expect(listRestoredApprovals().map((call) => call.toolCallId)).toEqual(['tc-old']);
+      const file = JSON.parse(await readFile(path.join(stateDir, 'approvals', 'parked.json'), 'utf8')) as Array<{ toolCallId: string; expiresAt: number }>;
+      expect(file.map((entry) => [entry.toolCallId, entry.expiresAt])).toEqual([['tc-old', storedExpiry]]);
+    } finally {
+      if (savedTimeout === undefined) delete process.env.CODE_SPACE_APPROVAL_TIMEOUT_MS;
+      else process.env.CODE_SPACE_APPROVAL_TIMEOUT_MS = savedTimeout;
+    }
   });
 });

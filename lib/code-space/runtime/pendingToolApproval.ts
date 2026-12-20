@@ -47,6 +47,8 @@ const parked = new Map<string, ParkedToolCall>();
  * listed but never answered: claimApprovalDecision refuses them.
  */
 const restored = new Map<string, ParkedToolCall>();
+/** The expiry each restored approval was stored with. */
+const restoredExpiry = new Map<string, number>();
 const early = new Map<string, ApprovalDecision>();
 const waiters = new Map<string, (decision: ApprovalOutcome) => void>();
 const sessionApprovals = new Set<string>();
@@ -65,9 +67,14 @@ function approvalsFile(): string {
  */
 function persistParked(now = Date.now()): void {
   if (process.env.VITEST && !process.env.CODOPTIC_STATE_DIR) return;
-  const entries = [...parked.values(), ...restored.values()]
+  const entries = [
+    // A live call expires by the current setting. A restored one keeps the expiry it was written with: a changed timeout
+    // setting after a restart must neither drop nor extend a record whose run is gone (QA2 F6).
+    ...[...parked.values()].map((call) => ({ call, expiresAt: call.createdAt + (approvalTimeoutMs() || RESTORED_RETENTION_MS) })),
+    ...[...restored.values()].map((call) => ({ call, expiresAt: restoredExpiry.get(call.toolCallId) ?? call.createdAt + RESTORED_RETENTION_MS })),
+  ]
     // The file is a record, never executed, so secret-shaped values are scrubbed before it is written (audit E1).
-    .map((call) => ({ ...call, input: redactSecretsDeep(call.input) as Record<string, unknown>, expiresAt: call.createdAt + (approvalTimeoutMs() || RESTORED_RETENTION_MS) }))
+    .map(({ call, expiresAt }) => ({ ...call, input: redactSecretsDeep(call.input) as Record<string, unknown>, expiresAt }))
     .filter((entry) => entry.expiresAt > now);
   const file = approvalsFile();
   mkdirSync(path.dirname(file), { recursive: true });
@@ -97,6 +104,7 @@ export function restoreParkedApprovals(now = Date.now()): ParkedToolCall[] {
   for (const entry of entries) {
     if (typeof entry.toolCallId !== 'string' || typeof entry.expiresAt !== 'number' || entry.expiresAt <= now) continue;
     restored.set(entry.toolCallId, entry);
+    restoredExpiry.set(entry.toolCallId, entry.expiresAt);
   }
   persistParked(now);
   return [...restored.values()];
@@ -261,6 +269,7 @@ export function resolveApproval(toolCallId: string, decision: ApprovalDecision):
 export function resetPendingApprovals(): void {
   parked.clear();
   restored.clear();
+  restoredExpiry.clear();
   early.clear();
   waiters.clear();
   sessionApprovals.clear();

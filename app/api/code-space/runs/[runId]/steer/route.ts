@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { enqueueSteer, listQueuedSteer } from '@/lib/code-space/runtime/steerQueue';
+import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { getEventStore } from '@/lib/code-space/runtime';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
@@ -27,7 +28,10 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   const message = enqueueSteer(params.runId, parsed.data.text, parsed.data.mode);
   if (parsed.data.mode === 'interrupt') abortRun(params.runId, parsed.data.text);
   await getEventStore().emit({ type: 'user.steering', runId: params.runId, payload: message });
-  return NextResponse.json({ message });
+  // The run reads its queue between turns, and a call waiting for an approval holds the run: say so, so the page can tell the
+  // person the message is queued behind that question and is not being ignored (QA2 F4).
+  const waitingForApproval = listParkedToolCalls(params.runId).length > 0;
+  return NextResponse.json(waitingForApproval ? { message, waitingForApproval } : { message });
 }
 
 /** The messages this run has not read yet, so the page can show them and let the person edit or remove one. */

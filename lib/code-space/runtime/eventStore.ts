@@ -129,6 +129,16 @@ export async function lastSequenceInFile(filePath: string): Promise<number> {
   }
 }
 
+/**
+ * The sequence number a client says it has seen. Anything that is not a whole, safe, non-negative number replays the whole
+ * history: `Number('abc')` is NaN and `sequence > NaN` is never true, so a bad header used to skip everything the client missed.
+ */
+export function parseLastEventId(value: string | undefined | null): number {
+  if (!value || !/^\d{1,15}$/.test(value.trim())) return 0;
+  const number = Number(value.trim());
+  return Number.isSafeInteger(number) ? number : 0;
+}
+
 /** Runs whose last sequence number is kept in memory. */
 const SEQUENCE_CACHE_RUNS = 256;
 
@@ -236,7 +246,7 @@ export class JsonlEventStore implements EventStore {
             unsubscribe();
           }
         };
-        const lastSequence = lastEventId ? Number(lastEventId) : 0;
+        const lastSequence = parseLastEventId(lastEventId);
         // Subscribe before reading history, and hold live events until the history is sent. An event
         // appended while the history loads used to fall between the two and never reach the client (CL-4).
         const waiting: StoredAgentEvent[] = [];

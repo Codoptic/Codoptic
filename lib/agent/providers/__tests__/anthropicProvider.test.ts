@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
-import { AnthropicProvider } from '../anthropic';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AnthropicProvider, CACHE_REJECTION_MS, resetPromptCachingRejections } from '../anthropic';
 import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent } from '../types';
 
 interface Seen {
@@ -457,5 +457,71 @@ describe('AnthropicProvider prompt caching (audit R9)', () => {
       if (before === undefined) delete process.env.CODE_SPACE_PROMPT_CACHING;
       else process.env.CODE_SPACE_PROMPT_CACHING = before;
     }
+  });
+});
+
+describe('a gateway that rejects cache_control is remembered per endpoint (QA2 F3)', () => {
+  beforeEach(() => resetPromptCachingRejections());
+  afterEach(() => {
+    resetPromptCachingRejections();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const rejection = Object.assign(new Error('400 Extra inputs are not permitted: system.0.cache_control'), { status: 400 });
+  const params: ChatWithToolsParams = {
+    model: 'claude-test',
+    messages: [{ role: 'system', content: 'You are an agent.' }, { role: 'user', content: 'hi' }],
+    tools: [{ name: 'read_file', description: 'Read a file', inputSchema: { type: 'object', properties: {} } }] as ChatWithToolsParams['tools'],
+  };
+
+  function withEndpoint(endpoint: string, bodies: Array<Record<string, unknown>>, rejects = true): AnthropicProvider {
+    const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint });
+    (provider as unknown as { client: unknown }).client = {
+      messages: {
+        create: async (body: Record<string, unknown>) => {
+          bodies.push(JSON.parse(JSON.stringify(body)));
+          if (rejects && JSON.stringify(body).includes('cache_control')) throw rejection;
+          return EMPTY_RESPONSE;
+        },
+      },
+    };
+    return provider;
+  }
+
+  it('a new provider object for the same endpoint sends no cache field, so there is no failed round trip per call', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const first: Array<Record<string, unknown>> = [];
+    await withEndpoint('https://gw-a.example.test/v1', first).chatWithTools(params);
+    expect(first).toHaveLength(2); // the rejected call, then the retry without the field
+    const second: Array<Record<string, unknown>> = [];
+    await withEndpoint('https://gw-a.example.test/v1', second).chatWithTools(params);
+    expect(second).toHaveLength(1);
+    expect(JSON.stringify(second[0])).not.toContain('cache_control');
+    await withEndpoint('https://gw-a.example.test/v1', []).chatWithTools(params);
+    expect(warn).toHaveBeenCalledTimes(1); // one notice for the endpoint, not one per call
+  });
+
+  it('does not switch caching off for a different endpoint', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await withEndpoint('https://gw-a.example.test/v1', []).chatWithTools(params);
+    const other: Array<Record<string, unknown>> = [];
+    await withEndpoint('https://gw-b.example.test/v1', other, false).chatWithTools(params);
+    expect(JSON.stringify(other[0])).toContain('cache_control');
+  });
+
+  it('tries the field again after the retention time, on the same provider object', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    const bodies: Array<Record<string, unknown>> = [];
+    const provider = withEndpoint('https://gw-c.example.test/v1', bodies);
+    await provider.chatWithTools(params);
+    bodies.length = 0;
+    await provider.chatWithTools(params);
+    expect(JSON.stringify(bodies[0])).not.toContain('cache_control');
+    vi.advanceTimersByTime(CACHE_REJECTION_MS + 1_000);
+    bodies.length = 0;
+    await provider.chatWithTools(params).catch(() => undefined);
+    expect(JSON.stringify(bodies[0])).toContain('cache_control');
   });
 });

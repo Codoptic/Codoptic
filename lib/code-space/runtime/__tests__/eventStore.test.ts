@@ -208,3 +208,17 @@ describe('event store reads past a truncated line (audit CL-6)', () => {
     }
   });
 });
+
+describe('a Last-Event-ID that is not a sequence number (QA2 F2)', () => {
+  // Number('abc') is NaN, and `sequence > NaN` is false: the whole history was skipped and the client got nothing it had missed.
+  it.each(['abc', '', '-3', '1e9', '2.5', ' ', 'NaN', 'Infinity', '9007199254740993'])('replays the whole history for %j', async (value) => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-code-space-events-'));
+    const store = new JsonlEventStore(tmpDir);
+    await store.append(createAgentEvent({ type: 'run.created', runId: 'run-bad-id', payload: { index: 1 } }));
+    await store.append(createAgentEvent({ type: 'run.started', runId: 'run-bad-id', payload: { index: 2 } }));
+    const reader = store.stream('run-bad-id', undefined, value).getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain('"index":1');
+    await reader.cancel();
+  });
+});

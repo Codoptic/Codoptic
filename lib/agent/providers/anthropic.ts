@@ -26,6 +26,33 @@ export function promptCachingEnabled(_endpoint: string | undefined, env: Record<
   return !(forced === 'off' || forced === '0' || forced === 'false');
 }
 
+/** How long an endpoint that rejected cache_control is left without it before the field is tried again. */
+export const CACHE_REJECTION_MS = 60 * 60_000;
+/** Endpoints that rejected cache_control, and when. Per endpoint and shared by every provider object (a fresh one is built per call). */
+const cacheRejections = new Map<string, number>();
+const endpointKey = (endpoint: string | undefined) => endpoint ?? 'default';
+
+/** Forgets every recorded rejection. For tests. */
+export function resetPromptCachingRejections(): void {
+  cacheRejections.clear();
+}
+
+function cachingAllowed(endpoint: string | undefined, now = Date.now()): boolean {
+  if (!promptCachingEnabled(endpoint)) return false;
+  const at = cacheRejections.get(endpointKey(endpoint));
+  if (at === undefined) return true;
+  if (now - at < CACHE_REJECTION_MS) return false;
+  cacheRejections.delete(endpointKey(endpoint));
+  return true;
+}
+
+function recordCacheRejection(endpoint: string | undefined, now = Date.now()): void {
+  const key = endpointKey(endpoint);
+  // One notice per endpoint, not one per call.
+  if (!cacheRejections.has(key)) console.warn(`[anthropic] ${key} rejected cache_control; prompt caching is off for that endpoint for an hour.`);
+  cacheRejections.set(key, now);
+}
+
 /** True when a 400 says the endpoint does not accept cache_control, so the same call may be retried without it. */
 export function isCacheControlRejection(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -55,11 +82,15 @@ const REJECTS_THE_FIELD = new RegExp(
 export class AnthropicProvider implements Provider {
   id = 'anthropic' as const;
   private client: Anthropic;
-  /** Prompt caching is an Anthropic API feature; an arbitrary compatible endpoint may reject the field. */
-  private promptCaching: boolean;
+  private readonly endpoint: string | undefined;
+
+  /** Prompt caching is an Anthropic API feature; an arbitrary compatible endpoint may reject the field. Judged per call. */
+  private get promptCaching(): boolean {
+    return cachingAllowed(this.endpoint);
+  }
 
   constructor(cfg: ProviderConfig) {
-    this.promptCaching = promptCachingEnabled(cfg.endpoint);
+    this.endpoint = cfg.endpoint;
     this.client = new Anthropic({ apiKey: cfg.apiKey, baseURL: cfg.endpoint, maxRetries: 0, timeout: SDK_TIMEOUT_MS });
   }
 
@@ -144,8 +175,7 @@ export class AnthropicProvider implements Provider {
     } catch (error) {
       if (!this.promptCaching || !isCacheControlRejection(error)) throw error;
       // The endpoint does not take cache_control: stop sending it, and answer this call without it.
-      this.promptCaching = false;
-      console.warn('[anthropic] the endpoint rejected cache_control; prompt caching is off for this provider from now on.');
+      recordCacheRejection(this.endpoint);
       res = await this.client.messages.create(this.toolsBody(params, false), { signal: params.signal });
     }
 
@@ -183,8 +213,7 @@ export class AnthropicProvider implements Provider {
         first = await iterator.next();
       } catch (error) {
         if (!isCacheControlRejection(error)) throw error;
-        this.promptCaching = false;
-        console.warn('[anthropic] the endpoint rejected cache_control; prompt caching is off for this provider from now on.');
+        recordCacheRejection(this.endpoint);
         yield* this.streamTools(params, false);
         return;
       }

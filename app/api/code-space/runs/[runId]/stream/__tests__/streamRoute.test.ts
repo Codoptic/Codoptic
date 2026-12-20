@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
 import { getEventStore } from '@/lib/code-space/runtime/eventStore';
+import { abortRun, clearRunAbort, registerRunAbort } from '@/lib/code-space/runtime/runAbortRegistry';
 import { GET } from '../route';
 
 // Long-horizon audit, group C (F15): a run that has just finished or been cancelled must not be reported as
@@ -52,5 +53,31 @@ describe('run stream after a stop race (audit F15)', () => {
     await callRoute('run-orphan');
     const types = (await getEventStore().list('run-orphan')).map((event) => event.type);
     expect(types).toContain('run.failed');
+  });
+});
+
+describe('a run that is winding down after Stop or an interrupt (QA2 F5)', () => {
+  // abortRun used to delete the registry entry at once. Until the run wrote its own ending, a stream that attached saw "no live
+  // run, no ending" and wrote a false "the server restarted" failure before the real run.cancelled.
+  it('does not report a restart while the aborted run has not finished writing its ending', async () => {
+    await openRun('run-winding', 'running');
+    registerRunAbort('run-winding');
+    abortRun('run-winding', 'Run cancelled.');
+    try {
+      await callRoute('run-winding');
+      const types = (await getEventStore().list('run-winding')).map((event) => event.type);
+      expect(types).not.toContain('run.failed');
+    } finally {
+      clearRunAbort('run-winding');
+    }
+  });
+
+  it('reports a restart once the run has cleared its entry without an ending', async () => {
+    await openRun('run-cleared', 'running');
+    registerRunAbort('run-cleared');
+    abortRun('run-cleared', 'Run cancelled.');
+    clearRunAbort('run-cleared');
+    await callRoute('run-cleared');
+    expect((await getEventStore().list('run-cleared')).map((event) => event.type)).toContain('run.failed');
   });
 });
