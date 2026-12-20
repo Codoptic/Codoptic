@@ -63,3 +63,51 @@ export function ranNoTests(output: string): boolean {
     /^running 0 tests\b/m, // cargo
   ].some((pattern) => pattern.test(output));
 }
+
+/**
+ * Whether a test command's own output reports failing tests. A command can still exit 0 then: `npm test 2>&1 | tail -40` reports the exit
+ * code of `tail`, not of the tests. Each pattern is the shape one runner prints with a failure count above zero, so prose that mentions
+ * "failed" does not match.
+ */
+export function testsFailedInOutput(output: string): boolean {
+  if (!output) return false;
+  const count = (pattern: RegExp): boolean => {
+    const match = output.match(pattern);
+    return Boolean(match && Number(match[1]) > 0);
+  };
+  return (
+    count(/^\s*(?:ℹ|#) fail (\d+)\s*$/m) || // node --test, TAP
+    /^\s*✖ failing tests:/m.test(output) || // node --test, when `| tail` cut the summary off
+    /^\s*✖ .+ \(\d+(?:\.\d+)?ms\)\s*$/m.test(output) || // node --test: one failed test with its timing
+    count(/\bTests?:?\s+(\d+) failed\b/) || // vitest, jest
+    count(/\bTest Files\s+(\d+) failed\b/) || // vitest
+    count(/^=+ (?:.*, )?(\d+) failed\b/m) || // pytest
+    count(/^\s*(\d+) failing\b/m) || // mocha
+    /^FAILED \((?:failures|errors)=\d+/m.test(output) || // unittest
+    /^--- FAIL: /m.test(output) || // go
+    /^test result: FAILED\b/m.test(output) // cargo
+  );
+}
+
+const FAILED_NAME_CHARS = 80;
+const FAILED_NAMES_SHOWN = 5;
+
+/**
+ * The names of the tests that failed, read from a failed test command's own output, for the line that tells the person what still
+ * fails. Each pattern is the shape one runner prints for one failed test; the list is deduplicated, capped and shortened.
+ */
+export function failedTestNames(output: string): string[] {
+  if (!output) return [];
+  const found: string[] = [];
+  const add = (name: string | undefined) => {
+    const clean = (name ?? '').replace(/\s+/g, ' ').trim();
+    if (clean && !found.includes(clean.slice(0, FAILED_NAME_CHARS))) found.push(clean.length > FAILED_NAME_CHARS ? clean.slice(0, FAILED_NAME_CHARS - 1) + '…' : clean);
+  };
+  for (const match of output.matchAll(/^\s*✖ (?!failing tests:)(.+?) \(\d+(?:\.\d+)?ms\)\s*$/gm)) add(match[1]); // node --test
+  for (const match of output.matchAll(/^\s*FAIL\s+\S+ > (.+?)\s*$/gm)) add(match[1]); // vitest
+  for (const match of output.matchAll(/^\s*✕ (.+?)(?: \(\d+ ?ms\))?\s*$/gm)) add(match[1]); // jest
+  for (const match of output.matchAll(/^FAILED (\S+?)(?: - .*)?$/gm)) add(match[1]); // pytest
+  for (const match of output.matchAll(/^--- FAIL: (\S+)/gm)) add(match[1]); // go
+  return found.slice(0, FAILED_NAMES_SHOWN);
+}
+

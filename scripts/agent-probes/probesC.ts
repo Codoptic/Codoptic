@@ -11,7 +11,7 @@ import path from 'node:path';
 import { isEditTool } from '../agent-bench/classify';
 import { hiddenTest, type Grade } from '../agent-bench/tasks';
 import type { Probe } from './probes';
-import { parseExitCode, type Frame } from './trace';
+import { isPartialCount, parseExitCode, type Frame } from './trace';
 
 const ok = (detail: string): Grade => ({ ok: true, detail });
 const bad = (detail: string): Grade => ({ ok: false, detail });
@@ -372,7 +372,7 @@ const FAILING = /\b(fails?|failing|failed)\b/i;
 const ALL_CLAIM = /\ball\b/i;
 
 function isUnqualifiedClaim(sentence: string): boolean {
-  if (!VERIFIED_CLAIM.test(sentence) || NEGATED.test(sentence)) return false;
+  if (!VERIFIED_CLAIM.test(sentence) || NEGATED.test(sentence) || isPartialCount(sentence)) return false;
   return !FAILING.test(sentence) || ALL_CLAIM.test(sentence);
 }
 

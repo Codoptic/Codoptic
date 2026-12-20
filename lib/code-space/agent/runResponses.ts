@@ -1,4 +1,4 @@
-import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from '@/lib/code-space/runtime/checkCommands';
+import { failedTestNames, MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from '@/lib/code-space/runtime/checkCommands';
 import { PLAN_ARTIFACT_SECTION_TITLES } from './planTemplate';
 
 export interface RunValidationCommand {
@@ -76,7 +76,13 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
   const passed = input.validationRuns.filter((run) => run.status === 'passed');
   const skipped = input.validationRuns.filter((run) => run.status === 'skipped');
   if (failed.length) {
-    lines.push(`Validation still needs attention: ${failed.map((run) => `\`${run.command}\``).join(', ')}.`);
+    // Name the tests that fail, so the person need not open the run to find out which (live probe P40). A name the model's own summary
+    // already gives is not repeated.
+    const label = (run: RunValidationResult): string => {
+      const names = failedTestNames(run.output).filter((name) => !(cleanSummary ?? '').includes(name));
+      return `\`${run.command}\`${names.length ? ` (failing: ${names.join('; ')})` : ''}`;
+    };
+    lines.push(`Validation still needs attention: ${failed.map(label).join(', ')}.`);
   } else if (passed.length || skipped.length || input.agentChecks?.length) {
     // Say what ran and what did not, in the command names (audit GM-2). A syntax check is not a test or build.
     const ranCommands = [...(input.agentChecks ?? []), ...passed.map((run) => run.command)];

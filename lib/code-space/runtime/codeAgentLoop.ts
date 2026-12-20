@@ -9,7 +9,7 @@ import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { CompletionEvidence, isValidationCommand } from './completionEvidence';
-import { isRecognisedCheckCommand, ranNoTests } from './checkCommands';
+import { isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
@@ -905,7 +905,11 @@ export class CodeAgentLoop {
           }
         }
 
-        if (!repeatBlocked && !result.isError) {
+        // `npm test 2>&1 | tail -40` exits 0 whatever the tests did, because the pipe reports tail's exit code. When the output of a
+        // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
+        const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
+        if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
+        if (!repeatBlocked && !result.isError && !maskedFailure) {
           if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
           else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
             this.evidence.noteValidationPassed();
