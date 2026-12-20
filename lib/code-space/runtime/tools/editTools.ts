@@ -1,4 +1,5 @@
 import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
+import { isAgentScratchPath, looksLikeScratchFile, scratchFileMessage } from '../agentScratch';
 import {
   applyGroupedEditBlocks,
   validateSyntaxLightweight,
@@ -212,7 +213,7 @@ export function windowAroundChange(filePath: string, after: string, before: stri
 }
 
 export function writeThisMode(applyToDisk: boolean, filePath: string): PatchHistoryEntry['mode'] {
-  if (filePath.startsWith('.agent/tests/')) return 'repaired';
+  if (filePath.startsWith('.agent/tests/') || isAgentScratchPath(filePath)) return 'repaired';
   return applyToDisk ? 'applied' : 'proposed';
 }
 
@@ -314,6 +315,15 @@ export async function editFile(
       !ctx.writeAllowlist.some((allowed) => isUnderPath(filePath, allowed))
     ) {
       return { content: `Write allowlist rejected ${filePath}.`, isError: true, recoverable: true };
+    }
+    // A throwaway check (verify-subtract.ts at the root) goes under .agent/scratch/, not into the project as a change.
+    if (
+      edits.some((edit) => normalizeContextPath(edit.path) === filePath && edit.search === '') &&
+      looksLikeScratchFile(filePath, ctx.userRequest) &&
+      !ctx.proposedLedger.has(filePath) &&
+      !(await workspaceFileExists(ctx.root, filePath))
+    ) {
+      return { content: scratchFileMessage(filePath), isError: true, recoverable: true };
     }
     const proposed = ctx.proposedLedger.get(filePath);
     if (proposed) {
@@ -598,6 +608,15 @@ export async function editFile(
     }
 
     clearEditFailures(ctx, normalized);
+
+    if (isAgentScratchPath(normalized)) {
+      // Written to disk for the run's own use, but not a project change: no ledger entry, patch card or review.
+      (ctx.scratchFiles ??= new Set()).add(normalized);
+      ctx.readHashes ??= new Map();
+      ctx.readHashes.set(normalized, hashContent(preview.afterContent));
+      applied.push(normalized);
+      continue;
+    }
 
     const existing = ctx.ledger.get(normalized);
     const original = existing ? existing.beforeContent : preview.beforeContent;

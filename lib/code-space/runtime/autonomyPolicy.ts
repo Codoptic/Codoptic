@@ -12,7 +12,7 @@ export const SUGGEST_ONLY_PROPOSE_REGISTRY_TOOLS = new Set([
 ]);
 
 /** Paths edit_file may write to disk even under suggest_only (ephemeral agent artifacts). */
-export const SUGGEST_ONLY_SELECTIVE_WRITE_PREFIXES = ['.agent/tests'];
+export const SUGGEST_ONLY_SELECTIVE_WRITE_PREFIXES = ['.agent/tests', '.agent/scratch'];
 
 export function isSuggestOnlyProposeRegistryTool(name: string): boolean {
   return SUGGEST_ONLY_PROPOSE_REGISTRY_TOOLS.has(name);

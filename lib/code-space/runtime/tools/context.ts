@@ -152,6 +152,10 @@ export interface CodeAgentContext {
   persistWorkGraph?: (packages: import('../agentOrchestrator').WorkPackage[]) => Promise<string>;
   writeAllowlist?: string[];
   frozenTestRoots?: string[];
+  /** The person's request for this run, as typed. A new file it names is never refused as a throwaway check. */
+  userRequest?: string;
+  /** Throwaway files this run wrote under .agent/scratch/ (shared with its helpers); deleted when the run ends. */
+  scratchFiles?: Set<string>;
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;

@@ -30,6 +30,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { TodoBoard } from '../todoBoard';
 import { runFolderName } from '../runFolderName';
+import { removeScratchFiles } from '../agentScratch';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadUserHooks } from '../userHooks';
 import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
@@ -277,6 +278,8 @@ async function runCode(
     todoBoard: await TodoBoard.forSession(root, request.sessionId, runId),
     permissionMode: 'code',
     frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
+    userRequest: prompt,
+    scratchFiles: new Set<string>(),
     spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),
     planSnapshotHash: createHash('sha256')
@@ -398,6 +401,7 @@ async function runCode(
   // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
   holder.cleanup = async () => {
     await removeRunTestScripts(root, runId);
+    await removeScratchFiles(root, ctx.scratchFiles ?? []);
     await runMcp.manager.close();
   };
   const mcpNames = runMcp.manager.toolSpecs().map((spec) => spec.name);

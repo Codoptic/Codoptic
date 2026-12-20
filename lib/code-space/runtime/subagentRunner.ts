@@ -267,6 +267,9 @@ export class SubagentRunner {
       writeAllowlist: role === 'test-writer' ? ['.agent/tests/'] : undefined,
       // Every helper inherits the frozen test roots; the edit check decides what each may do in them (audit H-04).
       frozenTestRoots: this.parentCtx.frozenTestRoots,
+      // A helper's scratch files are the run's, so the run's cleanup deletes them; the request decides what counts as asked for.
+      userRequest: this.parentCtx.userRequest,
+      scratchFiles: this.parentCtx.scratchFiles,
       // The role's tool list is enforced at dispatch, not only offered to the model (audit M1, T-S4).
       allowedToolNames: new Set(tools.map((spec) => spec.name)),
       // Helpers' mutations count against the parent's budget as they happen, not when the helper returns (audit M2).
