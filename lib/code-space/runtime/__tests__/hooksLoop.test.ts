@@ -166,3 +166,37 @@ describe('Stop in the loop', () => {
     expect(runtime.some(([type]) => type === 'hook.stop_blocked')).toBe(false);
   });
 });
+
+describe('SubagentStop in the loop', () => {
+  it('sends a helper back to work with the reason, then lets it finish; the cap and the event name are the helper\'s own', async () => {
+    const runtime: Array<[string, unknown]> = [];
+    const flag = path.join(tmpDir, 'helper-ok');
+    const ctx = await context({ SubagentStop: [{ command: `test -f ${flag} || { echo "write the helper-ok file first" >&2; exit 2; }` }] }, runtime);
+    (ctx as { isSubagent?: boolean }).isSubagent = true;
+    mockedTurn
+      .mockResolvedValueOnce(done('t1', 'Helper done early.'))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't2', name: 'create_files', input: { files: [{ path: 'helper-ok', content: 'x' }] } }] }))
+      .mockResolvedValueOnce(done('t3', 'Helper done for real.'));
+    const { result } = await run(ctx);
+    expect(result.completed).toBe(true);
+    expect(result.summary).toBe('Helper done for real.');
+    const blocked = runtime.filter(([type]) => type === 'hook.stop_blocked');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.[1]).toMatchObject({ event: 'SubagentStop' });
+  });
+
+  it('is not run for the main run, which has its own Stop event, and stops blocking after three tries', async () => {
+    const runtime: Array<[string, unknown]> = [];
+    const mainRun = await context({ SubagentStop: [{ command: 'exit 2' }] }, runtime);
+    mockedTurn.mockResolvedValueOnce(done('m1'));
+    expect((await run(mainRun)).result.completed).toBe(true);
+    expect(runtime.some(([type]) => type === 'hook.stop_blocked')).toBe(false);
+
+    const helper = await context({ SubagentStop: [{ command: 'echo "never satisfied" >&2; exit 2' }] }, runtime);
+    (helper as { isSubagent?: boolean }).isSubagent = true;
+    for (let i = 1; i <= 5; i += 1) mockedTurn.mockResolvedValueOnce(done(`h${i}`));
+    expect((await run(helper)).result.completed).toBe(true);
+    expect(runtime.filter(([type]) => type === 'hook.stop_blocked')).toHaveLength(3);
+  });
+});
+

@@ -27,7 +27,7 @@ import { canonicalJson } from './pendingToolApproval';
 import { isHookTrusted } from './workspaceTrust';
 import { safeReadTextFile } from './repoMap';
 
-export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit', 'SessionStart'] as const;
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SubagentStop'] as const;
 export type UserHookEvent = (typeof HOOK_EVENTS)[number];
 
 export interface UserHookDecision {
@@ -60,7 +60,7 @@ export interface UserHooksConfig {
  * The events the file declares that this version does not run. They are reported to the user at the start of a run,
  * so a configured guard that never runs is visible, not silent (audit H-01).
  */
-const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'SessionStart', 'PreCompact'];
+const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'SessionStart', 'PreCompact', 'SubagentStop'];
 export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
   return HOOK_EVENTS.filter((event) => !RUN_EVENTS.includes(event) && (config.hooks?.[event]?.length ?? 0) > 0);
 }
@@ -501,26 +501,27 @@ export async function runStopHooks(
   config: UserHooksConfig | undefined,
   call: { root: string; runId: string; summary: string; success: boolean; stopHookActive: boolean },
   opts: { timeoutMs?: number } = {},
+  event: 'Stop' | 'SubagentStop' = 'Stop',
 ): Promise<StopHookResult> {
-  const found = await hooksToRun(config, 'Stop', call.root, null);
+  const found = await hooksToRun(config, event, call.root, null);
   if (!found) return { block: false };
-  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('Stop')}; they did not run.` };
-  const input = capStdin('Stop', { summary: call.summary.slice(0, 4_000), success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId }, { summary: '', success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId });
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE(event)}; they did not run.` };
+  const input = capStdin(event, { summary: call.summary.slice(0, 4_000), success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId }, { summary: '', success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId });
   const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
   const notices: string[] = [];
   for (const entry of found.entries) {
-    const result = await runShell(entry.command, call.root, input, timeoutMs, 'Stop');
+    const result = await runShell(entry.command, call.root, input, timeoutMs, event);
     if (result.timedOut) {
-      notices.push(`Stop hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this run.`);
+      notices.push(`${event} hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this run.`);
     } else if (result.error) {
-      notices.push(`Stop hook could not start (${cleanText(result.error)}), so it did not check this run.`);
+      notices.push(`${event} hook could not start (${cleanText(result.error)}), so it did not check this run.`);
     } else if (result.code === 0) {
       const decision = parseHookDecision(result.stdout);
-      if (decision?.decision === 'block') return { block: true, reason: decision.reason ?? 'A Stop hook sent this run back to work.' };
+      if (decision?.decision === 'block') return { block: true, reason: decision.reason ?? `A ${event} hook sent this run back to work.` };
     } else if (result.code === 2) {
-      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A Stop hook sent this run back to work.' };
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || `A ${event} hook sent this run back to work.` };
     } else {
-      notices.push(`Stop hook exited with code ${result.code ?? 'unknown'}, so it did not check this run.`);
+      notices.push(`${event} hook exited with code ${result.code ?? 'unknown'}, so it did not check this run.`);
     }
   }
   return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };

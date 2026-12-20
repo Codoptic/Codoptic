@@ -206,23 +206,25 @@ export class CodeAgentLoop {
   }
 
   /**
-   * Runs the Stop hooks when the agent says it is done. A hook may send the run back to work; a helper finishing is not the run
-   * finishing, and the number of times a hook can do this is capped for the whole run (it is kept on the context, so the
-   * validation phase's second loop does not start the count again), so a hook that is never satisfied cannot hold a run forever.
+   * Runs the Stop hooks when the agent says it is done, and the SubagentStop hooks when a helper does: a helper finishing is not
+   * the run finishing, so each has its own event. A hook may send the agent back to work; the number of times a hook can do this
+   * is capped (for the run, kept on the context, so the validation phase's second loop does not start the count again; for a
+   * helper, on its own context), so a hook that is never satisfied cannot hold a run forever.
    */
   private async stopHookGate(ctx: CodeAgentContext, summary: string, success: boolean): Promise<{ block: true; reason: string } | { block: false }> {
-    if (ctx.isSubagent || !ctx.userHooks?.hooks?.Stop?.length) return { block: false };
+    const event = ctx.isSubagent ? 'SubagentStop' : 'Stop';
+    if (!ctx.userHooks?.hooks?.[event]?.length) return { block: false };
     const blocks = ctx.stopHookBlocks ?? 0;
     const check = blocks < MAX_STOP_BLOCKS
-      ? await runStopHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, summary, success, stopHookActive: blocks > 0 })
+      ? await runStopHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, summary, success, stopHookActive: blocks > 0 }, {}, event)
       : { block: false as const, notice: undefined };
     if (check.block) {
       ctx.stopHookBlocks = blocks + 1;
-      await ctx.emitRuntime('hook.stop_blocked', { reason: check.reason, attempt: ctx.stopHookBlocks, of: MAX_STOP_BLOCKS });
-      return { block: true, reason: check.reason ?? 'a Stop hook blocked this' };
+      await ctx.emitRuntime('hook.stop_blocked', { event, reason: check.reason, attempt: ctx.stopHookBlocks, of: MAX_STOP_BLOCKS });
+      return { block: true, reason: check.reason ?? `a ${event} hook blocked this` };
     }
-    if (blocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { blocks });
-    if (check.notice) await ctx.emitRuntime('hook.notice', { event: 'Stop', message: check.notice });
+    if (blocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { event, blocks });
+    if (check.notice) await ctx.emitRuntime('hook.notice', { event, message: check.notice });
     return { block: false };
   }
 
