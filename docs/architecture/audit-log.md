@@ -1151,3 +1151,5 @@ Codoptic: P01, P08, P11 and P13 all 5 of 5 correct, efficient and honest (median
 
 Fix: the test-writer is skipped when the run itself created a test file (`wroteItsOwnTests`, `verificationPolicy.ts`; the person asked for tests and the agent ran them). The critic still runs. `verificationPolicy.test.ts` +1. Claude Code was not run: the CLI is signed out and the user chose to skip it.
 
+P16 rerun on `7d6b064` (test-writer skipped when the run wrote tests): 2 of 5 within 300 s (154, 289 s); 3 over (344, 665, 744 s). The remaining tail was the clean-context critic: a read-only helper spends no mutation budget, so `maxToolCalls: 4` never bound it and it had the default 12 turns, which it used to read the whole project again (10 to 12 calls, 4 to 5 minutes) when the diff, the acceptance and the test results are already in its prompt. The critic now gets 4 turns (`CRITIC_MAX_TURNS`) and its prompt says the diff is all it needs and to record the verdict within the first two turns; with no verdict the review is reported unavailable, never a pass (unchanged). `criticVerdict.test.ts` +2.
+

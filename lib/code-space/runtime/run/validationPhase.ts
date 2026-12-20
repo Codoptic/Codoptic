@@ -20,7 +20,7 @@ import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, CRITIC_MAX_TURNS, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -198,6 +198,7 @@ export async function runValidationPhase(
         task: criticPrompt,
         readOnly: true,
         maxToolCalls: 4,
+        maxTurns: CRITIC_MAX_TURNS,
       });
       const criticVerdict = verdictOf(critic.verdict);
       if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
