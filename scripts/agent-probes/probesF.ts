@@ -53,7 +53,7 @@ export function mcpCardOf(frame: Frame): { toolCallId: string; tool: string } | 
 }
 
 /** Answers each card the picker finds once, with the route and body given. */
-function answerApprovals(route: 'approve' | 'reject', body: Record<string, unknown>, pick: (frame: Frame) => { toolCallId: string; tool: string } | null = approvalOf): Probe['drive'] {
+export function answerApprovals(route: 'approve' | 'reject', body: Record<string, unknown>, pick: (frame: Frame) => { toolCallId: string; tool: string } | null = approvalOf): Probe['drive'] {
   return ({ baseUrl, frame, state, record }: DriveContext) => {
     const card = pick(frame);
     if (!card) return;
