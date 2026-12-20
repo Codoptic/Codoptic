@@ -1,4 +1,5 @@
 import { fetchWithTimeout, isAbortError, type FetchWithTimeoutInit } from './fetchWithTimeout';
+import { describeNetworkError } from './networkError';
 
 type Fetcher = (input: RequestInfo | URL, init?: FetchWithTimeoutInit) => Promise<Response>;
 
@@ -44,7 +45,7 @@ export async function sendSteerRequest(
     const { messageId, waitingForApproval } = await steerReply(response);
     return { ok: true, ...(messageId ? { messageId } : {}), ...(waitingForApproval ? { waitingForApproval: true } : {}) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: describeNetworkError(error) };
   }
 }
 
@@ -76,7 +77,7 @@ export async function editQueuedMessageRequest(runId: string, messageId: string,
     if (!response.ok) return { ok: false, error: await describeFailure(response, 'The message could not be changed') };
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: describeNetworkError(error) };
   }
 }
 
@@ -88,7 +89,7 @@ export async function removeQueuedMessageRequest(runId: string, messageId: strin
     if (!response.ok) return { ok: false, error: await describeFailure(response, 'The message could not be removed') };
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: describeNetworkError(error) };
   }
 }
 
@@ -100,7 +101,7 @@ export async function sendCancelRequest(runId: string, fetcher: Fetcher = fetchW
     return { ok: true };
   } catch (error) {
     if (isAbortError(error)) return { ok: false, error: 'The cancel request was interrupted.' };
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: describeNetworkError(error) };
   }
 }
 
@@ -111,12 +112,13 @@ export async function sendCancelRequest(runId: string, fetcher: Fetcher = fetchW
 export async function restoreCheckpointForRun(runId: string, fetcher: Fetcher = fetchWithTimeout): Promise<RequestOutcome> {
   try {
     const response = await fetcher(`/api/code-space/checkpoints/by-run/${encodeURIComponent(runId)}/restore`, { method: 'POST' });
-    // A run that changed no files has no checkpoint; there is nothing to undo, so the rewind may proceed.
-    if (response.status === 404 && /checkpoint not found/i.test(await describeFailure(response, ''))) return { ok: true };
+    // A run that recorded nothing has nothing to undo, so the rewind may proceed. Only the server's own word for it counts: a 404 for a
+    // snapshot it cannot reach leaves the files changed, and the chat must not claim otherwise (QA pass 3 QA-03).
+    if (response.status === 404 && (await response.clone().json().then((body: { nothingToRestore?: unknown }) => body?.nothingToRestore === true, () => false))) return { ok: true };
     if (!response.ok) return { ok: false, error: await describeFailure(response, 'Could not restore the checkpoint for this prompt') };
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: describeNetworkError(error) };
   }
 }
 

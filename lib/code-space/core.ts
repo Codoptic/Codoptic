@@ -174,6 +174,8 @@ export interface CodeSpaceMessage {
   createdAt: number;
   metadata?: {
     runId?: string;
+    /** A message the person typed while the run was going, shown where the agent read it. */
+    steered?: boolean;
   };
 }
 

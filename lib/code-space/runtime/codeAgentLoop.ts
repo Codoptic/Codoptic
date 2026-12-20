@@ -2,6 +2,7 @@ import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
+import { RefusedWork } from './refusedWork';
 import { isOpenEndedRequest, OPEN_ENDED_HOLD, OPEN_ENDED_MAX_HOLDS } from './openEndedRequest';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
@@ -187,6 +188,7 @@ export class CodeAgentLoop {
   seed(systemPrompt: string, userPrompt: string, rawRequest?: string): void {
     this.openEndedHoldPending = rawRequest !== undefined && isOpenEndedRequest(rawRequest);
     this.openEndedHolds = 0;
+    this.refused = new RefusedWork();
     this.messages.length = 0;
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
@@ -379,6 +381,14 @@ export class CodeAgentLoop {
   /** The last recognised test run, when its output reported failing tests and no later run passed. */
   private lastFailedCheck: { command: string; names: string[] } | null = null;
   private verifiedClaimTurnedBack = false;
+  /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
+  private refused = new RefusedWork();
+
+  /** The model's summary, with a line saying what did not run when something was refused and the summary does not say so. */
+  private withRefusedNote(summary: string): string {
+    const note = this.refused.footnote(summary);
+    return note ? `${summary}\n\n${note}` : summary;
+  }
   /** A reply that only promised work was sent back once this run (bench from-scratch-cli, a 59 s run that had changed nothing). */
   private announcedWorkTurnedBack = false;
   private reaskTurnedBack = false;
@@ -651,7 +661,7 @@ export class CodeAgentLoop {
           completed: false,
           // A reply with no text and no tool call is not a finished answer.
           success: turn.stopReason === 'end_turn' && Boolean(turn.text.trim()),
-          summary: turn.text || 'The model ended its turn without calling a tool or producing a summary.',
+          summary: turn.text ? this.withRefusedNote(turn.text) : 'The model ended its turn without calling a tool or producing a summary.',
           stopReason: 'provider_end',
         };
       }
@@ -907,7 +917,7 @@ export class CodeAgentLoop {
             });
             continue;
           }
-          completion = { completed: true, success, summary: summary || (success ? 'Task completed.' : 'Task could not be completed.'), stopReason: 'completed' };
+          completion = { completed: true, success, summary: this.withRefusedNote(summary || (success ? 'Task completed.' : 'Task could not be completed.')), stopReason: 'completed' };
           toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
           continue;
         }
@@ -1000,6 +1010,7 @@ export class CodeAgentLoop {
           completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
         }
 
+        if (!repeatBlocked) this.refused.note(call, result);
         updateRecoverableToolFailures(ctx, call.name, result);
         if (result.isError && result.recoverable) {
           const validationLike = Boolean(result.command) || call.name === 'run_validation_matrix' || call.name === 'run_command';

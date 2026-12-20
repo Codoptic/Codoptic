@@ -16,7 +16,8 @@ import { SessionListSection } from './SessionListSection';
 import { FileMentionInput } from './FileMentionInput';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
-import { describeRunStatus } from './workspace/runStatus';
+import { describeRunStatus, OFFLINE_RUNNING_TEXT } from './workspace/runStatus';
+import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
 import type { CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
@@ -442,6 +443,7 @@ export function AgentPanel({
     });
   }, [prompt, projectRootPath]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const offline = useOffline();
   const [steerError, setSteerError] = useState<string | null>(null);
   // The run read nothing yet because it waits at an approval card; say so until the card is answered or the run ends.
   const [steerWaiting, setSteerWaiting] = useState(false);
@@ -852,7 +854,9 @@ export function AgentPanel({
                   <span>
                     {reconnecting
                       ? `Connection lost. Reconnecting (${reconnecting.attempt}/${reconnecting.max})…`
-                      : session?.waitingForSlot
+                      : offline
+                        ? OFFLINE_RUNNING_TEXT
+                        : session?.waitingForSlot
                         ? 'Approved. Waiting for a free run slot; the task continues when one opens.'
                         : reattached
                           ? 'Reconnected to the running task'
@@ -880,7 +884,7 @@ export function AgentPanel({
       </div>
 
       <div role="status" aria-live="polite" className="sr-only">
-        {describeRunStatus({ isRunning, reconnecting, reattached, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status })}
+        {describeRunStatus({ isRunning, reconnecting, offline, reattached, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status })}
       </div>
       {steerError ? (
         <div role="alert" className="flex-shrink-0 border-t border-[#5b1d1d] bg-[#2a1214] px-3 py-1.5 font-sans text-[11px] text-[#ffa198]">

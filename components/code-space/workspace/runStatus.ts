@@ -9,10 +9,16 @@ export interface RunStatusInput {
   waitingForSlot?: boolean;
   sessionStatus?: string | null;
   steerError?: string | null;
+  /** The browser reports no network. */
+  offline?: boolean;
 }
+
+/** While offline the run goes on at the server, and the page picks it up again by itself when the network returns. */
+export const OFFLINE_RUNNING_TEXT = 'You are offline. The task keeps running and this page reconnects when the network returns.';
 
 export function describeRunStatus(input: RunStatusInput): string {
   if (input.steerError) return `Could not send your message: ${input.steerError}`;
+  if (input.isRunning && input.offline && !input.reconnecting) return OFFLINE_RUNNING_TEXT;
   if (input.isRunning && input.reconnecting) {
     return `Connection lost. Reconnecting, attempt ${input.reconnecting.attempt} of ${input.reconnecting.max}.`;
   }

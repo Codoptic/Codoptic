@@ -267,6 +267,24 @@ export function applyRunCancelled(deps: Pick<AgentEventDeps, 'patchSession' | 's
   }));
 }
 
+/**
+ * A message typed during the run reaches the model between its turns, and the server says so with the messages it handed over.
+ * They are added to the transcript at that point, so the chat shows why the agent changed course (QA pass 3 QA-05). The steer's own
+ * id is the message id, so a replay after a reload adds nothing twice.
+ */
+function appendDeliveredSteers(deps: AgentEventDeps, payload: { messages?: Array<{ id?: unknown; text?: unknown; createdAt?: unknown }> } | undefined) {
+  if (!Array.isArray(payload?.messages)) return;
+  const fresh = payload.messages.filter((item): item is { id: string; text: string; createdAt?: number } => typeof item?.id === 'string' && typeof item.text === 'string' && item.text.trim().length > 0);
+  if (!fresh.length) return;
+  deps.patchSession(deps.sessionId, (current) => {
+    const known = new Set(current.messages.map((message) => message.id));
+    const added = fresh
+      .filter((item) => !known.has(`steer:${item.id}`))
+      .map((item) => ({ id: `steer:${item.id}`, role: 'user' as const, content: item.text.trim(), createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(), metadata: { steered: true } }));
+    return added.length ? { ...current, messages: [...current.messages, ...added], updatedAt: Date.now() } : current;
+  });
+}
+
 function handleStructuredEvent(
   event: Extract<AgentSSEEvent, { type: 'structured_event' }>,
   deps: AgentEventDeps,
@@ -285,6 +303,8 @@ function handleStructuredEvent(
         updatedAt: Date.now(),
       }));
     }
+  } else if (inner.type === 'user.steering') {
+    appendDeliveredSteers(deps, inner.payload as { messages?: Array<{ id?: unknown; text?: unknown; createdAt?: unknown }> } | undefined);
   } else if (inner.type === 'plan.updated') {
     const payload = inner.payload as { phase?: string; state?: { status?: CodeSpaceAgentSession['runtimeStatus'] } };
     deps.patchSession(deps.sessionId, (current) => ({
@@ -558,6 +578,12 @@ export function handleValidationEvent(event: AgentSSEEvent, deps: AgentEventDeps
       } else if (inner.type === 'run.completed') {
         deps.markTerminal();
         applyRunCompleted(deps, inner.payload as { status?: string; phase?: string });
+        // "Cancel and revert" ends here with the files back as they were. The diff card and the record of the applied change describe
+        // a change that no longer exists, and Accept on that card would write it again (QA pass 3 QA-07).
+        if ((inner.payload as { status?: string } | undefined)?.status === 'cancelled') {
+          deps.setPendingDiffs(() => []);
+          deps.setAgentChangesets(() => []);
+        }
       } else if (inner.type === 'run.failed') {
         deps.markTerminal();
         deps.failRun((inner.payload as { message?: string } | undefined)?.message || 'The run failed.');

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { makeProvider, resolveProviderApiKey, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
+import { extractFallbackName } from '@/lib/code-space/sessionNaming';
 
 const BodySchema = z.object({
   query: z.string().min(1).max(100),
@@ -15,7 +16,13 @@ const BodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const result = BodySchema.safeParse(await req.json());
+  let json: unknown;
+  try {
+    json = await req.json();
+  } catch {
+    return Response.json({ error: 'The request body is not valid JSON.' }, { status: 400 });
+  }
+  const result = BodySchema.safeParse(json);
   if (!result.success) {
     return Response.json({ error: result.error.message }, { status: 400 });
   }
@@ -33,21 +40,23 @@ Examples: "Frontend Chatbox Design", "Fix Auth Bug", "API Rate Limiter"
 
 Task: ${query}`;
 
-  try {
-    const provider = makeProvider(providerId, {
-      apiKey: resolvedKey,
-      endpoint: endpointCheck.endpoint,
-    });
-    const raw = await provider.chat({
-      messages: [{ role: 'user', content: namingPrompt }],
-      // Titles are a background job: use the provider's fast model so they never wait behind the main agent.
-      model: endpoint ? model : getProviderFastModel(providerId, model),
-      maxTokens: 400,
-    });
-    const name = raw.trim().replace(/^["']|["']$/g, ''); // strip any surrounding quotes
-    return Response.json({ name });
-  } catch (err) {
-    const msg = toPublicError(err, 'The session could not be named.').message;
-    return Response.json({ error: msg }, { status: 500 });
+  const provider = makeProvider(providerId, {
+    apiKey: resolvedKey,
+    endpoint: endpointCheck.endpoint,
+  });
+  // Titles are a background job: the provider's fast model first so they never wait behind the main agent. An upstream that rejects that
+  // model (QA pass 3 QA-09) gets the run's own model, and when nothing can name the session the title is made from the request itself.
+  // A title is never worth an error response.
+  const fast = endpoint ? model : getProviderFastModel(providerId, model);
+  const candidates = fast === model ? [model] : [fast, model];
+  for (const candidate of candidates) {
+    try {
+      const raw = await provider.chat({ messages: [{ role: 'user', content: namingPrompt }], model: candidate, maxTokens: 400 });
+      const name = raw.trim().replace(/^["']|["']$/g, ''); // strip any surrounding quotes
+      if (name) return Response.json({ name });
+    } catch (err) {
+      console.warn(`[name-session] ${candidate} could not name the session: ${toPublicError(err, 'The session could not be named.').message}`);
+    }
   }
+  return Response.json({ name: extractFallbackName(query, maxWords), fallback: true });
 }

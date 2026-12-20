@@ -61,7 +61,16 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
     .filter((checkpoint) => checkpoint.runId === runId)
     .sort((a, b) => b.createdAt - a.createdAt)[0];
 
-  if (!record) return NextResponse.json({ restored: false, error: 'Checkpoint not found for run' }, { status: 404 });
+  if (!record) {
+    // Nothing recorded means nothing to undo, and the client may rewind the chat. A run whose events show a snapshot or checkpoint
+    // that this server cannot reach is the opposite: the files still carry the change, so the client must not rewind (QA pass 3 QA-03).
+    const events = await getEventStore().list(runId).catch(() => []);
+    const recorded = events.some((event) => event.type === 'snapshot.created' || event.type === 'checkpoint.created');
+    if (recorded) {
+      return NextResponse.json({ restored: false, error: 'The snapshot this run recorded could not be found, so its files were not restored.', nothingToRestore: false }, { status: 404 });
+    }
+    return NextResponse.json({ restored: false, nothingToRestore: true, error: 'Checkpoint not found for run' }, { status: 404 });
+  }
 
   const project = await new ProjectManager().getProject(record.projectId);
   if (!project) return NextResponse.json({ restored: false, error: 'Project not found' }, { status: 404 });

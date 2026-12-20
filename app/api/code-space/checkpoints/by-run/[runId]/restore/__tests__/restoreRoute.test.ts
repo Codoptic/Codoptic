@@ -145,7 +145,26 @@ describe('restore by run', () => {
     expect((await (await get('run-3')).json()).available).toBe(false);
     const response = await post('run-3');
     expect(response.status).toBe(404);
-    expect((await response.json()).error).toMatch(/checkpoint not found/i);
+    const body = await response.json();
+    expect(body.error).toMatch(/checkpoint not found/i);
+    // The run recorded nothing, so the client may rewind the chat (QA pass 3 QA-03).
+    expect(body.nothingToRestore).toBe(true);
+  });
+
+  it('does not say there is nothing to restore when the run recorded a snapshot that cannot be reached (QA pass 3 QA-03)', async () => {
+    // The run's events show a snapshot was taken, but no project record, event project or folder leads back to it.
+    await getEventStore().emit({ type: 'snapshot.created', projectId: 'ghost', runId: 'run-ghost', payload: { runId: 'run-ghost', snapshotId: 'abc', files: 3 } });
+    const response = await post('run-ghost');
+    expect(response.status).toBe(404);
+    const body = await response.json();
+    expect(body.nothingToRestore).not.toBe(true);
+    expect(body.error).toMatch(/recorded.*could not be found|not restored/i);
+  });
+
+  it('says there is nothing to restore for a run with no events at all', async () => {
+    const response = await post('run-never-ran');
+    expect(response.status).toBe(404);
+    expect((await response.json()).nothingToRestore).toBe(true);
   });
 });
 

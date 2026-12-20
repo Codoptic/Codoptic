@@ -58,9 +58,15 @@ describe('run requests', () => {
     expect(failed.error).toContain('HTTP 500');
   });
 
-  it('restore treats a missing checkpoint as nothing to undo but other failures as errors', async () => {
-    const missing = new Response(JSON.stringify({ restored: false, error: 'Checkpoint not found for run' }), { status: 404 });
+  it('restore treats a run that recorded nothing as nothing to undo but other failures as errors', async () => {
+    const missing = new Response(JSON.stringify({ restored: false, nothingToRestore: true, error: 'Checkpoint not found for run' }), { status: 404 });
     expect(await restoreCheckpointForRun('r', async () => missing)).toEqual({ ok: true });
+    // QA pass 3 QA-03: a 404 that does not say "nothing to restore" must not let the chat be rewound over files that still carry the change.
+    const unreachable = await restoreCheckpointForRun('r', async () => new Response(JSON.stringify({ restored: false, error: 'Checkpoint not found for run' }), { status: 404 }));
+    expect(unreachable.ok).toBe(false);
+    const unreachableRecorded = await restoreCheckpointForRun('r', async () => new Response(JSON.stringify({ restored: false, error: 'The snapshot this run recorded could not be found, so its files were not restored.' }), { status: 404 }));
+    expect(unreachableRecorded.ok).toBe(false);
+    expect(unreachableRecorded.error).toMatch(/not restored/);
     const failed = await restoreCheckpointForRun('r', async () => new Response(JSON.stringify({ error: 'disk full' }), { status: 500 }));
     expect(failed).toEqual({ ok: false, error: 'disk full' });
     const projectGone = await restoreCheckpointForRun('r', async () => new Response(JSON.stringify({ error: 'Project not found' }), { status: 404 }));

@@ -1180,3 +1180,41 @@ Each was reproduced or read in code, got a failing test first, and is fixed.
 - **Probe 4, "make it faster" (decided with the user: "Hold until it asks").** The hold on a terse, open-ended request no longer lets a repeated call through as "one obvious reading": every edit is held until the model asks with `ask_clarifying_questions`, which ends the run waiting for the answer (exit 5 headless). Six holds at most, so a model that never asks cannot wedge a run.
 - **Rename efficiency (51 calls).** `edit_file` accepts `replaceAll` as `true`, `"true"`, `"yes"`, as `replace_all`, or once at the top of the call for every edit; `"false"` stays off. The prompt now says to rename with one `edit_file` call holding one edit per file with `replaceAll: true`, and what to do when a bare name also sits inside longer names. G4 will show whether the call count falls.
 - **X11, the final summary.** The text that reached the user named a "reviewer" and a "test-writer" and, after "tests pass", said the test-writer had not finished. These notes now describe what happened ("An automated second look at the change raised a concern (not confirmed by a test)", "Extra checks written for this change did not finish ... The project's own tests ran separately") and never name an internal role (`helperNotes.ts`, `helperNotes.test.ts`).
+
+## QA pass 3, panel and approval fixes (QA-03 to QA-09)
+
+- **QA-03 (rewind said it worked when it did not).** The restore route answered 404 "Checkpoint not found" both for a run that changed nothing and for a run whose snapshot was missing, and the client treated every 404 as "nothing to restore". A browser run whose project was not in the server store (the project is found from the run record, the run's events, the `snapshot.created` event's `root`, or the checkpoint record) could be rewound with the files left as they were. The route now says `nothingToRestore: true` only when the run recorded no snapshot or checkpoint; a run that did record one and cannot be restored answers 404 with "The snapshot this run recorded could not be found, so its files were not restored." and the client reports it. Tests: `restoreRoute.test.ts`, `boundedAndRequests.test.ts`.
+- **QA-04 (two cards for one command).** A command the policy asked about (a write outside the project, a protected file) was approved, ran inside the Seatbelt sandbox, was blocked, and the model asked again with `escalateSandbox`, which showed a second near-identical card. The first card now says "Approving runs this command outside the shell sandbox", and an approval of that exact command line covers running it outside the sandbox, so the person answers once. Below full access only; at full access the escalation rule (ask only when the command deletes or overwrites outside the project) is unchanged. A command that stays inside the project still runs in the sandbox. Tests in `shellSandbox.test.ts`.
+- **QA-05 (a steer never appeared in the transcript).** The agent changed course on a message the chat did not show. When the agent reads steering messages the server emits `user.steering` with the messages it handed over; the page now adds each as a user message (id `steer:<id>`, so a reload replay adds nothing twice) at that point in the transcript. The queue echo of a `queue` message still only fills the queued list. Tests: `steerInTranscript.test.tsx`.
+- **QA-06 (the summary said a blocked command ran).** Under Confirm mode the shell was refused (the card said "1 failed") and the final answer said the command ran. `RefusedWork` (`lib/code-space/runtime/refusedWork.ts`) keeps what the run was refused from the tool results (blocked in Confirm mode, rejected, not approved in time, needs approval, blocked at every level), forgets a call that later ran, and adds "Did not run: ..." under the summary, for `attempt_completion` and for a plain-text ending, unless the summary already says so. At most four are listed, then a count. Tests: `refusedWork.test.ts`, `refusedWorkLoop.test.ts`.
+- **QA-07 (Accept after Cancel and revert).** After "Cancel and revert" the files were back as before, but the diff card still offered Accept and the applied-change record remained, so Accept would have written the reverted change again. The validation stream's `run.completed` with status `cancelled` now clears both. A normally finished validation leaves them. Tests: `cancelRevertsCards.test.tsx`.
+- **QA-08 (no connection state while offline).** The panel showed nothing while the network was down, and the Active runs list showed a raw "Failed to fetch". `useOffline` follows the browser's online and offline events: while a run is going and the browser is offline the working line and the status region say "You are offline. The task keeps running and this page reconnects when the network returns." (the reconnect count takes over once retries start). `describeNetworkError` turns the browser's own network messages (Failed to fetch, Load failed, NetworkError..., fetch failed) into one sentence in the Active runs list and in steer, cancel and queue requests; any other message is kept. Tests: `networkError.test.ts`, `runStatus.test.tsx`.
+- **QA-09 (name-session answered 500).** An upstream that rejected the fast title model made the route answer 500, 29 times in one dev log. It now tries the fast model, then the run's own model, then answers 200 with a title made from the request (`fallback: true`); a body that is not JSON answers 400. Tests: `name-session/__tests__/route.test.ts`.
+- **Not done here:** QA-10 (dev-only badge overlap, not in a production build); the 400 for an unknown model wording; the Playwright smoke test on a stub provider.
+
+## Status of every forwarded finding
+
+| ID | Status |
+| --- | --- |
+| X-01 | fixed with test (MCP calls registered) |
+| X-02, X-09 | fixed with test (Seatbelt holds the protected files; X-09 "Never ask" at full access for in-project git hooks, MCP and hook config, instruction files, decided with the user) |
+| X-03, X-10, X-11 | fixed with test (nested rules in the trust unit, long-file hash, IPv6 ranges) |
+| X-04 | fixed with test (a hook pin covers what its script loads) |
+| X-05, X-12 | fixed with test (remote MCP login in a run, one callback cannot be burned) |
+| X-06, X-07, X-13, X-14, X-15 | fixed with test (tool pins kept per workspace, size limits, refresh holds new tools, server text framed as data, restarts counted across runs) |
+| X-08 | trust card shows what a new or changed file says: fixed with test. Per-skill quarantine for agent-written skills (decided: "Yes, with approval"): **open** |
+| QA3-01 to QA3-07 | fixed with test (the policy fails safe on syntax it cannot read) |
+| QA3-08, QA3-09 | fixed with test (repositories inside the project keep hooks read-only; the sandbox holds the protected paths) |
+| QA3-10, QA3-11, QA3-12 | fixed with test (`mkdir -m`, `install -d`, pip, yarn config, server-chosen file names) |
+| QA3-13, X7 | fixed with test (own temp folder per run, decided with the user) |
+| Exec X1, X2, X4 | fixed with test (a question is not success; the server address must be this machine unless allowed; line breaks the command printed) |
+| Exec X5, X6, X8, X10, X11 | fixed with test (launcher tsconfig, spend fields, cancelled exit 130, unfinished event logs ended at boot, no internal role names in user text) |
+| Exec "make it faster" hold | fixed with test (edits held until the model asks, cap 6; decided with the user) |
+| Exec rename efficiency | fixed with test (`replaceAll` per call; one edit per file); the G4 measurement is **open** |
+| UI QA-01, QA-02 | fixed by the peer (c26857a, ddd2428) |
+| UI QA-03 to QA-09 | fixed with test (this section) |
+| UI QA-10 | open: dev-only, not in a production build |
+| Images as image parts | fixed with test (`read_file` returns image parts to a model that can see them; decided "all four") |
+
+Docker: the one `docker pull node:22-bookworm-slim` ran with the default Docker config. `~/.docker/config.json` was last modified on 19 December 2026 23:02, before this work, so nothing here changed it; no `DOCKER_CONFIG` redirect was used.
+

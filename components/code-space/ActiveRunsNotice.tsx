@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { describeNetworkError } from '@/lib/code-space/client/networkError';
 import { fetchActiveRuns, sendCancelRequest, type ActiveRunSummary } from '@/lib/code-space/client/runRequests';
 
 /** How the list is shown: 'limit' only when the server refused a run for lack of slots; 'always' as a compact panel summary. */
@@ -29,7 +30,7 @@ export function ActiveRunsNotice({ variant = 'limit' }: { variant?: ActiveRunsVa
       setRuns(await fetchActiveRuns());
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(describeNetworkError(err));
     }
   }, []);
 

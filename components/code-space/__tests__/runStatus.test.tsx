@@ -19,4 +19,11 @@ describe('describeRunStatus', () => {
     expect(describeRunStatus({ isRunning: true, reattached: true })).toBe('Reconnected to the running task.');
     expect(describeRunStatus({ isRunning: false, sessionStatus: 'interrupted' })).toBe('Run was interrupted.');
   });
+
+  // QA pass 3 QA-08: offline, the panel showed nothing about the connection.
+  it('says so while the browser is offline, and leaves the reconnect count to take over once retries start', () => {
+    expect(describeRunStatus({ isRunning: true, offline: true })).toMatch(/offline.*keeps running.*reconnects/i);
+    expect(describeRunStatus({ isRunning: true, offline: true, reconnecting: { attempt: 1, max: 5 } })).toMatch(/Reconnecting, attempt 1 of 5/);
+    expect(describeRunStatus({ isRunning: false, offline: true, sessionStatus: 'verified' })).toBe('Run complete.');
+  });
 });

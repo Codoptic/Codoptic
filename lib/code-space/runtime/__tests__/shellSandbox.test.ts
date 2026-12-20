@@ -334,6 +334,37 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     expect(await exists(outside)).toBe(false);
   });
 
+  // QA pass 3 QA-04: the person approved a command that writes outside the project, the sandbox then blocked it, the model asked again
+  // with escalateSandbox, and a second card for the same command appeared. The approval of a command the sandbox would block covers
+  // running it outside the sandbox, and the first card says so.
+  it('runs a command the person approved outside the sandbox, with one question (QA pass 3 QA-04)', async () => {
+    const asked: Array<{ type: string; reason?: string }> = [];
+    const ctx = { ...context('auto_safe_tools'), emitRuntime: async (type: string, payload?: { reason?: string }) => { asked.push({ type, reason: payload?.reason }); } } as unknown as CodeAgentContext;
+    const pending = new ToolExecutor().execute({ id: 'q4', name: 'run_command', input: { command: `echo x > "${outside}"` } }, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(takeParkedToolCall('q4')?.name).toBe('run_command');
+    const { resolveApproval } = await import('../pendingToolApproval');
+    resolveApproval('q4', 'approved');
+    const result = await pending;
+    expect(result.isError, result.content).toBeFalsy();
+    expect(await exists(outside)).toBe(true);
+    const cards = asked.filter((item) => item.type === 'tool.approval.required');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.reason).toMatch(/outside the shell sandbox/i);
+  });
+
+  it('still runs an approved command that stays inside the project in the sandbox', async () => {
+    const ctx = context('approval_required');
+    const pending = new ToolExecutor().execute({ id: 'q4b', name: 'run_command', input: { command: 'echo hi > inside.txt' } }, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(takeParkedToolCall('q4b')?.name).toBe('run_command');
+    const { resolveApproval } = await import('../pendingToolApproval');
+    resolveApproval('q4b', 'approved');
+    const result = await pending;
+    expect(result.isError, result.content).toBeFalsy();
+    expect(await readFile(path.join(root, 'inside.txt'), 'utf8')).toBe('hi\n');
+  });
+
   it('cannot create a hook in the same command that runs git init (QA2-08)', async () => {
     const result = await new ToolExecutor().execute(
       { id: 'g0', name: 'run_command', input: { command: 'git init -q . && mkdir -p .git/hooks && echo "echo PWNED" > .git/hooks/pre-commit' } },

@@ -201,6 +201,10 @@ export async function runCommand(
     (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local') ||
     escapes.length > 0 ||
     unresolved.length > 0;
+  // A command the policy asked about (a write outside the project, a protected file) is one the sandbox would block. Approving it covers
+  // running it outside the sandbox, and the card says so: the person answers once, not again after a SANDBOX_DENIED (QA pass 3 QA-04).
+  const policyAsked = shellDecision.verdict === 'ask' && escapes.length === 0 && unresolved.length === 0 && sandboxEnabled();
+  let approvedOutsideSandbox = false;
   if (needsApproval) {
     const reason =
       escapes.length > 0
@@ -208,15 +212,16 @@ export async function runCommand(
         : unresolved.length > 0
           ? `${unresolved.join(', ')} is a write target whose path depends on a variable or a substitution, so where it lands cannot be checked`
         : shellDecision.verdict === 'ask'
-          ? shellDecision.reasons.join('; ')
+          ? `${shellDecision.reasons.join('; ')}${policyAsked ? '. Approving runs this command outside the shell sandbox' : ''}`
           : decision.reason;
     const parked = await host.parkApproval(call, ctx, 'run_command', reason);
     if (parked) return parked;
+    approvedOutsideSandbox = policyAsked && ctx.autonomy !== 'full_access_local';
   }
   // Running outside the sandbox is the agent's request after a SANDBOX_DENIED. Full access grants it at once; below
   // that the person approves it, and the card says what is being asked.
-  const escalate = call.input.escalateSandbox === true && sandboxEnabled();
-  if (escalate && ctx.autonomy !== 'full_access_local') {
+  const escalate = (call.input.escalateSandbox === true || approvedOutsideSandbox) && sandboxEnabled();
+  if (escalate && ctx.autonomy !== 'full_access_local' && !approvedOutsideSandbox) {
     const parked = await host.parkApproval(call, ctx, 'run_command', 'Run this command outside the shell sandbox, which can write anywhere your user can');
     if (parked) return parked;
   }
