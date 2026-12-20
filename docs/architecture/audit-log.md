@@ -1159,3 +1159,5 @@ G1 acceptance on `c95cb99`: 80 of 80, median 136 s, mean 11.6 calls, 8 tool erro
 
 Traced `rename-everywhere` on `c95cb99`: 380 s, of which the agent's own work was 155 s, the test-writer 85 s and the critic 139 s (the helpers ran because the rename touches 5 files; the file-count trigger is 4). A change that reaches many files in few lines while the project's own tests passed is already covered by that suite, so `shouldRunTestWriter` skips the test-writer for it (fewer than 150 changed lines, a passing `test` validation run, no review requested); the critic still runs. `verificationPolicy.test.ts` +3. Needs a new G1 run.
 
+G1 on `8033642`: 79 of 80. The one failure, `feature-json-format#2`, built `--format=json` only where the request says `--format json` (two arguments), documented that spelling, and its own test used it; the grader's `--format json` printed the text report. A model miss against an explicit spec, not task ambiguity. The prompt now says to use the exact spelling the request gives for a flag, name, path or output shape, and to run that exact command before finishing (`promptScopeRules.test.ts` +1). Needs a new G1 run.
+
