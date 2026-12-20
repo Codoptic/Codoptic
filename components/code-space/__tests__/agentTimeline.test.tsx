@@ -297,4 +297,52 @@ describe('run failure notices', () => {
     // The run-limit refusal has its own notice, and model context is not a notice.
     expect(items.some((item) => 'text' in item && /Too many runs|Fresh Start/.test(item.text))).toBe(false);
   });
+
+  // Live UI bugs: the same change was drawn twice (a pending card beside the model's text, then again as applied), and after "Confirm &
+  // validate" the card stayed PENDING until Accept. The history entry, the live pending diff and the applied record are three views
+  // of one change, so a file has one card, the furthest along.
+  describe('one card per changed file', () => {
+    const unifiedDiff = '@@ -1 +1 @@\n-old\n+new';
+    const pendingDiff = {
+      diffId: 'diff-1',
+      filePath: 'backend/reset.py',
+      oldContent: 'old',
+      newContent: 'new',
+      unifiedDiff,
+      hunks: splitUnifiedDiffIntoHunks(unifiedDiff, 'old', 'new'),
+      hunkStatus: {},
+    };
+    const history = (status: 'pending' | 'applied', patchId = 'patch-1') => ({
+      patchId, batchId: 'b1', filePath: 'backend/reset.py', mode: 'proposed' as const, status, added: 1, removed: 1, hunks: 1, diff: unifiedDiff, createdAt: 1_800_000_000_100,
+    });
+    const cards = (items: ReturnType<typeof buildAgentTimeline>) => items.filter((item) => item.kind === 'patch_card');
+
+    it('shows the live pending diff once when the history holds the same proposal', () => {
+      const session = { ...createSession(), patchHistory: [history('pending')] };
+      const items = buildAgentTimeline({ session, pendingDiffs: [pendingDiff], appliedDiffs: [] });
+      expect(cards(items)).toHaveLength(1);
+      expect(cards(items)[0]).toMatchObject({ status: 'pending', diffId: 'diff-1' });
+    });
+
+    it('shows only the applied card once the change is applied, not a pending one beside it', () => {
+      const session = { ...createSession(), patchHistory: [history('pending')] };
+      const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [{ filePath: 'backend/reset.py', beforeContent: 'old', afterContent: 'new', acceptedAt: 1_800_000_000_500 }] as never });
+      expect(cards(items)).toHaveLength(1);
+      expect(cards(items)[0]).toMatchObject({ status: 'applied' });
+    });
+
+    it('does not draw an applied change a second time from the applied record when the history describes it', () => {
+      const session = { ...createSession(), patchHistory: [history('applied')] };
+      const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [{ filePath: 'backend/reset.py', beforeContent: 'old', afterContent: 'new', acceptedAt: 1_800_000_000_500 }] as never });
+      expect(cards(items)).toHaveLength(1);
+      expect(cards(items)[0]).toMatchObject({ status: 'applied', hunks: 1, diff: unifiedDiff });
+    });
+
+    it('keeps cards for different files and a second change to a file that is applied', () => {
+      const session = { ...createSession(), patchHistory: [history('applied', 'p-a'), { ...history('pending', 'p-b'), filePath: 'other.py' }] };
+      const items = buildAgentTimeline({ session, pendingDiffs: [{ ...pendingDiff, diffId: 'diff-2', filePath: 'third.py' }], appliedDiffs: [] });
+      expect(cards(items).map((item) => (item as { filePath: string }).filePath).sort()).toEqual(['backend/reset.py', 'other.py', 'third.py']);
+    });
+  });
 });
+

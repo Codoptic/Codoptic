@@ -269,6 +269,8 @@ export class ExecState {
   costUsd: number | undefined;
   tokensIn: number | undefined;
   tokensOut: number | undefined;
+  /** Names of skills left in quarantine at the end of the run. */
+  pendingSkills: string[] = [];
   snapshotId = '';
   diffGate: { runId: string } | null = null;
   /** What the agent asked when it stopped to ask the user (QA pass 3 X1). */
@@ -375,6 +377,8 @@ export interface ResultSummary {
   permission_denials: Array<{ tool: string; tool_call_id: string; reason?: string }>;
   /** Repository items not loaded because they are untrusted: instruction files, command hooks, MCP servers. */
   skipped_untrusted: Array<{ kind: 'instructions' | 'hooks' | 'mcp_server'; reason?: string }>;
+  /** Skills the agent wrote that wait for a person to approve them; they are not loaded. Names only (QA pass 3 X-08). */
+  pending_skills: string[];
   /** Set when the run stopped to ask: what it asked, with the options for each. Answer with `codoptic exec "<answer>" --session <session_id>`. */
   questions?: AskedQuestion[];
 }
@@ -450,6 +454,7 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
     ...(state.tokensOut !== undefined ? { tokens_out: state.tokensOut } : {}),
     permission_denials: state.approvals.map((item) => ({ tool: item.tool, tool_call_id: item.toolCallId, ...(item.reason ? { reason: item.reason } : {}) })),
     skipped_untrusted: state.skipped.map((item) => ({ kind: item.kind, ...(item.reason ? { reason: item.reason } : {}) })),
+    pending_skills: state.pendingSkills,
     ...(subtype === 'needs_answer' ? { questions: state.questions } : {}),
   };
 }
@@ -526,6 +531,19 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       // The server's lease cancels a headless run whose client has gone.
     }
   };
+  // The skills the run left in quarantine, so a script sees that something waits for a person. A failed lookup is not an error of the run.
+  const listPendingSkills = async () => {
+    // Asked only when the run wrote into quarantine, so an ordinary run makes no extra request.
+    if (!state.tools.some((record) => JSON.stringify(record.input ?? '').includes('skills/_pending'))) return;
+    try {
+      const response = await deps.fetch(`${options.baseUrl}/api/code-space/skills/pending?rootPath=${encodeURIComponent(options.cwd)}`, { headers: deps.headers(), signal: controller.signal });
+      if (!response.ok) return;
+      const json = (await response.json()) as { skills?: Array<{ name?: unknown }> };
+      state.pendingSkills = (json.skills ?? []).map((skill) => String(skill.name ?? '')).filter(Boolean);
+    } catch {
+      // Not knowing is not worse than before this line existed.
+    }
+  };
   const finish = (outcome: 'done' | 'timeout' | 'connection', detail = ''): number => {
     clearTimeout(timer);
     const summary = summarise(state, options, outcome, startedAt, deps.now(), detail);
@@ -537,6 +555,9 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       deps.stderr(granted
         ? `codoptic: trusted this folder's instruction files; they load from the next run. Not loaded this run: ${kinds}.\n`
         : `codoptic: not loaded (untrusted): this folder's ${kinds}. Pass --trust-workspace to trust the instruction files, or answer in the browser.\n`);
+    }
+    if (summary.pending_skills.length && options.outputFormat === 'text') {
+      deps.stderr(`codoptic: ${summary.pending_skills.length} skill${summary.pending_skills.length === 1 ? '' : 's'} the agent wrote ${summary.pending_skills.length === 1 ? 'waits' : 'wait'} for your approval and ${summary.pending_skills.length === 1 ? 'is' : 'are'} not loaded: ${summary.pending_skills.join(', ')}. Approve or reject ${summary.pending_skills.length === 1 ? 'it' : 'each'} in the app.\n`);
     }
     if (options.outputFormat === 'text') {
       // A question is the result, so it goes to standard output where a script reads it; the exit code says it is not done.
@@ -595,6 +616,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       const second = await stream('/api/code-space/runs/validate', { runId: state.diffGate.runId, ...common, toolBudget: options.toolBudget, decision: 'confirm' });
       if (second === 'failed-request') return finish('connection');
     }
+    await listPendingSkills();
     return finish('done');
   } catch (error) {
     if (state.approvals.length && options.onApproval === 'fail' && !timedOut) return finish('done');

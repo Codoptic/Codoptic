@@ -379,6 +379,20 @@ function buildPatchItems(
       createdAt: diff.acceptedAt,
     });
   }
+  // The history entry, the live pending diff and the applied record are views of one change, so a file has one card: the furthest along.
+  // A pending history entry is dropped when the file has a live pending diff (that one is the card the person can act on) or has been applied
+  // (the pending entry is out of date).
+  const livePending = new Set(pendingDiffs.map((diff) => diff.filePath));
+  const applied = new Set(appliedDiffs.map((diff) => diff.filePath));
+  for (const [key, item] of items) {
+    if (!key.startsWith('history:') || item.status !== 'pending') continue;
+    if (livePending.has(item.filePath) || applied.has(item.filePath)) items.delete(key);
+  }
+  // An applied change the history already describes (with its real hunk counts) is not drawn a second time from the applied record.
+  const describedApplied = new Set([...items.entries()].filter(([key, item]) => key.startsWith('history:') && item.status === 'applied').map(([, item]) => item.filePath));
+  for (const [key, item] of items) {
+    if (key.startsWith('applied:') && describedApplied.has(item.filePath)) items.delete(key);
+  }
   return Array.from(items.values()).sort((a, b) => a.createdAt - b.createdAt);
 }
 

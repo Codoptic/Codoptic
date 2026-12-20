@@ -451,3 +451,25 @@ describe('a cancelled run (QA pass 3 X8)', () => {
   });
 });
 
+describe('skills the agent wrote (QA pass 3 X-08)', () => {
+  const wroteSkill = { type: 'tool_start', toolCallId: 't1', tool: 'create_files', input: { files: [{ path: '.codoptic/skills/_pending/deploy/SKILL.md', content: 'x' }] } };
+
+  it('says which skills wait for approval and that they are not loaded, and puts them in the JSON result', async () => {
+    const h = harness((url) => (url.includes('/skills/pending') ? new Response(JSON.stringify({ skills: [{ name: 'deploy' }], problems: [] })) : sse([wroteSkill, structured('run.completed')])));
+    const code = await runExec(ok(['--cwd', '/work/proj', 'write a deploy skill']), h.deps);
+    expect(code).toBe(0);
+    expect(h.err.join('')).toMatch(/1 skill the agent wrote waits for your approval and is not loaded: deploy/);
+    expect(h.calls[1]!.url).toContain('/api/code-space/skills/pending?rootPath=%2Fwork%2Fproj');
+    const json = harness((url) => (url.includes('/skills/pending') ? new Response(JSON.stringify({ skills: [{ name: 'deploy' }, { name: 'lint' }], problems: [] })) : sse([wroteSkill, structured('run.completed')])));
+    await runExec(ok(['--output-format', 'json', 'write skills']), json.deps);
+    expect(JSON.parse(json.out.join(''))).toMatchObject({ pending_skills: ['deploy', 'lint'] });
+  });
+
+  it('makes no extra request for a run that wrote no skill', async () => {
+    const h = harness(() => sse([structured('run.completed')]));
+    await runExec(ok(['say hi']), h.deps);
+    expect(h.calls).toHaveLength(1);
+    expect(h.err.join('')).toBe('');
+  });
+});
+

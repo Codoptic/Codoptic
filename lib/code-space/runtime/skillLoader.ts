@@ -159,6 +159,15 @@ export async function scanProjectSkills(projectRoot: string): Promise<SkillScan>
   return { files, findings };
 }
 
+/** Skills the agent wrote that wait for a person's decision. They are read for display only and never loaded or hashed. */
+export async function scanPendingSkills(projectRoot: string): Promise<SkillScan> {
+  const findings: string[] = [];
+  const parentKind = await isRealDirectory(path.join(projectRoot, '.codoptic'));
+  if (parentKind === 'other') return { files: [], findings: ['.codoptic: not a real folder (a symlink is refused)'] };
+  const files = await scanSkillRoot(path.join(projectRoot, PROJECT_SKILL_DIR, '_pending'), `${PROJECT_SKILL_DIR}/_pending`, findings);
+  return { files, findings };
+}
+
 export async function scanUserSkills(userRoot: string, label = '~/.codoptic/skills'): Promise<{ skills: DiskSkill[]; findings: string[] }> {
   const findings: string[] = [];
   const files = await scanSkillRoot(userRoot, label, findings);

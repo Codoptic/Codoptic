@@ -1,4 +1,4 @@
-import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
+import { isDeniedWritePath, isProtectedWritePath, liveSkillWriteRefusal } from '../protectedPaths';
 import { isAgentScratchPath, looksLikeScratchFile, scratchFileMessage } from '../agentScratch';
 import {
   applyGroupedEditBlocks,
@@ -459,6 +459,12 @@ export async function editFile(
       isError: true,
       recoverable: false,
     };
+  }
+
+  // A skill the agent writes waits in quarantine for a person to approve it; it never goes straight into the live skills folder.
+  for (const preview of grouped.previews) {
+    const refusal = liveSkillWriteRefusal(normalizeContextPath(preview.path));
+    if (refusal) return { content: refusal, isError: true, recoverable: true };
   }
 
   let decision = host.decide('edit_file', ctx.autonomy);

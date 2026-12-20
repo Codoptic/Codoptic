@@ -1202,7 +1202,7 @@ Each was reproduced or read in code, got a failing test first, and is fixed.
 | X-04 | fixed with test (a hook pin covers what its script loads) |
 | X-05, X-12 | fixed with test (remote MCP login in a run, one callback cannot be burned) |
 | X-06, X-07, X-13, X-14, X-15 | fixed with test (tool pins kept per workspace, size limits, refresh holds new tools, server text framed as data, restarts counted across runs) |
-| X-08 | trust card shows what a new or changed file says: fixed with test. Per-skill quarantine for agent-written skills (decided: "Yes, with approval"): **open** |
+| X-08 | fixed with test: the trust card shows what a new or changed file says, and agent-written skills wait in quarantine for a per-skill Approve or Reject (see "Per-skill quarantine" below) |
 | QA3-01 to QA3-07 | fixed with test (the policy fails safe on syntax it cannot read) |
 | QA3-08, QA3-09 | fixed with test (repositories inside the project keep hooks read-only; the sandbox holds the protected paths) |
 | QA3-10, QA3-11, QA3-12 | fixed with test (`mkdir -m`, `install -d`, pip, yarn config, server-chosen file names) |
@@ -1217,4 +1217,18 @@ Each was reproduced or read in code, got a failing test first, and is fixed.
 | Images as image parts | fixed with test (`read_file` returns image parts to a model that can see them; decided "all four") |
 
 Docker: the one `docker pull node:22-bookworm-slim` ran with the default Docker config. `~/.docker/config.json` was last modified on 19 December 2026 23:02, before this work, so nothing here changed it; no `DOCKER_CONFIG` redirect was used.
+
+## Per-skill quarantine for agent-written skills (QA pass 3 X-08, decided with the user: "Build per-skill approve/reject")
+
+Before: an agent-written skill joined the trust unit, so one new skill made every instruction file untrusted until the person answered one card for the whole set.
+
+Now: the agent never writes a live skill. `edit_file` (and `create_files`, which goes through it) refuses a write to `.codoptic/skills/<name>/...` with "write it to `.codoptic/skills/_pending/<name>/SKILL.md` instead"; a write to `_pending` is an ordinary protected-path edit. The loader skips underscore folders, so a pending skill is neither loaded nor hashed into the trust unit: the other instruction files stay trusted. Each pending skill shows its text in the panel (`PendingSkills`, above Active runs) with Approve and Reject; `codoptic exec` prints "N skills the agent wrote wait for your approval and are not loaded: ..." and puts `pending_skills` in the JSON result (asked only when the run wrote into quarantine). `POST /api/code-space/skills/pending/decision` needs the approval secret (added to the proxy's approval routes), which the agent's shell does not hold, so the agent cannot approve its own skill; the list route needs only the API token.
+
+Approve re-checks the skill at that moment (name, size, no nested folders, links or executables), refuses to replace a live skill of the same name, and moves the folder in. When the whole instruction set was trusted just before, the trust record moves with the new file (the person has just read it); when anything else had changed, trust is not granted and the normal trust card covers it. Tests: `skillQuarantine.test.ts` (10), `app/api/code-space/skills/pending/__tests__/route.test.ts`, `PendingSkills.test.tsx`, `exec.test.ts`, `toolExecutor.test.ts`, `approvalAuthority.test.ts`.
+
+## Live UI bugs from the QA pass (patch card twice, PENDING after Confirm & validate, 404 during validation, invalid key)
+
+- **Patch card drawn twice and PENDING after Confirm & validate.** The history entry, the live pending diff and the applied record were three cards for one change. `buildPatchItems` now gives a file one card: a pending history entry is dropped when the file has a live pending diff or an applied record, and the applied record is dropped when the history already describes the applied change. Tests: `agentTimeline.test.tsx` (4 new).
+- **Stop and steer answered 404 during validation.** `/runs/validate` ran minutes with the run unregistered, so Stop said "server did not confirm the cancellation" and a steer said "not active". `AgentRuntime.resumeValidation` now registers the run for that time, composes the request signal with it, and clears it at the end (only its own entry). Tests: `validationCancel.test.ts`.
+- **Invalid `FREE_ROUTER_API_KEY_1` kept being tried.** By design already: the key pool benches a key that answers 401 for 30 minutes (`keyPool.test.ts`, "rotates past a revoked key (401) and never reuses it"), so it is tried once per process per half hour, not on every request. No change.
 

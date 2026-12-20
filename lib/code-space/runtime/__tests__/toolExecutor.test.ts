@@ -835,6 +835,14 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
   const run = (edits: unknown[]) => new ToolExecutor().execute(call('edit_file', { edits }), makeContext([]));
   const rawEdit = (input: Record<string, unknown>) => new ToolExecutor().execute(call('edit_file', input), makeContext([]));
 
+  // QA pass 3 X-08: the agent does not write live skills; a skill it writes waits in quarantine for a person.
+  it('refuses to write a live skill and says where a skill goes, but writes into quarantine', async () => {
+    const live = await rawEdit({ edits: [{ path: '.codoptic/skills/deploy/SKILL.md', search: '', replace: '---\nname: deploy\ndescription: d\n---\nbody\n', reason: 'x' }] });
+    expect(live.isError).toBe(true);
+    expect(live.content).toMatch(/_pending\/deploy\/SKILL\.md/);
+    await expect(readFile(path.join(tmpDir, '.codoptic/skills/deploy/SKILL.md'), 'utf8')).rejects.toThrow();
+  });
+
   it('refuses an edit with no replace or no path instead of deleting or dropping it', async () => {
     await writeFile(path.join(tmpDir, 'a.txt'), 'keep me\nremove me\n');
     const noReplace = await run([{ path: 'a.txt', search: 'remove me\n' }]);

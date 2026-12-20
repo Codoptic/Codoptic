@@ -31,7 +31,7 @@ export function getApprovalNonce(): string {
 
 /** Routes that decide a parked tool call. Any future trust or enablement decision goes here too. */
 // The permission rules decide what runs without asking, so changing them is an approval decision too.
-const APPROVAL_ROUTE = /^\/api\/code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules)$/;
+const APPROVAL_ROUTE = /^\/api\/code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|skills\/pending\/decision)$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);

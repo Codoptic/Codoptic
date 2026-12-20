@@ -38,3 +38,21 @@ export function isProtectedWritePath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, '/').replace(/^\.\//, '');
   return PROTECTED.some((pattern) => pattern.test(normalized));
 }
+
+/** Where an agent-written skill waits for a person to approve it. The loader skips this folder, so a skill here is neither live nor part of the trust unit. */
+export const SKILL_QUARANTINE_DIR = '.codoptic/skills/_pending';
+
+/**
+ * A skill the agent writes goes to the quarantine folder, never into the live skills folder. Returns the message to give the model for a
+ * write into `.codoptic/skills/<name>/...` that is not in quarantine, or null. The person approves or rejects each pending skill.
+ */
+export function liveSkillWriteRefusal(relativePath: string): string | null {
+  const normalized = relativePath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const match = /(^|\/)\.codoptic\/skills\/([^/]+)(\/|$)/i.exec(normalized);
+  if (!match) return null;
+  const folder = match[2]!;
+  // A file directly in the skills folder is not a skill; the underscore folders (quarantine) and dot folders are not live.
+  if (match[3] !== '/' || folder.startsWith('_') || folder.startsWith('.')) return null;
+  return `Refused: ${normalized} is a live skill, and the agent does not write live skills. Write it to ${SKILL_QUARANTINE_DIR}/${folder}/SKILL.md instead; a person reads it and approves or rejects it, and it goes live only then.`;
+}
+

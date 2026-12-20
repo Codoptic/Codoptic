@@ -56,6 +56,8 @@ describe('approval nonce (audit API-H1)', () => {
   it('recognises only approve and reject decisions for a tool call', () => {
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/approve')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/reject')).toBe(true);
+    expect(requiresApprovalAuthority('/api/code-space/skills/pending/decision')).toBe(true);
+    expect(requiresApprovalAuthority('/api/code-space/skills/pending')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/runs/run-1/cancel')).toBe(false);
     // Permission rules decide what runs without asking, so changing them needs the same second secret.

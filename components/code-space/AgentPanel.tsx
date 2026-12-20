@@ -31,6 +31,7 @@ import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
+import { PendingSkills } from './PendingSkills';
 import { QueuedMessages } from './QueuedMessages';
 import { CollapsibleSection } from './CollapsibleSection';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
@@ -899,6 +900,7 @@ export function AgentPanel({
       {isRunning && onEditQueued && onRemoveQueued ? (
         <QueuedMessages messages={session?.queuedMessages ?? []} onEdit={onEditQueued} onRemove={onRemoveQueued} />
       ) : null}
+      <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" />
       <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">

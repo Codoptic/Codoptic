@@ -1,7 +1,7 @@
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
-import { registerRunAbort, composeAbortSignals, clearRunAbort } from './runAbortRegistry';
+import { registerRunAbort, composeAbortSignals, clearRunAbort, getRunAbortSignal } from './runAbortRegistry';
 import { describeActiveRuns } from './runClients';
 import { RUN_LIMIT_MESSAGE_PREFIX } from '@/lib/code-space/runLimitMessage';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
@@ -90,12 +90,19 @@ export class AgentRuntime implements RuntimeHost {
   ) {}
 
   /** Re-run validation for a parked run (used by the /runs/validate route). */
-  resumeValidation(
+  async resumeValidation(
     request: ResumeValidationRequest,
     emit: AgentRuntimeEmit,
     signal?: AbortSignal,
   ): Promise<void> {
-    return resumeValidation(this, request, emit, signal);
+    // Validation and repair take minutes. The run is registered for that time so Stop and steer reach it; they answered 404 "not
+    // active" because only the first phase of a run was registered.
+    const abort = registerRunAbort(request.runId);
+    try {
+      return await resumeValidation(this, request, emit, composeAbortSignals(signal, abort.signal));
+    } finally {
+      if (getRunAbortSignal(request.runId) === abort.signal) clearRunAbort(request.runId);
+    }
   }
 
   async run(
