@@ -145,7 +145,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
           yield { type: 'status', message: `${this.id} stalled (${shortError(err)}); retrying once.` };
           continue;
         }
-        yield { type: 'status', message: `Key #${lease.slot} failed (${shortError(err)}); rotating.` };
+        const label = lease.name ?? `Key #${lease.slot}`;
+        yield {
+          type: 'status',
+          message:
+            (err as { status?: number }).status === 401
+              ? `${label} was rejected as invalid (${shortError(err)}); it is skipped from now on, so replace or remove it. Trying the next key.`
+              : `${label} failed (${shortError(err)}); rotating.`,
+        };
       }
     }
     throw lastError;

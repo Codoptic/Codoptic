@@ -5,7 +5,9 @@
  * Each call starts at the next healthy slot (round robin), so load spreads across keys.
  *
  * Slot health rules (mirroring FreeRouter's own gateway failover):
- * - 401            → slot invalid for 30 minutes (a revoked key never blocks a run).
+ * - 401            → slot invalid for 30 minutes, doubling each time the key is rejected again (capped at a
+ *                    day). The rejection is kept on disk by a hash of the key, so a new process (a server
+ *                    restart, the headless CLI, a bench run) skips a revoked key instead of trying it first.
  * - 403            → slot benched for 10 minutes (scope or model not allowed on that key).
  * - 429            → slot benched for Retry-After (default 15 s, capped at 5 minutes).
  * - 5xx / network  → slot benched for 10 seconds.
@@ -15,7 +17,9 @@
  * requests for this key"), so every slot also has an in-flight cap; extra callers wait
  * for a free slot instead of failing.
  */
-import { promises as fsp, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { promises as fsp, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseEnvFile } from './envFile';
 import type { RetryError } from './retry';
@@ -40,6 +44,9 @@ export type PoolId = keyof typeof POOL_PREFIXES;
 
 const MAX_SLOT_INDEX = 32;
 const INVALID_MS = 30 * 60_000;
+const INVALID_CAP_MS = 24 * 60 * 60_000;
+/** A stored rejection is forgotten this long after its wait ended without the key being rejected again. */
+const HEALTH_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const FORBIDDEN_MS = 10 * 60_000;
 const RATE_LIMIT_DEFAULT_MS = 15_000;
 const RATE_LIMIT_CAP_MS = 5 * 60_000;
@@ -90,21 +97,29 @@ export async function loadWorkspaceEnv(root: string): Promise<Record<string, str
   return env;
 }
 
-/** Collect every non-empty key for the given prefixes, in slot order, de-duplicated. */
-export function collectPoolKeys(prefixes: readonly string[], env: Record<string, string | undefined>): string[] {
+/** Every non-empty key for the given prefixes with the variable it came from, in slot order, de-duplicated. */
+export function collectPoolKeyEntries(
+  prefixes: readonly string[],
+  env: Record<string, string | undefined>,
+): Array<{ key: string; name: string }> {
   const seen = new Set<string>();
-  const out: string[] = [];
-  const push = (value: string | undefined) => {
-    const key = value?.trim().replace(/^['"]|['"]$/g, '');
+  const out: Array<{ key: string; name: string }> = [];
+  const push = (name: string) => {
+    const key = env[name]?.trim().replace(/^['"]|['"]$/g, '');
     if (!key || seen.has(key) || /^(?:your|change|replace|xxx|<)/i.test(key) || key.endsWith('-api-key')) return;
     seen.add(key);
-    out.push(key);
+    out.push({ key, name });
   };
   for (const prefix of prefixes) {
-    push(env[prefix]);
-    for (let i = 1; i <= MAX_SLOT_INDEX; i++) push(env[`${prefix}_${i}`]);
+    push(prefix);
+    for (let i = 1; i <= MAX_SLOT_INDEX; i++) push(`${prefix}_${i}`);
   }
   return out;
+}
+
+/** Collect every non-empty key for the given prefixes, in slot order, de-duplicated. */
+export function collectPoolKeys(prefixes: readonly string[], env: Record<string, string | undefined>): string[] {
+  return collectPoolKeyEntries(prefixes, env).map((entry) => entry.key);
 }
 
 /* ------------------------------------------------------------------ pool */
@@ -112,6 +127,10 @@ export function collectPoolKeys(prefixes: readonly string[], env: Record<string,
 interface Slot {
   key: string;
   index: number;
+  /** The variable the key came from, for messages; never the key itself. */
+  name?: string;
+  /** Times in a row the key was rejected as invalid (401). Sets how long it is skipped. */
+  strikes: number;
   invalidUntil: number;
   benchedUntil: number;
   inFlight: number;
@@ -121,6 +140,8 @@ interface Slot {
 export interface KeyLease {
   key: string;
   slot: number;
+  /** The variable the key came from (for example FREE_ROUTER_API_KEY_1), when known. */
+  name?: string;
   /** Report the outcome. Must be called exactly once; extra calls are ignored. */
   release(outcome?: LeaseOutcome): void;
 }
@@ -133,6 +154,7 @@ export interface LeaseOutcome {
 
 export interface PoolSlotSnapshot {
   slot: number;
+  name?: string;
   fingerprint: string;
   state: 'healthy' | 'busy' | 'benched' | 'invalid';
   inFlight: number;
@@ -159,10 +181,10 @@ export class KeyPool {
   private cursor = 0;
   private waiters = new Set<() => void>();
 
-  constructor(id: string, keys: string[], opts: { maxConcurrencyPerKey?: number } = {}) {
+  constructor(id: string, keys: string[], opts: { maxConcurrencyPerKey?: number; names?: readonly (string | undefined)[] } = {}) {
     this.id = id;
     this.maxConcurrencyPerKey = Math.max(1, opts.maxConcurrencyPerKey ?? 4);
-    this.slots = keys.map((key, index) => ({ key, index: index + 1, invalidUntil: 0, benchedUntil: 0, inFlight: 0 }));
+    this.slots = keys.map((key, index) => makeSlot(key, index + 1, opts.names?.[index]));
   }
 
   get size(): number {
@@ -173,17 +195,23 @@ export class KeyPool {
     return this.slots.map((s) => s.key);
   }
 
+  /** Names of the variables the keys came from, in slot order. */
+  names(): (string | undefined)[] {
+    return this.slots.map((s) => s.name);
+  }
+
   /** Replace the key list while keeping health for keys that stay. */
-  reconcile(keys: string[]): void {
+  reconcile(keys: string[], names?: readonly (string | undefined)[]): void {
     const byKey = new Map(this.slots.map((s) => [s.key, s]));
     this.slots = keys.map((key, index) => {
       const existing = byKey.get(key);
       // Keep the same object: in-flight leases hold it, and a copy would leave inFlight stuck above zero.
       if (existing) {
         existing.index = index + 1;
+        existing.name = names?.[index] ?? existing.name;
         return existing;
       }
-      return { key, index: index + 1, invalidUntil: 0, benchedUntil: 0, inFlight: 0 };
+      return makeSlot(key, index + 1, names?.[index]);
     });
     this.cursor = this.cursor % Math.max(1, this.slots.length);
     this.wake();
@@ -192,6 +220,7 @@ export class KeyPool {
   snapshot(now = Date.now()): PoolSlotSnapshot[] {
     return this.slots.map((s) => ({
       slot: s.index,
+      name: s.name,
       fingerprint: `${s.key.slice(0, 6)}…${s.key.slice(-2)}`,
       state: s.invalidUntil > now ? 'invalid' : s.benchedUntil > now ? 'benched' : s.inFlight >= this.maxConcurrencyPerKey ? 'busy' : 'healthy',
       inFlight: s.inFlight,
@@ -213,7 +242,7 @@ export class KeyPool {
       const usable = this.slots.filter((s) => s.invalidUntil <= now && !opts.exclude?.has(s.index));
       if (!usable.length) {
         const any = this.slots.some((s) => s.invalidUntil <= now);
-        const detail = this.slots.map((s) => `#${s.index}: ${s.lastError ?? 'invalid'}`).join('; ');
+        const detail = this.slots.map((s) => `${slotLabel(s)}: ${s.lastError ?? 'invalid'}`).join('; ');
         throw new KeyPoolExhaustedError(
           any ? `Every remaining ${this.id} key was already tried for this request (${detail}).` : `Every ${this.id} key is invalid (${detail}).`,
           any ? 503 : 401,
@@ -245,6 +274,7 @@ export class KeyPool {
     return {
       key: slot.key,
       slot: slot.index,
+      name: slot.name,
       release: (outcome = {}) => {
         if (released) return;
         released = true;
@@ -260,12 +290,25 @@ export class KeyPool {
     const status = outcome.status ?? statusOf(outcome.error);
     if (status === undefined && !outcome.error) {
       slot.lastError = undefined;
+      // The key works: a stored rejection (a revoked key that was restored upstream) no longer applies.
+      if (slot.strikes > 0) {
+        slot.strikes = 0;
+        forgetKeyHealth(slot.key);
+      }
       return;
     }
     const message = errorMessage(outcome.error) ?? (status ? `HTTP ${status}` : 'error');
     slot.lastError = message.slice(0, 160);
     if (status === 401) {
-      slot.invalidUntil = now + INVALID_MS;
+      // Another call already marked it while this one was in flight: one rejection, not two.
+      if (slot.invalidUntil > now) return;
+      slot.strikes += 1;
+      const wait = Math.min(INVALID_MS * 2 ** (slot.strikes - 1), INVALID_CAP_MS);
+      slot.invalidUntil = now + wait;
+      rememberKeyHealth(slot.key, { invalidUntil: slot.invalidUntil, strikes: slot.strikes, lastError: slot.lastError, at: now });
+      console.warn(
+        `[codoptic] ${slotLabel(slot)} (${this.id}) was rejected as invalid (${slot.lastError}); skipping it for ${formatWait(wait)}. Replace or remove it to stop this.`,
+      );
     } else if (status === 403) {
       slot.benchedUntil = now + FORBIDDEN_MS;
     } else if (status === 429) {
@@ -304,6 +347,111 @@ export class KeyPool {
       signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
+}
+
+function makeSlot(key: string, index: number, name?: string): Slot {
+  const stored = recalledKeyHealth(key);
+  return {
+    key,
+    index,
+    name,
+    strikes: stored?.strikes ?? 0,
+    invalidUntil: stored?.invalidUntil ?? 0,
+    benchedUntil: 0,
+    inFlight: 0,
+    lastError: stored?.lastError,
+  };
+}
+
+function slotLabel(slot: Slot): string {
+  return slot.name ?? `#${slot.index}`;
+}
+
+function formatWait(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  return minutes >= 60 ? `${Math.round(minutes / 60)} h` : `${minutes} min`;
+}
+
+/* ------------------------------------------------------------------ stored key health */
+
+interface KeyHealthRecord {
+  invalidUntil: number;
+  strikes: number;
+  lastError?: string;
+  /** When the key was last rejected. */
+  at: number;
+}
+
+/** A short hash of the key: the file never holds the key, and a new value in the same variable starts clean. */
+export function keyFingerprint(key: string): string {
+  return createHash('sha256').update(key).digest('hex').slice(0, 24);
+}
+
+/**
+ * Where rejections are kept: CODOPTIC_KEY_HEALTH_FILE, else key-health.json in the Codoptic state folder. Tests keep
+ * nothing unless they name a file, because the shared test setup gives every test file one state folder and a key one
+ * test rejected would be skipped in the next.
+ */
+function keyHealthFile(): string | null {
+  const explicit = process.env.CODOPTIC_KEY_HEALTH_FILE?.trim();
+  if (explicit) return explicit;
+  if (process.env.VITEST || process.env.NODE_ENV === 'test') return null;
+  const base = process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic');
+  return path.join(base, 'key-health.json');
+}
+
+const HEALTH_CACHE_KEY = Symbol.for('codoptic.keyHealth');
+
+function keyHealth(): Map<string, KeyHealthRecord> | null {
+  const file = keyHealthFile();
+  if (!file) return null;
+  const g = globalThis as unknown as Record<symbol, { file: string; records: Map<string, KeyHealthRecord> } | undefined>;
+  const cached = g[HEALTH_CACHE_KEY];
+  if (cached && cached.file === file) return cached.records;
+  const records = new Map<string, KeyHealthRecord>();
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, KeyHealthRecord>;
+    const now = Date.now();
+    for (const [fingerprint, record] of Object.entries(parsed)) {
+      if (typeof record?.invalidUntil !== 'number' || typeof record.strikes !== 'number') continue;
+      if (record.invalidUntil + HEALTH_RETENTION_MS < now) continue;
+      records.set(fingerprint, record);
+    }
+  } catch {
+    /* no file yet, or unreadable: start clean */
+  }
+  g[HEALTH_CACHE_KEY] = { file, records };
+  return records;
+}
+
+function recalledKeyHealth(key: string): KeyHealthRecord | undefined {
+  return keyHealth()?.get(keyFingerprint(key));
+}
+
+function writeKeyHealth(records: Map<string, KeyHealthRecord>): void {
+  const file = keyHealthFile();
+  if (!file) return;
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(Object.fromEntries(records), null, 2), { mode: 0o600 });
+    renameSync(temp, file);
+  } catch {
+    /* a read-only home folder only loses the memory across restarts */
+  }
+}
+
+function rememberKeyHealth(key: string, record: KeyHealthRecord): void {
+  const records = keyHealth();
+  if (!records) return;
+  records.set(keyFingerprint(key), record);
+  writeKeyHealth(records);
+}
+
+function forgetKeyHealth(key: string): void {
+  const records = keyHealth();
+  if (!records?.delete(keyFingerprint(key))) return;
+  writeKeyHealth(records);
 }
 
 /* ------------------------------------------------------------------ rotation helper */
@@ -374,9 +522,14 @@ export function getKeyPool(
   opts: { explicitKey?: string; extraEnv?: Record<string, string | undefined> } = {},
 ): KeyPool {
   const env = { ...codopticEnv(), ...(opts.extraEnv ?? {}) };
-  const keys = collectPoolKeys(POOL_PREFIXES[id], env);
+  const entries = collectPoolKeyEntries(POOL_PREFIXES[id], env);
+  const keys = entries.map((entry) => entry.key);
   const explicit = opts.explicitKey?.trim();
-  const ordered = explicit ? [explicit, ...keys.filter((k) => k !== explicit)] : keys;
+  const orderedEntries = explicit
+    ? [{ key: explicit, name: entries.find((e) => e.key === explicit)?.name ?? 'the key entered in settings' }, ...entries.filter((e) => e.key !== explicit)]
+    : entries;
+  const ordered = orderedEntries.map((entry) => entry.key);
+  const names = orderedEntries.map((entry) => entry.name);
   const name = explicit && !keys.includes(explicit) ? `${id}:custom:${explicit.slice(-6)}` : id;
   const concurrencyEnv = DEFAULT_CONCURRENCY[id];
   const concurrency = Number(concurrencyEnv ? env[concurrencyEnv] : undefined);
@@ -385,10 +538,11 @@ export function getKeyPool(
   if (!pool) {
     pool = new KeyPool(name, ordered, {
       maxConcurrencyPerKey: Number.isFinite(concurrency) && concurrency > 0 ? concurrency : id === 'freerouter' ? 2 : 4,
+      names,
     });
     reg.set(name, pool);
-  } else if (pool.keys().join('\n') !== ordered.join('\n')) {
-    pool.reconcile(ordered);
+  } else if (pool.keys().join('\n') !== ordered.join('\n') || pool.names().join('\n') !== names.join('\n')) {
+    pool.reconcile(ordered, names);
   }
   return pool;
 }
@@ -398,9 +552,10 @@ export function firstPoolKey(id: PoolId, explicitKey?: string): string {
   return explicitKey?.trim() || collectPoolKeys(POOL_PREFIXES[id], codopticEnv())[0] || '';
 }
 
-/** Test hook. */
+/** Test hook: forget every pool and the in-memory copy of stored key health (as a new process would). */
 export function resetKeyPools(): void {
   registry().clear();
+  delete (globalThis as unknown as Record<symbol, unknown>)[HEALTH_CACHE_KEY];
 }
 
 /* ------------------------------------------------------------------ helpers */
