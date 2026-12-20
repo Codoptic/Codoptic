@@ -15,7 +15,7 @@
 import path from 'node:path';
 import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
 
-export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, timeout: 124 } as const;
+export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, question: 5, timeout: 124 } as const;
 
 export type OutputFormat = 'text' | 'json' | 'stream-json';
 export type Mode = 'ask' | 'plan' | 'code';
@@ -58,7 +58,9 @@ Options:
   --session <id>           Continue a conversation by reusing its session id
   --max-tool-calls <n>     Tool call budget (default: 60)
   --timeout <seconds>      Give up and cancel after this long (default: 1800)
-  --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000)
+  --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000). Must be this machine
+                           unless --allow-remote is given, because the model key and API token are sent to it.
+  --allow-remote           Allow a --base-url or CODOPTIC_URL that is not this machine.
   --trust-workspace        Trust this folder's instruction files (AGENTS.md, CLAUDE.md, .cursor/rules) from the next run on.
                            Without it they are not loaded, and the output lists what was skipped. Repository hooks and
                            MCP servers are never trusted by this flag; answer those in the browser.
@@ -66,9 +68,23 @@ Options:
   -h, --help               Show this help
 
 The server's API token is read from CODOPTIC_API_TOKEN or the token file (CODOPTIC_API_TOKEN_FILE).
-Exit codes: 0 done, 1 failed or cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable, 124 timed out.`;
+Exit codes: 0 done, 1 failed or cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable,
+5 stopped to ask a question (answer it with: codoptic exec "<answer>" --session <id>), 124 timed out.`;
 
 const AUTONOMY = ['suggest_only', 'approval_required', 'auto_safe_tools', 'sandbox_autonomy', 'full_access_local'];
+
+/** True for an address on this machine: localhost, *.localhost, 127.0.0.0/8 and ::1. No credentials in the address. */
+export function isLocalServerUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
 
 export function parseExecArgs(argv: string[], env: Record<string, string | undefined>, cwd: string, stdinPrompt?: string): ParseResult {
   const options: ExecOptions = {
@@ -86,6 +102,7 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
   };
   const words: string[] = [];
   let readStdin = false;
+  let allowRemote = false;
   const args = [...argv];
   // A value that looks like another option means the value was left out.
   const take = (): string | null => {
@@ -107,6 +124,9 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
         break;
       case '--trust-workspace':
         options.trustWorkspace = true;
+        break;
+      case '--allow-remote':
+        allowRemote = true;
         break;
       case '-':
         readStdin = true;
@@ -183,6 +203,14 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     }
   }
   options.baseUrl = options.baseUrl.replace(/\/+$/, '');
+  // The request carries the provider key and the API token. A mistyped or inherited address must not send them to another host
+  // (QA pass 3 X2), so anything but this machine needs a flag that says so.
+  if (!allowRemote && !isLocalServerUrl(options.baseUrl)) {
+    return {
+      ok: false,
+      error: `The server address ${options.baseUrl.replace(/\/\/[^/@]*@/, '//***@')} is not this machine, and the model key and API token would be sent to it. Pass --allow-remote if that is what you want.`,
+    };
+  }
   const prompt = readStdin ? [...words, stdinPrompt ?? ''].join('\n').trim() : words.join(' ').trim();
   if (!prompt) return { ok: false, error: readStdin ? 'No prompt arrived on standard input.' : 'A prompt is required. Run codoptic exec --help.' };
   options.prompt = prompt;
@@ -227,6 +255,8 @@ export class ExecState {
   tokensOut: number | undefined;
   snapshotId = '';
   diffGate: { runId: string } | null = null;
+  /** What the agent asked when it stopped to ask the user (QA pass 3 X1). */
+  questions: AskedQuestion[] = [];
 
   /** Returns the normalised event to print for stream-json, or null for events that carry nothing a script needs. */
   consume(event: RawEvent): Record<string, unknown> | null {
@@ -254,6 +284,10 @@ export class ExecState {
       case 'agent_error': {
         this.errorMessage = String(event.message ?? 'The agent reported an error.');
         return { type: 'error', message: this.errorMessage, recoverable: event.recoverable === true };
+      }
+      case 'clarifying_questions_created': {
+        this.questions = normaliseQuestions(event.questions);
+        return this.questions.length ? { type: 'question', questions: this.questions } : null;
       }
       case 'diff_confirmation_required': {
         if (event.awaitingConfirmation === true && typeof event.runId === 'string') this.diffGate = { runId: event.runId };
@@ -308,7 +342,7 @@ export class ExecState {
 
 export interface ResultSummary {
   type: 'result';
-  subtype: 'success' | 'error' | 'approval_required' | 'timeout' | 'connection_error';
+  subtype: 'success' | 'error' | 'approval_required' | 'needs_answer' | 'timeout' | 'connection_error';
   is_error: boolean;
   result: string;
   exit_code: number;
@@ -324,6 +358,47 @@ export interface ResultSummary {
   permission_denials: Array<{ tool: string; tool_call_id: string; reason?: string }>;
   /** Repository items not loaded because they are untrusted: instruction files, command hooks, MCP servers. */
   skipped_untrusted: Array<{ kind: 'instructions' | 'hooks' | 'mcp_server'; reason?: string }>;
+  /** Set when the run stopped to ask: what it asked, with the options for each. Answer with `codoptic exec "<answer>" --session <session_id>`. */
+  questions?: AskedQuestion[];
+}
+
+export interface AskedQuestion {
+  question: string;
+  options: Array<{ label: string; description?: string }>;
+}
+
+/** The questions the agent asked, with options in one shape whether the server sent labelled options or bare choices. */
+function normaliseQuestions(raw: unknown): AskedQuestion[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AskedQuestion[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as { question?: unknown; choices?: unknown; options?: unknown };
+    if (typeof record.question !== 'string' || !record.question.trim()) continue;
+    const labelled = Array.isArray(record.options)
+      ? record.options.flatMap((option) => {
+          const value = option as { label?: unknown; description?: unknown };
+          return typeof value?.label === 'string' && value.label
+            ? [{ label: value.label, ...(typeof value.description === 'string' && value.description ? { description: value.description } : {}) }]
+            : [];
+        })
+      : [];
+    const bare = Array.isArray(record.choices) ? record.choices.filter((choice): choice is string => typeof choice === 'string' && choice !== '').map((label) => ({ label })) : [];
+    out.push({ question: record.question.trim(), options: labelled.length ? labelled : bare });
+  }
+  return out;
+}
+
+const PICK_AN_ANSWER = /Pick an answer below \(or type your own\) and I will carry on from here\.?/;
+
+function formatQuestions(questions: AskedQuestion[], sessionId: string): string {
+  const body = questions
+    .map((item, index) => {
+      const options = item.options.map((option) => `   - ${option.label}${option.description ? `: ${option.description}` : ''}`).join('\n');
+      return `${index + 1}. ${item.question}${options ? `\n${options}` : ''}`;
+    })
+    .join('\n');
+  return `The agent stopped to ask:\n${body}\n\nAnswer with: codoptic exec "<your answer>" --session ${sessionId}`;
 }
 
 export function summarise(state: ExecState, options: ExecOptions, outcome: 'done' | 'timeout' | 'connection', startedAt: number, now: number, detail = ''): ResultSummary {
@@ -332,10 +407,14 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
   if (outcome === 'connection') [subtype, exit] = ['connection_error', EXIT.connection];
   else if (outcome === 'timeout') [subtype, exit] = ['timeout', EXIT.timeout];
   else if (state.approvals.length && options.onApproval === 'fail') [subtype, exit] = ['approval_required', EXIT.approval];
+  else if (state.questions.length && state.completed) [subtype, exit] = ['needs_answer', EXIT.question];
   else if (state.completed) [subtype, exit] = ['success', EXIT.ok];
   else [subtype, exit] = ['error', EXIT.failed];
   const message = state.errorMessage || detail;
-  const result = subtype === 'success' ? state.text.trim() : [message, state.text.trim()].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
+  // The run stopped to ask: the result is the questions with how to answer them, after anything the agent said first. The server's
+  // "pick an answer below" line points at a browser panel, which a headless run does not have.
+  const prose = state.text.replace(PICK_AN_ANSWER, '').trim();
+  const result = subtype === 'needs_answer' ? [prose, formatQuestions(state.questions, options.sessionId)].filter(Boolean).join('\n\n') : subtype === 'success' ? state.text.trim() : [message, state.text.trim()].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
   return {
     type: 'result',
     subtype,
@@ -353,6 +432,7 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
     ...(state.tokensOut !== undefined ? { tokens_out: state.tokensOut } : {}),
     permission_denials: state.approvals.map((item) => ({ tool: item.tool, tool_call_id: item.toolCallId, ...(item.reason ? { reason: item.reason } : {}) })),
     skipped_untrusted: state.skipped.map((item) => ({ kind: item.kind, ...(item.reason ? { reason: item.reason } : {}) })),
+    ...(subtype === 'needs_answer' ? { questions: state.questions } : {}),
   };
 }
 
@@ -438,7 +518,8 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
         : `codoptic: not loaded (untrusted): this folder's ${kinds}. Pass --trust-workspace to trust the instruction files, or answer in the browser.\n`);
     }
     if (options.outputFormat === 'text') {
-      if (summary.is_error) deps.stderr(`codoptic: ${summary.result}\n`);
+      // A question is the result, so it goes to standard output where a script reads it; the exit code says it is not done.
+      if (summary.is_error && summary.subtype !== 'needs_answer') deps.stderr(`codoptic: ${summary.result}\n`);
       else deps.stdout(`${summary.result}\n`);
     } else if (options.outputFormat === 'json') deps.stdout(`${JSON.stringify(summary)}\n`);
     else emitLine(summary);

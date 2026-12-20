@@ -36,7 +36,10 @@ interface Entry {
 
 const running = new Map<string, Entry>();
 const starting = new Map<string, Promise<LspClient | null>>();
-const failedAt = new Map<string, number>();
+/** Start failures per server and project: when the last one was and how many in a row (QA pass 3 X3). A start that works clears it. */
+const failedAt = new Map<string, { at: number; count: number }>();
+/** Failed starts in a row after which a server is not tried again until Codoptic restarts. */
+const MAX_START_FAILURES = 3;
 const crashes = new Map<string, { count: number; at: number }>();
 const announcements: string[] = [];
 let installing = false;
@@ -120,10 +123,11 @@ async function startServer(root: string, spec: LspServerSpec, key: string): Prom
     const entry: Entry = { client, idle: setTimeout(() => undefined, 0), startedAt: Date.now() };
     touch(key, entry);
     running.set(key, entry);
+    failedAt.delete(key);
     installExitHook();
     return client;
   } catch {
-    failedAt.set(key, Date.now());
+    failedAt.set(key, { at: Date.now(), count: (failedAt.get(key)?.count ?? 0) + 1 });
     return null;
   }
 }
@@ -174,7 +178,10 @@ export async function serverFor(root: string, file: string): Promise<ServerState
   }
   if (installing && !(await resolveLaunch(spec))) return { status: 'installing', spec };
   const failed = failedAt.get(key);
-  if (failed && Date.now() - failed < RETRY_AFTER_MS) return { status: 'unavailable', spec, reason: 'the server failed to start recently' };
+  if (failed && failed.count >= MAX_START_FAILURES) {
+    return { status: 'unavailable', spec, reason: `the server failed to start ${failed.count} times in a row, so it is turned off for this project until Codoptic restarts` };
+  }
+  if (failed && Date.now() - failed.at < RETRY_AFTER_MS) return { status: 'unavailable', spec, reason: 'the server failed to start recently' };
   let pending = starting.get(key);
   if (!pending) {
     pending = startServer(root, spec, key).finally(() => starting.delete(key));

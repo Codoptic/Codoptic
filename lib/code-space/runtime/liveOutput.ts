@@ -73,7 +73,9 @@ export class LiveOutput {
     let offset = cut + 1;
     let moved = false;
     while (combined.length - offset > MAX_UNFINISHED_LINE) {
-      this.ready[stream] += `${combined.slice(offset, offset + MAX_UNFINISHED_LINE)}\n`;
+      // No newline is added: the piece is sent as it is and the rest of the line follows, so the screen shows the line the
+      // command printed (QA pass 3 X4). Only what is held back stays bounded.
+      this.ready[stream] += combined.slice(offset, offset + MAX_UNFINISHED_LINE);
       offset += MAX_UNFINISHED_LINE;
       moved = true;
     }

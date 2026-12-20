@@ -296,3 +296,105 @@ describe('codoptic exec against a server', () => {
     expect(h.err.join('')).toMatch(/cancelled/);
   });
 });
+
+describe('the server address (QA pass 3 X2: the model key and API token go to that host)', () => {
+  const parseWith = (args: string[], env: Record<string, string | undefined> = {}) => parseExecArgs(args, env, '/work/project');
+
+  it.each([
+    'http://127.0.0.1:3000',
+    'http://localhost:3201',
+    'http://[::1]:3000',
+    'http://127.5.6.7:8080',
+    'http://dev.localhost:3000',
+    'https://localhost',
+  ])('%s is local and accepted', (url) => {
+    expect(parseWith(['x', '--base-url', url]).ok).toBe(true);
+  });
+
+  it.each([
+    'https://codoptic.example.com',
+    'http://192.168.1.20:3000',
+    'http://10.0.0.5:3000',
+    'http://evil.localhost.example.com',
+    'http://127.0.0.1.evil.com',
+    'http://0.0.0.0:3000',
+  ])('%s is refused without --allow-remote, and the message names the flag', (url) => {
+    const result = parseWith(['x', '--base-url', url]);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).toContain('--allow-remote');
+  });
+
+  it('--allow-remote accepts a remote server', () => {
+    const result = parseWith(['x', '--base-url', 'https://codoptic.example.com', '--allow-remote']);
+    expect(result.ok).toBe(true);
+  });
+
+  it('the same check applies to the address CODOPTIC_URL sets', () => {
+    expect(parseWith(['x'], { CODOPTIC_URL: 'https://codoptic.example.com' }).ok).toBe(false);
+    expect(parseWith(['x', '--allow-remote'], { CODOPTIC_URL: 'https://codoptic.example.com' }).ok).toBe(true);
+    expect(parseWith(['x'], { CODOPTIC_URL: 'http://localhost:4000/' }).ok).toBe(true);
+  });
+
+  it('a credential-carrying address is refused', () => {
+    expect(parseWith(['x', '--base-url', 'http://user:pass@127.0.0.1:3000']).ok).toBe(false);
+  });
+});
+
+describe('a run that stops to ask a question (QA pass 3 X1)', () => {
+  const questions = [
+    {
+      id: 'q1',
+      question: 'Which database should the report read from?',
+      choices: ['Postgres', 'SQLite'],
+      options: [{ label: 'Postgres', description: 'the production copy' }, { label: 'SQLite', description: 'the local file' }],
+    },
+    { id: 'q2', question: 'Keep the old endpoint?', choices: ['Yes', 'No'] },
+  ];
+  const asked = () => sse([
+    { type: 'text_delta', delta: 'I need two answers first. ' },
+    { type: 'clarifying_questions_created', questions },
+    { type: 'text_delta', delta: 'Pick an answer below (or type your own) and I will carry on from here.' },
+    structured('run.completed', { status: 'awaiting_review', phase: 'awaiting_clarification' }),
+  ]);
+
+  it('does not report success: it exits 5, prints the questions with their options, and says how to answer', async () => {
+    const h = harness(() => asked());
+    const code = await runExec(ok(['--session', 'cli-s1', 'build the report']), h.deps);
+    expect(code).toBe(EXIT.question);
+    expect(EXIT.question).toBe(5);
+    const text = h.out.join('');
+    expect(text).toContain('Which database should the report read from?');
+    expect(text).toContain('Postgres');
+    expect(text).toContain('the production copy');
+    expect(text).toContain('Keep the old endpoint?');
+    expect(text).toContain('--session cli-s1');
+    expect(text).not.toContain('Pick an answer below');
+  });
+
+  it('puts the questions in the JSON result', async () => {
+    const h = harness(() => asked());
+    const code = await runExec(ok(['--output-format', 'json', '--session', 'cli-s2', 'x']), h.deps);
+    expect(code).toBe(5);
+    const result = JSON.parse(h.out.join('').trim());
+    expect(result).toMatchObject({ subtype: 'needs_answer', exit_code: 5, is_error: true, session_id: 'cli-s2' });
+    expect(result.questions).toEqual([
+      { question: 'Which database should the report read from?', options: [{ label: 'Postgres', description: 'the production copy' }, { label: 'SQLite', description: 'the local file' }] },
+      { question: 'Keep the old endpoint?', options: [{ label: 'Yes' }, { label: 'No' }] },
+    ]);
+    expect(result.result).not.toContain('Pick an answer below');
+  });
+
+  it('streams a question line in stream-json', async () => {
+    const h = harness(() => asked());
+    await runExec(ok(['--output-format', 'stream-json', 'x']), h.deps);
+    const lines = h.out.join('').trim().split('\n').map((line) => JSON.parse(line));
+    expect(lines.some((line) => line.type === 'question' && line.questions.length === 2)).toBe(true);
+    expect(lines.at(-1)).toMatchObject({ type: 'result', subtype: 'needs_answer' });
+  });
+
+  it('an ordinary run with no question still succeeds', async () => {
+    const h = harness(() => sse([{ type: 'text_delta', delta: 'done' }, structured('run.completed')]));
+    expect(await runExec(ok(['x']), h.deps)).toBe(0);
+  });
+});
+

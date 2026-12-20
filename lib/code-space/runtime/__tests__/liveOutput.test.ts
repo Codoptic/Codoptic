@@ -91,6 +91,20 @@ describe('an unfinished line is bounded and the screen gets clean text (QA C-1)'
     expect((live as unknown as { partial: { stdout: string } }).partial.stdout.length).toBeLessThanOrEqual(8192);
   });
 
+  it('does not insert line breaks into a long line: the pieces join back to exactly what the command printed (QA pass 3 X4)', () => {
+    const { live, sent } = make({ intervalMs: 100 });
+    const line = Array.from({ length: 9_500 }, (_, i) => String.fromCharCode(97 + (i % 26))).join('');
+    // Pushed in odd-sized chunks, with a timer flush in the middle of the line, then ended with a newline.
+    for (let offset = 0; offset < line.length; offset += 1_777) {
+      live.push('stdout', line.slice(offset, offset + 1_777));
+      if (offset === 1_777 * 3) vi.advanceTimersByTime(100);
+    }
+    live.push('stdout', '\nnext line\n');
+    live.finish();
+    vi.advanceTimersByTime(1000);
+    expect(sent.map((item) => item.chunk).join('')).toBe(`${line}\nnext line\n`);
+  });
+
   it('is fast for a long unfinished line: pushing 4 MB takes far less than a second', () => {
     // Real timers: with fake ones the clock does not move during synchronous code, so a slow push could not fail (QA2 F8).
     vi.useRealTimers();
