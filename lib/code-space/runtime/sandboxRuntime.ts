@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
+import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
 
 /**
  * The shell sandbox (parity audit, Codex and Claude Code; decided with the user).
@@ -68,21 +70,46 @@ export interface SandboxStatus {
   summary: string;
 }
 
-export function sandboxStatus(env: Record<string, string | undefined> = process.env): SandboxStatus {
+export function sandboxStatus(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  linuxKind: () => LinuxSandboxKind | null = linuxSandboxKind,
+): SandboxStatus {
   const mode = requestedSandboxMode(env);
   if (mode === 'off') {
-    return { active: false, mode, platform: process.platform, summary: 'Shell sandbox: off. Commands run with your own permissions.' };
+    return { active: false, mode, platform, summary: 'Shell sandbox: off. Commands run with your own permissions.' };
   }
-  if (process.platform !== 'darwin') {
-    return { active: false, mode, platform: process.platform, summary: 'Shell sandbox: not available on this system yet. Commands run with your own permissions, and risky ones still ask first.' };
+  if (platform === 'linux') {
+    const kind = linuxKind();
+    if (!kind) {
+      return {
+        active: false,
+        mode,
+        platform,
+        summary: 'Shell sandbox: not running. Neither bubblewrap nor Landlock is available here, so commands run without a sandbox with your own permissions, and risky ones still ask first. Install bubblewrap (the bwrap package) to turn it on.',
+      };
+    }
+    const network = mode === 'strict' ? ' and have no network' : '';
+    return {
+      active: true,
+      mode,
+      platform,
+      summary:
+        kind === 'bwrap'
+          ? `Shell sandbox: on (Linux bubblewrap). Commands can write only in the project, temporary folders and tool caches${network}. Git hooks and config are read-only.`
+          : `Shell sandbox: on (Linux Landlock, because bubblewrap is not installed). Commands can write only in the project, temporary folders and tool caches${network}. Landlock cannot make single files read-only, so git hooks and instruction files are protected by the approval rules only. Install bubblewrap for full protection.`,
+    };
+  }
+  if (platform !== 'darwin') {
+    return { active: false, mode, platform, summary: 'Shell sandbox: not available on this system yet. Commands run with your own permissions, and risky ones still ask first.' };
   }
   if (!seatbeltWorks()) {
-    return { active: false, mode, platform: process.platform, summary: 'Shell sandbox: could not start here (Seatbelt is unavailable, for example inside another sandbox). Commands run with your own permissions.' };
+    return { active: false, mode, platform, summary: 'Shell sandbox: could not start here (Seatbelt is unavailable, for example inside another sandbox). Commands run with your own permissions.' };
   }
   return {
     active: true,
     mode,
-    platform: process.platform,
+    platform,
     summary:
       mode === 'strict'
         ? 'Shell sandbox: on (macOS Seatbelt). Commands can write only in the project, temporary folders and tool caches, and have no network.'
@@ -92,48 +119,6 @@ export function sandboxStatus(env: Record<string, string | undefined> = process.
 
 export function sandboxEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return sandboxStatus(env).active;
-}
-
-/**
- * Folders tools write to as a matter of course. Only those that exist are listed. Only cache and registry folders: a
- * folder whose files a later, unsandboxed run would execute (a bin or shim folder, a toolchain) is not here, because a
- * binary written there from inside the sandbox would persist and run outside it (QA F1).
- */
-const TOOL_CACHES = [
-  '.npm/_cacache', '.npm/_logs', '.yarn/berry', '.yarn/cache', '.pnpm-store', 'Library/pnpm/store', '.bun/install/cache', '.deno/deps', '.deno/gen',
-  '.cargo/registry', '.cargo/git', '.gradle', '.m2/repository', '.nuget/packages', '.node-gyp', '.cache', 'go/pkg', 'Library/Caches', 'Library/Logs',
-  '.config/configstore', '.local/state',
-];
-
-/**
- * Folders that hold programs and shims. Denied after the allowances (the last matching rule wins), so nothing above can
- * reopen them, and denied whether or not they exist yet.
- */
-const TOOL_BIN_DENY = [
-  // Files a later, unsandboxed run executes without being asked: Gradle runs every init script at the start of a build, and
-  // pre-commit runs the hook repositories it caches (QA2-04). Their parent folders stay writable for the caches next to them.
-  '.gradle/init.d', '.gradle/init.gradle', '.gradle/init.gradle.kts', '.gradle/gradle.properties', '.cache/pre-commit',
-  // A browser a later run would start outside the sandbox (QA3-09).
-  '.cache/puppeteer',
-  '.cargo/bin', '.rustup/toolchains', '.local/bin', '.deno/bin', '.bun/bin', 'go/bin', '.yarn/bin', 'Library/pnpm/bin', '.npm-global', '.pyenv/shims', '.rbenv/shims', '.nodenv/shims', '.asdf/shims', '.volta/bin',
-];
-
-function quoted(value: string): string {
-  // The value sits inside a profile string; a quote or backslash must not end it.
-  return value.replace(/[\\"]/g, (char) => `\\${char}`);
-}
-
-function real(dir: string): string {
-  try {
-    return realpathSync(dir);
-  } catch {
-    return dir;
-  }
-}
-
-/** Every spelling of a path the profile must know: Seatbelt matches the resolved path, not a symlink to it. */
-function spellings(dir: string): string[] {
-  return [...new Set([dir, real(dir)])];
 }
 
 export interface ProfileInput {
@@ -184,14 +169,7 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   const home = input.home ?? os.homedir();
   const stateFiles = input.stateFiles ?? configuredStateFiles();
   if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles)].join('');
-  const writable = new Set<string>();
-  for (const dir of [input.root, ...(input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders']), '/dev']) {
-    for (const item of spellings(dir)) writable.add(item);
-  }
-  for (const cache of TOOL_CACHES) {
-    const full = path.join(home, cache);
-    if (existsSync(full)) for (const item of spellings(full)) writable.add(item);
-  }
+  const writable = writableFolders(input.root, home, input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'], existsSync);
   const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), '(deny file-write*)'];
   for (const dir of writable) rules.push(`(allow file-write* (subpath "${quoted(dir)}"))`);
   for (const bin of TOOL_BIN_DENY) {
@@ -239,7 +217,28 @@ export function wrapSandboxedCommand(
   const status = sandboxStatus();
   if (!status.active) return { command, args };
   // `disabled` is an approved escalation. It leaves the sandbox's confinement but keeps Codoptic's own state denials (X-02).
-  return sandboxInvocation(command, args, root, status.mode !== 'strict', { minimal: options.disabled === true, protectProject: options.protectProject ?? true });
+  const extra = { minimal: options.disabled === true, protectProject: options.protectProject ?? true };
+  if (process.platform === 'linux') return linuxInvocation(command, args, root, status.mode !== 'strict', extra);
+  return sandboxInvocation(command, args, root, status.mode !== 'strict', extra);
+}
+
+/** The Linux command line for one command: bubblewrap, or Landlock where bubblewrap is not installed. */
+export function linuxInvocation(
+  command: string,
+  args: string[],
+  root: string,
+  network: boolean,
+  extra: { home?: string; protectProject?: boolean; minimal?: boolean } = {},
+  kind: LinuxSandboxKind | null = linuxSandboxKind(),
+): { command: string; args: string[] } {
+  if (!kind) return { command, args };
+  const noRepository = !existsSync(path.join(root, '.git')) || extra.protectProject === true;
+  const inner = noRepository && !extra.minimal ? { command: 'env', args: [`GIT_TEMPLATE_DIR=${emptyGitTemplate()}`, command, ...args] } : { command, args };
+  const input = { root, network, ...extra, stateFiles: configuredStateFiles() };
+  // Landlock cannot hold a single file read-only, so an escalated command (which must keep the state files read-only) uses bubblewrap
+  // or, where there is none, runs unconfined with the approval rules as its only guard.
+  if (kind === 'landlock') return extra.minimal ? { command, args } : buildLandlockInvocation(input, inner.command, inner.args);
+  return { command: 'bwrap', args: buildBwrapArgs(input, inner.command, inner.args) };
 }
 
 /** A folder with nothing in it, outside every folder the sandbox may write, for `git init` to copy its template from. */
@@ -254,6 +253,11 @@ function emptyGitTemplate(): string {
  * `git init` creates no hooks folder (it would be refused, since the profile denies that path) and the repository is
  * still created.
  */
+export function resetSandboxProbes(): void {
+  resetSandboxProbe();
+  resetLinuxSandboxProbe();
+}
+
 export function sandboxInvocation(
   command: string,
   args: string[],

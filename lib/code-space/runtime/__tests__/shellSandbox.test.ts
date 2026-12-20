@@ -30,7 +30,13 @@ describe('sandbox setting', () => {
     const off = sandboxStatus({ CODE_SPACE_SANDBOX: 'off' });
     expect(off.active).toBe(false);
     expect(off.summary).toMatch(/off/);
-    if (process.platform !== 'darwin') expect(sandboxStatus({ CODE_SPACE_SANDBOX: 'on' }).summary).toMatch(/not available/);
+    // A platform with no sandbox says so; Linux says what it uses, or that neither bubblewrap nor Landlock is there.
+    expect(sandboxStatus({ CODE_SPACE_SANDBOX: 'on' }, 'win32').summary).toMatch(/not available/);
+    const none = sandboxStatus({ CODE_SPACE_SANDBOX: 'on' }, 'linux', () => null);
+    expect(none.active).toBe(false);
+    expect(none.summary).toMatch(/not running.*bubblewrap/i);
+    expect(sandboxStatus({ CODE_SPACE_SANDBOX: 'on' }, 'linux', () => 'bwrap')).toMatchObject({ active: true, summary: expect.stringMatching(/bubblewrap/) });
+    expect(sandboxStatus({ CODE_SPACE_SANDBOX: 'on' }, 'linux', () => 'landlock')).toMatchObject({ active: true, summary: expect.stringMatching(/Landlock/) });
   });
 
   it('recognises the output of a denied write', () => {

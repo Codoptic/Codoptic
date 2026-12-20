@@ -1,0 +1,58 @@
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
+
+// Paths shared by the macOS profile and the Linux sandbox, so the two cannot drift apart.
+
+/**
+ * Folders tools write to as a matter of course. Only those that exist are listed. Only cache and registry folders: a
+ * folder whose files a later, unsandboxed run would execute (a bin or shim folder, a toolchain) is not here, because a
+ * binary written there from inside the sandbox would persist and run outside it (QA F1).
+ */
+export const TOOL_CACHES = [
+  '.npm/_cacache', '.npm/_logs', '.yarn/berry', '.yarn/cache', '.pnpm-store', 'Library/pnpm/store', '.bun/install/cache', '.deno/deps', '.deno/gen',
+  '.cargo/registry', '.cargo/git', '.gradle', '.m2/repository', '.nuget/packages', '.node-gyp', '.cache', 'go/pkg', 'Library/Caches', 'Library/Logs',
+  '.config/configstore', '.local/state',
+];
+
+/**
+ * Folders that hold programs and shims. Denied after the allowances (the last matching rule wins), so nothing above can
+ * reopen them, and denied whether or not they exist yet.
+ */
+export const TOOL_BIN_DENY = [
+  // Files a later, unsandboxed run executes without being asked: Gradle runs every init script at the start of a build, and
+  // pre-commit runs the hook repositories it caches (QA2-04). Their parent folders stay writable for the caches next to them.
+  '.gradle/init.d', '.gradle/init.gradle', '.gradle/init.gradle.kts', '.gradle/gradle.properties', '.cache/pre-commit',
+  // A browser a later run would start outside the sandbox (QA3-09).
+  '.cache/puppeteer',
+  '.cargo/bin', '.rustup/toolchains', '.local/bin', '.deno/bin', '.bun/bin', 'go/bin', '.yarn/bin', 'Library/pnpm/bin', '.npm-global', '.pyenv/shims', '.rbenv/shims', '.nodenv/shims', '.asdf/shims', '.volta/bin',
+];
+
+export function quoted(value: string): string {
+  // The value sits inside a profile string; a quote or backslash must not end it.
+  return value.replace(/[\\"]/g, (char) => `\\${char}`);
+}
+
+export function real(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** Every spelling of a path the profile must know: Seatbelt matches the resolved path, not a symlink to it. */
+export function spellings(dir: string): string[] {
+  return [...new Set([dir, real(dir)])];
+}
+
+
+/** The folders the sandbox lets a command write: the project, temporary folders, `/dev` and the tool caches that exist. */
+export function writableFolders(root: string, home: string, tmp: string[], exists: (file: string) => boolean): string[] {
+  const writable = new Set<string>();
+  for (const dir of [root, ...tmp, '/dev']) for (const item of spellings(dir)) writable.add(item);
+  for (const cache of TOOL_CACHES) {
+    const full = path.join(home, cache);
+    if (exists(full)) for (const item of spellings(full)) writable.add(item);
+  }
+  return [...writable];
+}
