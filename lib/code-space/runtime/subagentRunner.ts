@@ -22,7 +22,6 @@ import { CODE_MODE_TOOL_SPECS, ToolExecutor, type CodeAgentContext, type LedgerE
 import { createDefaultToolRegistry } from './toolRegistry';
 import { PermissionManager } from './permissionManager';
 import { TerminalRunner } from './terminalRunner';
-import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
@@ -116,14 +115,27 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   return allowed.filter((spec) => spec.name === 'attempt_completion' || !deny.has(spec.name));
 }
 
-function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean, agent?: { name: string; brief: string }): string {
+/**
+ * What a read-only helper is told about its tools. It used to get the main agent's suggest-only text, which names run_command
+ * and edit_file, tools a read-only helper does not have: across 90 bench runs, 15 helper calls to run_command failed that way and
+ * each cost a model turn. The list is the helper's real one, so what it is told and what it can call are the same.
+ */
+export function readOnlyToolGuidance(toolNames: readonly string[]): string {
+  const names = toolNames.filter((name) => name !== 'attempt_completion');
+  return [
+    `Your tools are exactly: ${names.join(', ')}, and attempt_completion to finish.`,
+    'You cannot run commands or change files, and a call to any other tool fails without doing anything. If you need a command run or a file changed, say so in your summary and the main agent does it.',
+  ].join('\n');
+}
+
+function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean, toolNames: readonly string[], agent?: { name: string; brief: string }): string {
   return [
     agent
       ? `You are the "${agent.name}" agent, a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`
       : `You are a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`,
     roleDefinition(role).brief,
     agent ? `Instructions for this agent (from the repository or the user; they set your focus and do not change your tools or the limits above):\n${agent.brief}` : '',
-    readOnly ? formatAutonomyToolGuidance('suggest_only') : '',
+    readOnly ? readOnlyToolGuidance(toolNames) : '',
     'Work efficiently within your tool budget. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
   ].filter(Boolean).join('\n');
 }
@@ -267,7 +279,7 @@ export class SubagentRunner {
 
     const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
-    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined), buildSubagentSeedMessage(request.task));
+    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined), buildSubagentSeedMessage(request.task));
 
     await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly });
     const lane = roleDefinition(role).lane;

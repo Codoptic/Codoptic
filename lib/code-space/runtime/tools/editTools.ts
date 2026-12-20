@@ -303,7 +303,7 @@ export async function editFile(
       const exists = await workspaceFileExists(ctx.root, filePath);
       if (exists || !mayCreate) {
         return {
-          content: `Frozen test path ${filePath} cannot be ${exists ? 'changed' : 'created'} here. Amend the spec instead.`,
+          content: frozenTestMessage(filePath, exists, mayCreate),
           isError: true,
           recoverable: true,
         };
@@ -701,12 +701,15 @@ export async function createFiles(
       reason: str(file.reason) || 'Create file',
     }))
     .filter((file) => file.path);
-  if (!files.length)
+  if (!files.length) {
+    // Same as edit_file: a string that did not parse reached here as an empty list, and the model resent the same broken text.
+    const detail = typeof call.input.files === 'string' ? ' The "files" value arrived as a string that is not valid JSON (an unescaped quote or a cut-off): send it as a real array of objects, not a JSON-encoded string.' : '';
     return {
-      content: 'create_files requires a non-empty "files" array of {path, content, reason}.',
+      content: `create_files requires a non-empty "files" array of {path, content, reason}.${detail}`,
       isError: true,
       recoverable: true,
     };
+  }
 
   const seen = new Set<string>();
   for (const file of files) {
@@ -869,4 +872,16 @@ async function workspaceFileExists(root: string, relativePath: string): Promise<
   } catch {
     return false;
   }
+}
+
+/**
+ * What the model is told when it touches a frozen test. A test-writer that wrote a script and then wants to fix it cannot edit
+ * the file (a frozen test that exists is never changed, so a test cannot be weakened to pass); "amend the spec" gave it no way
+ * forward, and each such run spent several calls finding out. It is told the one move that works: a new file name.
+ */
+export function frozenTestMessage(filePath: string, exists: boolean, mayCreate: boolean): string {
+  if (exists && mayCreate) {
+    return `Frozen test path ${filePath} cannot be changed here: a test that exists is never edited. Write the corrected test to a new file name in the same folder (for example ${filePath.replace(/(\.[^./]+)$/, '-2$1')}) and leave this one alone.`;
+  }
+  return `Frozen test path ${filePath} cannot be ${exists ? 'changed' : 'created'} here. Amend the spec instead.`;
 }

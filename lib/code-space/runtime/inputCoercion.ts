@@ -12,6 +12,45 @@ function wanted(type: string | string[] | undefined): string[] {
   return Array.isArray(type) ? type : type ? [type] : [];
 }
 
+/**
+ * Parse text a model meant as JSON, repairing the two near-misses seen in the bench (9 failed create_files calls in 90 runs):
+ * a backslash JSON does not allow (a regex such as /\d+/ pasted into file content) is doubled, and anything after the first
+ * complete value (a stray "," or ">") is dropped. Text that is cut off, or has an unescaped quote inside a string, is not
+ * guessed at: it stays an error for the tool to report. Returns undefined when nothing parses.
+ */
+export function parseLooseJson(text: string): unknown {
+  const attempt = (candidate: string): { value: unknown } | { at: number } | null => {
+    try {
+      return { value: JSON.parse(candidate) };
+    } catch (error) {
+      const at = /position (\d+)/.exec((error as Error).message)?.[1];
+      return at === undefined ? null : { at: Number(at) };
+    }
+  };
+  // Read left to right in pairs, so an escaped backslash ("\\\\") followed by a letter is not mistaken for a bad escape.
+  const fixEscapes = (candidate: string) => candidate.replace(/\\([\s\S]?)/g, (pair, next: string) => (next && '"\\/bfnrtu'.includes(next) ? pair : `\\\\${next}`));
+  for (const candidate of [text, fixEscapes(text)]) {
+    const first = attempt(candidate);
+    if (first && 'value' in first) return first.value;
+    // "Unexpected non-whitespace character after JSON at position N": the value before N is complete.
+    if (first && first.at > 1) {
+      const cut = candidate.slice(0, first.at);
+      const second = attempt(cut);
+      if (second && 'value' in second && /after JSON/i.test(String(safeMessage(candidate)))) return second.value;
+    }
+  }
+  return undefined;
+}
+
+function safeMessage(candidate: string): string {
+  try {
+    JSON.parse(candidate);
+    return '';
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 export function coerceToolInput(input: Record<string, unknown> | undefined, schema: Schema): Record<string, unknown> {
   if (!input || typeof input !== 'object' || !schema?.properties) return input ?? {};
   let changed = false;
@@ -23,15 +62,12 @@ export function coerceToolInput(input: Record<string, unknown> | undefined, sche
     const text = value.trim();
     if (types.includes('array') || types.includes('object')) {
       if (!/^[[{]/.test(text)) continue;
-      try {
-        const parsed: unknown = JSON.parse(text);
-        const isArray = Array.isArray(parsed);
-        if ((isArray && types.includes('array')) || (!isArray && parsed && typeof parsed === 'object' && types.includes('object'))) {
-          next[key] = parsed;
-          changed = true;
-        }
-      } catch {
-        // not valid JSON: leave it for the tool to report
+      // Not valid even after the repairs in parseLooseJson: left for the tool to report.
+      const parsed = parseLooseJson(text);
+      const isArray = Array.isArray(parsed);
+      if ((isArray && types.includes('array')) || (!isArray && parsed && typeof parsed === 'object' && types.includes('object'))) {
+        next[key] = parsed;
+        changed = true;
       }
     } else if (types.includes('number') || types.includes('integer')) {
       if (text !== '' && Number.isFinite(Number(text))) {

@@ -869,3 +869,17 @@ The restore already refuses an unsafe snapshot path (`safeRelative`: absolute, `
 ### Waiting-for-approval wording on a steer
 
 The steer reply's `waitingForApproval` flag now reaches the page (`RequestOutcome.waitingForApproval`), and the panel shows a status line under the run, "The agent is waiting for your approval above. It reads your message as soon as you answer.", until the approval card is answered, the run ends, or the next message is sent. Tests: `boundedAndRequests.test.ts` (the flag passes through and stays out when false) and `AgentPanel.test.tsx` (the note appears, with `role="status"`, and no red alert is raised). Not verified in a browser; the component test renders it.
+
+## Bench efficiency: wasted calls found in the G1 event logs (`g1-6f88086`)
+
+Source: the event logs of the 80 runs (tool errors grouped by tool and message). They are not findings from a reviewer; they are model turns that did nothing, each about 15 s on `fr-code`.
+
+| Waste | Count in the window | Cause | Change (test) |
+| --- | --- | --- | --- |
+| `run_command is not available to this subagent role` | 15 | A read-only helper (explorer, critic, docs-reader) was given the main agent's suggest-only text, which says `run_command` runs read-only commands and that `edit_file` proposes edits. It has neither. | `readOnlyToolGuidance` lists the helper's real tools and says commands and edits are not available (`subagentGuards.test.ts`). |
+| `create_files requires a non-empty "files" array` | 9 | The array arrived as a string that was almost JSON: a single backslash in a regex in the file content (`\d`, `\.`), or a stray `,` or `>` after the closing bracket. The existing coercion parsed only valid JSON. | `parseLooseJson` doubles a backslash JSON does not allow (reading in pairs, so `\\d` is left alone) and keeps the first complete value (`inputCoercion.test.ts`, 5 new cases). Text that is cut off or has an unescaped quote is still left for the tool to report, and `create_files` now says it arrived as a string that is not valid JSON, as `edit_file` already did (`createFilesArgs.test.ts`). |
+| `Frozen test path ... cannot be changed here. Amend the spec instead.` | 4 | A test-writer helper wrote a script, then tried to edit it; a frozen test that exists is never edited (audit H-04, T-S1, kept). "Amend the spec" gave it no way forward. | The message to a helper that may create files names the move that works: a new file name in the same folder (`subagentGuards.test.ts`). |
+
+Not changed: `create_files refused to overwrite existing file` (6, by design; the message names `edit_file`), reading a directory (3), and listing `.agent` before it exists (5). The bench's "edit failures" count (29 in 80 runs) is larger than the 8 `edit_file` errors visible in these logs, so part of that count comes from somewhere the event log does not show; the G3 edit-failure line stays open.
+
+Also in this batch: `postEdit.test.ts` had one case that took 4.8 s of a 5 s limit (a JavaScript edit starts Codoptic's pinned TypeScript whatever `PATH` says) and failed once under load; it is split and given 30 s.

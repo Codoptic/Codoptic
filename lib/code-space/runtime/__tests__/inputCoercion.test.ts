@@ -29,6 +29,42 @@ describe('coerceToolInput', () => {
   });
 });
 
+describe('coerceToolInput repairs the near-miss JSON models send (bench: 9 failed create_files calls in 90 runs)', () => {
+  const filesSchema = { properties: { files: { type: 'array' } } };
+
+  it('doubles a backslash that JSON does not allow, so a regex in the file content survives', () => {
+    // The model wrote a single backslash before d and before the dot: invalid as JSON, clear in intent. \n is a real newline escape.
+    const broken = String.raw`[{"path":"a.mjs","content":"const r = /\d+\.\d/;\n","reason":"r"}]`;
+    expect(() => JSON.parse(broken)).toThrow();
+    const out = coerceToolInput({ files: broken }, filesSchema);
+    expect(Array.isArray(out.files)).toBe(true);
+    expect((out.files as Array<{ content: string }>)[0]?.content).toBe('const r = /\\d+\\.\\d/;\n');
+  });
+
+  it('leaves a correctly escaped backslash alone while fixing the bad one beside it', () => {
+    // \\d is a valid escaped backslash followed by d; \w is not valid JSON and is doubled.
+    const mixed = String.raw`[{"path":"a.mjs","content":"/\\d+/ and /\w+/","reason":"r"}]`;
+    const out = coerceToolInput({ files: mixed }, filesSchema);
+    expect((out.files as Array<{ content: string }>)[0]?.content).toBe('/\\d+/ and /\\w+/');
+  });
+
+  it('keeps the first complete value when something trails it', () => {
+    const trailing = coerceToolInput({ files: '[{"path":"a.mjs","content":"x","reason":"r"}],' }, filesSchema);
+    expect(trailing.files).toEqual([{ path: 'a.mjs', content: 'x', reason: 'r' }]);
+    const angle = coerceToolInput({ files: '[{"path":"a.mjs","content":"x","reason":"r"}]>' }, filesSchema);
+    expect(angle.files).toEqual([{ path: 'a.mjs', content: 'x', reason: 'r' }]);
+  });
+
+  it('does not invent a value from text that is cut off or not JSON at all', () => {
+    expect(coerceToolInput({ files: '[{"path":"a.mjs","content":"unfinished' }, filesSchema).files).toBe('[{"path":"a.mjs","content":"unfinished');
+    expect(coerceToolInput({ files: '[{broken' }, filesSchema).files).toBe('[{broken');
+  });
+
+  it('does not repair into a different type than the schema asks for', () => {
+    expect(coerceToolInput({ files: '{"a":1},' }, filesSchema).files).toBe('{"a":1},');
+  });
+});
+
 describe('rebaseToolPaths', () => {
   const root = '/Users/me/proj';
   it('strips the project root and invented sandbox roots', () => {

@@ -309,3 +309,23 @@ describe('two calls with one id in a turn run nothing (audit M3, M4)', () => {
     expect(existsSync(path.join(tmpDir, 'written.txt'))).toBe(false);
   });
 });
+
+describe('the frozen test message tells a test-writer the move that works', () => {
+  it('names a new file for a test-writer that tries to change its own test, and keeps the old wording for everyone else', async () => {
+    const { frozenTestMessage } = await import('../tools/editTools');
+    expect(frozenTestMessage('.agent/tests/run-1/todo.test.mjs', true, true)).toMatch(/new file name.*todo\.test-2\.mjs/);
+    expect(frozenTestMessage('.agent/tests/run-1/todo.test.mjs', true, false)).toBe('Frozen test path .agent/tests/run-1/todo.test.mjs cannot be changed here. Amend the spec instead.');
+    expect(frozenTestMessage('.agent/tests/run-1/new.test.mjs', false, false)).toBe('Frozen test path .agent/tests/run-1/new.test.mjs cannot be created here. Amend the spec instead.');
+  });
+});
+
+describe('a read-only helper is told only the tools it has', () => {
+  it('lists its real tools and says commands and edits are not available, without naming run_command as usable', async () => {
+    const { readOnlyToolGuidance } = await import('../subagentRunner');
+    const text = readOnlyToolGuidance(['read_file', 'list_files', 'search_text', 'attempt_completion']);
+    expect(text).toContain('Your tools are exactly: read_file, list_files, search_text');
+    expect(text).toMatch(/cannot run commands or change files/);
+    expect(text).not.toMatch(/run_command runs read-only/);
+    expect(text).not.toMatch(/Propose user-source edits with edit_file/);
+  });
+});

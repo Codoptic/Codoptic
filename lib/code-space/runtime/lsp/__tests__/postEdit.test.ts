@@ -107,9 +107,15 @@ describe('the note added to an edit', () => {
     setLspServersForTests();
     process.env.PATH = '';
     expect(await lspNoteForEdit(root, 'src/a.ts', 'const a = 1', 'const a: number = "x"')).toBe('');
-    // A JavaScript edit does consult a server, which is not installed here and may not be installed (off).
-    expect(await lspNoteForEdit(root, 'src/a.js', 'a', 'b')).toBe('');
   });
+
+  // A JavaScript edit does consult a server: Codoptic's own pinned TypeScript runs from node_modules whatever PATH says, and the
+  // check waits for it to settle. That took 4.8 s alone and passed the 5 s default only by luck, so it gets the time it needs.
+  it('a JavaScript edit consults the pinned server and adds no note for a harmless change', async () => {
+    setLspServersForTests();
+    process.env.PATH = '';
+    expect(await lspNoteForEdit(root, 'src/a.js', 'a', 'b')).toBe('');
+  }, 30_000);
 
   it('says nothing when the server is too slow to settle, instead of claiming the file is clean', async () => {
     setLspServersForTests([fakeSpec({ args: [FAKE, '--delay=6000'] })]);
