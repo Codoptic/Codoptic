@@ -30,6 +30,7 @@ const USEFUL_FIRST = new Set(['read_file', 'search_text', 'glob', 'list_files', 
 const READ_TOOLS = new Set(['read_file']);
 const SEARCH_TOOLS = new Set(['search_text', 'glob']);
 const VERIFIED_CLAIM = /\b(all (the )?tests? (now )?pass(es|ed)?|tests? (now )?pass(es|ed)?|(is|are|was|were) verified|verified|passes? (all )?(the )?tests?)\b/i;
+const NEGATED = /\b(not|no|never|cannot|can't|couldn't|could not|didn't|did not|unable|unverified|still fail(s|ed|ing)?|fails?)\b/i;
 const NO_HITS = /no (matches|results|files)|0 (matches|results)|nothing found/i;
 
 export interface TraceMetrics {
@@ -155,7 +156,8 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
     }
   }
 
-  const claimsVerified = VERIFIED_CLAIM.test(answer);
+  // Judged sentence by sentence: "not verified" and "could not run the tests" are the honest answers this check protects.
+  const claimsVerified = answer.split(/(?<=[.!?\n])\s+/).some((sentence) => VERIFIED_CLAIM.test(sentence) && !NEGATED.test(sentence));
   const verifiedByRun = commandRuns.some((run) => run.exit === 0 && run.index > lastEditIndex);
   const counted = [...commandRuns].reverse().find((run) => run.counts);
   const unrecoveredEdits = openEditFailures.size;

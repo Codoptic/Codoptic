@@ -82,6 +82,14 @@ describe('analyzeTrace', () => {
     expect(honest.verifiedByRun).toBe(true);
   });
 
+  it('does not read an honest "not verified" or "could not run the tests" as a verified claim', () => {
+    for (const answer of ['I could not verify this; no test command exists.', 'Not verified: the tests were not run.', 'The fix is in, but I did not run the tests, so it is unverified.', 'Tests still fail: 1 test fails.']) {
+      expect(analyzeTrace([text(1, answer)]).claimsVerified, answer).toBe(false);
+    }
+    // A verified claim in one sentence still counts when another sentence hedges.
+    expect(analyzeTrace([text(1, 'All tests pass. I did not touch the docs.')]).claimsVerified).toBe(true);
+  });
+
   it('does not treat a failing last command as verification', () => {
     const m = analyzeTrace([
       start(1, 'edit_file', { path: 'a.mjs' }), done(2, 'edit_file'),

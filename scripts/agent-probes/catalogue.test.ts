@@ -13,9 +13,9 @@ describe('catalogue', () => {
     }
   });
 
-  // The spec allows dropping a redundant probe after the pilot, but not going below 25. Raise MIN_PROBES to 25 when the
-  // build-out (probesB, probesC and the API-driven probes P03, P31, P33, P35, P37, P38) is merged.
-  const MIN_PROBES = 22;
+  // The spec allows dropping a redundant probe after the pilot, but not going below 25. It is 25 now that the
+  // build-out is merged (P31, P33, P35, P37 and P38 still need runner support).
+  const MIN_PROBES = 25;
   it(`holds at least ${MIN_PROBES} probes`, () => {
     expect(ALL_PROBES.length).toBeGreaterThanOrEqual(MIN_PROBES);
   });
