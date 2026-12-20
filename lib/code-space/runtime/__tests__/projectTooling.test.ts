@@ -166,6 +166,17 @@ describe('through edit_file', () => {
     expect(next.isError, next.content).toBeFalsy();
   });
 
+  it('formats the files create_files writes, which go through the same path', async () => {
+    const result = await new ToolExecutor().execute(
+      { id: 'c', name: 'create_files', input: { files: [{ path: 'src/new.ts', content: 'a\n\tb\n', reason: 't' }, { path: 'src/other.ts', content: 'x\n\ty\n', reason: 't' }] } } as ToolCall,
+      ctx(),
+    );
+    expect(result.isError, result.content).toBeFalsy();
+    expect(await readFile(path.join(root, 'src', 'new.ts'), 'utf8')).toBe('a\n  b\n');
+    expect(await readFile(path.join(root, 'src', 'other.ts'), 'utf8')).toBe('x\n  y\n');
+    expect(result.content).toMatch(/Formatted src\/new\.ts with prettier/);
+  });
+
   it('appends a lint note for an error the edit introduced', async () => {
     const result = await edit(ctx(), 'const a = 1;\n', 'const a = 1;\nconst BAD = 2;\n');
     expect(result.isError, result.content).toBeFalsy();
