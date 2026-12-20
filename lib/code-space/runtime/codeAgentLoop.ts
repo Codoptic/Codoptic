@@ -806,7 +806,10 @@ export class CodeAgentLoop {
           // The supervisor re-runs validation on its own, so a failure that is real still blocks verification.
           const refusalKey = `${this.mutationEpoch}:${recoverableDetail}`;
           const refusals = this.completionRefusals.get(refusalKey) ?? 0;
-          if (recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+          // A completion that reports failure (success: false) after the run already edited is what this gate is asking for when the failure cannot be
+          // fixed: refusing it costs turns for nothing (live probe P40: 21 calls and 19 minutes against a test that contradicts another). A model that
+          // gives up before any edit is still sent back to replan.
+          if (!(call.input?.success !== true && this.mutationEpoch > 0) && recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
             this.completionRefusals.set(refusalKey, refusals + 1);
             toolResults.push({
               toolCallId: call.id,
