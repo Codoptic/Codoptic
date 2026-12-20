@@ -15,6 +15,12 @@ export const PDF_PAGES_PER_CALL = 20;
 const PDF_DEFAULT_PAGES = 10;
 const PDF_TIME_BUDGET_MS = 20_000;
 
+/** The time a PDF read may take. `CODE_SPACE_PDF_BUDGET_MS` lowers it (tests, small machines); it never goes above the default. */
+function pdfTimeBudgetMs(): number {
+  const value = Number(process.env.CODE_SPACE_PDF_BUDGET_MS);
+  return Number.isFinite(value) && value >= 1 ? Math.min(Math.floor(value), PDF_TIME_BUDGET_MS) : PDF_TIME_BUDGET_MS;
+}
+
 export function isPdfPath(file: string): boolean {
   return /\.pdf$/i.test(file);
 }
@@ -193,14 +199,27 @@ export async function readPdf(abs: string, rel: string, pages: unknown, ocrAvail
   const bytes = new Uint8Array(await fs.readFile(abs));
   if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') return { content: `${rel} is not a PDF file (it does not start with %PDF-).`, isError: true, recoverable: true };
   try {
-    const { getDocumentProxy, extractText } = await import('unpdf');
+    const { getDocumentProxy } = await import('unpdf');
+    const budgetMs = pdfTimeBudgetMs();
+    // Set when the time ran out: the loop below stops opening pages and the document is released (QA pass 1 READ-2).
+    let stopped = false;
+    let opened: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
     const work = (async () => {
       const pdf = await getDocumentProxy(bytes);
+      opened = pdf;
+      if (stopped) return undefined as unknown as RichReadResult;
       const range = parsePageRange(pages, pdf.numPages);
       if ('error' in range) return { content: range.error, isError: true, recoverable: true } as RichReadResult;
-      const { text } = await extractText(pdf, { mergePages: false });
-      const perPage = Array.isArray(text) ? text : [text];
-      const selected = perPage.slice(range.from - 1, range.to);
+      // Only the asked-for pages are opened; the whole file used to be extracted and then cut (QA pass 1 READ-1). The text is
+      // joined the way unpdf's own extractText joins it.
+      const selected: string[] = [];
+      for (let number = range.from; number <= range.to; number += 1) {
+        if (stopped) return undefined as unknown as RichReadResult;
+        const page = await pdf.getPage(number);
+        const content = await page.getTextContent();
+        selected.push(content.items.filter((item) => 'str' in item && item.str != null).map((item) => `${(item as { str: string }).str}${(item as { hasEOL?: boolean }).hasEOL ? '\n' : ''}`).join(''));
+        page.cleanup();
+      }
       const body = selected.map((value, index) => `## Page ${range.from + index}\n${value.trim() || '(no text on this page)'}`).join('\n\n');
       const empty = selected.every((value) => !value.trim());
       const more = range.to < pdf.numPages ? `\n\n${pdf.numPages - range.to} more page${pdf.numPages - range.to === 1 ? '' : 's'}: pass pages "${range.to + 1}-${Math.min(pdf.numPages, range.to + PDF_PAGES_PER_CALL)}" to continue.` : '';
@@ -210,8 +229,25 @@ export async function readPdf(abs: string, rel: string, pages: unknown, ocrAvail
         : '';
       return { content: clip(`${header}\n\n${body}${scanned}${more}`) } as RichReadResult;
     })();
-    const timeout = new Promise<RichReadResult>((resolve) => setTimeout(() => resolve({ content: `Reading ${rel} took longer than ${PDF_TIME_BUDGET_MS / 1000} s, so it was stopped. Try a smaller page range.`, isError: true, recoverable: true }), PDF_TIME_BUDGET_MS).unref?.());
-    return await Promise.race([work, timeout]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<RichReadResult>((resolve) => {
+      timer = setTimeout(() => {
+        stopped = true;
+        // pdf.js frees the document through its loading task; a failure to free it must not stop the timeout from answering.
+        try {
+          void (opened as unknown as { loadingTask?: { destroy?: () => Promise<void> } } | undefined)?.loadingTask?.destroy?.().catch(() => undefined);
+        } catch {
+          /* already released */
+        }
+        resolve({ content: `Reading ${rel} took longer than ${budgetMs >= 1000 ? `${budgetMs / 1000} s` : `${budgetMs} ms`}, so it was stopped. Try a smaller page range.`, isError: true, recoverable: true });
+      }, budgetMs);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   } catch (error) {
     return { content: `Could not read ${rel} as a PDF: ${error instanceof Error ? error.message.slice(0, 160) : 'unknown error'}. It may be encrypted or damaged.`, isError: true, recoverable: true };
   }
