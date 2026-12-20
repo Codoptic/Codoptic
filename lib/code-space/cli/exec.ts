@@ -9,13 +9,13 @@
  * approval nonce never leaves it). So by default a run that asks for one is cancelled and the command exits with code 3,
  * naming what was asked. A project's permission rules and `--autonomy` decide what runs without asking.
  *
- * Exit codes: 0 completed, 1 failed or cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable
+ * Exit codes: 0 completed, 1 failed, 130 cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable
  * or refused the request, 124 timed out.
  */
 import path from 'node:path';
 import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
 
-export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, question: 5, timeout: 124 } as const;
+export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, question: 5, cancelled: 130, timeout: 124 } as const;
 
 export type OutputFormat = 'text' | 'json' | 'stream-json';
 export type Mode = 'ask' | 'plan' | 'code';
@@ -75,7 +75,7 @@ Options:
   -h, --help               Show this help
 
 The server's API token is read from CODOPTIC_API_TOKEN or the token file (CODOPTIC_API_TOKEN_FILE).
-Exit codes: 0 done, 1 failed or cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable,
+Exit codes: 0 done, 1 failed, 130 cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable,
 5 stopped to ask a question (answer it with: codoptic exec "<answer>" --session <id>), 124 timed out.`;
 
 const AUTONOMY = ['suggest_only', 'approval_required', 'auto_safe_tools', 'sandbox_autonomy', 'full_access_local'];
@@ -322,9 +322,10 @@ export class ExecState {
             if (inner.type === 'run.failed' && typeof payload.error === 'string' && !this.errorMessage) this.errorMessage = payload.error;
             return null;
           case 'spend.updated':
-            if (typeof payload.costUsd === 'number') this.costUsd = payload.costUsd;
-            if (typeof payload.tokensIn === 'number') this.tokensIn = payload.tokensIn;
-            if (typeof payload.tokensOut === 'number') this.tokensOut = payload.tokensOut;
+            // The server's snapshot is { inputTokens, outputTokens, usd, calls }, running totals (QA pass 3 X6).
+            if (typeof payload.usd === 'number') this.costUsd = payload.usd;
+            if (typeof payload.inputTokens === 'number') this.tokensIn = payload.inputTokens;
+            if (typeof payload.outputTokens === 'number') this.tokensOut = payload.outputTokens;
             return null;
           case 'snapshot.created':
             if (typeof payload.snapshotId === 'string') this.snapshotId = payload.snapshotId;
@@ -358,7 +359,7 @@ export class ExecState {
 
 export interface ResultSummary {
   type: 'result';
-  subtype: 'success' | 'error' | 'approval_required' | 'needs_answer' | 'timeout' | 'connection_error';
+  subtype: 'success' | 'error' | 'cancelled' | 'approval_required' | 'needs_answer' | 'timeout' | 'connection_error';
   is_error: boolean;
   result: string;
   exit_code: number;
@@ -425,8 +426,9 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
   else if (state.approvals.length && options.onApproval === 'fail') [subtype, exit] = ['approval_required', EXIT.approval];
   else if (state.questions.length && state.completed) [subtype, exit] = ['needs_answer', EXIT.question];
   else if (state.completed) [subtype, exit] = ['success', EXIT.ok];
+  else if (state.stop === 'run.cancelled') [subtype, exit] = ['cancelled', EXIT.cancelled];
   else [subtype, exit] = ['error', EXIT.failed];
-  const message = state.errorMessage || detail;
+  const message = state.errorMessage || detail || (subtype === 'cancelled' ? 'The run was cancelled before it finished.' : '');
   // The run stopped to ask: the result is the questions with how to answer them, after anything the agent said first. The server's
   // "pick an answer below" line points at a browser panel, which a headless run does not have.
   const prose = state.text.replace(PICK_AN_ANSWER, '').trim();

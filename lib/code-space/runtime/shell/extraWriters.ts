@@ -126,9 +126,26 @@ export function extraWriteTargets(name: string, args: string[]): string[] {
       const sets = (args[0] === 'config' && ['set', 'delete', 'edit', 'fix'].includes(args[1] ?? '')) || args[0] === 'set';
       return sets && !location ? ['~/.npmrc'] : [];
     }
+    case 'pip': case 'pip3': {
+      // `pip config set|edit|unset` writes the user config by default; `--site` is the virtualenv's own (QA3-10).
+      const sets = args[0] === 'config' && ['set', 'edit', 'unset'].includes(args.find((arg) => !arg.startsWith('-') && arg !== 'config') ?? '');
+      return sets && !args.includes('--site') ? ['~/.config/pip/pip.conf'] : [];
+    }
+    case 'yarn':
+      return args[0] === 'config' && ['set', 'unset', 'delete'].includes(args[1] ?? '') ? ['~/.yarnrc'] : [];
     case 'awk': case 'gawk': case 'mawk': case 'nawk':
       return awkTargets(args);
     default:
       return [];
   }
+}
+
+/**
+ * curl `-J` / `--remote-header-name` and wget `--content-disposition` write a file whose name the server picks, so a protected
+ * file name cannot be seen in the command text (QA3-12).
+ */
+export function serverChoosesFileName(name: string, args: string[]): boolean {
+  if (name === 'curl') return args.some((arg) => arg === '--remote-header-name' || (/^-[A-Za-z]*J[A-Za-z]*$/.test(arg) && !arg.startsWith('--')));
+  if (name === 'wget') return args.includes('--content-disposition');
+  return false;
 }

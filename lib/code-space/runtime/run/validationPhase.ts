@@ -59,6 +59,7 @@ import {
   streamAnswer,
 } from './shared';
 import type { RuntimeHost } from './host';
+import { EXTRA_CHECKS_UNFINISHED_NOTE, reviewConcernNote, reviewUnavailableReason } from './helperNotes';
 
 /**
  * The loop options of a validate-and-repair run that resumes after an approval. They carry the run's spend meter and the
@@ -204,7 +205,7 @@ export async function runValidationPhase(
       const criticVerdict = verdictOf(critic.verdict);
       if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
       // No recorded verdict means the review said nothing usable; it must not read as a pass (audit GM-6).
-      if (criticVerdict.status === 'unknown') reviewUnavailable = 'the reviewer recorded no verdict';
+      if (criticVerdict.status === 'unknown') reviewUnavailable = reviewUnavailableReason('no-verdict');
       ctx.contextLedger?.add({
         kind: 'decision',
         summary: `critic: ${criticVerdict.status === 'concerns' ? criticVerdict.concern : criticVerdict.status}`,
@@ -217,7 +218,7 @@ export async function runValidationPhase(
         transcript: false,
       });
     } catch (error) {
-      reviewUnavailable = `the reviewer failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 200);
+      reviewUnavailable = reviewUnavailableReason('failed', error instanceof Error ? error.message : String(error));
       await emitRuntime('review.completed', { skipped: true, reason: reviewUnavailable });
     }
 
@@ -351,11 +352,11 @@ export async function runValidationPhase(
     verdict.status === 'needs_review' && sanitizedVerdictBlockers.length
       ? `Needs review: ${sanitizedVerdictBlockers[0]}`
       : criticConcern
-        ? `Independent reviewer concern (not verified by a test): ${criticConcern}`
+        ? reviewConcernNote(criticConcern)
         : '',
     // An advisory helper that ran out of turns is not a blocker, so the run would read as clean; say what was not checked (GM-3).
     testScripts.result && !testScripts.result.success && testScripts.result.advisory
-      ? 'The test-writer did not finish, so its added tests were not verified. Repository validation still ran.'
+      ? EXTRA_CHECKS_UNFINISHED_NOTE
       : '',
   ]
     .filter(Boolean)

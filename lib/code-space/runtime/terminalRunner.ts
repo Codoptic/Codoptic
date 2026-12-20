@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { HARDENED_GIT_ENV, hardenGitArgs } from '@/lib/security/gitSafety';
@@ -71,7 +72,7 @@ export function stripAnsi(text: string): string {
 const ORPHAN_PIPE_GRACE_MS = 500;
 
 export class TerminalRunner {
-  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean } = {}): Promise<TerminalRunResult> {
+  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; tempDir?: string } = {}): Promise<TerminalRunResult> {
     return this.runStreaming(command, root, undefined, signal, options);
   }
 
@@ -80,7 +81,7 @@ export class TerminalRunner {
     root: string,
     onChunk?: (chunk: TerminalChunk) => void | Promise<void>,
     signal?: AbortSignal,
-    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean } = {},
+    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; tempDir?: string } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
     const displayCommand = command.display ?? formatCommand(command);
@@ -109,6 +110,7 @@ export class TerminalRunner {
       };
     }
 
+    if (options.tempDir) await mkdir(options.tempDir, { recursive: true, mode: 0o700 }).catch(() => undefined);
     const cwd = resolveCommandCwd(root, command.cwd);
     if (!cwd) {
       return {
@@ -139,7 +141,8 @@ export class TerminalRunner {
       const sandboxed = wrapSandboxedCommand(command.command, args, root, { disabled: options.sandbox === false, protectProject: options.protectProject });
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
-        env: scrubbedChildEnv(process.env, isGit ? HARDENED_GIT_ENV : {}),
+        // The run's own temp folder is where this command's tools put temporary files (QA pass 3 X7).
+        env: scrubbedChildEnv(process.env, { ...(isGit ? HARDENED_GIT_ENV : {}), ...(options.tempDir ? { TMPDIR: options.tempDir } : {}) }),
         // Nothing is ever written to a command's stdin; an open pipe made prompts (npm init, cat) hang to the timeout.
         stdio: ['ignore', 'pipe', 'pipe'],
         // Own process group so timeout/Stop can signal every descendant at once.

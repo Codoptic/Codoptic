@@ -1,3 +1,4 @@
+import { ensureRunTempDir } from '../runTempDir';
 import { formatSandboxDenied, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -37,6 +38,11 @@ import { CodeAgentContext, ToolExecutionResult } from './context';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
+
+function tempDirOption(runId: string | undefined): { tempDir?: string } {
+  const tempDir = ensureRunTempDir(runId);
+  return tempDir ? { tempDir } : {};
+}
 
 export function isValidationLikeCommand(command: string, output: string): boolean {
   const combined = `${command}\n${output}`;
@@ -159,7 +165,9 @@ export async function runCommand(
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
     };
   }
-  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
+  // The run's own temp folder: free to write, and where the command's TMPDIR points. Any other path under /tmp asks (QA pass 3 X7).
+  const tempDir = ensureRunTempDir(ctx.runId);
+  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...(tempDir ? { tempDir } : {}), ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
   if (shellDecision.verdict === 'deny') {
     return {
       content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
@@ -284,7 +292,7 @@ export async function runCommand(
   });
   let ran;
   try {
-    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, protectProject: ctx.autonomy !== 'full_access_local' });
+    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, protectProject: ctx.autonomy !== 'full_access_local', ...(tempDir ? { tempDir } : {}) });
   } finally {
     live.finish();
   }
@@ -487,7 +495,7 @@ export async function terminalWrite(
   // (audit: terminal_write skipped the shell policy, the circuit breaker and the overwrite guard).
   const cwd = ctx.shellCwd ?? ctx.root;
   for (const line of data.split(/\r\n|\r|\n/).map((item) => item.trim()).filter(Boolean)) {
-    const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled() });
+    const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) });
     if (judged.verdict === 'deny') {
       return {
         content: `Input refused (blocked at every autonomy level): ${judged.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,

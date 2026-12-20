@@ -2,7 +2,7 @@ import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
-import { isOpenEndedRequest, OPEN_ENDED_HOLD } from './openEndedRequest';
+import { isOpenEndedRequest, OPEN_ENDED_HOLD, OPEN_ENDED_MAX_HOLDS } from './openEndedRequest';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
@@ -181,9 +181,12 @@ export class CodeAgentLoop {
   /** Seed the thread with the system contract and the task brief. */
   /** The user's own words, when this run starts a fresh conversation. Set by seed; an open-ended request holds the first edit once. */
   private openEndedHoldPending = false;
+  /** How many edits an open-ended request has held so far; a cap keeps a stubborn model from wedging the run. */
+  private openEndedHolds = 0;
 
   seed(systemPrompt: string, userPrompt: string, rawRequest?: string): void {
     this.openEndedHoldPending = rawRequest !== undefined && isOpenEndedRequest(rawRequest);
+    this.openEndedHolds = 0;
     this.messages.length = 0;
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
@@ -793,9 +796,11 @@ export class CodeAgentLoop {
           });
           continue;
         }
-        // A terse, open-ended request: the first edit is a guess, so hold it once and point at the question tool.
+        // A terse, open-ended request: an edit is a guess, so each one is held until the model has asked (the run stops there, so a
+        // hold that is still pending means it has not). Six holds at most, so a model that never asks cannot wedge the run (QA pass 3 probe 4).
         if (this.openEndedHoldPending && canMutateSource && EDIT_TOOLS.has(call.name)) {
-          this.openEndedHoldPending = false;
+          this.openEndedHolds += 1;
+          if (this.openEndedHolds >= OPEN_ENDED_MAX_HOLDS) this.openEndedHoldPending = false;
           toolResults.push({ toolCallId: call.id, content: OPEN_ENDED_HOLD, isError: true });
           continue;
         }
@@ -1278,7 +1283,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '- Say "verified", "tested" or "tests pass" only for a check you ran in this run that exited 0 after your last edit. A result worked by hand is reasoning, not verification: call it that, and say what you could not run.',
     '- When the person rejected a change you proposed and asks for a different one, propose a different change that still does the whole request: take another approach and put it up for review. Do not stop to ask what was wrong with the first one; ask only when no reasonable alternative is left.',
     '- A tool named mcp__<server>__<tool> belongs to an MCP server the person approved. When one fits the question, call it; do not start that server yourself or speak its protocol by hand through the shell, even if you did that earlier in this conversation before the server was approved.',
-    '- For renames and search-and-replace, search with a regex and a few variants (the literal, a distinctive fragment, re-exports and aliases, strings in config and docs), change every occurrence, then search again to confirm none remain.',
+    '- For renames and search-and-replace, search with a regex and a few variants (the literal, a distinctive fragment, re-exports and aliases, strings in config and docs), change every occurrence, then search again to confirm none remain. Change a name in ONE edit_file call that holds one edit per file with replaceAll: true, not one call per occurrence; a bare name that also sits inside longer names is refused, so use search text that includes the characters around it.',
     '- Never fabricate results. If something blocks you, say exactly what.',
     '',
     '# Talking to the user',

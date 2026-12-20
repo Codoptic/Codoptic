@@ -19,6 +19,7 @@ const child = spawn(process.execPath, ['--import', tsxEntry, path.join(root, 'sc
   stdio: 'inherit',
   cwd: process.cwd(),
   // The installer finds its pinned lockfile from here, not from the project the command runs in.
-  env: { ...process.env, CODOPTIC_APP_ROOT: root },
+  // tsx finds the `@/` alias from a tsconfig; from another folder it finds none, so name Codoptic's own.
+  env: { ...process.env, CODOPTIC_APP_ROOT: root, TSX_TSCONFIG_PATH: path.join(root, 'tsconfig.json') },
 });
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

@@ -84,14 +84,44 @@ async function run(request: string | undefined) {
   return { results, file: await readFile(path.join(root, 'api.mjs'), 'utf8') };
 }
 
-describe('the first edit of an open-ended request', () => {
-  it('is held once with a note to ask, and the same call goes through when repeated', async () => {
+describe('the edits of an open-ended request', () => {
+  // QA pass 3 exec probe 4: held once, the model repeated the call as "one obvious reading" and edited without asking. Decided with
+  // the user: the hold stays until the model has asked.
+  it('are held with a note to ask, and a repeated call does not get through', async () => {
     const { results, file } = await run('Add caching.');
     expect(results[0]).toMatch(/open-ended/);
     expect(results[0]).toMatch(/ask_clarifying_questions/);
-    expect(results[0]).toMatch(/repeat/i);
-    expect(file).toBe('export const a = 2;\n');
-    expect(results.filter((text) => /open-ended/.test(text))).toHaveLength(1);
+    expect(results[0]).not.toMatch(/repeat this same call/i);
+    // The model sent the same edit twice; the file is untouched, so both were held.
+    expect(file).toBe('export const a = 1;\n');
+  });
+
+  it('stop for the question, with the file unchanged, when the model asks after being held', async () => {
+    let call = 0;
+    mockedTurn.mockImplementation(async () => {
+      call += 1;
+      if (call === 1) return { text: '', stopReason: 'tool_use', toolCalls: [edit('e1')] } as AssistantTurn;
+      if (call === 2) return { text: '', stopReason: 'tool_use', toolCalls: [{ id: 'q1', name: 'ask_clarifying_questions', input: { questions: [{ question: 'Faster how?', options: [{ label: 'Cache results' }, { label: 'Fewer loops' }] }] } }] } as AssistantTurn;
+      return { text: 'done', toolCalls: [], stopReason: 'end_turn' } as AssistantTurn;
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Make it faster', 'Make it faster');
+    const result = await loop.run(ctx(), { session: { id: 'openai', model: 'gpt-4o', apiKey: '' }, budget: new ToolBudget(20, 40) });
+    expect(result.stopReason).toBe('awaiting_user');
+    expect(await readFile(path.join(root, 'api.mjs'), 'utf8')).toBe('export const a = 1;\n');
+  });
+
+  it('cannot wedge the run: after six holds the edit goes through', async () => {
+    let call = 0;
+    mockedTurn.mockImplementation(async () => {
+      call += 1;
+      if (call <= 7) return { text: '', stopReason: 'tool_use', toolCalls: [edit(`e${call}`)] } as AssistantTurn;
+      return { text: 'done', toolCalls: [], stopReason: 'end_turn' } as AssistantTurn;
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Add caching.', 'Add caching.');
+    await loop.run(ctx(), { session: { id: 'openai', model: 'gpt-4o', apiKey: '' }, budget: new ToolBudget(30, 60) });
+    expect(await readFile(path.join(root, 'api.mjs'), 'utf8')).toBe('export const a = 2;\n');
   });
 
   it('does not touch a specific request', async () => {

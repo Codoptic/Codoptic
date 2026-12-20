@@ -49,7 +49,7 @@ describe('reading events', () => {
     state.consume({ type: 'tool_result', tool: 'edit_file', error: 'old_text not found' });
     expect(state.consume({ type: 'text_delta', delta: 'Done. ' })).toEqual({ type: 'text', delta: 'Done. ' });
     state.consume({ type: 'text_delta', delta: 'All fixed.' });
-    state.consume({ type: 'structured_event', event: { type: 'spend.updated', runId: 'run:1', payload: { costUsd: 0.5, tokensIn: 100, tokensOut: 20 } } });
+    state.consume({ type: 'structured_event', event: { type: 'spend.updated', runId: 'run:1', payload: { usd: 0.5, inputTokens: 100, outputTokens: 20, calls: 3 } } });
     state.consume({ type: 'structured_event', event: { type: 'snapshot.created', runId: 'run:1', payload: { snapshotId: 'a'.repeat(40) } } });
     state.consume({ type: 'structured_event', event: { type: 'run.completed', runId: 'run:1', payload: {} } });
     expect(state).toMatchObject({ text: 'Done. All fixed.', runId: 'run:1', stop: 'run.completed', toolErrors: 1, costUsd: 0.5, tokensIn: 100, snapshotId: 'a'.repeat(40) });
@@ -402,6 +402,52 @@ describe('a run that stops to ask a question (QA pass 3 X1)', () => {
   it('an ordinary run with no question still succeeds', async () => {
     const h = harness(() => sse([{ type: 'text_delta', delta: 'done' }, structured('run.completed')]));
     expect(await runExec(ok(['x']), h.deps)).toBe(0);
+  });
+});
+
+// QA pass 3 X6: the server's spend.updated payload is { inputTokens, outputTokens, usd, calls }; the client read costUsd, tokensIn and
+// tokensOut, so cost and tokens were never reported. A free model costs $0, and its tokens still count toward a ceiling.
+describe('tokens and cost in the result (QA pass 3 X6)', () => {
+  const spend = (payload: Record<string, unknown>) => {
+    const state = new ExecState();
+    state.consume({ type: 'structured_event', event: { type: 'spend.updated', runId: 'run:1', payload } });
+    state.consume({ type: 'structured_event', event: { type: 'run.completed', runId: 'run:1', payload: {} } });
+    return summarise(state, ok(['x']), 'done', 0, 10);
+  };
+
+  it('reports tokens and a cost of zero for a free model', () => {
+    expect(spend({ inputTokens: 1200, outputTokens: 80, usd: 0, calls: 4 })).toMatchObject({ tokens_in: 1200, tokens_out: 80, cost_usd: 0 });
+  });
+  it('reports the last snapshot, since the server sends running totals', () => {
+    const state = new ExecState();
+    state.consume({ type: 'structured_event', event: { type: 'spend.updated', runId: 'run:1', payload: { inputTokens: 10, outputTokens: 1, usd: 0.1, calls: 1 } } });
+    state.consume({ type: 'structured_event', event: { type: 'spend.updated', runId: 'run:1', payload: { inputTokens: 30, outputTokens: 5, usd: 0.3, calls: 2 } } });
+    expect(state).toMatchObject({ tokensIn: 30, tokensOut: 5, costUsd: 0.3 });
+  });
+  it('leaves the fields out when the server sent no spend event', () => {
+    const state = new ExecState();
+    state.consume({ type: 'structured_event', event: { type: 'run.completed', runId: 'run:1', payload: {} } });
+    const result = summarise(state, ok(['x']), 'done', 0, 10);
+    expect(result).not.toHaveProperty('tokens_in');
+    expect(result).not.toHaveProperty('cost_usd');
+  });
+});
+
+// QA pass 3 X8: a run that the server cancelled printed its partial text as an ordinary error.
+describe('a cancelled run (QA pass 3 X8)', () => {
+  it('has its own subtype and exit code, and says it was cancelled before the partial text', () => {
+    const state = new ExecState();
+    state.consume({ type: 'text_delta', delta: 'Half an answer' });
+    state.consume({ type: 'structured_event', event: { type: 'run.cancelled', runId: 'run:1', payload: {} } });
+    const result = summarise(state, ok(['x']), 'done', 0, 10);
+    expect(result).toMatchObject({ subtype: 'cancelled', exit_code: EXIT.cancelled, is_error: true });
+    expect(result.result).toMatch(/^The run was cancelled/);
+    expect(result.result).toMatch(/Half an answer/);
+  });
+  it('is not mistaken for a failure, and a failed run keeps the error subtype', () => {
+    const failed = new ExecState();
+    failed.consume({ type: 'structured_event', event: { type: 'run.failed', runId: 'run:1', payload: { error: 'boom' } } });
+    expect(summarise(failed, ok(['x']), 'done', 0, 10)).toMatchObject({ subtype: 'error', exit_code: EXIT.failed });
   });
 });
 

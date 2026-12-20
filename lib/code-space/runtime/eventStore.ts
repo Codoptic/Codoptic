@@ -342,6 +342,66 @@ export class JsonlEventStore implements EventStore {
   private fileForRun(runId: string): string {
     return path.join(this.root, `${encodeURIComponent(runId)}.jsonl`);
   }
+
+  /**
+   * Ends the log of every run whose last event is not a terminal one and that has not been written since `startedBefore` (the start of this
+   * process): its worker died with the previous process (QA pass 3 X10). Covers runs no record lists as well, since it reads the logs, not the
+   * run registry. `isFinished` lets the caller keep a run it knows ended (a Stop whose last event was not written yet). Returns how many
+   * logs it ended. Reads only the tail of each file.
+   */
+  async endUnfinishedRuns(options: { startedBefore: number; message: string; isFinished?: (runId: string) => boolean; limit?: number }): Promise<number> {
+    const names = await fs.readdir(this.root).catch(() => [] as string[]);
+    const candidates: Array<{ name: string; mtime: number }> = [];
+    for (const name of names) {
+      if (!name.endsWith('.jsonl') || name.includes('.seg-')) continue;
+      const info = await fs.stat(path.join(this.root, name)).catch(() => null);
+      if (info?.isFile() && info.size > 0 && info.mtimeMs < options.startedBefore) candidates.push({ name, mtime: info.mtimeMs });
+    }
+    candidates.sort((a, b) => b.mtime - a.mtime);
+    let ended = 0;
+    for (const { name } of candidates.slice(0, options.limit ?? 5_000)) {
+      const last = await lastEventInFile(path.join(this.root, name));
+      if (!last || TERMINAL_EVENT_TYPES.has(last.type) || !last.runId) continue;
+      if (options.isFinished?.(last.runId)) continue;
+      await this.emit({ type: 'run.failed', runId: last.runId, projectId: last.projectId, sessionId: last.sessionId, payload: { message: options.message } });
+      ended += 1;
+    }
+    return ended;
+  }
+}
+
+const TERMINAL_EVENT_TYPES = new Set<string>(['run.completed', 'run.failed', 'run.cancelled', 'run.paused']);
+
+/** The last parsable event of a run file, read from the end. null when the file holds none. */
+async function lastEventInFile(filePath: string): Promise<StoredAgentEvent | null> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(filePath, 'r');
+    const { size } = await handle.stat();
+    for (let span = TAIL_CHUNK_BYTES; ; span *= 4) {
+      const length = Math.min(size, span);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      const lines = buffer.toString('utf8').split(/\r?\n/);
+      if (length < size) lines.shift();
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const text = lines[index];
+        if (!text) continue;
+        try {
+          const event = JSON.parse(text) as StoredAgentEvent;
+          if (event && typeof event.type === 'string') return event;
+        } catch {
+          /* a torn or corrupt line is skipped */
+        }
+      }
+      if (length >= size) return null;
+      if (span >= TAIL_MAX_BYTES) return (await readJsonl(filePath)).at(-1) ?? null;
+    }
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
 }
 
 const globalStore = globalThis as typeof globalThis & { __codeSpaceEventStore?: JsonlEventStore };

@@ -257,6 +257,7 @@ export async function editFile(
       };
     }
   }
+  const callWideReplaceAll = isTrue(call.input.replaceAll) || isTrue(call.input.replace_all);
   const edits: EditBlock[] = rawEdits
     .filter((edit): edit is Record<string, unknown> => Boolean(edit) && typeof edit === 'object')
     .map((edit) => ({
@@ -264,7 +265,8 @@ export async function editFile(
       search: str(edit.search),
       replace: str(edit.replace),
       reason: str(edit.reason) || 'Code edit',
-      replaceAll: edit.replaceAll === true || edit.replace_all === true,
+      // Models send the flag as true, "true", snake_case, or once for the whole call (QA pass 3 rename efficiency).
+      replaceAll: isTrue(edit.replaceAll) || isTrue(edit.replace_all) || callWideReplaceAll,
     }))
     .filter((edit) => edit.path);
   if (!edits.length) {
@@ -903,4 +905,9 @@ export function frozenTestMessage(filePath: string, exists: boolean, mayCreate: 
     return `Frozen test path ${filePath} cannot be changed here: a test that exists is never edited. Write the corrected test to a new file name in the same folder (for example ${filePath.replace(/(\.[^./]+)$/, '-2$1')}) and leave this one alone.`;
   }
   return `Frozen test path ${filePath} cannot be ${exists ? 'changed' : 'created'} here. Amend the spec instead.`;
+}
+
+/** A flag a model sends as a boolean or as the word "true", "yes" or "1". "false", a missing value and anything else are off. */
+function isTrue(value: unknown): boolean {
+  return value === true || (typeof value === 'string' && /^(true|yes|1)$/i.test(value.trim()));
 }

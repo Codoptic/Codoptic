@@ -833,6 +833,7 @@ describe('run_command shell lines', () => {
 
 describe('ToolExecutor.edit_file robustness (edit audit)', () => {
   const run = (edits: unknown[]) => new ToolExecutor().execute(call('edit_file', { edits }), makeContext([]));
+  const rawEdit = (input: Record<string, unknown>) => new ToolExecutor().execute(call('edit_file', input), makeContext([]));
 
   it('refuses an edit with no replace or no path instead of deleting or dropping it', async () => {
     await writeFile(path.join(tmpDir, 'a.txt'), 'keep me\nremove me\n');
@@ -904,6 +905,30 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     const all = await run([{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x', replaceAll: true }]);
     expect(all.isError, all.content).toBeFalsy();
     await expect(readFile(path.join(tmpDir, 'r.ts'), 'utf8')).resolves.toBe('newName();\nnewName();\n');
+  });
+
+  // QA pass 3 exec probe 3: a rename took 51 calls, "replaceAll not honoured, one edit per occurrence". Models send the flag as the
+  // string "true", as snake_case, or once at the top of the call.
+  it('honours replaceAll sent as a string, as snake_case, or once for the whole call (QA pass 3 rename efficiency)', async () => {
+    const make = async () => writeFile(path.join(tmpDir, 'r.ts'), 'oldName();\noldName();\n');
+    const expected = 'newName();\nnewName();\n';
+    const raw = async (input: Record<string, unknown>) => {
+      await make();
+      const result = await rawEdit(input);
+      expect(result.isError, result.content).toBeFalsy();
+      await expect(readFile(path.join(tmpDir, 'r.ts'), 'utf8')).resolves.toBe(expected);
+    };
+    await raw({ edits: [{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x', replaceAll: 'true' }] });
+    await raw({ edits: [{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x', replace_all: 'true' }] });
+    await raw({ edits: [{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x' }], replaceAll: true });
+    await raw({ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x', replace_all: 'yes' });
+  });
+
+  it('does not treat "false" or a missing flag as replace-all', async () => {
+    await writeFile(path.join(tmpDir, 'r.ts'), 'oldName();\noldName();\n');
+    const result = await rawEdit({ edits: [{ path: 'r.ts', search: 'oldName', replace: 'newName', reason: 'x', replaceAll: 'false' }] });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('replaceAll');
   });
 
   it('keeps a space-indented file space-indented when the search used tabs', async () => {

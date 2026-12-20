@@ -2,6 +2,7 @@ import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { randomUUID } from 'node:crypto';
 import * as pty from '@lydell/node-pty';
 import os from 'node:os';
+import { ensureRunTempDir } from './runTempDir';
 
 export interface PtySession {
   id: string;
@@ -76,7 +77,8 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
     rows,
     cwd: rootPath,
     // The interactive terminal runs in the edited project; it must not inherit Codoptic's own keys.
-    env: scrubbedChildEnv(process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor' }) as Record<string, string>,
+    // A run's shell uses the run's own temp folder, the one the policy treats as free to write (QA pass 3 X7).
+    env: scrubbedChildEnv(process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor', ...(ownerRunId && ensureRunTempDir(ownerRunId) ? { TMPDIR: ensureRunTempDir(ownerRunId)! } : {}) }) as Record<string, string>,
   });
 
   const session: PtySession = {

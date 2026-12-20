@@ -21,4 +21,7 @@ export function isOpenEndedRequest(text: string): boolean {
 }
 
 export const OPEN_ENDED_HOLD =
-  'Not run: this request is open-ended (it does not say where or what), so this edit would be a guess. Ask the user with ask_clarifying_questions first: offer two or three concrete readings as options. If the request really has one obvious reading, repeat this same call and it will go through.';
+  'Not run: this request is open-ended (it does not say where or what), so this edit would be a guess. Ask the user with ask_clarifying_questions first: offer two or three concrete readings as options. Edits stay held until you have asked; do not repeat the call.';
+
+/** Edits held before one goes through anyway, so a model that never asks cannot wedge the run. */
+export const OPEN_ENDED_MAX_HOLDS = 6;

@@ -111,4 +111,10 @@ describe('code-mode prompt: build what is described and no more', () => {
     expect(prompt).toMatch(/any position/i);
     expect(prompt).toMatch(/before or after/i);
   });
+
+  it('says to rename with one edit_file call, one edit per file with replaceAll, not one call per occurrence (QA pass 3 rename: 51 calls)', () => {
+    expect(prompt).toMatch(/one edit_file call/i);
+    expect(prompt).toMatch(/replaceAll: true/);
+    expect(prompt).toMatch(/not one (call|edit) per occurrence/i);
+  });
 });

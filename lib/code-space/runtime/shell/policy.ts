@@ -16,7 +16,7 @@ import path from 'node:path';
 import { analyzeShellCommand, type SimpleCommand } from './parse';
 import { decodeAnsiCQuotes, hasAnsiCQuoting } from './ansiC';
 import { programName, runnerPayload, runsThroughXargs, shellPayload, stripWrappers } from './argv';
-import { extraWriteTargets, sedScriptTargets } from './extraWriters';
+import { extraWriteTargets, sedScriptTargets, serverChoosesFileName } from './extraWriters';
 import { globReach, hasPattern } from './globReach';
 import { isInsideReal, resolveReal } from '../realPath';
 import { isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
@@ -46,7 +46,8 @@ function isInside(root: string, target: string): boolean {
   return isInsideReal(root, target);
 }
 
-const SAFE_WRITE_TARGETS = [/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/, /^\/tmp\//, /^\/private\/tmp\//, /^\/var\/folders\//];
+const DEVICE_TARGETS = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
+const SAFE_WRITE_TARGETS = [DEVICE_TARGETS, /^\/tmp\//, /^\/private\/tmp\//, /^\/var\/folders\//];
 
 /** What is wrong with writing to one path, or null. `deny` is for Codoptic's own token and trust state. */
 interface WriteIssue {
@@ -59,7 +60,9 @@ interface WriteIssue {
  * trust state is refused, a path that cannot be read is asked about, a place outside the project is asked about, and so is
  * a file that shapes later runs (git hooks and config, instruction files, hooks and MCP config) even inside the project.
  */
-function judgeWritePath(target: string, root: string, cwd: string, verb: string): WriteIssue | null {
+function judgeWritePath(target: string, root: string, cwd: string, verb: string, tempDir?: string): WriteIssue | null {
+  // The run's own temp folder is where TMPDIR points, so `$TMPDIR/x` is a path this policy can read (QA pass 3 X7).
+  if (tempDir) target = target.replace(/^(\$TMPDIR|\$\{TMPDIR\})(?=\/|$)/, tempDir);
   if (referencesTokenLocation(target)) return { level: 'deny', text: `writes to the API token location (${target})` };
   if (/\$|`/.test(target) || /^~[^/]/.test(target)) return { level: 'ask', text: `${verb} a path built from a variable (${target})` };
   const expanded = target.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', target.slice(1)) : target;
@@ -67,6 +70,11 @@ function judgeWritePath(target: string, root: string, cwd: string, verb: string)
   if (!isInside(root, abs)) {
     // The temporary folders are safe places to write, but only outside the project: a project that itself sits under
     // /tmp still gets the project checks below (QA2-09).
+    if (tempDir) {
+      // With a run temp folder, that folder is the only free place outside the project: /tmp, /private/tmp and the rest ask (QA3-13).
+      if (DEVICE_TARGETS.test(abs) || isInside(tempDir, abs)) return null;
+      return { level: 'ask', text: `${verb} outside the project and the run's temp folder (${target})` };
+    }
     if (SAFE_WRITE_TARGETS.some((re) => re.test(abs)) || (process.env.TMPDIR && abs.startsWith(process.env.TMPDIR))) return null;
     return { level: 'ask', text: `${verb} outside the project (${target})` };
   }
@@ -89,13 +97,13 @@ function judgeWritePath(target: string, root: string, cwd: string, verb: string)
   return null;
 }
 
-function judgeRedirect(op: string, target: string, root: string, cwd: string): WriteIssue | null {
+function judgeRedirect(op: string, target: string, root: string, cwd: string, tempDir?: string): WriteIssue | null {
   if (!/>/.test(op) || target.startsWith('&') || /^\d+$/.test(target)) return null;
-  return judgeWritePath(target, root, cwd, 'writes to');
+  return judgeWritePath(target, root, cwd, 'writes to', tempDir);
 }
 
 /** Option letters that take the next word as a value, per program, so the value is not read as a file. */
-const VALUE_FLAGS: Record<string, string> = { cp: 'tS', mv: 'tS', install: 'mogStT', touch: 'tdr', truncate: 'sr', tee: '', sed: 'efl', sort: 'oTSkt', ditto: '', dd: '' };
+const VALUE_FLAGS: Record<string, string> = { mkdir: 'm', cp: 'tS', mv: 'tS', install: 'mogStT', touch: 'tdr', truncate: 'sr', tee: '', sed: 'efl', sort: 'oTSkt', ditto: '', dd: '' };
 
 /** The words that are not options. `--` ends option reading. Flags that take a value skip it. */
 function positionals(name: string, args: string[]): string[] {
@@ -132,7 +140,12 @@ function targetDirectory(args: string[]): string | null {
 /** Every place a program writes to, read from its arguments. Reads are not listed. */
 function writeTargets(name: string, args: string[]): string[] {
   switch (name) {
+    case 'mkdir':
+      // Creating a folder is a write to that place (QA3-11).
+      return positionals(name, args);
     case 'cp': case 'install': case 'ditto': {
+      // `install -d a b` creates folders and has no destination: every word is a place it writes (QA3-11).
+      if (name === 'install' && args.some((arg) => arg === '--directory' || (/^-[A-Za-z]*d[A-Za-z]*$/.test(arg) && !arg.startsWith('--')))) return positionals(name, args);
       const dir = targetDirectory(args);
       const files = positionals(name, args);
       return dir ? [dir] : files.length > 1 ? [files[files.length - 1]!] : [];
@@ -225,6 +238,8 @@ interface Judgement {
   deletable?: string[];
   /** When given, a delete must also name one of these project-relative paths: what the caller itself created. */
   created?: Set<string>;
+  /** The run's own temp folder. When given it is the only free place outside the project (QA pass 3 X7). */
+  tempDir?: string;
 }
 
 /**
@@ -278,7 +293,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     if (runner && SHELL_NAMES.has(programName(runner[0] ?? ''))) reasons.unjudged.push(`${base} starts a shell (${argv.join(' ').slice(0, 80)})`);
   }
   for (const redirect of cmd.redirects) {
-    const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value);
+    const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value, reasons.tempDir);
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (!argv.length) return;
@@ -293,10 +308,11 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   // `bash -c "cp x ~/y"`: the command line it is given is judged like any other (QA2-02).
   const payload = shellPayload(argv);
   if (payload) analyse(payload, root, { value: cwd.value }, reasons, commands, depth + 1);
+  if (serverChoosesFileName(name, argv.slice(1))) reasons.ask.push(`lets the server choose the name of the file it writes (${display.slice(0, 80)})`);
   if (OUTSIDE_PROGRAMS.has(name)) reasons.ask.push(`starts or configures something outside the shell (${display.slice(0, 80)})`);
   if (name === 'git') judgeGitGlobalOptions(argv.slice(1), root, cwd.value, reasons);
   for (const target of writeTargets(name, argv.slice(1))) {
-    const issue = judgeWritePath(target, root, cwd.value, 'writes');
+    const issue = judgeWritePath(target, root, cwd.value, 'writes', reasons.tempDir);
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (name === 'cd' || name === 'pushd') {
@@ -365,11 +381,11 @@ export function writesProtectedFile(line: string): boolean {
   return PROTECTED_NAMES.test(line) && WRITE_OPERATOR.test(line);
 }
 
-export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[]; createdPaths?: Set<string>; sandboxActive?: boolean }): ShellDecision {
+export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[]; createdPaths?: Set<string>; sandboxActive?: boolean; tempDir?: string }): ShellDecision {
   const original = line;
   // `$'cp'` is `cp`. Judge the line as the shell will read it (QA3-01).
   line = decodeAnsiCQuotes(line);
-  const reasons: Judgement = { deny: [], ask: [], unjudged: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
+  const reasons: Judgement = { deny: [], ask: [], unjudged: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.tempDir ? { tempDir: opts.tempDir } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (hasAnsiCQuoting(original)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
