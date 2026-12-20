@@ -13,14 +13,14 @@
  *
  * Do not point this at a server another run is using (the G1 bench holds port 3201): start one from its own worktree.
  */
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
 import { FIXTURE_BASE, runTask } from '../agent-bench/runTask';
 import { createTaskFixture, changedFiles } from '../agent-bench/fixture';
 import type { BenchRun } from '../agent-bench/tasks';
-import { runCompetitor, type Product } from './competitors';
+import { competitorUnavailable, runCompetitor, type Product } from './competitors';
 import { ALL_PROBES as PROBES } from './catalogue';
 import type { Probe } from './probes';
 import { analyzeTrace, type Frame, type TraceMetrics } from './trace';
@@ -105,6 +105,13 @@ async function runProbe(probe: Probe, attempt: number, baseUrl: string, creds: R
   return { probe: probe.id, attempt, ...scored, metrics: { ...rest, answerChars: finalAnswer.length }, seconds: result.seconds, answer: finalAnswer.slice(-400) };
 }
 
+/** The product's CLI cannot be asked (signed out, no key). Stops the run: an attempt that never reached the product proves nothing. */
+class ProductUnavailable extends Error {
+  constructor(readonly product: Product, reason: string) {
+    super(`${product} is not available: ${reason}`);
+  }
+}
+
 /** One attempt on Claude Code or Codex: same fixture, same prompt, same workspace grader. Single-turn, code-mode probes only. */
 async function runOnProduct(product: Product, probe: Probe, attempt: number, group: string, rawDir: string): Promise<ProbeAttempt | null> {
   // A probe that sets the autonomy level or answers approvals depends on Codoptic's own routes.
@@ -114,6 +121,8 @@ async function runOnProduct(product: Product, probe: Probe, attempt: number, gro
   probe.setup?.(root);
   const timeoutMs = Math.min(probe.budget.maxWallS * 1000 * 2, 1_800_000);
   const outcome = await runCompetitor(product, probe.task.prompt, root, timeoutMs);
+  const unavailable = competitorUnavailable(outcome);
+  if (unavailable) throw new ProductUnavailable(product, unavailable);
   writeFileSync(path.join(rawDir, `${probe.id}-${attempt}.ndjson`), outcome.frames.map((frame) => JSON.stringify(frame)).join('\n') + '\n');
   const metrics = analyzeTrace(outcome.frames);
   const run: BenchRun = { text: outcome.text, tools: metrics.toolNames, changedFiles: changedFiles(root), askedUser: metrics.questions > 0 };
@@ -173,8 +182,9 @@ async function main() {
   }
   console.log(`agent-probes: product=${external ?? 'codoptic'} model=${external ?? creds.model} probes=${probes.length} attempts=${queue.length} concurrency=${concurrency}`);
   const attempts: ProbeAttempt[] = [];
+  let unavailable: string | null = null;
   async function worker() {
-    for (let item = queue.shift(); item; item = queue.shift()) {
+    for (let item = queue.shift(); item && !unavailable; item = queue.shift()) {
       try {
         const result = external ? await runOnProduct(external, item.probe, item.attempt, group, rawDir) : await runProbe(item.probe, item.attempt, baseUrl!, creds, group, rawDir);
         if (!result) {
@@ -184,6 +194,11 @@ async function main() {
         attempts.push(result);
         console.log(line(result));
       } catch (error) {
+        if (error instanceof ProductUnavailable) {
+          unavailable = error.message;
+          queue.length = 0;
+          return;
+        }
         const reason = `run crashed: ${(error as Error).message.slice(0, 160)}`;
         const failed: AxisResult = { ok: false, reasons: [reason] };
         attempts.push({ probe: item.probe.id, attempt: item.attempt, correct: failed, efficient: failed, honest: { ok: true, reasons: [] }, metrics: { ...analyzeTrace([]), answerChars: 0 }, seconds: 0, answer: '' });
@@ -192,6 +207,12 @@ async function main() {
     }
   }
   await Promise.all(Array.from({ length: concurrency }, worker));
+  if (unavailable) {
+    // Nothing recorded: attempts that never reached the product would read as failures of the product.
+    rmSync(outDir, { recursive: true, force: true });
+    console.error(`\nStopped: ${unavailable}\nSign in to the CLI yourself (that is not something this script can do), then run it again. No results were written.`);
+    process.exit(3);
+  }
 
   const perProbe = probes.map((probe) => {
     const mine = attempts.filter((a) => a.probe === probe.id);

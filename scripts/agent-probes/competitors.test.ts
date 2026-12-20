@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { competitorArgs, newClaudeState, parseClaudeLine, parseCodexLine } from './competitors';
+import { competitorArgs, competitorUnavailable, newClaudeState, parseClaudeLine, parseCodexLine } from './competitors';
 import { analyzeTrace } from './trace';
 
 const j = (value: unknown) => JSON.stringify(value);
@@ -71,5 +71,19 @@ describe('competitorArgs', () => {
     const codex = competitorArgs('codex', 'hi');
     expect(codex.args).toContain('workspace-write');
     expect(codex.args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+  });
+});
+
+describe('competitorUnavailable', () => {
+  it('recognises a signed-out CLI from what it printed, so the runner can stop instead of scoring it', () => {
+    expect(competitorUnavailable({ text: 'Failed to authenticate: OAuth session expired and could not be refreshed', stderr: '', exitCode: 1, frames: [] })).toMatch(/authenticate/i);
+    expect(competitorUnavailable({ text: '', stderr: 'Error: Not logged in. Please run codex login', exitCode: 1, frames: [] })).toMatch(/logged in/i);
+    expect(competitorUnavailable({ text: 'ERROR: 401 Unauthorized', stderr: '', exitCode: 1, frames: [] })).toMatch(/401/);
+  });
+
+  it('does not call a product unavailable when it answered, or when it used tools before saying something similar', () => {
+    expect(competitorUnavailable({ text: 'The login form validates the email.', stderr: '', exitCode: 0, frames: [] })).toBeNull();
+    const withTool = [{ t: 5, event: { type: 'tool_start', toolCallId: 'a', tool: 'read_file', input: {} } }] as unknown as Parameters<typeof competitorUnavailable>[0]['frames'];
+    expect(competitorUnavailable({ text: 'I could not authenticate against the API in the task, so I stubbed it. authentication failed', stderr: '', exitCode: 0, frames: withTool })).toBeNull();
   });
 });

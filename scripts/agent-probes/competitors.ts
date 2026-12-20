@@ -115,6 +115,24 @@ export interface CompetitorRun {
   timedOut: boolean;
   /** Reported cost in USD, when the CLI says (Claude Code does, Codex does not). */
   costUsd: number | null;
+  /** The end of what the CLI wrote on stderr, for telling a failed sign-in from a failed task. */
+  stderr: string;
+}
+
+const NOT_SIGNED_IN = /failed to authenticate|oauth session expired|not logged in|not signed in|please (?:run )?[`']?(?:claude|codex)?\s*(?:\/)?login|invalid api key|missing (?:bearer|api key)|401 unauthorized|authentication (?:failed|required|error)/i;
+
+/**
+ * Why a product could not be asked at all, or null when it answered. A CLI that is signed out answers every prompt with an
+ * error in a second; scoring those as failed attempts would fill a comparison with failures that say nothing about the
+ * product, so the runner stops instead (QA: the first Claude Code pilot recorded 23 fake failures).
+ */
+export function competitorUnavailable(run: Pick<CompetitorRun, 'text' | 'stderr' | 'exitCode' | 'frames'>): string | null {
+  const toolFrames = run.frames.filter((frame) => frame.event.type === 'tool_start' || frame.event.type === 'tool_result').length;
+  if (toolFrames > 0) return null;
+  const said = `${run.text}\n${run.stderr}`;
+  const match = NOT_SIGNED_IN.exec(said);
+  if (!match) return null;
+  return `${match[0]}: ${said.replace(/\s+/g, ' ').trim().slice(0, 200)}`;
 }
 
 /** The argument list for each product. Exported so a test can check that no run asks for more freedom than intended. */
@@ -147,6 +165,7 @@ export function runCompetitor(product: Product, prompt: string, cwd: string, tim
   let text = '';
   let costUsd: number | null = null;
   let buffer = '';
+  let stderr = '';
   return new Promise((resolve) => {
     const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let timedOut = false;
@@ -173,6 +192,9 @@ export function runCompetitor(product: Product, prompt: string, cwd: string, tim
         }
       }
     };
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-2000);
+    });
     child.stdout.on('data', (chunk: Buffer) => {
       buffer += chunk.toString('utf8');
       let newline = buffer.indexOf('\n');
@@ -185,11 +207,11 @@ export function runCompetitor(product: Product, prompt: string, cwd: string, tim
     child.on('close', (code) => {
       clearTimeout(timer);
       if (buffer.trim()) take(buffer);
-      resolve({ frames, text, exitCode: code, timedOut, costUsd });
+      resolve({ frames, text, exitCode: code, timedOut, costUsd, stderr });
     });
     child.on('error', () => {
       clearTimeout(timer);
-      resolve({ frames, text, exitCode: null, timedOut, costUsd });
+      resolve({ frames, text, exitCode: null, timedOut, costUsd, stderr });
     });
   });
 }
