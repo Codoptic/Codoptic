@@ -455,7 +455,7 @@ Measured on the soak (2,000 / 4,000 calls): 186 / 372 compactions, goal retained
 | F2 (alternating calls) | covered by group C (repeat cycles). |
 | F3 (provider stall) | fixed: the model call races the run's abort signal, so a provider that ignores the signal no longer holds the run open. Red before the fix (the test timed out). |
 | F4 (429 storm) | bounded at 9 attempts. The spec's earlier bound of 6 was changed to 9 by decision. |
-| F5 (truncated tool arguments) | **open.** The providers already treat broken arguments as a truncated turn, but no test covers it, and testing it needs the provider SDK mocked. |
+| F5 (truncated tool arguments) | covered: three tests on the Anthropic stream (`anthropicProvider.test.ts`) show that a cut-off argument string, or one that parses to a non-object, ends the turn as `max_tokens` and never runs, while a complete one stays a `tool_use` turn with the parsed input. They passed on the first run: the behaviour was already right and had no test. The OpenAI and Gemini paths are not covered by a test of their own. |
 | F6 (context overflow) | covered by group D (four shrink steps, then a typed error). |
 | F8 (abort while a command runs) | verified: the command ends in under 10 s and its child is gone. |
 | F9 and F10 (restart) | covered by group E (persisted jobs and approvals). |
@@ -861,3 +861,7 @@ Not done, with reasons. QA2-9 (keep the shadow index between captures): the meas
 ### Queued-message list after a page reload
 
 The page rebuilds its queued-message list from the event replay: the server's echo of a queued message (id, text, mode `queue`) adds it when the page does not hold it, an edit or a removal event updates it, and delivery drops it. A message the page recorded from its own request is not added twice, whichever of the echo and the response arrives first. Test: `queuedDelivery.test.tsx` (echo, edit, removal and delivery in order). Not done: a reattach that replays from a stored last-event id skips the echoes before it, so a queue built before that point is not rebuilt; and live command output is still not written to the event store, so a reloaded page does not show output that streamed while it was away (the full output still arrives when the command ends).
+
+### Rewind containment (B-F16), checked
+
+The restore already refuses an unsafe snapshot path (`safeRelative`: absolute, `..`, backslash, `.git`), replaces a symlinked folder in the way with a real one instead of writing through it, and skips a snapshot symlink that points outside the project. `shadowGit.test.ts` has a test for each (a symlink kept as a link, replaced and not written through, a directory symlink pointing out of the project, and a symlink recreated only when it stays inside). No code change was needed, so the earlier "not done" line is closed.

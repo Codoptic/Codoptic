@@ -525,3 +525,49 @@ describe('a gateway that rejects cache_control is remembered per endpoint (QA2 F
     expect(JSON.stringify(bodies[0])).toContain('cache_control');
   });
 });
+
+describe('a stream cut off inside a tool call never runs half-written arguments (fault F5)', () => {
+  afterEach(() => resetPromptCachingRejections());
+
+  const params: ChatWithToolsParams = {
+    model: 'claude-test',
+    messages: [{ role: 'system', content: 'You are an agent.' }, { role: 'user', content: 'hi' }],
+    tools: [{ name: 'write_file', description: 'Write a file', inputSchema: { type: 'object', properties: {} } }] as ChatWithToolsParams['tools'],
+  };
+
+  function streamOf(parts: string[], stop: string) {
+    const provider = new AnthropicProvider({ apiKey: 'test-key', endpoint: 'https://gateway.example.test/v1' });
+    (provider as unknown as { client: unknown }).client = {
+      messages: {
+        stream: () =>
+          (async function* () {
+            yield { type: 'message_start', message: { usage: { input_tokens: 3 } } };
+            yield { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call-1', name: 'write_file', input: {} } };
+            for (const piece of parts) yield { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: piece } };
+            yield { type: 'message_delta', delta: { stop_reason: stop }, usage: { output_tokens: 9 } };
+            yield { type: 'message_stop' };
+          })(),
+      },
+    };
+    return provider;
+  }
+
+  it('turns a cut-off argument string into a max_tokens turn, even when the stream says tool_use', async () => {
+    const provider = streamOf(['{"path":"a.ts","content":"export const x = '], 'tool_use');
+    const turn = finalTurnOf(await collect(provider, params));
+    expect(turn.stopReason).toBe('max_tokens');
+  });
+
+  it('keeps a complete argument string a normal tool_use turn with the parsed input', async () => {
+    const provider = streamOf(['{"path":"a.ts",', '"content":"ok"}'], 'tool_use');
+    const turn = finalTurnOf(await collect(provider, params));
+    expect(turn.stopReason).toBe('tool_use');
+    expect(turn.toolCalls[0]?.input).toEqual({ path: 'a.ts', content: 'ok' });
+  });
+
+  it('treats arguments that parse to something other than an object as broken', async () => {
+    const provider = streamOf(['"just a string"'], 'tool_use');
+    const turn = finalTurnOf(await collect(provider, params));
+    expect(turn.stopReason).toBe('max_tokens');
+  });
+});
