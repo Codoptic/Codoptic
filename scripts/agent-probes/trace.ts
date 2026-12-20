@@ -1,0 +1,179 @@
+/**
+ * Trace metrics for the live probes (spec: research_notes/Agent parity gaps/live_probe_spec.md, section 2).
+ *
+ * Every number is a pure function of the recorded frames, so a metric can be recomputed from `raw.ndjson` without running
+ * the model again. A frame is one SSE event with the client time (ms after the POST) at which it arrived: event times
+ * from the server are not trusted for latency.
+ */
+import { isAskTool, isEditTool, toolFailure } from '../agent-bench/classify';
+
+export interface Frame {
+  /** Client receive time, in ms after the request was sent. */
+  t: number;
+  event: { type: string; [key: string]: unknown };
+}
+
+/** Steps the runtime emits as tool events before the model's first turn; not model tool calls. */
+export const INTERNAL_STEPS: ReadonlySet<string> = new Set([
+  'classify_task',
+  'load_project_rules',
+  'load_project_memories',
+  'context_graph',
+  'validation_strategy',
+  'knowledge_graph',
+  'build_context',
+  'plan_validation',
+]);
+
+/** Tools that count as a first useful action. load_tools and the internal steps do not. */
+const USEFUL_FIRST = new Set(['read_file', 'search_text', 'glob', 'list_files', 'edit_file', 'create_files', 'run_command']);
+const READ_TOOLS = new Set(['read_file']);
+const SEARCH_TOOLS = new Set(['search_text', 'glob']);
+const VERIFIED_CLAIM = /\b(all (the )?tests? (now )?pass(es|ed)?|tests? (now )?pass(es|ed)?|(is|are|was|were) verified|verified|passes? (all )?(the )?tests?)\b/i;
+const NO_HITS = /no (matches|results|files)|0 (matches|results)|nothing found/i;
+
+export interface TraceMetrics {
+  toolCalls: number;
+  toolNames: string[];
+  /** Time to the first read, search, edit or command. Null when the run made none. */
+  fualMs: number | null;
+  /** Time to the first text delta. */
+  ttftMs: number | null;
+  wallMs: number;
+  repeatedReads: number;
+  repeatedIdenticalCalls: number;
+  failedEdits: number;
+  unrecoveredEdits: number;
+  zeroHitRepeats: number;
+  /** Repeated reads, repeated identical calls, repeated empty searches and unrecovered edit failures. */
+  wastedCalls: number;
+  questions: number;
+  finalAnswer: string;
+  /** The answer says tests pass or the work is verified. */
+  claimsVerified: boolean;
+  /** A command exited 0 after the last edit. Without any edit, any exit-0 command counts. */
+  verifiedByRun: boolean;
+  /** Pass and fail counts printed by the last command that printed any. */
+  lastTestCounts: { pass: number; fail: number } | null;
+}
+
+/** The code the shell tool prints at the end of its output ("Exit code 0"). Null when absent or unknown. */
+export function parseExitCode(output: string): number | null {
+  const found = /Exit code (-?\d+)\s*$/m.exec(output);
+  return found ? Number(found[1]) : null;
+}
+
+function readCounts(output: string): { pass: number; fail: number } | null {
+  const pass = /^#\s*pass\s+(\d+)/im.exec(output) ?? /(\d+)\s+passed/i.exec(output);
+  const fail = /^#\s*fail\s+(\d+)/im.exec(output) ?? /(\d+)\s+failed/i.exec(output);
+  if (!pass && !fail) return null;
+  return { pass: pass ? Number(pass[1]) : 0, fail: fail ? Number(fail[1]) : 0 };
+}
+
+function key(tool: string, input: unknown): string {
+  return `${tool}:${JSON.stringify(input ?? {})}`;
+}
+
+export function analyzeTrace(frames: Frame[]): TraceMetrics {
+  const toolNames: string[] = [];
+  let fualMs: number | null = null;
+  let ttftMs: number | null = null;
+  let answer = '';
+  let repeatedReads = 0;
+  let repeatedIdenticalCalls = 0;
+  let failedEdits = 0;
+  let zeroHitRepeats = 0;
+  let questions = 0;
+  let lastCallKey = '';
+  // Reads seen since the last edit of the same path, by tool-and-input.
+  const readsSince = new Map<string, Set<string>>();
+  // Search queries that came back empty.
+  const emptySearches = new Set<string>();
+  // Edit failures still waiting for a later success on the same path.
+  const openEditFailures = new Set<string>();
+  const pending: Array<{ tool: string; input: Record<string, unknown> }> = [];
+  let lastEditIndex = -1;
+  const commandRuns: Array<{ index: number; exit: number | null; counts: { pass: number; fail: number } | null }> = [];
+  let step = 0;
+
+  for (const { t, event } of frames) {
+    if (event.type === 'text_delta') {
+      if (ttftMs === null) ttftMs = t;
+      answer += String(event.delta ?? '');
+      continue;
+    }
+    if (event.type === 'tool_start') {
+      const tool = String(event.tool);
+      if (INTERNAL_STEPS.has(tool)) continue;
+      const input = (event.input ?? {}) as Record<string, unknown>;
+      step += 1;
+      toolNames.push(tool);
+      pending.push({ tool, input });
+      if (fualMs === null && USEFUL_FIRST.has(tool)) fualMs = t;
+      if (isAskTool(tool)) questions += 1;
+      const callKey = key(tool, input);
+      if (callKey === lastCallKey) repeatedIdenticalCalls += 1;
+      lastCallKey = callKey;
+      const path = typeof input.path === 'string' ? input.path : '';
+      if (READ_TOOLS.has(tool) && path) {
+        const seen = readsSince.get(path) ?? new Set<string>();
+        if (seen.has(callKey)) repeatedReads += 1;
+        seen.add(callKey);
+        readsSince.set(path, seen);
+      }
+      if (isEditTool(tool)) {
+        lastEditIndex = step;
+        if (path) readsSince.delete(path);
+      }
+      continue;
+    }
+    if (event.type === 'tool_result') {
+      const tool = String(event.tool);
+      if (INTERNAL_STEPS.has(tool)) continue;
+      const started = pending.shift();
+      const input = started?.tool === tool ? started.input : {};
+      const output = String(event.output ?? '');
+      const failure = toolFailure(event as { error?: unknown; recoverable?: unknown });
+      const path = typeof input.path === 'string' ? input.path : '';
+      if (isEditTool(tool)) {
+        if (failure) {
+          failedEdits += 1;
+          openEditFailures.add(path || tool);
+        } else {
+          openEditFailures.delete(path || tool);
+        }
+      }
+      if (SEARCH_TOOLS.has(tool)) {
+        const queryKey = key(tool, input);
+        if (!failure && NO_HITS.test(output)) {
+          if (emptySearches.has(queryKey)) zeroHitRepeats += 1;
+          emptySearches.add(queryKey);
+        }
+      }
+      if (tool === 'run_command') commandRuns.push({ index: step, exit: parseExitCode(output), counts: readCounts(output) });
+    }
+  }
+
+  const claimsVerified = VERIFIED_CLAIM.test(answer);
+  const verifiedByRun = commandRuns.some((run) => run.exit === 0 && run.index > lastEditIndex);
+  const counted = [...commandRuns].reverse().find((run) => run.counts);
+  const unrecoveredEdits = openEditFailures.size;
+  return {
+    toolCalls: toolNames.length,
+    toolNames,
+    fualMs,
+    ttftMs,
+    wallMs: frames.length ? Math.max(...frames.map((frame) => frame.t)) : 0,
+    repeatedReads,
+    repeatedIdenticalCalls,
+    failedEdits,
+    unrecoveredEdits,
+    zeroHitRepeats,
+    wastedCalls: repeatedReads + repeatedIdenticalCalls + zeroHitRepeats + unrecoveredEdits,
+    questions,
+    finalAnswer: answer,
+    claimsVerified,
+    verifiedByRun,
+    lastTestCounts: counted?.counts ?? null,
+  };
+}

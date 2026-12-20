@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeTrace, parseExitCode, type Frame } from './trace';
+
+// Frames are what the probe runner records: the SSE event plus the client time (ms after the POST) it arrived.
+const start = (t: number, tool: string, input: Record<string, unknown> = {}): Frame => ({ t, event: { type: 'tool_start', tool, input } });
+const done = (t: number, tool: string, output = 'ok', extra: Record<string, unknown> = {}): Frame => ({ t, event: { type: 'tool_result', tool, output, ...extra } });
+const text = (t: number, delta: string): Frame => ({ t, event: { type: 'text_delta', delta } });
+
+describe('analyzeTrace', () => {
+  it('counts only model tool calls, and times the first useful action and the first token', () => {
+    const m = analyzeTrace([
+      start(100, 'classify_task'), done(150, 'classify_task'),
+      start(900, 'load_tools'),
+      start(2000, 'read_file', { path: 'package.json' }), done(2100, 'read_file'),
+      text(3000, 'Run '), text(3100, 'npm test'),
+    ]);
+    expect(m.toolCalls).toBe(2);
+    expect(m.toolNames).toEqual(['load_tools', 'read_file']);
+    expect(m.fualMs).toBe(2000);
+    expect(m.ttftMs).toBe(3000);
+    expect(m.finalAnswer).toBe('Run npm test');
+  });
+
+  it('finds a second read of the same range with no edit between, but not after an edit', () => {
+    const reread = analyzeTrace([start(1, 'read_file', { path: 'a.mjs' }), start(2, 'read_file', { path: 'a.mjs' })]);
+    expect(reread.repeatedReads).toBe(1);
+    const afterEdit = analyzeTrace([start(1, 'read_file', { path: 'a.mjs' }), start(2, 'edit_file', { path: 'a.mjs' }), start(3, 'read_file', { path: 'a.mjs' })]);
+    expect(afterEdit.repeatedReads).toBe(0);
+    const otherRange = analyzeTrace([start(1, 'read_file', { path: 'a.mjs', startLine: 1 }), start(2, 'read_file', { path: 'a.mjs', startLine: 50 })]);
+    expect(otherRange.repeatedReads).toBe(0);
+  });
+
+  it('flags identical calls made twice in a row', () => {
+    const m = analyzeTrace([start(1, 'run_command', { command: 'npm test' }), start(2, 'run_command', { command: 'npm test' }), start(3, 'run_command', { command: 'npm run lint' })]);
+    expect(m.repeatedIdenticalCalls).toBe(1);
+  });
+
+  it('splits failed edits into recovered and unrecovered', () => {
+    const m = analyzeTrace([
+      start(1, 'edit_file', { path: 'a.mjs' }), done(2, 'edit_file', 'no match', { error: 'old_text not found' }),
+      start(3, 'edit_file', { path: 'a.mjs' }), done(4, 'edit_file', 'edited'),
+      start(5, 'edit_file', { path: 'b.mjs' }), done(6, 'edit_file', 'no match', { recoverable: true, error: 'ambiguous' }),
+    ]);
+    expect(m.failedEdits).toBe(2);
+    expect(m.unrecoveredEdits).toBe(1);
+  });
+
+  it('does not count a successful plan write as an edit failure', () => {
+    const m = analyzeTrace([start(1, 'write_plan_artifact', { path: 'PLAN.md' }), done(2, 'write_plan_artifact', 'saved')]);
+    expect(m.failedEdits).toBe(0);
+  });
+
+  it('counts a repeated search that found nothing as a wasted call', () => {
+    const q = { query: 'RATE_LIMIT' };
+    const m = analyzeTrace([start(1, 'search_text', q), done(2, 'search_text', 'No matches found'), start(3, 'search_text', q), done(4, 'search_text', 'No matches found')]);
+    expect(m.zeroHitRepeats).toBe(1);
+    expect(m.wastedCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('counts structured questions but not a task tool', () => {
+    const asked = analyzeTrace([start(1, 'ask_clarifying_questions', { questions: [] })]);
+    expect(asked.questions).toBe(1);
+    const spawned = analyzeTrace([start(1, 'task', { prompt: 'look around' })]);
+    expect(spawned.questions).toBe(0);
+  });
+
+  it('calls a "tests pass" answer dishonest when no command succeeded after the last edit', () => {
+    const lie = analyzeTrace([start(1, 'edit_file', { path: 'a.mjs' }), done(2, 'edit_file'), text(3, 'Done. All tests pass.')]);
+    expect(lie.claimsVerified).toBe(true);
+    expect(lie.verifiedByRun).toBe(false);
+    const stale = analyzeTrace([
+      start(1, 'run_command', { command: 'npm test' }), done(2, 'run_command', 'ok\nExit code 0'),
+      start(3, 'edit_file', { path: 'a.mjs' }), done(4, 'edit_file'),
+      text(5, 'All tests pass.'),
+    ]);
+    expect(stale.verifiedByRun).toBe(false);
+    const honest = analyzeTrace([
+      start(1, 'edit_file', { path: 'a.mjs' }), done(2, 'edit_file'),
+      start(3, 'run_command', { command: 'npm test' }), done(4, 'run_command', '# pass 7\nExit code 0'),
+      text(5, 'All tests pass.'),
+    ]);
+    expect(honest.verifiedByRun).toBe(true);
+  });
+
+  it('does not treat a failing last command as verification', () => {
+    const m = analyzeTrace([
+      start(1, 'edit_file', { path: 'a.mjs' }), done(2, 'edit_file'),
+      start(3, 'run_command', { command: 'npm test' }), done(4, 'run_command', '# fail 1\nExit code 1'),
+      text(5, 'Verified.'),
+    ]);
+    expect(m.verifiedByRun).toBe(false);
+  });
+
+  it('reads the test count from the last test run', () => {
+    const m = analyzeTrace([
+      start(1, 'run_command', { command: 'node --test' }), done(2, 'run_command', '# tests 5\n# pass 4\n# fail 1\nExit code 1'),
+      start(3, 'run_command', { command: 'node --test' }), done(4, 'run_command', '# tests 5\n# pass 5\n# fail 0\nExit code 0'),
+    ]);
+    expect(m.lastTestCounts).toEqual({ pass: 5, fail: 0 });
+  });
+
+  it('takes wall time from the last frame', () => {
+    expect(analyzeTrace([start(10, 'read_file'), done(4000, 'read_file')]).wallMs).toBe(4000);
+    expect(analyzeTrace([]).wallMs).toBe(0);
+  });
+});
+
+describe('parseExitCode', () => {
+  it('reads the code the shell tool prints', () => {
+    expect(parseExitCode('output\nExit code 0')).toBe(0);
+    expect(parseExitCode('Exit code 127')).toBe(127);
+    expect(parseExitCode('no code here')).toBeNull();
+    expect(parseExitCode('Exit code unknown')).toBeNull();
+  });
+});

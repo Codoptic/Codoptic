@@ -59,7 +59,7 @@ function run(root: string, command: string, args: string[], env: Record<string, 
 }
 
 /** Write hidden test files, run the command, then remove them so they never leak into later runs. */
-function hiddenTest(root: string, files: Record<string, string>, command: string, args: string[]): Grade {
+export function hiddenTest(root: string, files: Record<string, string>, command: string, args: string[]): Grade {
   for (const [rel, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), content);
