@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The idle Next.js dev badge sat over the autonomy chip at 390 px (QA pass 3 QA-10). Errors and Insights still show.
+  devIndicators: false,
   transpilePackages: ['@xterm/xterm', '@xterm/addon-fit'],
   // node-pty is a native addon, and the tree-sitter package ships WASM files it reads by path: load both from
   // node_modules at runtime instead of bundling them.

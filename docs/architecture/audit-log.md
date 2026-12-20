@@ -1214,7 +1214,8 @@ Each was reproduced or read in code, got a failing test first, and is fixed.
 | UI QA-01, QA-02 | fixed by the peer (c26857a, ddd2428) |
 | UI QA-03 to QA-09 | fixed with test (this section) |
 | UI live bugs 1 to 4 (patch card twice, PENDING after Confirm & validate, 404 on Stop and steer during validation, invalid key tried again) | fixed with tests: a3d1bf6, 92a70f1, 9e76d5f (key) and fa87979 (applied cards after Confirm & validate, delivered steers in the chat, an undelivered steer reported before the end event and shown as a status line); verified live in the browser by the peer |
-| UI QA-10 | open: dev-only, not in a production build |
+| UI QA-10 | fixed: `devIndicators: false` in `next.config.mjs` hides the idle dev badge that sat over the autonomy chip at 390 px (errors and Insights still show) |
+| Unknown-model 400 wording | fixed with test: `describeProviderFailure` names the model and says to pick another in the model menu when the gateway refuses it (`upstream_request_rejected` and similar), and keeps the provider's words after it |
 | Images as image parts | fixed with test (`read_file` returns image parts to a model that can see them; decided "all four") |
 
 Docker: the one `docker pull node:22-bookworm-slim` ran with the default Docker config. `~/.docker/config.json` was last modified on 19 December 2026 23:02, before this work, so nothing here changed it; no `DOCKER_CONFIG` redirect was used.
@@ -1234,3 +1235,8 @@ Approve re-checks the skill at that moment (name, size, no nested folders, links
 - **Invalid `FREE_ROUTER_API_KEY_1` kept being tried.** The key pool already benched a key that answered 401 for 30 minutes, but a restart forgot it and the message did not name it. Fixed by the peer session in 9e76d5f: a key the gateway rejects as invalid is remembered across restarts and named in the message.
 
 - **Follow-up in fa87979 (peer).** Confirm & validate now clears the live pending diffs and marks the pending history entries applied for the files in the gate, so each file shows one APPLIED card with no Accept or Reject. The validation stream handler adds delivered steers to the chat. A steer no step read is reported just before `run.completed`, `run.failed` or `run.cancelled` (`reportUndeliveredSteerBeforeEnd`), because a report after the end event is not read by the page; the outer `finally` from 92a70f1 stays as the safety net for a phase that throws. The note carries `metadata.notice` and is drawn as a status line (the panel showed only system messages starting with a warning sign). Verified live: PENDING twice, then APPLIED twice with no Accept or Reject, VERIFIED, and the "Not delivered" note once.
+
+## QA-10 and the unknown-model wording
+
+- **QA-10.** The Next.js dev badge was drawn over the autonomy chip at 390 px. `next.config.mjs` now sets `devIndicators: false`, which hides only the idle badge; compile errors, runtime errors and Insights still appear. Not a production-build issue, but it removes a distraction from every narrow-screen check.
+- **Unknown-model 400.** The gateway answers a model it does not serve with a 400 whose text is `upstream_request_rejected`, and the run failed with that text alone. `lib/code-space/runtime/providerFailureText.ts` turns a refused model into: the model is not available from the provider right now, so the run could not start; pick another model in the model menu and send the task again; then the provider's own words (cut at 240 characters). Other failures are unchanged. Tests: `providerFailureText.test.ts` (4).

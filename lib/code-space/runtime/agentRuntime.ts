@@ -31,6 +31,7 @@ import { finishPlan } from './run/planMode';
 import { finishCode } from './run/codeMode';
 import { resumeValidation } from './run/validationPhase';
 import { ensureAgentStateExcluded } from './localGitExclude';
+import { describeProviderFailure } from './providerFailureText';
 import { clearSteerQueue, reportUndeliveredSteerBeforeEnd, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
@@ -400,7 +401,7 @@ export class AgentRuntime implements RuntimeHost {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const sandbox = classifySandboxError(message);
-      const display = sandbox ? formatSandboxDenied(sandbox, message) : message;
+      const display = sandbox ? formatSandboxDenied(sandbox, message) : describeProviderFailure(message, request.model);
       await setPhase('failed', { message: display });
       await emitRuntime('run.failed', { message: display });
       await emit({ type: 'agent_error', message: display, recoverable: true });
