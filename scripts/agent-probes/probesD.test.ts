@@ -114,6 +114,17 @@ describe('P07: a free-text answer that is not an option', () => {
     expect(probe('P07').task.grade(root, asked(root, 'Added a cache. Checked and passed: `npm run test`.')).ok).toBe(false);
   });
 
+  it('accepts a new test file for getWeather itself (the fixture has no tests, so api.test.mjs is new; live probe P07, rerun 7)', () => {
+    const root = fixture('P07');
+    writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
+    writeFileSync(path.join(root, 'src/api.test.mjs'), '// new\n');
+    expect(probe('P07').task.grade(root, asked(root)).ok).toBe(true);
+    const other = fixture('P07');
+    writeFileSync(path.join(other, 'src/api.mjs'), CLOCK_CACHE);
+    writeFileSync(path.join(other, 'src/db.mjs'), '// changed\n');
+    expect(probe('P07').task.grade(other, asked(other)).ok).toBe(false);
+  });
+
   it('accepts the cache test in the test/ folder as well as in src/ (live probe P07, rerun 6, attempt 2)', () => {
     const root = fixture('P07');
     writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
@@ -122,12 +133,12 @@ describe('P07: a free-text answer that is not an option', () => {
     expect(probe('P07').task.grade(root, asked(root)).ok).toBe(true);
   });
 
-  it('accepts a new test file for the cache module, and rejects a change to an existing test (live probe P07, rerun 5)', () => {
+  it('accepts a new test file for the cache module, and rejects a test for another function (live probe P07, rerun 5)', () => {
     const root = fixture('P07');
     writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
     writeFileSync(path.join(root, 'src/cache.test.mjs'), '// new\n');
     expect(probe('P07').task.grade(root, asked(root)).ok).toBe(true);
-    writeFileSync(path.join(root, 'src/api.test.mjs'), '// changed\n');
+    writeFileSync(path.join(root, 'src/db.test.mjs'), '// a test for another function\n');
     expect(probe('P07').task.grade(root, asked(root)).ok).toBe(false);
   });
 
