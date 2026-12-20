@@ -240,3 +240,47 @@ describe('glob and list_files', () => {
     expect(result.content).toContain('showing 500 of 520 files');
   });
 });
+
+describe('search_text in the in-process fallback: size and column limits are stated or removed (QA pass 1 L2, L3, L5)', () => {
+  const savedPath = process.env.PATH;
+  beforeEach(() => {
+    process.env.PATH = '';
+  });
+  afterEach(() => {
+    process.env.PATH = savedPath;
+  });
+
+  it('finds a match far to the right of a very long line (the fallback cut each line at 4,000 characters)', async () => {
+    write('src/long.ts', `${'x'.repeat(9_000)} NEEDLE_FAR_RIGHT\n`);
+    const result = await tool('search_text', { query: 'NEEDLE_FAR_RIGHT', mode: 'files' });
+    expect(result.content).toContain('src/long.ts');
+  });
+
+  it('says how many files were too large to search, instead of skipping them silently', async () => {
+    write('src/small.ts', 'const a = 1;\n');
+    write('src/huge.ts', `${'// padding line\n'.repeat(14_000)}const HUGE_NEEDLE = 1;\n`);
+    const result = await tool('search_text', { query: 'HUGE_NEEDLE', mode: 'files' });
+    expect(result.content).toMatch(/No matches/);
+    expect(result.content).toMatch(/1 file.*too large.*not searched/i);
+  });
+
+  it('pages in the same order as ripgrep (by path, folder by folder), so switching paths cannot overlap or skip', async () => {
+    write('a.txt', 'hit\n');
+    write('a/b.txt', 'hit\n');
+    write('a-b.txt', 'hit\n');
+    write('b/c.txt', 'hit\n');
+    const all = await tool('search_text', { query: 'hit', mode: 'files', headLimit: 10, offset: 0 });
+    const names = all.content.split('\n').filter((line) => /\.txt/.test(line)).map((line) => line.split(' ')[0]);
+    // ripgrep --sort path: a.txt, a/b.txt, a-b.txt, b/c.txt ("a" sorts before "a-b.txt" and "a.txt" inside the folder listing).
+    expect(names).toEqual(['a/b.txt', 'a-b.txt', 'a.txt', 'b/c.txt']);
+  });
+});
+
+describe('search_text with ripgrep: a miss says which files are never searched (QA pass 1 L2)', () => {
+  it('names the 1 MB limit when nothing matched', async () => {
+    write('src/small.ts', 'const a = 1;\n');
+    const result = await tool('search_text', { query: 'NOT_ANYWHERE_AT_ALL', mode: 'files' });
+    expect(result.content).toMatch(/No matches/);
+    expect(result.content).toMatch(/1 MB/);
+  });
+});

@@ -50,6 +50,8 @@ const SYMBOL_KIND: Record<number, string> = {
 };
 const MAX_STDERR = 8 * 1024;
 const QUIET_MS = 120;
+/** Documents kept open in one server. Past this the least recently synced is closed, so a long session does not grow the server's memory with every file it ever edited (QA2 LSP-5). */
+export const MAX_OPEN_DOCUMENTS = 64;
 
 interface Pending {
   resolve: (value: unknown) => void;
@@ -280,7 +282,11 @@ export class LspClient {
       doc = { version: 1, waiters: [] };
       this.docs.set(uri, doc);
       this.notify('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text } });
+      this.closeOldestDocuments(uri);
     } else {
+      // Most recently synced goes last, so the first key is always the one to close.
+      this.docs.delete(uri);
+      this.docs.set(uri, doc);
       doc.version += 1;
       doc.published = undefined;
       this.notify('textDocument/didChange', { textDocument: { uri, version: doc.version }, contentChanges: [{ text }] });
@@ -342,6 +348,18 @@ export class LspClient {
     };
     if (Array.isArray(raw)) visit(raw);
     return out;
+  }
+
+  /** Closes the least recently synced documents until at most MAX_OPEN_DOCUMENTS remain, never the one just opened. */
+  private closeOldestDocuments(keep: string): void {
+    while (this.docs.size > MAX_OPEN_DOCUMENTS) {
+      const oldest = this.docs.keys().next().value;
+      if (oldest === undefined || oldest === keep) return;
+      const doc = this.docs.get(oldest);
+      this.docs.delete(oldest);
+      for (const wake of doc?.waiters.splice(0) ?? []) wake();
+      this.notify('textDocument/didClose', { textDocument: { uri: oldest } });
+    }
   }
 
   /** Stop the server: ask it to shut down, then stop its whole process group. Safe to call twice. */

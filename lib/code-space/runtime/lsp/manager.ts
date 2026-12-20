@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { LspClient } from './client';
 import { ensureLanguageServers, readInstalled } from './install';
@@ -60,21 +61,44 @@ async function stopKey(key: string): Promise<void> {
   await entry.client.close();
 }
 
+const EXIT_KILL_GRACE_MS = 2_000;
+
+/**
+ * Ask each process group to stop, and make sure it does: SIGTERM now, and SIGKILL after a grace period from a detached
+ * helper, because nothing async runs once the process is exiting and a server stuck in a long analysis can ignore SIGTERM
+ * and outlive Codoptic (QA2 LSP-4). The helper only signals the group it was given.
+ */
+export function stopGroupsWithGrace(pids: number[], graceMs: number = EXIT_KILL_GRACE_MS): void {
+  for (const pid of pids) {
+    if (!Number.isInteger(pid) || pid <= 1) continue;
+    try {
+      process.kill(process.platform === 'win32' ? pid : -pid, 'SIGTERM');
+    } catch {
+      // Already gone.
+    }
+  }
+  const group = pids.filter((pid) => Number.isInteger(pid) && pid > 1);
+  if (!group.length || process.platform === 'win32') return;
+  try {
+    const targets = group.map((pid) => `-${pid}`).join(' ');
+    const helper = spawn('/bin/sh', ['-c', `sleep ${Math.max(0.05, graceMs / 1000)}; kill -KILL -- ${targets} 2>/dev/null; exit 0`], { detached: true, stdio: 'ignore' });
+    helper.unref();
+  } catch {
+    // The helper could not start; SIGTERM was still sent.
+  }
+}
+
 function installExitHook(): void {
   if (exitHookInstalled) return;
   exitHookInstalled = true;
-  // A synchronous kill of each group, because nothing async runs once the process is exiting.
   process.on('exit', () => {
+    const pids: number[] = [];
     for (const entry of running.values()) {
       const pid = entry.client.pid;
       // A dead server's pid may belong to another process by now.
-      if (!pid || !entry.client.isAlive()) continue;
-      try {
-        process.kill(process.platform === 'win32' ? pid : -pid, 'SIGTERM');
-      } catch {
-        // Already gone.
-      }
+      if (pid && entry.client.isAlive()) pids.push(pid);
     }
+    stopGroupsWithGrace(pids);
   });
 }
 

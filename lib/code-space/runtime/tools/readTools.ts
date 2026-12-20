@@ -77,6 +77,17 @@ export const READ_MAX_LINE_CHARS = 2_000;
 
 export const MAX_SEARCH_FILE_BYTES = 200_000;
 
+/** Orders paths as `rg --sort path` does: name by name within each folder, so "a" (a folder) comes before "a-b.txt" and "a.txt". */
+export function comparePathsLikeRipgrep(left: string, right: string): number {
+  const a = left.split('/');
+  const b = right.split('/');
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    if (a[index] === b[index]) continue;
+    return a[index]! < b[index]! ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+
 export const MAX_SEARCH_MATCHES = 80;
 
 /**
@@ -597,9 +608,11 @@ export async function searchText(
     ? `\n[fileType "${fileType}" is ignored by the in-process fallback, which searches every file type]`
     : '';
   const files = await listRepositoryFiles(ctx.root);
-  const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files).filter(
-    (file) => !isSecretFilePath(file) && (!searchPath || file === searchPath || file.startsWith(`${searchPath}/`)),
-  );
+  // The same order as `rg --sort path` (folder by folder), so a page taken from one path and the next from the other neither overlap nor skip (QA pass 1 L5).
+  const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files)
+    .filter((file) => !isSecretFilePath(file) && (!searchPath || file === searchPath || file.startsWith(`${searchPath}/`)))
+    .sort(comparePathsLikeRipgrep);
+  let tooLarge = 0;
   const fileHits = new Map<string, number>();
   const blocks: string[] = [];
   let matchCount = 0;
@@ -618,17 +631,19 @@ export async function searchText(
         break;
       }
       const content = await safeReadTextFile(ctx.root, file);
-      if (content == null || content.length > MAX_SEARCH_FILE_BYTES) continue;
+      if (content == null) continue;
+      if (content.length > MAX_SEARCH_FILE_BYTES) {
+        tooLarge += 1;
+        continue;
+      }
       const lines = content.split('\n');
       // Bound the work a single line can cost the regex engine. A multiline pattern needs the whole
       // file as one text, because it may span lines.
       const found = multiline
         ? await matcher.matchLines([content], deadline - Date.now(), ctx.signal)
-        : await matcher.matchLines(
-            lines.map((line) => line.slice(0, MAX_REGEX_LINE_CHARS)),
-            deadline - Date.now(),
-            ctx.signal,
-          );
+        : // A file is at most MAX_SEARCH_FILE_BYTES, so no line is long enough to need a cut, and the worker's deadline bounds the regex itself.
+          // Cutting each line at 4,000 characters missed matches further right that ripgrep finds (QA pass 1 L3).
+          await matcher.matchLines(lines, deadline - Date.now(), ctx.signal);
       const hits = multiline ? wholeTextHits(content, found) : found;
       if (hits === null) {
         timedOut = true;
@@ -657,6 +672,7 @@ export async function searchText(
     (timedOut ? '\n[search stopped after 5s; narrow the query or add a glob]' : '') +
     (matchCount >= ceiling ? `\n[stopped at ${ceiling} matches; narrow the query, or set path or glob]` : '') +
     (compiled ? '' : `\n["${query}" is not a valid regex; searched it as literal text]`) +
+    (tooLarge ? `\n[${tooLarge} file${tooLarge === 1 ? ' was' : 's were'} too large (over ${MAX_SEARCH_FILE_BYTES.toLocaleString('en-US')} characters) and not searched]` : '') +
     typeNote;
   if (mode !== 'content') {
     const counted = [...fileHits.entries()];
@@ -784,6 +800,8 @@ export function contentRegions(lines: string[], contextLines: number): string[] 
 const RG_MATCH_LINE = /^(.*?):\d+:/;
 
 const MAX_REGEX_LINE_CHARS = 4_000;
+/** ripgrep is run with --max-filesize 1M, so a miss may be a file it never opened; a miss says so (QA pass 1 L2). */
+const RG_SIZE_NOTE = '\n[files over 1 MB are not searched]';
 /** Wall-clock budget for one search's fallback match and its window positions. */
 const SEARCH_BUDGET_MS = 5_000;
 
@@ -1342,7 +1360,7 @@ export async function searchWithRipgrep(
       return `"${query}" is not a valid regex and does not occur as literal text. Escape special characters or set fixedStrings: true.`;
     }
   }
-  if (outcome.status === 1) return `No matches for "${query}".`;
+  if (outcome.status === 1) return `No matches for "${query}".${RG_SIZE_NOTE}`;
   if (outcome.status !== 0 && !(outcome.status === 2 && outcome.stdout.trim())) return null;
   // ripgrep was stopped at its output cap: say so, so a short list is not read as the complete answer (SR-6).
   if (outcome.overflow) note += '[search output exceeded 16 MB and was cut short; the matches shown are incomplete. Narrow the query, path or glob.]\n';
@@ -1356,7 +1374,7 @@ export async function searchWithRipgrep(
       const file = line.match(/^(.*?)(?::\d+[:-]|-\d+-|:\d+$)/)?.[1];
       return !file || !isSecretFilePath(file);
     });
-  if (!lines.some((line) => line && line !== '--')) return `No matches for "${query}".`;
+  if (!lines.some((line) => line && line !== '--')) return `No matches for "${query}".${RG_SIZE_NOTE}`;
   const capNote = `\n[at most ${ceiling} matches are shown per file; narrow the query, or set path or glob]`;
   if (mode !== 'content') {
     // rg --count prints "path:count"; match the fallback's "path (count)" format.

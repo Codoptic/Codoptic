@@ -231,3 +231,47 @@ describe('ranking has a limit (QA M9)', () => {
     expect(order[0]).toBe('src/core.ts');
   });
 });
+
+describe('a saved index that is valid JSON but wrong (QA pass 1 L7)', () => {
+  it('re-reads an entry whose tags are missing or malformed instead of failing until the file changes', async () => {
+    const first = await snapshot();
+    expect(first.tags.has('src/core.ts')).toBe(true);
+    // Find the saved index wherever the state folder keeps it, and damage one entry the way a half-written or older file could.
+    const { readdir, readFile } = await import('node:fs/promises');
+    const find = async (dir: string): Promise<string | null> => {
+      for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          const inner = await find(full);
+          if (inner) return inner;
+        } else if (entry.name === 'tags.json') return full;
+      }
+      return null;
+    };
+    const saved = (await find(state)) ?? (await find(root)) ?? '';
+    expect(saved).not.toBe('');
+    const stored = JSON.parse(await readFile(saved, 'utf8')) as { version: number; files: Record<string, { m: number; s: number; t?: unknown }> };
+    delete stored.files['src/core.ts']!.t;
+    stored.files['src/a.ts']!.t = { defs: 'nope', refs: null };
+    await writeFile(saved, JSON.stringify(stored));
+    dropIndexMemory();
+    const again = await snapshot();
+    expect(again.tags.get('src/core.ts')?.defs.map((def) => def.name)).toContain('createEngine');
+    expect(Array.isArray(again.tags.get('src/a.ts')?.defs)).toBe(true);
+    // Ranking works on what was loaded.
+    expect(() => rankFiles({ tags: again.tags })).not.toThrow();
+  });
+});
+
+describe('minified and generated files are not parsed (QA pass 1 L1)', () => {
+  it('skips a large file made of very long lines at once, and still parses ordinary code', async () => {
+    const minified = `${Array.from({ length: 20_000 }, (_, i) => `function f${i}(a,b){return a+b+${i}}`).join(';')};\n`;
+    expect(minified.length).toBeGreaterThan(500_000);
+    const started = Date.now();
+    expect(await extractTags('dist/bundle.min.js', minified)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(200);
+    const ordinary = Array.from({ length: 2_000 }, (_, i) => `export function f${i}(a: number) { return a + ${i}; }`).join('\n');
+    const tags = await extractTags('src/big.ts', ordinary);
+    expect(tags?.defs.length).toBeGreaterThan(100);
+  });
+});

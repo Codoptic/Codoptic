@@ -25,6 +25,8 @@ export interface FileTags {
 /** Larger files are skipped: they are generated or data, and parsing them costs more than the map gains. */
 export const MAX_PARSE_BYTES = 1024 * 1024;
 const MAX_REFS_PER_FILE = 300;
+const MINIFIED_MIN_CHARS = 100_000;
+const MINIFIED_AVG_LINE_CHARS = 500;
 /** A use as `object.name(...)` counts for this much of a direct use. */
 const MEMBER_REF_WEIGHT = 0.3;
 const MAX_DEFS_PER_FILE = 400;
@@ -116,6 +118,9 @@ export async function symbolParsingAvailable(): Promise<boolean> {
 export async function extractTags(relativePath: string, text: string): Promise<FileTags | null> {
   const spec = languageForPath(relativePath);
   if (!spec || text.length > MAX_PARSE_BYTES) return null;
+  // A large file of very long lines is minified or generated output: parsing it holds the event loop for over a second and adds
+  // nothing to the map (QA pass 1 L1).
+  if (text.length > MINIFIED_MIN_CHARS && text.length / (text.split('\n').length || 1) > MINIFIED_AVG_LINE_CHARS) return null;
   if (!loaded.has(spec.id)) loaded.set(spec.id, loadLanguage(spec));
   const ready = await loaded.get(spec.id);
   const host = runtime ? await runtime : null;

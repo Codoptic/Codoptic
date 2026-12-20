@@ -45,13 +45,23 @@ function storePath(root: string): string {
   return projectStatePath(root, 'symbols', 'tags.json');
 }
 
+function validEntry(entry: unknown): entry is Entry {
+  if (!entry || typeof entry !== 'object') return false;
+  const { m, s, t } = entry as Partial<Entry>;
+  if (typeof m !== 'number' || typeof s !== 'number' || !t || typeof t !== 'object') return false;
+  if (!Array.isArray(t.defs) || !t.refs || typeof t.refs !== 'object' || Array.isArray(t.refs)) return false;
+  return t.defs.every((def) => def && typeof def.name === 'string' && typeof def.kind === 'string' && typeof def.line === 'number' && typeof def.signature === 'string');
+}
+
 async function load(root: string): Promise<Map<string, Entry>> {
   const cached = memory.get(root);
   if (cached) return cached;
   let entries = new Map<string, Entry>();
   try {
     const raw = JSON.parse(await fs.readFile(storePath(root), 'utf8')) as Stored;
-    if (raw.version === VERSION && raw.files && typeof raw.files === 'object') entries = new Map(Object.entries(raw.files));
+    // Valid JSON can still be wrong (an entry cut short, or from a different shape). Such an entry is dropped, so the file is read
+    // again, instead of failing the ranking until the file changes (QA pass 1 L7).
+    if (raw.version === VERSION && raw.files && typeof raw.files === 'object') entries = new Map(Object.entries(raw.files).filter(([, entry]) => validEntry(entry)));
   } catch {
     // First run for this project, or an unreadable file: index from scratch.
   }
