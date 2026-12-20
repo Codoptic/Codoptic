@@ -285,6 +285,22 @@ function appendDeliveredSteers(deps: AgentEventDeps, payload: { messages?: Array
   });
 }
 
+/**
+ * Messages typed during a run that no step read (the run ended first: validation passed with no repair, or the run stopped at a
+ * question). The server returns them instead of dropping them; the chat says so, so the person can send them again.
+ */
+function noteUndeliveredSteers(deps: AgentEventDeps, payload: { messages?: unknown } | undefined) {
+  const texts = Array.isArray(payload?.messages) ? payload.messages.filter((text): text is string => typeof text === 'string' && text.trim().length > 0) : [];
+  if (!texts.length) return;
+  const one = texts.length === 1;
+  const content = `Not delivered: the run ended before the agent read your message${one ? '' : 's'}, so ${one ? 'it was' : 'they were'} not acted on. Send ${one ? 'it' : 'them'} again as a new task:\n${texts.map((text) => `> ${text.trim()}`).join('\n')}`;
+  deps.patchSession(deps.sessionId, (current) => ({
+    ...current,
+    messages: [...current.messages, { id: nowId('msg'), role: 'system' as const, content, createdAt: Date.now(), metadata: { notice: true } }],
+    updatedAt: Date.now(),
+  }));
+}
+
 function handleStructuredEvent(
   event: Extract<AgentSSEEvent, { type: 'structured_event' }>,
   deps: AgentEventDeps,
@@ -303,20 +319,10 @@ function handleStructuredEvent(
         updatedAt: Date.now(),
       }));
     }
-  } else if (inner.type === 'user.steering.undelivered') {
-    const messages = (inner.payload as { messages?: unknown } | undefined)?.messages;
-    const texts = Array.isArray(messages) ? messages.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
-    if (texts.length) {
-      // The run ended before the agent read these, so say so and give the text back to send again.
-      deps.appendSessionMessage(deps.sessionId, {
-        id: nowId('msg'),
-        role: 'system',
-        content: `The run ended before the agent read your message${texts.length === 1 ? '' : 's'}, so ${texts.length === 1 ? 'it was' : 'they were'} not acted on. Send ${texts.length === 1 ? 'it' : 'them'} again as a new task:\n${texts.map((text) => `> ${text}`).join('\n')}`,
-        createdAt: Date.now(),
-      });
-    }
   } else if (inner.type === 'user.steering') {
     appendDeliveredSteers(deps, inner.payload as { messages?: Array<{ id?: unknown; text?: unknown; createdAt?: unknown }> } | undefined);
+  } else if (inner.type === 'user.steering.undelivered') {
+    noteUndeliveredSteers(deps, inner.payload as { messages?: unknown } | undefined);
   } else if (inner.type === 'plan.updated') {
     const payload = inner.payload as { phase?: string; state?: { status?: CodeSpaceAgentSession['runtimeStatus'] } };
     deps.patchSession(deps.sessionId, (current) => ({
@@ -602,6 +608,12 @@ export function handleValidationEvent(event: AgentSSEEvent, deps: AgentEventDeps
       } else if (inner.type === 'run.cancelled') {
         deps.markTerminal();
         applyRunCancelled(deps);
+      } else if (inner.type === 'user.steering') {
+        // A steer read by the repair step belongs in the chat, as it does during the main run (QA-05). This stream has its own handler,
+        // so the message left the queue and was never shown (live UI bug, 20 Dec 2026).
+        appendDeliveredSteers(deps, inner.payload as { messages?: Array<{ id?: unknown; text?: unknown; createdAt?: unknown }> } | undefined);
+      } else if (inner.type === 'user.steering.undelivered') {
+        noteUndeliveredSteers(deps, inner.payload as { messages?: unknown } | undefined);
       } else if (inner.type === 'file.reverted') {
         const payload = inner.payload as { path?: string };
         if (payload.path) {

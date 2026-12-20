@@ -176,6 +176,8 @@ export interface CodeSpaceMessage {
     runId?: string;
     /** A message the person typed while the run was going, shown where the agent read it. */
     steered?: boolean;
+    /** A system message meant for the person (not the model) that is not an error; the panel shows it as a status line. */
+    notice?: boolean;
   };
 }
 

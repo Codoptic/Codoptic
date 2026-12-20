@@ -24,6 +24,16 @@ export function appendPatchHistory(history: PatchHistoryEntry[] = [], event: Age
   return next.length > MAX_PATCH_HISTORY_ENTRIES ? next.slice(next.length - MAX_PATCH_HISTORY_ENTRIES) : next;
 }
 
+/**
+ * "Confirm & validate" accepts the whole change set: in Confirm mode the files are already on disk, so their pending entries
+ * are applied from that moment. Left pending, each file kept a PENDING card with Accept and Reject beside the APPLIED one
+ * that validation later recorded (live UI bug, 20 Dec 2026).
+ */
+export function confirmPatchHistory(history: PatchHistoryEntry[] = [], confirmedPaths: Iterable<string>): PatchHistoryEntry[] {
+  const confirmed = new Set(confirmedPaths);
+  return history.map((patch) => (patch.status === 'pending' && confirmed.has(patch.filePath) ? { ...patch, status: 'applied' } : patch));
+}
+
 export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): AgentRunFeedEntry | null {
   if (event.type === 'agent_status') {
     return {

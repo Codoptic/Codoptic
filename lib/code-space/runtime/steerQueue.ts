@@ -1,3 +1,5 @@
+import type { AgentEventType } from './events';
+
 export type SteerMode = 'queue' | 'steer' | 'interrupt';
 
 export interface SteerMessage {
@@ -57,6 +59,26 @@ export function takeUndeliveredSteer(runId: string): string[] {
   const items = queues.get(runId) ?? [];
   queues.delete(runId);
   return items.map((item) => item.text).filter(Boolean);
+}
+
+const RUN_END_EVENTS = new Set<AgentEventType>(['run.completed', 'run.failed', 'run.cancelled']);
+
+/**
+ * Wraps a run's event emitter so the messages no step read are reported just before the run's end event. The page stops
+ * handling a run's stream once it has ended, so a report sent after the end (the run's finally) never reached the person and
+ * the message was lost without a word (live UI bug, 20 Dec 2026: a steer sent while validation passed).
+ */
+export function reportUndeliveredSteerBeforeEnd(
+  runId: string,
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
+): (type: AgentEventType, payload: unknown) => Promise<void> {
+  return async (type, payload) => {
+    if (RUN_END_EVENTS.has(type)) {
+      const undelivered = takeUndeliveredSteer(runId);
+      if (undelivered.length) await emitRuntime('user.steering.undelivered', { messages: undelivered }).catch(() => undefined);
+    }
+    await emitRuntime(type, payload);
+  };
 }
 
 /** Drop anything still queued for a run that has ended, so it cannot leak or reach a later run. */

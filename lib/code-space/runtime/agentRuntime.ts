@@ -31,7 +31,7 @@ import { finishPlan } from './run/planMode';
 import { finishCode } from './run/codeMode';
 import { resumeValidation } from './run/validationPhase';
 import { ensureAgentStateExcluded } from './localGitExclude';
-import { clearSteerQueue, takeUndeliveredSteer } from './steerQueue';
+import { clearSteerQueue, reportUndeliveredSteerBeforeEnd, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
@@ -199,12 +199,12 @@ export class AgentRuntime implements RuntimeHost {
     }
 
     await ensureAgentStateExcluded(root);
-    const emitRuntime = async (type: AgentEventType, payload: unknown) => {
+    const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown) => {
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
       );
       await emit({ type: 'structured_event', event });
-    };
+    });
     const setPhase = async (phase: CodeSpaceRunPhase, payload: Record<string, unknown> = {}) => {
       state = transitionRunState(state, phase);
       await emitRuntime('plan.updated', { phase, state, ...payload });

@@ -1,3 +1,4 @@
+import { reportUndeliveredSteerBeforeEnd } from '../steerQueue';
 import { type TerminalCommand } from '../terminalPolicy';
 import {
   createRunRevertCheckpoint,
@@ -419,12 +420,12 @@ export async function resumeValidation(
   }
   const runId = record.runId;
   const projectId = request.projectName || record.projectName;
-  const emitRuntime = async (type: AgentEventType, payload: unknown) => {
+  const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown) => {
     const event = await host.events.append(
       createAgentEvent({ type, projectId, sessionId: record.sessionId, runId, payload }),
     );
     await emit({ type: 'structured_event', event });
-  };
+  });
 
   await emitRuntime('run.created', { mode: 'code', resumed: true, decision: request.decision });
 

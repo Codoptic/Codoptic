@@ -125,6 +125,9 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       if (notice && !isRunLimitMessage(notice)) {
         const text = sanitizeAgentDisplayText(notice) || notice;
         items.push({ id: `notice:${message.id}`, kind: 'error', text, createdAt: message.createdAt });
+      } else if (message.metadata?.notice === true) {
+        // A notice for the person that is not an error, such as a message the run ended before reading.
+        pushStatusSummary(`notice:${message.id}`, message.content, undefined, message.createdAt);
       }
       continue;
     }

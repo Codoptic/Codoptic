@@ -14,6 +14,7 @@ import { appendCapped } from '@/lib/code-space/client/boundedBuffer';
 import type { StreamConnectionState } from '@/lib/code-space/client/streamReconnect';
 import { editQueuedMessageRequest, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
 import { buildAgentRuntimeHistory } from '../agentRuntimeHistory';
+import { confirmPatchHistory } from '../agentRunFeed';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { handleValidationEvent, createRunEventState, type AgentEventDeps } from './agentEvents';
 import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
@@ -335,7 +336,16 @@ export function useAgentRun(params: UseAgentRunParams) {
       runningSessionIdRef.current = gate.sessionId;
       activeRunTokenRef.current = runToken;
       lastRunIdRef.current = gate.runId;
-      sessionStore.patchSession(gate.sessionId, (current) => ({ ...current, status: decision === 'cancel' ? 'reviewing' : 'checking', updatedAt: Date.now() }));
+      // Confirm accepts every file in the gate (they are on disk already): their pending cards are done, and the cards show them
+      // applied while validation runs. Cancel keeps them until the revert finishes (QA-07 clears them then).
+      const confirmed = decision === 'confirm' ? new Set(gate.files.map((file) => file.path)) : null;
+      if (confirmed) p.setPendingDiffs((current) => current.filter((diff) => !confirmed.has(diff.filePath)));
+      sessionStore.patchSession(gate.sessionId, (current) => ({
+        ...current,
+        status: decision === 'cancel' ? 'reviewing' : 'checking',
+        ...(confirmed ? { patchHistory: confirmPatchHistory(current.patchHistory, confirmed) } : {}),
+        updatedAt: Date.now(),
+      }));
 
       const lifecycle = createRunLifecycle({
         token: runToken,
