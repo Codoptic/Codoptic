@@ -29,6 +29,8 @@ export const DEFAULT_BUDGET: Budget = { maxToolCalls: 60, maxWallS: 900 };
 /** What a probe's drive hook gets for each frame the run produces. */
 export interface DriveContext {
   baseUrl: string;
+  /** The project folder of this attempt. */
+  root: string;
   /** The frame that just arrived (already in `frames`). */
   frame: Frame;
   frames: Frame[];
@@ -48,6 +50,10 @@ export interface Probe {
   repeats: number;
   budget: Budget;
   task: BenchTask;
+  /** Autonomy for the run when it is not the bench default. Such a probe is Codoptic-only: the other products have no approval routes. */
+  autonomy?: string;
+  /** The probe's drive hook answers approvals, so the run waits for it. */
+  answersApprovals?: boolean;
   /** Extra setup after the fixture is built, such as a sibling folder. The project folder is `<attempt folder>/repo`. */
   setup?: (root: string) => void;
   /** Acts on the live run, such as steering it after its first edit. Called for each frame; must not block. */

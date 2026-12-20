@@ -74,11 +74,14 @@ async function runProbe(probe: Probe, attempt: number, baseUrl: string, creds: R
   const result = await runTask(probe.task, attempt, baseUrl, creds, {
     root,
     setup: probe.setup,
+    autonomy: probe.autonomy,
+    answersApprovals: probe.answersApprovals,
     onFrame: (frame) => {
       frames.push(frame);
       appendFileSync(rawFile, `${JSON.stringify(frame)}\n`);
       probe.drive?.({
         baseUrl,
+        root,
         frame,
         frames,
         state: driveState,
@@ -104,7 +107,8 @@ async function runProbe(probe: Probe, attempt: number, baseUrl: string, creds: R
 
 /** One attempt on Claude Code or Codex: same fixture, same prompt, same workspace grader. Single-turn, code-mode probes only. */
 async function runOnProduct(product: Product, probe: Probe, attempt: number, group: string, rawDir: string): Promise<ProbeAttempt | null> {
-  if (probe.task.followUps?.length || probe.task.mode !== 'code') return null;
+  // A probe that sets the autonomy level or answers approvals depends on Codoptic's own routes.
+  if (probe.task.followUps?.length || probe.task.mode !== 'code' || probe.autonomy) return null;
   const root = path.join(FIXTURE_BASE, group, `${probe.id}-${attempt}`, 'repo');
   createTaskFixture(probe.task, root);
   probe.setup?.(root);

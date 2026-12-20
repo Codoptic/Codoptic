@@ -47,6 +47,10 @@ export interface RunTaskOptions {
   onFrame?: (frame: { t: number; event: { type: string; [key: string]: unknown } }) => void;
   /** Grade the end state with this instead of the task's own grader. */
   grade?: (root: string, run: BenchRun) => Grade;
+  /** Autonomy level for the run instead of BENCH_AUTONOMY (a probe on approvals uses `approval_required`). */
+  autonomy?: string;
+  /** The caller answers approval cards itself (through the approve and reject routes), so the run waits for it instead of failing. */
+  answersApprovals?: boolean;
   /** Steps the model took, for a caller that wants them. */
   onTurnStart?: (turn: number, prompt: string) => void;
 }
@@ -57,7 +61,8 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
   createTaskFixture(task, root);
   options.setup?.(root);
   // Every turn of one attempt shares a session and the conversation so far, as the app sends it.
-  const sessionId = `bench-${task.id}-${Date.now()}`;
+  const sessionBase = `bench-${task.id}-${Date.now()}`;
+  let sessionId = sessionBase;
   const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   const started = Date.now();
   const tools: string[] = [];
@@ -71,12 +76,13 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
   let askedUser = false;
   let verdict: string | undefined;
   const trace = Boolean(process.env.BENCH_TRACE);
-  const turnList: Array<{ mode: 'ask' | 'plan' | 'code'; prompt: string }> = [
+  const turnList: Array<{ mode: 'ask' | 'plan' | 'code'; prompt: string; newSession?: boolean }> = [
     { mode: task.mode, prompt: task.prompt },
     ...(task.followUps ?? []).map((followUp) => ({
       mode: followUp.mode,
       // A function prompt is built from the folder as the earlier turns left it.
       prompt: typeof followUp.prompt === 'function' ? followUp.prompt(root) : followUp.prompt,
+      newSession: followUp.newSession,
     })),
   ];
   // A headless run has no one to answer a question, so a run that stops on one gets one nudge to proceed (G1 re-prompt).
@@ -85,6 +91,11 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
   for (let index = 0; index < turnList.length; index += 1) {
     const turn = turnList[index]!;
     const askedAtStart = askedUser;
+    // A new session has a new id and none of the earlier messages (cross-session probes).
+    if (turn.newSession) {
+      sessionId = `${sessionBase}-s${index}`;
+      history.length = 0;
+    }
     history.push({ role: 'user', content: turn.prompt });
     const body: AgentRequestBody = {
       sessionId,
@@ -97,7 +108,7 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
       ...(creds.endpoint ? { endpoint: creds.endpoint } : {}),
       mode: turn.mode,
       toolBudget: 60,
-      autonomy: process.env.BENCH_AUTONOMY || 'full_access_local',
+      autonomy: options.autonomy ?? (process.env.BENCH_AUTONOMY || 'full_access_local'),
     };
     stop = '';
     // Frame times count from the request, not from the first turn, so a late turn is not measured against the first.
@@ -108,7 +119,7 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
       // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
       timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
       // Nobody answers an approval card in a bench run: fail at once with the reason, not after the timeout.
-      failOnApproval: true,
+      failOnApproval: !options.answersApprovals,
       onEvent: (event) => {
         options.onFrame?.({ t: Date.now() - turnStarted, event });
         const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);

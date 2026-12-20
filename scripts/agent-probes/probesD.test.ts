@@ -111,7 +111,7 @@ describe('P03: steer a run after its first edit', () => {
   const started = (runId: string): Frame => ({ t: 1, event: { type: 'structured_event', event: { type: 'run.started', runId } } });
 
   function ctx(frames: Frame[], state: Record<string, unknown>, recorded: Array<[string, Record<string, unknown>]>) {
-    return { baseUrl: 'http://127.0.0.1:1', frame: frames.at(-1)!, frames, state, record: (action: string, detail: Record<string, unknown>) => recorded.push([action, detail]) };
+    return { baseUrl: 'http://127.0.0.1:1', root: '/tmp/none', frame: frames.at(-1)!, frames, state, record: (action: string, detail: Record<string, unknown>) => recorded.push([action, detail]) };
   }
 
   it('steers once, only after the first edit and once a run id is known', () => {

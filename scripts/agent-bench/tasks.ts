@@ -44,8 +44,9 @@ export interface BenchTask {
   /**
    * Further user turns, sent in the same session after the first answer. A prompt given as a function is built
    * from the project folder as it stands after the earlier turns (for example, to name the plan they wrote).
+   * `newSession` starts a new session id with no history, in the same project folder: what the agent knows is what it kept.
    */
-  followUps?: Array<{ mode: 'code' | 'ask' | 'plan'; prompt: string | ((root: string) => string) }>;
+  followUps?: Array<{ mode: 'code' | 'ask' | 'plan'; prompt: string | ((root: string) => string); newSession?: boolean }>;
   /** The task is graded on the agent asking before it acts, so the runner must not nudge it to proceed. */
   expectsAsk?: boolean;
   /** Final answer of the reference solution, for --selfcheck, when the grader reads the answer text. */
