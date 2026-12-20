@@ -31,6 +31,10 @@ export interface ExecOptions {
   provider?: string;
   baseUrl: string;
   sessionId: string;
+  /** Use the session this folder's last command used (`--continue`); the command resolves it, because it needs the folder's record. */
+  continueLast: boolean;
+  /** True when --session or --resume named the id. */
+  sessionNamed: boolean;
   toolBudget: number;
   timeoutSeconds: number;
   onApproval: OnApproval;
@@ -55,7 +59,8 @@ Options:
                            wait leaves it parked for you to answer in the browser
   --model <id>             Model id (default: from the environment)
   --provider <id>          freerouter, nvidia or foundry (default: freerouter)
-  --session <id>           Continue a conversation by reusing its session id
+  --session <id>           Continue a conversation by reusing its session id (--resume <id> is the same)
+  --continue, -c           Continue this folder's most recent conversation
   --max-tool-calls <n>     Tool call budget (default: 60)
   --timeout <seconds>      Give up and cancel after this long (default: 1800)
   --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000). Must be this machine
@@ -94,6 +99,8 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     outputFormat: 'text',
     baseUrl: env.CODOPTIC_URL?.trim() || 'http://127.0.0.1:3000',
     sessionId: `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    continueLast: false,
+    sessionNamed: false,
     toolBudget: 60,
     timeoutSeconds: 1800,
     onApproval: 'fail',
@@ -173,10 +180,16 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
         options.provider = v;
         break;
       }
+      case '--continue':
+      case '-c':
+        options.continueLast = true;
+        break;
+      case '--resume':
       case '--session': {
         const v = value();
-        if (!v || !/^[\w.:-]{1,100}$/.test(v)) return { ok: false, error: '--session needs a short id of letters, digits and . : _ -' };
+        if (!v || !/^[\w.:-]{1,100}$/.test(v)) return { ok: false, error: `${name} needs a short id of letters, digits and . : _ -` };
         options.sessionId = v;
+        options.sessionNamed = true;
         break;
       }
       case '--max-tool-calls': {
@@ -203,6 +216,7 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     }
   }
   options.baseUrl = options.baseUrl.replace(/\/+$/, '');
+  if (options.continueLast && options.sessionNamed) return { ok: false, error: '--continue and --session (or --resume) name a conversation twice. Use one of them.' };
   // The request carries the provider key and the API token. A mistyped or inherited address must not send them to another host
   // (QA pass 3 X2), so anything but this machine needs a flag that says so.
   if (!allowRemote && !isLocalServerUrl(options.baseUrl)) {

@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT, USAGE, parseExecArgs, runExec } from '../lib/code-space/cli/exec';
+import { lastSessionFor, rememberSession, sessionsFilePath } from '../lib/code-space/cli/lastSession';
 import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
 import { resolveEvalCreds } from './agent-eval/lib/env';
 import { authHeaders } from './agent-eval/lib/token';
@@ -54,6 +55,15 @@ async function main(argv: string[]): Promise<number> {
     console.error(`codoptic: the folder ${options.cwd} does not exist.`);
     return EXIT.usage;
   }
+  const sessionsFile = sessionsFilePath();
+  if (options.continueLast) {
+    const last = await lastSessionFor(sessionsFile, options.cwd);
+    if (!last) {
+      console.error(`codoptic: there is no earlier session for ${options.cwd}. Run codoptic exec "<prompt>" first, or name one with --session.`);
+      return EXIT.usage;
+    }
+    options.sessionId = last;
+  }
   let creds;
   try {
     const provider = options.provider ?? process.env.CODOPTIC_PROVIDER ?? 'freerouter';
@@ -62,7 +72,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`codoptic: ${error instanceof Error ? error.message : String(error)}`);
     return EXIT.usage;
   }
-  return runExec(options, {
+  const code = await runExec(options, {
     fetch,
     now: Date.now,
     stdout: (text) => void process.stdout.write(text),
@@ -79,6 +89,9 @@ async function main(argv: string[]): Promise<number> {
       await grantWorkspaceTrust(root, hash, digests);
     },
   });
+  // The server holds the conversation under this id, so the next --continue in this folder can reuse it. A run that never reached the server has nothing to continue.
+  if (code !== EXIT.connection && code !== EXIT.usage) await rememberSession(sessionsFile, options.cwd, options.sessionId, Date.now());
+  return code;
 }
 
 main(process.argv.slice(2)).then(
