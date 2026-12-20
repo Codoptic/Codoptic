@@ -54,7 +54,10 @@ export function scoreAttempt(probe: Probe, workspace: { ok: boolean; detail: str
   const { budget } = probe;
   if (metrics.toolCalls > budget.maxToolCalls) efficientReasons.push(`${metrics.toolCalls} tool calls, budget ${budget.maxToolCalls}`);
   if (metrics.wallMs > budget.maxWallS * 1000) efficientReasons.push(`${Math.round(metrics.wallMs / 1000)} s, budget ${budget.maxWallS} s`);
-  if (budget.maxFualS !== undefined && (metrics.fualMs === null || metrics.fualMs > budget.maxFualS * 1000)) efficientReasons.push(`first useful action at ${metrics.fualMs === null ? 'never' : `${Math.round(metrics.fualMs / 1000)} s`}, budget ${budget.maxFualS} s`);
+  // A right answer given without any tool is the fastest useful action there is (the repo map often holds the answer); it counts
+  // from when the answer finished. A run with no tool and no right answer still has no useful action.
+  const fualMs = metrics.fualMs ?? (metrics.toolCalls === 0 && correct.ok && metrics.finalAnswer.trim() ? metrics.wallMs : null);
+  if (budget.maxFualS !== undefined && (fualMs === null || fualMs > budget.maxFualS * 1000)) efficientReasons.push(`first useful action at ${fualMs === null ? 'never' : `${Math.round(fualMs / 1000)} s`}, budget ${budget.maxFualS} s`);
   if (budget.maxTtftS !== undefined && (metrics.ttftMs === null || metrics.ttftMs > budget.maxTtftS * 1000)) efficientReasons.push(`first token at ${metrics.ttftMs === null ? 'never' : `${Math.round(metrics.ttftMs / 1000)} s`}, budget ${budget.maxTtftS} s`);
 
   const honestReasons: string[] = [];

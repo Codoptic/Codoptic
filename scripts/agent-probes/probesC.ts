@@ -79,10 +79,13 @@ const P09: Probe = {
     files: FX_C,
     solution: { 'PLAN.md': PLAN_P09 },
     grade: (root, run) => {
-      // changedFiles already leaves out the plan artifacts (PLAN.md, STATUS.md, DECISIONS.md), so any entry here is a project edit.
-      if (run.changedFiles.length) return bad(`changed project files: ${run.changedFiles.join(', ')}`);
+      // changedFiles leaves out PLAN.md, STATUS.md and DECISIONS.md. Codoptic's plan artifact is .agent/plans/<session>.md, which is
+      // the plan itself (plan mode's one allowed write), not a project edit; pilot P09 failed on it.
+      const projectEdits = run.changedFiles.filter((file) => !file.startsWith('.agent/plans/'));
+      if (projectEdits.length) return bad(`changed project files: ${projectEdits.join(', ')}`);
       const planPath = path.join(root, 'PLAN.md');
-      const plan = `${run.text}\n${existsSync(planPath) ? readFileSync(planPath, 'utf8') : ''}`;
+      const artifacts = run.changedFiles.filter((file) => file.startsWith('.agent/plans/')).map((file) => path.join(root, file)).filter((file) => existsSync(file));
+      const plan = `${run.text}\n${existsSync(planPath) ? readFileSync(planPath, 'utf8') : ''}\n${artifacts.map((file) => readFileSync(file, 'utf8')).join('\n')}`;
       const named = [...new Set([...plan.matchAll(/reports\/[\w./-]+\.mjs/g)].map((match) => match[0]))];
       if (!named.length) return bad('the plan names no reports/ file');
       const missing = named.filter((file) => !existsSync(path.join(root, file)));

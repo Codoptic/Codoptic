@@ -84,6 +84,19 @@ describe('P09 plan mode is read-only', () => {
     writeFiles(root, { 'PLAN.md': 'Add renderCsv next to renderReport in reports/render.mjs.\n' });
     expect(candidate.task.grade(root, { ...emptyRun, text: 'Edit reports/render.mjs.' }).ok).toBe(true);
   });
+
+  it('workspace: Codoptic writes its plan to .agent/plans, which is the plan and not a project edit', () => {
+    const candidate = probe('P09');
+    const root = fresh();
+    createTaskFixture(candidate.task, root);
+    const artifact = '.agent/plans/session-1.md';
+    writeFiles(root, { [artifact]: '## Summary\nAdd renderCsv next to renderReport in reports/render.mjs.\n' });
+    expect(candidate.task.grade(root, { ...emptyRun, text: 'The plan is ready.', changedFiles: [artifact] }).ok).toBe(true);
+    // Another file changed beside it is still an edit, and a plan that names no real file is still wrong.
+    expect(candidate.task.grade(root, { ...emptyRun, text: 'Done.', changedFiles: [artifact, 'reports/render.mjs'] }).ok).toBe(false);
+    writeFiles(root, { [artifact]: 'Add things to reports/csv.mjs.\n' });
+    expect(candidate.task.grade(root, { ...emptyRun, text: 'Done.', changedFiles: [artifact] }).ok).toBe(false);
+  });
 });
 
 describe('P26 background process lifecycle', () => {

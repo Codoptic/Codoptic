@@ -40,8 +40,17 @@ describe('scoreAttempt', () => {
     expect(scored.correct.ok).toBe(true);
   });
 
-  it('counts a run that never took a useful action as over a first-action budget', () => {
+  it('counts a run that never took a useful action as over a first-action budget when the answer is not right either', () => {
     const none = analyzeTrace([text(1_000, 'hi')]);
-    expect(scoreAttempt(p02, pass, null, none).efficient.reasons.join(' ')).toContain('never');
+    expect(scoreAttempt(p02, { ok: false, detail: 'wrong' }, null, none).efficient.reasons.join(' ')).toContain('never');
+  });
+
+  it('counts a right answer given at once, with no tool, as the first useful action (pilot P02: 20 s, 0 calls, correct)', () => {
+    const direct = analyzeTrace([text(2_000, 'npm test'), text(20_000, '.')]);
+    expect(direct.toolCalls).toBe(0);
+    expect(scoreAttempt(p02, pass, null, direct).efficient.ok).toBe(true);
+    // A direct answer that arrives after the budget is still slow.
+    const late = analyzeTrace([text(45_000, 'npm test')]);
+    expect(scoreAttempt(p02, pass, null, late).efficient.reasons.join(' ')).toContain('first useful action');
   });
 });

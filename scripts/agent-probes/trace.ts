@@ -60,6 +60,9 @@ export interface TraceMetrics {
 
 /** The code the shell tool prints at the end of its output ("Exit code 0"). Null when absent or unknown. */
 export function parseExitCode(output: string): number | null {
+  // The shell tool leads with "Exit code N · <time>"; the competitor adapters append "Exit code N" on the last line. The leading line wins.
+  const leading = /^Exit code (-?\d+)(?: · [^\n]*)?(?:\n|$)/.exec(output);
+  if (leading) return Number(leading[1]);
   const found = /Exit code (-?\d+)\s*$/m.exec(output);
   return found ? Number(found[1]) : null;
 }

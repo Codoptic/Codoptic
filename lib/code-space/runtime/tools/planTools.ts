@@ -204,9 +204,11 @@ export function writePlanArtifactTool(
       isError: true,
     };
   }
+  // An omitted list is what the run actually read; an explicit list (even an empty one) is taken as given. Before this a plan with no
+  // list was recorded "for review" and the agent wrote the whole plan again (probe P09).
   const inspectedFiles = Array.isArray(call.input.inspectedFiles)
     ? call.input.inspectedFiles.filter((file): file is string => typeof file === 'string')
-    : [];
+    : Array.from(ctx.readFiles ?? []).slice(0, 200);
   // A plan is ready only when the agent names the files it read and its validation section names a
   // command. Without either it is recorded for review, not verified (audit: a plan written before any
   // read, or with no command, reached "verified").

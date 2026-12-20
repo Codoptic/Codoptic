@@ -81,8 +81,8 @@ const planSections = (validationBody: string) =>
     '## Validation Plan', validationBody, '',
   ].join('\n');
 
-function recordPlan(input: Record<string, unknown>): string | undefined {
-  const ctx = {} as CodeAgentContext;
+function recordPlan(input: Record<string, unknown>, read: string[] = []): string | undefined {
+  const ctx = { readFiles: new Set(read) } as unknown as CodeAgentContext;
   writePlanArtifactTool({} as ToolHost, { id: 'call-1', name: 'write_plan_artifact', input } as ToolCall, ctx);
   return ctx.planArtifactRequest?.status;
 }
@@ -107,6 +107,20 @@ describe('PL-2: a plan is marked ready only with inspected files and a named val
     expect(
       recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.'), inspectedFiles: [], status: 'ready' }),
     ).toBe('needs_review');
+  });
+});
+
+describe('a plan that leaves inspectedFiles out is judged by the files the run read (probe P09: the plan was written twice)', () => {
+  // Pilot P09: the first call omitted inspectedFiles, was recorded "for review", and the agent wrote the whole plan again. The run
+  // already knows which files it read, so an omitted list is filled from that, and an explicit empty list still means none.
+  it('is ready when files were read and the list is omitted', () => {
+    expect(recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.') }, ['a.ts', 'b.ts'])).toBe('ready');
+  });
+  it('is not ready when nothing was read, however the list is given', () => {
+    expect(recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.') }, [])).toBe('needs_review');
+  });
+  it('an explicit empty list stays "not ready" even after reads', () => {
+    expect(recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.'), inspectedFiles: [] }, ['a.ts'])).toBe('needs_review');
   });
 });
 

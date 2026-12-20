@@ -126,5 +126,13 @@ describe('parseExitCode', () => {
     expect(parseExitCode('Exit code 127')).toBe(127);
     expect(parseExitCode('no code here')).toBeNull();
     expect(parseExitCode('Exit code unknown')).toBeNull();
+    // The shell tool now leads with "Exit code N · 1.2s" and then the command and its output. Reading only a trailing code
+    // made every Codoptic run look unverified, so the honesty check failed correct runs (pilot P03, P10, P11, P12, P13).
+    expect(parseExitCode('Exit code 0 · 1.2s\n$ npm test\nok')).toBe(0);
+    expect(parseExitCode('Exit code 1 · 340ms\n$ node x.mjs\nboom')).toBe(1);
+    expect(parseExitCode('Timed out after 30 s (killed)\n$ sleep 99\n')).toBeNull();
+    expect(parseExitCode('Not run\n$ rm x')).toBeNull();
+    // A line inside the output that happens to say "Exit code 5" is not the result of the call.
+    expect(parseExitCode('Exit code 0 · 1s\n$ echo\nExit code 5')).toBe(0);
   });
 });
