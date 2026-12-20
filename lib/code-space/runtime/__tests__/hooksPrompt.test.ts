@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HOOK_EVENTS, loadUserHooks, parseHooksFile, runPromptHooks, unrunHookEvents } from '../userHooks';
@@ -36,11 +36,11 @@ async function trusted(hooks: unknown) {
 const submit = (extra: Record<string, unknown> = {}) => ({ runId: 'r', prompt: 'fix the bug', ...extra });
 
 describe('the two events are known and run', () => {
-  it('accepts them in hooks.json and does not report them as not run', () => {
+  it('accepts them and PreCompact in hooks.json and reports none of them as not run', () => {
     expect(HOOK_EVENTS).toEqual(expect.arrayContaining(['UserPromptSubmit', 'SessionStart']));
     const parsed = parseHooksFile(JSON.stringify({ hooks: { UserPromptSubmit: [{ command: 'true' }], SessionStart: [{ command: 'true' }], PreCompact: [{ command: 'true' }] } }));
     expect(parsed.problem).toBeUndefined();
-    expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual(['PreCompact']);
+    expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual([]);
   });
 });
 
@@ -91,6 +91,18 @@ describe('SessionStart', () => {
     const result = await runPromptHooks(exit2, 'SessionStart', { runId: 'r', source: 'startup', root: repo });
     expect(result.block).toBe(false);
     expect(result.notice).toMatch(/SessionStart hook.*not now/);
+  });
+});
+
+describe('PreCompact', () => {
+  it('runs for its effect: what it prints is not added as context, and a failure is a notice', async () => {
+    const out = path.join(repo, 'precompact.txt');
+    const config = await trusted({ PreCompact: [{ command: `echo saved > ${out}; echo "do not add me"` }] });
+    const result = await runPromptHooks(config, 'PreCompact', { runId: 'r', source: 'auto', root: repo });
+    expect(result).toEqual({ block: false });
+    expect(await readFile(out, 'utf8')).toBe('saved\n');
+    const failing = await trusted({ PreCompact: [{ command: 'exit 3' }] });
+    expect((await runPromptHooks(failing, 'PreCompact', { runId: 'r', source: 'auto', root: repo })).notice).toMatch(/PreCompact hook exited with code 3/);
   });
 });
 

@@ -130,9 +130,13 @@ function portNamedIn(text: string): number | null {
   return port > 0 && port < 65536 ? port : null;
 }
 
-/** The sockets lsof lists on the port: empty when nothing uses it. Null when lsof cannot run. */
+/**
+ * The sockets lsof lists as listening on the port: empty when nothing listens. Null when lsof cannot run. Listening only: a client
+ * socket of another process that happens to use the port as its source port is not a server left running (the full test run
+ * failed on that once).
+ */
 function socketsOn(port: number): string | null {
-  const res = spawnSync('lsof', ['-i', `:${port}`], { encoding: 'utf8' });
+  const res = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' });
   if (res.error) return null;
   return (res.stdout ?? '').trim();
 }

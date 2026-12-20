@@ -37,7 +37,7 @@ import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOA
 import { formatMissionBlock, loadMission, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
-import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runStopHooks } from './userHooks';
+import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 
@@ -483,6 +483,11 @@ export class CodeAgentLoop {
       }
       if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold || this.messages.length > 240) {
         await ctx.onBeforeCompact?.();
+        // PreCompact hooks run for their effect (saving notes, a checkpoint); a main run only, and what they print is not added to the thread.
+        if (!ctx.isSubagent && ctx.userHooks?.hooks?.PreCompact?.length) {
+          const ran = await runPromptHooks(ctx.userHooks, 'PreCompact', { root: ctx.root, runId: ctx.runId, source: 'auto' });
+          if (ran.notice) await ctx.emitRuntime('hook.notice', { event: 'PreCompact', message: ran.notice });
+        }
         const work = buildWorkState(this.messages);
         const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
         const summary = structuredCompactSummary({

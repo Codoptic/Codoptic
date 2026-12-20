@@ -136,8 +136,8 @@ describe('PreToolUse also reads a JSON decision', () => {
 });
 
 describe('what is still not run', () => {
-  it('only PreCompact is reported as declared but not run', () => {
-    const hooks = { PreToolUse: [{ command: 'a' }], PostToolUse: [{ command: 'b' }], Stop: [{ command: 'c' }], PreCompact: [{ command: 'd' }] };
-    expect(unrunHookEvents({ hooks })).toEqual(['PreCompact']);
+  it('reports nothing: every event the file accepts runs now, PreCompact included', () => {
+    const hooks = { PreToolUse: [{ command: 'a' }], PostToolUse: [{ command: 'b' }], Stop: [{ command: 'c' }], PreCompact: [{ command: 'd' }], UserPromptSubmit: [{ command: 'e' }], SessionStart: [{ command: 'f' }] };
+    expect(unrunHookEvents({ hooks })).toEqual([]);
   });
 });

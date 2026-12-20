@@ -60,7 +60,7 @@ export interface UserHooksConfig {
  * The events the file declares that this version does not run. They are reported to the user at the start of a run,
  * so a configured guard that never runs is visible, not silent (audit H-01).
  */
-const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'SessionStart'];
+const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'SessionStart', 'PreCompact'];
 export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
   return HOOK_EVENTS.filter((event) => !RUN_EVENTS.includes(event) && (config.hooks?.[event]?.length ?? 0) > 0);
 }
@@ -541,13 +541,13 @@ export interface PromptHookResult {
 
 /**
  * Run the UserPromptSubmit commands when the person sends a prompt, or the SessionStart commands when a conversation begins
- * (Claude Code parity). Plain text on a clean exit is added to the run as context; a JSON `{"decision":"block"}` or exit 2
+ * (Claude Code parity), or the PreCompact commands just before the thread is summarised (they run for their effect and add no context). Plain text on a clean exit is added to the run as context; a JSON `{"decision":"block"}` or exit 2
  * stops a UserPromptSubmit prompt (a SessionStart hook cannot stop anything: its exit 2 is a notice). Like a Stop hook, one
  * that fails, times out or changed after trust never holds the run.
  */
 export async function runPromptHooks(
   config: UserHooksConfig | undefined,
-  event: 'UserPromptSubmit' | 'SessionStart',
+  event: 'UserPromptSubmit' | 'SessionStart' | 'PreCompact',
   call: { root: string; runId: string; prompt?: string; source?: string },
   opts: { timeoutMs?: number } = {},
 ): Promise<PromptHookResult> {
@@ -570,8 +570,8 @@ export async function runPromptHooks(
       if (decision?.decision === 'block') {
         if (event === 'UserPromptSubmit') return { block: true, reason: decision.reason ?? 'A UserPromptSubmit hook stopped this prompt.' };
         notices.push(`${event} hook answered "block", which a ${event} hook cannot do.`);
-      } else if (decision) {
-        // An "approve" decision carries no context.
+      } else if (decision || event === 'PreCompact') {
+        // An "approve" decision carries no context, and a PreCompact hook runs for what it does (saving notes), not for what it prints.
       } else {
         const text = stripControl(result.stdout).trim();
         if (text.length > PROMPT_CONTEXT_CHARS) cut = true;
