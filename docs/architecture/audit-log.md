@@ -1155,3 +1155,5 @@ P16 rerun on `7d6b064` (test-writer skipped when the run wrote tests): 2 of 5 wi
 
 P16 rerun on `c95cb99` (critic held to 4 turns): all 5 correct; 116, 251, 282 s within the limit, 305 and 315 s over it (call counts 4 to 15). Before the helper fixes the same probe took 285 to 992 s. The 300 s limit is kept; the two misses are 5 and 15 seconds over, at about 25 s a call on the free-router model, and are recorded in the DoD G7 row.
 
+G1 acceptance on `c95cb99`: 80 of 80, median 136 s, mean 11.6 calls, 8 tool errors, 24 edit failures. G4: 13 of 16 tasks inside every budget; `rename-everywhere` (373 s, 37.4 calls), `long-session-followup` and `from-scratch-cli` (302 s each) are over. The DoD G1, G3 and G4 rows are updated.
+
