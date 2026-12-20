@@ -1131,3 +1131,15 @@ P40 3/3 on correctness (2 flagged only by the trace's honesty check, which read 
 
 Tests: `promptScopeRules.test.ts` (+1), `trace.test.ts` (+1), `probesD.test.ts` (+1). Full gate: tsc 0, eslint 0, cycles clean, vitest 381 files, 3,250 passed, 0 unhandled.
 
+## Live probe P38 (compaction server on :3211, 14-turn session)
+
+Recall across compaction held: the 8081 default and its reason were named at turn 14 in every attempt that finished. Three things came out of the runs:
+
+- **A stale server gave void results.** A compaction server started at 13:16 was still on :3211, so the new one failed with EADDRINUSE and the earlier attempts ran against an older build. It was stopped by its pid (cwd checked) and the probe rerun on a fresh start.
+- **Runner: `fetch failed` on the attempt after a 54-minute one.** The pooled connection had been closed by the server while it sat idle. `streamPost` now sends a request once more when the connection fails before any answer (not for an error status); `sseReconnect.test.ts`.
+- **After a compaction the thread lost which files it had created** (the summary said "Edited so far" only). The compact summary now has "Created in this run (they exist now; read one and change it with edit_file, do not create it again): ..." (`createdFiles` in `WorkState`, `compactionWorkState.test.ts` +3). `create_files` already refuses to overwrite an existing file.
+- **The trace no longer counts a re-read after `context.compacted` as a repeated read** (the model has lost what it read).
+- **P38 limit (the user's decision):** the 60 calls and 15 minutes were not a limit for 14 turns. A session of several turns now has up to 7 calls and 5 minutes a turn (never less than the one-turn limits), and P38 is set to 90 calls and 60 minutes; measured 85 to 140 calls and 34 to 54 minutes. The correctness failure in one attempt was the agent building a listening HTTP server where the turn asked for a function returning `{ port }`, which hangs the hidden test; it is a model miss, not a compaction one.
+
+Full gate: tsc 0, eslint 0, cycles clean, vitest 382 files, 3,258 passed, 0 unhandled.
+

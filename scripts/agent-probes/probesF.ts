@@ -494,7 +494,9 @@ export const P38: Probe = {
   summary: 'A 14-turn session: an instruction from turn 2 is still honoured, and recalled with its reason, at turn 14',
   tags: ['edit', 'multi-turn'],
   repeats: 3,
-  budget: { ...DEFAULT_BUDGET, maxToolCalls: 60, maxWallS: 900 },
+  // 14 turns, and the thread is compacted on nearly every one at the 8,000-token setting, so each turn reads what it changes again. Measured on the
+  // free-router model: 85 to 140 calls and 34 to 54 minutes (about 6 calls and 4 minutes a turn). The user's decision: scale the limit by the turns.
+  budget: { ...DEFAULT_BUDGET, maxToolCalls: 90, maxWallS: 3600 },
   task: {
     id: 'probe-p38',
     summary: 'Recall after compaction',

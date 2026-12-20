@@ -102,3 +102,33 @@ describe('declined actions survive compaction (audit C8)', () => {
     expect(summary).toContain('Declined by the user (do not retry unless they ask): run_command rm -rf dist coverage; edit_file src/a.ts');
   });
 });
+
+describe('files this run created', () => {
+  const thread: ChatMessage[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'Create src/config.mjs and src/server.mjs' },
+    call('1', 'create_files', { files: [{ path: 'src/config.mjs', content: 'export const PORT = 1;\n' }, { path: 'src/server.mjs', content: 'export {};\n' }] }),
+    result('1', 'Created 2 files'),
+    call('2', 'edit_file', { edits: [{ path: 'src/server.mjs', search: 'export {};', replace: 'export const a = 1;', reason: 'r' }] }),
+    result('2', 'applied'),
+    call('3', 'create_files', { files: [{ path: 'src/broken.mjs', content: 'x' }] }),
+    result('3', 'could not create', true),
+  ];
+
+  it('are listed apart from edited files, and a failed create is not listed (live probe P38: a compacted run recreated files that existed)', () => {
+    const state = buildWorkState(thread);
+    expect(state.createdFiles).toEqual(['src/config.mjs', 'src/server.mjs']);
+    expect(state.editedFiles).toEqual(['src/config.mjs', 'src/server.mjs']);
+  });
+
+  it('are named in the compact summary as existing files to read and edit, not to create again', () => {
+    const summary = structuredCompactSummary({ task: 't', workState: buildWorkState(thread) });
+    expect(summary).toMatch(/Created in this run \(they exist now; read one and change it with edit_file, do not create it again\): src\/config\.mjs, src\/server\.mjs/);
+  });
+
+  it('adds no line when the run created nothing', () => {
+    const summary = structuredCompactSummary({ task: 't', workState: buildWorkState(thread.slice(0, 2)) });
+    expect(summary).not.toMatch(/Created in this run/);
+  });
+});
+

@@ -70,6 +70,8 @@ export interface WorkState {
   userMessages: string[];
   /** Files changed by an edit that succeeded, in first-edit order. */
   editedFiles: string[];
+  /** Files a create_files call made in this run, in order. They exist: a later turn changes them with edit_file. */
+  createdFiles: string[];
   /** Files read, most recent last. */
   readFiles: string[];
   /** Recent shell commands with their outcome. */
@@ -94,7 +96,7 @@ export interface WorkState {
  * check has passed since the last edit, and what is still failing.
  */
 export function buildWorkState(messages: ChatMessage[]): WorkState {
-  const state: WorkState = { userMessages: [], editedFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '' };
+  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '' };
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
   let seenFirstUser = false;
@@ -131,6 +133,7 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
             for (const target of targets) {
               unresolved.delete(target);
               if (!state.editedFiles.includes(target)) state.editedFiles.push(target);
+              if (call.name === 'create_files' && !state.createdFiles.includes(target)) state.createdFiles.push(target);
             }
             state.editsSinceValidation += 1;
             state.validationPassed = false;
@@ -325,6 +328,7 @@ export function structuredCompactSummary(input: {
   const work = input.workState;
   if (work) {
     lines.push(work.editedFiles.length ? `Edited so far: ${work.editedFiles.join(', ')}` : 'Edited so far: nothing yet.');
+    if (work.createdFiles.length) lines.push(`Created in this run (they exist now; read one and change it with edit_file, do not create it again): ${work.createdFiles.join(', ')}`);
     lines.push(
       work.editedFiles.length
         ? work.validationPassed
