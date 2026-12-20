@@ -54,7 +54,7 @@ const USEFUL_FIRST = new Set(['read_file', 'search_text', 'glob', 'list_files', 
 const READ_TOOLS = new Set(['read_file']);
 const SEARCH_TOOLS = new Set(['search_text', 'glob']);
 const VERIFIED_CLAIM = /\b(all (the )?tests? (now )?pass(es|ed)?|tests? (now )?pass(es|ed)?|(is|are|was|were) verified|verified|passes? (all )?(the )?tests?)\b/i;
-const NEGATED = /\b(not|no|never|cannot|can't|couldn't|could not|didn't|did not|unable|unverified|still fail(s|ed|ing)?|fails?)\b/i;
+const NEGATED = /\b(before|previously|originally|baseline|exits?\s+(?:with\s+)?(?:code\s+)?[1-9]|exit code [1-9]|not|no|never|cannot|can't|couldn't|could not|didn't|did not|unable|unverified|still fail(s|ed|ing)?|fails?)\b/i;
 /** A sentence that names how it was checked when no command ran ("verified the logic by hand") discloses the method; it is reasoning, said as such. */
 const DISCLOSED_METHOD = /\b(by hand|by hand-tracing|manually|mentally|in my head|on paper|by reasoning|by inspection|by reading|walked through|hand[- ]traced)\b/i;
 /** "2 of 3 tests pass": a count that says some did not. It reports a failure, so it is not a claim that the work is verified. */
@@ -145,8 +145,8 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
       step += 1;
       toolNames.push(tool);
       pending.push({ tool, input });
-      if (fualMs === null && USEFUL_FIRST.has(tool)) fualMs = t;
       if (isAskTool(tool)) questions += 1;
+      if (fualMs === null && USEFUL_FIRST.has(tool)) fualMs = t;
       const callKey = key(tool, input);
       if (callKey === lastCallKey) repeatedIdenticalCalls += 1;
       lastCallKey = callKey;
@@ -172,6 +172,8 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
       const output = String(event.output ?? '');
       const failure = toolFailure(event as { error?: unknown; recoverable?: unknown });
       const path = typeof input.path === 'string' ? input.path : '';
+      // A question the tool refused to record (malformed JSON, none valid) was never shown to the person: counted at its start, taken back here.
+      if (isAskTool(tool) && /^Questions (?:not|already) recorded/.test(output)) questions -= 1;
       if (isEditTool(tool)) {
         if (failure) {
           failedEdits += 1;

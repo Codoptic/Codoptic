@@ -99,3 +99,23 @@ describe('the result of editing an existing test', () => {
     expect(await editResult('Fix the bug', { path: 'test/new.test.mjs', search: '', replace: "import test from 'node:test';\ntest('n', () => {});\n", reason: 'x' })).not.toMatch(/You changed an existing test/);
   });
 });
+
+describe('the result of creating a source file the request did not name', () => {
+  const TASK = 'Cache only `getWeather` in src/api.mjs, 5 minutes.';
+  const CREATE = { path: 'src/cache.mjs', search: '', replace: 'export const cache = new Map();\n', reason: 'x' };
+
+  it('says the request named another file and asks to fold the change into it', async () => {
+    await mkdir(path.join(tmpDir, 'src'), { recursive: true });
+    const text = await editResult(TASK, CREATE);
+    expect(text).toMatch(/You created src\/cache\.mjs/);
+    expect(text).toMatch(/src\/api\.mjs/);
+  });
+
+  it('is silent for the named file, for a test file, and when the request names no file', async () => {
+    await mkdir(path.join(tmpDir, 'src'), { recursive: true });
+    expect(await editResult(TASK, { ...CREATE, path: 'src/api.mjs' })).not.toMatch(/You created/);
+    expect(await editResult(TASK, { ...CREATE, path: 'src/api.test.mjs' })).not.toMatch(/You created/);
+    expect(await editResult('Add caching.', CREATE)).not.toMatch(/You created/);
+  });
+});
+

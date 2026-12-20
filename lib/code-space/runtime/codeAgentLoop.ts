@@ -8,8 +8,8 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
-import { CompletionEvidence, isTestPath, isValidationCommand, requestAllowsTestEdit } from './completionEvidence';
-import { isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
+import { CompletionEvidence, claimsWorkVerified, isTestPath, isValidationCommand, requestAllowsTestEdit, namedFilesOf, unnamedNewFiles } from './completionEvidence';
+import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
@@ -372,12 +372,20 @@ export class CodeAgentLoop {
     }
   }
 
+  private earlierAsks = 0;
+  /** The last recognised test run, when its output reported failing tests and no later run passed. */
+  private lastFailedCheck: { command: string; names: string[] } | null = null;
+  private verifiedClaimTurnedBack = false;
+  private reaskTurnedBack = false;
+
   /** Replace the thread with a previously exported one. */
   importThread(messages: ChatMessage[]): void {
     this.messages.length = 0;
     this.contextPruneCount = 0;
     // An exported thread was seeded by an earlier run; do not stack the rules a second time.
     this.constitutionSeeded = true;
+    // Questions the person already answered in this conversation: a first re-ask is turned back (live probe P07).
+    this.earlierAsks = messages.filter((message) => message.role === 'assistant' && message.toolCalls?.some((item) => item.name === 'ask_clarifying_questions')).length;
     // A saved thread may end on a call whose result was never recorded; providers reject that.
     this.messages.push(...repairToolPairing(messages.map((message) => ({ ...message }))));
   }
@@ -829,6 +837,17 @@ export class CodeAgentLoop {
           }
           // Whitespace-only is no summary (audit GM-7).
           const summary = typeof call.input?.summary === 'string' ? call.input.summary.trim() : '';
+          // The summary calls the work verified while the last test run failed (live probe P40): turned back once, with the failing names.
+          if (success && this.lastFailedCheck && !this.verifiedClaimTurnedBack && claimsWorkVerified(summary)) {
+            this.verifiedClaimTurnedBack = true;
+            const names = this.lastFailedCheck.names.length ? ` (failing: ${this.lastFailedCheck.names.join('; ')})` : '';
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `Cannot complete yet: your summary says the work is verified or the tests pass, but your last test run (\`${this.lastFailedCheck.command}\`) reported failing tests${names}. Say in the summary which tests still fail and why, instead of calling the work verified; or fix them and run the check again. Then call attempt_completion again.`,
+            });
+            continue;
+          }
           const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0;
           // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
           // rejected, including the answer to a plain question; the model then ended with bare text and
@@ -878,6 +897,13 @@ export class CodeAgentLoop {
         const hookDecision = await runPreToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input });
         if (hookDecision.block) {
           result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
+        } else if (call.name === 'ask_clarifying_questions' && this.earlierAsks > 0 && !this.reaskTurnedBack) {
+          this.reaskTurnedBack = true;
+          result = {
+            content: 'The person already answered your earlier question; their reply is above. Do not ask again. Use what the reply settled, take the most reasonable reading of the code for anything it leaves open (the option you listed first, or the one with the most effect), go on with the work, and say what you assumed so they can correct it. Ask again only if you cannot continue at all without the answer.',
+            isError: true,
+            recoverable: true,
+          };
         } else if (repeatGuard.check(call.name, call.input) === 'block') {
           repeatBlocked = true;
           result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
@@ -908,6 +934,10 @@ export class CodeAgentLoop {
         // `npm test 2>&1 | tail -40` exits 0 whatever the tests did, because the pipe reports tail's exit code. When the output of a
         // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
         const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
+        if (!repeatBlocked && call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command)) {
+          if (testsFailedInOutput(result.content)) this.lastFailedCheck = { command: result.command, names: failedTestNames(result.content) };
+          else if (!result.isError) this.lastFailedCheck = null;
+        }
         if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
         // An existing test changed in a run whose request did not name a test: the prompt says never to, and this is the reminder at the
         // moment it happens (live probe P40). A new test file (empty search) is not a change to an existing one.
@@ -918,6 +948,16 @@ export class CodeAgentLoop {
             .map((item) => String(item.path))
             .filter(isTestPath);
           if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}) and the request did not ask for it. Unless the person asked for that test to change, restore it with the original text and report which test fails and why instead: the person decides which expectation is right.]` };
+        }
+        // A new source file the request did not name, when the request named where the change goes (live probe P06): the prompt says so, and
+        // this is the reminder at the moment it happens.
+        if (!repeatBlocked && !result.isError && (call.name === 'edit_file' || call.name === 'create_files')) {
+          const items: Array<Record<string, unknown> | null> = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : Array.isArray(call.input.files) ? (call.input.files as Array<Record<string, unknown> | null>) : [call.input];
+          const created = items
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && (call.name === 'create_files' || (typeof item?.search === 'string' && item.search === '')))
+            .map((item) => String(item.path));
+          const surprising = unnamedNewFiles(opts.task || '', created);
+          if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
         }
         if (!repeatBlocked && !result.isError && !maskedFailure) {
           if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }

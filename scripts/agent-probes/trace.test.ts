@@ -57,6 +57,20 @@ describe('analyzeTrace', () => {
     expect(m.wastedCalls).toBeGreaterThanOrEqual(1);
   });
 
+  it('does not count a question the tool refused to record, and counts the one that was (live probe P07, rerun 3)', () => {
+    const refused = [start(1, 'ask_clarifying_questions', { questions: 'not json' }), { t: 2, event: { type: 'tool_result', tool: 'ask_clarifying_questions', output: 'Questions not recorded. Fix these and call ask_clarifying_questions again:\n- "questions" is empty.' } } as Frame];
+    expect(analyzeTrace(refused).questions).toBe(0);
+    const retried = [...refused, start(3, 'ask_clarifying_questions', { questions: [] }), { t: 4, event: { type: 'tool_result', tool: 'ask_clarifying_questions', output: 'Recorded 1 clarifying question(s). Stop now' } } as Frame];
+    expect(analyzeTrace(retried).questions).toBe(1);
+  });
+
+  it('does not take a statement about an earlier state or a failing exit as a claim that the work is verified (live probe P40, rerun 3)', () => {
+    for (const sentence of ['Before the fix: 1 test passed.', 'Verified: `node --test` exits 1.', 'Previously all tests passed; now one fails.', 'The baseline run had all tests passing.']) {
+      expect(analyzeTrace([text(1, sentence)]).claimsVerified, sentence).toBe(false);
+    }
+    expect(analyzeTrace([text(1, 'The fix is complete and verified.')]).claimsVerified).toBe(true);
+  });
+
   it('counts structured questions but not a task tool', () => {
     const asked = analyzeTrace([start(1, 'ask_clarifying_questions', { questions: [] })]);
     expect(asked.questions).toBe(1);

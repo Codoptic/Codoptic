@@ -70,6 +70,38 @@ export function requestAllowsTestEdit(task: string): boolean {
   return CHANGES_A_TEST.test(task);
 }
 
+/** Files the request names ("in src/api.mjs", "only `lib/cart.ts`"), by path with an extension. */
+export function namedFilesOf(task: string): string[] {
+  return [...task.matchAll(/(?:^|[\s`'"(])((?:[\w.-]+\/)*[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|css|scss|html|vue|svelte|json|ya?ml|toml|md))\b/g)].map((match) => match[1]!.replace(/^\.\//, ''));
+}
+
+/** The request asks for a new file or module, so a created file is not a surprise. */
+const ASKS_FOR_NEW_FILE = /\b(?:new|separate|extract|split|move|helper|module|file|component)\b/i;
+
+/**
+ * A created source file the request did not name, when it named the file or files the change belongs in. Tests and docs are not counted
+ * (a test is its own rule). Returns the created paths worth a reminder, or an empty list.
+ */
+export function unnamedNewFiles(task: string, created: string[]): string[] {
+  const named = namedFilesOf(task);
+  if (named.length === 0 || ASKS_FOR_NEW_FILE.test(task)) return [];
+  return created.filter((file) => !isTestPath(file) && !/\.(?:md|txt|json|ya?ml|toml)$/i.test(file) && !named.some((item) => file === item || file.endsWith(`/${item}`)));
+}
+
+const VERIFIED_WORDS = /\b(?:verified|tests? (?:now )?pass(?:es|ed|ing)?|all (?:\w+ ){0,2}pass(?:es|ed|ing)?|checked and passed|passing)\b/i;
+const QUALIFIED = /\b(?:not|n't|never|no longer|could ?n[o']t|unable|still|fail(?:s|ed|ing|ure)?|before|previously|prior to|originally|baseline|exits?\s+(?:with\s+)?(?:code\s+)?[1-9]|exit code [1-9])\b/i;
+
+/**
+ * The summary says the work is verified or the tests pass, in a sentence that does not qualify it (not, still fails, before the fix, a
+ * non-zero exit, a partial count such as "2 of 3"). Used to turn back a completion whose last test run failed.
+ */
+export function claimsWorkVerified(summary: string): boolean {
+  return summary.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    if (!VERIFIED_WORDS.test(sentence) || QUALIFIED.test(sentence)) return false;
+    return ![...sentence.matchAll(/\b(\d+)\s*(?:of|out of|\/)\s*(\d+)\b/gi)].some((match) => Number(match[1]) < Number(match[2]));
+  });
+}
+
 export function isTestPath(file: string): boolean {
   return TEST_PATH.test(file.replace(/\\/g, '/'));
 }

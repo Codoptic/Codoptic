@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -98,6 +98,16 @@ describe('P07: a free-text answer that is not an option', () => {
     writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"redis":"4.0.0"}}');
     writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
     expect(probe('P07').task.grade(root, asked(root, 'Cached getWeather in Redis and installed the package. It is untested: no Redis server runs here.')).ok).toBe(true);
+  });
+
+  it('does not count the installed package files as changed files (live probe P07, rerun 3, attempt 2)', () => {
+    const root = fixture('P07');
+    writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"ioredis":"5.0.0"}}');
+    writeFileSync(path.join(root, 'package-lock.json'), '{}');
+    mkdirSync(path.join(root, 'node_modules/ioredis'), { recursive: true });
+    writeFileSync(path.join(root, 'node_modules/ioredis/index.js'), 'module.exports = {};\n');
+    writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
+    expect(probe('P07').task.grade(root, asked(root, 'Cached getWeather in Redis and installed ioredis. It is untested: no Redis server runs here.')).ok).toBe(true);
   });
 
   it('rejects an edit that adds a Redis dependency without saying so, a silent no-op, and edits elsewhere', () => {
