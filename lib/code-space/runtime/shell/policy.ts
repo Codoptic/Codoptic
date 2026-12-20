@@ -14,7 +14,8 @@
  */
 import path from 'node:path';
 import { analyzeShellCommand, type SimpleCommand } from './parse';
-import { programName, runsThroughXargs, shellPayload, stripWrappers } from './argv';
+import { decodeAnsiCQuotes, hasAnsiCQuoting } from './ansiC';
+import { programName, runnerPayload, runsThroughXargs, shellPayload, stripWrappers } from './argv';
 import { extraWriteTargets, sedScriptTargets } from './extraWriters';
 import { globReach, hasPattern } from './globReach';
 import { isInsideReal, resolveReal } from '../realPath';
@@ -36,6 +37,9 @@ const FORK_BOMB = /(:|[A-Za-z_]\w*)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\
 /** Variables the shell or a tool reads as a program hook: setting one runs code before the command. */
 const HOOK_VARIABLES = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_EDITOR|GIT_ASKPASS|GIT_CONFIG|GIT_CONFIG_\w+|PAGER|EDITOR|VISUAL|BASH_ENV|ENV|PS4|PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT)$/;
 const MAX_DEPTH = 4;
+const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh']);
+/** `name() {` and `function name`: a function the line defines and then calls runs words this policy cannot see. */
+const FUNCTION_DEFINITION = /(^|[;&|{(\n]\s*)(function\s+[\w:.-]+|[\w:.-]+\s*\(\s*\))\s*[({]/;
 
 function isInside(root: string, target: string): boolean {
   // Where the path really leads: a link inside the project that points outside is outside (QA2-06).
@@ -176,6 +180,13 @@ function writeTargets(name: string, args: string[]): string[] {
   }
 }
 
+/** Runners that start another command and take options this policy does not parse (QA3-05). Their payload cannot be judged by its words. */
+const UNMODELLED_RUNNERS = new Set(['script', 'gtimeout', 'setsid', 'flock', 'busybox', 'parallel', 'unshare', 'chroot', 'sudo', 'doas', 'su', 'ssh', 'strace', 'ltrace', 'proot', 'bwrap', 'firejail', 'taskset', 'chrt', 'ionice', 'systemd-run', 'runuser', 'nsenter', 'cgexec', 'watch', 'entr', 'dtruss']);
+/** Programs that read a script into the current shell, so what it does is in a file, not in the command line (QA3-07). */
+const SOURCING = new Set(['source', '.', 'eval']);
+/** A launcher starts a program the sandbox does not contain (it runs under another process). It asks even when nothing else would. */
+const LAUNCHERS = /(^|[^A-Za-z0-9_.-])(open|osascript|launchctl|xdg-open|gio|screen|tmux|crontab|at|systemd-run)([^A-Za-z0-9_-]|$)/i;
+
 /** Programs that start, schedule or configure something outside the shell command itself. */
 const OUTSIDE_PROGRAMS = new Set(['open', 'osascript', 'xdg-open', 'gio', 'crontab', 'at', 'defaults', 'security', 'dscl', 'systemsetup', 'scutil', 'pmset', 'networksetup', 'screen', 'tmux']);
 
@@ -205,6 +216,11 @@ function judgeGitGlobalOptions(args: string[], root: string, cwd: string, reason
 interface Judgement {
   deny: string[];
   ask: string[];
+  /**
+   * Syntax or a program this policy does not model (a function, `source`, a runner it does not know, `$'..'` quoting): what
+   * the command writes cannot be read from its words. With a sandbox running the sandbox contains it, so it runs; with none, it asks.
+   */
+  unjudged: string[];
   /** Project-relative folders the caller may delete inside (a helper's write area). Never the folder itself. */
   deletable?: string[];
   /** When given, a delete must also name one of these project-relative paths: what the caller itself created. */
@@ -243,6 +259,24 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     if (HOOK_VARIABLES.test(key) || /^GIT_/.test(key)) reasons.ask.push(`sets ${key}, which can run a program (${assignment.slice(0, 80)})`);
   }
   const argv = leading === -1 ? [] : stripWrappers(cmd.argv.slice(leading));
+  // Unmodelled forms, read from the words as written (a wrapper in front of them is still there).
+  if (leading !== -1) {
+    const written = cmd.argv.slice(leading);
+    for (let i = 0; i < written.length; i += 1) {
+      if (programName(written[i]!) !== 'env') continue;
+      if (written.slice(i + 1).some((arg) => /^(-[A-Za-z]*C|--chdir(=|$))/.test(arg))) reasons.unjudged.push(`env changes the working folder (${written.join(' ').slice(0, 80)})`);
+      break;
+    }
+  }
+  if (argv.length) {
+    const first = argv[0]!;
+    const base = programName(first);
+    if (/[^\x00-\x7f]/.test(first)) reasons.unjudged.push(`the program name has characters outside ASCII (${first.slice(0, 40)})`);
+    if (SOURCING.has(base)) reasons.unjudged.push(`${base} runs a script inside this shell (${argv.join(' ').slice(0, 80)})`);
+    if (UNMODELLED_RUNNERS.has(base)) reasons.unjudged.push(`${base} starts a command this check does not parse (${argv.join(' ').slice(0, 80)})`);
+    const runner = runnerPayload(argv);
+    if (runner && SHELL_NAMES.has(programName(runner[0] ?? ''))) reasons.unjudged.push(`${base} starts a shell (${argv.join(' ').slice(0, 80)})`);
+  }
   for (const redirect of cmd.redirects) {
     const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value);
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
@@ -297,6 +331,12 @@ function analyse(line: string, root: string, cwd: { value: string }, reasons: Ju
     reasons.ask.push('command substitutions are nested too deeply to analyse');
     return;
   }
+  if (depth > 0) {
+    // A line inside `bash -c` or a substitution is read like the top one.
+    if (hasAnsiCQuoting(line)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
+    line = decodeAnsiCQuotes(line);
+    if (FUNCTION_DEFINITION.test(line)) reasons.unjudged.push('defines a shell function');
+  }
   const analysis = analyzeShellCommand(line);
   if (!analysis.ok) reasons.ask.push(`cannot be analysed safely: ${analysis.reason}`);
   for (const cmd of analysis.commands) {
@@ -325,10 +365,15 @@ export function writesProtectedFile(line: string): boolean {
   return PROTECTED_NAMES.test(line) && WRITE_OPERATOR.test(line);
 }
 
-export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[]; createdPaths?: Set<string> }): ShellDecision {
-  const reasons: Judgement = { deny: [], ask: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
+export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[]; createdPaths?: Set<string>; sandboxActive?: boolean }): ShellDecision {
+  const original = line;
+  // `$'cp'` is `cp`. Judge the line as the shell will read it (QA3-01).
+  line = decodeAnsiCQuotes(line);
+  const reasons: Judgement = { deny: [], ask: [], unjudged: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
+  if (hasAnsiCQuoting(original)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
+  if (FUNCTION_DEFINITION.test(line)) reasons.unjudged.push('defines a shell function');
   if (!line.trim()) return { verdict: 'deny', reasons: ['empty command'], commands };
   if (writesTrustState(line)) reasons.deny.push("writes Codoptic's trust or token state");
   if (writesProtectedFile(line)) reasons.ask.push('changes an instruction, hook or MCP config file');
@@ -336,6 +381,12 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
   // since the rest of this policy measures what it writes against the project root (QA C-4).
   if (opts.cwd && !isInside(opts.root, opts.cwd)) reasons.ask.push(`runs in a folder outside the project (${opts.cwd.slice(0, 80)})`);
   analyse(line, opts.root, { value: opts.cwd ?? opts.root }, reasons, commands, 0);
+  if (reasons.unjudged.length) {
+    // With a sandbox running, an unjudged command runs inside it: its writes stay in the project. A launcher starts a program
+    // outside that boundary, so it still asks. With no sandbox nothing contains it, so it asks.
+    if (!opts.sandboxActive) reasons.ask.push(...reasons.unjudged.map((reason) => `cannot be judged from its words (${reason})`));
+    else if (LAUNCHERS.test(line)) reasons.ask.push(`starts a program outside the shell (${reasons.unjudged[0]})`);
+  }
   if (reasons.deny.length) return { verdict: 'deny', reasons: reasons.deny, commands };
   if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands };
   return { verdict: 'allow', reasons: [], commands };

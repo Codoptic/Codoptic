@@ -159,7 +159,7 @@ export async function runCommand(
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
     };
   }
-  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
+  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
   if (shellDecision.verdict === 'deny') {
     return {
       content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
@@ -261,7 +261,7 @@ export async function runCommand(
   });
   let ran;
   try {
-    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined });
+    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, protectProject: ctx.autonomy !== 'full_access_local' });
   } finally {
     live.finish();
   }
@@ -464,7 +464,7 @@ export async function terminalWrite(
   // (audit: terminal_write skipped the shell policy, the circuit breaker and the overwrite guard).
   const cwd = ctx.shellCwd ?? ctx.root;
   for (const line of data.split(/\r\n|\r|\n/).map((item) => item.trim()).filter(Boolean)) {
-    const judged = decideShellCommand(line, { root: ctx.root, cwd });
+    const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled() });
     if (judged.verdict === 'deny') {
       return {
         content: `Input refused (blocked at every autonomy level): ${judged.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,

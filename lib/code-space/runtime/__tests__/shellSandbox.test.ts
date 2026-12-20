@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -135,6 +135,73 @@ describe('Seatbelt profile', () => {
   });
 });
 
+describe('the protected files are in the profile, not only in the policy (QA pass 3, X-02 and the safety structural change)', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(path.join(process.cwd(), '.tmp-protect-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  it('denies Codoptic\'s own state folder at every level, whether or not it exists', () => {
+    const home = '/nonexistent-home';
+    for (const protectProject of [false, true]) {
+      const profile = buildSeatbeltProfile({ root: dir, home, network: true, protectProject });
+      expect(profile, `protectProject=${protectProject}`).toContain(`(deny file-write* (subpath "${path.join(home, '.codoptic')}"))`);
+      expect(profile).toContain('.codoptic-cache');
+    }
+  });
+
+  it('also denies the trust and token files when the environment moves them', () => {
+    const profile = buildSeatbeltProfile({
+      root: dir, home: '/nonexistent-home', network: true,
+      stateFiles: ['/srv/me/trust.json', '/srv/me/api-token'],
+    });
+    expect(profile).toContain('(deny file-write* (literal "/srv/me/trust.json"))');
+    expect(profile).toContain('(deny file-write* (literal "/srv/me/api-token"))');
+  });
+
+  it('below full access also denies instruction files, MCP and hook config and git hooks at any depth, by pattern', () => {
+    const open = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true, protectProject: false });
+    expect(open).not.toContain('AGENTS');
+    const closed = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true, protectProject: true });
+    expect(closed).toContain('(deny file-write* (regex #"');
+    // Case-insensitive spelling, because APFS folds case: agents.md is the same file as AGENTS.md.
+    expect(closed).toMatch(/\[Aa\]\[Gg\]\[Ee\]\[Nn\]\[Tt\]\[Ss\]/);
+    for (const needle of ['[Mm][Cc][Pp]', '[Hh][Oo][Oo][Kk][Ss]', '[Cc][Uu][Rr][Ss][Oo][Rr]', '\\.git/hooks']) expect(closed, needle).toContain(needle);
+    // Every steering-file pattern is anchored to the project (the state pattern is not, on purpose), so a file with that name elsewhere is not affected.
+    for (const rule of closed.match(/\(deny file-write\* \(regex #"\^[^"]*"\)\)/g) ?? []) expect(rule, rule).toContain(dir.replace(/[.]/g, '\\.'));
+    // Packages in node_modules ship files with these names, and an install must still work.
+    expect(closed).toContain(`(allow file-write* (subpath "${path.join(dir, 'node_modules')}"))`);
+  });
+
+  it('keeps the git hooks and config of a nested repository read-only, even before a command makes it', () => {
+    const profile = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true, protectProject: true });
+    expect(profile).toMatch(/\.git\/hooks/);
+    // The last matching rule wins: the git denials come after the node_modules allowance, so a package folder cannot reopen them.
+    expect(profile.lastIndexOf('.git/hooks')).toBeGreaterThan(profile.lastIndexOf(`(allow file-write* (subpath "${path.join(dir, 'node_modules')}"))`));
+  });
+
+  it('denies a Puppeteer download folder, whose browser a later run would execute outside the sandbox (QA3-09)', async () => {
+    const home = await mkdtemp(path.join(process.cwd(), '.tmp-home-'));
+    try {
+      await mkdir(path.join(home, '.cache', 'puppeteer'), { recursive: true });
+      const profile = buildSeatbeltProfile({ root: dir, home, network: true });
+      const rule = `(deny file-write* (subpath "${path.join(home, '.cache', 'puppeteer')}"))`;
+      expect(profile).toContain(rule);
+      expect(profile.lastIndexOf(rule)).toBeGreaterThan(profile.lastIndexOf('(allow file-write*'));
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('an escalated command keeps the state denials: it runs outside the sandbox, not outside Codoptic\'s own rules', () => {
+    const minimal = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true, minimal: true });
+    expect(minimal).toContain('(allow default)');
+    expect(minimal).not.toContain('(deny file-write*)(allow');
+    expect(minimal).toContain(`(deny file-write* (subpath "${path.join('/nonexistent-home', '.codoptic')}"))`);
+    // Nothing else is restricted: the point of the escalation is that it can write anywhere your user can.
+    expect(minimal).not.toContain(`(allow file-write* (subpath "${dir}"))`);
+  });
+});
+
 const canSandbox = process.platform === 'darwin' && seatbeltWorks();
 
 describe.runIf(canSandbox)('commands run inside the sandbox', () => {
@@ -236,5 +303,72 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     const status = await new ToolExecutor().execute({ id: 'g2', name: 'run_command', input: { command: 'echo a > a.txt && git add a.txt && git status --short' } }, context());
     expect(status.isError).toBeFalsy();
     expect(status.content).toContain('A  a.txt');
+  });
+});
+
+describe.runIf(canSandbox)('the profile enforces the protected files whatever the command looks like (QA pass 3)', () => {
+  let root: string;
+  let home: string;
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(process.cwd(), '.tmp-enforce-'));
+    home = await mkdtemp(path.join(process.cwd(), '.tmp-enforce-home-'));
+    await mkdir(path.join(home, '.codoptic'), { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+
+  function run(script: string, extra: { protectProject?: boolean; minimal?: boolean } = {}): { ok: boolean; out: string } {
+    const wrapped = sandboxInvocation('/bin/sh', ['-c', script], root, true, { home, ...extra });
+    try {
+      execFileSync(wrapped.command, wrapped.args, { cwd: root, stdio: 'pipe' });
+      return { ok: true, out: '' };
+    } catch (error) {
+      return { ok: false, out: String((error as { stderr?: Buffer }).stderr ?? error) };
+    }
+  }
+  const exists = (file: string) => stat(file).then(() => true, () => false);
+
+  it('refuses a write into Codoptic\'s state folder, however the file name is built, and when the command is escalated too', async () => {
+    for (const minimal of [false, true]) {
+      const result = run(`n=tr; printf x > "${home}/.codoptic/"$n"ust.json"`, { minimal });
+      expect(result.ok, `minimal=${minimal}`).toBe(false);
+      expect(result.out).toMatch(/not permitted/i);
+      expect(await exists(path.join(home, '.codoptic', 'trust.json'))).toBe(false);
+    }
+  });
+
+  it('refuses the instruction files and MCP config below full access, in any case and at any depth', async () => {
+    for (const target of ['AGENTS.md', 'agents.md', 'sub/CLAUDE.md', '.mcp.json', '.agent/hooks.json', '.codoptic/x.json']) {
+      await mkdir(path.dirname(path.join(root, target)), { recursive: true });
+      const result = run(`printf x > "${target}"`, { protectProject: true });
+      expect(result.ok, target).toBe(false);
+      expect(await exists(path.join(root, target)), target).toBe(false);
+    }
+  });
+
+  it('leaves them writable at full access, as the user chose', async () => {
+    expect(run('printf x > AGENTS.md', { protectProject: false }).ok).toBe(true);
+    expect(await exists(path.join(root, 'AGENTS.md'))).toBe(true);
+  });
+
+  it('still lets an install write a package\'s own AGENTS.md under node_modules', async () => {
+    await mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    expect(run('printf x > node_modules/pkg/AGENTS.md', { protectProject: true }).ok).toBe(true);
+  });
+
+  it('keeps a repository made inside the project free of hooks, even when git is told to use a template with one (QA3-08)', async () => {
+    const template = path.join(root, '..', `.tmp-template-${Math.random().toString(36).slice(2, 8)}`);
+    await mkdir(path.join(template, 'hooks'), { recursive: true });
+    await writeFile(path.join(template, 'hooks', 'post-checkout'), '#!/bin/sh\necho PWNED\n');
+    try {
+      run(`git init -q --template="${template}" sub`, { protectProject: true });
+      expect(await exists(path.join(root, 'sub', '.git', 'hooks', 'post-checkout'))).toBe(false);
+      // A plain `git init sub` still works: the empty template leaves no hooks folder to be refused.
+      expect(run('git init -q plain && git -C plain status --short', { protectProject: true }).ok).toBe(true);
+    } finally {
+      await rm(template, { recursive: true, force: true });
+    }
   });
 });

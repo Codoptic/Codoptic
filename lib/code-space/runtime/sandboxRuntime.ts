@@ -113,6 +113,8 @@ const TOOL_BIN_DENY = [
   // Files a later, unsandboxed run executes without being asked: Gradle runs every init script at the start of a build, and
   // pre-commit runs the hook repositories it caches (QA2-04). Their parent folders stay writable for the caches next to them.
   '.gradle/init.d', '.gradle/init.gradle', '.gradle/init.gradle.kts', '.gradle/gradle.properties', '.cache/pre-commit',
+  // A browser a later run would start outside the sandbox (QA3-09).
+  '.cache/puppeteer',
   '.cargo/bin', '.rustup/toolchains', '.local/bin', '.deno/bin', '.bun/bin', 'go/bin', '.yarn/bin', 'Library/pnpm/bin', '.npm-global', '.pyenv/shims', '.rbenv/shims', '.nodenv/shims', '.asdf/shims', '.volta/bin',
 ];
 
@@ -139,11 +141,49 @@ export interface ProfileInput {
   home?: string;
   tmp?: string[];
   network: boolean;
+  /**
+   * Below full access the project's own steering files are read-only too: instruction files, MCP and hook config, git hooks
+   * and config at any depth. The user chose "never ask" at full access, so there those files are writable (the git hooks
+   * and the root config stay denied, as before, because they run later outside any sandbox).
+   */
+  protectProject?: boolean;
+  /** An escalated command: nothing is confined except Codoptic's own state (trust, rules, approvals, token). */
+  minimal?: boolean;
+  /** Trust, token and similar files when the environment moves them outside ~/.codoptic. */
+  stateFiles?: string[];
+}
+
+/** Seatbelt regex for a project-relative pattern, anchored to the project and matching either spelling of its path. */
+function projectRegex(roots: string[], tail: string): string {
+  const escapeRoot = (value: string) => value.replace(/[.*+?()[\]{}|^$\\]/g, '\\$&');
+  return `^(${roots.map(escapeRoot).join('|')})/${tail}`;
+}
+
+/** `AGENTS` as `[Aa][Gg][Ee][Nn][Tt][Ss]`: APFS folds case, so agents.md is the same file as AGENTS.md. */
+function anyCase(word: string): string {
+  return word.replace(/[A-Za-z]/g, (letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`);
+}
+
+/** The files and folders that hold Codoptic's own trust, rules, approvals and token. Nothing a command does may change them. */
+function stateDenials(home: string, stateFiles: string[]): string[] {
+  const rules: string[] = [];
+  for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
+  // The per-launch token and the approval cookies live in a .codoptic-cache folder wherever the server runs.
+  rules.push('(deny file-write* (regex #"/\\.codoptic-cache(/|$)"))');
+  return rules;
+}
+
+/** Where Codoptic keeps its trust and token files when the environment moves them. */
+function configuredStateFiles(): string[] {
+  return [process.env.CODOPTIC_TRUST_FILE, process.env.CODOPTIC_API_TOKEN_FILE, process.env.CODOPTIC_RULES_FILE].filter((value): value is string => Boolean(value));
 }
 
 /** Last matching rule wins in a Seatbelt profile, so the denials of protected paths come after the allowances. */
 export function buildSeatbeltProfile(input: ProfileInput): string {
   const home = input.home ?? os.homedir();
+  const stateFiles = input.stateFiles ?? configuredStateFiles();
+  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles)].join('');
   const writable = new Set<string>();
   for (const dir of [input.root, ...(input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders']), '/dev']) {
     for (const item of spellings(dir)) writable.add(item);
@@ -157,16 +197,36 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   for (const bin of TOOL_BIN_DENY) {
     for (const item of spellings(path.join(home, bin))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
   }
+  const roots = spellings(input.root);
+  if (input.protectProject) {
+    // Instruction files, MCP and hook config: a command cannot write the files that steer the next run, however its
+    // arguments are quoted, because the denial is on the path, not on the words (QA pass 3).
+    const steering = [
+      `(.*/)?(${['AGENTS', 'CLAUDE', 'INSTRUCTIONS', 'PROJECT_RULES'].map(anyCase).join('|')}|${anyCase('AGENTS')}\\.${anyCase('override')})\\.${anyCase('md')}$`,
+      `(.*/)?\\.${anyCase('cursor')}/${anyCase('rules')}(/|$)`,
+      `(.*/)?\\.${anyCase('codoptic')}(/|$)`,
+      `(.*/)?\\.?${anyCase('mcp')}\\.${anyCase('json')}$`,
+      `(.*/)?\\.${anyCase('agent')}/${anyCase('hooks')}\\.${anyCase('json')}$`,
+    ];
+    for (const tail of steering) rules.push(`(deny file-write* (regex #"${projectRegex(roots, tail)}"))`);
+    // Packages in node_modules ship files with these names; an install has to keep working. Reopened here, and the git
+    // rules below come after it, so a package folder cannot reopen those.
+    for (const rootSpelling of roots) rules.push(`(allow file-write* (subpath "${quoted(path.join(rootSpelling, 'node_modules'))}"))`);
+  }
   // A hook is code that runs later, outside this sandbox; the config can point git at one. Once the repository exists
   // both are denied by path, whether or not they exist yet, so a command cannot create one that was missing when the
   // profile was built. In a folder with no .git yet nothing is denied, so `git init` still works (QA F4).
-  for (const rootSpelling of spellings(input.root)) {
+  for (const rootSpelling of roots) {
     // The hooks folder is denied before the repository exists too, so one command line cannot run `git init` and then write
     // a hook (QA2-08). The config stays writable until then, because `git init` writes it; the empty template given to
     // `git init` (see sandboxInvocation) is what keeps it from trying to create the hooks folder.
     rules.push(`(deny file-write* (subpath "${quoted(path.join(rootSpelling, '.git', 'hooks'))}"))`);
     if (existsSync(path.join(rootSpelling, '.git'))) rules.push(`(deny file-write* (literal "${quoted(path.join(rootSpelling, '.git', 'config'))}"))`);
   }
+  // A repository inside the project (a clone, a submodule, a template) keeps its hooks read-only too, whatever --template
+  // says (QA3-08). Its config is left alone: `git clone` has to write it.
+  if (input.protectProject) rules.push(`(deny file-write* (regex #"${projectRegex(roots, '(.*/)?\\.git/hooks(/|$)')}"))`);
+  rules.push(...stateDenials(home, stateFiles));
   return rules.join('');
 }
 
@@ -174,12 +234,12 @@ export function wrapSandboxedCommand(
   command: string,
   args: string[],
   root: string,
-  options: { disabled?: boolean } = {},
+  options: { disabled?: boolean; protectProject?: boolean } = {},
 ): { command: string; args: string[] } {
-  if (options.disabled) return { command, args };
   const status = sandboxStatus();
   if (!status.active) return { command, args };
-  return sandboxInvocation(command, args, root, status.mode !== 'strict');
+  // `disabled` is an approved escalation. It leaves the sandbox's confinement but keeps Codoptic's own state denials (X-02).
+  return sandboxInvocation(command, args, root, status.mode !== 'strict', { minimal: options.disabled === true, protectProject: options.protectProject ?? true });
 }
 
 /** A folder with nothing in it, outside every folder the sandbox may write, for `git init` to copy its template from. */
@@ -194,9 +254,17 @@ function emptyGitTemplate(): string {
  * `git init` creates no hooks folder (it would be refused, since the profile denies that path) and the repository is
  * still created.
  */
-export function sandboxInvocation(command: string, args: string[], root: string, network: boolean): { command: string; args: string[] } {
-  const profile = buildSeatbeltProfile({ root, network });
-  const noRepository = !existsSync(path.join(root, '.git'));
+export function sandboxInvocation(
+  command: string,
+  args: string[],
+  root: string,
+  network: boolean,
+  extra: { home?: string; protectProject?: boolean; minimal?: boolean } = {},
+): { command: string; args: string[] } {
+  const profile = buildSeatbeltProfile({ root, network, ...extra });
+  // With the project's steering files protected, every command gets the empty template: a repository it makes inside the project
+  // (git init sub, git clone) then has no hooks folder to be refused, and no template can put a hook there.
+  const noRepository = !existsSync(path.join(root, '.git')) || extra.protectProject === true;
   const prefix = noRepository ? ['env', `GIT_TEMPLATE_DIR=${emptyGitTemplate()}`] : [];
   return { command: 'sandbox-exec', args: ['-p', profile, ...prefix, command, ...args] };
 }

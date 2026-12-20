@@ -5,7 +5,8 @@ const WRAPPERS = new Set(['time', 'nice', 'nohup', 'env', 'command', 'builtin', 
 
 /** A program's name for judging: its base name in lower case, since the default macOS file system treats `CP` as `cp`. */
 export function programName(word: string): string {
-  return path.basename(word).toLowerCase();
+  // The file system folds more than ASCII case: `ſ` (U+017F) and the Kelvin sign run as `s` and `k` (QA3-02). Fold the way it does.
+  return path.basename(word).normalize('NFKC').toUpperCase().toLowerCase();
 }
 
 /** Splits a string into words the way a shell would, enough for `env -S`: quotes group a word and a backslash escapes one character. */

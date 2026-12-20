@@ -415,6 +415,25 @@ export class ToolExecutor implements ToolHost {
                 isError: true,
                 recoverable: true,
               };
+            // The registry never held an mcp__ name, so decide() denied every offered tool (QA pass 3, X-01). The server offered
+            // this one and it is loaded: put it in the run's registry as a tool that asks first. A rule that allows it, or full
+            // access, still lets it through; nothing makes it run without one of those.
+            if (!this.registry.get(call.name)) {
+              const spec = ctx.mcp?.toolSpecs().find((item) => item.name === call.name);
+              this.registry.register({
+                name: call.name,
+                description: spec?.description ?? call.name,
+                inputSchema: { type: 'object', properties: {}, additionalProperties: true },
+                riskLevel: 'high',
+                permission: 'approval_required',
+                timeoutMs: 60_000,
+                retryPolicy: { retries: 0, retryableErrors: [] },
+                cancellable: true,
+                logPolicy: 'summary',
+                secretRedaction: true,
+                observationCompression: 'truncate',
+              });
+            }
             const decision = this.decide(call.name, ctx.autonomy);
             if (decision.permission === 'blocked')
               return {
@@ -422,8 +441,12 @@ export class ToolExecutor implements ToolHost {
                 isError: true,
                 recoverable: false,
               };
-            const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
-            if (parked) return parked;
+            // Only a decision that asks parks the call: at full access the user already said not to ask (the same rule as every
+            // other tool here). Before this, an MCP call parked at every level and waited for an answer nobody was shown.
+            if (decision.permission === 'approval_required') {
+              const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
+              if (parked) return parked;
+            }
             return invokeMcp(this, call, ctx);
           }
           return { content: unknownToolMessage(call.name), isError: true, recoverable: true };
