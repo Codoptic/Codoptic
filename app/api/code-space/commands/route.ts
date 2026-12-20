@@ -4,6 +4,8 @@ import { guardPath } from '@/lib/security/pathGuard';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { InstructionLoader } from '@/lib/code-space/runtime/instructionLoader';
 import { listCommandsForRun, userCommandsRoot } from '@/lib/code-space/runtime/customCommands';
+import { resolveRunSkills } from '@/lib/code-space/runtime/skillLoader';
+import { listSkillCatalog } from '@/lib/code-space/runtime/skills';
 
 export const runtime = 'nodejs';
 
@@ -22,7 +24,8 @@ export async function POST(req: Request) {
   try {
     const loaded = await new InstructionLoader().loadProjectInstructions(guarded.resolved);
     const projectTrusted = loaded.some((item) => item.trusted === true);
-    const commands = await listCommandsForRun({ projectRoot: guarded.resolved, projectTrusted, userRoot: userCommandsRoot() });
+    const skills = listSkillCatalog('code', await resolveRunSkills(guarded.resolved, loaded)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const) }));
+    const commands = await listCommandsForRun({ projectRoot: guarded.resolved, projectTrusted, userRoot: userCommandsRoot(), skills });
     return NextResponse.json({ commands, projectTrusted });
   } catch (error) {
     return NextResponse.json({ error: toPublicError(error, 'Could not list the commands.').message }, { status: 500 });

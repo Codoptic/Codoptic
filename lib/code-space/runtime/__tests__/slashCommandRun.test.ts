@@ -80,4 +80,27 @@ describe('a slash command at run start', () => {
     expect(sent).toContain('What does answer do?');
     expect(sent).not.toContain('Explain src.ts in two sentences. Extra: src.ts');
   });
+
+  it('a skill named after the slash runs as "read this skill and follow it" for the typed task', async () => {
+    const skillDir = path.join(root, '.codoptic', 'skills', 'release-notes');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: release-notes\ndescription: Write release notes from the log\n---\nList the user-visible changes first.\n');
+    await grantWorkspaceTrust(root, instructionHash(await new InstructionLoader().loadProjectInstructions(root)));
+    const { events, sent } = await runAsk('/release-notes for version 2');
+    expect(sent).toContain('Call read_skill with id \\"release-notes\\" first');
+    expect(sent).toContain('Task: for version 2');
+    const expanded = events.find((event) => event.type === 'structured_event' && event.event.type === 'command.expanded');
+    expect(expanded && expanded.type === 'structured_event' ? (expanded.event.payload as { origin?: string }).origin : null).toBe('skill');
+  });
+
+  it('a project skill is not callable until the workspace is trusted', async () => {
+    const skillDir = path.join(root, '.codoptic', 'skills', 'release-notes');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: release-notes\ndescription: Write release notes from the log\n---\nList the user-visible changes first.\n');
+    const { events, sent } = await runAsk('/release-notes for version 2');
+    expect(sent).not.toContain('Call read_skill with id');
+    expect(sent).toContain('/release-notes for version 2');
+    expect(events.some((event) => event.type === 'structured_event' && event.event.type === 'command.expanded')).toBe(false);
+  });
 });
+

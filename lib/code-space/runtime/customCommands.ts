@@ -178,10 +178,18 @@ function toCommand(file: ProjectCommandFile, origin: 'project' | 'user'): Custom
   return { name: file.name, origin, description: file.description, ...(parsed.ok && parsed.argumentHint ? { argumentHint: parsed.argumentHint } : {}), body, path: file.path };
 }
 
+/** A skill the person may call as `/name`. The caller passes the run's catalogue, already limited to a trusted workspace. */
+export interface CallableSkill {
+  id: string;
+  description: string;
+  origin: 'builtin' | 'project' | 'user';
+}
+
 export interface CommandOptions {
   projectRoot: string;
   projectTrusted: boolean;
   userRoot: string;
+  skills?: CallableSkill[];
 }
 
 /** The commands the user may run. An untrusted workspace contributes none; a project command shadows a user one. */
@@ -206,28 +214,49 @@ export interface CommandListing {
   name: string;
   description: string;
   argumentHint?: string;
-  origin: 'project' | 'user';
+  origin: 'project' | 'user' | 'skill';
+}
+
+/** The skills that can be called by name: a command of the same name wins, and a name a command cannot have is left out. */
+function callableSkills(options: CommandOptions, commandNames: Set<string>): CallableSkill[] {
+  const seen = new Set<string>();
+  return (options.skills ?? []).filter((skill) => {
+    if (!COMMAND_NAME_PATTERN.test(skill.id) || commandNames.has(skill.id) || seen.has(skill.id)) return false;
+    seen.add(skill.id);
+    return true;
+  });
 }
 
 /** What a command picker shows: names and hints, never the prompt text. */
 export async function listCommandsForRun(options: CommandOptions): Promise<CommandListing[]> {
   const { commands } = await resolveCommands(options);
-  return commands
+  const listed: CommandListing[] = commands
     .map((command) => ({ name: command.name, description: command.description, ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}), origin: command.origin }))
     .sort((a, b) => (a.name < b.name ? -1 : 1));
+  const skills: CommandListing[] = callableSkills(options, new Set(commands.map((command) => command.name)))
+    .map((skill) => ({ name: skill.id, description: skill.description, argumentHint: '<task>', origin: 'skill' as const }))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+  return [...listed, ...skills];
 }
 
 /** `/name args` becomes the command's filled template. Anything that is not exactly a known command stays as typed. */
 export async function expandSlashCommand(
   text: string,
   options: CommandOptions,
-): Promise<{ command: string; origin: 'project' | 'user'; expanded: string } | null> {
+): Promise<{ command: string; origin: 'project' | 'user' | 'skill'; expanded: string } | null> {
   const match = /^\/([a-z][a-z0-9-]{0,63})(?=\s|$)([\s\S]*)$/.exec(text.trim());
   if (!match) return null;
   const name = match[1] ?? '';
   const { commands } = await resolveCommands(options);
   const found = commands.find((command) => command.name === name);
-  if (!found) return null;
+  if (!found) {
+    // `/skill-name task`: the person names a skill; the model is told to read it and follow it for the task they typed.
+    const skill = callableSkills(options, new Set(commands.map((command) => command.name))).find((item) => item.id === name);
+    if (!skill) return null;
+    const task = (match[2] ?? '').trim();
+    const expanded = `Use the "${skill.id}" skill for this request. Call read_skill with id "${skill.id}" first, then follow what it says.${task ? `\n\nTask: ${task}` : ''}`;
+    return { command: name, origin: 'skill', expanded: expanded.slice(0, MAX_EXPANDED_CHARS) };
+  }
   const expanded = renderCommand(found.body, match[2] ?? '').slice(0, MAX_EXPANDED_CHARS);
   return { command: name, origin: found.origin, expanded };
 }

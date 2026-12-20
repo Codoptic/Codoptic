@@ -7,7 +7,7 @@ export interface SlashCommand {
   name: string;
   description: string;
   argumentHint?: string;
-  origin: 'project' | 'user';
+  origin: 'project' | 'user' | 'skill';
 }
 
 export type FetchCommandsOutcome =

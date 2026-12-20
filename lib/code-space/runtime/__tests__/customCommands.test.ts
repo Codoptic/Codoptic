@@ -125,3 +125,39 @@ describe('expandSlashCommand', () => {
     expect(list).toEqual([{ name: 'fix', description: 'Fix a bug', argumentHint: '<file>', origin: 'project' }]);
   });
 });
+
+describe('skills as slash commands', () => {
+  const skills = [
+    { id: 'systematic-debugging', description: 'Find the cause before fixing it', origin: 'builtin' as const },
+    { id: 'release-notes', description: 'Write release notes from the log', origin: 'project' as const },
+    { id: 'Bad Name', description: 'not a command name', origin: 'user' as const },
+  ];
+
+  it('runs "/skill args" as an instruction to read that skill and follow it, with the arguments as the task', async () => {
+    const options = { projectRoot: root, projectTrusted: true, userRoot, skills };
+    const out = await expandSlashCommand('/systematic-debugging the login test fails sometimes', options);
+    expect(out).toMatchObject({ command: 'systematic-debugging', origin: 'skill' });
+    expect(out?.expanded).toMatch(/read_skill/);
+    expect(out?.expanded).toContain('"systematic-debugging"');
+    expect(out?.expanded).toContain('the login test fails sometimes');
+    const bare = await expandSlashCommand('/release-notes', options);
+    expect(bare?.expanded).toMatch(/read_skill/);
+    expect(bare?.expanded).not.toMatch(/Task:/);
+  });
+
+  it('lets a command of the same name win, and leaves an unknown name or a name that is not a command name alone', async () => {
+    await put('release-notes', '---\ndescription: Mine\n---\nWrite them my way: $ARGUMENTS');
+    const options = { projectRoot: root, projectTrusted: true, userRoot, skills };
+    expect(await expandSlashCommand('/release-notes v2', options)).toMatchObject({ origin: 'project', expanded: 'Write them my way: v2' });
+    expect(await expandSlashCommand('/nothing-here', options)).toBeNull();
+    expect(await expandSlashCommand('/Bad Name', options)).toBeNull();
+  });
+
+  it('lists skills after the commands in the picker, once each, with the skill origin and no body', async () => {
+    await put('release-notes', '---\ndescription: Mine\n---\nbody');
+    const list = await listCommandsForRun({ projectRoot: root, projectTrusted: true, userRoot, skills });
+    expect(list.map((item) => [item.name, item.origin])).toEqual([['release-notes', 'project'], ['systematic-debugging', 'skill']]);
+    expect(JSON.stringify(list)).not.toMatch(/read_skill/);
+  });
+});
+

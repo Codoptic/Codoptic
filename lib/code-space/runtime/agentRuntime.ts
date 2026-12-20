@@ -36,6 +36,8 @@ import { pausedPlanPrompt } from './planThreadStore';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommand, userCommandsRoot } from './customCommands';
+import { resolveRunSkills } from './skillLoader';
+import { listSkillCatalog } from './skills';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
@@ -119,8 +121,11 @@ export class AgentRuntime implements RuntimeHost {
     // in a trusted workspace. A failure to read them never stops the run; the text is then sent as typed.
     const slash = await (async () => {
       try {
-        const projectTrusted = (await this.instructions.loadProjectInstructions(root)).some((item) => item.trusted === true);
-        return await expandSlashCommand(latestUserMessage.content, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot() });
+        const loadedForSlash = await this.instructions.loadProjectInstructions(root);
+        const projectTrusted = loadedForSlash.some((item) => item.trusted === true);
+        // A skill can be called by name too (`/systematic-debugging the test is flaky`): the run's own catalogue, so a project skill counts only in a trusted workspace.
+        const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const) }));
+        return await expandSlashCommand(latestUserMessage.content, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills });
       } catch {
         return null;
       }
