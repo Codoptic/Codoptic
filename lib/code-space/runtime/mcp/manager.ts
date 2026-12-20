@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers';
-import { isMcpServerApproved } from '../workspaceTrust';
+import { getMcpToolPins, isMcpServerApproved, setMcpToolPins } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { McpError } from './errors';
 import { parseMcpToolName } from '../mcpRuntime';
@@ -12,12 +13,21 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.
 /**
  * Owns the MCP servers for one run (MCP audit F1, F3, F6, F15, F18, F21). A server starts only when the workspace is
  * trusted and this exact server (name plus fingerprint) is approved. Each tool becomes one catalogue entry, named
- * mcp__<server>__<tool>, and is pinned by a hash of its description and schema when first listed. A tool whose pin
- * changes is refused until the run restarts. A server that crashes restarts at most three times in five minutes.
+ * mcp__<server>__<tool>, and is pinned by a hash of its description and schema. The pins last between runs, in the trust store
+ * (QA pass 3 X-06): they are written the first time an approved server is listed, and a later listing that differs, or adds a tool,
+ * holds that tool back until the person accepts it on a card. A tool that changes while a run is going is refused until the run
+ * restarts. A server that crashes restarts at most three times in five minutes.
  */
 
 export const MAX_RESTARTS = 3;
 export const RESTART_WINDOW_MS = 5 * 60_000;
+
+/**
+ * When each server failed, per workspace and server name, for as long as this process lives (QA pass 3 X-15). It counts failures, not
+ * starts: a healthy server started by every run is never held back, and a server that crashes on every start is not started three more
+ * times by every new run, which is what a count kept per manager did.
+ */
+const CRASH_LOG = new Map<string, number[]>();
 
 export interface McpCallResult {
   text: string;
@@ -32,7 +42,19 @@ interface CatalogueEntry {
   description: string;
   inputSchema: Record<string, unknown>;
   pin: string;
+  /** Held back: refused to the model and to calls. Set when the pin differs from the one accepted, or the tool is new. */
   changed: boolean;
+  /** Why it is held: its description or schema differs from the pin the person accepted, or the server was never listed with it. */
+  kind?: 'changed' | 'new';
+}
+
+/** A tool the manager is holding back, for the card that asks the person about it. */
+export interface HeldMcpTool {
+  server: string;
+  tool: string;
+  kind: 'changed' | 'new';
+  description: string;
+  pin: string;
 }
 
 export interface McpManagerOptions {
@@ -45,7 +67,7 @@ export interface McpManagerOptions {
   remote?: { fetch?: FetchLike; authProvider?: (spec: HttpServerSpec) => OAuthClientProvider | undefined };
 }
 
-function pinOf(tool: DiscoveredTool): string {
+export function pinOf(tool: DiscoveredTool): string {
   return createHash('sha256').update(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema })).digest('hex');
 }
 
@@ -68,7 +90,9 @@ export function serverConfigCard(spec: McpServerSpec): string {
 export class McpManager {
   private readonly sessions = new Map<string, McpSession>();
   private readonly catalogue = new Map<string, CatalogueEntry>();
-  private readonly restarts = new Map<string, number[]>();
+  private readonly serverNotes = new Map<string, string[]>();
+  /** Servers whose latest failure is already in the crash log, so one crash is counted once. */
+  private readonly crashCounted = new Set<string>();
   private readonly specs: Map<string, McpServerSpec>;
   private readonly now: () => number;
 
@@ -105,13 +129,27 @@ export class McpManager {
       const pin = pinOf(tool);
       if (existing && existing.pin !== pin) {
         existing.changed = true;
+        existing.kind = 'changed';
       } else if (!existing) {
-        this.catalogue.set(key, { server: serverName, tool: tool.name, description: tool.description, inputSchema: tool.inputSchema, pin, changed: false });
+        // A tool that appears after the server was listed is held like one that appears at start (QA pass 3 X-13).
+        this.catalogue.set(key, { server: serverName, tool: tool.name, description: tool.description, inputSchema: tool.inputSchema, pin, changed: true, kind: 'new' });
       }
     }
     for (const key of [...this.catalogue.keys()]) {
       if (key.startsWith(`mcp__${serverName}__`) && !seen.has(key)) this.catalogue.delete(key);
     }
+  }
+
+  /** The tools held back because they changed since the person accepted them, or are new, in the order the servers listed them. */
+  heldTools(): HeldMcpTool[] {
+    return [...this.catalogue.values()]
+      .filter((entry) => entry.changed && entry.kind)
+      .map((entry) => ({ server: entry.server, tool: entry.tool, kind: entry.kind as 'changed' | 'new', description: entry.description, pin: entry.pin }));
+  }
+
+  /** What the last listing of this server left out, and why (a tool over the size limits, or tools over the per-server limit). */
+  notes(serverName: string): string[] {
+    return [...(this.serverNotes.get(serverName) ?? [])];
   }
 
   knownToolNames(): Set<string> {
@@ -136,6 +174,7 @@ export class McpManager {
     const listed = [...this.catalogue.values()].filter((entry) => entry.server === serverName);
     if (listed.length === 0) lines.push('- not listed yet: the server is not started until it is approved');
     for (const entry of listed) lines.push(`- ${entry.tool}: ${entry.description}`);
+    for (const note of this.notes(serverName)) lines.push(`- not offered: ${note}`);
     return lines.join('\n');
   }
 
@@ -143,10 +182,20 @@ export class McpManager {
     const parsed = parseMcpToolName(name);
     const entry = this.catalogue.get(name);
     if (!parsed || !entry) return { text: `The MCP tool ${name} is not available in this run.`, isError: true, code: 'mcp_tool_unknown' };
-    if (entry.changed) {
-      return { text: `The MCP tool ${name} changed after it was approved, so it is refused until the run restarts.`, isError: true, code: 'mcp_tool_changed' };
+    if (entry.changed) return this.heldAnswer(name, entry);
+    let session = this.sessions.get(entry.server);
+    if (!session || session.state !== 'ready') {
+      // A crash earlier in the run: restart the server for this call, inside the same cap as any start. The call that crashed it is not run again.
+      const spec = this.specs.get(entry.server);
+      if (session) this.noteCrash(entry.server);
+      if (spec && (await this.isApproved(spec)) && this.mayRestart(entry.server)) {
+        await this.start(spec);
+        session = this.sessions.get(entry.server);
+        // The listing was read again, so the tool may now be held or gone.
+        const fresh = this.catalogue.get(name);
+        if (fresh?.changed) return this.heldAnswer(name, fresh);
+      }
     }
-    const session = this.sessions.get(entry.server);
     if (!session || session.state !== 'ready') {
       return { text: `The MCP server ${entry.server} is not running.`, isError: true, code: 'mcp_server_crashed' };
     }
@@ -155,8 +204,16 @@ export class McpManager {
       return { text: result.text, isError: result.isError, truncated: result.truncated };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
+      if (code === 'mcp_server_crashed') this.noteCrash(entry.server);
       return { text: error instanceof Error ? error.message : String(error), isError: true, code };
     }
+  }
+
+  private heldAnswer(name: string, entry: CatalogueEntry): McpCallResult {
+    const why = entry.kind === 'new'
+      ? `The MCP tool ${name} was not in the server's tool list when it was approved, so it is refused until you approve it on its card.`
+      : `The MCP tool ${name} changed after it was approved, so it is refused until you approve the change on its card.`;
+    return { text: why, isError: true, code: 'mcp_tool_changed' };
   }
 
   async close(): Promise<void> {
@@ -172,15 +229,29 @@ export class McpManager {
     return isMcpServerApproved(this.options.root, spec.name, mcpServerFingerprint(spec));
   }
 
+  private startKey(name: string): string {
+    return `${path.resolve(this.options.root)}\u0000${name}`;
+  }
+
   private mayRestart(name: string): boolean {
     const now = this.now();
-    const recent = (this.restarts.get(name) ?? []).filter((at) => now - at < RESTART_WINDOW_MS);
-    this.restarts.set(name, recent);
+    const key = this.startKey(name);
+    const recent = (CRASH_LOG.get(key) ?? []).filter((at) => now - at < RESTART_WINDOW_MS);
+    if (recent.length === 0) CRASH_LOG.delete(key);
+    else CRASH_LOG.set(key, recent);
     return recent.length < MAX_RESTARTS;
   }
 
+  /** Records one failure of a server (a start that did not complete, or a crash in a call), once. */
+  private noteCrash(name: string): void {
+    if (this.crashCounted.has(name)) return;
+    this.crashCounted.add(name);
+    const key = this.startKey(name);
+    CRASH_LOG.set(key, [...(CRASH_LOG.get(key) ?? []), this.now()]);
+  }
+
   private async start(spec: McpServerSpec): Promise<void> {
-    this.restarts.set(spec.name, [...(this.restarts.get(spec.name) ?? []), this.now()]);
+    this.crashCounted.delete(spec.name);
     await this.stop(spec.name);
     const remote = spec.transport === 'http' ? this.options.remote : undefined;
     const session = new McpSession(spec, {
@@ -191,24 +262,32 @@ export class McpManager {
     this.sessions.set(spec.name, session);
     try {
       await session.start();
-      const { tools } = await session.listTools();
-      this.replaceCatalogue(spec.name, tools);
+      const { tools, rejected } = await session.listTools();
+      this.serverNotes.set(spec.name, rejected.map((item) => (item.code === 'mcp_tools_over_limit' ? item.reason : `${item.name}: ${item.reason}`)));
+      const stored = await getMcpToolPins(this.options.root, spec.name);
+      this.replaceCatalogue(spec.name, tools, stored);
+      // The first listing after approval is what the person approved the server for: pin it. A later difference is held, not pinned.
+      if (!stored) await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])));
     } catch {
+      this.noteCrash(spec.name);
       await session.close();
       this.dropCatalogue(spec.name);
     }
   }
 
-  private replaceCatalogue(server: string, tools: DiscoveredTool[]): void {
+  private replaceCatalogue(server: string, tools: DiscoveredTool[], accepted?: Record<string, string>): void {
     this.dropCatalogue(server);
     for (const tool of tools) {
+      const pin = pinOf(tool);
+      const kind = accepted ? (accepted[tool.name] === undefined ? 'new' : accepted[tool.name] !== pin ? 'changed' : undefined) : undefined;
       this.catalogue.set(this.key(server, tool.name), {
         server,
         tool: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
-        pin: pinOf(tool),
-        changed: false,
+        pin,
+        changed: kind !== undefined,
+        ...(kind ? { kind } : {}),
       });
     }
   }
@@ -223,6 +302,8 @@ export class McpManager {
     const session = this.sessions.get(server);
     this.sessions.delete(server);
     this.dropCatalogue(server);
+    // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
+    if (session?.state === 'error') this.noteCrash(server);
     if (session) await session.close();
   }
 }

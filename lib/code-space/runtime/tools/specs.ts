@@ -781,6 +781,9 @@ function firstSentence(text: string): string {
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 
+const MCP_NAME_BUDGET_PER_SERVER = 1_200;
+const MCP_NAME_BUDGET_TOTAL = 3_000;
+
 /** The on-demand tools for the system prompt: families by name, the rest with their first sentence. */
 export function formatOnDemandToolCatalog(deferredMcp: string[] = []): string {
   const specs = CODE_MODE_TOOL_SPECS.filter(
@@ -793,7 +796,23 @@ export function formatOnDemandToolCatalog(deferredMcp: string[] = []): string {
     const server = name.match(/^mcp__([^_]+)__/)?.[1] ?? 'unknown';
     byServer.set(server, [...(byServer.get(server) ?? []), name]);
   }
-  for (const [server, names] of byServer) lines.push(`- MCP server "${server}" (load before calling; a call before loading is refused): ${names.join(', ')}`);
+  // The names are held to a budget: a server with 1,500 tools put about 70,000 characters into every turn (QA pass 3 X-07). What does not fit is
+  // counted, and tool_search is the way to find it.
+  let remaining = MCP_NAME_BUDGET_TOTAL;
+  for (const [server, names] of byServer) {
+    let budget = Math.min(MCP_NAME_BUDGET_PER_SERVER, remaining);
+    const shown: string[] = [];
+    for (const name of names) {
+      const cost = name.length + 2;
+      if (cost > budget) break;
+      shown.push(name);
+      budget -= cost;
+      remaining -= cost;
+    }
+    const left = names.length - shown.length;
+    const tail = left > 0 ? `${shown.length ? ', ' : ''}and ${left} more (find them with tool_search)` : '';
+    lines.push(`- MCP server "${server}" (load before calling; a call before loading is refused): ${shown.join(', ')}${tail}`);
+  }
   const grouped = new Set<string>();
   for (const group of CATALOG_GROUPS) {
     const names = specs.filter((spec) => group.match(spec.name)).map((spec) => spec.name);

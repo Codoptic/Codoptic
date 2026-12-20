@@ -6,6 +6,8 @@ export const MAX_SCHEMA_BYTES = 128 * 1024;
 export const MAX_SCHEMA_PROPERTIES = 200;
 export const MAX_SCHEMA_DEPTH = 24;
 export const MAX_DESCRIPTION_BYTES = 16 * 1024;
+/** Tools one server may offer. A server with more is cut here and the rest are counted (QA pass 3 X-07). */
+export const MAX_TOOLS_PER_SERVER = 200;
 
 /** The reason a schema breaks a limit, or null when it is within them. */
 export function schemaProblem(schema: unknown): string | null {

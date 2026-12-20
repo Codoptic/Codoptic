@@ -36,6 +36,8 @@ interface HookTrustRecord {
 interface McpApprovalRecord {
   fingerprint: string;
   approvedAt: string;
+  /** Each tool's pin (a hash of its description and schema) as the person last accepted it. Absent until the server is first listed. */
+  tools?: Record<string, string>;
 }
 
 interface TrustStore {
@@ -165,9 +167,40 @@ export async function grantMcpServerApproval(root: string, name: string, fingerp
   const key = await workspaceKey(root);
   await updateStore((store) => {
     const mcp = { ...(store.mcp ?? {}) };
-    mcp[key] = { ...(mcp[key] ?? {}), [name]: { fingerprint, approvedAt: new Date().toISOString() } };
+    const prior = mcp[key]?.[name];
+    // The same configuration approved again keeps its tool pins. A different program or address starts afresh: its tools are pinned
+    // the first time it is listed, as a newly approved server's are.
+    const tools = prior && prior.fingerprint === fingerprint ? prior.tools : undefined;
+    mcp[key] = { ...(mcp[key] ?? {}), [name]: { fingerprint, approvedAt: new Date().toISOString(), ...(tools ? { tools } : {}) } };
     store.mcp = mcp;
   });
+}
+
+/** The tool pins the person last accepted for this server, or undefined before its first listing. */
+export async function getMcpToolPins(root: string, name: string): Promise<Record<string, string> | undefined> {
+  const store = await readStore();
+  const tools = store.mcp?.[await workspaceKey(root)]?.[name]?.tools;
+  return tools && typeof tools === 'object' ? { ...tools } : undefined;
+}
+
+/**
+ * Records tool pins for an approved server. With `merge`, the given pins replace those of the same tools and the rest are kept (the
+ * person accepted these tools on a card); without it they replace all (the first listing). Only an approved server has a record to write to.
+ */
+export async function setMcpToolPins(root: string, name: string, pins: Record<string, string>, options: { merge?: boolean; fingerprint?: string } = {}): Promise<boolean> {
+  assertStoreOutside(root);
+  const key = await workspaceKey(root);
+  let written = false;
+  await updateStore((store) => {
+    const record = store.mcp?.[key]?.[name];
+    if (!record) return;
+    if (options.fingerprint !== undefined && !safeEqual(record.fingerprint, options.fingerprint)) return;
+    const mcp = { ...(store.mcp ?? {}) };
+    mcp[key] = { ...(mcp[key] ?? {}), [name]: { ...record, tools: options.merge ? { ...(record.tools ?? {}), ...pins } : { ...pins } } };
+    store.mcp = mcp;
+    written = true;
+  });
+  return written;
 }
 
 export async function revokeMcpServerApproval(root: string, name: string): Promise<void> {

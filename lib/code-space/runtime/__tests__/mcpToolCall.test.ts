@@ -67,7 +67,9 @@ describe('an offered MCP tool runs through the executor (X-01)', () => {
     const manager = await readyManager();
     const result = await new ToolExecutor().execute({ id: 'm1', name: 'mcp__fx__echo', input: { text: 'hello' } }, ctx(manager, 'full_access_local'));
     expect(result.isError).not.toBe(true);
-    expect(result.content).toBe('hello');
+    // The server's text arrives inside a data frame (QA pass 3 X-14); the text itself is unchanged.
+    expect(result.content).toContain('<mcp_output server="fx" tool="echo">');
+    expect(result.content.split('\n')).toContain('hello');
     await manager.close();
   });
 

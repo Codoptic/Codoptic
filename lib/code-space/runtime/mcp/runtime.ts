@@ -30,7 +30,7 @@ export async function startRunMcp(
   workspaceTrusted: boolean,
   userFile?: string,
   seams: RunMcpSeams = {},
-): Promise<{ manager: McpManager; findings: string[] }> {
+): Promise<{ manager: McpManager; findings: string[]; servers: McpServerSpec[] }> {
   const loaded = seams.servers ? { servers: seams.servers, findings: [] as string[] } : await loadMcpServers(root, userFile);
   const store = seams.tokenStore ?? new TokenStore(mcpTokenStorePath());
   const manager = new McpManager({
@@ -43,5 +43,5 @@ export async function startRunMcp(
     },
   });
   await manager.prepare();
-  return { manager, findings: loaded.findings };
+  return { manager, findings: loaded.findings, servers: loaded.servers };
 }

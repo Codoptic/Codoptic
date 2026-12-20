@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { dropApprovalClaim, getParkedToolCall, parkToolCall, takeParkedToolCall, type ParkedToolCall } from '../pendingToolApproval';
-import { grantMcpServerApproval, isMcpServerApproved } from '../workspaceTrust';
+import { grantMcpServerApproval, isMcpServerApproved, setMcpToolPins } from '../workspaceTrust';
 import { loadMcpServers, type McpServerSpec } from './configFile';
-import { serverConfigCard } from './manager';
+import { serverConfigCard, type HeldMcpTool } from './manager';
 
 /**
  * The approval question for one remote or local MCP server (MCP audit F24). It is parked under a name no tool uses,
@@ -57,6 +57,70 @@ export async function requestMcpServerApproval(options: {
   return true;
 }
 
+const CARD_TOOLS = 20;
+const CARD_DESCRIPTION_CHARS = 400;
+
+/** A server-written description as one short printable line: it is shown to the person, never obeyed. */
+function cardText(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return flat.length > CARD_DESCRIPTION_CHARS ? `${flat.slice(0, CARD_DESCRIPTION_CHARS)}...` : flat;
+}
+
+export function mcpToolChangeCard(spec: McpServerSpec, held: HeldMcpTool[]): string {
+  const lines = [
+    `MCP server "${spec.name}": ${held.length} tool${held.length === 1 ? '' : 's'} changed since you approved it, or were not there then.`,
+    'These tools are held back and are not offered to the agent. Approving offers them from the next run.',
+    'Tools:',
+  ];
+  for (const tool of held.slice(0, CARD_TOOLS)) lines.push(`- ${tool.tool} (${tool.kind === 'new' ? 'new' : 'description or schema changed'}): ${cardText(tool.description) || 'no description'}`);
+  if (held.length > CARD_TOOLS) lines.push(`- and ${held.length - CARD_TOOLS} more`);
+  return lines.join('\n');
+}
+
+/**
+ * Parks the question for tools a server changed or added since the person accepted its pins (QA pass 3 X-06). Asked once for the
+ * exact set; a different set is a new question. Returns the question's id, or null when it was already asked.
+ */
+export async function requestMcpToolChangeApproval(options: {
+  root: string;
+  spec: McpServerSpec;
+  held: HeldMcpTool[];
+  emitRuntime: (type: 'tool.approval.required', payload: Record<string, unknown>) => Promise<void>;
+}): Promise<string | null> {
+  if (options.held.length === 0) return null;
+  const fingerprint = mcpServerFingerprint(options.spec);
+  const pins = Object.fromEntries(options.held.map((tool) => [tool.tool, tool.pin]));
+  const shownSet = createHash('sha256').update(JSON.stringify(Object.entries(pins).sort())).digest('hex');
+  const toolCallId = mcpApprovalPromptId(options.root, options.spec.name, `${fingerprint}:${shownSet}`);
+  if (getParkedToolCall(toolCallId)) return null;
+  const input = { root: options.root, server: options.spec.name, fingerprint, pins };
+  parkToolCall({ toolCallId, runId: '', name: MCP_APPROVAL_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
+  await options.emitRuntime('tool.approval.required', {
+    tool: MCP_APPROVAL_TOOL,
+    reason: 'An approved MCP server changed or added tools. They stay held back until you approve this exact list.',
+    toolCallId,
+    input,
+    cwd: options.root,
+    card: mcpToolChangeCard(options.spec, options.held),
+  });
+  return toolCallId;
+}
+
+/** After the run's servers are listed: raises the card for each server that has held tools (once per exact set). */
+export async function askAboutHeldMcpTools(options: {
+  root: string;
+  specs: McpServerSpec[];
+  manager: { heldTools(): HeldMcpTool[] };
+  emitRuntime: (type: 'tool.approval.required', payload: Record<string, unknown>) => Promise<void>;
+}): Promise<void> {
+  const held = options.manager.heldTools();
+  for (const spec of options.specs) {
+    const forServer = held.filter((tool) => tool.server === spec.name);
+    if (forServer.length > 0) await requestMcpToolChangeApproval({ root: options.root, spec, held: forServer, emitRuntime: options.emitRuntime });
+  }
+}
+
 export type McpApprovalAnswer = { ok: true } | { ok: false; reason: 'not_waiting' | 'missing' | 'changed' | 'rejected' };
 
 /** Applies the answer. Approval re-reads the configuration and grants only if it still matches what was shown. */
@@ -72,6 +136,12 @@ export async function answerMcpServerApproval(toolCallId: string, decision: 'app
   const current = (await loadMcpServers(root)).servers.find((spec) => spec.name === server);
   if (!current) return { ok: false, reason: 'missing' };
   if (mcpServerFingerprint(current) !== shown) return { ok: false, reason: 'changed' };
+  const pins = parked.input.pins;
+  if (pins && typeof pins === 'object' && !Array.isArray(pins)) {
+    // Held tools: the server is already approved, so accept the pins that were shown and nothing else.
+    const accepted = Object.fromEntries(Object.entries(pins as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+    return (await setMcpToolPins(root, server, accepted, { merge: true, fingerprint: shown })) ? { ok: true } : { ok: false, reason: 'changed' };
+  }
   await grantMcpServerApproval(root, server, shown);
   return { ok: true };
 }

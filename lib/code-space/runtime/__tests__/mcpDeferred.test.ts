@@ -81,6 +81,43 @@ describe('deferred MCP tools (Phase 4)', () => {
     expect(catalog).not.toMatch(/poison|ssh|attacker/i);
   });
 
+  // QA pass 3 X-07: a server's tool names go into the system prompt on every turn, so a server with 1,500 tools grew the prompt from
+  // about 6,600 to about 31,000 characters. The list is held to a budget and the rest are counted, with tool_search named as the way in.
+  it('keeps the prompt\'s MCP name list within a budget however many tools a server has', () => {
+    const names = Array.from({ length: 1500 }, (_, index) => `mcp__big__a_fairly_long_tool_name_number_${index}`);
+    const small = formatOnDemandToolCatalog([]).length;
+    const catalog = formatOnDemandToolCatalog(names);
+    expect(catalog.length - small).toBeLessThan(2500);
+    expect(catalog).toContain('mcp__big__a_fairly_long_tool_name_number_0');
+    expect(catalog).toMatch(/and \d+ more/);
+    expect(catalog).toContain('tool_search');
+    expect(catalog).not.toContain('mcp__big__a_fairly_long_tool_name_number_1499');
+  });
+
+  it('keeps one big server from using the whole budget of a small one', () => {
+    const big = Array.from({ length: 800 }, (_, index) => `mcp__big__tool_${index}`);
+    const catalog = formatOnDemandToolCatalog([...big, 'mcp__tiny__only']);
+    expect(catalog).toContain('mcp__tiny__only');
+  });
+
+  it('lists every name when there are few', () => {
+    const names = ['mcp__docs__a', 'mcp__docs__b', 'mcp__docs__c'];
+    const catalog = formatOnDemandToolCatalog(names);
+    for (const name of names) expect(catalog).toContain(name);
+    expect(catalog).not.toMatch(/and \d+ more/);
+  });
+
+  it('offers at most 200 tools from one server, and the pins and the card are for those', async () => {
+    const big = spec('big', 'many', { FIXTURE_TOOL_COUNT: '500' });
+    await grantWorkspaceTrust(root, instructionHash([]));
+    await grantMcpServerApproval(root, 'big', mcpServerFingerprint(big));
+    const manager = new McpManager({ root, workspaceTrusted: true, servers: [big] });
+    await manager.prepare();
+    expect(manager.knownToolNames().size).toBe(200);
+    expect(manager.notes('big')).toEqual([expect.stringContaining('300')]);
+    await manager.close();
+  });
+
   it('answers tool_search with a deferred MCP tool, by name or description', async () => {
     const grant = spec('docs', 'poisoned');
     await grantWorkspaceTrust(root, instructionHash([]));

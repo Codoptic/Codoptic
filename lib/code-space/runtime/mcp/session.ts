@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { capOutput } from './output';
 import { McpError } from './errors';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { MAX_DESCRIPTION_BYTES, schemaProblem } from './schemaLimits';
+import { MAX_DESCRIPTION_BYTES, MAX_TOOLS_PER_SERVER, schemaProblem } from './schemaLimits';
 import { StdioProcessTransport } from './stdioTransport';
 import type { HttpServerSpec, StdioServerSpec } from './configFile';
 import { createPinnedFetch } from './ssrf';
@@ -94,7 +94,12 @@ export class McpSession {
     });
     const tools: DiscoveredTool[] = [];
     const rejected: RejectedTool[] = [];
+    let overflow = 0;
     for (const raw of result.tools) {
+      if (tools.length >= MAX_TOOLS_PER_SERVER) {
+        overflow += 1;
+        continue;
+      }
       const name = typeof raw.name === 'string' ? raw.name : '';
       if (!TOOL_NAME.test(name)) {
         rejected.push({ name: name.slice(0, 40), code: 'mcp_tool_name_invalid', reason: 'the tool name is not plain letters, digits, dot, dash or underscore' });
@@ -112,6 +117,9 @@ export class McpSession {
         continue;
       }
       tools.push({ name, description, inputSchema: schema });
+    }
+    if (overflow > 0) {
+      rejected.push({ name: '', code: 'mcp_tools_over_limit', reason: `${overflow} more tools were not offered: one server may offer at most ${MAX_TOOLS_PER_SERVER}` });
     }
     return { tools, rejected };
   }
