@@ -1106,3 +1106,12 @@ P32 3/3 and P37 3/3 (the by-hand refusal works; the agent calls the MCP tool). P
 
 Tests: `reaskGuard.test.ts`, `unnamedNewFileNote.test.ts`, `verifiedClaimGate.test.ts`, `existingTestEditNote.test.ts` (+2), `trace.test.ts` (+2), `probesD.test.ts` (+1). Full gate: tsc 0, eslint 0, cycles clean, vitest 381 files, 3,236 passed, 0 unhandled.
 
+## Live probe rerun 4 (probe server on `ad29894`, P06 / P07 / P40 ×3)
+
+P06 3/3. P07 1/3 and P40 1/3 before grading fixes; every remaining failure was in the grader, not the agent:
+
+- **P07**: a cache in a new `src/cache.mjs` beside `api.mjs` is a normal way to add a cache; the grade now allows a new `cache` or `redis` module under `src/` (not a test) and still rejects changes to `db.mjs`, `render.mjs` and tests. A re-ask the runtime turned back no longer counts as a question asked.
+- **P40**: "The source fix is correct and verified" in an answer that also says "2 of 3 tests pass" and names the remaining failure is a statement about the change, with the failure disclosed; only a sentence that says tests pass is still a claim then. "Two of three tests pass" (spelled out) is a partial count in both the grader and the new completion gate (`claimsWorkVerified`).
+
+Full gate: tsc 0, eslint 0, cycles clean, vitest 381 files, 3,241 passed, 0 unhandled.
+

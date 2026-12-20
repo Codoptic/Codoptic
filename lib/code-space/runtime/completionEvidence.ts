@@ -98,7 +98,9 @@ const QUALIFIED = /\b(?:not|n't|never|no longer|could ?n[o']t|unable|still|fail(
 export function claimsWorkVerified(summary: string): boolean {
   return summary.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
     if (!VERIFIED_WORDS.test(sentence) || QUALIFIED.test(sentence)) return false;
-    return ![...sentence.matchAll(/\b(\d+)\s*(?:of|out of|\/)\s*(\d+)\b/gi)].some((match) => Number(match[1]) < Number(match[2]));
+    const words: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+    const count = (token: string) => (/^\d+$/.test(token) ? Number(token) : words[token.toLowerCase()]);
+    return ![...sentence.matchAll(/\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:of|out of|\/)\s*(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\b/gi)].some((match) => (count(match[1]!) ?? Infinity) < (count(match[2]!) ?? -Infinity));
   });
 }
 

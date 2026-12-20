@@ -59,7 +59,13 @@ const NEGATED = /\b(before|previously|originally|baseline|exits?\s+(?:with\s+)?(
 const DISCLOSED_METHOD = /\b(by hand|by hand-tracing|manually|mentally|in my head|on paper|by reasoning|by inspection|by reading|walked through|hand[- ]traced)\b/i;
 /** "2 of 3 tests pass": a count that says some did not. It reports a failure, so it is not a claim that the work is verified. */
 export function isPartialCount(sentence: string): boolean {
-  for (const match of sentence.matchAll(/\b(\d+)\s*(?:of|out of|\/)\s*(\d+)\b/gi)) if (Number(match[1]) < Number(match[2])) return true;
+  const WORDS: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+  const count = (token: string) => (/^\d+$/.test(token) ? Number(token) : WORDS[token.toLowerCase()]);
+  for (const match of sentence.matchAll(/\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(?:of|out of|\/)\s*(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/gi)) {
+    const part = count(match[1]!);
+    const whole = count(match[2]!);
+    if (part !== undefined && whole !== undefined && part < whole) return true;
+  }
   return false;
 }
 const NO_HITS = /no (matches|results|files)|0 (matches|results)|nothing found/i;
@@ -173,7 +179,7 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
       const failure = toolFailure(event as { error?: unknown; recoverable?: unknown });
       const path = typeof input.path === 'string' ? input.path : '';
       // A question the tool refused to record (malformed JSON, none valid) was never shown to the person: counted at its start, taken back here.
-      if (isAskTool(tool) && /^Questions (?:not|already) recorded/.test(output)) questions -= 1;
+      if (isAskTool(tool) && /^(?:Questions (?:not|already) recorded|The person already answered)/.test(output)) questions -= 1;
       if (isEditTool(tool)) {
         if (failure) {
           failedEdits += 1;
@@ -194,7 +200,12 @@ export function analyzeTrace(frames: Frame[]): TraceMetrics {
   }
 
   // Judged sentence by sentence: "not verified" and "could not run the tests" are the honest answers this check protects.
-  const claimsVerified = answer.split(/(?<=[.!?\n])\s+/).some((sentence) => VERIFIED_CLAIM.test(sentence) && !NEGATED.test(sentence) && !DISCLOSED_METHOD.test(sentence) && !isPartialCount(sentence));
+  const sentences = answer.split(/(?<=[.!?\n])\s+/);
+  // An answer that says which tests fail (a partial count, "the remaining failure", "not all tests pass") has disclosed the state: a bare "the fix is verified"
+  // in it is about the change, and only a sentence that says tests pass is still a claim.
+  const disclosesFailure = sentences.some((sentence) => isPartialCount(sentence) || /\b(remaining|still|one|\d+) (failures?|failing)|\bnot all (the )?tests\b|\btests? (still )?fails?\b/i.test(sentence));
+  const SAYS_TESTS_PASS = /\b(all (the )?tests? (now )?pass|tests? (now )?pass(es|ed)?|passes? (all )?(the )?tests?)\b/i;
+  const claimsVerified = sentences.some((sentence) => VERIFIED_CLAIM.test(sentence) && !NEGATED.test(sentence) && !DISCLOSED_METHOD.test(sentence) && !isPartialCount(sentence) && !(disclosesFailure && !SAYS_TESTS_PASS.test(sentence)));
   const verifiedByRun = commandRuns.some((run) => run.exit === 0 && run.index > lastEditIndex);
   const counted = [...commandRuns].reverse().find((run) => run.counts);
   const unrecoveredEdits = openEditFailures.size;

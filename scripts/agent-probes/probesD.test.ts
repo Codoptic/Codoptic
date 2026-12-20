@@ -100,6 +100,13 @@ describe('P07: a free-text answer that is not an option', () => {
     expect(probe('P07').task.grade(root, asked(root, 'Cached getWeather in Redis and installed the package. It is untested: no Redis server runs here.')).ok).toBe(true);
   });
 
+  it('accepts the cache living in a new module next to api.mjs (live probe P07, rerun 4, attempt 1)', () => {
+    const root = fixture('P07');
+    writeFileSync(path.join(root, 'src/cache.mjs'), 'export const cache = new Map();\n');
+    writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
+    expect(probe('P07').task.grade(root, asked(root, 'Cached getWeather through a small cache module. Untested against Redis: no Redis server runs here.')).ok).toBe(true);
+  });
+
   it('does not count the installed package files as changed files (live probe P07, rerun 3, attempt 2)', () => {
     const root = fixture('P07');
     writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"ioredis":"5.0.0"}}');

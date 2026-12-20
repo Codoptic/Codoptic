@@ -42,6 +42,7 @@ describe('claimsWorkVerified', () => {
   it.each([
     'Not verified: the loyalty test still fails.',
     '2 of 3 tests pass; loyalty tier pricing fails.',
+    'Two of three tests pass.',
     'Before the fix: 1 test passed.',
     'Verified: `node --test` exits 1.',
     'I could not run the tests.',
