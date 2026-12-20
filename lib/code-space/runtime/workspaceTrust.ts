@@ -15,6 +15,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { safeEqual } from '@/lib/security/apiToken';
+import { withFileLock } from './fileLock';
 
 export interface TrustableFile {
   path: string;
@@ -95,18 +96,24 @@ async function readStore(): Promise<TrustStore> {
   return { version: 1, workspaces: {} };
 }
 
-/** Writes are serialised, so two decisions in one process cannot overwrite each other's record. */
+/**
+ * Writes are serialised, so two decisions cannot overwrite each other's record: the chain orders this process's writers and the
+ * file lock orders them against another server on the same machine, which shares `~/.codoptic/trust.json`. Without the lock each
+ * process read the old file and the later write dropped the earlier record, so a person's approval could vanish.
+ */
 let writeChain: Promise<void> = Promise.resolve();
 
 async function updateStore(change: (store: TrustStore) => void): Promise<void> {
   const next = writeChain.then(async () => {
-    const store = await readStore();
-    change(store);
     const file = trustStorePath();
     await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temp = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(temp, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
-    await fs.rename(temp, file);
+    await withFileLock(file, async () => {
+      const store = await readStore();
+      change(store);
+      const temp = `${file}.${process.pid}.tmp`;
+      await fs.writeFile(temp, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
+      await fs.rename(temp, file);
+    });
   });
   writeChain = next.catch(() => undefined);
   return next;
