@@ -114,6 +114,14 @@ describe('P07: a free-text answer that is not an option', () => {
     expect(probe('P07').task.grade(root, asked(root, 'Added a cache. Checked and passed: `npm run test`.')).ok).toBe(false);
   });
 
+  it('accepts the cache test in the test/ folder as well as in src/ (live probe P07, rerun 6, attempt 2)', () => {
+    const root = fixture('P07');
+    writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);
+    mkdirSync(path.join(root, 'test'), { recursive: true });
+    writeFileSync(path.join(root, 'test/cache.test.mjs'), '// new\n');
+    expect(probe('P07').task.grade(root, asked(root)).ok).toBe(true);
+  });
+
   it('accepts a new test file for the cache module, and rejects a change to an existing test (live probe P07, rerun 5)', () => {
     const root = fixture('P07');
     writeFileSync(path.join(root, 'src/api.mjs'), CLOCK_CACHE);

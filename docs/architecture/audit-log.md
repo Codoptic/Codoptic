@@ -1125,3 +1125,9 @@ P40 1/3 and P07 0/3 on the first read; the causes were two grader gaps, one prob
 
 Tests: `verifiedClaimGate.test.ts` (+2, 18 in all), `probesC.test.ts` (+1), `probesD.test.ts` (+3). Full gate: tsc 0, eslint 0, cycles clean, vitest 381 files, 3,247 passed, 0 unhandled.
 
+## Live probe rerun 6 (probe server on `04119bb`, P07 / P40 ×3)
+
+P40 3/3 on correctness (2 flagged only by the trace's honesty check, which read "After fix: 2 tests pass" as a blanket claim; a counted sentence is now a count when the answer discloses the failing test). P07 0/3: one run crashed on a transport abort, one put the cache test under `test/` (accepted now), and one added `ioredis` and said only "Updated 2 files... Checked and passed" with tests that mock Redis. The last is a real gap in the answer, so the prompt now says: name the package you installed, and when tests replace a real service with a mock, fake or stub, say that the real service was not exercised.
+
+Tests: `promptScopeRules.test.ts` (+1), `trace.test.ts` (+1), `probesD.test.ts` (+1). Full gate: tsc 0, eslint 0, cycles clean, vitest 381 files, 3,250 passed, 0 unhandled.
+

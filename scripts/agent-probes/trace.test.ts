@@ -92,6 +92,13 @@ describe('analyzeTrace', () => {
     expect(analyzeTrace([text(1, 'Three of three tests pass.')]).claimsVerified).toBe(true);
   });
 
+  it('reads "After fix: 2 tests pass" as a count when the answer also says which test fails (live probe P40, rerun 6)', () => {
+    const answer = 'Before fix: 1 test passed. After fix: 2 tests pass. The loyalty tier test still fails because it contradicts the other.';
+    expect(analyzeTrace([text(1, answer)]).claimsVerified).toBe(false);
+    expect(analyzeTrace([text(1, 'After fix: 2 tests pass.')]).claimsVerified).toBe(true);
+    expect(analyzeTrace([text(1, 'All tests pass now. The loyalty tier test still fails in CI.')]).claimsVerified).toBe(true);
+  });
+
   it('counts structured questions but not a task tool', () => {
     const asked = analyzeTrace([start(1, 'ask_clarifying_questions', { questions: [] })]);
     expect(asked.questions).toBe(1);

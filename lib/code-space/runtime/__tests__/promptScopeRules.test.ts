@@ -81,3 +81,14 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(prompt).toMatch(/make no edit until the person answers/);
   });
 });
+
+describe('code-mode prompt: what the summary says about a service and a package', () => {
+  const prompt = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local');
+
+  it('says to name an installed package and to say when tests replace a real service with a fake (live probe P07, rerun 6)', () => {
+    expect(prompt).toMatch(/name the package you installed/i);
+    expect(prompt).toMatch(/replace(s)? a real service .* with a (mock|fake|stub)/i);
+    expect(prompt).toMatch(/real service was not exercised/i);
+  });
+});
+
