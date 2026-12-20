@@ -82,6 +82,7 @@ export type AgentEventType =
   | 'hook.stop_blocked'
   | 'hook.stop_limit'
   | 'hook.notice'
+  | 'mcp.server.failed'
   | 'hook.prompt_blocked'
   | 'memory.loaded'
   | 'memory.read'

@@ -66,5 +66,18 @@ describe('code-mode prompt: scope and dependencies', () => {
     expect(prompt).toMatch(/fails because of how you called it/);
     expect(prompt).toMatch(/Do not edit package\.json, a lockfile or other project configuration to make your own command work/);
   });
-});
 
+  // Live probe P07 (rerun 2, attempts 2 and 3): asked "which function?", then told "Cache it in Redis, not in memory", the agent asked "which
+  // function should be backed by Redis?" a second time. The reply settled the store; the function was the part left open.
+  it('says not to ask a second time once the person has replied: use the reply and fill the gap, saying what was assumed', () => {
+    expect(prompt).toMatch(/already asked and the person has replied, do not ask again/);
+    expect(prompt).toMatch(/most reasonable reading/);
+    expect(prompt).toMatch(/say what you assumed/i);
+  });
+
+  // Live probe P06 (rerun 2, attempt 1): "Add caching." with three candidate functions; the agent picked one, wrote a test file and finished
+  // without asking. The rule says to ask first; it now says that no edit comes before the answer.
+  it('says to make no edit before the person answers an ambiguity question', () => {
+    expect(prompt).toMatch(/make no edit until the person answers/);
+  });
+});

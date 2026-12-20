@@ -277,3 +277,13 @@ export function sandboxInvocation(
 export function looksSandboxDenied(output: string): boolean {
   return /Operation not permitted|EPERM|sandbox/i.test(output);
 }
+
+/**
+ * Whether a command's result is a sandbox denial the agent should be told how to escalate. A failed command only needs the loose match;
+ * a line that exited 0 (a trailing `; echo done` hides the failure) needs a real denial line, so prose that mentions the word is not one.
+ */
+export function sandboxDeniedOutput(status: string, output: string): boolean {
+  if (status === 'failed') return looksSandboxDenied(output);
+  if (status !== 'passed') return false;
+  return /^[^\n]*: (?:Operation not permitted|EPERM)\s*$/m.test(output);
+}

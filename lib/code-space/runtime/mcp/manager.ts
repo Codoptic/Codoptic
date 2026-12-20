@@ -91,6 +91,7 @@ export class McpManager {
   private readonly sessions = new Map<string, McpSession>();
   private readonly catalogue = new Map<string, CatalogueEntry>();
   private readonly serverNotes = new Map<string, string[]>();
+  private readonly startFailureReasons = new Map<string, string>();
   /** Servers whose latest failure is already in the crash log, so one crash is counted once. */
   private readonly crashCounted = new Set<string>();
   private readonly specs: Map<string, McpServerSpec>;
@@ -252,6 +253,7 @@ export class McpManager {
 
   private async start(spec: McpServerSpec): Promise<void> {
     this.crashCounted.delete(spec.name);
+    this.startFailureReasons.delete(spec.name);
     await this.stop(spec.name);
     const remote = spec.transport === 'http' ? this.options.remote : undefined;
     const session = new McpSession(spec, {
@@ -268,11 +270,47 @@ export class McpManager {
       this.replaceCatalogue(spec.name, tools, stored);
       // The first listing after approval is what the person approved the server for: pin it. A later difference is held, not pinned.
       if (!stored) await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])));
-    } catch {
+    } catch (error) {
+      // Keep why: a server that cannot start must not look like a server with no tools (live probe P37).
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      this.startFailureReasons.set(spec.name, reason || 'the server did not start');
       this.noteCrash(spec.name);
       await session.close();
       this.dropCatalogue(spec.name);
     }
+  }
+
+  /**
+   * The running, approved server whose own start command a shell line contains (`node scripts/mcp-build.mjs`, with or without `./` or the
+   * absolute path), with the tools it offers. The agent must call those tools, not start the server and speak its protocol through
+   * the shell (live probe P37). A line that only reads the script, or runs it with other flags first (`node --check`), is not a match.
+   */
+  serverRunByHand(line: string): { server: string; tools: string[] } | null {
+    const text = line.replace(/\s+/g, ' ');
+    for (const spec of this.specs.values()) {
+      if (spec.transport !== 'stdio' || spec.args.length === 0) continue;
+      if (this.sessions.get(spec.name)?.state !== 'ready') continue;
+      const tools = [...this.catalogue.entries()].filter(([, entry]) => entry.server === spec.name && !entry.changed).map(([key]) => key).sort();
+      if (tools.length === 0) continue;
+      const programs = new Set([spec.command, path.basename(spec.command)]);
+      if (path.basename(spec.command).startsWith('node')) programs.add('node');
+      const forms = (arg: string): string[] => (arg.startsWith('-') || arg.includes(' ') ? [arg] : [arg, `./${arg.replace(/^\.\//, '')}`, arg.replace(/^\.\//, ''), path.resolve(this.options.root, arg)]);
+      const first = forms(spec.args[0]!);
+      const rest = spec.args.slice(1).join(' ');
+      const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      for (const program of programs) {
+        for (const form of first) {
+          const pattern = new RegExp(`(?:^|[\\s;&|(])${escape(program)} ${escape(form)}${rest ? ` ${escape(rest)}` : ''}(?=$|[\\s;&|)<>])`);
+          if (pattern.test(text)) return { server: spec.name, tools };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Servers that were approved but did not start or list their tools in this run, each with a short reason. */
+  startFailures(): Array<{ server: string; reason: string }> {
+    return [...this.startFailureReasons.entries()].map(([server, reason]) => ({ server, reason }));
   }
 
   private replaceCatalogue(server: string, tools: DiscoveredTool[], accepted?: Record<string, string>): void {

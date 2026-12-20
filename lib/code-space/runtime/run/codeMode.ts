@@ -240,6 +240,8 @@ async function runCode(
   const runMcp = await startRunMcp(root, mcpWorkspaceTrusted(loadedInstructions));
   holder.cleanup = () => runMcp.manager.close();
   // An approved server that changed a tool, or added one, since the person accepted it: its tools are held back and the person is asked.
+  // An approved server that could not start gives the model no tools: say so, with the reason, instead of leaving it silent.
+  for (const failure of runMcp.manager.startFailures()) await emitRuntime('mcp.server.failed', { server: failure.server, reason: failure.reason });
   await askAboutHeldMcpTools({ root, specs: runMcp.servers, manager: runMcp.manager, emitRuntime: (type, payload) => emitRuntime(type, payload) });
   const ctx: CodeAgentContext = {
     diskSkills,

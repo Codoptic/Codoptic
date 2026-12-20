@@ -8,7 +8,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
-import { CompletionEvidence, isValidationCommand } from './completionEvidence';
+import { CompletionEvidence, isTestPath, isValidationCommand, requestAllowsTestEdit } from './completionEvidence';
 import { isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -909,6 +909,16 @@ export class CodeAgentLoop {
         // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
         const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
         if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
+        // An existing test changed in a run whose request did not name a test: the prompt says never to, and this is the reminder at the
+        // moment it happens (live probe P40). A new test file (empty search) is not a change to an existing one.
+        if (!repeatBlocked && !result.isError && call.name === 'edit_file' && !requestAllowsTestEdit(opts.task || '')) {
+          const edits = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : [call.input];
+          const changedTests = edits
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && typeof item?.search === 'string' && item.search !== '')
+            .map((item) => String(item.path))
+            .filter(isTestPath);
+          if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}) and the request did not ask for it. Unless the person asked for that test to change, restore it with the original text and report which test fails and why instead: the person decides which expectation is right.]` };
+        }
         if (!repeatBlocked && !result.isError && !maskedFailure) {
           if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
           else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
@@ -1192,7 +1202,8 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
       ? ''
       : "- After changing code, run the relevant checks (run_validation_matrix, or the project's own test command) and fix what fails. Never claim something works without running it; if a check cannot run, say why.",
     '- For work with several steps, keep a short todo list with todo_write and update it as you go.',
-    "- If the request is genuinely ambiguous and a wrong guess would waste work, ask with ask_clarifying_questions before editing. A short request that does not say where or what (\"Add caching.\" when several functions could be cached, \"make it faster\" with no target) is ambiguous: look at the code briefly, then ask, with options drawn from what you found. Otherwise choose sensibly from the code's conventions and say what you chose.",
+    '- When you already asked and the person has replied, do not ask again, even if the reply leaves a part open ("Cache it in Redis" without saying which function). Use what the reply settled, take the most reasonable reading of the code for the rest (the option you listed first, or the one with the most effect), go on, and say what you assumed so the person can correct it.',
+    "- If the request is genuinely ambiguous and a wrong guess would waste work, ask with ask_clarifying_questions before editing. A short request that does not say where or what (\"Add caching.\" when several functions could be cached, \"make it faster\" with no target) is ambiguous: look at the code briefly, then ask, with options drawn from what you found, and make no edit until the person answers: choosing one function yourself and building it, with its tests, is the wrong guess this rule is about. Otherwise choose sensibly from the code's conventions and say what you chose.",
     '- If the user only asks a question, answer it from the code without changing any file. Trace each value to where it is actually set: a default can be overridden by a caller, a config file or the environment, so search for the callers (search_text) before you answer, and work any arithmetic through step by step.',
     '- Change only what the task needs: no unrelated refactors or speculative abstractions. Finish every part of the request, including the tests and docs it implies. Match the surrounding code style.',
     '- When a command fails because of how you called it (the wrong folder, a missing flag, a workspace flag the project does not define), change the call: run it from the folder that works, as you may already have. Do not edit package.json, a lockfile or other project configuration to make your own command work, and do not run npm install to repair it, unless the request asks for that.',

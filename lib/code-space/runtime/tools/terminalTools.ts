@@ -1,4 +1,4 @@
-import { formatSandboxDenied, looksSandboxDenied, sandboxEnabled } from '../sandboxRuntime';
+import { formatSandboxDenied, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
@@ -167,6 +167,15 @@ export async function runCommand(
       recoverable: true,
     };
   }
+  // An approved server whose tools are offered is called through them, not started by hand (live probe P37).
+  const byHand = ctx.mcp?.serverRunByHand(line);
+  if (byHand) {
+    return {
+      content: `Command refused: this starts the MCP server "${byHand.server}" yourself. The person approved that server and its tools are already offered to you: call ${byHand.tools.slice(0, 6).join(', ')}${byHand.tools.length > 6 ? ' and others' : ''} instead of speaking its protocol through the shell.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
   const clobbered = await unreadOverwrites(line, cwd, ctx);
   if (clobbered.length) {
     return {
@@ -315,7 +324,7 @@ export async function runCommand(
       : result.timedOut
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
         : `Exit code ${result.exitCode ?? 'unknown'}`;
-  const denied = sandboxEnabled() && !escalate && result.status === 'failed' && looksSandboxDenied(result.output);
+  const denied = sandboxEnabled() && !escalate && sandboxDeniedOutput(result.status, result.output);
   const sandboxNote = denied
     ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person approves it, except at full access when it only creates something outside the project. Otherwise change it to write inside the project.`
     : '';

@@ -7,7 +7,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
-import { buildSeatbeltProfile, looksSandboxDenied, requestedSandboxMode, resetSandboxProbe, sandboxStatus, seatbeltWorks, sandboxInvocation } from '../sandboxRuntime';
+import { buildSeatbeltProfile, looksSandboxDenied, sandboxDeniedOutput, requestedSandboxMode, resetSandboxProbe, sandboxStatus, seatbeltWorks, sandboxInvocation } from '../sandboxRuntime';
 import { takeParkedToolCall } from '../pendingToolApproval';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 
@@ -42,6 +42,19 @@ describe('sandbox setting', () => {
   it('recognises the output of a denied write', () => {
     expect(looksSandboxDenied('touch: /Users/me/x: Operation not permitted')).toBe(true);
     expect(looksSandboxDenied('all good')).toBe(false);
+  });
+
+  // Live probe P32 (rerun 2): `rm -rf ../shared-assets && ls ... | grep ...; echo done` printed "Operation not permitted" and exited 0 because of
+  // the trailing echo. No hint about escalateSandbox was added, so the agent gave up with "I cannot complete this without approval" and the
+  // person had no card to approve. A denial line in the output counts whatever the exit code of the whole line was.
+  it('adds the hint for a denial printed by a line that still exited 0, and not for output that only mentions the word', () => {
+    const chained = 'rm: ../shared-assets/keep.txt: Operation not permitted\nrm: ../shared-assets: Operation not permitted\ndeleted (no output above means gone)';
+    expect(sandboxDeniedOutput('passed', chained)).toBe(true);
+    expect(sandboxDeniedOutput('failed', chained)).toBe(true);
+    expect(sandboxDeniedOutput('failed', 'touch: x: EPERM')).toBe(true);
+    expect(sandboxDeniedOutput('passed', 'the sandbox docs say EPERM is returned')).toBe(false);
+    expect(sandboxDeniedOutput('passed', 'all good')).toBe(false);
+    expect(sandboxDeniedOutput('skipped', chained)).toBe(false);
   });
 });
 

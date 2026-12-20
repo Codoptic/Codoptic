@@ -60,6 +60,16 @@ export function requestAsksForTests(task: string): boolean {
   return ASKS_FOR_TESTS.test(task);
 }
 
+/**
+ * The request names a test as the thing to change ("fix the failing test", "update the tests", "add a test"). The verb must sit right
+ * before the test, so "fix the bug and tell me how many tests pass" does not count.
+ */
+const CHANGES_A_TEST = /\b(?:add|write|create|change|update|fix|edit|rewrite|modify|adjust|correct|extend|cover)\s+(?:(?:the|a|an|that|this|these|those|my|our|its|existing|failing|broken|old|new|unit|wrong|flaky)\s+){0,3}(?:tests?|specs?|test cases?|assertions?)\b/i;
+
+export function requestAllowsTestEdit(task: string): boolean {
+  return CHANGES_A_TEST.test(task);
+}
+
 export function isTestPath(file: string): boolean {
   return TEST_PATH.test(file.replace(/\\/g, '/'));
 }

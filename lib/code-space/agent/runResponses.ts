@@ -1,4 +1,4 @@
-import { failedTestNames, MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from '@/lib/code-space/runtime/checkCommands';
+import { failedTestNames, MANUAL_REVIEW_COMMAND, ranNoTests, SYNTAX_CHECK_COMMAND } from '@/lib/code-space/runtime/checkCommands';
 import { PLAN_ARTIFACT_SECTION_TITLES } from './planTemplate';
 
 export interface RunValidationCommand {
@@ -85,12 +85,15 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
     lines.push(`Validation still needs attention: ${failed.map(label).join(', ')}.`);
   } else if (passed.length || skipped.length || input.agentChecks?.length) {
     // Say what ran and what did not, in the command names (audit GM-2). A syntax check is not a test or build.
-    const ranCommands = [...(input.agentChecks ?? []), ...passed.map((run) => run.command)];
+    // A test command that exited 0 but ran no tests checked nothing (live probe P07): it is said to be not checked, not passed.
+    const emptyRuns = passed.filter((run) => ranNoTests(run.output));
+    const ranCommands = [...(input.agentChecks ?? []), ...passed.filter((run) => !emptyRuns.includes(run)).map((run) => run.command)];
     if (ranCommands.length && ranCommands.every((command) => command === SYNTAX_CHECK_COMMAND)) {
       lines.push('Checked: only a syntax check of the changed files passed. No test or build ran.');
     } else if (ranCommands.length) {
       lines.push(`Checked and passed: ${formatList(ranCommands.map((command) => `\`${command}\``))}.`);
     }
+    if (emptyRuns.length) lines.push(`Not checked: ${formatList(emptyRuns.map((run) => `\`${run.command}\``))} ran no tests.`);
     if (skipped.some((run) => run.command === MANUAL_REVIEW_COMMAND)) {
       lines.push('Not checked: no test, build or typecheck command was detected for this change.');
     } else if (skipped.length) {
