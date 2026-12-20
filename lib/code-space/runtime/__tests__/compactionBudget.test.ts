@@ -106,3 +106,12 @@ describe('review fixes', () => {
     expect(estimateThreadTokens(messages)).toBeLessThanOrEqual(10_000);
   });
 });
+
+describe('pictures count toward the thread estimate (QA2)', () => {
+  it('charges each picture a tool returned, whatever the size of its bytes', async () => {
+    const { estimateThreadTokens, IMAGE_TOKENS_ESTIMATE } = await import('../compactionEngine');
+    const plain = [{ role: 'tool' as const, content: '', toolResults: [{ toolCallId: 'a', content: 'screenshot taken' }] }];
+    const withImages = [{ role: 'tool' as const, content: '', toolResults: [{ toolCallId: 'a', content: 'screenshot taken', images: [{ mediaType: 'image/png', data: 'AAAA' }, { mediaType: 'image/png', data: 'BBBB' }] }] }];
+    expect(estimateThreadTokens(withImages) - estimateThreadTokens(plain)).toBe(2 * IMAGE_TOKENS_ESTIMATE);
+  });
+});

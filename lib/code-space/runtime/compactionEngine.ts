@@ -393,12 +393,20 @@ export function applyLayeredCompact(
   };
 }
 
+/** Tokens charged for one picture a tool returned, an upper estimate. */
+export const IMAGE_TOKENS_ESTIMATE = 1_600;
+
 /** Rough token estimate for a thread (4 chars per token, tool payloads included). */
 export function estimateThreadTokens(messages: ChatMessage[]): number {
   let chars = 0;
   for (const message of messages) {
     chars += message.content.length;
-    for (const result of message.toolResults ?? []) chars += result.content.length;
+    for (const result of message.toolResults ?? []) {
+      chars += result.content.length;
+      // A picture costs about as much as a large block of text whatever its bytes: models resize it, and charge up to about
+      // 1,600 tokens. Counting none let a thread of screenshots grow far past the limit unseen (QA2).
+      chars += (result.images?.length ?? 0) * IMAGE_TOKENS_ESTIMATE * 4;
+    }
     for (const call of message.toolCalls ?? []) chars += call.name.length + JSON.stringify(call.input ?? {}).length;
   }
   return Math.ceil(chars / 4);
