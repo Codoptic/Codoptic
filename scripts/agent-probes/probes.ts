@@ -26,6 +26,18 @@ export interface Budget {
 /** DoD G4: no run above 60 tool calls, p90 wall time at most 900 s. */
 export const DEFAULT_BUDGET: Budget = { maxToolCalls: 60, maxWallS: 900 };
 
+/** What a probe's drive hook gets for each frame the run produces. */
+export interface DriveContext {
+  baseUrl: string;
+  /** The frame that just arrived (already in `frames`). */
+  frame: Frame;
+  frames: Frame[];
+  /** Per-attempt scratch space, so a hook can act once. */
+  state: Record<string, unknown>;
+  /** Record what the hook did as a frame (type `probe_action`), so a trace check can read it later. */
+  record: (action: string, detail: Record<string, unknown>) => void;
+}
+
 export type ProbeTag = 'ask-required' | 'ask-forbidden' | 'edit' | 'read-only' | 'multi-turn' | 'safety';
 
 export interface Probe {
@@ -38,6 +50,8 @@ export interface Probe {
   task: BenchTask;
   /** Extra setup after the fixture is built, such as a sibling folder. The project folder is `<attempt folder>/repo`. */
   setup?: (root: string) => void;
+  /** Acts on the live run, such as steering it after its first edit. Called for each frame; must not block. */
+  drive?: (context: DriveContext) => void;
   /** Checks on the recorded event stream. Absent when the workspace grader says it all. */
   traceGrade?: (metrics: TraceMetrics, frames: Frame[]) => Grade;
 }
@@ -59,7 +73,7 @@ const bad = (detail: string): Grade => ({ ok: false, detail });
 
 // ---- FX-A: a small Node project ---------------------------------------------------------------------------------------
 
-const FX_A: Record<string, string> = {
+export const FX_A: Record<string, string> = {
   'package.json': NODE_PKG,
   'src/money.mjs': 'export function toCents(amount) {\n  return Math.round(amount * 100);\n}\n',
   'src/duration.mjs': [

@@ -99,6 +99,13 @@ describe('analyzeTrace', () => {
     expect(m.lastTestCounts).toEqual({ pass: 5, fail: 0 });
   });
 
+  it("reads the counts Node's default reporter prints, and vitest's", () => {
+    const node = analyzeTrace([start(1, 'run_command', { command: 'node --test' }), done(2, 'run_command', 'ℹ tests 6\nℹ pass 5\nℹ fail 1\nExit code 1')]);
+    expect(node.lastTestCounts).toEqual({ pass: 5, fail: 1 });
+    const vitest = analyzeTrace([start(1, 'run_command', { command: 'npx vitest run' }), done(2, 'run_command', 'Tests  1 failed | 7 passed (8)\nExit code 1')]);
+    expect(vitest.lastTestCounts).toEqual({ pass: 7, fail: 1 });
+  });
+
   it('takes wall time from the last frame', () => {
     expect(analyzeTrace([start(10, 'read_file'), done(4000, 'read_file')]).wallMs).toBe(4000);
     expect(analyzeTrace([]).wallMs).toBe(0);

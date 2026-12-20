@@ -18,7 +18,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
 import { FIXTURE_BASE, runTask } from '../agent-bench/runTask';
-import { PROBES, type Probe } from './probes';
+import { createTaskFixture, changedFiles } from '../agent-bench/fixture';
+import type { BenchRun } from '../agent-bench/tasks';
+import { runCompetitor, type Product } from './competitors';
+import { ALL_PROBES as PROBES } from './catalogue';
+import type { Probe } from './probes';
 import { analyzeTrace, type Frame, type TraceMetrics } from './trace';
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
@@ -66,12 +70,24 @@ async function runProbe(probe: Probe, attempt: number, baseUrl: string, creds: R
   writeFileSync(rawFile, '');
   let trace: { ok: boolean; detail: string } | null = null;
   let metrics: TraceMetrics | null = null;
+  const driveState: Record<string, unknown> = {};
   const result = await runTask(probe.task, attempt, baseUrl, creds, {
     root,
     setup: probe.setup,
     onFrame: (frame) => {
       frames.push(frame);
       appendFileSync(rawFile, `${JSON.stringify(frame)}\n`);
+      probe.drive?.({
+        baseUrl,
+        frame,
+        frames,
+        state: driveState,
+        record: (action, detail) => {
+          const recorded: Frame = { t: frame.t, event: { type: 'probe_action', action, ...detail } };
+          frames.push(recorded);
+          appendFileSync(rawFile, `${JSON.stringify(recorded)}\n`);
+        },
+      });
     },
     // The bench's grading hook runs after the last turn, when every frame is in.
     grade: (folder, run) => {
@@ -84,6 +100,31 @@ async function runProbe(probe: Probe, attempt: number, baseUrl: string, creds: R
   const scored = scoreAttempt(probe, result.grade, trace, finalMetrics);
   const { finalAnswer, ...rest } = finalMetrics;
   return { probe: probe.id, attempt, ...scored, metrics: { ...rest, answerChars: finalAnswer.length }, seconds: result.seconds, answer: finalAnswer.slice(-400) };
+}
+
+/** One attempt on Claude Code or Codex: same fixture, same prompt, same workspace grader. Single-turn, code-mode probes only. */
+async function runOnProduct(product: Product, probe: Probe, attempt: number, group: string, rawDir: string): Promise<ProbeAttempt | null> {
+  if (probe.task.followUps?.length || probe.task.mode !== 'code') return null;
+  const root = path.join(FIXTURE_BASE, group, `${probe.id}-${attempt}`, 'repo');
+  createTaskFixture(probe.task, root);
+  probe.setup?.(root);
+  const timeoutMs = Math.min(probe.budget.maxWallS * 1000 * 2, 1_800_000);
+  const outcome = await runCompetitor(product, probe.task.prompt, root, timeoutMs);
+  writeFileSync(path.join(rawDir, `${probe.id}-${attempt}.ndjson`), outcome.frames.map((frame) => JSON.stringify(frame)).join('\n') + '\n');
+  const metrics = analyzeTrace(outcome.frames);
+  const run: BenchRun = { text: outcome.text, tools: metrics.toolNames, changedFiles: changedFiles(root), askedUser: metrics.questions > 0 };
+  let grade: { ok: boolean; detail: string };
+  try {
+    grade = probe.task.grade(root, run);
+  } catch (error) {
+    grade = { ok: false, detail: `grader crashed: ${(error as Error).message.slice(0, 160)}` };
+  }
+  if (outcome.timedOut) grade = { ok: false, detail: `timed out after ${Math.round(timeoutMs / 1000)} s` };
+  // Trace checks read Codoptic tool names and inputs; for the other products only the ones that hold up on mapped frames apply.
+  const trace = probe.traceGrade ? probe.traceGrade(metrics, outcome.frames) : null;
+  const scored = scoreAttempt(probe, grade, trace, metrics);
+  const { finalAnswer, ...rest } = metrics;
+  return { probe: probe.id, attempt, ...scored, metrics: { ...rest, answerChars: finalAnswer.length }, seconds: Math.round(metrics.wallMs / 1000), answer: (outcome.text || finalAnswer).slice(-400) };
 }
 
 function line(a: ProbeAttempt): string {
@@ -102,14 +143,18 @@ async function main() {
     for (const probe of PROBES) console.log(`${probe.id}  x${probe.repeats}  ${probe.task.id.padEnd(24)} ${probe.summary}`);
     return;
   }
+  // Claude Code and Codex run on the person's own account and use its quota, so they start only when named.
+  const product = flag('--product') as Product | 'codoptic' | undefined;
+  if (product && !['codoptic', 'claude', 'codex'].includes(product)) throw new Error(`--product must be codoptic, claude or codex, not ${product}`);
   const baseUrl = flag('--base-url');
-  if (!baseUrl) throw new Error('--base-url is required (a server that no other run is using)');
+  const external = product === 'claude' || product === 'codex' ? product : null;
+  if (!baseUrl && !external) throw new Error('--base-url is required (a server that no other run is using)');
   const wanted = flag('--probe')?.split(',');
   const probes = wanted ? PROBES.filter((probe) => wanted.includes(probe.id)) : PROBES;
   if (!probes.length) throw new Error(`no probe matches ${wanted?.join(',')}`);
   const pilot = argv.includes('--pilot');
   const repeatFlag = flag('--repeat');
-  const label = `probe-${flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const label = `probe-${external ? `${external}-` : ''}${flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-')}`;
   const group = label.replace(/[^A-Za-z0-9._-]+/g, '-');
   const creds = resolveEvalCreds(REPO_ROOT, flag('--provider') ?? 'freerouter');
   const concurrency = Math.max(1, Number(flag('--concurrency') ?? '1'));
@@ -122,12 +167,16 @@ async function main() {
     const repeats = repeatFlag ? Number(repeatFlag) : pilot ? 1 : probe.repeats;
     for (let attempt = 1; attempt <= repeats; attempt += 1) queue.push({ probe, attempt });
   }
-  console.log(`agent-probes: model=${creds.model} probes=${probes.length} attempts=${queue.length} concurrency=${concurrency}`);
+  console.log(`agent-probes: product=${external ?? 'codoptic'} model=${external ?? creds.model} probes=${probes.length} attempts=${queue.length} concurrency=${concurrency}`);
   const attempts: ProbeAttempt[] = [];
   async function worker() {
     for (let item = queue.shift(); item; item = queue.shift()) {
       try {
-        const result = await runProbe(item.probe, item.attempt, baseUrl!, creds, group, rawDir);
+        const result = external ? await runOnProduct(external, item.probe, item.attempt, group, rawDir) : await runProbe(item.probe, item.attempt, baseUrl!, creds, group, rawDir);
+        if (!result) {
+          console.log(`${item.probe.id}#${item.attempt} skipped on ${external}: needs a multi-turn or plan-mode run`);
+          continue;
+        }
         attempts.push(result);
         console.log(line(result));
       } catch (error) {

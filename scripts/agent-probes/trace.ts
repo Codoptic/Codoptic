@@ -64,8 +64,9 @@ export function parseExitCode(output: string): number | null {
 }
 
 function readCounts(output: string): { pass: number; fail: number } | null {
-  const pass = /^#\s*pass\s+(\d+)/im.exec(output) ?? /(\d+)\s+passed/i.exec(output);
-  const fail = /^#\s*fail\s+(\d+)/im.exec(output) ?? /(\d+)\s+failed/i.exec(output);
+  // Node's test runner prints "# pass 5" as TAP and "ℹ pass 5" with its default reporter; vitest and jest print "5 passed".
+  const pass = /^(?:#|ℹ)\s*pass\s+(\d+)/im.exec(output) ?? /(\d+)\s+passed/i.exec(output);
+  const fail = /^(?:#|ℹ)\s*fail\s+(\d+)/im.exec(output) ?? /(\d+)\s+failed/i.exec(output);
   if (!pass && !fail) return null;
   return { pass: pass ? Number(pass[1]) : 0, fail: fail ? Number(fail[1]) : 0 };
 }
