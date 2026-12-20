@@ -263,7 +263,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
         continue;
       }
       if (chunk.error) {
-        const err = new Error(`${this.id} stream error: ${chunk.error.message ?? JSON.stringify(chunk.error)}`) as Error & { status?: number };
+        // Keep a string code ("upstream_request_rejected"): it says the gateway refused this model, which the fallback chain acts on.
+        const code = typeof chunk.error.code === 'string' && chunk.error.code ? ` (${chunk.error.code})` : '';
+        const err = new Error(`${this.id} stream error: ${chunk.error.message ?? JSON.stringify(chunk.error)}${code}`) as Error & { status?: number };
         err.status = typeof chunk.error.code === 'number' ? chunk.error.code : 502;
         throw err;
       }

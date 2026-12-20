@@ -12,7 +12,7 @@ import { FreeRouterProvider } from './freerouter';
 import { FallbackProvider, freeRouterToNimModel } from './fallback';
 import { prepareToolNames } from './toolNames';
 import { collectPoolKeys, codopticEnv, POOL_PREFIXES } from './keyPool';
-import { getProviderFastModel } from '../utils/provider-models';
+import { getProviderFastModel, getProviderRescueModel } from '../utils/provider-models';
 export { resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint, PROVIDER_POOL } from './credentials';
 import type {
   Provider,
@@ -91,6 +91,8 @@ export function makeProvider(id: ProviderId, cfg: ProviderConfig): Provider {
         undefined,
         // A stalled main model degrades to the fast model rather than retrying the same upstream.
         getProviderFastModel('freerouter', ''),
+        // A model the gateway refuses (retired, degraded upstream) moves to an alias the gateway keeps routed.
+        (model) => getProviderRescueModel('freerouter', model),
       );
     }
     case 'openai':

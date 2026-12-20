@@ -30,9 +30,15 @@ export interface FallbackLink {
 }
 
 const BREAKER_MS = 45_000;
-// until: when the primary is tried again. stalled: the trip came from a stall (no data), so the
-// same model is likely to stall on the fallback too and the next turns use the fast model.
-const breaker = new Map<string, { until: number; stalled: boolean }>();
+/**
+ * until: when the primary is tried again. kind says what tripped it, which decides what the next turns use:
+ * - stall: no data came, so the same model is likely to stall on the fallback too; use the fast model.
+ * - unavailable: the gateway refused this model (retired, degraded upstream, no eligible upstream); use the
+ *   rescue model, a gateway alias that routes to whatever upstream is healthy.
+ * - other: the provider as a whole failed; the fallback gets the same model.
+ */
+type TripKind = 'stall' | 'unavailable' | 'other';
+const breaker = new Map<string, { until: number; kind: TripKind }>();
 
 export function resetFallbackBreakers(): void {
   breaker.clear();
@@ -40,6 +46,25 @@ export function resetFallbackBreakers(): void {
 
 export function isStall(err: unknown): boolean {
   return (err as { timedOut?: boolean })?.timedOut === true;
+}
+
+/**
+ * The gateway refused this model rather than the request or the service: the model was retired, its upstream is
+ * degraded ("DEGRADED function cannot be invoked"), or no upstream can serve it. Another model on the same gateway
+ * can still answer. Measured 20 Dec 2026: the pinned default nvidia/nvidia/nemotron-3-ultra-550b-a55b answered
+ * 400 upstream_request_rejected on every key, and direct NIM answered DEGRADED for the same model, so the old chain
+ * (same model on FreeRouter, then the same model on NIM) failed every browser run.
+ */
+export function isModelUnavailable(err: unknown): boolean {
+  if ((err as { name?: string })?.name === 'AbortError') return false;
+  const status = (err as { status?: number })?.status;
+  if (status === 404) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  // A streamed refusal arrives inside a 200 stream as an error frame, which the provider raises as 502.
+  return (
+    (status === 400 || status === 422 || status === 502 || status === 503) &&
+    /upstream_request_rejected|upstream rejected|upstream_unavailable|no eligible upstream|model_unavailable|degraded function|model (?:is )?(?:not found|unavailable|not available)/i.test(message)
+  );
 }
 
 export function isFallbackWorthy(err: unknown): boolean {
@@ -61,6 +86,8 @@ export class FallbackProvider implements Provider {
     private readonly onFallback?: (info: { from: ProviderId; to: ProviderId; reason: string }) => void,
     /** Cheaper, quicker model a stalled call degrades to (requested-model namespace of the primary). */
     private readonly fastModel?: string,
+    /** Model to use on the primary when it refuses the requested one (see isModelUnavailable); null for none. */
+    private readonly rescueModel?: (model: string) => string | null,
   ) {
     this.id = primary.provider.id;
   }
@@ -75,9 +102,22 @@ export class FallbackProvider implements Provider {
     return (breaker.get(this.breakerKey(model))?.until ?? 0) > Date.now();
   }
 
-  private stalledBefore(model: string): boolean {
+  private benchedAs(model: string): TripKind | null {
     const entry = breaker.get(this.breakerKey(model));
-    return !!entry && entry.until > Date.now() && entry.stalled;
+    return entry && entry.until > Date.now() ? entry.kind : null;
+  }
+
+  /** The rescue model for a refused model, when there is one and it is a different model. */
+  private rescueFor(model: string): string | null {
+    const rescue = this.rescueModel?.(model)?.trim();
+    return rescue && rescue !== model ? rescue : null;
+  }
+
+  /** What to try after `model` failed (or is benched) this way: the fast model, the rescue model, or the same model. */
+  private nextModel(kind: TripKind | null, model: string): string {
+    if (kind === 'stall') return this.degradeTo(model) ?? model;
+    if (kind === 'unavailable') return this.rescueFor(model) ?? model;
+    return model;
   }
 
   /** The fast model, when this call is allowed to degrade to it (a different model from the requested one). */
@@ -86,11 +126,17 @@ export class FallbackProvider implements Provider {
     return fast && fast !== model ? fast : null;
   }
 
-  private trip(err: unknown, model: string): string {
-    breaker.set(this.breakerKey(model), { until: Date.now() + BREAKER_MS, stalled: isStall(err) });
+  private trip(err: unknown, model: string): { reason: string; kind: TripKind } {
+    const kind: TripKind = isStall(err) ? 'stall' : isModelUnavailable(err) && this.rescueFor(model) ? 'unavailable' : 'other';
+    breaker.set(this.breakerKey(model), { until: Date.now() + BREAKER_MS, kind });
     const reason = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
-    this.onFallback?.({ from: this.primary.provider.id, to: this.fallback.provider.id, reason });
-    return reason;
+    this.onFallback?.({ from: this.primary.provider.id, to: kind === 'unavailable' ? this.primary.provider.id : this.fallback.provider.id, reason });
+    return { reason, kind };
+  }
+
+  /** A primary failure that a different model or the fallback provider could fix. */
+  private recoverable(err: unknown, model: string): boolean {
+    return isFallbackWorthy(err) || (isModelUnavailable(err) && this.rescueFor(model) !== null);
   }
 
   async validate(model: string): Promise<ValidationResult> {
@@ -114,7 +160,7 @@ export class FallbackProvider implements Provider {
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
-    let stalled = this.stalledBefore(params.model);
+    let target = this.nextModel(this.benchedAs(params.model), params.model);
     if (!this.primaryOpen(params.model)) {
       let emitted = false;
       try {
@@ -124,53 +170,51 @@ export class FallbackProvider implements Provider {
         }
         return;
       } catch (err) {
-        if (emitted || !isFallbackWorthy(err)) throw err;
-        const reason = this.trip(err, params.model);
-        stalled = isStall(err);
-        const fast = stalled ? this.degradeTo(params.model) : null;
+        if (emitted || !this.recoverable(err, params.model)) throw err;
+        const { reason, kind } = this.trip(err, params.model);
+        target = this.nextModel(kind, params.model);
         yield {
           type: 'status',
-          message: fast
-            ? `${params.model} stalled (${reason.slice(0, 60)}); continuing on the fast model.`
-            : `${this.primary.provider.id} unavailable (${reason.slice(0, 80)}); continuing on ${this.fallback.provider.id}.`,
+          message:
+            kind === 'stall' && target !== params.model
+              ? `${params.model} stalled (${reason.slice(0, 60)}); continuing on the fast model.`
+              : kind === 'unavailable'
+                ? `${params.model} is unavailable upstream (${reason.slice(0, 80)}); continuing on ${target}.`
+                : `${this.primary.provider.id} unavailable (${reason.slice(0, 80)}); continuing on ${this.fallback.provider.id}.`,
         };
       }
     }
-    // A stalled model degrades to the fast model: first on the primary, then on the fallback.
-    const fast = stalled ? this.degradeTo(params.model) : null;
-    if (fast) {
-      const fastParams = { ...params, model: fast };
-      if (!this.primaryOpen(fast)) {
+    // A stalled model degrades to the fast model and a refused one to the rescue model: first on the primary, then on the fallback.
+    if (target !== params.model) {
+      const nextParams = { ...params, model: target };
+      if (!this.primaryOpen(target)) {
         let emitted = false;
         try {
-          for await (const event of streamOf(this.primary, fastParams)) {
+          for await (const event of streamOf(this.primary, nextParams)) {
             if (event.type !== 'status') emitted = true;
             yield event;
           }
           return;
         } catch (err) {
           if (emitted || !isFallbackWorthy(err)) throw err;
-          this.trip(err, fast);
+          this.trip(err, target);
         }
       }
-      yield* streamOf(this.fallback, fastParams);
+      yield* streamOf(this.fallback, nextParams);
       return;
     }
     yield* streamOf(this.fallback, params);
   }
 
   private async run<T>(model: string, fn: (link: FallbackLink, model: string) => Promise<T>): Promise<T> {
-    let target = model;
+    let target = this.nextModel(this.benchedAs(model), model);
     if (!this.primaryOpen(model)) {
       try {
         return await fn(this.primary, model);
       } catch (err) {
-        if (!isFallbackWorthy(err)) throw err;
-        this.trip(err, model);
-        if (isStall(err)) target = this.degradeTo(model) ?? model;
+        if (!this.recoverable(err, model)) throw err;
+        target = this.nextModel(this.trip(err, model).kind, model);
       }
-    } else if (this.stalledBefore(model)) {
-      target = this.degradeTo(model) ?? model;
     }
     if (target !== model && !this.primaryOpen(target)) {
       try {

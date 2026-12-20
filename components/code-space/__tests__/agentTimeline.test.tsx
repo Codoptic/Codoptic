@@ -280,3 +280,21 @@ describe('buildAgentTimeline', () => {
     expect((text.match(/No files were changed/g) ?? [])).toHaveLength(1);
   });
 });
+
+describe('run failure notices', () => {
+  it('shows the reason a run stopped (the "⚠" notice failRun adds), not just "Run stopped with an error"', () => {
+    const session = createSession();
+    const t = session.createdAt;
+    session.messages = [
+      ...session.messages,
+      { id: 'sys-fail', role: 'system', content: '⚠ freerouter unavailable (400 The upstream rejected this request)', createdAt: t + 30 },
+      { id: 'sys-limit', role: 'system', content: '⚠ Too many runs are active (2 of 2). Wait for one to finish.', createdAt: t + 31 },
+      { id: 'sys-context', role: 'system', content: 'Fresh Start upload loaded 2 planning file(s).', createdAt: t + 32 },
+    ];
+    const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] });
+    const errors = items.filter((item) => item.kind === 'error');
+    expect(errors).toEqual([expect.objectContaining({ text: 'freerouter unavailable (400 The upstream rejected this request)' })]);
+    // The run-limit refusal has its own notice, and model context is not a notice.
+    expect(items.some((item) => 'text' in item && /Too many runs|Fresh Start/.test(item.text))).toBe(false);
+  });
+});

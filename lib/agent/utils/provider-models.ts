@@ -5,9 +5,11 @@ import type { ProviderId } from '../providers/types';
  * change model. Live list: GET {FREE_ROUTER_BASE_URL}/models (verified 17 Dec 2026).
  */
 export const FREE_ROUTER_MODELS = [
-  // Measured 17 Dec 2026 (streamed tool turn): pinned Nemotron 3 Ultra 4-6 s and
-  // gpt-oss-120b ~4 s, both correct on tool calls; the fr-code alias ranged 38-225 s.
-  'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
+  // Measured 20 Dec 2026 (tool turn, two runs each): Nemotron 3.5 Super VL 4.2-4.6 s and gpt-oss-120b
+  // 4.0-4.2 s, both correct on tool calls; the fr-code alias 10.6-26.7 s. Nemotron 3 Ultra, the default
+  // until then, is refused by the gateway (400 upstream_request_rejected) and by direct NIM (DEGRADED).
+  // The first entry is the default; it takes images, so screenshots and PDFs reach the model.
+  'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
   'groq/openai/gpt-oss-120b',
   'fr-code',
   'fr-quality',
@@ -15,7 +17,7 @@ export const FREE_ROUTER_MODELS = [
   'fr-fast',
   'google/gemini-3.6-flash',
   'google/gemini-3.5-flash',
-  'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
   'openrouter/cohere/north-mini-code:free',
   'tokenharbor/deepseek-v4.1-flash:free',
   'mistral/ministral-14b-2512',
@@ -37,16 +39,16 @@ export const GROK_MODELS = ['grok-3', 'grok-3-mini', 'grok-2-1212', 'grok-2-visi
 export const MISTRAL_MODELS = ['mistral-large', 'mistral-medium', 'mistral-small'] as const;
 export const DEEPSEEK_MODELS = ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-r1', 'deepseek-v3'] as const;
 export const NVIDIA_MODELS = [
-  'nvidia/nemotron-3-ultra-550b-a55b',
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
   'moonshotai/kimi-k3.1-pro',
   'z-ai/glm-5.3-flash',
-  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'nvidia/nemotron-3-ultra-550b-a55b',
   'nvidia/nemotron-3.5-lightning-30b-a3b',
   'poolside/laguna-xs-2.1',
 ] as const;
 
 export const PROVIDER_DEFAULTS: Record<ProviderId, string> = {
-  freerouter: 'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
+  freerouter: 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
   openai: 'gpt-5.5',
   anthropic: 'opus-4.7',
   gemini: 'gemini-2.5-flash',
@@ -55,7 +57,7 @@ export const PROVIDER_DEFAULTS: Record<ProviderId, string> = {
   local: '',
   mistral: 'mistral-large',
   deepseek: 'deepseek-v4-pro',
-  nvidia: 'nvidia/nemotron-3-ultra-550b-a55b',
+  nvidia: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
   openrouter: '',
 };
 
@@ -95,6 +97,20 @@ export const PROVIDER_FAST_MODELS: Partial<Record<ProviderId, string>> = {
 };
 
 /** Fast-role model for a provider, falling back to the session's own model. */
+/**
+ * The model a provider moves to when it refuses the requested one (retired, degraded upstream). For FreeRouter it is
+ * the fr-code alias, which the gateway routes to whichever upstream is healthy: slower than a pinned model, but it
+ * does not go away with one upstream. Aliases get no rescue (the gateway already reroutes them).
+ * FREE_ROUTER_RESCUE_MODEL overrides it; "off" turns it off.
+ */
+export function getProviderRescueModel(provider: ProviderId, model: string, env: Record<string, string | undefined> = process.env): string | null {
+  if (provider !== 'freerouter') return null;
+  const configured = env.FREE_ROUTER_RESCUE_MODEL?.trim();
+  if (configured && ['off', 'none', '0', 'false'].includes(configured.toLowerCase())) return null;
+  if (/^fr-/.test(model.trim())) return null;
+  return configured || 'fr-code';
+}
+
 export function getProviderFastModel(provider: ProviderId, sessionModel: string): string {
   const envName = provider === 'freerouter' ? 'FREE_ROUTER_FAST_MODEL' : provider === 'nvidia' ? 'NVIDIA_NIM_FAST_MODEL' : '';
   const fromEnv = envName && typeof process !== 'undefined' ? process.env[envName]?.trim() : '';

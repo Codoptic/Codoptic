@@ -72,7 +72,7 @@ export function resolveEvalCreds(repoRoot: string, provider = 'freerouter'): Eva
   const env = loadRepoEnv(repoRoot);
   if (provider === 'foundry') return resolveFoundryCreds(repoRoot);
   if (provider === 'nvidia') {
-    return { providerId: 'nvidia', apiKey: '', model: env.NVIDIA_NIM_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b' };
+    return { providerId: 'nvidia', apiKey: '', model: env.NVIDIA_NIM_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b' };
   }
-  return { providerId: 'freerouter', apiKey: '', model: env.FREE_ROUTER_MODEL || 'nvidia/nvidia/nemotron-3-ultra-550b-a55b' };
+  return { providerId: 'freerouter', apiKey: '', model: env.FREE_ROUTER_MODEL || 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b' };
 }

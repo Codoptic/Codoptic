@@ -2,6 +2,7 @@ import type { AgentRunFeedEntry, CodeSpaceAgentSession } from '@/lib/code-space/
 import type { CodeSpacePendingDiff } from './diffHunks';
 import { countDiffLines } from './diffHunks';
 import { agentDisplayDedupeKey, conciseValidationOutput, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 
 export type AgentTimelineItem =
   | { id: string; kind: 'user_prompt'; content: string; messageId: string; createdAt: number }
@@ -116,7 +117,18 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   };
 
   for (const message of session.messages) {
-    if (message.role === 'tool' || message.role === 'system') continue;
+    if (message.role === 'system') {
+      // "⚠ <reason>" notices (a failed run, an interrupted run, an unconfirmed stop) are why the run stopped;
+      // without them the panel said only "Run stopped with an error". The run-limit refusal has its own notice,
+      // and other system messages (Fresh Start context) are for the model, so neither is shown here.
+      const notice = message.content.startsWith('⚠') ? message.content.replace(/^⚠\s*/, '').trim() : '';
+      if (notice && !isRunLimitMessage(notice)) {
+        const text = sanitizeAgentDisplayText(notice) || notice;
+        items.push({ id: `notice:${message.id}`, kind: 'error', text, createdAt: message.createdAt });
+      }
+      continue;
+    }
+    if (message.role === 'tool') continue;
     if (message.role === 'user') {
       previousAssistantText = '';
       items.push({ id: `message:${message.id}`, kind: 'user_prompt', content: message.content, messageId: message.id, createdAt: message.createdAt });

@@ -2,7 +2,8 @@ import type { ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 
 export const NVIDIA_NIM_DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
-export const NVIDIA_NIM_DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
+// Nemotron 3 Ultra was the default until 20 Dec 2026, when NIM started answering DEGRADED for it.
+export const NVIDIA_NIM_DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 
 /**
  * NVIDIA NIM hosted API (OpenAI Chat Completions shape). Keys rotate across
