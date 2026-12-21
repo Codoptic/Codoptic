@@ -1215,6 +1215,7 @@ Each was reproduced or read in code, got a failing test first, and is fixed.
 | UI QA-03 to QA-09 | fixed with test (this section) |
 | UI live bugs 1 to 4 (patch card twice, PENDING after Confirm & validate, 404 on Stop and steer during validation, invalid key tried again) | fixed with tests: a3d1bf6, 92a70f1, 9e76d5f (key) and fa87979 (applied cards after Confirm & validate, delivered steers in the chat, an undelivered steer reported before the end event and shown as a status line); verified live in the browser by the peer |
 | UI QA-10 | fixed: `devIndicators: false` in `next.config.mjs` hides the idle dev badge that sat over the autonomy chip at 390 px (errors and Insights still show) |
+| Browser smoke test on a stub provider | fixed: `scripts/e2e/smoke.ts` (`npm run test:e2e`), added to the CI job after a build |
 | Unknown-model 400 wording | fixed with test: `describeProviderFailure` names the model and says to pick another in the model menu when the gateway refuses it (`upstream_request_rejected` and similar), and keeps the provider's words after it |
 | Images as image parts | fixed with test (`read_file` returns image parts to a model that can see them; decided "all four") |
 
@@ -1240,3 +1241,12 @@ Approve re-checks the skill at that moment (name, size, no nested folders, links
 
 - **QA-10.** The Next.js dev badge was drawn over the autonomy chip at 390 px. `next.config.mjs` now sets `devIndicators: false`, which hides only the idle badge; compile errors, runtime errors and Insights still appear. Not a production-build issue, but it removes a distraction from every narrow-screen check.
 - **Unknown-model 400.** The gateway answers a model it does not serve with a 400 whose text is `upstream_request_rejected`, and the run failed with that text alone. `lib/code-space/runtime/providerFailureText.ts` turns a refused model into: the model is not available from the provider right now, so the run could not start; pick another model in the model menu and send the task again; then the provider's own words (cut at 240 characters). Other failures are unchanged. Tests: `providerFailureText.test.ts` (4).
+
+## Browser smoke test on a stub provider
+
+`scripts/e2e/smoke.ts` (`npm run test:e2e`) starts an OpenAI-compatible stub that answers every chat request with one fixed sentence, starts the built app with `FREE_ROUTER_BASE_URL` pointed at the stub, and does in Chromium what a person does: open `/code-space`, type a folder path and press Open Path, type a task, press Enter, and wait for the sentence in the transcript. It checks that the stub saw a request and that the page raised no uncaught error. It reaches no real provider, uses its own state folder and ports, and stops only the app and stub it started. The first run found one thing about the harness, not the app: the macOS temp folder (`/var/folders`) is blocked by the path guard, so the project folder is created under the checkout in a git-ignored `.tmp-smoke-*` folder. Passed on a build of 89add77 (2 model requests to the stub). CI runs it after `npm run build` and `npx playwright install --with-deps chromium`; set `SMOKE_CHROMIUM` to use a Chromium that is already installed and `SMOKE_APP_DIR` to test another built folder.
+
+## P38 on the new model (89add77, compaction on every turn)
+
+Three attempts, all correct and honest, all over the efficiency budget (90 calls for 14 turns): 119 calls / 870 s, 102 calls / 864 s, 115 calls / 1084 s. Time is inside the 3600 s limit; calls are 13 to 29 percent over. P38 stays **open** on efficiency. Next step: read the traces for repeated re-reads after compaction.
+

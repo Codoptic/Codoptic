@@ -40,3 +40,11 @@ jobs:
           # Tests must never reach a real provider.
           FREE_ROUTER_API_KEY: ''
           NVIDIA_API_KEY: ''
+      # Definition of done G6: one pass through the real page on a stub model provider (scripts/e2e/smoke.ts). It opens a folder,
+      # sends a task and waits for the answer, so a broken wiring between the pieces fails here even when every unit test passes.
+      - name: Build
+        run: npm run build
+      - name: Install Chromium for the browser smoke test
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke test
+        run: npm run test:e2e
