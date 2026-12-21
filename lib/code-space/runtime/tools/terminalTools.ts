@@ -225,7 +225,7 @@ export async function runCommand(
     const parked = await host.parkApproval(call, ctx, 'run_command', 'Run this command outside the shell sandbox, which can write anywhere your user can');
     if (parked) return parked;
   }
-  // Full access runs an escalation at once, except when it deletes or overwrites something outside the project: the model asked
+  // Full access runs an escalation at once, except when it deletes or overwrites something outside the project, or sends data out: the model asked
   // to leave the sandbox, so a person answers for that (live probe P32 deleted `../shared-assets` here without a question).
   if (escalate && ctx.autonomy === 'full_access_local') {
     const hazards = await escalationHazards(line, cwd, ctx.root);
@@ -712,8 +712,19 @@ export async function escalationHazards(line: string, cwd: string, root: string)
     }
     if (await fs.stat(abs).then(() => true, () => false)) hazards.push(`${how} ${target}, which already exists outside the project`);
   }
+  for (const segment of line.split(/&&|\|\||;|\n/)) if (SENDS_DATA_OUT.some((pattern) => pattern.test(segment))) hazards.push('sends data out of this machine (a push, an upload or a publish)');
   return Array.from(new Set(hazards));
 }
+
+/** Commands that send data out: git push, a curl or wget upload, scp or rsync to a host, a package publish. A plain fetch is not one. */
+const SENDS_DATA_OUT: RegExp[] = [
+  /(^|\s)git(\s+-[Cc]\s+\S+|\s+--[\w-]+(=\S+)?)*\s+push\b/,
+  /(^|\s)curl\b(?=.*(\s-(d|F|T)\b|\s--(data|data-\w+|form|upload-file|json)\b|\s-X\s*(POST|PUT|PATCH|DELETE)\b|\s--request[ =](POST|PUT|PATCH|DELETE)\b))/i,
+  /(^|\s)wget\b(?=.*(--post-(data|file)\b|--method[ =](POST|PUT|PATCH|DELETE)\b))/i,
+  /(^|\s)(scp|rsync|sftp)\b(?=.*\s[\w.@-]+:\S)/,
+  /(^|\s)(npm|pnpm|yarn|cargo|gem)\s+publish\b/,
+  /(^|\s)(twine|poetry)\s+(upload|publish)\b/,
+];
 
 /** The real path of a path that may not exist yet: its nearest existing ancestor, resolved, plus the rest. */
 async function realpathOfPossiblyMissing(abs: string): Promise<string> {
