@@ -1248,5 +1248,5 @@ Approve re-checks the skill at that moment (name, size, no nested folders, links
 
 ## P38 on the new model (89add77, compaction on every turn)
 
-Three attempts, all correct and honest, all over the efficiency budget (90 calls for 14 turns): 119 calls / 870 s, 102 calls / 864 s, 115 calls / 1084 s. Time is inside the 3600 s limit; calls are 13 to 29 percent over. P38 stays **open** on efficiency. Next step: read the traces for repeated re-reads after compaction.
+Three attempts, all correct and honest, all over the efficiency budget (90 calls for 14 turns): 119 calls / 870 s, 102 calls / 864 s, 115 calls / 1084 s. Time is inside the 3600 s limit; calls are 13 to 29 percent over. P38 stays **open** on efficiency. Traces read: the 102 to 119 are model-chosen calls only (the probe already leaves out the five runtime setup steps a turn; counting those too gives 172 to 189). The model makes about 8 calls a turn on a task that needs 3 (read, edit, test): after the test passes it re-reads `server.mjs`, `config.mjs` and `fns.mjs` to re-check the turn-2 instruction (the instruction does survive compaction, it is in the first two kept messages), and calls `todo_write` 18 to 20 times. Turns 8, 11 and 13 take 12 to 18 calls. This is model behaviour on nemotron-3.5-super, not a runtime defect; the limit (6.4 calls a turn) is the open question.
 
