@@ -402,6 +402,8 @@ export class CodeAgentLoop {
   private lastFailedCheck: { command: string; names: string[] } | null = null;
   private verifiedClaimTurnedBack = false;
   /** Timing of the last streamed turn, for the model.turn event. */
+  /** How long the attempt that produced the last reply took, without attempts that failed before it. */
+  private lastAttemptMs = 0;
   private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number } = { ms: 0, reasoningChars: 0, textChars: 0 };
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
@@ -427,7 +429,10 @@ export class CodeAgentLoop {
   private deadlineOutputCap(opts: CodeAgentLoopOptions): number | undefined {
     const deadlineMs = REPLY_DEADLINE_MS[opts.session.id];
     if (!deadlineMs) return undefined;
-    const rate = this.outputRates.length ? Math.min(...this.outputRates) : ASSUMED_OUTPUT_RATE;
+    // The median of recent replies: one slow reply (a busy upstream) should not shrink every later one, and a reply that
+    // overruns anyway halves the budget through deadlineScale.
+    const sorted = [...this.outputRates].sort((x, y) => x - y);
+    const rate = sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)]! : ASSUMED_OUTPUT_RATE;
     return Math.max(4096, Math.floor(rate * (deadlineMs / 1000) * 0.8 * this.deadlineScale));
   }
 
@@ -725,7 +730,7 @@ export class CodeAgentLoop {
 
       this.transientTurnRetries = 0;
       const writtenTokens = turn.usage?.completionTokens ?? 0;
-      if (writtenTokens >= 1000 && this.lastTurnStats.ms > 0) this.outputRates = [...this.outputRates, writtenTokens / (this.lastTurnStats.ms / 1000)].slice(-4);
+      if (writtenTokens >= 1000 && this.lastAttemptMs > 0) this.outputRates = [...this.outputRates, writtenTokens / (this.lastAttemptMs / 1000)].slice(-4);
       // One line per model turn: how long it took, how long before its first output, and its size. Without it a long gap between two
       // tool calls (a slow model, a long hidden reasoning, a large file being written) could not be told apart afterwards.
       await ctx.emitRuntime('model.turn', {
@@ -848,6 +853,10 @@ export class CodeAgentLoop {
     let streamedText = '';
     const startedAt = Date.now();
     let firstOutputAt: number | undefined;
+    // A status line before any output means an attempt failed and another began (a key rotated, a rung refused): the
+    // reply's own speed is measured from the last such line, not from the first attempt (re-bench sys7: a 429 and its
+    // rotation inside one turn read as 9 tokens a second and cut the next reply to the 4,096 floor).
+    let attemptStartedAt = startedAt;
     let reasoningChars = 0;
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
@@ -855,6 +864,7 @@ export class CodeAgentLoop {
           maxTokens: this.outputBudget(opts),
     })) {
       if (event.type === 'status') {
+        if (firstOutputAt === undefined) attemptStartedAt = Date.now();
         await ctx.emit({
           type: 'agent_status',
           status: {
@@ -904,6 +914,7 @@ export class CodeAgentLoop {
       }
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
+    this.lastAttemptMs = Date.now() - attemptStartedAt;
     this.lastTurnStats = {
       ms: Date.now() - startedAt,
       firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
