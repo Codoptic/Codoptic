@@ -144,11 +144,18 @@ export abstract class OpenAICompatibleProvider implements Provider {
     });
   }
 
+  /** Whether every key is known, for now, to be unable to call `model` (only tracked when the pool tracks models). */
+  private knownUnservable(model: string): boolean {
+    const tracked = this.modelForPool(model);
+    return tracked !== undefined && this.pool.size > 0 && this.pool.entitledSlots(tracked).length === 0;
+  }
+
   /** Run `fn` per model on the ladder until one is not refused. */
   private async onLadder<T>(model: string, fn: (model: string, last: boolean) => Promise<T>): Promise<T> {
     const models = this.modelsFor(model);
     let lastError: unknown;
     for (const [i, candidate] of models.entries()) {
+      if (i < models.length - 1 && this.knownUnservable(candidate)) continue;
       try {
         return await fn(candidate, i === models.length - 1);
       } catch (err) {
@@ -200,6 +207,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
     const models = this.modelsFor(params.model);
     for (const [i, model] of models.entries()) {
+      // A rung already refused on every key is passed over without a call or a status line: it was reported once, when
+      // it failed (re-bench sys7: one 'cannot serve' line per turn for the whole run).
+      if (i < models.length - 1 && this.knownUnservable(model)) continue;
       try {
         yield* this.streamOnce({ ...params, model }, i === models.length - 1);
         return;
