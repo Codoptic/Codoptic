@@ -1,0 +1,93 @@
+/**
+ * The checks a generated diagram must pass before anyone sees it. The compiler keeps going past problems so the editor
+ * can show partial work; a generated diagram may not: an edge to an undeclared name is dropped from the picture, a
+ * duplicate name rebinds edges, and an overdense graph lays out as a hairball. Each of those is an error here, with the
+ * line, so an agent can fix the source rather than ship a diagram that silently lost part of the system.
+ */
+import { compile } from './compiler';
+import type { Diagram } from '@/lib/ir/types';
+import { knownIconNames } from '@/lib/icons/registry';
+
+/** Above these the layout engine cannot keep a diagram readable (same limits as lib/layout/constants.ts). */
+export const DIAGRAM_MAX_EDGES = 80;
+export const DIAGRAM_MAX_ELEMENTS = 150;
+
+export interface DiagramIssue {
+  line: number;
+  message: string;
+}
+
+export interface DiagramCheck {
+  ok: boolean;
+  stats: { groups: number; nodes: number; edges: number; isolatedNodes: number };
+  errors: DiagramIssue[];
+  warnings: DiagramIssue[];
+  diagram: Diagram;
+}
+
+const DATA_LOSS = /^(Unknown edge (source|target)|Duplicate name)/;
+const PATH_LIKE = /[\\/]|\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|cs|kt|swift)$/i;
+
+export function checkDiagramDsl(dsl: string, limits: { maxEdges?: number; maxElements?: number } = {}): DiagramCheck {
+  const maxEdges = limits.maxEdges ?? DIAGRAM_MAX_EDGES;
+  const maxElements = limits.maxElements ?? DIAGRAM_MAX_ELEMENTS;
+  const diagram = compile(dsl);
+  const errors: DiagramIssue[] = [];
+  const warnings: DiagramIssue[] = [];
+  for (const d of diagram.diagnostics) {
+    if (d.severity === 'error' || DATA_LOSS.test(d.message)) errors.push({ line: d.line, message: d.message });
+    else if (d.severity === 'warning') warnings.push({ line: d.line, message: d.message });
+  }
+  const elements = diagram.nodes.length + diagram.groups.length;
+  if (elements === 0) errors.push({ line: 1, message: 'The diagram declares no nodes or groups.' });
+  if (diagram.edges.length > maxEdges)
+    errors.push({ line: 1, message: `${diagram.edges.length} edges is more than ${maxEdges}: merge parallel edges, or split the view into layers.` });
+  if (elements > maxElements)
+    errors.push({ line: 1, message: `${elements} nodes and groups is more than ${maxElements}: group detail into fewer, larger components.` });
+  const connected = new Set<string>();
+  for (const e of diagram.edges) {
+    connected.add(e.source);
+    connected.add(e.target);
+  }
+  const isolated = diagram.edges.length ? diagram.nodes.filter((n) => !connected.has(n.id)) : [];
+  if (isolated.length)
+    warnings.push({ line: 1, message: `Nodes with no edge: ${isolated.slice(0, 10).map((n) => n.name).join(', ')}${isolated.length > 10 ? ', …' : ''}. Connect them or drop them.` });
+  const pathNames = [...diagram.nodes, ...diagram.groups].filter((item) => !item.label && PATH_LIKE.test(item.name));
+  if (pathNames.length)
+    warnings.push({ line: 1, message: `Names that read as file paths: ${pathNames.slice(0, 6).map((n) => n.name).join(', ')}. Name components by what they do; put the path in a note.` });
+  const known = new Set(knownIconNames());
+  const unknownIcons = [...new Set([...diagram.nodes, ...diagram.groups].map((item) => item.icon).filter((icon): icon is string => Boolean(icon) && !known.has(icon!)))];
+  if (unknownIcons.length)
+    warnings.push({
+      line: 1,
+      message: `Icons the editor cannot draw (shown as a plain shape): ${unknownIcons
+        .slice(0, 8)
+        .map((icon) => {
+          const near = nearestIcons(icon, known);
+          return near.length ? `${icon} (try ${near.join(' or ')})` : icon;
+        })
+        .join(', ')}.`,
+    });
+  return {
+    ok: errors.length === 0,
+    stats: { groups: diagram.groups.length, nodes: diagram.nodes.length, edges: diagram.edges.length, isolatedNodes: isolated.length },
+    errors,
+    warnings,
+    diagram,
+  };
+}
+
+/** Known icons that share a word with an unknown one ("file-image" -> file, file-text), else none. */
+function nearestIcons(icon: string, known: Set<string>): string[] {
+  const words = icon.split('-').filter((word) => word.length > 2);
+  return [...known].filter((name) => name.split('-').some((word) => words.includes(word))).slice(0, 3);
+}
+
+/** A short report for a person or a model: counts, then every error and warning with its line. */
+export function formatDiagramCheck(check: DiagramCheck): string {
+  const { groups, nodes, edges } = check.stats;
+  const lines = [`${check.ok ? 'OK' : 'NOT OK'}: ${groups} groups, ${nodes} nodes, ${edges} edges.`];
+  for (const e of check.errors) lines.push(`error (line ${e.line}): ${e.message}`);
+  for (const w of check.warnings.slice(0, 12)) lines.push(`warning (line ${w.line}): ${w.message}`);
+  return lines.join('\n');
+}

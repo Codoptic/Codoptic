@@ -35,6 +35,7 @@ import {
 } from './tools/readTools';
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
 import { recordDecision } from './tools/missionTools';
+import { compileDiagram } from './tools/diagramTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
 import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
 import {
@@ -116,7 +117,7 @@ export function unknownToolMessage(name: string): string {
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools']);
+const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools']);
 
 /** Code mode: add on-demand tools' schemas to the following turns. */
 function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
@@ -280,6 +281,8 @@ export class ToolExecutor implements ToolHost {
           return await globFiles(this, call, ctx);
         case 'search_text':
           return await searchText(this, call, ctx);
+        case 'compile_diagram':
+          return await compileDiagram(call, ctx);
         case 'repo_map':
           return await repoMap(this, call, ctx);
         case 'lsp':

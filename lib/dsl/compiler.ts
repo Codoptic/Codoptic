@@ -310,6 +310,18 @@ function compileStatement(
   }
 }
 
+/** A second declaration with the same name rebinds every edge to it; say so instead of losing the first silently. */
+function noteDuplicateName(ctx: Ctx, name: string, span: { line: number; col: number; length: number }): void {
+  if (!ctx.byName.has(name)) return;
+  ctx.diagnostics.push({
+    message: `Duplicate name "${name}": edges will attach to this later declaration only. Give each node and group a unique name.`,
+    line: span.line,
+    column: span.col,
+    length: span.length,
+    severity: 'warning',
+  });
+}
+
 export function compile(source: string, sourceText?: string): Diagram {
   const { program, diagnostics: parseDiags } = parse(source);
   const ctx: Ctx = {
@@ -345,6 +357,7 @@ export function compile(source: string, sourceText?: string): Diagram {
         const explicitId = p.get('id');
         const baseId = explicitId ? slugify(String(explicitId)) : slugify(stmt.name);
         const gid = ensureUniqueId(ctx, baseId);
+        noteDuplicateName(ctx, stmt.name, stmt.nameSpan);
         ctx.byName.set(stmt.name, gid);
 
         const color = p.get('color');
@@ -380,6 +393,7 @@ export function compile(source: string, sourceText?: string): Diagram {
         const explicitId = p.get('id');
         const baseId = explicitId ? slugify(String(explicitId)) : slugify(stmt.name);
         const nid = ensureUniqueId(ctx, baseId);
+        noteDuplicateName(ctx, stmt.name, stmt.nameSpan);
         ctx.byName.set(stmt.name, nid);
 
         const color = p.get('color');

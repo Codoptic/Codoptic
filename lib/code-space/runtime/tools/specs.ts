@@ -641,6 +641,18 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'compile_diagram',
+    description:
+      'Check Codoptic diagram source (the diagram-as-code DSL) before showing or saving it. Reports counts and every problem that changes what is drawn: syntax errors, edges to undeclared names (they would be dropped), duplicate names, an empty or overdense graph (over 80 edges or 150 nodes and groups), and readability warnings (isolated nodes, file paths used as names). Pass dsl, or path to a file holding it. Fix every error and call it again until it reports OK.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dsl: { type: 'string', description: 'The diagram source.' },
+        path: { type: 'string', description: 'A project file holding the diagram source, instead of dsl.' },
+      },
+    },
+  },
+  {
     name: 'exit_plan_mode',
     description:
       'Leave plan permission mode on the same thread so implementation tools become available.',
@@ -672,6 +684,7 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
     'analyze_image',
     'ocr_document',
     'research_web',
+    'compile_diagram',
   ].includes(spec.name),
 );
 

@@ -66,6 +66,8 @@ export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void
 export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
 
 export interface CodeAgentContext {
+  /** The last diagram source compile_diagram passed in this run, with its counts. */
+  lastDiagram?: { dsl: string; stats: { groups: number; nodes: number; edges: number; isolatedNodes: number } };
   /** The run's model takes pictures in tool results (set once per run from its provider and model). read_file attaches an image only when true. */
   imageInput?: boolean;
   /** Folder rules shown so far, keyed by file, so a compaction can reload them (audit M-07). */

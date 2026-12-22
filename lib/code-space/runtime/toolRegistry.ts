@@ -89,6 +89,15 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'compile_diagram',
+      description: 'Check Codoptic diagram source and report every problem that changes what is drawn.',
+      inputSchema: objectSchema({ dsl: { type: 'string' }, path: { type: 'string' } }),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'list_files',
       description: 'List project files and folders inside the active workspace.',
       inputSchema: objectSchema({ path: { type: 'string' }, recursive: { type: 'boolean' } }),
