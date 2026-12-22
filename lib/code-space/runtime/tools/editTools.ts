@@ -372,7 +372,11 @@ export async function editFile(
     }
   }
 
-  const grouped = applyGroupedEditBlocks(currentFiles, edits, { existingFiles: existedBefore });
+  // Edits to a file whose last whole-file write was refused for a syntax error apply to that draft first, and the result
+  // becomes one whole-file write. Re-bench sys3b: a 22 KB module with one unescaped '/' in a regex was refused and then
+  // resent whole, twice in a run, about 45 s of output each time, to change one line.
+  const draftEdits = applySyntaxDrafts(ctx, currentFiles, edits);
+  const grouped = applyGroupedEditBlocks(currentFiles, draftEdits, { existingFiles: existedBefore });
   if (!grouped.ok) {
     for (const diagnostic of grouped.diagnostics) {
       const code = toEditFailureCode(diagnostic.code);
@@ -423,6 +427,7 @@ export async function editFile(
       preview.beforeExists === false ? undefined : preview.beforeContent,
     ),
   );
+  const drafted = syntaxDiagnostics.length ? keepSyntaxDrafts(ctx, currentFiles, draftEdits, grouped.previews, syntaxDiagnostics) : [];
   if (syntaxDiagnostics.length) {
     for (const diagnostic of syntaxDiagnostics) {
       recordEditFailures(ctx, diagnostic.path, [
@@ -445,11 +450,14 @@ export async function editFile(
           ]),
         ),
         edits,
-      ),
+      ) + (drafted.length
+        ? `\n\nNothing was written. The content you sent for ${drafted.join(', ')} is kept as a draft: fix only the lines above with edit_file on the same path (search and replace text from the draft), and the whole file is written once it parses. Do not resend the whole file.`
+        : ''),
       isError: true,
       recoverable: true,
     };
   }
+  for (const preview of grouped.previews) ctx.syntaxDrafts?.delete(normalizeContextPath(preview.path));
 
   // Codoptic's own trust and token state is never written by the agent, whatever the autonomy level (Phase 2, test 43).
   const deniedTargets = grouped.previews.map((preview) => normalizeContextPath(preview.path)).filter(isDeniedWritePath);
@@ -712,6 +720,62 @@ export async function editFile(
   return {
     content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
   };
+}
+
+/**
+ * Rewrites edits to a file with a live syntax draft: applied to the draft, they become one whole-file edit of what the
+ * file holds now. Edits that do not apply to the draft (the model targeted the real file) are left as they are, and so
+ * is a whole-file write, which replaces the draft.
+ */
+function applySyntaxDrafts(ctx: CodeAgentContext, currentFiles: Record<string, string>, edits: EditBlock[]): EditBlock[] {
+  if (!ctx.syntaxDrafts?.size) return edits;
+  const byPath = new Map<string, EditBlock[]>();
+  for (const edit of edits) {
+    const filePath = normalizeContextPath(edit.path);
+    byPath.set(filePath, [...(byPath.get(filePath) ?? []), edit]);
+  }
+  const rewritten = new Map<string, EditBlock>();
+  for (const [filePath, fileEdits] of byPath) {
+    const draft = ctx.syntaxDrafts.get(filePath);
+    const current = currentFiles[filePath];
+    if (!draft || current === undefined || draft.base !== current) continue;
+    if (fileEdits.some((edit) => edit.search === current)) continue;
+    const applied = applyGroupedEditBlocks({ [filePath]: draft.content }, fileEdits, { existingFiles: { [filePath]: true } });
+    const after = applied.ok ? applied.previews[0]?.afterContent : undefined;
+    if (after === undefined) continue;
+    rewritten.set(filePath, { path: filePath, search: current, replace: after, reason: fileEdits[0]?.reason ?? 'Fix draft' });
+  }
+  if (!rewritten.size) return edits;
+  const out: EditBlock[] = [];
+  for (const edit of edits) {
+    const filePath = normalizeContextPath(edit.path);
+    const whole = rewritten.get(filePath);
+    if (!whole) out.push(edit);
+    else if (out.every((item) => item !== whole)) out.push(whole);
+  }
+  return out;
+}
+
+/** Keeps each refused whole-file write as a draft; returns the paths kept. A small edit is not kept: resending it is cheap. */
+function keepSyntaxDrafts(
+  ctx: CodeAgentContext,
+  currentFiles: Record<string, string>,
+  edits: EditBlock[],
+  previews: Array<{ path: string; afterContent: string }>,
+  diagnostics: Array<{ path: string }>,
+): string[] {
+  const failing = new Set(diagnostics.map((diagnostic) => normalizeContextPath(diagnostic.path)));
+  const kept: string[] = [];
+  for (const preview of previews) {
+    const filePath = normalizeContextPath(preview.path);
+    const current = currentFiles[filePath];
+    if (!failing.has(filePath) || current === undefined) continue;
+    const whole = edits.some((edit) => normalizeContextPath(edit.path) === filePath && edit.search === current);
+    if (!whole) continue;
+    (ctx.syntaxDrafts ??= new Map()).set(filePath, { content: preview.afterContent, base: current });
+    kept.push(filePath);
+  }
+  return kept;
 }
 
 export async function createFiles(

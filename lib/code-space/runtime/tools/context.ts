@@ -108,6 +108,12 @@ export interface CodeAgentContext {
   >;
   /** Recoverable edit_file failures per path — cleared when a working edit lands. */
   editFailures: Map<string, EditFailure[]>;
+  /**
+   * A whole-file write that did not parse, kept so the model can fix the reported lines with edit_file instead of
+   * resending the whole file. `base` is what the file held when the draft was made: the draft only applies while it
+   * still does.
+   */
+  syntaxDrafts?: Map<string, { content: string; base: string }>;
   /** Recoverable failed validation/terminal commands that must be fixed and re-run before completion. */
   recoverableFailures?: Map<string, RecoverableToolFailure>;
   /** Files the model has read this run. */
