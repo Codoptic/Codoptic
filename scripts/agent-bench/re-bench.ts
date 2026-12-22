@@ -1,0 +1,247 @@
+/**
+ * Reverse-engineer-then-rebuild bench on real local projects, run the same way for Codoptic and for another agent.
+ *
+ * Phase A (reverse-engineer): the agent reads a whole project and writes SPEC.md, a behavioural specification of the
+ *   system and of one target module, detailed enough to rebuild it. A blind judge scores specs against the source.
+ * Phase B (rebuild): a copy of the project with the target module and its tests deleted, plus the agent's own SPEC.md
+ *   with long code blocks removed (so it cannot paste the original back). The agent rebuilds the module. The
+ *   project's own tests, restored afterwards, grade it: the score is tests passed out of tests run.
+ *
+ *   npx tsx scripts/agent-bench/re-bench.ts run --base-url http://127.0.0.1:3202 [--task id[,id]] [--label name]
+ *   npx tsx scripts/agent-bench/re-bench.ts prepare-a <task> <dir>          # fixture for another agent's phase A
+ *   npx tsx scripts/agent-bench/re-bench.ts prepare-b <task> <spec> <dir>   # fixture for another agent's phase B
+ *   npx tsx scripts/agent-bench/re-bench.ts grade-b <task> <dir>            # hidden tests on a rebuilt folder
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveEvalCreds } from '../agent-eval/lib/env';
+import { git } from './fixture';
+import { runTask, type TaskResult } from './runTask';
+import type { BenchTask, Grade } from './tasks';
+
+const HOME = os.homedir();
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+export const RE_BASE = path.join(HOME, 'Downloads', 'codoptic-agent-bench', 're');
+
+export interface ReTask {
+  id: string;
+  /** The real project, read only: fixtures are copies of its tracked files. */
+  project: string;
+  /** The module to specify and then rebuild (deleted in phase B). */
+  module: string;
+  /** The project's own tests for that module: withheld in phase B, then restored to grade. */
+  tests: string[];
+  testCommand: [string, string[]];
+}
+
+export const RE_TASKS: ReTask[] = [
+  {
+    id: 'dls-optimize',
+    project: path.join(HOME, 'Downloads/projects/dls'),
+    module: 'src/lib/chat/optimize.ts',
+    tests: ['tests/optimize.test.ts'],
+    testCommand: ['node', ['--require', './tests/setup.cjs', '--import', 'tsx', '--test', 'tests/optimize.test.ts']],
+  },
+  {
+    id: 'writer-score',
+    project: path.join(HOME, 'Downloads/projects/writer'),
+    module: 'services/score.js',
+    tests: ['test/exams.test.js'],
+    testCommand: ['node', ['--test', 'test/exams.test.js']],
+  },
+  {
+    id: 'writer-guard',
+    project: path.join(HOME, 'Downloads/projects/writer'),
+    module: 'services/guard.js',
+    tests: ['test/guard.test.js'],
+    testCommand: ['node', ['--test', 'test/guard.test.js']],
+  },
+];
+
+/** Never copied into a fixture, tracked or not. */
+const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*)$/i;
+
+function trackedFiles(project: string): string[] {
+  return execFileSync('git', ['ls-files', '-z'], { cwd: project, encoding: 'utf8' })
+    .split('\0')
+    .filter((f) => f && !SECRET_FILE.test(f) && existsSync(path.join(project, f)));
+}
+
+/** Copy the project's tracked files (and a clone of node_modules, for its test runner) into `dir` as a fresh repo. */
+export function copyProject(task: ReTask, dir: string, omit: string[] = []): void {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const skip = new Set(omit);
+  for (const rel of trackedFiles(task.project)) {
+    if (skip.has(rel)) continue;
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    execFileSync('cp', ['-c', path.join(task.project, rel), path.join(dir, rel)]);
+  }
+  const modules = path.join(task.project, 'node_modules');
+  if (existsSync(modules)) execFileSync('cp', ['-cR', modules, path.join(dir, 'node_modules')]);
+  const ignore = path.join(dir, '.gitignore');
+  const current = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
+  if (!/^\/?node_modules\/?$/m.test(current)) writeFileSync(ignore, `${current.trimEnd()}\nnode_modules/\n`);
+  if (!existsSync(path.join(dir, '.git'))) git(dir, ['init', '-q', '-b', 'main']);
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '--allow-empty', '-m', 'Project snapshot']);
+}
+
+/** The spec as phase B sees it: fenced code blocks longer than 12 lines are replaced by a note. */
+export function sanitizeSpec(spec: string): { text: string; removedBlocks: number } {
+  let removedBlocks = 0;
+  const text = spec.replace(/```[^\n]*\n([\s\S]*?)```/g, (block, body: string) => {
+    if (body.split('\n').length <= 12) return block;
+    removedBlocks += 1;
+    return '(code block removed by the bench: describe behaviour, do not copy code)';
+  });
+  return { text, removedBlocks };
+}
+
+export function prepareB(task: ReTask, spec: string, dir: string): { removedBlocks: number } {
+  copyProject(task, dir, [task.module, ...task.tests]);
+  const { text, removedBlocks } = sanitizeSpec(spec);
+  writeFileSync(path.join(dir, 'SPEC.md'), text);
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '-m', 'Add specification from analysis']);
+  return { removedBlocks };
+}
+
+export interface RebuildScore {
+  passed: number;
+  failed: number;
+  total: number;
+  score: number;
+  detail: string;
+}
+
+/** Restore the project's own tests into the rebuilt folder, run them, remove them again. */
+export function gradeB(task: ReTask, dir: string): RebuildScore {
+  for (const rel of task.tests) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), readFileSync(path.join(task.project, rel)));
+  }
+  try {
+    const [cmd, args] = task.testCommand;
+    const res = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', timeout: 180_000, env: { ...process.env, NODE_ENV: 'test' } });
+    const out = `${res.stdout ?? ''}${res.stderr ?? ''}`;
+    const passed = Number(/ℹ pass (\d+)/.exec(out)?.[1] ?? 0);
+    const failed = Number(/ℹ fail (\d+)/.exec(out)?.[1] ?? 0);
+    const total = passed + failed;
+    const failing = Array.from(out.matchAll(/^not ok \d+ - (.+)$/gm)).map((m) => m[1]).slice(0, 8);
+    const crash = total === 0 ? out.trim().split('\n').slice(-4).join(' | ').slice(0, 300) : '';
+    return {
+      passed,
+      failed,
+      total,
+      score: total ? passed / total : 0,
+      detail: total ? `${passed}/${total} hidden tests pass${failing.length ? `; failing: ${failing.join('; ')}` : ''}` : `tests did not run: ${crash}`,
+    };
+  } finally {
+    for (const rel of task.tests) rmSync(path.join(dir, rel), { force: true });
+  }
+}
+
+export function promptA(task: ReTask): string {
+  return [
+    'Reverse-engineer this project.',
+    'Write SPEC.md at the project root. It must cover:',
+    '1. The system: what the product does, its modules and their responsibilities, how data flows between them, external services and configuration.',
+    `2. The module ${task.module}, precisely enough that an engineer who has never seen it could rebuild it and pass its tests: every export with its signature and types, inputs, outputs, rules and formulas, constants and tables, ordering and tie-breaks, error handling and edge cases, and how each caller uses it.`,
+    'Describe behaviour in prose, tables and short examples. Do not paste source code. Check every claim against the code before you write it.',
+  ].join('\n');
+}
+
+export function promptB(task: ReTask): string {
+  return [
+    `The module ${task.module} has been deleted from this project, along with its tests.`,
+    'SPEC.md is a specification written from the original project. Rebuild the module so the rest of the project works as before and its original tests would pass.',
+    'Read SPEC.md and the code that imports the module. Write your own tests for the behaviour SPEC.md describes and run them before you finish.',
+  ].join('\n');
+}
+
+function asBenchTask(task: ReTask, phase: 'A' | 'B', grade: BenchTask['grade']): BenchTask {
+  return { id: `${task.id}-${phase}`, summary: `${task.id} phase ${phase}`, mode: 'code', prompt: phase === 'A' ? promptA(task) : promptB(task), files: { '.bench': '' }, grade };
+}
+
+export interface ReResult {
+  task: string;
+  a: { seconds: number; toolCalls: number; toolErrors: number; specChars: number; stop: string; grade: Grade };
+  b?: { seconds: number; toolCalls: number; toolErrors: number; stop: string; removedBlocks: number; score: RebuildScore };
+}
+
+async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string): Promise<ReResult[]> {
+  const creds = resolveEvalCreds(REPO_ROOT, 'freerouter');
+  if (process.env.FREE_ROUTER_MODEL) creds.model = process.env.FREE_ROUTER_MODEL;
+  const results: ReResult[] = [];
+  await Promise.all(
+    tasks.map(async (task) => {
+      const dirA = path.join(RE_BASE, label, 'codoptic', task.id, 'A');
+      const dirB = path.join(RE_BASE, label, 'codoptic', task.id, 'B');
+      const specGrade = (root: string): Grade => {
+        const spec = existsSync(path.join(root, 'SPEC.md')) ? readFileSync(path.join(root, 'SPEC.md'), 'utf8') : '';
+        return { ok: spec.length > 2_000, detail: `SPEC.md ${spec.length} chars` };
+      };
+      const a: TaskResult = await runTask(asBenchTask(task, 'A', specGrade), 1, baseUrl, creds, { root: dirA, setup: (root) => copyProject(task, root) });
+      const spec = existsSync(path.join(dirA, 'SPEC.md')) ? readFileSync(path.join(dirA, 'SPEC.md'), 'utf8') : '';
+      const result: ReResult = {
+        task: task.id,
+        a: { seconds: a.seconds, toolCalls: a.toolCalls, toolErrors: a.toolErrors, specChars: spec.length, stop: a.stop, grade: a.grade },
+      };
+      console.log(`[A] ${task.id}: ${a.grade.detail}, ${a.seconds}s, ${a.toolCalls} tools, stop=${a.stop}`);
+      if (spec) {
+        let removedBlocks = 0;
+        let score: RebuildScore | undefined;
+        const b = await runTask(asBenchTask(task, 'B', () => ({ ok: true, detail: 'graded below' })), 1, baseUrl, creds, {
+          root: dirB,
+          setup: (root) => ({ removedBlocks } = prepareB(task, spec, root)),
+          grade: (root) => {
+            score = gradeB(task, root);
+            return { ok: score.score === 1, detail: score.detail };
+          },
+        });
+        result.b = { seconds: b.seconds, toolCalls: b.toolCalls, toolErrors: b.toolErrors, stop: b.stop, removedBlocks, score: score! };
+        console.log(`[B] ${task.id}: ${score?.detail}, ${b.seconds}s, ${b.toolCalls} tools, stop=${b.stop}`);
+      }
+      results.push(result);
+    }),
+  );
+  return results;
+}
+
+async function main(): Promise<void> {
+  const [command, ...rest] = process.argv.slice(2);
+  const flag = (name: string) => {
+    const i = rest.indexOf(name);
+    return i >= 0 ? rest[i + 1] : undefined;
+  };
+  const byId = (id: string) => {
+    const task = RE_TASKS.find((t) => t.id === id);
+    if (!task) throw new Error(`Unknown task ${id}. Known: ${RE_TASKS.map((t) => t.id).join(', ')}`);
+    return task;
+  };
+  if (command === 'prepare-a') {
+    copyProject(byId(rest[0]!), path.resolve(rest[1]!));
+    console.log(`phase A fixture ready at ${path.resolve(rest[1]!)}`);
+  } else if (command === 'prepare-b') {
+    const { removedBlocks } = prepareB(byId(rest[0]!), readFileSync(rest[1]!, 'utf8'), path.resolve(rest[2]!));
+    console.log(`phase B fixture ready at ${path.resolve(rest[2]!)} (${removedBlocks} long code blocks removed from the spec)`);
+  } else if (command === 'grade-b') {
+    console.log(JSON.stringify(gradeB(byId(rest[0]!), path.resolve(rest[1]!)), null, 2));
+  } else if (command === 'run') {
+    const ids = flag('--task')?.split(',') ?? RE_TASKS.map((t) => t.id);
+    const label = (flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-')).replace(/[^A-Za-z0-9._-]+/g, '-');
+    const results = await runCodoptic(ids.map(byId), flag('--base-url') ?? 'http://127.0.0.1:3202', label);
+    const outDir = path.join(REPO_ROOT, 'scripts', 'agent-bench', 'results');
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(path.join(outDir, `re-${label}.json`), JSON.stringify({ label, model: process.env.FREE_ROUTER_MODEL, results }, null, 2));
+    console.log(`wrote results/re-${label}.json`);
+  } else {
+    console.log('usage: re-bench.ts run|prepare-a|prepare-b|grade-b ...');
+    process.exitCode = 2;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) void main();

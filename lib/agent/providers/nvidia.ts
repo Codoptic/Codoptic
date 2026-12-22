@@ -44,6 +44,7 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
       streamIdleTimeoutMs: 90_000,
       minOutputTokens: 2048,
       modelLadder: (model) => nimModelLadder(model),
+      perKeyModelAccess: true,
     });
   }
 }

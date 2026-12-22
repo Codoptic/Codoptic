@@ -48,6 +48,12 @@ export interface CompatProviderOptions {
    * entitled on any of the configured accounts) moves the call to the next one. Default: the requested model only.
    */
   modelLadder?: (model: string) => string[];
+  /**
+   * Each key is a separate account with its own model entitlements (NVIDIA NIM), so a 404 for a model on one key
+   * says nothing about the next: rotate, and skip that (key, model) pair for a while. Off for gateways such as
+   * FreeRouter, where every key reaches the same account and a 404 is the same for all of them.
+   */
+  perKeyModelAccess?: boolean;
 }
 
 /** The call failed because no configured account can call this model, so a different model may still answer. */
@@ -164,7 +170,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
 
   private async *streamOnce(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
     const body = this.toolBody(params, true);
-    const model = params.model;
+    const model = this.options.perKeyModelAccess ? params.model : undefined;
     const tried = new Set<number>();
     let lastError: unknown;
     // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
@@ -214,7 +220,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
             (err as { status?: number }).status === 401
               ? `${label} was rejected as invalid (${shortError(err)}); it is skipped from now on, so replace or remove it. Trying the next key.`
               : (err as { status?: number }).status === 404
-                ? `${label} cannot call ${model}; trying the next key.`
+                ? `${label} cannot call ${params.model}; trying the next key.`
                 : `${label} failed (${shortError(err)}); rotating.`,
         };
       }
@@ -263,7 +269,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
         const res = await this.fetchWithKey(key, body, signal, false);
         return res.json();
       },
-      { signal, model: typeof body.model === 'string' ? body.model : undefined },
+      { signal, model: this.options.perKeyModelAccess && typeof body.model === 'string' ? body.model : undefined },
     );
   }
 
