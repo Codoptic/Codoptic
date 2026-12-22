@@ -42,7 +42,7 @@ import {
   type PendingValidationRecord,
 } from '../pendingValidation';
 import { assessContextSufficiency } from '../workflowPolicy';
-import { createImplementationContract, addValidationCoverage } from '../implementationContract';
+import { createImplementationContract } from '../implementationContract';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { ContextLedger } from '../contextLedger';
 import { BrowserController } from '../browserController';
@@ -751,15 +751,12 @@ export async function runAndEmitValidation(
   ).then((results) => (ctx ? withBaseline(host, root, runId, ctx, validationCommands, results, signal) : results));
   for (const result of validationRuns) {
     if (ctx) {
-      ctx.implementationContract = addValidationCoverage(ctx.implementationContract, result);
       if (result.artifact)
         ctx.contextLedger?.addArtifact(
           'validation',
           result.artifact,
           `${result.command}: ${result.status}`,
         );
-      if (ctx.implementationContract)
-        emit({ type: 'coverage_updated', contract: ctx.implementationContract });
     }
     emit({
       type: 'validation_result',

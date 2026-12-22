@@ -10,7 +10,6 @@ import {
 import { normalizeContextPath, isUnderPath, safeReadTextFile } from '../repoMap';
 import { isOwnedPath } from '../pathOwnership';
 import { type PatchHistoryEntry } from '@/lib/code-space/core';
-import { addPatchCoverage } from '../implementationContract';
 import { type ToolCall } from '@/lib/agent/providers';
 import { hashContent } from '../patchReview';
 import {
@@ -176,11 +175,7 @@ export async function recordPatchHistory(
 ): Promise<void> {
   if (!ctx.patchHistory) ctx.patchHistory = [];
   ctx.patchHistory.push(patch);
-  ctx.implementationContract = addPatchCoverage(ctx.implementationContract, patch);
   await ctx.emit({ type: 'patch_history', patch });
-  if (ctx.implementationContract) {
-    await ctx.emit({ type: 'coverage_updated', contract: ctx.implementationContract });
-  }
   await ctx.emitRuntime('patch.proposed', {
     patchId: patch.patchId,
     batchId: patch.batchId,

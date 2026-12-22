@@ -298,7 +298,7 @@ async function runCode(
     type: 'agent_status',
     status: {
       id: `status:${runId}:contract`,
-      title: 'Tracking implementation contract',
+      title: 'Acceptance criteria',
       detail: summarizeContract(ctx.implementationContract),
       phase: 'proposing_patch',
       status: 'running',

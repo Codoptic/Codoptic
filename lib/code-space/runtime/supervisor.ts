@@ -2,7 +2,6 @@ import type { CoherenceFinding } from './integrationVerifier';
 import type { ValidationRunResult } from './validationRunner';
 import type { SubagentResult } from './subagentRunner';
 import type { ImplementationContract } from '@/lib/code-space/core';
-import { contractBlockers } from './implementationContract';
 import { MANUAL_REVIEW_COMMAND } from './checkCommands';
 
 /** Whether any real check (a test, build, typecheck, lint or script) passed, from the validation runs or the agent's own runs. */
@@ -93,8 +92,6 @@ export class Supervisor {
     if (input.loopOutcome && !input.loopOutcome.success) {
       blockers.push(`The agent did not finish the task (${input.loopOutcome.stopReason ?? 'stopped without a successful completion'}); the changes are not verified.`);
     }
-
-    blockers.push(...contractBlockers(input.implementationContract));
 
     // GM-2: "verified" needs a real check that passed. A change with no detected test or build is not verified
     // by a check, whether or not a syntax check ran. The reason is shown as a blocker, so the verdict is needs_review.
