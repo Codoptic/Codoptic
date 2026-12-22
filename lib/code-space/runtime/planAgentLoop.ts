@@ -7,12 +7,11 @@ import { CODE_MODE_TOOL_SPECS } from './toolExecutor';
 import { FREE_ROUTER_TOOL_GUIDANCE, selectEvidenceFiles } from './codeAgentLoop';
 import { REQUIRED_PLAN_SECTIONS } from './planningEngine';
 import {
-  buildAmbiguityClarificationGate,
+  PLAN_CLARIFICATION_GUIDANCE,
   buildWorkflowKernelPrompt,
   formatContextSufficiencyMarkdown,
   formatWorkflowDodMarkdown,
   type ContextSufficiencyReport,
-  type PromptAmbiguityReport,
 } from './workflowPolicy';
 import { allocateContextBudget, formatEvidenceBody } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
@@ -146,7 +145,6 @@ export async function buildPlanSeedMessage(
   sufficiency: ContextSufficiencyReport,
   clarificationAnswers?: string,
   model = '',
-  ambiguity?: PromptAmbiguityReport,
   memoryContext?: MemoryContext,
 ): Promise<string> {
   const budget = allocateContextBudget(model);
@@ -167,7 +165,7 @@ export async function buildPlanSeedMessage(
     'Planning task:',
     prompt,
     '',
-    ambiguity?.ambiguous ? [buildAmbiguityClarificationGate(ambiguity), ''].join('\n') : '',
+    clarificationAnswers ? '' : [PLAN_CLARIFICATION_GUIDANCE, ''].join('\n'),
     clarificationAnswers ? ['The user already answered your clarifying questions — do NOT ask again:', clarificationAnswers, ''].join('\n') : '',
     'Private context recall guidance (do not copy this into the plan markdown; recall more evidence if it is not satisfied before finalizing):',
     formatContextSufficiencyMarkdown(sufficiency),

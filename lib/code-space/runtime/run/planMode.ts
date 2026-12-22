@@ -4,7 +4,7 @@ import { resolveRunSkills } from '../skillLoader';
 import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
 import { type LoadedInstruction } from '../instructionLoader';
-import { assessPromptAmbiguity, type ContextSufficiencyReport } from '../workflowPolicy';
+import { type ContextSufficiencyReport } from '../workflowPolicy';
 import { type MemoryContext } from '../memoryManager';
 import { ToolExecutor, type CodeAgentContext, type LedgerEntry } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -76,11 +76,6 @@ export async function finishPlan(
     }
   }
 
-  const ambiguity = assessPromptAmbiguity({
-    prompt,
-    context,
-    hasClarificationAnswers: Boolean(clarificationAnswers),
-  });
 
   const diskSkills = await resolveRunSkills(root, loadedInstructions);
   const ctx: CodeAgentContext = {
@@ -169,7 +164,6 @@ export async function finishPlan(
         sufficiency,
         clarificationAnswers,
         request.model,
-        ambiguity,
         memoryContext,
       ),
     );

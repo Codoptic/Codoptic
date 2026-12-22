@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ContextGraphResult } from '../contextGraphEngine';
 import {
   assessContextSufficiency,
-  buildAmbiguityClarificationGate,
+  PLAN_CLARIFICATION_GUIDANCE,
   buildRecallDirective,
   buildWorkflowKernelPrompt,
   formatWorkflowDodMarkdown,
@@ -78,14 +78,10 @@ describe('v3.2 workflow policy', () => {
   });
 
   it('keeps clarification guidance evidence-first and non-canned', () => {
-    const guidance = buildAmbiguityClarificationGate({
-      ambiguous: true,
-      score: 75,
-      reasons: ['Prompt requests a broad capability with multiple plausible designs.'],
-    });
+    const guidance = PLAN_CLARIFICATION_GUIDANCE;
 
-    expect(guidance).toContain('First read/search enough repository evidence');
-    expect(guidance).toContain('high-level product, architecture, data-model');
+    expect(guidance).toContain('First read and search enough of the repository');
+    expect(guidance).toContain('product, architecture, data-model');
     expect(guidance).not.toContain('Minimal owner change');
     expect(guidance).not.toContain('How should we verify');
   });

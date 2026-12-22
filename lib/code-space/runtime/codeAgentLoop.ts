@@ -3,7 +3,6 @@ import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } 
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
 import { RefusedWork } from './refusedWork';
-import { isOpenEndedRequest, OPEN_ENDED_HOLD, OPEN_ENDED_MAX_HOLDS } from './openEndedRequest';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
@@ -187,14 +186,8 @@ export class CodeAgentLoop {
   constructor(private readonly executor: ToolExecutor = new ToolExecutor()) {}
 
   /** Seed the thread with the system contract and the task brief. */
-  /** The user's own words, when this run starts a fresh conversation. Set by seed; an open-ended request holds the first edit once. */
-  private openEndedHoldPending = false;
-  /** How many edits an open-ended request has held so far; a cap keeps a stubborn model from wedging the run. */
-  private openEndedHolds = 0;
 
   seed(systemPrompt: string, userPrompt: string, rawRequest?: string): void {
-    this.openEndedHoldPending = rawRequest !== undefined && isOpenEndedRequest(rawRequest);
-    this.openEndedHolds = 0;
     this.refused = new RefusedWork();
     this.messages.length = 0;
     this.contextPruneCount = 0;
@@ -398,6 +391,8 @@ export class CodeAgentLoop {
   }
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
+  /** A successful completion with open task-list items was sent back once this run. */
+  private openTodosQuestioned = false;
   private reaskTurnedBack = false;
 
   /** Replace the thread with a previously exported one. */
@@ -469,7 +464,6 @@ export class CodeAgentLoop {
 
   private async continueUntilQuiescent(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     const tools = this.resolveTools(ctx, opts);
-    this.evidence.noteTask(opts.task || '');
 
     while (true) {
       if (opts.signal?.aborted) return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
@@ -822,14 +816,6 @@ export class CodeAgentLoop {
           });
           continue;
         }
-        // A terse, open-ended request: an edit is a guess, so each one is held until the model has asked (the run stops there, so a
-        // hold that is still pending means it has not). Six holds at most, so a model that never asks cannot wedge the run (QA pass 3 probe 4).
-        if (this.openEndedHoldPending && canMutateSource && EDIT_TOOLS.has(call.name)) {
-          this.openEndedHolds += 1;
-          if (this.openEndedHolds >= OPEN_ENDED_MAX_HOLDS) this.openEndedHoldPending = false;
-          toolResults.push({ toolCallId: call.id, content: OPEN_ENDED_HOLD, isError: true });
-          continue;
-        }
         if (call.name === 'attempt_completion') {
           const pendingSyntax = ctx.autonomy === 'suggest_only'
             ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent, (entry as { beforeContent?: string }).beforeContent))
@@ -879,6 +865,17 @@ export class CodeAgentLoop {
 
           // Missing success is not success: a completion must say so (GM-4).
           const success = call.input?.success === true;
+          // The model's own task list is the obligation: a successful completion with items still open is held once, so the
+          // run either finishes them or says why they were dropped (in place of a keyword check for "add tests" in the request).
+          if (success && !ctx.isSubagent && !this.openTodosQuestioned && ctx.todoBoard?.hasOpenItems()) {
+            this.openTodosQuestioned = true;
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `Cannot complete yet: your task list still has open items.\n${ctx.todoBoard.format()}\nFinish them, or mark them done or remove them with todo_write if they are finished or no longer apply, then call attempt_completion again. If one cannot be done, say why in the summary.`,
+            });
+            continue;
+          }
           if (success && canMutateSource && opts.evidenceGate !== false) {
             const unverified = await this.evidence.check(ctx.root);
             if (unverified) {

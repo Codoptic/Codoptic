@@ -11,6 +11,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
+import { TodoBoard } from '../todoBoard';
 
 // A reply with no tool call used to end every run. Models narrate their next step and stop ("Now I have a comprehensive understanding of
 // the codebase. Let me write the SPEC.md file." - re-bench r1 writer-score phase A: 13 reads, 247 s, empty SPEC.md). A keyword check on the
@@ -41,7 +42,7 @@ afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true });
 });
 
-async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall = true): Promise<{ users: string[]; summary: string | undefined; calls: number; success: boolean }> {
+async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall = true): Promise<{ users: string[]; summary: string | undefined; calls: number; success: boolean; results: string[] }> {
   await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
   let call = 0;
   mockedTurn.mockImplementation(async () => turn(script[Math.min(call++, script.length - 1)]!));
@@ -49,13 +50,14 @@ async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall 
     root: tmpDir, runId: 'run-ann', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
     emit: (_event: AgentSSEEvent) => {}, emitRuntime: async () => {},
     ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
-    registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
+    registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(), todoBoard: new TodoBoard('run-ann'),
   } as unknown as CodeAgentContext;
   const loop = new CodeAgentLoop();
   loop.seed('System contract.', 'Task: build a CLI');
   const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: 'build a CLI', requireCompletionCall });
   const users = loop.messages.filter((message) => message.role === 'user').map((message) => message.content);
-  return { users, summary: result.summary, calls: call, success: result.success };
+  const results = loop.messages.flatMap((message) => message.toolResults ?? []).map((item) => item.content);
+  return { users, summary: result.summary, calls: call, success: result.success, results };
 }
 
 const TURNED_BACK = /Your reply called no tool, so nothing was done/;
@@ -103,5 +105,24 @@ describe('a reply that calls no tool, in a mode that answers in text', () => {
     expect(users.join('\n')).not.toMatch(TURNED_BACK);
     expect(summary).toMatch(/only README/);
     expect(calls).toBe(1);
+  });
+});
+
+describe('a successful completion while the task list has open items', () => {
+  const todos = turn({ toolCalls: [{ id: 't1', name: 'todo_write', input: { todos: [{ text: 'Write SPEC.md' }, { text: 'Add tests for score.js' }] } }] });
+  const complete = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Wrote SPEC.md.' } }] });
+  const OPEN = /your task list still has open items/;
+
+  it('is held once with the open items, whatever the request said', async () => {
+    const { results, calls } = await run([todos, complete, complete]);
+    const held = results.filter((text) => OPEN.test(text));
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatch(/Add tests for score\.js/);
+  });
+
+  it('is not held when every item is done', async () => {
+    const done = turn({ toolCalls: [{ id: 't2', name: 'todo_write', input: { todos: [{ text: 'Write SPEC.md', done: true }] } }] });
+    const { results } = await run([done, complete]);
+    expect(results.some((text) => OPEN.test(text))).toBe(false);
   });
 });

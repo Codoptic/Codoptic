@@ -81,12 +81,6 @@ export function resumeLoopOptions(input: {
   return { session: input.session, budget: input.budget, signal: input.signal, spend: input.spend, mission };
 }
 
-export function requiresBrowserEvidence(prompt: string, filesChanged: string[]): boolean {
-  const haystack = `${prompt}\n${filesChanged.join('\n')}`;
-  return /\b(ui|ux|browser|preview|layout|responsive|click|scroll|screenshot|website|web app|frontend|css|tsx|jsx|page|component)\b/i.test(
-    haystack,
-  );
-}
 
 /**
  * Validation + repair + supervisor phase. Extracted from finishCode so it can be invoked both
@@ -316,8 +310,6 @@ export async function runValidationPhase(
     delegationRequired: params.delegationReport?.plan.required,
     delegationReconciled: params.delegationReport ? params.delegationReport.reconciled : true,
     implementationContract: ctx.implementationContract,
-    browserEvidenceRequired: requiresBrowserEvidence(prompt, filesChanged),
-    browserEvidenceCount: ctx.contextLedger?.list('browser').length ?? 0,
     loopOutcome: params.loopOutcome,
     passedChecks: ctx.passedChecks,
   });

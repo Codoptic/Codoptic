@@ -59,27 +59,7 @@ describe('CompletionEvidence', () => {
   });
 });
 
-describe('requested tests', () => {
-  it('holds completion once when the request asks for tests and none were written', async () => {
-    const gate = new CompletionEvidence();
-    gate.noteTask('Find out why and fix it. Check other weights, and add a regression test.');
-    gate.noteEditedPath('src/shipping.mjs');
-    expect(await gate.check('/nonexistent')).toMatch(/asks you to add tests/);
-    expect(await gate.check('/nonexistent')).toBeNull();
-  });
-
-  it('accepts once a test file was edited, and ignores requests that only run tests', async () => {
-    const wrote = new CompletionEvidence();
-    wrote.noteTask('Add tests for the parser');
-    wrote.noteEditedPath('src/parser.ts');
-    wrote.noteEditedPath('test/parser.test.ts');
-    expect(await wrote.check('/nonexistent')).toBeNull();
-    const ran = new CompletionEvidence();
-    ran.noteTask('Fix the bug and make sure the whole suite passes');
-    ran.noteEditedPath('src/a.ts');
-    expect(await ran.check('/nonexistent')).toBeNull();
-  });
-
+describe('test paths', () => {
   it('recognises test paths across conventions', () => {
     for (const file of ['test/a.mjs', 'src/__tests__/a.ts', 'a.test.ts', 'a.spec.js', 'pkg/a_test.go', 'tests/test_a.py', 'test_a.py']) expect(isTestPath(file)).toBe(true);
     for (const file of ['src/latest.ts', 'src/contest/a.ts']) expect(isTestPath(file)).toBe(false);

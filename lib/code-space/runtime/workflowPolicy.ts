@@ -130,75 +130,12 @@ export function assessContextSufficiency(input: {
   };
 }
 
-export interface PromptAmbiguityReport {
-  /** True when the request is underspecified AND the user has not already answered clarifications. */
-  ambiguous: boolean;
-  /** 0-100; higher means more ambiguous. */
-  score: number;
-  reasons: string[];
-}
-
-const VAGUE_TERMS =
-  /\b(better|improve|optimi[sz]e|enhance|clean ?up|robust|nice|modern|somehow|as needed|where it makes sense|appropriate|etc\.?|and stuff|make it work|fast(er)?|scalable|production[- ]ready)\b/i;
-const BROAD_SCOPES =
-  /\b(add (caching|auth|authentication|logging|telemetry|tests|monitoring|i18n|search|rate.?limit)|refactor|redesign|re-?architect|migrate|overhaul|rewrite)\b/i;
-const TARGET_FILE = /[\w./-]+\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|php|json|ya?ml|md|css|scss|html)\b/i;
-
 /**
- * Deterministic pre-flight ambiguity scorer (Superpowers-style brainstorming gate). When a planning
- * request is vague, names no concrete target, or bundles broad capabilities with several plausible
- * designs, the planner must ask clarifying questions before authoring a plan.
+ * When a plan should ask the user first. Always part of the planning brief: the model judges from the repository whether a
+ * decision is genuinely the user's, in place of a keyword score on the request ("improve", "refactor", short prompts).
  */
-export function assessPromptAmbiguity(input: {
-  prompt: string;
-  context: ContextGraphResult;
-  hasClarificationAnswers?: boolean;
-}): PromptAmbiguityReport {
-  const { prompt, context, hasClarificationAnswers } = input;
-  const reasons: string[] = [];
-  let score = 0;
-  const words = prompt.trim().split(/\s+/).filter(Boolean);
-
-  if (VAGUE_TERMS.test(prompt)) {
-    score += 35;
-    reasons.push('Prompt uses vague/qualitative goals without concrete acceptance criteria.');
-  }
-  if (BROAD_SCOPES.test(prompt)) {
-    score += 30;
-    reasons.push('Prompt requests a broad capability with multiple plausible designs.');
-  }
-  const hasExplicitEvidence = context.files.some(
-    (file) =>
-      hasReason(file, 'explicit_file') ||
-      hasReason(file, 'explicit_folder') ||
-      hasReason(file, 'open_tab') ||
-      hasReason(file, 'current_editor'),
-  );
-  if (!TARGET_FILE.test(prompt) && !hasExplicitEvidence) {
-    score += 25;
-    reasons.push('No concrete target file is named in the prompt or attached as context.');
-  }
-  if (words.length <= 8) {
-    score += 15;
-    reasons.push('Prompt is very short, leaving scope underspecified.');
-  }
-  if (/\band\b/i.test(prompt) && BROAD_SCOPES.test(prompt)) {
-    score += 10;
-    reasons.push('Prompt bundles multiple changes that may need independent decisions.');
-  }
-
-  score = Math.max(0, Math.min(100, score));
-  return { ambiguous: !hasClarificationAnswers && score >= 50, score, reasons: unique(reasons) };
-}
-
-export function buildAmbiguityClarificationGate(report: PromptAmbiguityReport): string {
-  return [
-    'PLAN CLARIFICATION GUIDANCE: repository evidence suggests there may be unresolved user intent or architecture choices.',
-    ...report.reasons.map((reason) => `- ${reason}`),
-    '',
-    'First read/search enough repository evidence to understand the actual implementation surface. Then ask 1-3 LLM-authored multiple-choice questions only if a high-level product, architecture, data-model, migration, compatibility, or safety decision remains genuinely user-owned. Do not ask generic questions about patch depth, implementation approach labels, test strictness, or anything the agent can choose optimally from repository conventions.',
-  ].join('\n');
-}
+export const PLAN_CLARIFICATION_GUIDANCE =
+  'First read and search enough of the repository to understand the implementation surface. Then ask 1-3 multiple-choice questions with ask_clarifying_questions only if a product, architecture, data-model, migration, compatibility or safety decision is genuinely the user\'s to make. Do not ask about patch depth, implementation approach, test strictness, or anything you can choose well from the repository\'s own conventions.';
 
 export function formatContextSufficiencyMarkdown(report: ContextSufficiencyReport): string {
   const lines = [
