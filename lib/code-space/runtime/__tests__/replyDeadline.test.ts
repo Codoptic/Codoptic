@@ -43,14 +43,14 @@ function context(): CodeAgentContext {
   } as unknown as CodeAgentContext;
 }
 
-async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string; contentRequired?: boolean; system?: string }> {
-  let seen: { maxTokens?: number; createFiles?: string; contentRequired?: boolean; system?: string } = {};
+async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string; contentRequired?: boolean; contentOffered?: boolean; system?: string }> {
+  let seen: { maxTokens?: number; createFiles?: string; contentRequired?: boolean; contentOffered?: boolean; system?: string } = {};
   vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
     const tools = args[2] as ToolSpec[];
     const messages = args[1] as Array<{ role: string; content: string }>;
     const createFiles = tools.find((spec) => spec.name === 'create_files');
-    const items = (createFiles?.inputSchema as { properties?: { files?: { items?: { required?: string[] } } } } | undefined)?.properties?.files?.items;
-    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: createFiles?.description, contentRequired: items?.required?.includes('content'), system: messages.find((message) => message.role === 'system')?.content };
+    const items = (createFiles?.inputSchema as { properties?: { files?: { items?: { required?: string[]; properties?: Record<string, unknown> } } } } | undefined)?.properties?.files?.items;
+    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: createFiles?.description, contentRequired: items?.required?.includes('content'), contentOffered: Boolean(items?.properties && 'content' in items.properties), system: messages.find((message) => message.role === 'system')?.content };
     return turn({ stopReason: 'end_turn', text: 'done' });
   });
   const loop = new CodeAgentLoop();
@@ -64,8 +64,10 @@ describe('a provider whose gateway ends requests after a fixed time', () => {
     const seen = await firstRequest('freerouter');
     // 60 tokens a second (assumed before any reply is measured) for 265 s, with a fifth kept in hand.
     expect(seen.maxTokens).toBe(Math.floor(60 * 265 * 0.8));
-    expect(seen.createFiles).toMatch(/leave content out for any file longer than a few lines/);
+    expect(seen.createFiles).toMatch(/their text follows as your next replies/);
     expect(seen.contentRequired).toBe(false);
+    // Not offered at all (re-bench sys19: an optional content field was still filled with the whole spec, twice).
+    expect(seen.contentOffered).toBe(false);
     // Said once in the system message too: the description alone did not stop whole-spec replies (re-bench sys8).
     expect(seen.system?.match(/Reply size on this connection/g)).toHaveLength(1);
     expect(seen.system).toMatch(/Write files with create_files without content/);
@@ -76,6 +78,7 @@ describe('a provider whose gateway ends requests after a fixed time', () => {
     expect(seen.maxTokens).toBeUndefined();
     expect(seen.createFiles).toMatch(/over about 60 KB\)/);
     expect(seen.contentRequired).toBe(true);
+    expect(seen.contentOffered).toBe(true);
     expect(seen.system).not.toMatch(/Reply size on this connection/);
   });
 

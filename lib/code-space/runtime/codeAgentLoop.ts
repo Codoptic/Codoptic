@@ -1558,7 +1558,7 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
   return {
     ...spec,
     description:
-      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. On this connection a reply is ended after a few minutes and a tool call cut off there is lost whole, so leave content out for any file longer than a few lines: list the files (path and reason) and write their text as your next replies, in plain text with no tool call and no code fence, in the order listed, ending each file with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line. Put content in the call only for a file of a few lines. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
+      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. List the files (path and reason); their text follows as your next replies, in plain text with no tool call and no code fence, in the order listed, each file ending with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line, so nothing is lost. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
     inputSchema: {
       ...schema,
       properties: {
@@ -1567,7 +1567,11 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
           ...schema.properties.files,
           items: {
             ...items,
-            properties: { ...items.properties, content: { type: 'string', description: 'Only for a file of a few lines. Leave it out otherwise: the file\'s text then follows as your next replies.' } },
+            // No content field: on this connection the gateway sends a tool call only once it is complete, so a file inside one
+            // that runs past the reply's time is lost whole. Re-bench sys19: with content optional and the description asking for
+            // it to be left out, the model still put the whole spec in the call twice, about 200 s each; one was cut off, the
+            // other arrived malformed. Content that does arrive in a call is still written.
+            properties: Object.fromEntries(Object.entries(items.properties).filter(([name]) => name !== 'content')),
             required: items.required.filter((name) => name !== 'content'),
           },
         },
@@ -1576,7 +1580,6 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
   };
 }
 
-/** A path from the project root with a file name, as the first line of a plain-text file reply names it: no spaces, no leading slash, no `..`. */
 /** The one plain relative file path a short reply names among other words, if exactly one. */
 function onlyPathIn(text: string): string | undefined {
   const found = pathsNamedIn(text);
@@ -1599,6 +1602,7 @@ function writtenFileStartingWith(ctx: CodeAgentContext, line: string): string | 
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** A path from the project root with a file name, as the first line of a plain-text file reply names it: no spaces, no leading slash, no `..`. */
 function isPlainRelativePath(value: string): boolean {
   // A file name with an extension, or a name inside a folder: a bare word ("Hmm.", "Done") is not taken for a file.
   const name = value.split('/').at(-1) ?? '';
