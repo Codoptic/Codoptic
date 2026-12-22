@@ -44,8 +44,8 @@ export function buildCleanCriticPrompt(input: {
 export const CRITIC_SHARD_CHARS = 24_000;
 /** Parts one change is reviewed in, at most: a larger change gets larger parts. */
 export const CRITIC_MAX_PARTS = 12;
-/** Critics that run at once. */
-export const CRITIC_PARALLEL = 4;
+/** Critics that run at once: each takes minutes on a remote model, so parts in waves multiply the wait. */
+export const CRITIC_PARALLEL = 6;
 /** Turns and reads a critic of one part gets: enough to open the document a file implements. */
 export const CRITIC_PART_MAX_TURNS = 8;
 export const CRITIC_PART_MAX_TOOL_CALLS = 12;
@@ -110,8 +110,11 @@ export const FACT_CHECK_MAX_TOOL_CALLS = 60;
 
 /** The most document text one fact-checker is given: a 73 KB spec checked by one reader was sampled, not checked (re-bench sys8). */
 export const FACT_CHECK_SHARD_CHARS = 14_000;
-/** Fact-checkers that run at once. */
-export const FACT_CHECK_PARALLEL = 4;
+/**
+ * Fact-checkers that run at once. Four made an 81 KB spec's seven parts run in two waves of 10 to 20 minutes each
+ * (re-bench sys13: 40 minutes of checking after 8 minutes of writing); eight check a spec of that size in one.
+ */
+export const FACT_CHECK_PARALLEL = 8;
 
 export interface FactCheckShard {
   path: string;
