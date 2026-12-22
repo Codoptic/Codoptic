@@ -174,13 +174,13 @@ describe('executeFreeRouterTool configuration gate', () => {
     },
   );
 
-  it('does not require a key for semantic_search (keyword fallback)', async () => {
+  it('does not require a key for semantic_search (keyword order)', async () => {
     delete process.env.FREE_ROUTER_API_KEY;
     resetKeyPools();
     await seedRepo();
     const result = await run('semantic_search', { query: 'session token refresh' });
     expect(result.isError).toBeFalsy();
-    expect(result.content).toContain('keyword fallback (FreeRouter not configured)');
+    expect(result.content).toContain('keyword order (FreeRouter not configured)');
   });
 
   it('reports an unknown tool name as a recoverable error', async () => {
@@ -436,7 +436,7 @@ describe('semantic_search', () => {
     await seedRepo();
     const result = await run('semantic_search', { query: 'where are session tokens refreshed', topK: 8 });
     expect(result.isError).toBeFalsy();
-    expect(result.content).toMatch(/^semantic_search \(keyword fallback \(FreeRouter not configured\), 2 candidate chunks\)/);
+    expect(result.content).toMatch(/^semantic_search \(keyword order \(FreeRouter not configured\), 2 candidate chunks\)/);
     expect(result.content).toContain('src/auth/session.ts:1-');
     expect(result.content).toContain('docs/guide.md:1-');
     expect(result.content).toMatch(/score \d+\.\d{3}\)/);
@@ -494,12 +494,25 @@ describe('semantic_search', () => {
     expect(result.content.match(/^### /gm)?.length).toBe(1);
   });
 
-  it('falls back to keyword ranking when the reranker fails, with the reason', async () => {
+  it('ranks by dense embeddings when the reranker fails, most similar chunk first', async () => {
+    await seedRepo();
+    stubFetch((url, init) => {
+      if (url.endsWith('/rerank')) return new Response('upstream down', { status: 400 });
+      const input = (JSON.parse(String(init.body)) as { input: string[] }).input;
+      // Query and the guide share a direction; the session file points elsewhere.
+      return json({ data: input.map((text, index) => ({ index, embedding: index === 0 || text.startsWith('docs/') ? [1, 0] : [0, 1] })) });
+    });
+    const result = await run('semantic_search', { query: 'session tokens' });
+    expect(result.content).toMatch(/^semantic_search \(dense embeddings \(rerank: /);
+    expect(result.content.split('###')[1]).toContain('docs/guide.md');
+  });
+
+  it('falls back to keyword order when both rerank and embeddings fail, with the reasons', async () => {
     await seedRepo();
     stubFetch(() => new Response('upstream down', { status: 500 }));
     const result = await run('semantic_search', { query: 'session tokens' });
     expect(result.isError).toBeFalsy();
-    expect(result.content).toMatch(/^semantic_search \(keyword fallback \(500/);
+    expect(result.content).toMatch(/^semantic_search \(keyword order \(rerank: .*; embeddings: /);
   });
 });
 

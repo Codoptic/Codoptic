@@ -1,6 +1,6 @@
 /**
  * Agent tools backed by FreeRouter services: web search, page extraction, deep
- * research, semantic code search (keyword recall + NVIDIA rerank), image analysis,
+ * research, semantic code search (keyword recall, ranked by NVIDIA rerank or dense embeddings), image analysis,
  * document OCR, image generation, and calibrated decisions.
  *
  * Kept out of toolExecutor.ts so the executor stays a dispatcher. The executor passes
@@ -18,6 +18,7 @@ import {
   generateImage,
   IMAGE_MODELS,
   ocrDocument,
+  embed,
   rerank,
   webSearch,
   type SearchModel,
@@ -263,6 +264,73 @@ function semanticScanBudgetMs(): number {
 }
 const STOP_WORDS = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'is', 'are', 'where', 'what', 'how', 'which', 'does', 'do', 'for', 'with', 'that', 'this', 'it', 'be', 'on', 'by', 'from', 'when', 'who', 'why', 'get', 'set']);
 
+type Candidate = { path: string; start: number; text: string; score: number };
+
+/** How long the neural reranker may take before dense embeddings rank instead (NIM rerank hung for 120 s on 22 Dec 2026). */
+const RERANK_DEADLINE_MS = 15_000;
+
+function deadlineSignal(parent: AbortSignal | undefined, ms: number): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return parent ? AbortSignal.any([parent, timeout]) : timeout;
+}
+
+function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    dot += a[i]! * b[i]!;
+    na += a[i]! * a[i]!;
+    nb += b[i]! * b[i]!;
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/**
+ * Rank recalled chunks by meaning: the neural reranker first, then dense embeddings (query against each chunk), and
+ * keyword order only when neither service answers. Each step has its own deadline, so a stalled service costs
+ * seconds, not minutes, and the result names the method that ranked it.
+ */
+async function rankCandidates(
+  query: string,
+  pool: Candidate[],
+  topK: number,
+  termCount: number,
+  opts: Opts,
+): Promise<{ ranked: Array<{ c: Candidate; score: number }>; method: string }> {
+  const docs = pool.map((c) => `${c.path}:${c.start}\n${c.text}`);
+  const failures: string[] = [];
+  if (freeRouterConfigured()) {
+    // One deadline for the whole step, not per key: a hung upstream would otherwise cost the deadline once per key.
+    let signal = deadlineSignal(opts.signal, RERANK_DEADLINE_MS);
+    try {
+      const results = await rerank({ query, documents: docs, topN: topK }, { ...opts, signal, timeoutMs: RERANK_DEADLINE_MS });
+      return { ranked: results.map((r) => ({ c: pool[r.index]!, score: r.relevance_score })), method: 'neural rerank' };
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+      failures.push(`rerank: ${signal.aborted ? `no answer in ${Math.round(RERANK_DEADLINE_MS / 1000)} s` : describeError(err).slice(0, 50)}`);
+    }
+    signal = deadlineSignal(opts.signal, 30_000);
+    try {
+      const vectors = await embed({ input: [query, ...docs.slice(0, 63).map((d) => d.slice(0, 8_000))] }, { ...opts, signal, timeoutMs: 30_000 });
+      const [q, ...rest] = vectors;
+      if (q && rest.length) {
+        const ranked = rest.map((v, i) => ({ c: pool[i]!, score: cosine(q, v) })).sort((x, y) => y.score - x.score);
+        return { ranked, method: `dense embeddings${failures.length ? ` (${failures[0]})` : ''}` };
+      }
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+      failures.push(`embeddings: ${signal.aborted ? `no answer in ${Math.round(30_000 / 1000)} s` : describeError(err).slice(0, 50)}`);
+    }
+  } else {
+    failures.push('FreeRouter not configured');
+  }
+  return {
+    ranked: pool.slice(0, topK).map((c) => ({ c, score: c.score / Math.max(1, termCount) })),
+    method: `keyword order (${failures.join('; ')})`,
+  };
+}
+
 async function runSemanticSearch(call: ToolCall, ctx: CodeAgentContext, opts: Opts): Promise<ToolExecutionResult> {
   const query = str(call.input.query).trim();
   if (!query) return { content: 'semantic_search requires "query".', isError: true, recoverable: true };
@@ -321,17 +389,7 @@ async function runSemanticSearch(call: ToolCall, ctx: CodeAgentContext, opts: Op
   if (!candidates.length) return { content: `No code matched any term of "${query}". Try search_text with a specific identifier.${cutOff ? `\n${cutOff.trim()}` : ''}` };
   candidates.sort((a, b) => b.score - a.score);
   const pool = candidates.slice(0, 60);
-  let ranked: Array<{ c: (typeof pool)[number]; score: number }>;
-  let method = 'neural rerank';
-  try {
-    if (!freeRouterConfigured()) throw new Error('FreeRouter not configured');
-    const results = await rerank({ query, documents: pool.map((c) => `${c.path}:${c.start}\n${c.text}`), topN: topK }, opts);
-    ranked = results.map((r) => ({ c: pool[r.index]!, score: r.relevance_score }));
-  } catch (err) {
-    if ((err as { name?: string }).name === 'AbortError') throw err;
-    method = `keyword fallback (${describeError(err).slice(0, 60)})`;
-    ranked = pool.slice(0, topK).map((c) => ({ c, score: c.score / Math.max(1, terms.length) }));
-  }
+  const { ranked, method } = await rankCandidates(query, pool, topK, terms.length, opts);
   const out = ranked
     .slice(0, topK)
     .map(({ c, score }) => {

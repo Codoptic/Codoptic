@@ -29,8 +29,8 @@ describe('contextWindowForModel', () => {
   });
 
   it('returns a safe default for unknown models', () => {
-    expect(contextWindowForModel('unknown-model')).toBe(32_000);
-    expect(contextWindowForModel('')).toBe(32_000);
+    expect(contextWindowForModel('unknown-model')).toBe(128_000);
+    expect(contextWindowForModel('')).toBe(128_000);
   });
 
   it('matches case-insensitively', () => {
@@ -206,9 +206,12 @@ describe('context window registry (audit C3/C5)', () => {
     expect(contextWindowForModel('groq/openai/gpt-oss-120b', {})).toBe(128_000);
   });
 
-  it('does not guess for an unknown model, and honours an operator override', async () => {
+  it('uses catalogued windows for 2026 models and aliases, and honours an operator override', async () => {
     const { contextWindowForModel } = await import('../contextWindowManager');
-    expect(contextWindowForModel('fr-code', {})).toBe(32_000);
+    expect(contextWindowForModel('fr-code', {})).toBe(256_000);
+    expect(contextWindowForModel('nvidia/nvidia/nemotron-3-ultra-550b-a55b', {})).toBe(1_000_000);
+    expect(contextWindowForModel('google/gemini-3.6-flash', {})).toBe(1_048_576);
+    expect(contextWindowForModel('mystery-2027-model', {})).toBe(128_000);
     expect(contextWindowForModel('fr-code', { CODE_SPACE_CONTEXT_WINDOW: '131072' })).toBe(131_072);
   });
 
@@ -222,11 +225,13 @@ describe('context window registry (audit C3/C5)', () => {
     resetLearnedContextWindows();
   });
 
-  it('sets the compaction threshold from the window, never above 100k', async () => {
-    const { compactThresholdTokens } = await import('../compactionEngine');
-    // Below the hard clip, so compaction fires before the clip does (audit H3). At 32k the clip is 16,800.
-    expect(compactThresholdTokens({}, 'fr-code')).toBe(Math.floor(16_800 * 0.8));
-    expect(compactThresholdTokens({}, 'gpt-4.1')).toBe(100_000);
+  it('sets the compaction threshold from the window, using most of it, below the hard clip', async () => {
+    const { compactThresholdTokens, hardContextLimitTokens } = await import('../compactionEngine');
+    // 85% of the window less the reply reserve, but always below the hard clip so compaction fires first (audit H3).
+    expect(compactThresholdTokens({}, 'fr-code')).toBe(Math.min(Math.floor(256_000 * 0.85) - 4_096, Math.floor(hardContextLimitTokens('fr-code', {}) * 0.9)));
+    expect(compactThresholdTokens({}, 'fr-code')).toBeGreaterThan(190_000);
+    expect(compactThresholdTokens({}, 'nvidia/nemotron-3-ultra-550b-a55b')).toBeGreaterThan(780_000);
+    expect(compactThresholdTokens({}, 'gpt-4.1')).toBeLessThan(hardContextLimitTokens('gpt-4.1', {}));
     expect(compactThresholdTokens({ CODE_SPACE_COMPACT_TOKENS: '50000' }, 'fr-code')).toBe(50_000);
     expect(compactThresholdTokens({})).toBe(100_000);
   });

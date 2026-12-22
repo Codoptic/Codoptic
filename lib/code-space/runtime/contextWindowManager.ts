@@ -57,13 +57,42 @@ const CONTEXT_WINDOW_ENTRIES: ReadonlyArray<readonly [string, number]> = [
   ['llama-3', 8_192],
   ['llama', 8_192],
   ['deepseek', 64_000],
+  // 2026 families, sizes from FreeRouter's probed catalog (free-router src/lib/models/catalog.ts) and Prophet NIM.md.
+  ['nemotron-3-ultra', 1_000_000],
+  ['nemotron-3.5-super', 1_000_000],
+  ['nemotron-3.5-lightning', 1_000_000],
+  ['nemotron-3-nano-omni', 256_000],
+  ['nemotron-3.5-bolt', 128_000],
+  ['laguna', 262_144],
+  ['gemini-3', 1_048_576],
+  ['gemini-flash-lite-latest', 1_048_576],
+  ['gemma-4', 262_144],
+  ['glm-5', 1_048_576],
+  ['deepseek-v4', 1_048_576],
+  ['minimax-m3', 262_144],
+  ['ministral', 262_144],
+  ['mistral-small-26', 262_144],
+  ['north-mini-code', 256_000],
+  ['dots-3', 512_000],
+  ['step-5', 1_000_000],
+  ['matilda', 128_000],
+  // FreeRouter aliases: the smallest window among the models each alias routes to, so any upstream fits.
+  ['fr-code', 256_000],
+  ['fr-vision', 262_144],
+  ['fr-quality', 128_000],
+  ['fr-fast', 128_000],
+  ['fr-auto', 128_000],
 ];
 const CONTEXT_WINDOWS = [...CONTEXT_WINDOW_ENTRIES].sort((a, b) => b[0].length - a[0].length);
 
 /** Limits reported by providers in their own overflow errors, keyed by lower-case model id. */
 const learnedWindows = new Map<string, number>();
 
-const SAFE_DEFAULT_CONTEXT_WINDOW = 32_000;
+/**
+ * For a model not listed above. Current hosted chat models have at least 128k; a smaller model's own overflow
+ * error teaches its real limit (learnContextWindow) on the first oversized request.
+ */
+const SAFE_DEFAULT_CONTEXT_WINDOW = 128_000;
 
 const OUTPUT_RESERVE = 4_096;
 const OVERHEAD_RESERVE = 3_000;

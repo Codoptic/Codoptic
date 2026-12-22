@@ -183,7 +183,8 @@ export async function rerank(
   opts: FreeRouterCallOptions = {},
 ): Promise<RerankResult[]> {
   if (!req.documents.length) return [];
-  const documents = req.documents.slice(0, 100).map((d) => d.slice(0, 30_000) || ' ');
+  // FreeRouter rejects blank passages (400), and indices must stay aligned with the caller's list.
+  const documents = req.documents.slice(0, 100).map((d) => (d.trim() ? d.slice(0, 30_000) : '(empty)'));
   // Keep the combined body under FreeRouter's 256,000-character rerank limit.
   let total = req.query.length;
   const bounded: string[] = [];

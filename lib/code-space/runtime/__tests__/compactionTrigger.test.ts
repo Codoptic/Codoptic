@@ -12,9 +12,9 @@ describe('compaction fires before the hard clip (audit H3)', () => {
     expect(trigger).toBeLessThan(clip);
   });
 
-  it('keeps large-window models at the existing 100k trigger', () => {
+  it('lets a 200k-window model use most of its window before compacting', () => {
     const env = {} as Record<string, string | undefined>;
-    expect(compactThresholdTokens(env, 'claude-sonnet-5-5')).toBe(100_000);
+    expect(compactThresholdTokens(env, 'claude-sonnet-5-5')).toBe(Math.floor((Math.floor(200_000 * 0.9) - 12_000) * 0.9));
   });
 });
 

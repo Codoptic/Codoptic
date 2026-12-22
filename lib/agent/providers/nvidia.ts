@@ -2,8 +2,30 @@ import type { ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 
 export const NVIDIA_NIM_DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
-// Nemotron 3 Ultra was the default until 20 Dec 2026, when NIM started answering DEGRADED for it.
-export const NVIDIA_NIM_DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+/**
+ * Nemotron 3 Ultra 550B (1M context, 65k output) is the primary, as in Prophet's measured NIM ranking. Its NIM
+ * deployment goes down at times (404 "Function ... Not found" or DEGRADED on every key, 20 and 22 Dec 2026); the key
+ * pool then skips it for a few minutes and the ladder below answers instead of the run failing.
+ */
+export const NVIDIA_NIM_DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
+
+/**
+ * Prophet's ranked NIM chat ladder (NIM.md, measured Dec 2026): Ultra, then Super VL (1M context, 131k output), then
+ * Nano Omni reasoning (256k), then Lightning (fast). NVIDIA_NIM_MODEL_LADDER (comma list) replaces it.
+ */
+export const NVIDIA_NIM_MODEL_LADDER = [
+  'nvidia/nemotron-3-ultra-550b-a55b',
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+  'nvidia/nemotron-3.5-lightning-30b-a3b',
+];
+
+export function nimModelLadder(model: string, env: Record<string, string | undefined> = process.env): string[] {
+  const configured = env.NVIDIA_NIM_MODEL_LADDER?.split(',').map((m) => m.trim()).filter(Boolean);
+  const ladder = configured?.length ? configured : NVIDIA_NIM_MODEL_LADDER;
+  // A model off the ladder (a pinned or vision model) is tried first, then the ladder.
+  return [model, ...ladder];
+}
 
 /**
  * NVIDIA NIM hosted API (OpenAI Chat Completions shape). Keys rotate across
@@ -21,6 +43,7 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
       // Data events only. Live probes: healthy streams start in 2-8s; stalls send nothing at all.
       streamIdleTimeoutMs: 90_000,
       minOutputTokens: 2048,
+      modelLadder: (model) => nimModelLadder(model),
     });
   }
 }

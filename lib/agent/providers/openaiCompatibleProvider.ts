@@ -43,6 +43,17 @@ export interface CompatProviderOptions {
    * finish_reason=length when the cap is small.
    */
   minOutputTokens?: number;
+  /**
+   * Models to try, in order, for a requested model. A model that every key answers 404 for (not served, or not
+   * entitled on any of the configured accounts) moves the call to the next one. Default: the requested model only.
+   */
+  modelLadder?: (model: string) => string[];
+}
+
+/** The call failed because no configured account can call this model, so a different model may still answer. */
+function isModelRefusal(err: unknown): boolean {
+  const e = err as { status?: number; code?: string } | undefined;
+  return e?.code === 'model_not_entitled' || e?.status === 404;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
@@ -79,6 +90,27 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return Math.max(resolved, this.options.minOutputTokens ?? 0);
   }
 
+  /** The ladder for `model`, deduplicated, requested model first. */
+  protected modelsFor(model: string): string[] {
+    const ladder = this.options.modelLadder?.(model) ?? [model];
+    return Array.from(new Set([model, ...ladder].map((m) => m.trim()).filter(Boolean)));
+  }
+
+  /** Run `fn` per model on the ladder until one is not refused. */
+  private async onLadder<T>(model: string, fn: (model: string) => Promise<T>): Promise<T> {
+    const models = this.modelsFor(model);
+    let lastError: unknown;
+    for (const [i, candidate] of models.entries()) {
+      try {
+        return await fn(candidate);
+      } catch (err) {
+        lastError = err;
+        if (i === models.length - 1 || !isModelRefusal(err)) throw err;
+      }
+    }
+    throw lastError;
+  }
+
   async validate(model: string): Promise<ValidationResult> {
     try {
       await this.chat({ model, messages: [{ role: 'user', content: 'Reply with the single word: ok' }], maxTokens: 64 });
@@ -90,6 +122,10 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   async chat(params: ChatParams): Promise<string> {
+    return this.onLadder(params.model, (model) => this.chatOnce({ ...params, model }));
+  }
+
+  private async chatOnce(params: ChatParams): Promise<string> {
     const body: Record<string, unknown> = {
       model: params.model,
       messages: params.messages.map((m) => ({ role: m.role === 'tool' ? 'user' : m.role, content: m.content })),
@@ -108,18 +144,40 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
-    return parseOpenAIToolResponse((await this.postJson(this.toolBody(params, false), params.signal)) as Parameters<typeof parseOpenAIToolResponse>[0]);
+    return this.onLadder(params.model, async (model) =>
+      parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal)) as Parameters<typeof parseOpenAIToolResponse>[0]),
+    );
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
+    const models = this.modelsFor(params.model);
+    for (const [i, model] of models.entries()) {
+      try {
+        yield* this.streamOnce({ ...params, model });
+        return;
+      } catch (err) {
+        if (i === models.length - 1 || !isModelRefusal(err) || (err as { emitted?: boolean }).emitted) throw err;
+        yield { type: 'status', message: `${this.id} cannot serve ${model} on any configured key; trying ${models[i + 1]}.` };
+      }
+    }
+  }
+
+  private async *streamOnce(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
     const body = this.toolBody(params, true);
+    const model = params.model;
     const tried = new Set<number>();
     let lastError: unknown;
     // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
     // so a stream that timed out before sending anything gets one more try even with a single key.
     let stallRetries = 1;
     while (tried.size < Math.max(1, this.pool.size)) {
-      const lease = await this.acquire(params.signal, tried);
+      let lease: KeyLease;
+      try {
+        lease = await this.acquire(params.signal, tried, model);
+      } catch (err) {
+        // Every remaining key was refused for this model: report the upstream answer, not the pool's.
+        throw lastError && (err as { status?: number }).status === 404 ? lastError : err;
+      }
       tried.add(lease.slot);
       let emitted = false;
       try {
@@ -134,7 +192,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
         lease.release({ error: err });
         lastError = err;
         // Once text or tool deltas reached the caller, a retry would splice two answers.
-        if (emitted || !isRotatableFailure(err)) throw err;
+        if (emitted) {
+          if (err && typeof err === 'object') (err as { emitted?: boolean }).emitted = true;
+          throw err;
+        }
+        if (!isRotatableFailure(err, { model })) throw err;
         if ((err as { timedOut?: boolean }).timedOut) {
           // A stall is the model's, not the key's: rotating through every key waited the full idle
           // limit per key (~14 minutes for one turn in live probes). Retry once, on another key when
@@ -151,7 +213,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
           message:
             (err as { status?: number }).status === 401
               ? `${label} was rejected as invalid (${shortError(err)}); it is skipped from now on, so replace or remove it. Trying the next key.`
-              : `${label} failed (${shortError(err)}); rotating.`,
+              : (err as { status?: number }).status === 404
+                ? `${label} cannot call ${model}; trying the next key.`
+                : `${label} failed (${shortError(err)}); rotating.`,
         };
       }
     }
@@ -178,13 +242,13 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return body;
   }
 
-  private async acquire(signal: AbortSignal | undefined, exclude: Set<number>): Promise<KeyLease> {
+  private async acquire(signal: AbortSignal | undefined, exclude: Set<number>, model?: string): Promise<KeyLease> {
     if (!this.pool.size) {
       const err = new Error(`No API key configured for ${this.id}.`) as Error & { status: number };
       err.status = 401;
       throw err;
     }
-    return this.pool.acquire({ signal, exclude });
+    return this.pool.acquire({ signal, exclude, model });
   }
 
   protected async postJson(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
@@ -199,7 +263,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
         const res = await this.fetchWithKey(key, body, signal, false);
         return res.json();
       },
-      { signal },
+      { signal, model: typeof body.model === 'string' ? body.model : undefined },
     );
   }
 

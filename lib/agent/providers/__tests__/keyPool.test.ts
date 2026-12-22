@@ -160,3 +160,42 @@ describe('KeyPool.reconcile', () => {
     expect(new Set([a.key, b.key])).toEqual(new Set(['k1', 'k2']));
   });
 });
+
+describe('per-key model entitlement (NIM "Function not found for account")', () => {
+  it('skips a key for a model it answered 404 for, keeps it for other models, and rotates to an entitled key', async () => {
+    const pool = new KeyPool('nim-test', ['k1', 'k2', 'k3']);
+    const calls: string[] = [];
+    const result = await withKeyRotation(
+      pool,
+      async (key) => {
+        calls.push(key);
+        if (key !== 'k3') throw httpError(404);
+        return 'ultra-ok';
+      },
+      { model: 'ultra' },
+    );
+    expect(result).toBe('ultra-ok');
+    expect(calls).toEqual(['k1', 'k2', 'k3']);
+    expect(pool.entitledSlots('ultra')).toEqual([3]);
+    expect(pool.entitledSlots('super')).toEqual([1, 2, 3]);
+    // The next call for the same model goes straight to the entitled key.
+    const second: string[] = [];
+    await withKeyRotation(pool, async (key) => (second.push(key), 'ok'), { model: 'ultra' });
+    expect(second).toEqual(['k3']);
+  });
+
+  it('reports the model as unavailable (404, not retried on other keys) when no key can call it', async () => {
+    const pool = new KeyPool('nim-test', ['k1', 'k2']);
+    await expect(withKeyRotation(pool, async () => Promise.reject(httpError(404)), { model: 'ultra' })).rejects.toMatchObject({ status: 404 });
+    const err = await pool.acquire({ model: 'ultra' }).catch((e) => e);
+    expect(err).toBeInstanceOf(KeyPoolExhaustedError);
+    expect(err).toMatchObject({ status: 404, code: 'model_not_entitled' });
+  });
+
+  it('without a model, a 404 is still a caller error and is not rotated', async () => {
+    const pool = new KeyPool('fr-test', ['k1', 'k2']);
+    const calls: string[] = [];
+    await expect(withKeyRotation(pool, async (key) => (calls.push(key), Promise.reject(httpError(404))))).rejects.toMatchObject({ status: 404 });
+    expect(calls).toEqual(['k1']);
+  });
+});

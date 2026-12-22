@@ -83,7 +83,7 @@ describe('FallbackProvider rescue model', () => {
       if (p.model === PINNED) throw refused();
       throw Object.assign(new Error('503 busy'), { status: 503 });
     }, fallbackChat);
-    await expect(c.chat({ model: PINNED, messages: [] })).resolves.toBe('nim-nvidia/nemotron-3.5-super-vl-120b-a12b');
+    await expect(c.chat({ model: PINNED, messages: [] })).resolves.toBe('nim-nvidia/nemotron-3-ultra-550b-a55b');
     expect(fallbackChat).toHaveBeenCalledTimes(1);
   });
 

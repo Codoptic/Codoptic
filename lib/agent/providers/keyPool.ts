@@ -11,7 +11,12 @@
  * - 403            → slot benched for 10 minutes (scope or model not allowed on that key).
  * - 429            → slot benched for Retry-After (default 15 s, capped at 5 minutes).
  * - 5xx / network  → slot benched for 10 seconds.
- * - 400/404/413/422 → caller error; returned at once, other keys would fail the same way.
+ * - 404 with a model → that key cannot call that model now (NIM: "Function ... Not found for account", either
+ *                    an account without the model or the model's deployment being down). The pair (key, model)
+ *                    is skipped for 5 minutes and the next key is tried; the key stays healthy for other models.
+ *                    When every key refused the model it is reported unavailable (status 404), so the caller
+ *                    moves down its model ladder.
+ * - 400/413/422    → caller error; returned at once, other keys would fail the same way.
  *
  * Gateways such as FreeRouter reject bursts per key ("Too many concurrent or recent
  * requests for this key"), so every slot also has an in-flight cap; extra callers wait
@@ -44,6 +49,12 @@ export type PoolId = keyof typeof POOL_PREFIXES;
 
 const MAX_SLOT_INDEX = 32;
 const INVALID_MS = 30 * 60_000;
+/**
+ * How long a key is skipped for a model it answered 404 for. Short on purpose: NIM also answers 404 "Function not
+ * found" while a model's deployment is down (measured 22 Dec 2026: Ultra 404 on every key in the morning, 200 on
+ * every key an hour later), so a long block would outlast the outage.
+ */
+const MODEL_BLOCK_MS = 5 * 60_000;
 const INVALID_CAP_MS = 24 * 60 * 60_000;
 /** A stored rejection is forgotten this long after its wait ended without the key being rejected again. */
 const HEALTH_RETENTION_MS = 7 * 24 * 60 * 60_000;
@@ -135,6 +146,8 @@ interface Slot {
   benchedUntil: number;
   inFlight: number;
   lastError?: string;
+  /** Models this key's account cannot call (404), with when to try again. */
+  modelBlocks: Map<string, number>;
 }
 
 export interface KeyLease {
@@ -165,7 +178,7 @@ export interface PoolSlotSnapshot {
 export class KeyPoolExhaustedError extends Error implements RetryError {
   status: number;
   retryAfterMs?: number;
-  code = 'key_pool_exhausted';
+  code: string = 'key_pool_exhausted';
   constructor(message: string, status: number, retryAfterMs?: number) {
     super(message);
     this.name = 'KeyPoolExhaustedError';
@@ -233,13 +246,22 @@ export class KeyPool {
    * Wait for a usable slot. Throws KeyPoolExhaustedError when no key is configured or
    * every key is invalid (status 401), or when `maxWaitMs` passes (status 429).
    */
-  async acquire(opts: { signal?: AbortSignal; maxWaitMs?: number; exclude?: Set<number> } = {}): Promise<KeyLease> {
+  async acquire(opts: { signal?: AbortSignal; maxWaitMs?: number; exclude?: Set<number>; model?: string } = {}): Promise<KeyLease> {
     if (!this.slots.length) throw new KeyPoolExhaustedError(`No API keys configured for ${this.id}.`, 401);
     const deadline = Date.now() + (opts.maxWaitMs ?? 120_000);
+    const model = opts.model?.trim() || undefined;
     for (;;) {
       if (opts.signal?.aborted) throw abortError();
       const now = Date.now();
-      const usable = this.slots.filter((s) => s.invalidUntil <= now && !opts.exclude?.has(s.index));
+      const usable = this.slots.filter((s) => s.invalidUntil <= now && !opts.exclude?.has(s.index) && !blockedFor(s, model, now));
+      if (!usable.length && model && this.slots.some((s) => s.invalidUntil <= now && !opts.exclude?.has(s.index))) {
+        const err = new KeyPoolExhaustedError(
+          `No ${this.id} key can call ${model}: every key's account answered 404 for it. Use another model.`,
+          404,
+        );
+        err.code = 'model_not_entitled';
+        throw err;
+      }
       if (!usable.length) {
         const any = this.slots.some((s) => s.invalidUntil <= now);
         const detail = this.slots.map((s) => `${slotLabel(s)}: ${s.lastError ?? 'invalid'}`).join('; ');
@@ -251,10 +273,11 @@ export class KeyPool {
       for (let i = 0; i < this.slots.length; i++) {
         const slot = this.slots[(this.cursor + i) % this.slots.length]!;
         if (slot.invalidUntil > now || slot.benchedUntil > now || opts.exclude?.has(slot.index)) continue;
+        if (blockedFor(slot, model, now)) continue;
         if (slot.inFlight >= this.maxConcurrencyPerKey) continue;
         this.cursor = (this.cursor + i + 1) % this.slots.length;
         slot.inFlight++;
-        return this.lease(slot);
+        return this.lease(slot, model);
       }
       const nextFree = Math.min(...usable.map((s) => (s.benchedUntil > now ? s.benchedUntil - now : Number.POSITIVE_INFINITY)));
       const remaining = deadline - now;
@@ -269,7 +292,12 @@ export class KeyPool {
     }
   }
 
-  private lease(slot: Slot): KeyLease {
+  /** Which keys can call `model`, as far as the pool has learned (a never-tried pair counts as able). */
+  entitledSlots(model: string, now = Date.now()): number[] {
+    return this.slots.filter((s) => !blockedFor(s, model, now)).map((s) => s.index);
+  }
+
+  private lease(slot: Slot, model?: string): KeyLease {
     let released = false;
     return {
       key: slot.key,
@@ -279,33 +307,41 @@ export class KeyPool {
         if (released) return;
         released = true;
         slot.inFlight = Math.max(0, slot.inFlight - 1);
-        this.record(slot, outcome);
+        this.record(slot, outcome, model);
         this.wake();
       },
     };
   }
 
-  private record(slot: Slot, outcome: LeaseOutcome): void {
+  private record(slot: Slot, outcome: LeaseOutcome, model?: string): void {
     const now = Date.now();
     const status = outcome.status ?? statusOf(outcome.error);
     if (status === undefined && !outcome.error) {
       slot.lastError = undefined;
+      if (model && slot.modelBlocks.delete(model)) rememberSlot(slot, now);
       // The key works: a stored rejection (a revoked key that was restored upstream) no longer applies.
       if (slot.strikes > 0) {
         slot.strikes = 0;
-        forgetKeyHealth(slot.key);
+        slot.invalidUntil = 0;
+        rememberSlot(slot, now);
       }
       return;
     }
     const message = errorMessage(outcome.error) ?? (status ? `HTTP ${status}` : 'error');
     slot.lastError = message.slice(0, 160);
+    if (status === 404 && model) {
+      // This account cannot call this model; the key is fine for the others.
+      slot.modelBlocks.set(model, now + MODEL_BLOCK_MS);
+      rememberSlot(slot, now);
+      return;
+    }
     if (status === 401) {
       // Another call already marked it while this one was in flight: one rejection, not two.
       if (slot.invalidUntil > now) return;
       slot.strikes += 1;
       const wait = Math.min(INVALID_MS * 2 ** (slot.strikes - 1), INVALID_CAP_MS);
       slot.invalidUntil = now + wait;
-      rememberKeyHealth(slot.key, { invalidUntil: slot.invalidUntil, strikes: slot.strikes, lastError: slot.lastError, at: now });
+      rememberSlot(slot, now);
       console.warn(
         `[codoptic] ${slotLabel(slot)} (${this.id}) was rejected as invalid (${slot.lastError}); skipping it for ${formatWait(wait)}. Replace or remove it to stop this.`,
       );
@@ -351,7 +387,11 @@ export class KeyPool {
 
 function makeSlot(key: string, index: number, name?: string): Slot {
   const stored = recalledKeyHealth(key);
+  const now = Date.now();
+  const modelBlocks = new Map<string, number>();
+  for (const [model, until] of Object.entries(stored?.models ?? {})) if (typeof until === 'number' && until > now) modelBlocks.set(model, until);
   return {
+    modelBlocks,
     key,
     index,
     name,
@@ -361,6 +401,29 @@ function makeSlot(key: string, index: number, name?: string): Slot {
     inFlight: 0,
     lastError: stored?.lastError,
   };
+}
+
+function blockedFor(slot: Slot, model: string | undefined, now: number): boolean {
+  if (!model) return false;
+  const until = slot.modelBlocks.get(model);
+  return until !== undefined && until > now;
+}
+
+/** Store what the pool learned about a key (rejection, model entitlement), or drop the record when nothing is left. */
+function rememberSlot(slot: Slot, now: number): void {
+  const models: Record<string, number> = {};
+  for (const [model, until] of slot.modelBlocks) if (until > now) models[model] = until;
+  if (slot.strikes === 0 && slot.invalidUntil <= now && !Object.keys(models).length) {
+    forgetKeyHealth(slot.key);
+    return;
+  }
+  rememberKeyHealth(slot.key, {
+    invalidUntil: slot.invalidUntil,
+    strikes: slot.strikes,
+    lastError: slot.lastError,
+    at: now,
+    ...(Object.keys(models).length ? { models } : {}),
+  });
 }
 
 function slotLabel(slot: Slot): string {
@@ -380,6 +443,8 @@ interface KeyHealthRecord {
   lastError?: string;
   /** When the key was last rejected. */
   at: number;
+  /** Models the key's account cannot call, with when to try again. */
+  models?: Record<string, number>;
 }
 
 /** A short hash of the key: the file never holds the key, and a new value in the same variable starts clean. */
@@ -414,7 +479,8 @@ function keyHealth(): Map<string, KeyHealthRecord> | null {
     const now = Date.now();
     for (const [fingerprint, record] of Object.entries(parsed)) {
       if (typeof record?.invalidUntil !== 'number' || typeof record.strikes !== 'number') continue;
-      if (record.invalidUntil + HEALTH_RETENTION_MS < now) continue;
+      const modelBlockLive = Object.values(record.models ?? {}).some((until) => typeof until === 'number' && until > now);
+      if (record.invalidUntil + HEALTH_RETENTION_MS < now && !modelBlockLive) continue;
       records.set(fingerprint, record);
     }
   } catch {
@@ -456,11 +522,16 @@ function forgetKeyHealth(key: string): void {
 
 /* ------------------------------------------------------------------ rotation helper */
 
-/** True when another key could plausibly succeed where this one failed. */
-export function isRotatableFailure(err: unknown): boolean {
+/**
+ * True when another key could plausibly succeed where this one failed. With a model, a 404 counts too: hosted
+ * model APIs entitle models per account, so the next key may be able to call a model this one cannot.
+ */
+export function isRotatableFailure(err: unknown, opts: { model?: string } = {}): boolean {
   if (isAbort(err)) return false;
+  if ((err as { code?: string } | undefined)?.code === 'model_not_entitled') return false;
   const status = statusOf(err);
   if (status === undefined) return true; // network / timeout
+  if (status === 404 && opts.model) return true;
   return status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
 }
 
@@ -472,14 +543,14 @@ export function isRotatableFailure(err: unknown): boolean {
 export async function withKeyRotation<T>(
   pool: KeyPool,
   fn: (key: string, slot: number) => Promise<T>,
-  opts: { signal?: AbortSignal; maxWaitMs?: number; onRotate?: (info: { slot: number; error: unknown }) => void } = {},
+  opts: { signal?: AbortSignal; maxWaitMs?: number; model?: string; onRotate?: (info: { slot: number; error: unknown }) => void } = {},
 ): Promise<T> {
   const tried = new Set<number>();
   let lastError: unknown;
   while (tried.size < pool.size) {
     let lease: KeyLease;
     try {
-      lease = await pool.acquire({ signal: opts.signal, maxWaitMs: opts.maxWaitMs, exclude: tried });
+      lease = await pool.acquire({ signal: opts.signal, maxWaitMs: opts.maxWaitMs, exclude: tried, model: opts.model });
     } catch (err) {
       throw lastError && err instanceof KeyPoolExhaustedError && err.status !== 429 ? lastError : err;
     }
@@ -491,7 +562,7 @@ export async function withKeyRotation<T>(
     } catch (err) {
       lease.release({ error: err });
       lastError = err;
-      if (!isRotatableFailure(err)) throw err;
+      if (!isRotatableFailure(err, { model: opts.model })) throw err;
       opts.onRotate?.({ slot: lease.slot, error: err });
     }
   }

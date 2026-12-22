@@ -420,15 +420,15 @@ export function estimateThreadTokens(messages: ChatMessage[]): number {
 export function compactThresholdTokens(env: Record<string, string | undefined> = process.env, model?: string): number {
   const raw = Number(env.CODE_SPACE_COMPACT_TOKENS);
   if (Number.isFinite(raw) && raw >= 8_000) return raw;
-  // A fixed 100k overflowed small-window models long before compaction fired. Stay at 100k for large
-  // windows (long contexts degrade anyway) and fit 70% of the window, less the reply reserve, for small ones.
+  // Use the model's capacity: compact at 85% of the window, less the reply reserve. A fixed 100k cap made a 1M-token
+  // model forget its own work after a tenth of its window, which is what made long runs lose their thread.
   if (!model) return 100_000;
   const window = contextWindowForModel(model, env);
   // The old 8k floor put the threshold above the whole window of 4k-8k models (audit D6).
-  const byWindow = Math.min(100_000, Math.floor(window * 0.7) - 4_096);
+  const byWindow = Math.floor(window * 0.85) - 4_096;
   // Compaction must fire before the hard clip (audit H3): at 32k the trigger sat at 18,304 and the clip at 16,800,
   // so the clip ran first and compaction never did.
-  return Math.max(2_000, Math.min(byWindow, Math.floor(hardContextLimitTokens(model, env) * 0.8)));
+  return Math.max(2_000, Math.min(byWindow, Math.floor(hardContextLimitTokens(model, env) * 0.9)));
 }
 
 /**

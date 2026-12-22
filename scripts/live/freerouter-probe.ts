@@ -198,11 +198,15 @@ const checks: Check[] = [
     },
   },
   {
-    name: 'service: semantic_search tool (rerank)',
+    name: 'service: semantic_search tool (rerank or embeddings)',
     run: async () => {
+      const started = Date.now();
       const res = await executeFreeRouterTool({ id: 't', name: 'semantic_search', input: { query: 'where is the session token refreshed?' } }, await makeCtx(), host);
-      if (!/neural rerank/.test(res.content) || !/session\.ts/.test(res.content.split('###')[1] ?? '')) throw new Error(res.content.slice(0, 300));
-      return 'top hit src/session.ts via neural rerank';
+      const method = /\((neural rerank|dense embeddings)/.exec(res.content)?.[1];
+      if (!method || !/session\.ts/.test(res.content.split('###')[1] ?? '')) throw new Error(res.content.slice(0, 300));
+      // A stalled reranker must cost its deadline, not minutes.
+      if (Date.now() - started > 60_000) throw new Error(`took ${Math.round((Date.now() - started) / 1000)} s`);
+      return `top hit src/session.ts via ${method}`;
     },
   },
   {
