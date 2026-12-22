@@ -28,3 +28,9 @@ describe('a CommonJS file Node would refuse to load', () => {
     expect(scriptSyntaxIssues('boom.js', "throw new Error('ran');\n")).toEqual([]);
   });
 });
+
+describe('an ES module under "type": "module" with no import or export', () => {
+  it('may declare require, module or __dirname itself', () => {
+    expect(scriptSyntaxIssues('esm-like.js', "const require = globalThis.makeRequire();\nconst __dirname = '/x';\nconsole.log(require, __dirname);\n")).toEqual([]);
+  });
+});

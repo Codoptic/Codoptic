@@ -73,6 +73,8 @@ function commonJsEarlyError(path: string, content: string): SyntaxIssue | null {
     // Top-level await and import.meta are fine in an ES module, and a .js file is one under "type": "module", which
     // this check cannot see: those two errors are not reported.
     if (/\bawait\b|import\.meta/.test(error.message)) return null;
+    // A name the wrapper itself declares (const require = createRequire(...) in an ES module) clashes only inside it.
+    if (/Identifier '(?:exports|require|module|__filename|__dirname)' has already been declared/.test(error.message)) return null;
     // V8 names the line in the first stack line ("path:LINE"); the wrapper shares the file's first line.
     const line = Number(new RegExp(`${escapeRegExp(path)}:(\\d+)`).exec(error.stack ?? '')?.[1] ?? 0);
     return { line: Math.max(1, line), column: 1, message: error.message };

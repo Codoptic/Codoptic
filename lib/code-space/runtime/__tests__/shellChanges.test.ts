@@ -120,3 +120,10 @@ describe('a file the shell rewrote after a failed edit', () => {
     expect(ctx.syntaxDrafts.has('images.js')).toBe(false);
   });
 });
+
+describe('a pipe whose first stage stopped because head closed it', () => {
+  it('is not reported as a hidden failure', async () => {
+    const result = await new ToolExecutor().execute(run('yes | head -1'), makeContext());
+    expect(result.content).toMatch(/^Exit code 0 ·/);
+  });
+});

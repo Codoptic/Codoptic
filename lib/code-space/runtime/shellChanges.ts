@@ -26,6 +26,8 @@ export interface ShellSnapshot {
   dirty: Map<string, string | null>;
 }
 
+const prefixes = new Map<string, string | null>();
+
 async function git(root: string, args: string[]): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('git', args, { cwd: root, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
@@ -62,8 +64,14 @@ function tracked(file: string): boolean {
 
 /** Taken before a foreground command; null outside a git repository or when too much is already changed. */
 export async function snapshotBeforeShell(ctx: CodeAgentContext): Promise<ShellSnapshot | null> {
-  const prefix = (await git(ctx.root, ['rev-parse', '--show-prefix']))?.trim();
-  if (prefix === undefined) return null;
+  // Where the project sits in its repository does not change during a run: asked once per root.
+  let prefix = prefixes.get(ctx.root);
+  if (prefix === undefined) {
+    const asked = await git(ctx.root, ['rev-parse', '--show-prefix']);
+    prefix = asked === null ? null : asked.trim();
+    prefixes.set(ctx.root, prefix);
+  }
+  if (prefix === null) return null;
   const paths = await changedPaths(ctx.root, prefix);
   if (!paths || paths.length > MAX_TRACKED_PATHS) return null;
   const dirty = new Map<string, string | null>();
