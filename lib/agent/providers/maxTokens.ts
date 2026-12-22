@@ -2,18 +2,28 @@ import type { ProviderId } from './types';
 
 type MaxTokenField = 'max_tokens' | 'max_completion_tokens';
 
+/**
+ * Output budget per turn on the tool-calling path. 8192 cut off reasoning models (Nemotron behind fr-code spends part of the
+ * budget thinking) before they could write one long file: on re-bench round 2 two runs ended with an empty SPEC.md after three
+ * turns of silent truncation. 32k is Claude Code's default; a truncated turn is retried with more (codeAgentLoop). Every
+ * FreeRouter and NIM model accepted up to 131072 when probed (2026-12-22).
+ */
+export const TOOL_LOOP_OUTPUT_DEFAULT = 32_768;
+/** The most a truncated turn is retried with. */
+export const TOOL_LOOP_OUTPUT_CEILING = 131_072;
+
 const TOOL_LOOP_DEFAULTS: Record<ProviderId, number> = {
-  freerouter: 8192,
-  anthropic: 8192,
-  openai: 8192,
-  gemini: 8192,
-  grok: 8192,
-  foundry: 8192,
-  local: 4096,
-  mistral: 8192,
-  deepseek: 8192,
-  nvidia: 8192,
-  openrouter: 8192,
+  freerouter: TOOL_LOOP_OUTPUT_DEFAULT,
+  anthropic: TOOL_LOOP_OUTPUT_DEFAULT,
+  openai: TOOL_LOOP_OUTPUT_DEFAULT,
+  gemini: TOOL_LOOP_OUTPUT_DEFAULT,
+  grok: TOOL_LOOP_OUTPUT_DEFAULT,
+  foundry: TOOL_LOOP_OUTPUT_DEFAULT,
+  local: 8192,
+  mistral: TOOL_LOOP_OUTPUT_DEFAULT,
+  deepseek: TOOL_LOOP_OUTPUT_DEFAULT,
+  nvidia: TOOL_LOOP_OUTPUT_DEFAULT,
+  openrouter: TOOL_LOOP_OUTPUT_DEFAULT,
 };
 
 const ENV_OVERRIDE_KEYS: Record<ProviderId, string> = {

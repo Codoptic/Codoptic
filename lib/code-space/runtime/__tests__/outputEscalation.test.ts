@@ -1,0 +1,83 @@
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { CodeAgentLoop } from '../codeAgentLoop';
+import { ToolBudget } from '../toolBudget';
+import type { CodeAgentContext } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import { TodoBoard } from '../todoBoard';
+
+// Re-bench round 2: two runs ended with an empty SPEC.md after three silent turns. A reasoning model spent the 8192-token
+// output budget before finishing one long create_files call; each retry got the same budget. A cut-off turn now runs again
+// with twice the room (32k default, up to 131k), inside what the context window leaves.
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return {
+    chatTurnWithTools,
+    chatTurnWithToolsStream: async function* (...args: unknown[]) {
+      const turn = await chatTurnWithTools(...args);
+      if (turn.text) yield { type: 'text_delta', delta: turn.text };
+      yield { type: 'final', turn };
+    },
+  };
+});
+
+const mockedTurn = vi.mocked(chatTurnWithTools);
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+let tmpDir: string;
+
+beforeEach(async () => {
+  tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-announced-gate-'));
+  mockedTurn.mockReset();
+});
+afterEach(async () => {
+  await rm(tmpDir, { recursive: true, force: true });
+});
+
+async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall = true): Promise<{ users: string[]; summary: string | undefined; calls: number; success: boolean; results: string[] }> {
+  await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
+  let call = 0;
+  mockedTurn.mockImplementation(async () => turn(script[Math.min(call++, script.length - 1)]!));
+  const ctx = {
+    root: tmpDir, runId: 'run-ann', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
+    emit: (_event: AgentSSEEvent) => {}, emitRuntime: async () => {},
+    ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+    registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(), todoBoard: new TodoBoard('run-ann'),
+  } as unknown as CodeAgentContext;
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: build a CLI');
+  const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: 'build a CLI', requireCompletionCall });
+  const users = loop.messages.filter((message) => message.role === 'user').map((message) => message.content);
+  const results = loop.messages.flatMap((message) => message.toolResults ?? []).map((item) => item.content);
+  return { users, summary: result.summary, calls: call, success: result.success, results };
+}
+
+
+describe('a turn cut off at the output limit', () => {
+  const cut = turn({ stopReason: 'max_tokens', text: '' });
+  const create = turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n' }] } }] });
+
+  it('runs again with twice the room, up to two times, and the run goes on', async () => {
+    await run([cut, cut, create, turn({ stopReason: 'end_turn', text: 'Wrote SPEC.md.' })]);
+    const budgets = mockedTurn.mock.calls.map((call) => (call[3] as { maxTokens?: number } | undefined)?.maxTokens);
+    expect(budgets.slice(0, 2)).toEqual([undefined, 65_536]);
+    // Doubled again, but held inside what the 128k default window leaves after the prompt.
+    expect(budgets[2]).toBeGreaterThan(65_536);
+    expect(budgets[2]).toBeLessThan(128_000);
+    expect(existsSync(path.join(tmpDir, 'SPEC.md'))).toBe(true);
+  });
+
+  it('drops the cut-off reply instead of answering it', async () => {
+    const { users } = await run([turn({ stopReason: 'max_tokens', text: 'Now I will write the whole spec: # Spe' }), create]);
+    const assistants = mockedTurn.mock.calls.at(-1)![1] as Array<{ role: string; content: string }>;
+    expect(assistants.some((message) => message.role === 'assistant' && message.content.includes('# Spe'))).toBe(false);
+    void users;
+  });
+});

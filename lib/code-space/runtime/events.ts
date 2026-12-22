@@ -26,6 +26,7 @@ export type AgentEventType =
   | 'tool.approval.timeout'
   | 'run.waiting_for_slot'
   | 'turn.preempted'
+  | 'model.output_escalated'
   | 'tool.approved'
   | 'tool.rejected'
   | 'tool.started'

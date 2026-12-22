@@ -27,6 +27,8 @@ import {
   type ContextSufficiencyReport,
 } from './workflowPolicy';
 import { formatAutonomyToolGuidance } from './autonomyPolicy';
+import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
+import { contextWindowForModel } from './contextWindowManager';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
@@ -389,6 +391,32 @@ export class CodeAgentLoop {
     const note = this.refused.footnote(summary);
     return note ? `${summary}\n\n${note}` : summary;
   }
+  /** Output budget raised after a turn hit the output limit; reset by a turn that finishes within it. */
+  private escalatedOutput: number | undefined;
+  private outputEscalations = 0;
+
+  /**
+   * The output budget for the next turn: the caller's, or one raised after truncation, kept inside what the context window
+   * leaves after the prompt (a vLLM-style server rejects prompt + max_tokens above the window).
+   */
+  private outputBudget(opts: CodeAgentLoopOptions): number | undefined {
+    const wanted = this.escalatedOutput ?? opts.maxTokens;
+    if (!wanted) return undefined;
+    const room = contextWindowForModel(opts.session.model) - measuredThreadTokens(this.messages, this.reportedPromptTokens) - 2048;
+    return Math.max(4096, Math.min(wanted, room));
+  }
+
+  /** After a truncated turn: double the budget, up to the ceiling, twice per run of truncations. False when it cannot grow. */
+  private escalateOutput(opts: CodeAgentLoopOptions): boolean {
+    if (this.outputEscalations >= 2) return false;
+    const current = this.escalatedOutput ?? opts.maxTokens ?? TOOL_LOOP_OUTPUT_DEFAULT;
+    const next = Math.min(current * 2, TOOL_LOOP_OUTPUT_CEILING);
+    if (next <= current) return false;
+    this.outputEscalations += 1;
+    this.escalatedOutput = next;
+    return true;
+  }
+
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
   /** A successful completion with open task-list items was sent back once this run. */
@@ -629,6 +657,14 @@ export class CodeAgentLoop {
         }
       }
 
+      if (turn.stopReason !== 'max_tokens') this.outputEscalations = 0;
+      // Cut off at the output limit before a usable tool call (often a reasoning model that spent the budget thinking, or one long
+      // file in one call): run the same turn again with twice the room, instead of answering a turn that never finished.
+      if (turn.stopReason === 'max_tokens' && !turn.toolCalls.length && !opts.budget.turnsExhausted() && this.escalateOutput(opts)) {
+        this.messages.pop();
+        await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
+        continue;
+      }
       if (!turn.toolCalls.length) {
         const recoverableFeedback = buildRecoverableFailureDirective(ctx);
         if (recoverableFeedback && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
@@ -676,6 +712,8 @@ export class CodeAgentLoop {
       }
 
       this.textOnlyTurnBacks = 0;
+      // A tool call cut off at the output limit is not run (executeToolCalls says so); the retry gets more room.
+      if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
       // Every further edit is rejected once the budget is spent; without this the loop kept calling the
@@ -700,7 +738,7 @@ export class CodeAgentLoop {
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
-          maxTokens: opts.maxTokens,
+          maxTokens: this.outputBudget(opts),
     })) {
       if (event.type === 'status') {
         await ctx.emit({
