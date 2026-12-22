@@ -1,0 +1,85 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn, ToolSpec } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import { CodeAgentLoop } from '../codeAgentLoop';
+import { ToolBudget } from '../toolBudget';
+import type { CodeAgentContext } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+
+// Re-bench sys4: the fact-check and the code critic each spent every turn reading and recorded no verdict.
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return {
+    chatTurnWithTools,
+    chatTurnWithToolsStream: async function* (...args: unknown[]) {
+      const turn = await chatTurnWithTools(...args);
+      yield { type: 'final', turn };
+    },
+  };
+});
+
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+let tmpDir: string;
+beforeEach(async () => {
+  tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-final-tool-'));
+  vi.mocked(chatTurnWithTools).mockReset();
+});
+afterEach(async () => {
+  await rm(tmpDir, { recursive: true, force: true });
+});
+
+const verdictSpec: ToolSpec = { name: 'record_verdict', description: 'verdict', inputSchema: { type: 'object', properties: {} } };
+
+function context(): CodeAgentContext {
+  return {
+    root: tmpDir, runId: 'run-final', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
+    emit: () => {}, emitRuntime: async () => {},
+    ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+    registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
+  } as unknown as CodeAgentContext;
+}
+
+describe('a run with a final tool it has not called', () => {
+  it('is offered only that tool on its last turn, with the note', async () => {
+    await writeFile(path.join(tmpDir, 'a.js'), 'module.exports = 1;\n');
+    const tools: string[][] = [];
+    const notes: string[] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      tools.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      notes.push(messages[messages.length - 1]?.content ?? '');
+      return turn({ toolCalls: [{ id: `r${tools.length}`, name: 'read_file', input: { path: 'a.js' } }] });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: review');
+    const readSpec: ToolSpec = { name: 'read_file', description: 'read', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } };
+    await loop.run(context(), {
+      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 3), tools: [readSpec, verdictSpec], evidenceGate: false,
+      finalTool: { name: 'record_verdict', done: () => false, note: 'Last turn: record your verdict.' },
+    });
+    expect(tools).toHaveLength(3);
+    expect(tools[0]).toContain('read_file');
+    expect(tools[2]).toEqual(['record_verdict']);
+    expect(notes[2]).toBe('Last turn: record your verdict.');
+  });
+
+  it('keeps every tool once the final tool has been called', async () => {
+    const tools: string[][] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      tools.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      return turn({ stopReason: 'end_turn', text: 'ok' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: review');
+    await loop.run(context(), {
+      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 1), tools: [verdictSpec, { ...verdictSpec, name: 'read_file' }], evidenceGate: false,
+      finalTool: { name: 'record_verdict', done: () => true, note: 'x' },
+    });
+    expect(tools[0]).toEqual(['record_verdict', 'read_file']);
+  });
+});

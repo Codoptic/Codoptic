@@ -93,6 +93,11 @@ export class ToolBudget {
     return this.mutations >= this.maxMutations;
   }
 
+  /** Model round-trips left before the hard cap. */
+  turnsRemaining(): number {
+    return Math.max(0, this.maxTurns - this.turns);
+  }
+
   /** Whether the hard turn cap has been reached. */
   turnsExhausted(): boolean {
     return this.turns >= this.maxTurns;

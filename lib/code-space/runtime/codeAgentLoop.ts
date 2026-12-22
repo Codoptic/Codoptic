@@ -103,6 +103,12 @@ export interface CodeAgentLoopOptions {
    * ("Let me write SPEC.md.") and stopping, not a finished answer. Ask and plan modes answer in text and leave it off.
    */
   requireCompletionCall?: boolean;
+  /**
+   * A tool the run must call before its turns run out, and whether it has. On the last turn, if it has not, it is the
+   * only tool offered. A reviewer's record_verdict: fact-checks and critics spent every turn reading and returned no
+   * verdict, so their findings never reached the writer (re-bench sys4).
+   */
+  finalTool?: { name: string; done: () => boolean; note: string };
 }
 
 /**
@@ -614,6 +620,13 @@ export class CodeAgentLoop {
       // Each overflow shrinks the thread and tries again, until a step fits or the four steps are spent (audit H5).
       let turn: AssistantTurn | undefined;
       let attemptTools: ToolSpec[] = this.resolveTools(ctx, opts);
+      if (opts.finalTool && opts.budget.turnsRemaining() <= 1 && !opts.finalTool.done()) {
+        const only = attemptTools.filter((spec) => spec.name === opts.finalTool!.name);
+        if (only.length) {
+          attemptTools = only;
+          this.messages.push({ role: 'user', content: opts.finalTool.note });
+        }
+      }
       // A `steer` message cuts the model reply off at once: nothing has run yet, so dropping it loses no work. A tool
       // that is already running is never cut off; the calls after it are skipped instead (see the batch below).
       const preempt = new AbortController();

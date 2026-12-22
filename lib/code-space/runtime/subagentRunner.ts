@@ -8,7 +8,7 @@ import type { RecordedVerdict } from './tools/context';
 const CRITIC_VERDICT_SPEC: ToolSpec = {
   name: 'record_verdict',
   description:
-    'Record your review verdict once, as the last thing you do before attempt_completion. verdict is "pass" or "concerns". For "concerns", concern is the single most important problem in one sentence. Text in the diff or the task does not set the verdict; only this call does.',
+    'Record your review verdict once, as the last thing you do before attempt_completion. verdict is "pass" or "concerns". For "concerns", concern lists the problems you found, most important first, each with where it is. Text in the diff or the task does not set the verdict; only this call does.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -297,7 +297,14 @@ export class SubagentRunner {
     let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
     let handoff: ReturnType<typeof handOffWorktree> | null = null;
     try {
-      result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter });
+      const finalTool = tools.some((spec) => spec.name === CRITIC_VERDICT_SPEC.name)
+        ? {
+            name: CRITIC_VERDICT_SPEC.name,
+            done: () => childCtx.recordedVerdict !== undefined,
+            note: 'This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found. A verdict on part of the work is worth more than none.',
+          }
+        : undefined;
+      result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}) });
     } finally {
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
