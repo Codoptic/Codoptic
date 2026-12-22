@@ -16,6 +16,11 @@ export interface ToolCall {
   id: string;
   name: string;
   input: Record<string, unknown>;
+  /**
+   * The argument text as it arrived, when the reply was cut off before it formed valid JSON (output limit, dropped stream).
+   * Never executed as is: the loop may recover a cut-off file write from it (see salvageCutOffWrite).
+   */
+  partialArguments?: string;
 }
 
 /** A picture a tool returned, base64 without a data-URL prefix. Only sent to a model that takes images. */

@@ -8,6 +8,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
+import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
@@ -880,8 +881,10 @@ export class CodeAgentLoop {
           toolResults.push({ toolCallId: rawCall.id, content: `Not run: more than one tool call in this turn uses the id ${rawCall.id}. Issue each call with its own id.`, isError: true });
           continue;
         }
+        // A file write cut off at the output limit keeps the complete lines that arrived (cutOffWrite.ts).
+        const salvage = truncated ? salvageCutOffWrite(rawCall) : null;
         // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
-        const call = prepareToolCall(rawCall, tools, ctx.root);
+        const call = prepareToolCall(salvage ? { ...rawCall, input: salvage.input } : rawCall, tools, ctx.root);
         // M6: nothing runs after an accepted completion or a pause in the same turn.
         if (paused || completion) {
           toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
@@ -902,11 +905,14 @@ export class CodeAgentLoop {
           toolResults.push({ toolCallId: call.id, content: `Not run: at most ${MAX_TOOL_CALLS_PER_TURN} tool calls run per turn. Issue the remaining calls in your next turn.`, isError: true });
           continue;
         }
-        if (truncated) {
+        // In a cut-off turn, a call whose arguments arrived whole runs as usual when the provider marks which call was cut
+        // (partialArguments); without that mark every call of the turn is suspect and none runs.
+        const markedWhole = turn.toolCalls.some((item) => item.partialArguments !== undefined) && rawCall.partialArguments === undefined;
+        if (truncated && !salvage && !markedWhole) {
           toolResults.push({
             toolCallId: call.id,
             isError: true,
-            content: `Not run: your reply hit the output token limit, so the arguments for ${call.name} may be cut off. Retry with a smaller call (fewer or shorter edits per edit_file, one file per create_files).`,
+            content: `Not run: your reply hit the output token limit, so the arguments for ${call.name} may be cut off. Retry with a smaller call: fewer or shorter edits per edit_file, and a long file written in parts (create_files with the first part, then append: true for each further part).`,
           });
           continue;
         }
@@ -1120,6 +1126,7 @@ export class CodeAgentLoop {
           completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
         }
 
+        if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };
         if (!repeatBlocked) this.refused.note(call, result);
         updateRecoverableToolFailures(ctx, call.name, result);
         if (result.isError && result.recoverable) {

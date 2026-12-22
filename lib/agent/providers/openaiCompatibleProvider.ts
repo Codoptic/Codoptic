@@ -434,7 +434,12 @@ export abstract class OpenAICompatibleProvider implements Provider {
     const toolCalls = Array.from(toolParts.entries())
       .sort((a, b) => a[0] - b[0])
       .filter(([, call]) => call.name)
-      .map(([, call]) => ({ id: call.id, name: call.name, input: safeParseJson(call.argumentsText) }));
+      .map(([, call]) => ({
+        id: call.id,
+        name: call.name,
+        input: safeParseJson(call.argumentsText),
+        ...(hasBrokenToolArguments([call]) ? { partialArguments: call.argumentsText } : {}),
+      }));
     // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
     // loop never executes half-written arguments.
     // A dropped connection leaves half-written JSON arguments: treat the turn as truncated too.

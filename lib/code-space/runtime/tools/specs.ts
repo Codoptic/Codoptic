@@ -256,7 +256,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'create_files',
     description:
-      'Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. Replacing a file the run has not read is refused. For a small change to an existing file, prefer edit_file. Use this for new files, scaffolds, and projects built from scratch. Not for a file the request did not ask for: when the person named the file or function to change, do not add a test file, helper module or note beside it; say what you would add instead.',
+      'Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. Replacing a file the run has not read is refused. A file too long for one reply (over about 60 KB) is written in parts: create it with the first part, then add each further part with append: true. For a small change to an existing file, prefer edit_file. Use this for new files, scaffolds, and projects built from scratch. Not for a file the request did not ask for: when the person named the file or function to change, do not add a test file, helper module or note beside it; say what you would add instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -268,6 +268,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               path: { type: 'string' },
               content: { type: 'string' },
               reason: { type: 'string' },
+              append: { type: 'boolean', description: 'Add content to the end of the file instead of replacing it. The file must have been read or written in this run.' },
             },
             required: ['path', 'content', 'reason'],
           },

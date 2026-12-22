@@ -726,6 +726,8 @@ export async function createFiles(
       path: normalizeContextPath(str(file.path)),
       content: str(file.content),
       reason: str(file.reason) || 'Create file',
+      // A file too long for one reply is written in parts: the first part creates it, each later part is appended.
+      append: file.append === true || file.append === 'true',
     }))
     .filter((file) => file.path);
   if (!files.length) {
@@ -774,7 +776,7 @@ export async function createFiles(
         edits: files.map((file) => ({
           path: file.path,
           search: current.get(file.path) ?? '',
-          replace: file.content,
+          replace: file.append ? `${current.get(file.path) ?? ''}${file.content}` : file.content,
           reason: file.reason,
         })),
       },

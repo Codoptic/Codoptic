@@ -309,7 +309,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register(
     baseTool({
       name: 'create_files',
-      description: 'Create missing files, including parent directories, through checkpointed reviewable diffs. Fails if a target path already exists; use edit_file for existing files.',
+      description: 'Create files, including parent directories, or replace or append to a file this run has read, through checkpointed reviewable diffs.',
       inputSchema: objectSchema(
         {
           files: {
@@ -320,6 +320,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
                 path: { type: 'string' },
                 content: { type: 'string' },
                 reason: { type: 'string' },
+                append: { type: 'boolean' },
               },
               required: ['path', 'content', 'reason'],
             },
