@@ -89,12 +89,12 @@ describe('a turn cut off at the output limit', () => {
 
   // Re-bench sys2: a 32,768-token reply arrived with no tool call (the gateway sends a tool call only once it is complete), and the
   // model, which never saw the discarded reply, wrote the same whole file again. It is now told, once per cut-off reply.
-  it('tells the model the reply was discarded and to write a long file in parts, with one note at a time', async () => {
+  it('tells the model the reply was discarded and to write a long file with more: true, with one note at a time', async () => {
     await run([turn({ stopReason: 'max_tokens', usage: { completionTokens: 32_768 } }), turn({ stopReason: 'max_tokens' }), create, turn({ stopReason: 'end_turn', text: 'Wrote SPEC.md.' })]);
     const sent = sentMessages[1]!;
     expect(sent.at(-1)).toMatchObject({ role: 'user' });
     expect(sent.at(-1)!.content).toMatch(/reached the output limit \(32768 tokens\) before any tool call in it was complete/);
-    expect(sent.at(-1)!.content).toMatch(/append: true/);
+    expect(sent.at(-1)!.content).toMatch(/call create_files for it with more: true/);
     const third = sentMessages[2]!;
     expect(third.filter((message) => message.content.startsWith('Your last reply reached the output limit'))).toHaveLength(1);
   });

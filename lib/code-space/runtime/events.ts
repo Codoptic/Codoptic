@@ -45,6 +45,7 @@ export type AgentEventType =
   | 'file.created'
   | 'directory.created'
   | 'file.updated'
+  | 'file.long_write'
   | 'file.deleted'
   | 'file.reverted'
   | 'file.revert.failed'

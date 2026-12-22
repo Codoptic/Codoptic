@@ -875,6 +875,8 @@ export async function createFiles(
       reason: str(file.reason) || 'Create file',
       // A file too long for one reply is written in parts: the first part creates it, each later part is appended.
       append: file.append === true || file.append === 'true',
+      // The rest of this file follows as the model's plain replies (see LONG_WRITE_END).
+      more: file.more === true || file.more === 'true',
     }))
     .filter((file) => file.path);
   // Several entries for one path in one call are its parts, in order (re-bench sys7: two parts of SPEC.md in one call
@@ -950,7 +952,26 @@ export async function createFiles(
     }
     ctx.writtenVersions.set(file.path, [...versions, hash].slice(-20));
   }
+  // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
+  const continued = [...files].reverse().find((file) => file.more);
+  if (continued && !ctx.longWrite) {
+    ctx.longWrite = { path: continued.path, reason: continued.reason, replies: 0 };
+    notes.push(longWriteStartNote(continued.path));
+  }
   return notes.length ? { ...result, content: `${notes.join('\n')}\n\n${result.content}` } : result;
+}
+
+/**
+ * Ends the plain-text replies that continue a file written with more: true. A file write inside a tool call that is cut
+ * off at the output limit is lost whole: FreeRouter's upstream models send a tool call only once it is complete, and the
+ * gateway ends a reply at 275 s (re-bench sys7 to sys9: three to four whole-spec replies of 12,720 tokens each lost,
+ * about twelve minutes, even with the size stated in the system message). Plain text streams as it is written, so a cut
+ * reply keeps everything up to its last complete line and the next reply carries on from there.
+ */
+export const LONG_WRITE_END = '@@END_OF_FILE@@';
+
+export function longWriteStartNote(filePath: string): string {
+  return `${filePath} continues in your next replies: write the rest of its content as plain text, with no tool call, no introduction and no code fence around it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. End the reply that finishes the file with the line ${LONG_WRITE_END}. No tools are offered until then.`;
 }
 
 export async function createDirectory(
@@ -1044,14 +1065,16 @@ export async function restoreCheckpoint(
   for (const file of files) {
     const normalized = normalizeContextPath(file);
     const snapshot = loaded.files.find((entry) => normalizeContextPath(entry.path) === normalized);
-    const existing = ctx.ledger.get(normalized);
+    const start = ctx.restoredStarts?.get(normalized);
+    // A file a command had put back as it was at the start left the ledger; restoring a checkpoint changes it again.
+    const existing = ctx.ledger.get(normalized) ?? (start ? { beforeContent: start.content, afterContent: start.content, deleted: !start.existed, existedBefore: start.existed } : undefined);
     if (existing) {
       // Roll the ledger's "latest" back to this checkpoint's snapshot content.
-      ctx.ledger.set(normalized, {
-        ...existing,
-        afterContent: snapshot?.content ?? existing.beforeContent,
-        deleted: snapshot ? !snapshot.existed : existing.deleted,
-      });
+      const after = { ...existing, afterContent: snapshot?.content ?? existing.beforeContent, deleted: snapshot ? !snapshot.existed : existing.deleted };
+      if (after.afterContent === after.beforeContent && after.deleted === !after.existedBefore) {
+        ctx.ledger.delete(normalized);
+        (ctx.restoredStarts ??= new Map()).set(normalized, { content: after.beforeContent, existed: after.existedBefore });
+      } else ctx.ledger.set(normalized, after);
     }
     await ctx.emit({
       type: 'file_applied',

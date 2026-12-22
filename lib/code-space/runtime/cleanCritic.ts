@@ -52,7 +52,8 @@ export interface FactCheckShard {
 
 /**
  * Splits documents into parts of whole sections (at level-2 and level-3 headings), each small enough for one checker
- * to check every concrete claim in it. A section longer than a part is a part of its own.
+ * to check every concrete claim in it. A section longer than a part, or a document without such headings, is cut at
+ * paragraph breaks, and a paragraph longer than a part at line breaks.
  */
 export function factCheckShards(documents: Array<{ path: string; text: string }>, limit = FACT_CHECK_SHARD_CHARS): FactCheckShard[] {
   const shards: Array<Omit<FactCheckShard, 'part' | 'parts'>> = [];
@@ -74,13 +75,39 @@ export function factCheckShards(documents: Array<{ path: string; text: string }>
       shards.push({ path: doc.path, text: pack, outline, minChecks: Math.min(12, Math.max(4, Math.ceil(pack.length / 1_500))) });
       pack = '';
     };
-    for (const section of sections) {
+    for (const section of sections.flatMap((section) => splitLong(section, limit))) {
       if (pack && pack.length + section.length + 1 > limit) flush();
       pack = pack ? `${pack}\n${section}` : section;
     }
     flush();
   }
   return shards.map((shard, index) => ({ ...shard, part: index + 1, parts: shards.length }));
+}
+
+/** A section cut into pieces of at most `limit` characters, at blank lines where it can, else at line breaks. */
+function splitLong(section: string, limit: number): string[] {
+  if (section.length <= limit) return [section];
+  const pieces: string[] = [];
+  let piece = '';
+  const units = section.split(/(?<=\n\n)/).flatMap((paragraph) => (paragraph.length <= limit ? [paragraph] : paragraph.split(/(?<=\n)/)));
+  for (const unit of units) {
+    if (piece && piece.length + unit.length > limit) {
+      pieces.push(piece);
+      piece = '';
+    }
+    // A single line longer than a part is cut where it reaches the limit.
+    for (let rest = unit; rest; rest = rest.slice(limit)) {
+      if (rest.length <= limit) {
+        piece += rest;
+        break;
+      }
+      if (piece) pieces.push(piece);
+      pieces.push(rest.slice(0, limit));
+      piece = '';
+    }
+  }
+  if (piece) pieces.push(piece);
+  return pieces.map((text) => text.replace(/\n+$/, ''));
 }
 
 /**

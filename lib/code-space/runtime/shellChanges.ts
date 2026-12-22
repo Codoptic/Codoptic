@@ -113,6 +113,8 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     // so a spec-only run was not treated as documentation and a code reviewer was sent to review it.
     if (existing && (existing.existedBefore ? present && now === existing.beforeContent : !present)) {
       ctx.ledger.delete(file);
+      // Kept, so a later checkpoint restore that changes the file again can record it against its start (review finding).
+      (ctx.restoredStarts ??= new Map()).set(file, { content: existing.beforeContent, existed: existing.existedBefore });
       ctx.editFailures.delete(file);
       ctx.syntaxDrafts?.delete(file);
       restored.push(file);

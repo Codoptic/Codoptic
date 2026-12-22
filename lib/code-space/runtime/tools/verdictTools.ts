@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
@@ -13,7 +13,8 @@ export interface VerdictCheck {
   file: string;
   line?: number;
   quote: string;
-  holds: boolean;
+  /** Undefined when the checker did not say: such a check is not counted. */
+  holds: boolean | undefined;
 }
 
 type CheckProblem = { index: number; problem: string };
@@ -44,10 +45,14 @@ export async function recordVerdict(call: ToolCall, ctx: CodeAgentContext): Prom
   const checks = readChecks(call.input.checks);
   const problems: CheckProblem[] = [];
   const settled: Array<VerdictCheck & { foundAt: number }> = [];
+  // A claim the checker found wrong is reported even when its quote could not be found: the writer should look at it.
+  const unverifiedWrong: VerdictCheck[] = [];
   for (const [index, check] of checks.entries()) {
-    const found = await locateQuote(ctx.root, check);
-    if (typeof found === 'string') problems.push({ index, problem: found });
-    else settled.push({ ...check, foundAt: found });
+    const found = check.holds === undefined ? 'holds is not true or false' : await locateQuote(ctx.root, check);
+    if (typeof found === 'string') {
+      problems.push({ index, problem: found });
+      if (check.holds === false && check.claim) unverifiedWrong.push(check);
+    } else settled.push({ ...check, foundAt: found });
   }
   if (settled.length < required) {
     const listed = problems.slice(0, 10).map(({ index, problem }) => `- check ${index + 1}: ${problem}`);
@@ -62,8 +67,8 @@ export async function recordVerdict(call: ToolCall, ctx: CodeAgentContext): Prom
     };
   }
 
-  const wrong = settled.filter((check) => !check.holds);
-  if (verdict === 'pass' && !wrong.length) {
+  const wrong = settled.filter((check) => check.holds === false);
+  if (verdict === 'pass' && !wrong.length && !unverifiedWrong.length) {
     ctx.recordedVerdict = { status: 'pass' };
     return { content: `Verdict recorded: pass, on ${settled.length} checks found in the source.` };
   }
@@ -71,11 +76,14 @@ export async function recordVerdict(call: ToolCall, ctx: CodeAgentContext): Prom
   const text = [
     concern,
     ...(evidence.length ? [`Claims that do not hold (${evidence.length}):`, ...evidence] : []),
+    ...(unverifiedWrong.length
+      ? [`Claims the checker found wrong, without a source line it could quote (${unverifiedWrong.length}):`, ...unverifiedWrong.map((check) => `- ${check.claim} (${check.file || 'no file given'})`)]
+      : []),
   ].filter(Boolean).join('\n');
   ctx.recordedVerdict = { status: 'concerns', concern: text.slice(0, MAX_CONCERN_CHARS) || 'The reviewer raised concerns without detail.' };
   return {
     content: verdict === 'pass'
-      ? `Recorded as concerns, not pass: ${wrong.length} of your checks do not hold.`
+      ? `Recorded as concerns, not pass: ${wrong.length + unverifiedWrong.length} of your checks do not hold.`
       : `Verdict recorded: concerns, on ${settled.length} checks found in the source.`,
   };
 }
@@ -91,7 +99,7 @@ function readChecks(value: unknown): VerdictCheck[] {
       file: typeof record.file === 'string' ? record.file.trim() : '',
       line: Number.isFinite(line) && line > 0 ? Math.floor(line) : undefined,
       quote: typeof record.quote === 'string' ? record.quote : '',
-      holds: record.holds !== false && record.holds !== 'false',
+      holds: record.holds === true || record.holds === 'true' ? true : record.holds === false || record.holds === 'false' ? false : undefined,
     }];
   });
 }
@@ -104,10 +112,14 @@ async function locateQuote(root: string, check: VerdictCheck): Promise<number | 
   if (!check.file) return 'no file given';
   const quote = squash(check.quote);
   if (quote.length < MIN_QUOTE_CHARS) return `quote "${quote}" is shorter than ${MIN_QUOTE_CHARS} characters`;
-  const absolute = path.resolve(root, check.file);
-  if (absolute !== root && !absolute.startsWith(`${root}${path.sep}`)) return `${check.file} is outside the project`;
+  const inside = (base: string, target: string) => target === base || target.startsWith(`${base}${path.sep}`);
+  if (!inside(path.resolve(root), path.resolve(root, check.file))) return `${check.file} is outside the project`;
   let text: string;
   try {
+    // Real paths too, so a link inside the project that points outside it is not followed.
+    const base = await realpath(root);
+    const absolute = await realpath(path.resolve(base, check.file));
+    if (!inside(base, absolute)) return `${check.file} is outside the project`;
     text = await readFile(absolute, 'utf8');
   } catch {
     return `${check.file} could not be read`;

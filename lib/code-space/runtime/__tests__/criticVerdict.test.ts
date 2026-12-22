@@ -65,6 +65,23 @@ describe('the documentation fact-check', () => {
   });
 });
 
+describe('fact-check parts of a document without sections to split at (review finding)', () => {
+  it('cuts a long document with only a title at paragraph breaks, every part within the limit', () => {
+    const paragraph = (n: number) => `Paragraph ${n}. ${'The limit is 2000 characters. '.repeat(40)}`;
+    const text = ['# Title', ...Array.from({ length: 60 }, (_, n) => paragraph(n))].join('\n\n');
+    expect(text.length).toBeGreaterThan(60_000);
+    const shards = factCheckShards([{ path: 'NOTES.md', text }]);
+    expect(shards.length).toBeGreaterThanOrEqual(5);
+    expect(shards.every((shard) => shard.text.length <= 14_000)).toBe(true);
+    expect(shards.map((shard) => shard.text).join('')).toContain('Paragraph 59.');
+  });
+
+  it('cuts a single line longer than a part', () => {
+    const shards = factCheckShards([{ path: 'one.md', text: 'x'.repeat(30_000) }]);
+    expect(shards.map((shard) => shard.text.length)).toEqual([14_000, 14_000, 2_000]);
+  });
+});
+
 describe('the documentation fact-check charter', () => {
   it('names the project tests to read, and counts tested behaviour left out as a finding', () => {
     const shard = factCheckShards([{ path: 'SPEC.md', text: '# Spec' }])[0]!;

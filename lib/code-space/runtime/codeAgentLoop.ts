@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { CREATE_FILES_PART_KB } from './tools/specs';
+import { LONG_WRITE_END } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
@@ -143,6 +144,8 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 /** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
 const MAX_CUT_OFF_NOTES = 3;
 const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
+/** Replies one file written with create_files more: true may take before writing it stops. */
+const MAX_LONG_WRITE_REPLIES = 16;
 
 class SteerPreempt extends Error {}
 
@@ -439,7 +442,7 @@ export class CodeAgentLoop {
     const kb = this.partSizeKb(opts);
     const system = this.messages.find((message) => message.role === 'system');
     if (!kb || !system || typeof system.content !== 'string') return;
-    system.content += `\n\nReply size on this connection: the gateway ends a reply after about four minutes, and a reply cut off there is lost whole, tool calls included. Keep each reply under about ${kb} KB of file content. Write a longer file in parts, one part per reply: create_files with the first part, then create_files with append: true for each further part.`;
+    system.content += `\n\nReply size on this connection: the gateway ends a reply after about four minutes, and a reply cut off there is lost whole, tool calls included. Keep each reply under about ${kb} KB of file content. Write a longer file with create_files more: true: its first part (or nothing) in content, then the rest as your next replies, in plain text, which are added to the file as they arrive.`;
     this.replyLimitNoted = true;
   }
   private replyLimitNoted = false;
@@ -678,8 +681,9 @@ export class CodeAgentLoop {
       opts.budget.recordTurn();
       // Each overflow shrinks the thread and tries again, until a step fits or the four steps are spent (audit H5).
       let turn: AssistantTurn | undefined;
-      let attemptTools: ToolSpec[] = this.resolveTools(ctx, opts);
-      if (opts.finalTool && opts.budget.turnsRemaining() <= 1 && !opts.finalTool.done()) {
+      // While a file is being written as plain replies (create_files with more: true), the model is offered no tools.
+      let attemptTools: ToolSpec[] = ctx.longWrite ? [] : this.resolveTools(ctx, opts);
+      if (!ctx.longWrite && opts.finalTool && opts.budget.turnsRemaining() <= 1 && !opts.finalTool.done()) {
         const only = attemptTools.filter((spec) => spec.name === opts.finalTool!.name);
         if (only.length) {
           attemptTools = only;
@@ -750,7 +754,7 @@ export class CodeAgentLoop {
           // The provider said the request was too long, so the current turn's own results must shrink too.
           fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step));
           opts.budget.recordTurn();
-          attemptTools = tools;
+          attemptTools = ctx.longWrite ? [] : tools;
         }
       }
       stopListening();
@@ -773,8 +777,11 @@ export class CodeAgentLoop {
         toolCalls: turn.toolCalls.map((call) => call.name),
         stopReason: turn.stopReason,
       });
+      // A reply that continues a file goes into the file, and the thread keeps a line saying so instead of the text.
+      const longWriteTurn = Boolean(ctx.longWrite);
+      if (longWriteTurn) await this.absorbLongWrite(turn, ctx);
       // The turn's text was already streamed to the chat in streamTurn.
-      this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
+      else this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
       // Recorded whether or not spend is tracked: it is the size the compaction check measures (audit H4).
       this.reportedPromptTokens = turn.usage?.promptTokens;
       if (opts.spend) {
@@ -792,6 +799,7 @@ export class CodeAgentLoop {
         }
       }
 
+      if (longWriteTurn) continue;
       if (turn.stopReason !== 'max_tokens') {
         this.outputEscalations = 0;
         this.cutOffNotes = 0;
@@ -808,7 +816,7 @@ export class CodeAgentLoop {
         if (last?.role === 'user' && last.content.startsWith(CUT_OFF_NOTE_START)) this.messages.pop();
         this.messages.push({
           role: 'user',
-          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, write it in parts, one part per reply: create_files with the first part (at most about ${this.partSizeKb(opts) ?? 40} KB), then create_files with append: true for each further part. Otherwise, keep the next reply shorter.`,
+          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, call create_files for it with more: true and at most its first ${this.partSizeKb(opts) ?? 40} KB in content (or nothing): the rest then goes in your next replies as plain text, added to the file as it arrives, so a reply cut off here loses nothing. Otherwise, keep the next reply shorter.`,
         });
         this.cutOffNotes += 1;
         if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
@@ -881,6 +889,53 @@ export class CodeAgentLoop {
     }
   }
 
+  /**
+   * Appends a reply that continues a file written with create_files more: true, through create_files append (permission,
+   * ledger, checkpoint and review as for any write). A reply cut off at the output limit keeps its complete lines and the
+   * model is shown where the file stops; the line LONG_WRITE_END ends the file and gives the tools back.
+   */
+  private async absorbLongWrite(turn: AssistantTurn, ctx: CodeAgentContext): Promise<void> {
+    const write = ctx.longWrite!;
+    write.replies += 1;
+    const cut = turn.stopReason === 'max_tokens';
+    let text = turn.text.replace(/\r\n/g, '\n');
+    const endAt = text.lastIndexOf(LONG_WRITE_END);
+    const finished = endAt !== -1;
+    if (finished) text = text.slice(0, endAt);
+    // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
+    if (write.replies === 1) text = text.replace(/^\s*```[\w.-]*\n/, '');
+    if (finished) text = text.replace(/\n```\s*$/, '\n');
+    // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
+    if (cut && !finished) text = text.slice(0, text.lastIndexOf('\n') + 1);
+    if (finished && text && !text.endsWith('\n')) text += '\n';
+    let failure = '';
+    if (text) {
+      const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: true }] } }, ctx);
+      if (result.isError) failure = result.content;
+    }
+    const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
+    const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
+    this.messages.push({ role: 'assistant', content: `[Reply ${write.replies} to ${write.path}: ${text.length.toLocaleString('en-AU')} characters added${cut ? ', cut off at the length limit' : ''}.]` });
+    await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished, failed: Boolean(failure) });
+    if (failure || finished || write.replies >= MAX_LONG_WRITE_REPLIES) {
+      ctx.longWrite = undefined;
+      this.messages.push({
+        role: 'user',
+        content: failure
+          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.`
+          : finished
+            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.`
+            : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.`,
+      });
+      return;
+    }
+    const tail = holds.split('\n').slice(-6).join('\n').trimEnd();
+    this.messages.push({
+      role: 'user',
+      content: `${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\nContinue it from exactly there, in plain text: do not repeat what is written, and add no commentary. End the reply that finishes the file with the line ${LONG_WRITE_END}.`,
+    });
+  }
+
   private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal): Promise<AssistantTurn> {
     let finalTurn: AssistantTurn | null = null;
     let streamedText = '';
@@ -912,7 +967,15 @@ export class CodeAgentLoop {
         firstOutputAt ??= Date.now();
         const first = !streamedText;
         streamedText += event.delta;
-        if (ctx.isSubagent) {
+        if (ctx.longWrite) {
+          // A file's text, written as a reply: shown as progress, not as a chat message.
+          if (first || streamedText.length % 4_000 < event.delta.length) {
+            await ctx.emit({
+              type: 'agent_status',
+              status: { id: `status:${ctx.runId}:long-write`, title: `Writing ${ctx.longWrite.path}`, detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
+            });
+          }
+        } else if (ctx.isSubagent) {
           // A helper's narration is not the conversation: show it as a status line only.
           const sentence = latestProgressSentence(streamedText);
           if (sentence) {
@@ -954,7 +1017,7 @@ export class CodeAgentLoop {
       reasoningChars,
       textChars: finalTurn.text.length,
     };
-    if (!ctx.isSubagent) {
+    if (!ctx.isSubagent && !ctx.longWrite) {
       // A provider that does not stream deltas still gets its text shown once.
       if (!streamedText.trim() && finalTurn.text.trim()) {
         await ctx.emit({ type: 'text_delta', delta: finalTurn.text.trim(), newMessage: true });

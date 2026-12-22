@@ -170,6 +170,10 @@ export interface CodeAgentContext {
   scratchFiles?: Set<string>;
   /** New files that were refused once as looking like throwaway checks; writing one again keeps it in the project. */
   scratchNoticed?: Set<string>;
+  /** Start-of-run state of files a command put back as they were, which left the ledger. */
+  restoredStarts?: Map<string, { content: string; existed: boolean }>;
+  /** A file being written as the model's plain replies (create_files with more: true): the loop appends each reply to it. */
+  longWrite?: { path: string; reason: string; replies: number };
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;

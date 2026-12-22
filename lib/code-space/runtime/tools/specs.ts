@@ -259,7 +259,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'create_files',
     description:
-      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. Replacing a file the run has not read is refused. A file too long for one reply (over about ${CREATE_FILES_PART_KB} KB) is written in parts: create it with the first part, then add each further part with append: true. For a small change to an existing file, prefer edit_file. Use this for new files, scaffolds, and projects built from scratch. Not for a file the request did not ask for: when the person named the file or function to change, do not add a test file, helper module or note beside it; say what you would add instead.`,
+      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. Replacing a file the run has not read is refused. A file too long for one reply (over about ${CREATE_FILES_PART_KB} KB) is written with more: true: content holds its first part (it may be empty), and the rest follows as your next replies, in plain text with no tool call, added to the file as each arrives; a reply cut off at the length limit loses nothing. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Use this for new files, scaffolds, and projects built from scratch. Not for a file the request did not ask for: when the person named the file or function to change, do not add a test file, helper module or note beside it; say what you would add instead.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -272,6 +272,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               content: { type: 'string' },
               reason: { type: 'string' },
               append: { type: 'boolean', description: 'Add content to the end of the file instead of replacing it. The file must have been read or written in this run.' },
+              more: { type: 'boolean', description: 'The file continues past this call: send the rest as your next replies, plain text only, ending the last one with the line @@END_OF_FILE@@. For any file too long for one reply.' },
             },
             required: ['path', 'content', 'reason'],
           },

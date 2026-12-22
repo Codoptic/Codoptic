@@ -1,0 +1,90 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn, ToolSpec } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import { CodeAgentLoop } from '../codeAgentLoop';
+import { ToolBudget } from '../toolBudget';
+import type { CodeAgentContext } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import { LONG_WRITE_END } from '../tools/editTools';
+
+// Re-bench sys7 to sys9: a long spec sent inside one create_files call was cut off at the output limit three or four
+// times, about twelve minutes, and none of it arrived (the upstream sends a tool call only once it is complete). With
+// more: true the file continues as plain replies, which stream as they are written and survive a cut.
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return {
+    chatTurnWithTools,
+    chatTurnWithToolsStream: async function* (...args: unknown[]) {
+      const turn = await chatTurnWithTools(...args);
+      yield { type: 'final', turn };
+    },
+  };
+});
+
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+let tmpDir: string;
+beforeEach(async () => {
+  tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-long-write-'));
+  vi.mocked(chatTurnWithTools).mockReset();
+});
+afterEach(async () => {
+  await rm(tmpDir, { recursive: true, force: true });
+});
+
+function context(): CodeAgentContext {
+  return {
+    root: tmpDir, runId: 'run-long', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
+    emit: () => {}, emitRuntime: async () => {},
+    ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+    registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
+  } as unknown as CodeAgentContext;
+}
+
+describe('a file written with create_files more: true', () => {
+  it('takes the rest from plain replies, keeps the complete lines of a cut reply, and gives the tools back at the end', async () => {
+    const requests: Array<{ tools: string[]; last: string }> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n', reason: 'spec', more: true }] } }] }),
+      // Cut off mid-line: "## Two, half" is dropped and written again by the next reply.
+      turn({ stopReason: 'max_tokens', text: '## One\nThe limit is 2000.\n## Two, ha' }),
+      turn({ stopReason: 'end_turn', text: `## Two\nThe cap is 3000.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      requests.push({ tools: (args[2] as ToolSpec[]).map((spec) => spec.name), last: messages.at(-1)?.content ?? '' });
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\n## One\nThe limit is 2000.\n## Two\nThe cap is 3000.\n');
+    expect(requests[1]!.tools).toEqual([]);
+    expect(requests[2]!.tools).toEqual([]);
+    expect(requests[2]!.last).toMatch(/That reply reached the length limit; its complete lines were kept\. SPEC\.md now has 3 lines and ends with:\n# Spec\n## One\nThe limit is 2000\./);
+    expect(requests[3]!.tools).toContain('create_files');
+    expect(requests[3]!.last).toMatch(/^SPEC\.md is written: \d+ characters, 5 lines, over 2 replies\. Your tools are back\./);
+    expect(ctx.longWrite).toBeUndefined();
+    expect(ctx.ledger.get('SPEC.md')?.afterContent).toContain('The cap is 3000.');
+  });
+
+  it('drops a code fence the model wraps the file in', async () => {
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes', more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: `\`\`\`markdown\n# Notes\nLine.\n\`\`\`\n${LONG_WRITE_END}` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' }));
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: notes');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 8), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'notes.md'), 'utf8')).toBe('# Notes\nLine.\n');
+  });
+});

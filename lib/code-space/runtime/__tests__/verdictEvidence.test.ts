@@ -69,4 +69,35 @@ describe('record_verdict on a fact-check', () => {
     const context = ctx();
     expect((await recordVerdict(call({ verdict: 'pass' }), context)).content).toBe('Verdict recorded: pass.');
   });
+
+  it('reports a claim found wrong even when its quote is not in the file, and does not record a pass (review finding)', async () => {
+    const context = ctx(1);
+    const result = await recordVerdict(call({ verdict: 'pass', checks: [demotion('demotion is 120 s', true), demotion('the cap is 3000', false, 'const TTS_MAX = 3000;')] }), context);
+    expect(result.content).toMatch(/^Recorded as concerns, not pass: 1 of your checks/);
+    expect(context.recordedVerdict).toEqual({
+      status: 'concerns',
+      concern: 'Claims the checker found wrong, without a source line it could quote (1):\n- the cap is 3000 (nimClient.js)',
+    });
+  });
+
+  it('does not count a check that does not say whether the claim holds', async () => {
+    const context = ctx(1);
+    const result = await recordVerdict(call({ verdict: 'pass', checks: [{ claim: 'demotion is 120 s', file: 'nimClient.js', quote: 'const DEMOTE_MS = 120000;' }] }), context);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/check 1: holds is not true or false/);
+  });
+
+  it('does not follow a link inside the project to a file outside it', async () => {
+    const { symlink } = await import('node:fs/promises');
+    const outside = await mkdtemp(path.join(process.cwd(), '.tmp-verdict-outside-'));
+    try {
+      await writeFile(path.join(outside, 'secret.txt'), 'the outside text is here\n');
+      await symlink(path.join(outside, 'secret.txt'), path.join(root, 'link.txt'));
+      const result = await recordVerdict(call({ verdict: 'pass', checks: [{ claim: 'c', file: 'link.txt', quote: 'the outside text is here', holds: true }] }), ctx(1));
+      expect(result.content).toMatch(/link\.txt is outside the project/);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
 });
+

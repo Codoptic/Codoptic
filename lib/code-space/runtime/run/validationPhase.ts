@@ -253,15 +253,21 @@ export async function runValidationPhase(
       // Each part has its own checker, a few at a time: one checker over a whole 73 KB spec read a few files and passed
       // claims it had not opened (re-bench sys8).
       const verdicts = await mapWithConcurrency(shards, FACT_CHECK_PARALLEL, async (shard) => {
-        const checker = await subagentRunner.spawn({
-          role: 'critic',
-          task: buildFactCheckPrompt({ shard, testFiles }),
-          readOnly: true,
-          maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
-          maxTurns: FACT_CHECK_MAX_TURNS,
-          verdictEvidence: { minChecks: shard.minChecks },
-        });
-        return { shard, verdict: verdictOf(checker.verdict) };
+        // One checker failing leaves its part without a verdict; the other parts' findings still count.
+        if (signal?.aborted) return { shard, verdict: verdictOf(undefined) };
+        try {
+          const checker = await subagentRunner.spawn({
+            role: 'critic',
+            task: buildFactCheckPrompt({ shard, testFiles }),
+            readOnly: true,
+            maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
+            maxTurns: FACT_CHECK_MAX_TURNS,
+            verdictEvidence: { minChecks: shard.minChecks },
+          });
+          return { shard, verdict: verdictOf(checker.verdict) };
+        } catch {
+          return { shard, verdict: verdictOf(undefined) };
+        }
       });
       const concerns = verdicts.flatMap(({ shard, verdict }) =>
         verdict.status === 'concerns' ? [`${shard.parts > 1 ? `${shard.path}, part ${shard.part} of ${shard.parts}` : shard.path}:\n${verdict.concern}`] : [],

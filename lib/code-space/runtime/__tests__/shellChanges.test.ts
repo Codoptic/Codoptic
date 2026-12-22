@@ -126,9 +126,29 @@ describe('a pipe whose first stage stopped because head closed it', () => {
     const result = await new ToolExecutor().execute(run('yes | head -1'), makeContext());
     expect(result.content).toMatch(/^Exit code 0 ·/);
   });
+});
+
+// Files a command puts back as they were leave the change record; a checkpoint restore that changes one again brings it back.
+describe('files restored during a run', () => {
+  let root: string;
+  beforeEach(async () => {
+    // Inside the project, not the system temp folder, which the edit tools refuse.
+    root = await mkdtemp(path.join(process.cwd(), '.tmp-shell-restore-'));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+    git('init', '-q');
+    git('config', 'user.email', 'bench@example.invalid');
+    git('config', 'user.name', 'bench');
+    await writeFile(path.join(root, 'kept.js'), 'module.exports = 1;\n');
+    git('add', '.');
+    git('commit', '-qm', 'start');
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  const context = (): CodeAgentContext => ({ ...makeContext(), root });
 
   it('leave the change record when a command puts them back as they were at the start (re-bench sys8)', async () => {
-    const ctx = makeContext();
+    const ctx = context();
     const executor = new ToolExecutor();
     await executor.execute(run("printf 'module.exports = 2;\\n' > kept.js && printf 'x\\n' > made.js"), ctx);
     expect(Array.from(ctx.ledger.keys()).sort()).toEqual(['kept.js', 'made.js']);
@@ -136,5 +156,19 @@ describe('a pipe whose first stage stopped because head closed it', () => {
     expect(ctx.ledger.size).toBe(0);
     expect(result.content).toMatch(/this command put kept\.js, made\.js back as it was when the run started; no longer a change of this run/);
   });
-});
 
+  it('come back to the change record when a checkpoint restore changes one again (review finding)', async () => {
+    const ctx = context();
+    const executor = new ToolExecutor();
+    const write = (content: string): ToolCall => ({ id: `w-${content}`, name: 'create_files', input: { files: [{ path: 'kept.js', content, reason: 'edit' }] } });
+    expect((await executor.execute(write('module.exports = 2;\n'), ctx)).isError).toBeFalsy();
+    await executor.execute(write('module.exports = 3;\n'), ctx);
+    const holdingTwo = ctx.checkpoints.at(-1);
+    expect(holdingTwo).toBeDefined();
+    await executor.execute(run('git checkout -- kept.js'), ctx);
+    expect(ctx.ledger.has('kept.js')).toBe(false);
+    const restored = await executor.execute({ id: 'r', name: 'restore_checkpoint', input: { checkpointRef: holdingTwo!.id } }, ctx);
+    expect(restored.isError).toBeFalsy();
+    expect(ctx.ledger.get('kept.js')).toMatchObject({ beforeContent: 'module.exports = 1;\n', afterContent: 'module.exports = 2;\n', existedBefore: true });
+  });
+});
