@@ -782,6 +782,8 @@ export class CodeAgentLoop {
         stopReason: turn.stopReason,
       });
       // A reply that continues a file goes into the file, and the thread keeps a line saying so instead of the text.
+      // A tool call with no text while no file is named yet: the model went on with its work, not a file; the call runs.
+      if (ctx.longWrite && !ctx.longWrite.path && turn.toolCalls.length && !turn.text.trim()) ctx.longWrite = undefined;
       const longWriteTurn = Boolean(ctx.longWrite);
       if (longWriteTurn) await this.absorbLongWrite(turn, ctx);
       // The turn's text was already streamed to the chat in streamTurn.
@@ -828,6 +830,19 @@ export class CodeAgentLoop {
           this.messages.push({
             role: 'user',
             content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. ${longWriteStartNote(openPath)} If you were not writing ${openPath}, reply with only the line ${LONG_WRITE_END} and your tools come back.`,
+          });
+          this.cutOffNotes += 1;
+          if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
+          continue;
+        }
+        // No file is open: the next reply is offered no tools, and if it is a file it starts with the file's path (re-bench
+        // sys12: two whole-spec replies of 12,720 and 14,162 tokens lost before any file existed, the note naming more: true
+        // read both times).
+        if (!ctx.longWrite && !ctx.isSubagent) {
+          ctx.longWrite = { path: '', reason: '', replies: 0 };
+          this.messages.push({
+            role: 'user',
+            content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If it was a file, write it now as plain text instead: its path from the project root alone on the first line, then its content, with no tool call and no code fence. Each reply is added to the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. End the reply that finishes the file with the line ${LONG_WRITE_END}. If it was not a file, reply with only the line ${LONG_WRITE_END} and your tools come back.`,
           });
           this.cutOffNotes += 1;
           if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
@@ -921,6 +936,32 @@ export class CodeAgentLoop {
     const endAt = text.lastIndexOf(LONG_WRITE_END);
     const finished = endAt !== -1;
     if (finished) text = text.slice(0, endAt);
+    // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
+    let replace = false;
+    if (!write.path) {
+      const body = text.replace(/^\s*```[\w.-]*\n/, '').replace(/^\s*\n/, '');
+      const firstLine = body.split('\n', 1)[0] ?? '';
+      const named = firstLine.trim().replace(/^[`'"*]+|[`'"*]+$/g, '');
+      if (!named && finished) {
+        ctx.longWrite = undefined;
+        this.messages.push({ role: 'assistant', content: LONG_WRITE_END }, { role: 'user', content: 'Your tools are back.' });
+        return;
+      }
+      const valid = /^[\w@.\-/]+$/.test(named) && !named.startsWith('/') && !named.split('/').includes('..') && named.length <= 200 && /\.\w+$|^[\w.-]+$/.test(named.split('/').at(-1) ?? '');
+      if (!valid) {
+        ctx.longWrite = undefined;
+        this.messages.push(
+          { role: 'assistant', content: `[A reply without a tool call, starting: ${firstLine.slice(0, 120)}]` },
+          { role: 'user', content: `The first line of that reply is not a file path, so nothing was written. Your tools are back.` },
+        );
+        return;
+      }
+      write.path = named;
+      write.reason = `Write ${named}`;
+      text = body.slice(firstLine.length + 1);
+      // The model wrote the whole file from its start: it replaces what is there (a file the run has not read is still refused).
+      replace = true;
+    }
     // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
     if (write.replies === 1) text = text.replace(/^\s*```[\w.-]*\n/, '');
     if (finished) text = text.replace(/\n```\s*$/, '\n');
@@ -929,7 +970,7 @@ export class CodeAgentLoop {
     if (finished && text && !text.endsWith('\n')) text += '\n';
     let failure = '';
     if (text) {
-      const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: true }] } }, ctx);
+      const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);
       if (result.isError) failure = result.content;
     }
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
@@ -993,7 +1034,7 @@ export class CodeAgentLoop {
           if (first || streamedText.length % 4_000 < event.delta.length) {
             await ctx.emit({
               type: 'agent_status',
-              status: { id: `status:${ctx.runId}:long-write`, title: `Writing ${ctx.longWrite.path}`, detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
+              status: { id: `status:${ctx.runId}:long-write`, title: ctx.longWrite.path ? `Writing ${ctx.longWrite.path}` : 'Writing a file', detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
             });
           }
         } else if (ctx.isSubagent) {

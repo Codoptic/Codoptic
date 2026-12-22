@@ -130,4 +130,43 @@ describe('a file written with create_files more: true', () => {
     expect(requests[3]!.last).toBe('Nothing was added to empty.txt. Your tools are back.');
     expect(await readFile(path.join(tmpDir, 'empty.txt'), 'utf8')).toBe('');
   });
+
+  it('after a cut-off with no file open, takes the path from the first line of the next reply', async () => {
+    const requests: Array<{ tools: string[] }> = [];
+    const replies: AssistantTurn[] = [
+      turn({ stopReason: 'max_tokens', text: 'Writing the spec.' }),
+      turn({ stopReason: 'max_tokens', text: 'docs/SPEC.md\n# Spec\n## One\nhalf a li' }),
+      turn({ stopReason: 'end_turn', text: `half a line, whole now.\n${LONG_WRITE_END}` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote docs/SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      requests.push({ tools: (args[2] as ToolSpec[]).map((spec) => spec.name) });
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
+    expect(requests[1]!.tools).toEqual([]);
+    expect(await readFile(path.join(tmpDir, 'docs/SPEC.md'), 'utf8')).toBe('# Spec\n## One\nhalf a line, whole now.\n');
+  });
+
+  it('runs a tool call sent while no file is named yet, and refuses a first line that is not a path', async () => {
+    const replies: AssistantTurn[] = [
+      turn({ stopReason: 'max_tokens', text: '' }),
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.md', content: 'A\n', reason: 'a' }] } }] }),
+      turn({ stopReason: 'max_tokens', text: '' }),
+      turn({ stopReason: 'end_turn', text: 'I was thinking about the design.\nMore.' }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
+    ];
+    const lasts: string[] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      lasts.push((args[1] as Array<{ content: string }>).at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: a');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'a.md'), 'utf8')).toBe('A\n');
+    expect(lasts[4]).toBe('The first line of that reply is not a file path, so nothing was written. Your tools are back.');
+  });
 });

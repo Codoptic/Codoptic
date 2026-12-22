@@ -71,12 +71,14 @@ describe('a turn cut off at the output limit', () => {
   const create = turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n' }] } }] });
 
   it('runs again with twice the room, up to two times, and the run goes on', async () => {
-    await run([cut, cut, create, turn({ stopReason: 'end_turn', text: 'Wrote SPEC.md.' })]);
+    // Each cut-off offers a plain-text write; the end line alone gives the tools back.
+    const notAFile = turn({ stopReason: 'end_turn', text: '@@END_OF_FILE@@' });
+    await run([cut, notAFile, cut, notAFile, create, turn({ stopReason: 'end_turn', text: 'Wrote SPEC.md.' })]);
     const budgets = mockedTurn.mock.calls.map((call) => (call[3] as { maxTokens?: number } | undefined)?.maxTokens);
-    expect(budgets.slice(0, 2)).toEqual([undefined, 65_536]);
+    expect(budgets.slice(0, 3)).toEqual([undefined, 65_536, 65_536]);
     // Doubled again, but held inside what the 128k default window leaves after the prompt.
-    expect(budgets[2]).toBeGreaterThan(65_536);
-    expect(budgets[2]).toBeLessThan(128_000);
+    expect(budgets[3]).toBeGreaterThan(65_536);
+    expect(budgets[3]).toBeLessThan(128_000);
     expect(existsSync(path.join(tmpDir, 'SPEC.md'))).toBe(true);
   });
 
@@ -89,18 +91,19 @@ describe('a turn cut off at the output limit', () => {
 
   // Re-bench sys2: a 32,768-token reply arrived with no tool call (the gateway sends a tool call only once it is complete), and the
   // model, which never saw the discarded reply, wrote the same whole file again. It is now told, once per cut-off reply.
-  it('tells the model the reply was discarded and to write a long file with more: true, with one note at a time', async () => {
+  it('tells the model the reply was discarded and to write the file as plain text, with one note at a time', async () => {
     await run([turn({ stopReason: 'max_tokens', usage: { completionTokens: 32_768 } }), turn({ stopReason: 'max_tokens' }), create, turn({ stopReason: 'end_turn', text: 'Wrote SPEC.md.' })]);
     const sent = sentMessages[1]!;
     expect(sent.at(-1)).toMatchObject({ role: 'user' });
     expect(sent.at(-1)!.content).toMatch(/reached the output limit \(32768 tokens\) before any tool call in it was complete/);
-    expect(sent.at(-1)!.content).toMatch(/call create_files for it with more: true/);
+    expect(sent.at(-1)!.content).toMatch(/If it was a file, write it now as plain text instead: its path from the project root alone on the first line/);
     const third = sentMessages[2]!;
     expect(third.filter((message) => message.content.startsWith('Your last reply reached the output limit'))).toHaveLength(1);
   });
 
   it('stops answering cut-off replies with notes after three in a row', async () => {
-    await run([cut, cut, cut, cut, cut, cut], false);
-    expect(mockedTurn.mock.calls.length).toBeLessThanOrEqual(5);
+    await run([cut, cut, cut, cut, cut, cut, cut, cut], false);
+    // Three notes, each followed by one plain-text reply that names no file, then the run stops.
+    expect(mockedTurn.mock.calls.length).toBeLessThanOrEqual(7);
   });
 });
