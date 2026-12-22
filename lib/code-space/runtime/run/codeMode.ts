@@ -321,6 +321,7 @@ async function runCode(
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
     mission: missionFor(request, root, budget.max),
+    requireCompletionCall: true,
   };
 
   // The user's and a trusted repository's custom agents. A failure to read them never stops the run.

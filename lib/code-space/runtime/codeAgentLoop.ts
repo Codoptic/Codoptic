@@ -9,7 +9,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
-import { CompletionEvidence, announcesWorkNotDone, claimsWorkVerified, isTestPath, isValidationCommand, requestAllowsTestEdit, namedFilesOf, unnamedNewFiles } from './completionEvidence';
+import { CompletionEvidence, claimsWorkVerified, isTestPath, isValidationCommand, requestAllowsTestEdit, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -61,6 +61,7 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'list_files',
   'glob',
   'search_text',
+  'compile_diagram',
   'repo_map',
   'dependency_trace',
   'lsp',
@@ -92,6 +93,12 @@ export interface CodeAgentLoopOptions {
   mission?: { projectRoot: string; missionId: string; limits?: MissionLimits };
   /** Hold a successful completion back, once, until a check has passed since the last edit. Default on; helper subagents turn it off. */
   evidenceGate?: boolean;
+  /**
+   * The run ends only through attempt_completion (or a question to the user, or a pause). A reply with no tool call is sent back,
+   * up to twice in a row, instead of ending the run. Code mode sets it: there a text-only reply is a model narrating its next step
+   * ("Let me write SPEC.md.") and stopping, not a finished answer. Ask and plan modes answer in text and leave it off.
+   */
+  requireCompletionCall?: boolean;
 }
 
 /**
@@ -389,8 +396,8 @@ export class CodeAgentLoop {
     const note = this.refused.footnote(summary);
     return note ? `${summary}\n\n${note}` : summary;
   }
-  /** A reply that only promised work was sent back once this run (bench from-scratch-cli, a 59 s run that had changed nothing). */
-  private announcedWorkTurnedBack = false;
+  /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
+  private textOnlyTurnBacks = 0;
   private reaskTurnedBack = false;
 
   /** Replace the thread with a previously exported one. */
@@ -634,19 +641,26 @@ export class CodeAgentLoop {
           this.messages.push({ role: 'user', content: recoverableFeedback });
           continue;
         }
-        // The last words promise work ("I'll build the CLI ...") and nothing has been changed: the run would end having done none of it.
-        // Once per run, and not for a helper or a question the model is waiting on.
+        // A reply without a tool call does not end a run that must finish through attempt_completion: models narrate the next step
+        // ("Now I have the picture. Let me write SPEC.md.") and stop, and the run used to end there having written nothing (re-bench r1,
+        // writer-score phase A: 13 reads, 247 s, empty SPEC.md). Structural, not a phrase match: any such reply goes back, twice in a row at most.
         if (
-          turn.stopReason === 'end_turn' &&
-          !this.announcedWorkTurnedBack &&
-          this.mutationEpoch === 0 &&
-          opts.evidenceGate !== false &&
+          opts.requireCompletionCall &&
+          (turn.stopReason === 'end_turn' || (!turn.text.trim() && turn.stopReason !== 'refusal')) &&
           !ctx.isSubagent &&
-          !opts.budget.turnsExhausted() &&
-          announcesWorkNotDone(turn.text)
+          this.textOnlyTurnBacks < 2 &&
+          !opts.budget.turnsExhausted()
         ) {
-          this.announcedWorkTurnedBack = true;
-          this.messages.push({ role: 'user', content: 'You said what you will do next, but nothing has been changed yet and no tool was called, so the run would end here. Do the work now with your tools. If the request needs no change, answer it in full instead of promising.' });
+          this.textOnlyTurnBacks += 1;
+          this.messages.push({
+            role: 'user',
+            content: [
+              'Your reply called no tool, so nothing was done and the run has not finished.',
+              'If work remains, do it now with your tools.',
+              'If the task is finished, call attempt_completion with your summary; for a question, put the full answer in the summary.',
+              'If you need the user to decide something, call ask_clarifying_questions.',
+            ].join(' '),
+          });
           continue;
         }
         // A reply that ends the run with text is the agent saying it is done, so Stop hooks run here too (QA C-5).
@@ -666,6 +680,7 @@ export class CodeAgentLoop {
         };
       }
 
+      this.textOnlyTurnBacks = 0;
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
       // Every further edit is rejected once the budget is spent; without this the loop kept calling the

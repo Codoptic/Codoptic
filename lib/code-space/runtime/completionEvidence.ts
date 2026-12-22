@@ -104,22 +104,6 @@ export function claimsWorkVerified(summary: string): boolean {
   });
 }
 
-/** A sentence that opens by promising the next step: "I'll build", "Let me create", "I'm going to write", "Now I will update". */
-const PROMISE_OPENING = /^(?:(?:now|next|first|then|so|ok(?:ay)?|alright)[,:]?\s+)?(?:i['’]ll|i will|i['’]m going to|i am going to|let me|let['’]s)\b/i;
-/** Words that make a promise conditional or a refusal: waiting for the person, not doing something, unable to. */
-const PROMISE_HEDGE = /\b(?:wait|if you|unless|once you|after you|until you|not|n['’]t|never|cannot|can['’]t|unable|ask|confirm)\b/i;
-
-/**
- * The reply's last sentence promises work ("I'll build the CLI ... from scratch.") and is not a question or a hedge. A reply with text and
- * no tool call ends the run, so a promise as the last words means the run stopped before doing what it said (bench from-scratch-cli, 59 s).
- */
-export function announcesWorkNotDone(text: string): boolean {
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
-  const last = sentences[sentences.length - 1];
-  if (!last || last.endsWith('?')) return false;
-  return PROMISE_OPENING.test(last) && !PROMISE_HEDGE.test(last);
-}
-
 export function isTestPath(file: string): boolean {
   return TEST_PATH.test(file.replace(/\\/g, '/'));
 }
