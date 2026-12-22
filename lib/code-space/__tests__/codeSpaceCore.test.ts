@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  classifyCodeSpaceIntent,
   detectCodeSpaceLanguage,
   isCodeSpaceHiddenPath,
   validateFreshStartManifest,
@@ -27,14 +26,6 @@ describe('Code Space core helpers', () => {
     expect(isCodeSpaceHiddenPath('docs/spec.docx')).toBe(false);
     expect(isCodeSpaceHiddenPath('docs/notes.md')).toBe(false);
     expect(isCodeSpaceHiddenPath('documentation/readme.md')).toBe(false);
-  });
-
-  it('classifies prompts into workflow intents', () => {
-    expect(classifyCodeSpaceIntent('fix the failing build and run tests')).toEqual(
-      expect.arrayContaining(['bug_fix', 'debugging/log_analysis', 'validation']),
-    );
-    expect(classifyCodeSpaceIntent('generate a system diagram for this repo')).toEqual(['system_diagram']);
-    expect(classifyCodeSpaceIntent('explain this repository')).toEqual(['repository_explanation']);
   });
 
   it('validates fresh-start planning zip manifests', () => {

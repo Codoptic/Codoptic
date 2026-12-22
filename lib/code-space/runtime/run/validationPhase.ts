@@ -159,14 +159,14 @@ export async function runValidationPhase(
     : await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
 
   // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/),
-  // then a clean-context critic, unless the request opted out or only comments changed.
+  // then a clean-context critic, for a large change that is not comments only.
   const helperPolicy = documentationOnly
     ? { run: false, reason: 'only documentation changed' }
-    : shouldRunVerificationHelpers(prompt, Array.from(ctx.ledger.values()));
+    : shouldRunVerificationHelpers(Array.from(ctx.ledger.values()));
   // The run already wrote tests and ran them: a second test author costs minutes and adds little. The critic still runs.
   const ownTests = wroteItsOwnTests(Array.from(ctx.ledger, ([filePath, entry]) => ({ path: filePath, existedBefore: entry.existedBefore, deleted: entry.deleted })));
   const suiteGreen = validationRuns.some((run) => run.kind === 'test' && run.status === 'passed');
-  const testScripts = helperPolicy.run && shouldRunTestWriter(prompt, Array.from(ctx.ledger.values()), { ownTests, suiteGreen })
+  const testScripts = helperPolicy.run && shouldRunTestWriter(Array.from(ctx.ledger.values()), { ownTests, suiteGreen })
     ? await verifier.generateAndRunTestScripts(ctx, runId, prompt)
     : { folder: '', scripts: [] as string[], result: undefined };
   if (!helperPolicy.run)

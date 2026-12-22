@@ -10,7 +10,6 @@ import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
 import { normalizeRuntimeScaleProfile } from './scaleProfile';
-import { classifyCodeSpaceIntent } from '@/lib/code-space/core';
 import { loadKnowledgeGraph, knowledgeGraphSignals } from './knowledgeGraph';
 import { ContextGraphEngine, type ContextAttachment } from './contextGraphEngine';
 import { assessContextSufficiency } from './workflowPolicy';
@@ -53,14 +52,6 @@ export {
   type ResumeValidationRequest,
 } from './run/schemas';
 export { runtimeSourceFingerprintForTests } from './run/shared';
-
-export function describeModeContract(mode: CodeSpaceAgentMode): string {
-  if (mode === 'ask')
-    return 'Ask mode is read-only: inspect, trace, and answer without patches or checkpoints.';
-  if (mode === 'plan')
-    return 'Plan mode is read-only except for .agent/plans artifacts; it must score context sufficiency and produce an implementation-grade artifact before Build.';
-  return 'Code mode must read before edit, recall missing evidence autonomously, apply or propose concrete diffs, checkpoint through the unified apply path, validate honestly, and never claim implementation success with zero changed files.';
-}
 
 export function findOriginalPlanPrompt(
   messages: AgentRuntimeRequest['messages'],
@@ -220,13 +211,6 @@ export class AgentRuntime implements RuntimeHost {
       // Say what protects the shell, so nobody has to guess on a system where it cannot be applied.
       const sandbox = sandboxStatus();
       await emit({ type: 'agent_status', status: { id: `status:${runId}:sandbox`, title: sandbox.summary, phase: 'setup', status: sandbox.active ? 'success' : 'warning', createdAt: Date.now() } });
-      await setPhase('classifying');
-      const intents = classifyCodeSpaceIntent(prompt);
-      await emitTool(emit, emitRuntime, 'classify_task', { mode, intents }, async () => ({
-        mode,
-        intents,
-        contract: describeModeContract(mode),
-      }));
 
       await setPhase('loading_project_rules');
       const loadedInstructions = await emitTool(

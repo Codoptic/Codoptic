@@ -3,24 +3,6 @@ import type { CodeSpaceAgentMode } from './agentModes';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
 
 export type CodeSpaceProjectSourceType = RepoSourceType | 'browser-folder' | 'zip';
-export type CodeSpaceAgentIntent =
-  | 'answer/question'
-  | 'code_edit'
-  | 'feature_build'
-  | 'bug_fix'
-  | 'refactor'
-  | 'test_generation'
-  | 'documentation'
-  | 'dependency/setup'
-  | 'styling/ui_change'
-  | 'git_operation'
-  | 'system_diagram'
-  | 'fresh_build_from_plan'
-  | 'debugging/log_analysis'
-  | 'preview_request'
-  | 'repository_explanation'
-  | 'validation';
-
 export interface CodeSpaceGitMetadata {
   branch?: string;
   changedFiles?: number;
@@ -367,31 +349,6 @@ export function isCodeSpaceHiddenPath(filePath: string, leafIsDirectory = false)
     const isDirectory = index < parts.length - 1 || leafIsDirectory;
     return isBrowserHiddenByDefault(part, isDirectory);
   });
-}
-
-export function classifyCodeSpaceIntent(prompt: string): CodeSpaceAgentIntent[] {
-  const text = prompt.toLowerCase();
-  const intents = new Set<CodeSpaceAgentIntent>();
-
-  if (/\b(system diagram|architecture diagram|multi[- ]?layer|diagram)\b/.test(text)) intents.add('system_diagram');
-  if (/\b(fresh start|from plan|planning zip|build from zip|scaffold)\b/.test(text)) intents.add('fresh_build_from_plan');
-  if (/\b(fix|bug|broken|failing|error|exception|stack trace|crash)\b/.test(text)) intents.add('bug_fix');
-  if (/\b(debug|logs?|trace|why.*fail|failing|error|exception|crash)\b/.test(text)) intents.add('debugging/log_analysis');
-  if (/\b(add|build|implement|create feature|feature)\b/.test(text)) intents.add('feature_build');
-  if (/\b(refactor|clean up|simplify|modularize)\b/.test(text)) intents.add('refactor');
-  if (/\b(test|spec|coverage|vitest|jest|playwright|pytest)\b/.test(text)) intents.add('test_generation');
-  if (/\b(typecheck|lint|build|verify|run checks|checks)\b/.test(text)) intents.add('validation');
-  if (/\b(readme|docs?|document|comment)\b/.test(text)) intents.add('documentation');
-  if (/\b(package|dependency|install|setup|configure)\b/.test(text)) intents.add('dependency/setup');
-  if (/\b(style|ui|css|layout|responsive|design)\b/.test(text)) intents.add('styling/ui_change');
-  if (/\b(git|branch|commit|diff|status|stage|push)\b/.test(text)) intents.add('git_operation');
-  if (/\b(preview|dev server|localhost|open app)\b/.test(text)) intents.add('preview_request');
-  if (/\b(explain|summarize|what is|how does|walk me through)\b/.test(text)) intents.add('repository_explanation');
-
-  if (intents.size === 0) intents.add('answer/question');
-  if (intents.has('system_diagram')) return ['system_diagram'];
-  if (intents.has('repository_explanation') && intents.size === 1) return ['repository_explanation'];
-  return Array.from(intents);
 }
 
 export function validateFreshStartManifest(filePaths: readonly string[]): {

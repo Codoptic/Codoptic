@@ -1,25 +1,22 @@
 /**
  * Decides whether a Code run spawns its verification helpers (the test-writer and the clean-context
  * critic) after validation. Each costs several model turns (minutes on a slow provider), and the agent
- * already ran the project's checks itself, so they run only for large changes or when the user asks for
- * a review. Claude Code, Codex and Cursor do not add a second agent to every small edit either.
- * Repository validation still runs either way.
+ * already ran the project's checks itself, so they run only for large changes. Claude Code, Codex and Cursor
+ * do not add a second agent to every small edit either. Repository validation still runs either way.
+ *
+ * The decision rests on the change, never on the words of the request: matching "review" or "do not spawn
+ * helpers" in the prompt was removed with the other keyword gates. A request for a review is the agent's to
+ * carry out in its own turns.
  */
-const ASKED_FOR_REVIEW = /\b(?:review|double[- ]check|second opinion|critique|audit)\b/i;
 /** A change touching this many files, or this many changed lines, is large enough to earn a second look. */
 export const LARGE_CHANGE_FILES = 4;
 export const LARGE_CHANGE_LINES = 150;
-const OPT_OUT = /\b(?:do not|don't|dont|no|without)\s+(?:spawn(?:ing)?\s+|use\s+|using\s+|any\s+)*(?:helpers?|sub-?agents?)\b/i;
 const COMMENT_LINE = /^\s*(?:$|\/\/|#|\/\*|\*|<!--|--\s|;)/;
 
 export interface ChangedFile {
   beforeContent: string;
   afterContent: string;
   deleted: boolean;
-}
-
-export function userOptedOutOfHelpers(prompt: string): boolean {
-  return OPT_OUT.test(prompt);
 }
 
 /** True when every added or removed line is a comment or blank (multiset line diff). */
@@ -35,10 +32,8 @@ export function onlyCommentsChanged(files: ChangedFile[]): boolean {
   return true;
 }
 
-export function shouldRunVerificationHelpers(prompt: string, files: ChangedFile[]): { run: boolean; reason?: string } {
-  if (userOptedOutOfHelpers(prompt)) return { run: false, reason: 'the request asked for no helpers' };
+export function shouldRunVerificationHelpers(files: ChangedFile[]): { run: boolean; reason?: string } {
   if (onlyCommentsChanged(files)) return { run: false, reason: 'only comments or blank lines changed' };
-  if (ASKED_FOR_REVIEW.test(prompt)) return { run: true };
   const lines = files.reduce((total, file) => total + changedLineCount(file), 0);
   if (files.length >= LARGE_CHANGE_FILES || lines >= LARGE_CHANGE_LINES) return { run: true };
   return { run: false, reason: `small change (${files.length} file(s), ${lines} changed line(s))` };
@@ -60,11 +55,10 @@ export function wroteItsOwnTests(entries: Array<{ path: string; existedBefore: b
  * Whether the test-writer helper adds anything once the helpers are on. It does not when the run wrote tests itself,
  * nor for a change that reaches many files in few lines (a rename, an import move) while the project's own tests
  * passed: the existing suite already covers it, and the helper plus the critic took 224 of 380 s on the bench's rename
- * task. A request for a review, or a large change, keeps it.
+ * task. A large change keeps it.
  */
-export function shouldRunTestWriter(prompt: string, files: ChangedFile[], facts: { ownTests: boolean; suiteGreen: boolean }): boolean {
+export function shouldRunTestWriter(files: ChangedFile[], facts: { ownTests: boolean; suiteGreen: boolean }): boolean {
   if (facts.ownTests) return false;
-  if (ASKED_FOR_REVIEW.test(prompt)) return true;
   const lines = files.reduce((total, file) => total + changedLineCount(file), 0);
   return !(facts.suiteGreen && lines < LARGE_CHANGE_LINES);
 }
