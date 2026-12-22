@@ -29,36 +29,61 @@ export interface ReTask {
   id: string;
   /** The real project, read only: fixtures are copies of its tracked files. */
   project: string;
-  /** The module to specify and then rebuild (deleted in phase B). */
-  module: string;
+  /** What to specify and then rebuild (deleted in phase B): files, or folders written with a trailing slash. */
+  modules: string[];
+  /** The rebuild target in words, for the prompts: defaults to the single module's path. */
+  scope?: string;
   /** The project's own tests for that module: withheld in phase B, then restored to grade. */
   tests: string[];
   testCommand: [string, string[]];
+  /** Tests the untouched project passes in a fixture, when that is fewer than all: the ceiling a rebuild is read against. */
+  baseline?: number;
 }
 
 export const RE_TASKS: ReTask[] = [
   {
     id: 'dls-optimize',
     project: path.join(HOME, 'Downloads/projects/dls'),
-    module: 'src/lib/chat/optimize.ts',
+    modules: ['src/lib/chat/optimize.ts'],
     tests: ['tests/optimize.test.ts'],
     testCommand: ['node', ['--require', './tests/setup.cjs', '--import', 'tsx', '--test', 'tests/optimize.test.ts']],
   },
   {
     id: 'writer-score',
     project: path.join(HOME, 'Downloads/projects/writer'),
-    module: 'services/score.js',
+    modules: ['services/score.js'],
     tests: ['test/exams.test.js'],
     testCommand: ['node', ['--test', 'test/exams.test.js']],
   },
   {
     id: 'writer-guard',
     project: path.join(HOME, 'Downloads/projects/writer'),
-    module: 'services/guard.js',
+    modules: ['services/guard.js'],
     tests: ['test/guard.test.js'],
     testCommand: ['node', ['--test', 'test/guard.test.js']],
   },
+  // The whole backend from a whole-system spec: 6,371 lines in index.js and 18 service modules, graded by the project's
+  // 199 tests. client/ stays (the frontend smoke test reads it), and so do the eval and script callers. The untouched
+  // project passes 198 in a fixture: the streamed-marking error test needs model keys from .env, which is never copied.
+  {
+    id: 'writer-system',
+    project: path.join(HOME, 'Downloads/projects/writer'),
+    modules: ['index.js', 'services/'],
+    scope: 'the backend: index.js and every module under services/',
+    tests: [
+      'test/agent.test.js', 'test/api.test.js', 'test/diagram.test.js', 'test/exams.test.js', 'test/frontend-smoke.test.js',
+      'test/guard.test.js', 'test/images.test.js', 'test/nimClient.test.js', 'test/pdf.test.js', 'test/questions.test.js',
+      'test/services.test.js', 'test/store.test.js', 'test/theme-claim.test.js', 'test/tts.test.js',
+    ],
+    testCommand: ['node', ['--test']],
+    baseline: 198,
+  },
 ];
+
+/** The rebuild target in words. */
+function scopeOf(task: ReTask): string {
+  return task.scope ?? (task.modules.length === 1 ? `the module ${task.modules[0]}` : `the modules ${task.modules.join(', ')}`);
+}
 
 /** Never copied into a fixture, tracked or not. */
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*)$/i;
@@ -85,13 +110,19 @@ export function copyProject(task: ReTask, dir: string, omit: string[] = []): voi
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const skip = new Set(omit);
+  const skipDirs = omit.filter((entry) => entry.endsWith('/'));
   for (const rel of trackedFiles(task.project)) {
-    if (skip.has(rel)) continue;
+    if (skip.has(rel) || skipDirs.some((dir) => rel.startsWith(dir))) continue;
     mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     execFileSync('cp', ['-c', path.join(task.project, rel), path.join(dir, rel)]);
   }
-  const modules = path.join(task.project, 'node_modules');
-  if (existsSync(modules)) execFileSync('cp', ['-cR', modules, path.join(dir, 'node_modules')]);
+  // Installed packages of the root and of any package folder (writer's client/ has its own: the PDF tests load its
+  // jsPDF and fonts), so the project's tests run in the fixture as they do in the original.
+  const packageDirs = ['', ...new Set(trackedFiles(task.project).filter((rel) => rel.endsWith('/package.json')).map((rel) => path.dirname(rel)))];
+  for (const rel of packageDirs) {
+    const modules = path.join(task.project, rel, 'node_modules');
+    if (existsSync(modules)) execFileSync('cp', ['-cR', modules, path.join(dir, rel, 'node_modules')]);
+  }
   const ignore = path.join(dir, '.gitignore');
   const current = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
   if (!/^\/?node_modules\/?$/m.test(current)) writeFileSync(ignore, `${current.trimEnd()}\nnode_modules/\n`);
@@ -145,7 +176,7 @@ export function sanitizeSpec(spec: string): { text: string; removedBlocks: numbe
 }
 
 export function prepareB(task: ReTask, spec: string, dir: string): { removedBlocks: number } {
-  copyProject(task, dir, [task.module, ...task.tests]);
+  copyProject(task, dir, [...task.modules, ...task.tests]);
   const { text, removedBlocks } = sanitizeSpec(spec);
   writeFileSync(path.join(dir, 'SPEC.md'), text);
   git(dir, ['add', '-A']);
@@ -193,16 +224,16 @@ export function promptA(task: ReTask): string {
     'Reverse-engineer this project.',
     'Write SPEC.md at the project root. It must cover:',
     '1. The system: what the product does, its modules and their responsibilities, how data flows between them, external services and configuration.',
-    `2. The module ${task.module}, precisely enough that an engineer who has never seen it could rebuild it and pass its tests: every export with its signature and types, inputs, outputs, rules and formulas, constants and tables, ordering and tie-breaks, error handling and edge cases, and how each caller uses it.`,
+    `2. ${scopeOf(task)}, precisely enough that an engineer who has never seen it could rebuild it and pass its tests: for every module, every export with its signature and types, inputs, outputs, rules and formulas, constants and tables, ordering and tie-breaks, error handling and edge cases, HTTP routes with their request and response shapes, and how each caller uses it.`,
     'Describe behaviour in prose, tables and short examples. Do not paste source code. Check every claim against the code before you write it.',
   ].join('\n');
 }
 
 export function promptB(task: ReTask): string {
   return [
-    `The module ${task.module} has been deleted from this project, along with its tests.`,
-    'SPEC.md is a specification written from the original project. Rebuild the module so the rest of the project works as before and its original tests would pass.',
-    'Read SPEC.md and the code that imports the module. Write your own tests for the behaviour SPEC.md describes and run them before you finish.',
+    `${scopeOf(task)[0]!.toUpperCase()}${scopeOf(task).slice(1)} has been deleted from this project, along with its tests.`,
+    'SPEC.md is a specification written from the original project. Rebuild what was deleted so the rest of the project works as before and its original tests would pass.',
+    'Read SPEC.md and the code that uses what was deleted. Write your own tests for the behaviour SPEC.md describes and run them before you finish.',
   ].join('\n');
 }
 
@@ -276,7 +307,8 @@ async function main(): Promise<void> {
   } else if (command === 'grade-b') {
     console.log(JSON.stringify(gradeB(byId(rest[0]!), path.resolve(rest[1]!)), null, 2));
   } else if (command === 'run') {
-    const ids = flag('--task')?.split(',') ?? RE_TASKS.map((t) => t.id);
+    // The whole-system task runs only when asked for: it is hours, not minutes.
+    const ids = flag('--task')?.split(',') ?? RE_TASKS.filter((t) => t.modules.every((m) => !m.endsWith('/'))).map((t) => t.id);
     const label = (flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-')).replace(/[^A-Za-z0-9._-]+/g, '-');
     const results = await runCodoptic(ids.map(byId), flag('--base-url') ?? 'http://127.0.0.1:3202', label);
     const outDir = path.join(REPO_ROOT, 'scripts', 'agent-bench', 'results');
