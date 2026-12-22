@@ -894,6 +894,12 @@ export async function createFiles(
     if (earlier) earlier.content += entry.content;
     else files.push({ ...entry });
   }
+  // Text held from plain replies whose file was not named becomes the start of the first file listed without content.
+  const heldFor = ctx.heldWrite ? files.find((file) => file.textFollows) : undefined;
+  if (heldFor && ctx.heldWrite) {
+    heldFor.content = ctx.heldWrite.text;
+    if (ctx.heldWrite.finished) heldFor.textFollows = false;
+  }
   if (!files.length) {
     // Same as edit_file: a string that did not parse reached here as an empty list, and the model resent the same broken text.
     const detail = typeof call.input.files === 'string' ? ' The "files" value arrived as a string that is not valid JSON (an unescaped quote or a cut-off): send it as a real array of objects, not a JSON-encoded string.' : '';
@@ -944,6 +950,10 @@ export async function createFiles(
   );
   if (result.isError) return result;
   const notes: string[] = [];
+  if (heldFor && ctx.heldWrite) {
+    notes.push(`${heldFor.path} starts with the held text: ${ctx.heldWrite.text.length.toLocaleString('en-AU')} characters${ctx.heldWrite.finished ? ', the whole file' : `, ending with:\n${ctx.heldWrite.text.trimEnd().split('\n').slice(-4).join('\n')}\nGo on from there`}.`);
+    ctx.heldWrite = undefined;
+  }
   ctx.writtenVersions ??= new Map();
   for (const file of files) {
     const written = file.append ? `${current.get(file.path) ?? ''}${file.content}` : file.content;

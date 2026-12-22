@@ -151,7 +151,7 @@ describe('a file written with create_files more: true', () => {
     loop.seed('System contract.', 'Task: write the spec');
     await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
 
-    expect(requests[3]!.last).toMatch(/is not a file path, so it is held and nothing is written yet\. If it is part of a file, reply with only that file's path/);
+    expect(requests[3]!.last).toMatch(/is not a file path, so it is held \(\d+ characters\) and nothing is written yet\. Reply with only that file's path/);
     expect(requests[3]!.tools).toEqual([]);
     expect(requests[4]!.last).toMatch(/SPEC\.md now has 4 lines and ends with:\n# Spec\n## 1\. System\n## 2\. Backend\nThe cap is 2000\./);
     expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\n## 1. System\n## 2. Backend\nThe cap is 2000.\n## 3. Data\nFlows.\n');
@@ -296,6 +296,47 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'docs/SPEC.md'), 'utf8')).toBe('# Spec\n## One\nhalf a line, whole now.\n');
   });
 
+  it('keeps a held file reply through a remark and a second attempt, and writes it when the file is named in words (re-bench sys19)', async () => {
+    const replies: AssistantTurn[] = [
+      turn({ stopReason: 'max_tokens', text: '' }),
+      turn({ stopReason: 'max_tokens', text: '# Writer spec\n## 1. System\nFirst try.\n## 2. Ba' }),
+      turn({ stopReason: 'end_turn', text: 'Should I keep going?' }),
+      turn({ stopReason: 'max_tokens', text: '# Writer spec\n## 1. System\nSecond try, longer.\n## 2. Backend\nDone.\n## 3' }),
+      turn({ stopReason: 'end_turn', text: 'The file is `docs/SPEC.md`.' }),
+      turn({ stopReason: 'end_turn', text: `## 3. Data\nFlows.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' }));
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write docs/SPEC.md');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'docs/SPEC.md'), 'utf8')).toBe('# Writer spec\n## 1. System\nSecond try, longer.\n## 2. Backend\nDone.\n## 3. Data\nFlows.\n');
+  });
+
+  it('hands held text to the next file made without content after two replies that neither name it nor write it', async () => {
+    const lasts: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ stopReason: 'max_tokens', text: '' }),
+      turn({ stopReason: 'max_tokens', text: '# Notes\nLine one.\nLine tw' }),
+      turn({ stopReason: 'end_turn', text: 'Hmm.' }),
+      turn({ stopReason: 'end_turn', text: 'Thinking.' }),
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'NOTES.md', reason: 'notes' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `Line two.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ content: string; toolResults?: Array<{ content: string }> }>;
+      lasts.push(messages.at(-1)?.toolResults?.[0]?.content ?? messages.at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: notes');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(lasts[4]).toMatch(/is still not named\. Your tools are back: call create_files with that file's path and no content/);
+    expect(lasts[5]).toMatch(/NOTES\.md starts with the held text: \d+ characters, ending with:\n# Notes\nLine one\.\nGo on from there/);
+    expect(await readFile(path.join(tmpDir, 'NOTES.md'), 'utf8')).toBe('# Notes\nLine one.\nLine two.\n');
+  });
+
   it('runs a tool call sent while no file is named yet, and drops a held reply that was not a file', async () => {
     const replies: AssistantTurn[] = [
       turn({ stopReason: 'max_tokens', text: '' }),
@@ -314,7 +355,7 @@ describe('a file written with create_files more: true', () => {
     loop.seed('System contract.', 'Task: a');
     await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
     expect(await readFile(path.join(tmpDir, 'a.md'), 'utf8')).toBe('A\n');
-    expect(lasts[4]).toMatch(/^The first line of that reply is not a file path, so it is held and nothing is written yet\./);
+    expect(lasts[4]).toMatch(/^The first line of that reply is not a file path, so it is held \(\d+ characters\) and nothing is written yet\./);
     expect(lasts[5]).toBe('The held reply was dropped. Your tools are back.');
   });
 });

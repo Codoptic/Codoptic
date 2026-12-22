@@ -183,7 +183,12 @@ export interface CodeAgentContext {
    * its file (re-bench sys16 lost two such replies of 13,000 characters each). `queue` holds the files listed in the same
    * create_files call whose text follows this one's, in order.
    */
-  longWrite?: { path: string; reason: string; replies: number; held?: { text: string; finished: boolean }; queue?: Array<{ path: string; reason: string }> };
+  longWrite?: { path: string; reason: string; replies: number; held?: { text: string; finished: boolean; tries?: number; attempts?: number }; queue?: Array<{ path: string; reason: string }> };
+  /**
+   * File text from plain replies whose file was never named. It becomes the start of the next file create_files makes
+   * without content, so a whole reply is not lost for a missing path line (re-bench sys19: 77,000 characters).
+   */
+  heldWrite?: { text: string; finished: boolean };
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;

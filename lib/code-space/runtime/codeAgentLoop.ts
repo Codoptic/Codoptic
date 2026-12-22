@@ -932,37 +932,59 @@ export class CodeAgentLoop {
     if (!write.path) {
       const body = text.replace(/^\s*```[\w.-]*\n/, '').replace(/^\s*\n/, '');
       const firstLine = body.split('\n', 1)[0] ?? '';
-      const named = firstLine.trim().replace(/^[`'"*]+|[`'"*]+$/g, '');
-      if (!named && finished) {
+      const lineNamed = firstLine.trim().replace(/^[`'"*]+|[`'"*]+$/g, '');
+      if (!lineNamed && finished && !body.trim()) {
         ctx.longWrite = undefined;
         this.messages.push({ role: 'assistant', content: LONG_WRITE_END }, { role: 'user', content: write.held ? 'The held reply was dropped. Your tools are back.' : 'Your tools are back.' });
         return;
       }
-      if (!isPlainRelativePath(named)) {
-        // Held, not dropped: the model was most likely writing the file it had been writing, and only the path line is missing.
-        const kept = cut && !finished ? body.slice(0, body.lastIndexOf('\n') + 1) : body;
-        if (write.held || !kept.trim()) {
+      const kept = cut && !finished ? body.slice(0, body.lastIndexOf('\n') + 1) : body;
+      // The file is named by the reply's first line; by a short reply that names one path among other words ("The file
+      // is `SPEC.md`."); or, for a reply that starts a file this run already wrote, by that file's first line.
+      // Only as the answer to a held reply: a short reply with no held text before it may be a small file that mentions a path.
+      const shortNamed = write.held && !isPlainRelativePath(lineNamed) && body.length <= 400 ? onlyPathIn(body) : undefined;
+      const restarted = !isPlainRelativePath(lineNamed) && !shortNamed ? writtenFileStartingWith(ctx, firstLine) : undefined;
+      const named = isPlainRelativePath(lineNamed) ? lineNamed : shortNamed ?? restarted;
+      if (!named) {
+        // Held, not dropped: the model was most likely writing the file it had been writing, and only the path line is
+        // missing. A later reply that starts the same way, or is at least as long, is a new attempt at it and takes its
+        // place; a shorter one (a question, a remark) leaves it held. Re-bench sys19: three replies of 9,000 to 44,000 characters were dropped this way.
+        const sameStart = write.held && (write.held.text.split('\n', 1)[0] ?? '').trim() === firstLine.trim();
+        const newer = Boolean(kept.trim()) && (!write.held || sameStart || kept.length >= write.held.text.length);
+        // Remarks (replies that are not a new attempt) and attempts are counted apart: two remarks, or four attempts,
+        // and the text goes back with the tools.
+        const tries = (write.held?.tries ?? 0) + (newer ? 0 : 1);
+        const attempts = (write.held?.attempts ?? 0) + (newer ? 1 : 0);
+        if (newer) write.held = { text: kept, finished, tries, attempts };
+        else if (write.held) Object.assign(write.held, { tries, attempts });
+        write.replies -= 1;
+        const held = write.held;
+        this.messages.push({ role: 'assistant', content: `[A reply without a tool call: ${kept.length.toLocaleString('en-AU')} characters, starting: ${firstLine.slice(0, 120)}]` });
+        if (!held) {
           ctx.longWrite = undefined;
-          this.messages.push(
-            { role: 'assistant', content: `[A reply without a tool call, starting: ${firstLine.slice(0, 120)}]` },
-            { role: 'user', content: write.held ? 'That is not a file path either, so the held reply was dropped and nothing was written. Your tools are back.' : 'The first line of that reply is not a file path, so nothing was written. Your tools are back.' },
-          );
+          this.messages.push({ role: 'user', content: 'The first line of that reply is not a file path, so nothing was written. Your tools are back.' });
           return;
         }
-        write.held = { text: kept, finished };
-        write.replies -= 1;
-        this.messages.push(
-          { role: 'assistant', content: `[A reply without a tool call: ${kept.length.toLocaleString('en-AU')} characters, starting: ${firstLine.slice(0, 120)}]` },
-          {
-            role: 'user',
-            content: `The first line of that reply is not a file path, so it is held and nothing is written yet. If it is part of a file, reply with only that file's path from the project root: the held text is added to the end of the file${finished ? '' : ', and you then carry on from where it stopped'}. If it is not part of a file, reply with only the line ${LONG_WRITE_END}: it is dropped and your tools come back.`,
-          },
-        );
+        if (tries >= 2 || attempts >= 4) {
+          // Tools come back with the text kept for the file the model names through create_files.
+          ctx.longWrite = undefined;
+          ctx.heldWrite = { text: held.text, finished: held.finished };
+          this.messages.push({ role: 'user', content: `The file for the held text (${held.text.length.toLocaleString('en-AU')} characters, starting: ${(held.text.split('\n', 1)[0] ?? '').slice(0, 120)}) is still not named. Your tools are back: call create_files with that file's path and no content, and the held text becomes its start.` });
+          return;
+        }
+        const named = pathsNamedIn(ctx.userRequest ?? '').filter((file) => !ctx.ledger.has(file));
+        this.messages.push({
+          role: 'user',
+          content: `The first line of that reply is not a file path, so it is held (${held.text.length.toLocaleString('en-AU')} characters) and nothing is written yet. Reply with only that file's path from the project root${named.length ? ` (the request names ${named.slice(0, 4).join(', ')})` : ''}: the held text is added to the file${held.finished ? '' : ', and you then carry on from where it stopped'}. If it is not part of a file, reply with only the line ${LONG_WRITE_END}.`,
+        });
         return;
       }
       write.path = named;
       write.reason = `Write ${named}`;
-      text = (write.held?.text ?? '') + body.slice(firstLine.length + 1);
+      // A reply that named its file on its first line goes on after it; one named another way is all content, unless it
+      // only named the path (a short reply), when the held text is the content.
+      const own = named === lineNamed ? body.slice(firstLine.length + 1) : shortNamed ? '' : kept;
+      text = restarted ? own : (write.held?.text ?? '') + own;
       finishedHere = finished || Boolean(write.held?.finished);
       write.held = undefined;
       // A reply that starts the file again (its first line is the file's first line, or the file is empty or new) replaces it;
@@ -1551,8 +1573,35 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
 }
 
 /** A path from the project root with a file name, as the first line of a plain-text file reply names it: no spaces, no leading slash, no `..`. */
+/** The one plain relative file path a short reply names among other words, if exactly one. */
+function onlyPathIn(text: string): string | undefined {
+  const found = pathsNamedIn(text);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** File paths written in text: words with a file extension that read as plain relative paths, without quotes or marks. */
+function pathsNamedIn(text: string): string[] {
+  const tokens = text.match(/[\w@.\-/]+\.[A-Za-z0-9]{1,8}\b/g) ?? [];
+  return Array.from(new Set(tokens.map((token) => token.replace(/^\.\//, '')).filter((token) => isPlainRelativePath(token) && !/^\d+(\.\d+)+$/.test(token))));
+}
+
+/** The one file this run wrote whose first non-empty line is `line`: a reply that starts that file again. */
+function writtenFileStartingWith(ctx: CodeAgentContext, line: string): string | undefined {
+  const wanted = line.trim();
+  if (!wanted) return undefined;
+  const matches = [...ctx.ledger.entries()]
+    .filter(([, entry]) => !entry.deleted && entry.afterContent.split('\n').find((item) => item.trim())?.trim() === wanted)
+    .map(([file]) => file);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 function isPlainRelativePath(value: string): boolean {
-  return /^[\w@.\-/]+$/.test(value) && !value.startsWith('/') && !value.split('/').includes('..') && value.length <= 200 && /\.\w+$|^[\w.-]+$/.test(value.split('/').at(-1) ?? '');
+  // A file name with an extension, or a name inside a folder: a bare word ("Hmm.", "Done") is not taken for a file.
+  const name = value.split('/').at(-1) ?? '';
+  return (
+    /^[\w@.\-/]+$/.test(value) && !value.startsWith('/') && !value.split('/').includes('..') && value.length <= 200 &&
+    (/[^.]\.[A-Za-z0-9]+$/.test(name) || (value.includes('/') && /^[\w-][\w.-]*[\w-]$|^[\w-]$/.test(name)))
+  );
 }
 
 /**
