@@ -277,7 +277,8 @@ export interface ReResult {
   b?: { seconds: number; toolCalls: number; toolErrors: number; stop: string; removedBlocks: number; score: RebuildScore };
 }
 
-async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string): Promise<ReResult[]> {
+/** `specFrom`: reuse the SPEC.md an earlier run (by label) wrote, and run phase B only. */
+async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string, specFrom?: string): Promise<ReResult[]> {
   const creds = resolveEvalCreds(REPO_ROOT, 'freerouter');
   if (process.env.FREE_ROUTER_MODEL) creds.model = process.env.FREE_ROUTER_MODEL;
   const results: ReResult[] = [];
@@ -289,13 +290,18 @@ async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string): Pro
         const spec = existsSync(path.join(root, 'SPEC.md')) ? readFileSync(path.join(root, 'SPEC.md'), 'utf8') : '';
         return { ok: spec.length > 2_000, detail: `SPEC.md ${spec.length} chars` };
       };
-      const a: TaskResult = await runTask(asBenchTask(task, 'A', specGrade), 1, baseUrl, creds, { root: dirA, setup: (root) => copyProject(task, root), onFrame: tracer(label, task.id, 'A') });
-      const spec = existsSync(path.join(dirA, 'SPEC.md')) ? readFileSync(path.join(dirA, 'SPEC.md'), 'utf8') : '';
+      const specDir = specFrom ? path.join(RE_BASE, specFrom, 'codoptic', task.id, 'A') : dirA;
+      const a: TaskResult | null = specFrom
+        ? null
+        : await runTask(asBenchTask(task, 'A', specGrade), 1, baseUrl, creds, { root: dirA, setup: (root) => copyProject(task, root), onFrame: tracer(label, task.id, 'A') });
+      const spec = existsSync(path.join(specDir, 'SPEC.md')) ? readFileSync(path.join(specDir, 'SPEC.md'), 'utf8') : '';
       const result: ReResult = {
         task: task.id,
-        a: { seconds: a.seconds, toolCalls: a.toolCalls, toolErrors: a.toolErrors, specChars: spec.length, stop: a.stop, grade: a.grade },
+        a: a
+          ? { seconds: a.seconds, toolCalls: a.toolCalls, toolErrors: a.toolErrors, specChars: spec.length, stop: a.stop, grade: a.grade }
+          : { seconds: 0, toolCalls: 0, toolErrors: 0, specChars: spec.length, stop: `reused from ${specFrom}`, grade: specGrade(specDir) },
       };
-      console.log(`[A] ${task.id}: ${a.grade.detail}, ${a.seconds}s, ${a.toolCalls} tools, stop=${a.stop}`);
+      console.log(a ? `[A] ${task.id}: ${a.grade.detail}, ${a.seconds}s, ${a.toolCalls} tools, stop=${a.stop}` : `[A] ${task.id}: SPEC.md ${spec.length} chars reused from ${specFrom}`);
       if (spec) {
         let removedBlocks = 0;
         let score: RebuildScore | undefined;
@@ -340,7 +346,7 @@ async function main(): Promise<void> {
     // The whole-system task runs only when asked for: it is hours, not minutes.
     const ids = flag('--task')?.split(',') ?? RE_TASKS.filter((t) => t.modules.every((m) => !m.endsWith('/'))).map((t) => t.id);
     const label = (flag('--label') ?? new Date().toISOString().replace(/[:.]/g, '-')).replace(/[^A-Za-z0-9._-]+/g, '-');
-    const results = await runCodoptic(ids.map(byId), flag('--base-url') ?? 'http://127.0.0.1:3202', label);
+    const results = await runCodoptic(ids.map(byId), flag('--base-url') ?? 'http://127.0.0.1:3202', label, flag('--spec-from'));
     const outDir = path.join(REPO_ROOT, 'scripts', 'agent-bench', 'results');
     mkdirSync(outDir, { recursive: true });
     writeFileSync(path.join(outDir, `re-${label}.json`), JSON.stringify({ label, model: process.env.FREE_ROUTER_MODEL, results }, null, 2));
