@@ -29,7 +29,11 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
   };
   // Read left to right in pairs, so an escaped backslash ("\\\\") followed by a letter is not mistaken for a bad escape.
   const fixEscapes = (candidate: string) => candidate.replace(/\\([\s\S]?)/g, (pair, next: string) => (next && '"\\/bfnrtu'.includes(next) ? pair : `\\\\${next}`));
-  for (const candidate of [text, fixEscapes(text)]) {
+  // Raw line breaks and tabs inside a string are what strict JSON rejects and many models send (re-bench sys8): escaped,
+  // they mean exactly what the model wrote.
+  const escaped = escapeRawControls(text);
+  const candidates = escaped === text ? [text, fixEscapes(text)] : [text, fixEscapes(text), escaped, fixEscapes(escaped)];
+  for (const candidate of candidates) {
     const first = attempt(candidate);
     if (first && 'value' in first) return first.value;
     // An array whose every element is complete but whose closing ']' never came (re-bench sys7: an 11,780-character
@@ -48,6 +52,30 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
     }
   }
   return undefined;
+}
+
+/** Control characters inside JSON strings written as escapes; text outside strings is left as it is. */
+function escapeRawControls(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (ch === '\\') {
+        out += ch + (text[i + 1] ?? '');
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) {
+        out += ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : ch === '\t' ? '\\t' : `\\u${code.toString(16).padStart(4, '0')}`;
+        continue;
+      }
+    } else if (ch === '"') inString = true;
+    out += ch;
+  }
+  return out;
 }
 
 /** True when the text opens one array, every bracket inside it is closed, and it ends outside any string. */

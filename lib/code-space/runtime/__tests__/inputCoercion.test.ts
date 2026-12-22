@@ -141,3 +141,15 @@ describe('coerceToolInput closes an array that lacks only its final bracket (re-
     expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'a.ts', content: 'x' }, { path: 'b.ts', content: 'y' }] });
   });
 });
+
+describe('coerceToolInput escapes raw control characters inside strings (re-bench sys8)', () => {
+  const schema = { properties: { files: { type: 'array' } } };
+  it('reads a files array whose content has raw line breaks and tabs', () => {
+    const text = '[\n  {\n    "path": "SPEC.md",\n    "content": "# Spec\n\n\tindented\n"\n  }\n]';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', content: '# Spec\n\n\tindented\n' }] });
+  });
+  it('still refuses one whose content string never closes', () => {
+    const text = '[\n  {\n    "path": "SPEC.md",\n    "content": "# Spec\n\nnever closed\n';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: text });
+  });
+});
