@@ -42,6 +42,7 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { buildStablePrefix } from './contextAssembler';
 import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
+import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
@@ -986,15 +987,17 @@ export class CodeAgentLoop {
           : finished && !holds
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finished
-            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.`
-            : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.`,
+            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
+            : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       });
       return;
     }
     const tail = holds.split('\n').slice(-6).join('\n').trimEnd();
+    // What is already written, so a continuation does not start the document again (re-bench sys15).
+    const outline = isMarkdownPath(write.path) ? outlineNote(holds) : '';
     this.messages.push({
       role: 'user',
-      content: `${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\nContinue it from exactly there, in plain text: do not repeat what is written, and add no commentary. End the reply that finishes the file with the line ${LONG_WRITE_END}.`,
+      content: `${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.`,
     });
   }
 

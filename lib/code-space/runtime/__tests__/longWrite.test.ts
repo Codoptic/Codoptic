@@ -78,6 +78,28 @@ describe('a file written with create_files more: true', () => {
     expect(ctx.ledger.get('SPEC.md')?.afterContent).toContain('The cap is 3000.');
   });
 
+  it('shows the headings written so far, and names a section a later reply wrote again (re-bench sys15)', async () => {
+    const requests: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n', reason: 'spec', more: true }] } }] }),
+      turn({ stopReason: 'max_tokens', text: '## 1. Overview\nShort.\n## 2. Backend\nThe cap is 2000.\n' }),
+      turn({ stopReason: 'end_turn', text: `## 2. Backend\nThe cap is 3000.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      requests.push(messages.at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(requests[2]).toContain('Its headings so far:\n1: # Spec\n2: ## 1. Overview\n4: ## 2. Backend');
+    expect(requests[2]).toContain(`If the file is already complete, reply with only the line ${LONG_WRITE_END}.`);
+    expect(requests[3]).toMatch(/SPEC\.md has these headings more than once: ## 2\. Backend \(lines 4, 6\)\./);
+  });
+
   it('drops a code fence the model wraps the file in, and takes more: true beside files as well as inside an entry', async () => {
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes' }], more: true } }] }),
