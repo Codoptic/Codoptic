@@ -7,6 +7,22 @@ export const FREE_ROUTER_DEFAULT_BASE_URL = 'https://free-router-mauve.vercel.ap
 export const FREE_ROUTER_ALIASES = ['fr-code', 'fr-quality', 'fr-auto', 'fr-fast', 'fr-vision'] as const;
 
 /**
+ * Tried before a text alias, by exact id through FreeRouter. Nemotron 3 Ultra is Prophet's primary model and what
+ * fr-code and fr-quality end up serving; asked for by name it answered a 23k-token prompt in 6 s, where fr-code took
+ * 10-17 s after two quota-exhausted Gemini hops on every request, and fr-quality refused any message over 16,000
+ * characters (a limit of Matilda, tenth in its chain). The alias stays as the last rung, with its own fallback chain.
+ */
+export const FREE_ROUTER_PREFERRED_MODEL = 'nvidia/nvidia/nemotron-3-ultra-550b-a55b';
+const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
+
+/** The models to try for `model`, in order. FREE_ROUTER_MODEL_LADDER (comma-separated) replaces the preferred rungs. */
+export function freeRouterModelLadder(model: string, env: Record<string, string | undefined> = process.env): string[] {
+  if (!TEXT_ALIASES.has(model)) return [model];
+  const configured = env.FREE_ROUTER_MODEL_LADDER?.split(',').map((m) => m.trim()).filter(Boolean);
+  return [...(configured?.length ? configured : [FREE_ROUTER_PREFERRED_MODEL]), model];
+}
+
+/**
  * FreeRouter: self-hosted OpenAI-compatible gateway over free-tier models (Google AI
  * Studio, NVIDIA NIM, OpenRouter, Mistral, Matilda, Groq). Keys rotate across
  * FREE_ROUTER_API_KEY and FREE_ROUTER_API_KEY_1..N with a per-key concurrency cap,
@@ -29,6 +45,8 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       // first event within seconds; fr-auto's internal failover took ~56s in live probes.
       streamIdleTimeoutMs: 120_000,
       minOutputTokens: 1024,
+      modelLadder: (model) => freeRouterModelLadder(model),
+      rungFailover: true,
     });
   }
 

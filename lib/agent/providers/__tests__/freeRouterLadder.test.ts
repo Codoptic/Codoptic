@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FreeRouterProvider, freeRouterModelLadder, FREE_ROUTER_PREFERRED_MODEL } from '../freerouter';
+import { resetKeyPools } from '../keyPool';
+import type { ChatWithToolsStreamEvent } from '../types';
+
+// Measured 2026-12-22: fr-code spent 7-12 s per request on two quota-exhausted Gemini hops before reaching Nemotron
+// Ultra, every turn. Codoptic now asks for Ultra by name first and keeps the alias (with its own chain) as the last
+// rung; a rung that is rate limited or failing is left at once and skipped for a few minutes.
+
+afterEach(() => {
+  resetKeyPools();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+function sse(frames: unknown[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const f of frames) controller.enqueue(encoder.encode(`data: ${JSON.stringify(f)}\n\n`));
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+const ok = (model: string) => json(200, { model, choices: [{ message: { content: `from ${model}` }, finish_reason: 'stop' }] });
+const quota = () => json(429, { error: { message: 'Upstream quota is temporarily exhausted', code: 'rate_limit_exceeded' } });
+
+function provider(fetcher: (model: string) => Response): { p: FreeRouterProvider; seen: string[] } {
+  vi.stubEnv('FREE_ROUTER_API_KEY', 'sk-fr-test');
+  const seen: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const model = (JSON.parse(String(init.body)) as { model: string }).model;
+      seen.push(model);
+      return fetcher(model);
+    }),
+  );
+  return { p: new FreeRouterProvider({ apiKey: '' }), seen };
+}
+
+describe('FreeRouter model ladder', () => {
+  it('puts the preferred model before a text alias, and leaves other models alone', () => {
+    expect(freeRouterModelLadder('fr-code', {})).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code']);
+    expect(freeRouterModelLadder('fr-quality', {})).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-quality']);
+    expect(freeRouterModelLadder('fr-fast', {})).toEqual(['fr-fast']);
+    expect(freeRouterModelLadder('fr-vision', {})).toEqual(['fr-vision']);
+    expect(freeRouterModelLadder('google/gemini-3.6-flash', {})).toEqual(['google/gemini-3.6-flash']);
+    expect(freeRouterModelLadder('fr-code', { FREE_ROUTER_MODEL_LADDER: 'a, b' })).toEqual(['a', 'b', 'fr-code']);
+  });
+
+  it('asks for the preferred model first and uses its answer', async () => {
+    const { p, seen } = provider((model) => ok(model));
+    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(`from ${FREE_ROUTER_PREFERRED_MODEL}`);
+    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL]);
+  });
+
+  it('steps down at once on a rate limit, keeps the key usable, and skips the rung on later calls', async () => {
+    const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL ? quota() : ok(model)));
+    const started = Date.now();
+    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe('from fr-code');
+    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'again' }] })).resolves.toBe('from fr-code');
+    // One failed hop in all: the second call went straight to the alias, and nothing waited out a key bench.
+    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code', 'fr-code']);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('does not step down on a bad request: the request is wrong, not the model', async () => {
+    const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL ? json(400, { error: { message: 'bad tools' } }) : ok(model)));
+    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow(/bad tools|400/);
+    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL]);
+  });
+
+  it('steps down on the streamed tool path too', async () => {
+    const { p, seen } = provider((model) =>
+      model === FREE_ROUTER_PREFERRED_MODEL ? json(503, { error: { message: 'overloaded' } }) : sse([{ model, choices: [{ delta: { content: 'hello' }, finish_reason: 'stop' }] }]),
+    );
+    const events: ChatWithToolsStreamEvent[] = [];
+    for await (const event of p.chatWithToolsStream({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] })) events.push(event);
+    const final = events.find((event) => event.type === 'final');
+    expect(final && final.type === 'final' ? final.turn.text : '').toBe('hello');
+    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code']);
+  });
+});

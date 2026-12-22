@@ -292,6 +292,12 @@ export class KeyPool {
     }
   }
 
+  /** Skip `model` on every key for `ms`: the model is unavailable behind a shared gateway account, whichever key asks. */
+  blockModel(model: string, ms = MODEL_BLOCK_MS): void {
+    const until = Date.now() + ms;
+    for (const slot of this.slots) slot.modelBlocks.set(model, until);
+  }
+
   /** Which keys can call `model`, as far as the pool has learned (a never-tried pair counts as able). */
   entitledSlots(model: string, now = Date.now()): number[] {
     return this.slots.filter((s) => !blockedFor(s, model, now)).map((s) => s.index);

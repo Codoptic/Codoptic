@@ -54,10 +54,26 @@ export interface CompatProviderOptions {
    * FreeRouter, where every key reaches the same account and a 404 is the same for all of them.
    */
   perKeyModelAccess?: boolean;
+  /**
+   * The ladder's rungs are models behind one gateway account (FreeRouter): a rung that is rate limited, failing or
+   * stalled is the model's problem, not the key's, so the call steps down to the next rung at once (no key rotation,
+   * no key benched) and the rung is skipped for a few minutes. Without it, every turn paid for the same exhausted
+   * upstream again (fr-code: 7-12 s of failed Gemini hops per turn, measured 2026-12-22).
+   */
+  rungFailover?: boolean;
+}
+
+/** A failure that says the model is unavailable for now (quota, overload, outage, stall), not that the request is wrong. */
+function isRungFailure(err: unknown): boolean {
+  const e = err as { status?: number; name?: string } | undefined;
+  if (!e || e.name === 'AbortError') return false;
+  if ((e as { code?: string }).code === 'model_not_entitled') return false;
+  const status = e.status;
+  return status === undefined || status === 408 || status === 429 || status >= 500;
 }
 
 /** The call failed because no configured account can call this model, so a different model may still answer. */
-function isModelRefusal(err: unknown): boolean {
+export function isModelRefusal(err: unknown): boolean {
   const e = err as { status?: number; code?: string } | undefined;
   return e?.code === 'model_not_entitled' || e?.status === 404;
 }
@@ -96,19 +112,40 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return Math.max(resolved, this.options.minOutputTokens ?? 0);
   }
 
-  /** The ladder for `model`, deduplicated, requested model first. */
+  /** The ladder for `model`, deduplicated, in the ladder's order; the requested model is kept (last, if the ladder leaves it out). */
   protected modelsFor(model: string): string[] {
     const ladder = this.options.modelLadder?.(model) ?? [model];
-    return Array.from(new Set([model, ...ladder].map((m) => m.trim()).filter(Boolean)));
+    return Array.from(new Set([...ladder, model].map((m) => m.trim()).filter(Boolean)));
+  }
+
+  /** The model the key pool tracks per key (blocks and skips), when this provider tracks models at all. */
+  private modelForPool(model: string): string | undefined {
+    return this.options.perKeyModelAccess || this.options.rungFailover ? model : undefined;
+  }
+
+  /**
+   * With rungFailover, a rate-limited, failing or stalled rung that is not the ladder's last becomes a refusal: the
+   * ladder moves on at once, and the model is skipped on every key for a few minutes.
+   */
+  private asRungFailure(err: unknown, model: string, lastRung: boolean): unknown {
+    if (!this.options.rungFailover || lastRung || !isRungFailure(err)) return err;
+    this.pool.blockModel(model);
+    const reason = err instanceof Error ? err.message : String(err);
+    return Object.assign(new Error(`${this.id} could not serve ${model} just now (${reason.slice(0, 160)}); skipping it for a few minutes.`), {
+      status: 404,
+      code: 'model_not_entitled',
+      rungFailed: true,
+      cause: err,
+    });
   }
 
   /** Run `fn` per model on the ladder until one is not refused. */
-  private async onLadder<T>(model: string, fn: (model: string) => Promise<T>): Promise<T> {
+  private async onLadder<T>(model: string, fn: (model: string, last: boolean) => Promise<T>): Promise<T> {
     const models = this.modelsFor(model);
     let lastError: unknown;
     for (const [i, candidate] of models.entries()) {
       try {
-        return await fn(candidate);
+        return await fn(candidate, i === models.length - 1);
       } catch (err) {
         lastError = err;
         if (i === models.length - 1 || !isModelRefusal(err)) throw err;
@@ -128,10 +165,10 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   async chat(params: ChatParams): Promise<string> {
-    return this.onLadder(params.model, (model) => this.chatOnce({ ...params, model }));
+    return this.onLadder(params.model, (model, last) => this.chatOnce({ ...params, model }, last));
   }
 
-  private async chatOnce(params: ChatParams): Promise<string> {
+  private async chatOnce(params: ChatParams, lastRung = true): Promise<string> {
     const body: Record<string, unknown> = {
       model: params.model,
       messages: params.messages.map((m) => ({ role: m.role === 'tool' ? 'user' : m.role, content: m.content })),
@@ -143,15 +180,15 @@ export abstract class OpenAICompatibleProvider implements Provider {
         json_schema: { name: 'output', schema: params.jsonSchema, strict: true },
       };
     }
-    const json = (await this.postJson(body, params.signal)) as {
+    const json = (await this.postJson(body, params.signal, lastRung)) as {
       choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
     };
     return json.choices?.[0]?.message?.content ?? '';
   }
 
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
-    return this.onLadder(params.model, async (model) =>
-      parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal)) as Parameters<typeof parseOpenAIToolResponse>[0]),
+    return this.onLadder(params.model, async (model, last) =>
+      parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last)) as Parameters<typeof parseOpenAIToolResponse>[0]),
     );
   }
 
@@ -159,7 +196,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     const models = this.modelsFor(params.model);
     for (const [i, model] of models.entries()) {
       try {
-        yield* this.streamOnce({ ...params, model });
+        yield* this.streamOnce({ ...params, model }, i === models.length - 1);
         return;
       } catch (err) {
         if (i === models.length - 1 || !isModelRefusal(err) || (err as { emitted?: boolean }).emitted) throw err;
@@ -168,9 +205,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     }
   }
 
-  private async *streamOnce(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
+  private async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
     const body = this.toolBody(params, true);
-    const model = this.options.perKeyModelAccess ? params.model : undefined;
+    const model = this.modelForPool(params.model);
     const tried = new Set<number>();
     let lastError: unknown;
     // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
@@ -194,7 +231,8 @@ export abstract class OpenAICompatibleProvider implements Provider {
         }
         lease.release();
         return;
-      } catch (err) {
+      } catch (rawErr) {
+        const err = emitted ? rawErr : this.asRungFailure(rawErr, params.model, lastRung);
         lease.release({ error: err });
         lastError = err;
         // Once text or tool deltas reached the caller, a retry would splice two answers.
@@ -257,7 +295,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return this.pool.acquire({ signal, exclude, model });
   }
 
-  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
     if (!this.pool.size) {
       const err = new Error(`No API key configured for ${this.id}.`) as Error & { status: number };
       err.status = 401;
@@ -266,10 +304,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return withKeyRotation(
       this.pool,
       async (key) => {
-        const res = await this.fetchWithKey(key, body, signal, false);
-        return res.json();
+        try {
+          const res = await this.fetchWithKey(key, body, signal, false);
+          return await res.json();
+        } catch (err) {
+          throw typeof body.model === 'string' ? this.asRungFailure(err, body.model, lastRung) : err;
+        }
       },
-      { signal, model: this.options.perKeyModelAccess && typeof body.model === 'string' ? body.model : undefined },
+      { signal, model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined },
     );
   }
 
