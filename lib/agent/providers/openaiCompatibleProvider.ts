@@ -390,7 +390,8 @@ export abstract class OpenAICompatibleProvider implements Provider {
         // Keep a string code ("upstream_request_rejected"): it says the gateway refused this model, which the fallback chain acts on.
         const code = typeof chunk.error.code === 'string' && chunk.error.code ? ` (${chunk.error.code})` : '';
         const err = new Error(`${this.id} stream error: ${chunk.error.message ?? JSON.stringify(chunk.error)}${code}`) as Error & { status?: number };
-        err.status = typeof chunk.error.code === 'number' ? chunk.error.code : 502;
+        // A gateway's rate-limit code is a 429, so it is waited out and retried as one, not taken for a bad gateway.
+        err.status = typeof chunk.error.code === 'number' ? chunk.error.code : /rate_limit|too_many_requests/i.test(String(chunk.error.code ?? '')) ? 429 : 502;
         throw err;
       }
       if (chunk.usage) {

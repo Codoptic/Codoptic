@@ -28,6 +28,7 @@ import {
 } from './workflowPolicy';
 import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
+import { defaultIsRetryable } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
@@ -163,6 +164,8 @@ export class CodeAgentLoop {
   private reportedPromptTokens?: number;
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
   private overBudgetTurns = 0;
+  /** Model turns retried in a row after a transient failure (rate limit, upstream error, stall); reset by a good turn. */
+  private transientTurnRetries = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
@@ -612,7 +615,33 @@ export class CodeAgentLoop {
             break;
           }
           learnContextWindow(opts.session.model, err);
-          if (!isReduciblePromptError(err)) throw err;
+          if (!isReduciblePromptError(err)) {
+            const waitMs = transientTurnWait(err, this.transientTurnRetries);
+            if (waitMs === undefined || turnSignal.aborted) throw err;
+            this.transientTurnRetries += 1;
+            const reason = shortFailure(err);
+            await ctx.emit({
+              type: 'agent_status',
+              status: {
+                id: `status:${ctx.runId}:turn-retry:${Date.now()}`,
+                title: `The model's reply failed (${reason}); asking again in ${Math.round(waitMs / 1000)} s (${this.transientTurnRetries}/${MAX_TRANSIENT_TURN_RETRIES}).`,
+                phase: 'model_turn',
+                status: 'warning',
+                createdAt: Date.now(),
+              },
+            });
+            await ctx.emitRuntime('turn.retried', { attempt: this.transientTurnRetries, waitMs, reason });
+            try {
+              await abortableSleep(waitMs, turnSignal);
+            } catch {
+              if (preempt.signal.aborted && !opts.signal?.aborted) {
+                preempted = true;
+                break;
+              }
+              throw err;
+            }
+            continue;
+          }
           // The first step compresses history and skeletonises the seed evidence; from the third, the seed evidence
           // is stripped and the agent reads on demand.
           const step = OVERFLOW_SHRINK_STEPS[this.contextPruneCount];
@@ -638,6 +667,7 @@ export class CodeAgentLoop {
         continue;
       }
 
+      this.transientTurnRetries = 0;
       // The turn's text was already streamed to the chat in streamTurn.
       this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
       // Recorded whether or not spend is tracked: it is the size the compaction check measures (audit H4).
@@ -1481,4 +1511,44 @@ function messageChars(message: ChatMessage): number {
   for (const result of message.toolResults ?? []) total += result.content.length;
   for (const call of message.toolCalls ?? []) total += JSON.stringify(call.input ?? {}).length + call.name.length;
   return total;
+}
+
+/** Model turns retried in a row after a transient failure before the run gives up. */
+export const MAX_TRANSIENT_TURN_RETRIES = 5;
+
+/**
+ * How long to wait before asking the model again after a failed turn, or undefined when the failure is not transient
+ * or the retries are spent. A rate limit, an upstream 5xx, a stall or a dropped connection is retried from the same
+ * history: nothing of the failed turn was committed, so the retry cannot splice two answers. The provider cannot
+ * retry once a reply has started streaming, so before this, one mid-stream "Upstream quota is temporarily
+ * exhausted" ended a ten-minute run (re-bench round 5, writer-guard phase A). Waits double from 5 s to 60 s, or
+ * follow the server's Retry-After.
+ */
+export function transientTurnWait(err: unknown, retriesSoFar: number): number | undefined {
+  if (retriesSoFar >= MAX_TRANSIENT_TURN_RETRIES) return undefined;
+  const e = err as { timedOut?: boolean; retryAfterMs?: number; code?: string } | undefined;
+  if (e?.code === 'model_not_entitled') return undefined;
+  if (!e?.timedOut && !defaultIsRetryable(err)) return undefined;
+  const backoff = Math.min(60_000, 5_000 * 2 ** retriesSoFar);
+  return typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(120_000, Math.max(e.retryAfterMs, 1_000)) : backoff;
+}
+
+function shortFailure(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/\s+/g, ' ').slice(0, 120);
+}
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
