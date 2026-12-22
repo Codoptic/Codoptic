@@ -65,8 +65,9 @@ export function assessContextSufficiency(input: {
   const hasValidationSurface = hasPath(files, /(package\.json|tsconfig|vitest|playwright|pytest|pyproject|requirements|go\.mod|cargo\.toml|test|spec|__tests__)/i);
   const hasTestOrDoc = hasPath(files, /(test|spec|__tests__|docs?|readme|agents\.md|instructions\.md|project[-_]?rules)/i);
   const hasCallSite = files.some((file) => hasReason(file, 'direct_import_dependency') || hasReason(file, 'reverse_importer') || /route|runtime|workspace|panel|handler|controller|service|store/i.test(file.path));
-  const codeLikeTask = mode === 'code' || /\b(build|implement|fix|refactor|migrate|upgrade|wire|change|update|repair)\b/i.test(prompt);
-  const planningTask = mode === 'plan' || /\b(plan|strategy|workflow|architecture|design)\b/i.test(prompt);
+  // The mode says what kind of work this is; the words of the request do not (they were matched here before).
+  const codeLikeTask = mode === 'code';
+  const planningTask = mode === 'plan';
 
   if (!files.length) {
     blockers.push('No readable repository files were selected. Run repository mapping and context recall before continuing.');
@@ -98,8 +99,8 @@ export function assessContextSufficiency(input: {
     warnings.push(`High-priority evidence was truncated: ${file.path}`);
     recommendedRecall.unshift(file.path);
   }
-  if (!hasExplicit && /(this file|current file|open file|attached|mentioned|@)/i.test(prompt)) {
-    warnings.push('The prompt implies an explicit target, but no explicit file/folder/open-tab evidence was selected.');
+  if (!hasExplicit && /(?:^|\s)@[\w./-]+/.test(prompt)) {
+    warnings.push('The request @-mentions a file or folder, but none was selected as evidence.');
   }
 
   const score = Math.max(0, Math.min(100,

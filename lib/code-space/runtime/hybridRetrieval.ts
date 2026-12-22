@@ -20,10 +20,3 @@ export function fuseRankedIds(lists: string[][], limit = 24): string[] {
     .slice(0, limit)
     .map(([id]) => id);
 }
-
-export function routeRetrievalQuery(query: string): 'exact' | 'memory' | 'structural' {
-  if (/[/\\]|\.(ts|tsx|js|py|go|rs|md)\b|:\d+|Error:|Traceback|at\s+\S+\s+\(/.test(query)) return 'exact';
-  if (/\b(prefer|always|never|decision|convention|memory|how do we)\b/i.test(query)) return 'memory';
-  if (/\b(depend|import|call site|blast radius|who uses)\b/i.test(query)) return 'structural';
-  return 'exact';
-}

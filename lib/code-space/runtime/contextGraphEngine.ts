@@ -105,9 +105,8 @@ function addScore(
   scores.set(normalized, current);
 }
 
-function summarizeContextFile(filePath: string, content: string, symbols: string[], ownProject: boolean): string {
+function summarizeContextFile(filePath: string, symbols: string[]): string {
   const lowerPath = filePath.toLowerCase();
-  const lower = content.toLowerCase();
   const symbolHint = symbols.length ? ` Key surfaces: ${symbols.slice(0, 4).join(', ')}.` : '';
   if (/readme|docs?\//i.test(filePath)) return `Project documentation, setup notes, or architecture constraints.${symbolHint}`;
   if (/agents\.md|claude\.md|instructions\.md|project[-_]?rules/i.test(filePath)) return `Project rules and coding instructions that should shape runtime behavior.${symbolHint}`;
@@ -116,56 +115,22 @@ function summarizeContextFile(filePath: string, content: string, symbols: string
   if (/agent|orchestrator|runtime|runner|manager/i.test(lowerPath)) return `Agent runtime, orchestration, state, or execution surface.${symbolHint}`;
   if (/patch|checkpoint|diff/i.test(lowerPath)) return `Patch, diff, checkpoint, or mutation lifecycle surface.${symbolHint}`;
   if (/validation|terminal|test/i.test(lowerPath)) return `Validation, terminal, test, or repair-loop surface.${symbolHint}`;
-  if (ownProject && /components\/code-space/i.test(lowerPath)) return `Code Space UI/session state surface.${symbolHint}`;
   if (/panel|workspace|selector/i.test(lowerPath)) return `UI or session state surface.${symbolHint}`;
   if (/test|spec/i.test(lowerPath)) return `Executable test surface or behavior example.${symbolHint}`;
-  if (/mongo|database|rag|retrieval|faiss|vector|embedding|chatbot|clinical|guideline|pubmed|mesh/.test(`${lowerPath}\n${lower}`)) return `Data, retrieval, chatbot, or clinical evidence integration surface.${symbolHint}`;
   return `Implementation surface selected by repository context scoring.${symbolHint}`;
-}
-
-/** True for Codoptic's own checkout, told apart from other projects by files only it has. */
-export function isCodopticCheckout(files: Set<string>): boolean {
-  return files.has('lib/code-space/runtime/agentRuntime.ts') && files.has('lib/code-space/runtime/contextGraphEngine.ts');
 }
 
 function isPackageOrConfig(file: string): boolean {
   return /package\.json|tsconfig|next\.config|vitest|playwright|tailwind|postcss|eslint|instructions\.md|project[-_]?rules/i.test(file);
 }
 
-function promptNeedsCodeSpaceUi(prompt: string): boolean {
-  return /\bcode\s*space\b/i.test(prompt) && /\b(page|workspace|sidebar|editor|diff|patch|accept|reject|changes?)\b/i.test(prompt);
-}
-
-function promptNeedsAgentHarness(prompt: string): boolean {
-  return /\b(agent|tool|grep|shell|terminal|context|evidence|explor|self[-\s]?explor|analy[sz]e?|harness|workflow|patch|planner|runtime|apply|edit)\b/i.test(prompt);
-}
-
-function promptNeedsDataRetrievalSurface(prompt: string): boolean {
-  return /\b(mongo(?:db)?|pymongo|database|db_manager|rag|retrieval|retrieve|clinical|passage|faiss|vector|embedding|chatbot|medical|guideline|pubmed)\b/i.test(prompt);
-}
-
-function contextCharLimit(filePath: string, prompt: string, reasons: Set<ContextReason>, ownProject: boolean): number {
-  const lowerPath = filePath.toLowerCase();
+/**
+ * Files the person pointed at (named, attached, open, or the approved plan) are read deep; every other file gets the
+ * default. Deeper reads used to follow topic words in the request ("code space", "agent", "mongo", "chatbot") for
+ * hand-picked folders; the agent reads further itself with read_file when it needs more.
+ */
+function contextCharLimit(reasons: Set<ContextReason>): number {
   if (reasons.has('explicit_file') || reasons.has('open_tab') || reasons.has('current_editor') || reasons.has('plan_artifact')) {
-    return DEEP_CONTEXT_CHAR_LIMIT;
-  }
-  // Root Cause vs Logic: Code Space page work follows imports across many component surfaces
-  // (workspace, bottom panel, sidebars, selectors, input widgets). If any of those are truncated,
-  // the patch planner can keep requesting just one more file and never produce a patch. Treat all
-  // top-level Code Space React components and tests as deep-read evidence for UI-agent work.
-  if (ownProject && promptNeedsCodeSpaceUi(prompt) && /^components\/code-space\/[^/]+\.tsx$/i.test(lowerPath)) {
-    return DEEP_CONTEXT_CHAR_LIMIT;
-  }
-  if (ownProject && promptNeedsCodeSpaceUi(prompt) && /^components\/code-space\/__tests__\//i.test(lowerPath)) {
-    return DEEP_CONTEXT_CHAR_LIMIT;
-  }
-  if (ownProject && promptNeedsAgentHarness(prompt) && /^lib\/code-space\/runtime\/(agentruntime|contextgraphengine|toolregistry|terminalpolicy|permissionmanager|terminalrunner|validationrunner|repairloop)\.ts$/i.test(lowerPath)) {
-    return DEEP_CONTEXT_CHAR_LIMIT;
-  }
-  if (ownProject && promptNeedsAgentHarness(prompt) && /^app\/api\/code-space\/agent\//i.test(lowerPath)) {
-    return DEEP_CONTEXT_CHAR_LIMIT;
-  }
-  if (promptNeedsDataRetrievalSurface(prompt) && /(^|\/)(api|backend|src)\//i.test(lowerPath) && /database|db|mongo|rag|retriev|chatbot|clinical|passage|vector|embedding|faiss|app\.py|routes\.py/i.test(lowerPath)) {
     return DEEP_CONTEXT_CHAR_LIMIT;
   }
   return DEFAULT_CONTEXT_CHAR_LIMIT;
@@ -246,38 +211,9 @@ export class ContextGraphEngine {
     const terms = promptTerms(prompt);
     const scores = new Map<string, { score: number; reasons: Set<ContextReason>; details: Set<string> }>();
     const buildPlanPath = normalizeContextPath(options.buildPlanPath ?? extractBuildPlanPath(prompt) ?? '');
-    // Codoptic's own folder layout is only a hint inside Codoptic's own checkout. In any other project those paths
-    // mean nothing, and boosting them would only push that project's files down.
-    const ownProject = isCodopticCheckout(candidateSet);
-    const needsCodeSpaceUi = ownProject && promptNeedsCodeSpaceUi(prompt);
-    const needsAgentHarness = ownProject && promptNeedsAgentHarness(prompt);
-    const needsDataRetrievalSurface = promptNeedsDataRetrievalSurface(prompt);
-
     for (const file of candidates) {
       const lower = file.toLowerCase();
       if (isPackageOrConfig(file)) addScore(scores, file, 18, 'package_config');
-      if (ownProject && /^app\/api\/code-space|lib\/code-space\/runtime|app\/api\/code-space\/agent/.test(file)) addScore(scores, file, 22, 'route_runtime_surface');
-      if (ownProject && /^components\/code-space/.test(file)) addScore(scores, file, 18, 'ui_surface');
-      // Motivation vs Logic: capable coding agents do not wait for users to paste every file; they
-      // use the request shape to route initial evidence. Code Space page/review prompts must bring
-      // the workspace/editor/sidebar files forward before runtime internals crowd them out.
-      if (needsCodeSpaceUi && /^components\/code-space\//.test(file)) addScore(scores, file, 80, 'ui_surface', 'Code Space UI prompt');
-      if (needsCodeSpaceUi && /components\/code-space\/(CodeSpaceWorkspace|AgentPanel|BottomPanel|FileMentionInput)\.tsx$/.test(file)) addScore(scores, file, 120, 'ui_surface', 'primary Code Space page surface');
-      if (needsCodeSpaceUi && /^components\/code-space\/__tests__/.test(file)) addScore(scores, file, 55, 'test_surface', 'Code Space UI regression surface');
-      if (needsCodeSpaceUi && file === 'app/page.tsx') addScore(scores, file, 48, 'ui_surface', 'Code Space shell entrypoint');
-      if (needsAgentHarness && /lib\/code-space\/runtime\/(agentRuntime|contextGraphEngine|toolRegistry|terminalPolicy|permissionManager|terminalRunner|validationRunner|repairLoop)\.ts$/.test(file)) {
-        addScore(scores, file, 85, 'route_runtime_surface', 'agent harness capability prompt');
-      }
-      if (needsAgentHarness && /^app\/api\/code-space\/(agent|terminal)\//.test(file)) addScore(scores, file, 70, 'route_runtime_surface', 'agent API capability prompt');
-      // Motivation vs Logic: user bug reports often name a capability (MongoDB/RAG/retrieval)
-      // rather than every file. Boost likely data-path modules so the agent can inspect the
-      // database/bootstrap/chatbot surfaces before deciding how to disable or refactor them.
-      if (needsDataRetrievalSurface && /(^|\/)(api|backend|src)\//i.test(file) && /database|db|mongo|rag|retriev|chatbot|clinical|passage|vector|embedding|faiss|app\.py|routes\.py/i.test(lower)) {
-        addScore(scores, file, 150, 'route_runtime_surface', 'data/retrieval capability prompt');
-      }
-      if (needsDataRetrievalSurface && /requirements\.txt|pyproject\.toml|\.env|config|settings/i.test(lower)) {
-        addScore(scores, file, 70, 'package_config', 'data/retrieval configuration prompt');
-      }
       if (/(__tests__|\.test\.|\.spec\.|tests?\/)/i.test(file)) addScore(scores, file, 10, 'test_surface');
       if (/(^|\/)(docs?|documentation)\//i.test(file) || /(^|\/)readme\.(md|mdx|rst|adoc)$/i.test(file)) {
         addScore(scores, file, 22, 'documentation_spec');
@@ -339,11 +275,10 @@ export class ContextGraphEngine {
       .filter(([file, scored]) => candidateSet.has(file) && scored.score > 0)
       .map(([file, scored]) => ({ file, ...scored }))
       .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-    const { fuseRankedIds, routeRetrievalQuery } = await import('./hybridRetrieval');
+    const { fuseRankedIds } = await import('./hybridRetrieval');
     const lexical = ranked.map((item) => item.file);
     const structural = (options.structuralSignals ?? []).map((signal) => signal.path).filter((file) => candidateSet.has(file));
-    const route = routeRetrievalQuery(prompt);
-    const fused = fuseRankedIds(route === 'structural' ? [structural, lexical] : [lexical, structural], budget);
+    const fused = fuseRankedIds([lexical, structural], budget);
     let tracedFiles = new Set<string>(fused.length ? fused : ranked.slice(0, budget).map((item) => item.file));
 
     // Motivation vs Logic: the first-ranked evidence set is often only the doorway into the real
@@ -409,7 +344,7 @@ export class ContextGraphEngine {
       const reasons = new Set(item.reasons);
       if (contentHits.length) reasons.add('content_match');
       if (symbols.some((symbol) => terms.includes(symbol.toLowerCase()))) reasons.add('symbol_match');
-      const charLimit = contextCharLimit(item.file, prompt, reasons, ownProject);
+      const charLimit = contextCharLimit(reasons);
       const truncated = content.length > charLimit;
       files.push({
         path: item.file,
@@ -420,7 +355,7 @@ export class ContextGraphEngine {
         score: item.score + contentHits.length * 3,
         reasons: Array.from(reasons),
         reasonDetails: Array.from(item.details),
-        summary: summarizeContextFile(item.file, content, symbols, ownProject),
+        summary: summarizeContextFile(item.file, symbols),
         symbols: symbols.slice(0, 12),
       });
     }
