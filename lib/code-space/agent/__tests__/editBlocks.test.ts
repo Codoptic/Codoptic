@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEditBlocksToContent, validateSyntaxLightweight, reescapeStringNewlines } from '../editBlocks';
+import { applyEditBlocksToContent, findSimilarSpan, validateSyntaxLightweight, reescapeStringNewlines } from '../editBlocks';
 
 describe('validateSyntaxLightweight', () => {
   it('detects unexpected Python indentation before patch review', () => {
@@ -246,5 +246,17 @@ describe('control characters a model meant as escapes (re-bench round 2, writer-
   it('does not touch tabs, newlines or a form feed', () => {
     const text = 'a\tb\r\nc\fd';
     expect(after(applyEditBlocksToContent('a.py', '', [{ path: 'a.py', reason: 'r', search: '', replace: text }], { fileExists: false }))).toBe(text);
+  });
+});
+
+describe('the near-miss hint', () => {
+  it('shows the matched lines whole, so copying them can match, and shortens only the context', () => {
+    const longRule = `  test: (reply) => /${'(?:section|writing)'.repeat(20)}/i.test(reply),`;
+    const longContext = `// ${'x'.repeat(300)}`;
+    const file = [longContext, 'const TRAPS = [', '  {', longRule, '  },', '];', longContext].join('\n');
+    const span = findSimilarSpan(file, ['const TRAPS = [', '  {', '  test: (reply) => /(?:section)/i.test(reply),', '  },'].join('\n'));
+    expect(span).not.toBeNull();
+    expect(span!.excerpt).toContain(longRule);
+    expect(span!.excerpt).toContain('…');
   });
 });

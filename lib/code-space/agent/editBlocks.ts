@@ -295,9 +295,16 @@ export function findSimilarSpan(haystack: string, needle: string): SimilarSpan |
   if (!best || best.ratio < SIMILAR_THRESHOLD) return null;
   const from = Math.max(0, best.start - SIMILAR_CONTEXT);
   const to = Math.min(lines.length, best.start + best.length + SIMILAR_CONTEXT);
+  // The matched lines are shown whole: the hint says to copy them exactly, and a long line cut with "…" (a regex, a
+  // data table) could never match. Only the context lines around them are shortened.
   const excerpt = lines
     .slice(from, to)
-    .map((line, i) => `${String(from + i + 1).padStart(5)}| ${line.length > 220 ? `${line.slice(0, 220)}…` : line}`)
+    .map((line, i) => {
+      const index = from + i;
+      const inSpan = index >= best.start && index < best.start + best.length;
+      const shown = !inSpan && line.length > 220 ? `${line.slice(0, 220)}…` : line.length > 4_000 ? `${line.slice(0, 4_000)}…` : line;
+      return `${String(index + 1).padStart(5)}| ${shown}`;
+    })
     .join('\n');
   return { startLine: best.start + 1, endLine: best.start + best.length, ratio: best.ratio, excerpt };
 }
