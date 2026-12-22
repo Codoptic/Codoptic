@@ -228,7 +228,11 @@ export function gradeB(task: ReTask, dir: string): RebuildScore {
     writeFileSync(target, readFileSync(path.join(task.project, rel)));
   }
   try {
-    const [cmd, args] = task.testCommand;
+    const [cmd, baseArgs] = task.testCommand;
+    // One test that never settles (an open socket, a timer the rebuilt code does not unref) must fail on its own, not
+    // void the run: sys3b's rebuild hit the 180 s kill mid-run and printed no summary to grade.
+    const at = baseArgs.indexOf('--test');
+    const args = at < 0 ? baseArgs : [...baseArgs.slice(0, at + 1), '--test-timeout=20000', '--test-force-exit', ...baseArgs.slice(at + 1)];
     const res = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', timeout: 180_000, env: { ...process.env, NODE_ENV: 'test' } });
     const out = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     const passed = Number(/ℹ pass (\d+)/.exec(out)?.[1] ?? 0);
