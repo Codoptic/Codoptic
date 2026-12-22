@@ -32,6 +32,12 @@ export function parseLooseJson(text: string): unknown {
   for (const candidate of [text, fixEscapes(text)]) {
     const first = attempt(candidate);
     if (first && 'value' in first) return first.value;
+    // An array whose every element is complete but whose closing ']' never came (re-bench sys7: an 11,780-character
+    // "files" string that ended '..."}'). Nothing inside an element is guessed: only a lone open array is closed.
+    if (unclosedOuterArray(candidate)) {
+      const closed = attempt(`${candidate}]`);
+      if (closed && 'value' in closed) return closed.value;
+    }
     // "Unexpected non-whitespace character after JSON at position N": the value before N is complete.
     if (first && first.at > 1) {
       const cut = candidate.slice(0, first.at);
@@ -40,6 +46,28 @@ export function parseLooseJson(text: string): unknown {
     }
   }
   return undefined;
+}
+
+/** True when the text opens one array, every bracket inside it is closed, and it ends outside any string. */
+function unclosedOuterArray(text: string): boolean {
+  if (!text.startsWith('[')) return false;
+  const stack: string[] = [];
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '[' || ch === '{') stack.push(ch);
+    else if (ch === ']' || ch === '}') {
+      if (!stack.length) return false;
+      stack.pop();
+    }
+  }
+  return !inString && stack.length === 1 && stack[0] === '[' && /[}\]"]\s*$/.test(text);
 }
 
 function safeMessage(candidate: string): string {

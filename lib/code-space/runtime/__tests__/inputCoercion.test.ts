@@ -115,3 +115,23 @@ describe('mapForeignToolCall', () => {
     expect(mapForeignToolCall('read_file', { path: 'a' })).toEqual({ name: 'read_file', input: { path: 'a' } });
   });
 });
+
+describe('coerceToolInput closes an array that lacks only its final bracket (re-bench sys7)', () => {
+  const schema = { properties: { files: { type: 'array' } } };
+
+  it('accepts a files array whose every element is complete', () => {
+    const text = '[{"path": "SPEC.md", "content": "## 6. Backend\\n\\nExported also: `nearestBands(target)`.\\n", "reason": "spec"}';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', content: '## 6. Backend\n\nExported also: `nearestBands(target)`.\n', reason: 'spec' }] });
+  });
+
+  it('guesses nothing when an element or a string is cut off', () => {
+    for (const text of ['[{"path": "a.md", "content": "cut of', '[{"path": "a.md", "content": "done"', '[{"path": "a.md", "content": "x"}, {"path": "b']) {
+      expect(coerceToolInput({ files: text }, schema)).toEqual({ files: text });
+    }
+  });
+
+  it('counts brackets inside strings as text', () => {
+    const text = '[{"path": "a.js", "content": "const re = /[{]/;\\nconst a = [1, 2;"}';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'a.js', content: 'const re = /[{]/;\nconst a = [1, 2;' }] });
+  });
+});
