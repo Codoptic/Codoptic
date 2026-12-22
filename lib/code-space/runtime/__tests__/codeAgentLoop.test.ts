@@ -259,7 +259,7 @@ describe('CodeAgentLoop', () => {
     expect(result.stopReason).toBe('turns_exhausted');
   });
 
-  it('refuses attempt_completion after edit failure and completes after a corrected edit', async () => {
+  it('holds attempt_completion while a file it wrote does not parse, and completes after a corrected edit', async () => {
     await writeFile(path.join(tmpDir, 'config.py'), ['class Config:', '    def __init__(self):', '        self.value = 1', ''].join('\n'), 'utf8');
 
     mockedTurn
@@ -278,7 +278,7 @@ describe('CodeAgentLoop', () => {
         }],
       }))
       .mockResolvedValueOnce(turn({
-        toolCalls: [{ id: 't2', name: 'attempt_completion', input: { success: false, summary: 'Syntax pre-validation blocked the edit.' } }],
+        toolCalls: [{ id: 't2', name: 'attempt_completion', input: { success: false, summary: 'The edit broke config.py.' } }],
       }))
       .mockResolvedValueOnce(turn({
         toolCalls: [{
@@ -287,7 +287,7 @@ describe('CodeAgentLoop', () => {
           input: {
             edits: [{
               path: 'config.py',
-              search: '        self.value = 1',
+              search: '    def broken(self):\n        pass\n        self.value = 1',
               replace: '        self.value = 2',
               reason: 'fix value',
             }],

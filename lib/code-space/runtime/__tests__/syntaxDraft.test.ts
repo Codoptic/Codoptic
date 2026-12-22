@@ -7,8 +7,9 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 
-// Re-bench sys3b: a 22 KB module with one unescaped '/' in a regex literal was refused by the syntax check and resent
-// whole (about 45 s of output) to change one line, twice in one run. The refused text is now a draft that edit_file fixes.
+// Re-bench sys3b and sys5: a 22 KB module with one unescaped '/' in a regex literal was refused by the syntax check and
+// resent whole, then written with `cat >` in the shell. At full access a write that does not parse is now written and its
+// errors reported; only a proposal, which could not be applied, is refused and kept as a draft for edit_file to fix.
 
 let tmpDir: string;
 
@@ -59,61 +60,62 @@ const body = Array.from({ length: 40 }, (_, i) => `function helper${i}(value) {\
 const broken = `${body}\nconst closeTags = (svg) => (svg.match(/</[^>]+>/g) || []).length;\nmodule.exports = { closeTags };\n`;
 const exists = (relative: string) => stat(path.join(tmpDir, relative)).then(() => true, () => false);
 
-describe('a whole-file write that does not parse', () => {
-  it('is not written, and is fixed with one edit_file against the draft', async () => {
+describe('a write that does not parse, at full access', () => {
+  it('is written, with its errors and their lines leading the result, and recorded until a write makes it parse', async () => {
     const ctx = makeContext();
+    const executor = new ToolExecutor();
+    const written = await executor.execute(create('diagram.js', broken), ctx);
+    expect(written.isError).toBeFalsy();
+    expect(written.content).toMatch(/^Written, but diagram\.js does not parse\./);
+    // The broken line is shown, marked, with its neighbours, so the fix can search for it exactly.
+    expect(written.content).toMatch(/>\s+161\tconst closeTags = \(svg\) => \(svg\.match\(\/<\/\[\^>\]\+>\/g\) \|\| \[\]\)\.length;/);
+    expect(written.content).toMatch(/ {2}\s+162\tmodule\.exports = \{ closeTags \};/);
+    expect(await readFile(path.join(tmpDir, 'diagram.js'), 'utf8')).toBe(broken);
+    expect(ctx.editFailures.get('diagram.js')?.[0]?.code).toBe('SYNTAX_ERROR');
+
+    const fixed = await executor.execute(edit('diagram.js', 'svg.match(/</[^>]+>/g)', 'svg.match(/<\\/[^>]+>/g)'), ctx);
+    expect(fixed.content).not.toMatch(/does not parse/);
+    expect(await readFile(path.join(tmpDir, 'diagram.js'), 'utf8')).toContain('svg.match(/<\\/[^>]+>/g)');
+    expect(ctx.editFailures.has('diagram.js')).toBe(false);
+  });
+
+  it('still reports a file the run broke when the next edit leaves it broken, measured from the run start', async () => {
+    const ctx = makeContext();
+    const executor = new ToolExecutor();
+    await executor.execute(create('diagram.js', broken.replace('return value + 3;', 'return value + ;')), ctx);
+    const first = await executor.execute(edit('diagram.js', 'svg.match(/</[^>]+>/g)', 'svg.match(/<\\/[^>]+>/g)'), ctx);
+    expect(first.content).toMatch(/^Written, but diagram\.js does not parse/);
+    expect(ctx.editFailures.get('diagram.js')?.length).toBeGreaterThan(0);
+    const second = await executor.execute(edit('diagram.js', 'return value + ;', 'return value + 3;'), ctx);
+    expect(second.content).not.toMatch(/does not parse/);
+    expect(ctx.editFailures.has('diagram.js')).toBe(false);
+  });
+
+  it('writes and reports a small edit that breaks a file that parsed', async () => {
+    await writeFile(path.join(tmpDir, 'small.js'), 'const a = 1;\nmodule.exports = { a };\n');
+    const ctx = makeContext();
+    ctx.readFiles.add('small.js');
+    const result = await new ToolExecutor().execute(edit('small.js', 'const a = 1;', 'const a = ;'), ctx);
+    expect(result.content).toMatch(/^Written, but small\.js does not parse/);
+    expect(await readFile(path.join(tmpDir, 'small.js'), 'utf8')).toBe('const a = ;\nmodule.exports = { a };\n');
+  });
+});
+
+describe('a whole-file write that does not parse, as a proposal', () => {
+  it('is not proposed, and is fixed with one edit_file against the draft', async () => {
+    const ctx = { ...makeContext(), autonomy: 'suggest_only' as const };
     const executor = new ToolExecutor();
     const refused = await executor.execute(create('diagram.js', broken), ctx);
     expect(refused.isError).toBe(true);
     expect(refused.content).toMatch(/^Not written: diagram\.js does not parse\. Your content is kept as a draft/);
-    // The broken line of the draft is shown, marked, with its neighbours, so the fix can search for it exactly.
-    expect(refused.content).toMatch(/>\s+161\tconst closeTags = \(svg\) => \(svg\.match\(\/<\/\[\^>\]\+>\/g\) \|\| \[\]\)\.length;/);
-    expect(refused.content).toMatch(/ {2}\s+162\tmodule\.exports = \{ closeTags \};/);
-    expect(refused.content).not.toMatch(/Repair protocol|Re-read the file/);
-    expect(await exists('diagram.js')).toBe(false);
+    expect(refused.content).toMatch(/>\s+161\tconst closeTags/);
+    expect(ctx.proposedLedger.has('diagram.js')).toBe(false);
 
     const fixed = await executor.execute(edit('diagram.js', 'svg.match(/</[^>]+>/g)', 'svg.match(/<\\/[^>]+>/g)'), ctx);
-    expect(fixed.isError).toBeFalsy();
-    const written = await readFile(path.join(tmpDir, 'diagram.js'), 'utf8');
-    expect(written).toContain('svg.match(/<\\/[^>]+>/g)');
-    expect(written).toContain('function helper39(value)');
-    expect(ctx.syntaxDrafts?.size ?? 0).toBe(0);
-  });
-
-  it('stays unwritten while the fix still does not parse, and the next fix applies to the newer draft', async () => {
-    const ctx = makeContext();
-    const executor = new ToolExecutor();
-    const twoErrors = broken.replace('return value + 3;', 'return value + ;');
-    await executor.execute(create('diagram.js', twoErrors), ctx);
-    const first = await executor.execute(edit('diagram.js', 'svg.match(/</[^>]+>/g)', 'svg.match(/<\\/[^>]+>/g)'), ctx);
-    expect(first.isError).toBe(true);
+    expect(fixed.isError, fixed.content).toBeFalsy();
+    expect(ctx.proposedLedger.get('diagram.js')?.afterContent).toContain('svg.match(/<\\/[^>]+>/g)');
+    expect(ctx.proposedLedger.get('diagram.js')?.afterContent).toContain('function helper39(value)');
     expect(await exists('diagram.js')).toBe(false);
-    const second = await executor.execute(edit('diagram.js', 'return value + ;', 'return value + 3;'), ctx);
-    expect(second.isError).toBeFalsy();
-    const written = await readFile(path.join(tmpDir, 'diagram.js'), 'utf8');
-    expect(written).toContain('svg.match(/<\\/[^>]+>/g)');
-    expect(written).toContain('return value + 3;');
-  });
-
-  it('replaces an existing file the run read once the draft parses, and leaves the file alone until then', async () => {
-    await writeFile(path.join(tmpDir, 'diagram.js'), 'module.exports = {};\n');
-    const ctx = makeContext();
-    ctx.readFiles.add('diagram.js');
-    const executor = new ToolExecutor();
-    await executor.execute(create('diagram.js', broken), ctx);
-    expect(await readFile(path.join(tmpDir, 'diagram.js'), 'utf8')).toBe('module.exports = {};\n');
-    const fixed = await executor.execute(edit('diagram.js', 'svg.match(/</[^>]+>/g)', 'svg.match(/<\\/[^>]+>/g)'), ctx);
-    expect(fixed.isError).toBeFalsy();
-    expect(await readFile(path.join(tmpDir, 'diagram.js'), 'utf8')).toContain('function helper0(value)');
-  });
-
-  it('keeps no draft for a small edit that does not parse: it is cheap to resend', async () => {
-    await writeFile(path.join(tmpDir, 'small.js'), 'const a = 1;\nmodule.exports = { a };\n');
-    const ctx = makeContext();
-    ctx.readFiles.add('small.js');
-    const refused = await new ToolExecutor().execute(edit('small.js', 'const a = 1;', 'const a = ;'), ctx);
-    expect(refused.isError).toBe(true);
-    expect(refused.content).not.toMatch(/kept as a draft/);
     expect(ctx.syntaxDrafts?.size ?? 0).toBe(0);
   });
 });

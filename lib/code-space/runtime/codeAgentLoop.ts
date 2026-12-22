@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
@@ -1005,6 +1007,21 @@ export class CodeAgentLoop {
             continue;
           }
 
+          // A file the run changed must parse, however it was written (edit tool or shell). Held twice at most with no
+          // edit in between, as the gates above.
+          const unparsedDetail = await unparsedChangedFiles(ctx);
+          const unparsedKey = `parse:${this.mutationEpoch}:${unparsedDetail}`;
+          const unparsedRefusals = this.completionRefusals.get(unparsedKey) ?? 0;
+          if (unparsedDetail && unparsedRefusals < 2) {
+            this.completionRefusals.set(unparsedKey, unparsedRefusals + 1);
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `Cannot complete: these files you changed do not parse. Fix them with edit_file, then call attempt_completion again:\n${unparsedDetail}`,
+            });
+            continue;
+          }
+
           // Missing success is not success: a completion must say so (GM-4).
           const success = call.input?.success === true;
           // The model's own task list is the obligation: a successful completion with items still open is held once, so the
@@ -1260,6 +1277,22 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
  * unasked, the failure was held as the run's to fix, and it installed vite into client/package.json). Before any
  * change it is held: the task may be to fix that very check.
  */
+/**
+ * Files the run changed that do not parse now but did when it began, read from disk so a file fixed or broken through
+ * the shell counts as it is. One line each, with the first error.
+ */
+async function unparsedChangedFiles(ctx: CodeAgentContext): Promise<string> {
+  const lines: string[] = [];
+  for (const [filePath, entry] of ctx.ledger) {
+    if (entry.deleted || filePath.startsWith('.agent/')) continue;
+    const now = await readFile(nodePath.join(ctx.root, filePath), 'utf8').catch(() => undefined);
+    if (now === undefined) continue;
+    const issue = validateSyntaxLightweight(filePath, now, entry.existedBefore === false ? undefined : entry.beforeContent)[0];
+    if (issue) lines.push(`- ${filePath}: ${issue.message.replace(/ Fix the edit so the file parses, then retry\.$/, '')}`);
+  }
+  return lines.join('\n');
+}
+
 function runCouldBreakChecks(ctx: CodeAgentContext): boolean {
   const changed = [...ctx.ledger.keys(), ...ctx.proposedLedger.keys()];
   return changed.length === 0 || !isDocumentationOnlyChange(changed);

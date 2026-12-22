@@ -128,6 +128,8 @@ export function applyPatchFiles(options: {
   runId?: string;
   patchId: string;
   files: PatchApplyFile[];
+  /** Write files that do not parse. The agent's own edits do, and report the errors afterwards; a user's accept does not. */
+  allowSyntaxErrors?: boolean;
 }): Promise<PatchApplyResult> {
   const previous = applyLocks.get(options.root) ?? Promise.resolve();
   const next = previous.then(() => applyPatchFilesUnlocked(options), () => applyPatchFilesUnlocked(options));
@@ -141,12 +143,15 @@ async function applyPatchFilesUnlocked({
   runId,
   patchId,
   files,
+  allowSyntaxErrors,
 }: {
   root: string;
   projectId: string;
   runId?: string;
   patchId: string;
   files: PatchApplyFile[];
+  /** Write files that do not parse. The agent's own edits do, and report the errors afterwards; a user's accept does not. */
+  allowSyntaxErrors?: boolean;
 }): Promise<PatchApplyResult> {
   const alreadyApplied: string[] = [];
   const conflicts: PatchApplyConflict[] = [];
@@ -242,7 +247,7 @@ async function applyPatchFilesUnlocked({
     files: filesToWrite.map((file) => file.path),
   });
 
-  for (const file of filesToWrite) {
+  for (const file of allowSyntaxErrors ? [] : filesToWrite) {
     if (file.deleted) continue;
     const diagnostics = validateSyntaxLightweight(file.path, file.afterContent, file.existedBefore === false ? undefined : file.beforeContent);
     if (diagnostics.length) {

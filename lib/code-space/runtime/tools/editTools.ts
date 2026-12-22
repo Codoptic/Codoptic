@@ -427,43 +427,6 @@ export async function editFile(
       preview.beforeExists === false ? undefined : preview.beforeContent,
     ),
   );
-  const drafted = syntaxDiagnostics.length ? keepSyntaxDrafts(ctx, currentFiles, draftEdits, grouped.previews, syntaxDiagnostics) : [];
-  if (syntaxDiagnostics.length) {
-    for (const diagnostic of syntaxDiagnostics) {
-      recordEditFailures(ctx, diagnostic.path, [
-        {
-          code: 'SYNTAX_ERROR',
-          message: diagnostic.message,
-          line: diagnostic.line,
-          at: Date.now(),
-        },
-      ]);
-    }
-    // A refused whole-file write is told about its draft first, and shown the broken lines of that draft, which it cannot
-    // read with read_file: the generic message (re-read the file, copy its lines into a smaller SEARCH) described a file
-    // that does not exist, and the model resent 22 KB files whole (re-bench sys4).
-    if (drafted.length && drafted.length === new Set(syntaxDiagnostics.map((diagnostic) => normalizeContextPath(diagnostic.path))).size) {
-      return { content: draftRefusal(ctx, syntaxDiagnostics), isError: true, recoverable: true };
-    }
-    return {
-      content: buildEditFailureResponse(
-        'edit_file rejected: proposed content failed syntax pre-validation. Re-read the file, fix indentation/structure, and retry:',
-        syntaxDiagnostics,
-        Object.fromEntries(
-          grouped.previews.map((preview) => [
-            normalizeContextPath(preview.path),
-            preview.beforeContent,
-          ]),
-        ),
-        edits,
-      ) + (drafted.length
-        ? `\n\nNothing was written. The content you sent for ${drafted.join(', ')} is kept as a draft: fix only the lines above with edit_file on the same path (search and replace text from the draft), and the whole file is written once it parses. Do not resend the whole file.`
-        : ''),
-      isError: true,
-      recoverable: true,
-    };
-  }
-  for (const preview of grouped.previews) ctx.syntaxDrafts?.delete(normalizeContextPath(preview.path));
 
   // Codoptic's own trust and token state is never written by the agent, whatever the autonomy level (Phase 2, test 43).
   const deniedTargets = grouped.previews.map((preview) => normalizeContextPath(preview.path)).filter(isDeniedWritePath);
@@ -498,6 +461,52 @@ export async function editFile(
     applyToDisk = true;
   }
 
+  // A file that does not parse is written when the edit goes to disk, and its errors are reported after the write, as
+  // Claude Code does: refusing it left the model resending the same file, then writing it with `cat >` in the shell
+  // (re-bench sys5). Only an edit that would become a proposal for the user to accept is still refused, since a
+  // proposal that does not parse cannot be applied.
+  const refusedSyntax = syntaxDiagnostics.filter((diagnostic) => {
+    const normalized = normalizeContextPath(diagnostic.path);
+    return !(applyToDisk || isSuggestOnlySelectiveWritePath(normalized));
+  });
+  const drafted = refusedSyntax.length ? keepSyntaxDrafts(ctx, currentFiles, draftEdits, grouped.previews, refusedSyntax) : [];
+  if (refusedSyntax.length) {
+    for (const diagnostic of refusedSyntax) {
+      recordEditFailures(ctx, diagnostic.path, [
+        {
+          code: 'SYNTAX_ERROR',
+          message: diagnostic.message,
+          line: diagnostic.line,
+          at: Date.now(),
+        },
+      ]);
+    }
+    // A refused whole-file write is told about its draft first, and shown the broken lines of that draft, which it cannot
+    // read with read_file: the generic message (re-read the file, copy its lines into a smaller SEARCH) described a file
+    // that does not exist, and the model resent 22 KB files whole (re-bench sys4).
+    if (drafted.length && drafted.length === new Set(refusedSyntax.map((diagnostic) => normalizeContextPath(diagnostic.path))).size) {
+      return { content: draftRefusal(ctx, refusedSyntax), isError: true, recoverable: true };
+    }
+    return {
+      content: buildEditFailureResponse(
+        'edit_file rejected: proposed content failed syntax pre-validation. Re-read the file, fix indentation/structure, and retry:',
+        refusedSyntax,
+        Object.fromEntries(
+          grouped.previews.map((preview) => [
+            normalizeContextPath(preview.path),
+            preview.beforeContent,
+          ]),
+        ),
+        edits,
+      ) + (drafted.length
+        ? `\n\nNothing was written. The content you sent for ${drafted.join(', ')} is kept as a draft: fix only the lines above with edit_file on the same path (search and replace text from the draft), and the whole file is written once it parses. Do not resend the whole file.`
+        : ''),
+      isError: true,
+      recoverable: true,
+    };
+  }
+  for (const preview of grouped.previews) ctx.syntaxDrafts?.delete(normalizeContextPath(preview.path));
+
   // Root Cause vs Logic (H8): each file used to be written by its own applyPatchFiles call, so a
   // conflict on the second file returned an error after the first was already on disk. Every
   // file this call writes now goes through one all-or-nothing apply before any bookkeeping.
@@ -513,6 +522,7 @@ export async function editFile(
         projectId: ctx.projectId,
         runId: ctx.runId,
         patchId: `patch:${ctx.runId}:${writePaths.join(',')}`,
+        allowSyntaxErrors: true,
         files: writePreviews.map((preview) => ({
           path: normalizeContextPath(preview.path),
           beforeContent: preview.beforeContent,
@@ -723,8 +733,9 @@ export async function editFile(
   const lintNotes = (await lintPromise).filter(Boolean);
   const allNotes = [...formatNotes, ...typeNotes, ...languageNotes, ...lintNotes];
   const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
+  const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
   return {
-    content: clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
+    content: syntaxBlock + clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
   };
 }
 
@@ -762,15 +773,15 @@ function applySyntaxDrafts(ctx: CodeAgentContext, currentFiles: Record<string, s
   return out;
 }
 
-/** The refusal of whole-file writes kept as drafts: what to do, then each error with its lines from the draft. */
-function draftRefusal(ctx: CodeAgentContext, diagnostics: Array<{ path: string; line?: number; message: string }>): string {
+/** Each file's syntax errors, with the line each is on marked and one line either side, taken from that file's text. */
+function syntaxSections(diagnostics: Array<{ path: string; line?: number; message: string }>, textOf: (filePath: string) => string | undefined): { paths: string[]; text: string } {
   const byPath = new Map<string, Array<{ line?: number; message: string }>>();
   for (const diagnostic of diagnostics) {
     const filePath = normalizeContextPath(diagnostic.path);
     byPath.set(filePath, [...(byPath.get(filePath) ?? []), diagnostic]);
   }
   const sections = Array.from(byPath, ([filePath, items]) => {
-    const lines = ctx.syntaxDrafts?.get(filePath)?.content.split('\n') ?? [];
+    const lines = textOf(filePath)?.split('\n') ?? [];
     const shown = new Set<number>();
     const parts = items.slice(0, 6).map((item) => {
       const message = item.message.replace(/ Fix the edit so the file parses, then retry\.$/, '');
@@ -783,10 +794,43 @@ function draftRefusal(ctx: CodeAgentContext, diagnostics: Array<{ path: string; 
     });
     return [`${filePath}:`, ...parts].join('\n');
   });
+  return { paths: Array.from(byPath.keys()), text: sections.join('\n') };
+}
+
+/** The refusal of whole-file writes kept as drafts: what to do, then each error with its lines from the draft. */
+function draftRefusal(ctx: CodeAgentContext, diagnostics: Array<{ path: string; line?: number; message: string }>): string {
+  const { paths, text } = syntaxSections(diagnostics, (filePath) => ctx.syntaxDrafts?.get(filePath)?.content);
   return [
-    `Not written: ${Array.from(byPath.keys()).join(', ')} does not parse. Your content is kept as a draft. Fix only the lines below with edit_file on the same path, searching for the draft's text as shown (> marks the line the error is on); the file is written as soon as it parses. Do not resend the whole file.`,
+    `Not written: ${paths.join(', ')} does not parse. Your content is kept as a draft. Fix only the lines below with edit_file on the same path, searching for the draft's text as shown (> marks the line the error is on); the file is written as soon as it parses. Do not resend the whole file.`,
     '',
-    ...sections,
+    text,
+  ].join('\n');
+}
+
+/**
+ * Syntax errors in files just written that were not there when the run began. Each is recorded as an edit failure, which
+ * holds completion until a later write makes the file parse; the report leads the tool result. Measured against the
+ * run's starting content, so a second edit to a file the run broke still reports it.
+ */
+function writtenSyntaxReport(ctx: CodeAgentContext, previews: Array<{ path: string; afterContent: string; beforeContent: string; beforeExists?: boolean }>): string {
+  const diagnostics = previews.flatMap((preview) => {
+    const filePath = normalizeContextPath(preview.path);
+    const entry = ctx.ledger.get(filePath);
+    const base = entry ? (entry.existedBefore === false ? undefined : entry.beforeContent) : preview.beforeExists === false ? undefined : preview.beforeContent;
+    return validateSyntaxLightweight(filePath, preview.afterContent, base);
+  });
+  if (!diagnostics.length) return '';
+  for (const diagnostic of diagnostics) {
+    recordEditFailures(ctx, diagnostic.path, [{ code: 'SYNTAX_ERROR', message: diagnostic.message, line: diagnostic.line, at: Date.now() }]);
+  }
+  const contents = new Map(previews.map((preview) => [normalizeContextPath(preview.path), preview.afterContent]));
+  const { paths, text } = syntaxSections(diagnostics, (filePath) => contents.get(filePath));
+  return [
+    `Written, but ${paths.join(', ')} does not parse. Fix the lines below with edit_file (> marks the line each error is on). The run cannot finish while a file it changed does not parse.`,
+    '',
+    text,
+    '',
+    '',
   ].join('\n');
 }
 

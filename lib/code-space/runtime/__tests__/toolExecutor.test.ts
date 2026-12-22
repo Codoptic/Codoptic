@@ -930,8 +930,9 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     const broken = await run([{ path: 'data.json', search: '"a": 1', replace: '"a": 2', reason: 'x' }]);
     expect(broken.isError, broken.content).toBeFalsy();
     await writeFile(path.join(tmpDir, 'ok.json'), '{"a": 1}\n');
+    // An edit that breaks a valid file is written, and the break leads the result (it is reported, not refused).
     const breaking = await run([{ path: 'ok.json', search: '"a": 1', replace: '"a": 1,', reason: 'x' }]);
-    expect(breaking.isError).toBe(true);
+    expect(breaking.content).toMatch(/^Written, but ok\.json does not parse/);
   });
 
   it('keeps an executable file executable', async () => {
