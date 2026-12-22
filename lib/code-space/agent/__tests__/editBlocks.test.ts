@@ -218,3 +218,33 @@ describe('escape-tolerant matching (bench: join of a newline sent as a real newl
     expect(reescapeStringNewlines("x = 'a\\'b'\ny")).toBe("x = 'a\\'b'\ny");
   });
 });
+
+describe('control characters a model meant as escapes (re-bench round 2, writer-guard rebuild)', () => {
+  const RAW = '\u0001';
+  const after = (result: ReturnType<typeof applyEditBlocksToContent>) => (result.ok ? result.previews[0]?.afterContent : undefined);
+
+  it('writes the escape text, not the raw character, into a JS file it creates', () => {
+    const result = applyEditBlocksToContent('services/guard.js', '', [{ path: 'services/guard.js', search: '', replace: `const p = r.replace(/(\\d)\\.(\\d)/g, '$1${RAW}$2');\n` }], { fileExists: false });
+    expect(result.ok).toBe(true);
+    expect(after(result)).toBe("const p = r.replace(/(\\d)\\.(\\d)/g, '$1\\u0001$2');\n");
+  });
+
+  it('leaves raw control characters alone outside the languages where the escape means the same thing', () => {
+    const result = applyEditBlocksToContent('notes.txt', '', [{ path: 'notes.txt', search: '', replace: `a${RAW}b` }], { fileExists: false });
+    expect(after(result)).toBe(`a${RAW}b`);
+  });
+
+  it('matches a SEARCH that spells the character as \\u0001 against a file holding it raw', () => {
+    const before = `const p = r.replace(/x/g, '$1${RAW}$2');\nconst q = s.replace(/${RAW}/g, '.');\n`;
+    const result = applyEditBlocksToContent('a.js', before, [
+      { path: 'a.js', search: "const q = s.replace(/\\u0001/g, '.');", replace: "const q = s.replace(/\\u0001/g, ',');" },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(after(result)).toBe(`const p = r.replace(/x/g, '$1${RAW}$2');\nconst q = s.replace(/\\u0001/g, ',');\n`);
+  });
+
+  it('does not touch tabs, newlines or a form feed', () => {
+    const text = 'a\tb\r\nc\fd';
+    expect(after(applyEditBlocksToContent('a.py', '', [{ path: 'a.py', search: '', replace: text }], { fileExists: false }))).toBe(text);
+  });
+});

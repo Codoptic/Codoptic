@@ -319,6 +319,29 @@ function closestLineSnippet(haystack: string, needle: string): string {
   return hit ? hit.slice(0, 200) : '';
 }
 
+/** Source languages where the text \uXXXX inside a string or regex means the same character as the raw one. */
+const UNICODE_ESCAPE_SOURCE = /\.(m?[jt]sx?|c[jt]s|json|jsonc|py|java|kt|kts|go|cs)$/i;
+/** C0 control characters a model never means to write raw (tab, newline, form feed and carriage return excepted). */
+const RAW_CONTROL = /[\u0000-\u0008\u000b\u000e-\u001f]/;
+
+/**
+ * A "\u0001" a model wrote inside a JS string reaches the tool one JSON escape short, as the raw control character
+ * (re-bench round 2: the file then held invisible U+0001s that no later SEARCH could match). In the languages where
+ * the escape text means the same character, write the escape instead.
+ */
+export function escapeControlChars(text: string, filePath: string): string {
+  if (!UNICODE_ESCAPE_SOURCE.test(filePath) || !RAW_CONTROL.test(text)) return text;
+  return text.replace(new RegExp(RAW_CONTROL.source, 'g'), (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/** The SEARCH with each \u00XX or \xXX escape of a control character turned into the raw character, for a file that holds them raw. */
+function rawControlVariant(search: string): string {
+  return search.replace(/\\(?:u00([01][0-9a-fA-F])|x([01][0-9a-fA-F]))/g, (whole, u: string | undefined, x: string | undefined) => {
+    const ch = String.fromCharCode(parseInt((u ?? x)!, 16));
+    return RAW_CONTROL.test(ch) ? ch : whole;
+  });
+}
+
 /**
  * Turn each real newline that falls inside an open '...' or "..." string literal back into the two
  * characters \n. Triple-quoted Python strings and template literals may hold real newlines and are kept;
@@ -439,7 +462,8 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
   let exists = options.fileExists ?? true;
   const diagnostics: EditBlockDiagnostic[] = [];
 
-  for (const edit of edits) {
+  for (const given of edits) {
+    const edit = { ...given, replace: escapeControlChars(given.replace, normalizedPath) };
     if (!edit.search) {
       // Creating a file, or filling one that exists but is empty (e.g. made by touch).
       if (!exists || nextContent.length === 0) {
@@ -495,6 +519,15 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
         search = escapedSearch;
         occurrences = countOccurrences(nextContent, search);
         replacement = reescapeStringNewlines(edit.replace, path);
+      }
+    }
+    if (occurrences === 0 && RAW_CONTROL.test(nextContent)) {
+      // The file holds raw control characters (an earlier write, or another tool), which a model can only type as
+      // escapes: let \u0001 in SEARCH stand for the raw U+0001.
+      const raw = rawControlVariant(edit.search);
+      if (raw !== edit.search && countOccurrences(nextContent, raw) > 0) {
+        search = raw;
+        occurrences = countOccurrences(nextContent, search);
       }
     }
     // Keep the file's own line endings.
