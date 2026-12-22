@@ -63,6 +63,9 @@ const RATE_LIMIT_DEFAULT_MS = 15_000;
 const RATE_LIMIT_CAP_MS = 5 * 60_000;
 const TRANSIENT_MS = 10_000;
 
+/** A gateway's answer that it cannot serve this model now, rather than a fault of the key or the service. */
+export const MODEL_UNAVAILABLE = /upstream_request_rejected|upstream rejected|upstream_unavailable|no eligible upstream|model_unavailable|degraded function|model (?:is )?(?:not found|unavailable|not available)/i;
+
 /* ------------------------------------------------------------------ env loading */
 
 let fileEnvCache: Record<string, string> | null = null;
@@ -335,8 +338,9 @@ export class KeyPool {
     }
     const message = errorMessage(outcome.error) ?? (status ? `HTTP ${status}` : 'error');
     slot.lastError = message.slice(0, 160);
-    if (status === 404 && model) {
-      // This account cannot call this model; the key is fine for the others.
+    if (model && (status === 404 || (status !== 401 && status !== 403 && MODEL_UNAVAILABLE.test(message)))) {
+      // This account cannot call this model, or the gateway has no upstream for it now; the key is fine for the
+      // others. Benching the key instead made the rescue to another model on the same gateway wait 10 s for it.
       slot.modelBlocks.set(model, now + MODEL_BLOCK_MS);
       rememberSlot(slot, now);
       return;

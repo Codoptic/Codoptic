@@ -7,12 +7,14 @@ export const FREE_ROUTER_DEFAULT_BASE_URL = 'https://free-router-mauve.vercel.ap
 export const FREE_ROUTER_ALIASES = ['fr-code', 'fr-quality', 'fr-auto', 'fr-fast', 'fr-vision'] as const;
 
 /**
- * Tried before a text alias, by exact id through FreeRouter. Nemotron 3 Ultra is Prophet's primary model and what
- * fr-code and fr-quality end up serving; asked for by name it answered a 23k-token prompt in 6 s, where fr-code took
- * 10-17 s after two quota-exhausted Gemini hops on every request, and fr-quality refused any message over 16,000
- * characters (a limit of Matilda, tenth in its chain). The alias stays as the last rung, with its own fallback chain.
+ * Tried before a text alias, by exact id through FreeRouter. Nemotron 3 Ultra is Prophet's primary model. FreeRouter's
+ * direct NVIDIA route for it answers 429 "No eligible upstream model" on every key (22 Dec 2026), so fr-code served
+ * Nemotron 3.5 Super VL 120B instead (its x-freerouter-resolved-model header), taking 7-27 s even for "Say ok".
+ * Through OpenRouter's free route the same Ultra model answered a 200k-character prompt in 15 s where fr-code took
+ * 28 s, and streamed a whole create_files call in 15 s. OpenRouter's free tier is rate-limited, so the alias stays
+ * as the last rung, with its own fallback chain, and a rung that answers 429 is passed over for a while.
  */
-export const FREE_ROUTER_PREFERRED_MODEL = 'nvidia/nvidia/nemotron-3-ultra-550b-a55b';
+export const FREE_ROUTER_PREFERRED_MODEL = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free';
 const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
 
 /** The models to try for `model`, in order. FREE_ROUTER_MODEL_LADDER (comma-separated) replaces the preferred rungs. */

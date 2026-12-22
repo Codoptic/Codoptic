@@ -18,6 +18,7 @@ export const FREE_ROUTER_MODELS = [
   'google/gemini-3.6-flash',
   'google/gemini-3.5-flash',
   'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
+  'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
   'openrouter/cohere/north-mini-code:free',
   'tokenharbor/deepseek-v4.1-flash:free',
   'mistral/ministral-14b-2512',

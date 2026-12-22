@@ -184,6 +184,21 @@ describe('per-key model entitlement (NIM "Function not found for account")', () 
     expect(second).toEqual(['k3']);
   });
 
+  it('a gateway with no upstream for one model blocks that model on the key, not the key (rescue waited 10 s)', async () => {
+    const pool = new KeyPool('fr-test', ['k1']);
+    const lease = await pool.acquire({ model: 'ultra' });
+    lease.release({ error: Object.assign(new Error('429 No eligible upstream model is currently available'), { status: 429 }) });
+    expect(pool.entitledSlots('ultra')).toEqual([]);
+    // Another model gets the key at once.
+    const other = await pool.acquire({ model: 'fr-code', maxWaitMs: 50 });
+    expect(other.key).toBe('k1');
+    other.release();
+    // A plain rate limit still benches the key.
+    const limited = await pool.acquire({ model: 'fr-code' });
+    limited.release({ error: Object.assign(new Error('429 Too Many Requests'), { status: 429 }) });
+    await expect(pool.acquire({ model: 'other', maxWaitMs: 50 })).rejects.toBeTruthy();
+  });
+
   it('reports the model as unavailable (404, not retried on other keys) when no key can call it', async () => {
     const pool = new KeyPool('nim-test', ['k1', 'k2']);
     await expect(withKeyRotation(pool, async () => Promise.reject(httpError(404)), { model: 'ultra' })).rejects.toMatchObject({ status: 404 });

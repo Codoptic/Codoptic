@@ -18,7 +18,7 @@ import type {
   ProviderId,
   ValidationResult,
 } from './types';
-import { isRotatableFailure } from './keyPool';
+import { isRotatableFailure, MODEL_UNAVAILABLE } from './keyPool';
 import { NVIDIA_NIM_DEFAULT_MODEL } from './nvidia';
 import { modelAcceptsImages } from './vision';
 import { getProviderFastModel } from '../utils/provider-models';
@@ -69,7 +69,7 @@ export function isModelUnavailable(err: unknown): boolean {
   // A streamed refusal arrives inside a 200 stream as an error frame, which the provider raises as 502.
   return (
     (status === 400 || status === 422 || status === 502 || status === 503) &&
-    /upstream_request_rejected|upstream rejected|upstream_unavailable|no eligible upstream|model_unavailable|degraded function|model (?:is )?(?:not found|unavailable|not available)/i.test(message)
+    MODEL_UNAVAILABLE.test(message)
   );
 }
 

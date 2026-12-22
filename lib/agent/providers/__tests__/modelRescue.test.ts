@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FreeRouterProvider } from '../freerouter';
+import { FreeRouterProvider, FREE_ROUTER_PREFERRED_MODEL } from '../freerouter';
 import { FallbackProvider, freeRouterToNimModel, isFallbackWorthy, isModelUnavailable, resetFallbackBreakers } from '../fallback';
 import { resetKeyPools } from '../keyPool';
 import { getProviderDefaultModel, getProviderRescueModel, FREE_ROUTER_MODELS, PROVIDER_DEFAULTS } from '../../utils/provider-models';
@@ -201,7 +201,9 @@ describe('a refusal inside a stream', () => {
     );
     const events = await collect(c.chatWithToolsStream!({ model: PINNED, messages: [{ role: 'user', content: 'hi' }], tools: [] }));
     expect(asked[0]).toBe(PINNED);
-    expect(asked.at(-1)).toBe('fr-code');
+    // fr-code's ladder tries Ultra through OpenRouter first, which answers here.
+    expect(asked.at(-1)).toBe(FREE_ROUTER_PREFERRED_MODEL);
+    expect(asked).not.toContain('nvidia/nemotron-3-ultra-550b-a55b');
     expect(nim).not.toHaveBeenCalled();
     expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'ok' } });
   });
