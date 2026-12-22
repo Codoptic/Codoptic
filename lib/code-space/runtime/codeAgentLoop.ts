@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { CREATE_FILES_PART_KB } from './tools/specs';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
@@ -412,6 +413,24 @@ export class CodeAgentLoop {
     const note = this.refused.footnote(summary);
     return note ? `${summary}\n\n${note}` : summary;
   }
+  /** Output speed of recent long replies, in tokens a second: what a reply can carry before a gateway deadline. */
+  private outputRates: number[] = [];
+  /** Halved each time a reply ran into the gateway deadline, so the next one is asked to stop well inside it. */
+  private deadlineScale = 1;
+
+  /**
+   * The most a reply can carry on a provider that ends requests after a fixed time, at the speed recent replies were
+   * written. Undefined when the provider has no such deadline. Re-bench sys6: on FreeRouter (275 s on Vercel Hobby) a
+   * 70 KB spec written in one create_files call at 60 tokens a second was killed three times at about 278 s, 15 minutes
+   * lost; a reply asked to stop inside the deadline ends cleanly and the file is written in parts.
+   */
+  private deadlineOutputCap(opts: CodeAgentLoopOptions): number | undefined {
+    const deadlineMs = REPLY_DEADLINE_MS[opts.session.id];
+    if (!deadlineMs) return undefined;
+    const rate = this.outputRates.length ? Math.min(...this.outputRates) : ASSUMED_OUTPUT_RATE;
+    return Math.max(4096, Math.floor(rate * (deadlineMs / 1000) * 0.8 * this.deadlineScale));
+  }
+
   /** Output budget raised after a turn hit the output limit; reset by a turn that finishes within it. */
   private escalatedOutput: number | undefined;
   private outputEscalations = 0;
@@ -421,7 +440,9 @@ export class CodeAgentLoop {
    * leaves after the prompt (a vLLM-style server rejects prompt + max_tokens above the window).
    */
   private outputBudget(opts: CodeAgentLoopOptions): number | undefined {
-    const wanted = this.escalatedOutput ?? opts.maxTokens;
+    const cap = this.deadlineOutputCap(opts);
+    const asked = this.escalatedOutput ?? opts.maxTokens;
+    const wanted = asked && cap ? Math.min(asked, cap) : (asked ?? cap);
     if (!wanted) return undefined;
     const room = contextWindowForModel(opts.session.model) - measuredThreadTokens(this.messages, this.reportedPromptTokens) - 2048;
     return Math.max(4096, Math.min(wanted, room));
@@ -637,9 +658,12 @@ export class CodeAgentLoop {
       const turnSignal = opts.signal ? AbortSignal.any([opts.signal, preempt.signal]) : preempt.signal;
       let preempted = false;
       while (turn === undefined) {
+        const attemptStartedAt = Date.now();
         try {
           turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
         } catch (err) {
+          const deadlineMs = REPLY_DEADLINE_MS[opts.session.id];
+          if (deadlineMs && Date.now() - attemptStartedAt >= deadlineMs * 0.9) this.deadlineScale = Math.max(0.25, this.deadlineScale / 2);
           if (preempt.signal.aborted && !opts.signal?.aborted) {
             preempted = true;
             break;
@@ -698,6 +722,8 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      const writtenTokens = turn.usage?.completionTokens ?? 0;
+      if (writtenTokens >= 1000 && this.lastTurnStats.ms > 0) this.outputRates = [...this.outputRates, writtenTokens / (this.lastTurnStats.ms / 1000)].slice(-4);
       // One line per model turn: how long it took, how long before its first output, and its size. Without it a long gap between two
       // tool calls (a slow model, a long hidden reasoning, a large file being written) could not be told apart afterwards.
       await ctx.emitRuntime('model.turn', {
@@ -1262,7 +1288,15 @@ export class CodeAgentLoop {
   private resolveTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
     if (opts.tools?.length) return opts.tools;
     if (ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
-    return codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
+    const specs = codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
+    // Under a gateway deadline a reply carries less than the usual 60 KB, so create_files says how much it can carry.
+    const cap = this.deadlineOutputCap(opts);
+    if (!cap) return specs;
+    const partKb = Math.max(8, Math.min(CREATE_FILES_PART_KB, Math.floor((cap * 3) / 1024 / 4) * 4));
+    if (partKb >= CREATE_FILES_PART_KB) return specs;
+    return specs.map((spec) =>
+      spec.name === 'create_files' ? { ...spec, description: spec.description.replace(`(over about ${CREATE_FILES_PART_KB} KB)`, `(over about ${partKb} KB on this connection, which ends a reply after a few minutes)`) } : spec,
+    );
   }
 }
 
@@ -1272,11 +1306,13 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
 }
 
 /**
- * Whether a failing check is the run's to clear. A run that has changed only prose or images cannot have broken a
- * build or a test, so a failure then was failing already (re-bench sys4: a spec-writing run ran the client build
- * unasked, the failure was held as the run's to fix, and it installed vite into client/package.json). Before any
- * change it is held: the task may be to fix that very check.
+ * How long a reply may take on a provider whose gateway ends requests, a little inside the gateway's own limit.
+ * FreeRouter's chat route stops a request at 275 s (Vercel Hobby allows 300 s per function).
  */
+const REPLY_DEADLINE_MS: Record<string, number> = { freerouter: 265_000 };
+/** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
+const ASSUMED_OUTPUT_RATE = 60;
+
 /**
  * Files the run changed that do not parse now but did when it began, read from disk so a file fixed or broken through
  * the shell counts as it is. One line each, with the first error.
@@ -1293,6 +1329,12 @@ async function unparsedChangedFiles(ctx: CodeAgentContext): Promise<string> {
   return lines.join('\n');
 }
 
+/**
+ * Whether a failing check is the run's to clear. A run that has changed only prose or images cannot have broken a
+ * build or a test, so a failure then was failing already (re-bench sys4: a spec-writing run ran the client build
+ * unasked, the failure was held as the run's to fix, and it installed vite into client/package.json). Before any
+ * change it is held: the task may be to fix that very check.
+ */
 function runCouldBreakChecks(ctx: CodeAgentContext): boolean {
   const changed = [...ctx.ledger.keys(), ...ctx.proposedLedger.keys()];
   return changed.length === 0 || !isDocumentationOnlyChange(changed);

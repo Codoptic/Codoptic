@@ -1,0 +1,72 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn, ToolSpec } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import { CodeAgentLoop } from '../codeAgentLoop';
+import { ToolBudget } from '../toolBudget';
+import type { CodeAgentContext } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+
+// Re-bench sys6: on FreeRouter, whose chat route ends a request at 275 s, a 70 KB spec written in one create_files call
+// at about 60 tokens a second was killed three times at about 278 s.
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return {
+    chatTurnWithTools,
+    chatTurnWithToolsStream: async function* (...args: unknown[]) {
+      const turn = await chatTurnWithTools(...args);
+      yield { type: 'final', turn };
+    },
+  };
+});
+
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+let tmpDir: string;
+beforeEach(async () => {
+  tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-reply-deadline-'));
+  vi.mocked(chatTurnWithTools).mockReset();
+});
+afterEach(async () => {
+  await rm(tmpDir, { recursive: true, force: true });
+});
+
+function context(): CodeAgentContext {
+  return {
+    root: tmpDir, runId: 'run-deadline', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
+    emit: () => {}, emitRuntime: async () => {},
+    ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+    registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
+  } as unknown as CodeAgentContext;
+}
+
+async function firstRequest(providerId: string): Promise<{ maxTokens?: number; createFiles?: string }> {
+  let seen: { maxTokens?: number; createFiles?: string } = {};
+  vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+    const tools = args[2] as ToolSpec[];
+    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: tools.find((spec) => spec.name === 'create_files')?.description };
+    return turn({ stopReason: 'end_turn', text: 'done' });
+  });
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: write the spec');
+  await loop.run(context(), { session: { id: providerId, model: 'test', apiKey: '' }, budget: new ToolBudget(10, 1), evidenceGate: false });
+  return seen;
+}
+
+describe('a provider whose gateway ends requests after a fixed time', () => {
+  it('asks for no more output than fits inside the deadline, and create_files says how much a reply carries', async () => {
+    const seen = await firstRequest('freerouter');
+    // 60 tokens a second (assumed before any reply is measured) for 265 s, with a fifth kept in hand.
+    expect(seen.maxTokens).toBe(Math.floor(60 * 265 * 0.8));
+    expect(seen.createFiles).toMatch(/over about 36 KB on this connection, which ends a reply after a few minutes/);
+  });
+
+  it('leaves the output budget and create_files alone on a provider with no deadline', async () => {
+    const seen = await firstRequest('nvidia');
+    expect(seen.maxTokens).toBeUndefined();
+    expect(seen.createFiles).toMatch(/over about 60 KB\)/);
+  });
+});
