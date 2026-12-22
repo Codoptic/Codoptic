@@ -36,6 +36,7 @@ import {
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
 import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
+import { recordVerdict } from './tools/verdictTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
 import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
 import {
@@ -367,7 +368,7 @@ export class ToolExecutor implements ToolHost {
         case 'write_plan_artifact':
           return writePlanArtifactTool(this, call, ctx);
         case 'record_verdict':
-          return recordVerdict(call, ctx);
+          return await recordVerdict(call, ctx);
         case 'record_decision':
           return await recordDecision(call, ctx);
         case 'todo_write':
@@ -554,17 +555,3 @@ export class ToolExecutor implements ToolHost {
   }
 }
 
-/** Records the critic's verdict on its own context. Only the critic role is offered this tool (audit H-05). */
-function recordVerdict(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
-  const verdict = call.input.verdict;
-  if (verdict === 'pass') {
-    ctx.recordedVerdict = { status: 'pass' };
-    return { content: 'Verdict recorded: pass.' };
-  }
-  if (verdict === 'concerns') {
-    const concern = typeof call.input.concern === 'string' ? call.input.concern.trim().slice(0, 300) : '';
-    ctx.recordedVerdict = { status: 'concerns', concern: concern || 'The reviewer raised concerns without detail.' };
-    return { content: 'Verdict recorded: concerns.' };
-  }
-  return { content: 'record_verdict needs "verdict" set to "pass" or "concerns".', isError: true, recoverable: true };
-}

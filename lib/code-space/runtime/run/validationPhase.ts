@@ -26,7 +26,7 @@ import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, FACT_CHECK_PARALLEL, factCheckShards, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -247,19 +247,34 @@ export async function runValidationPhase(
   const changedDocuments = Array.from(ctx.ledger.entries()).filter(([filePath, entry]) => !entry.deleted && isProse(filePath));
   if (!signal?.aborted && shouldFactCheckDocumentation(changedDocuments.map(([, entry]) => entry))) {
     try {
-      await emitRuntime('review.started', { critic: 'fact-check' });
-      const documents = changedDocuments.map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent }));
-      const checker = await subagentRunner.spawn({
-        role: 'critic',
-        task: buildFactCheckPrompt({ documents, testFiles: await projectTestFiles(root) }),
-        readOnly: true,
-        maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
-        maxTurns: FACT_CHECK_MAX_TURNS,
+      const shards = factCheckShards(changedDocuments.map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent })));
+      await emitRuntime('review.started', { critic: 'fact-check', parts: shards.length });
+      const testFiles = await projectTestFiles(root);
+      // Each part has its own checker, a few at a time: one checker over a whole 73 KB spec read a few files and passed
+      // claims it had not opened (re-bench sys8).
+      const verdicts = await mapWithConcurrency(shards, FACT_CHECK_PARALLEL, async (shard) => {
+        const checker = await subagentRunner.spawn({
+          role: 'critic',
+          task: buildFactCheckPrompt({ shard, testFiles }),
+          readOnly: true,
+          maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
+          maxTurns: FACT_CHECK_MAX_TURNS,
+          verdictEvidence: { minChecks: shard.minChecks },
+        });
+        return { shard, verdict: verdictOf(checker.verdict) };
       });
-      const verdict = verdictOf(checker.verdict);
-      if (verdict.status === 'concerns') criticConcern = criticConcern ? `${criticConcern}\n\nFact-check of the documentation: ${verdict.concern}` : verdict.concern;
-      ctx.contextLedger?.add({ kind: 'decision', summary: `fact-check: ${verdict.status === 'concerns' ? verdict.concern : verdict.status}`, status: verdict.status === 'pass' ? 'passed' : verdict.status === 'concerns' ? 'failed' : 'skipped' });
-      await emitRuntime('review.completed', { summary: checker.summary, success: checker.success, verdict: verdict.status, transcript: false });
+      const concerns = verdicts.flatMap(({ shard, verdict }) =>
+        verdict.status === 'concerns' ? [`${shard.parts > 1 ? `${shard.path}, part ${shard.part} of ${shard.parts}` : shard.path}:\n${verdict.concern}`] : [],
+      );
+      const unchecked = verdicts.filter(({ verdict }) => verdict.status === 'unknown').length;
+      const status = concerns.length ? 'concerns' : unchecked ? 'unknown' : 'pass';
+      if (concerns.length) {
+        const text = concerns.join('\n\n');
+        criticConcern = criticConcern ? `${criticConcern}\n\nFact-check of the documentation: ${text}` : text;
+      }
+      const summary = `fact-check of ${shards.length} part${shards.length === 1 ? '' : 's'}: ${verdicts.length - concerns.length - unchecked} passed, ${concerns.length} with concerns, ${unchecked} without a verdict`;
+      ctx.contextLedger?.add({ kind: 'decision', summary: concerns.length ? `${summary}. ${concerns.join(' ').slice(0, 2_000)}` : summary, status: status === 'pass' ? 'passed' : status === 'concerns' ? 'failed' : 'skipped' });
+      await emitRuntime('review.completed', { summary, success: unchecked === 0, verdict: status, transcript: false });
     } catch (error) {
       await emitRuntime('review.completed', { skipped: true, reason: `fact-check failed: ${error instanceof Error ? error.message : String(error)}` });
     }
@@ -795,4 +810,18 @@ export async function followUpOnReviewerConcern(args: {
     args.ctx as CodeAgentContext,
     args.loopOptions,
   );
+}
+
+/** Runs `work` over the items, at most `limit` at a time, keeping the items' order in the results. */
+async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }

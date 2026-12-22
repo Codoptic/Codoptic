@@ -14,6 +14,22 @@ const CRITIC_VERDICT_SPEC: ToolSpec = {
     properties: {
       verdict: { type: 'string', enum: ['pass', 'concerns'] },
       concern: { type: 'string' },
+      checks: {
+        type: 'array',
+        description:
+          'Each claim you checked against the source: the claim as the document states it, the file and line that settle it, one line of that source copied exactly into quote, and whether the claim holds. A fact-check must send these; the quotes are looked up in the files.',
+        items: {
+          type: 'object',
+          properties: {
+            claim: { type: 'string' },
+            file: { type: 'string' },
+            line: { type: 'number' },
+            quote: { type: 'string' },
+            holds: { type: 'boolean' },
+          },
+          required: ['claim', 'file', 'quote', 'holds'],
+        },
+      },
     },
     required: ['verdict'],
   },
@@ -60,6 +76,8 @@ export interface SubagentSpawnRequest {
   agentName?: string;
   /** The folder the helper works in: its worktree for an implementer. Defaults to the parent's root. */
   root?: string;
+  /** A fact-checker's verdict needs this many checks with a quoted source line found in the cited file. */
+  verdictEvidence?: { minChecks: number };
 }
 
 export interface SubagentResult {
@@ -277,6 +295,7 @@ export class SubagentRunner {
       onMutationCharged: () => this.parentCtx.chargeMutations?.(1),
       // Children get the user's command hooks, so a block hook covers a helper's edits too (audit M-03, T-S7).
       userHooks: this.parentCtx.userHooks,
+      verdictEvidence: request.verdictEvidence,
       // No nested spawning — subagents cannot recursively spawn.
     };
 
@@ -301,7 +320,7 @@ export class SubagentRunner {
         ? {
             name: CRITIC_VERDICT_SPEC.name,
             done: () => childCtx.recordedVerdict !== undefined,
-            note: 'This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found. A verdict on part of the work is worth more than none.',
+            note: `This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found${request.verdictEvidence ? `, and the checks you made (at least ${request.verdictEvidence.minChecks}, each with its quoted source line)` : ''}. A verdict on part of the work is worth more than none.`,
           }
         : undefined;
       result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}) });

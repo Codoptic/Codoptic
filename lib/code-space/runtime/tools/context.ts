@@ -80,6 +80,8 @@ export interface CodeAgentContext {
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */
   recordedVerdict?: RecordedVerdict;
+  /** Set on a fact-checker: record_verdict then needs this many checks whose quoted source line is found in the cited file. */
+  verdictEvidence?: { minChecks: number };
   /** Hashes of the contents create_files has written to each file this run, oldest first (the last 20). */
   writtenVersions?: Map<string, string[]>;
   root: string;

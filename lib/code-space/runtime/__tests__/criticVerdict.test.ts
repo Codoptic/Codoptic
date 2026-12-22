@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCleanCriticPrompt, CRITIC_MAX_TURNS, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, factCheckShards, verdictOf } from '../cleanCritic';
 
 describe('verdictOf', () => {
   it('reads the recorded verdict', () => {
@@ -31,12 +31,13 @@ describe('the critic prompt', () => {
 });
 
 describe('the documentation fact-check', () => {
-  it('asks for the riskiest claims to be checked against the source, worked examples recomputed, and a verdict recorded', async () => {
-    const { buildFactCheckPrompt } = await import('../cleanCritic');
-    const prompt = buildFactCheckPrompt({ documents: [{ path: 'SPEC.md', text: '# Spec\ncalculateTaskScore(...) -> 24' }] });
+  const one = (text: string, path = 'SPEC.md') => factCheckShards([{ path, text }])[0]!;
+
+  it('asks for every concrete claim to be checked in the source, examples recomputed, and quoted checks recorded', () => {
+    const prompt = buildFactCheckPrompt({ shard: one('# Spec\ncalculateTaskScore(...) -> 24') });
     expect(prompt).toMatch(/record_verdict/);
     expect(prompt).toMatch(/recompute/);
-    expect(prompt).toMatch(/file:line/);
+    expect(prompt).toMatch(/copied exactly into quote/);
     expect(prompt).toContain('Document SPEC.md:');
     expect(prompt).toContain('calculateTaskScore(...) -> 24');
   });
@@ -47,14 +48,29 @@ describe('the documentation fact-check', () => {
     expect(shouldFactCheckDocumentation([{ beforeContent: '', afterContent: lines(300), deleted: false }])).toBe(true);
     expect(shouldFactCheckDocumentation([{ beforeContent: 'a', afterContent: 'b', deleted: false }])).toBe(false);
   });
+
+  it('splits a long document into parts of whole sections, each with the outline and a check count for its size', () => {
+    const section = (n: number) => `## Module ${n}\n${'The limit is 2000 characters. '.repeat(200)}`;
+    const text = ['# Spec', ...Array.from({ length: 10 }, (_, n) => section(n))].join('\n');
+    const shards = factCheckShards([{ path: 'SPEC.md', text }]);
+    expect(shards.length).toBeGreaterThan(3);
+    expect(shards.every((shard) => shard.text.length <= 14_000)).toBe(true);
+    expect(shards.map((shard) => shard.text).join('\n')).toBe(text);
+    expect(shards.every((shard) => /^#{1,3} /.test(shard.text))).toBe(true);
+    expect(shards[0]!.outline).toContain('## Module 9');
+    expect(shards.every((shard) => shard.minChecks >= 4 && shard.minChecks <= 12)).toBe(true);
+    const prompt = buildFactCheckPrompt({ shard: shards[1]! });
+    expect(prompt).toContain(`part 2 of ${shards.length}`);
+    expect(prompt).toContain('## Module 9');
+  });
 });
 
 describe('the documentation fact-check charter', () => {
-  it('names the project tests to read first, and counts tested behaviour left out as a finding', async () => {
-    const { buildFactCheckPrompt } = await import('../cleanCritic');
-    const prompt = buildFactCheckPrompt({ documents: [{ path: 'SPEC.md', text: '# Spec' }], testFiles: ['test/nimClient.test.js', 'test/store.test.js'] });
+  it('names the project tests to read, and counts tested behaviour left out as a finding', () => {
+    const shard = factCheckShards([{ path: 'SPEC.md', text: '# Spec' }])[0]!;
+    const prompt = buildFactCheckPrompt({ shard, testFiles: ['test/nimClient.test.js', 'test/store.test.js'] });
     expect(prompt).toContain('Test files (2): test/nimClient.test.js, test/store.test.js');
-    expect(prompt).toMatch(/a behaviour its tests assert that the document leaves out is also a finding/);
-    expect(buildFactCheckPrompt({ documents: [{ path: 'README.md', text: '# x' }] })).not.toContain('Test files');
+    expect(prompt).toMatch(/A behaviour they assert that your part sets out to describe and leaves out is also a finding/);
+    expect(buildFactCheckPrompt({ shard: factCheckShards([{ path: 'README.md', text: '# x' }])[0]! })).not.toContain('Test files');
   });
 });
