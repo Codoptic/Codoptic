@@ -100,15 +100,48 @@ export function copyProject(task: ReTask, dir: string, omit: string[] = []): voi
   git(dir, ['commit', '-q', '--allow-empty', '-m', 'Project snapshot']);
 }
 
-/** The spec as phase B sees it: fenced code blocks longer than 12 lines are replaced by a note. */
+/**
+ * The spec as phase B sees it: fenced code blocks longer than 12 lines are replaced by a note.
+ *
+ * Fences are found line by line, as Markdown does: a fence opens on a line that starts (after indentation) with three
+ * or more backticks and carries no other backtick, and closes on a line of only backticks at least as long. A regex
+ * over the whole text took inline backticks in prose (`reply.replace(/```[\s\S]*?```/g, ' ')`) for fences, paired
+ * every later fence with the wrong partner, and deleted the prose between code blocks instead of the code (round 4:
+ * the whole contradictions() algorithm was cut from the writer-guard spec).
+ */
 export function sanitizeSpec(spec: string): { text: string; removedBlocks: number } {
+  const lines = spec.split('\n');
+  const out: string[] = [];
   let removedBlocks = 0;
-  const text = spec.replace(/```[^\n]*\n([\s\S]*?)```/g, (block, body: string) => {
-    if (body.split('\n').length <= 12) return block;
-    removedBlocks += 1;
-    return '(code block removed by the bench: describe behaviour, do not copy code)';
-  });
-  return { text, removedBlocks };
+  for (let i = 0; i < lines.length; i += 1) {
+    const open = /^(\s*)(`{3,})[^`]*$/.exec(lines[i]!);
+    if (!open) {
+      out.push(lines[i]!);
+      continue;
+    }
+    const fence = open[2]!;
+    let close = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const m = /^\s*(`{3,})\s*$/.exec(lines[j]!);
+      if (m && m[1]!.length >= fence.length) {
+        close = j;
+        break;
+      }
+    }
+    if (close < 0) {
+      out.push(...lines.slice(i));
+      break;
+    }
+    const bodyLines = close - i - 1;
+    if (bodyLines > 12) {
+      removedBlocks += 1;
+      out.push(`${open[1]}(code block removed by the bench: describe behaviour, do not copy code)`);
+    } else {
+      out.push(...lines.slice(i, close + 1));
+    }
+    i = close;
+  }
+  return { text: out.join('\n'), removedBlocks };
 }
 
 export function prepareB(task: ReTask, spec: string, dir: string): { removedBlocks: number } {
