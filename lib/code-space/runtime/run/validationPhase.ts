@@ -239,12 +239,13 @@ export async function runValidationPhase(
 
   // Documentation that describes the code is fact-checked against it: no check can fail on prose, and the blind-judged
   // specs showed unchecked claims as the gap to Claude. Advisory: a checker that records nothing blocks nothing.
-  if (documentationOnly && !signal?.aborted && shouldFactCheckDocumentation(Array.from(ctx.ledger.values()))) {
+  // The documents in any change are checked, not only a documentation-only change: re-bench sys3 changed one test line
+  // beside a 1,502-line SPEC.md, the check was skipped, and the blind judge found a wrong input cap and wrong counts.
+  const changedDocuments = Array.from(ctx.ledger.entries()).filter(([filePath, entry]) => !entry.deleted && isProse(filePath));
+  if (!signal?.aborted && shouldFactCheckDocumentation(changedDocuments.map(([, entry]) => entry))) {
     try {
       await emitRuntime('review.started', { critic: 'fact-check' });
-      const documents = Array.from(ctx.ledger.entries())
-        .filter(([, entry]) => !entry.deleted)
-        .map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent }));
+      const documents = changedDocuments.map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent }));
       const checker = await subagentRunner.spawn({
         role: 'critic',
         task: buildFactCheckPrompt({ documents }),
@@ -253,7 +254,7 @@ export async function runValidationPhase(
         maxTurns: FACT_CHECK_MAX_TURNS,
       });
       const verdict = verdictOf(checker.verdict);
-      if (verdict.status === 'concerns') criticConcern = verdict.concern;
+      if (verdict.status === 'concerns') criticConcern = criticConcern ? `${criticConcern}\n\nFact-check of the documentation: ${verdict.concern}` : verdict.concern;
       ctx.contextLedger?.add({ kind: 'decision', summary: `fact-check: ${verdict.status === 'concerns' ? verdict.concern : verdict.status}`, status: verdict.status === 'pass' ? 'passed' : verdict.status === 'concerns' ? 'failed' : 'skipped' });
       await emitRuntime('review.completed', { summary: checker.summary, success: checker.success, verdict: verdict.status, transcript: false });
     } catch (error) {
@@ -651,6 +652,11 @@ export async function revertPendingChanges(
     }
   }
   void emit;
+}
+
+/** Prose a reader relies on: Markdown and the other documentation formats (not images, not MDX, which docs sites compile). */
+function isProse(filePath: string): boolean {
+  return /\.(?:md|markdown|rst|adoc|asciidoc)$/i.test(filePath);
 }
 
 const baselines = new WeakMap<CodeAgentContext, Map<string, ValidationRunResult>>();
