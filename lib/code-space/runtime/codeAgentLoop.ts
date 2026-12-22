@@ -756,8 +756,12 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
-      // A long reply that ended on its own inside the budget earns half the cut back, so one overrun does not shrink the rest of the run.
-      if (this.deadlineScale < 1 && turn.stopReason !== 'max_tokens' && (turn.usage?.completionTokens ?? 0) >= 1000) this.deadlineScale = Math.min(1, this.deadlineScale * 2);
+      // A long reply that ended inside the time earns half the cut back, so one overrun does not shrink the rest of the run. That
+      // includes one stopped at the output budget in under 60% of the deadline: a file written as plain replies ends each reply
+      // at the budget by design, and counting only replies that ended on their own kept the budget halved for good.
+      const replyDeadline = REPLY_DEADLINE_MS[opts.session.id];
+      const fitInTime = turn.stopReason !== 'max_tokens' || (replyDeadline !== undefined && this.lastAttemptMs > 0 && this.lastAttemptMs < replyDeadline * 0.6);
+      if (this.deadlineScale < 1 && fitInTime && (turn.usage?.completionTokens ?? 0) >= 1000) this.deadlineScale = Math.min(1, this.deadlineScale * 2);
       const writtenTokens = turn.usage?.completionTokens ?? 0;
       if (writtenTokens >= 1000 && this.lastAttemptMs > 0) this.outputRates = [...this.outputRates, writtenTokens / (this.lastAttemptMs / 1000)].slice(-4);
       // One line per model turn: how long it took, how long before its first output, and its size. Without it a long gap between two

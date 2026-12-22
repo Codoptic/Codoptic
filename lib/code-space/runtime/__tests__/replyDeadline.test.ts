@@ -79,6 +79,31 @@ describe('a provider whose gateway ends requests after a fixed time', () => {
     expect(seen.system).not.toMatch(/Reply size on this connection/);
   });
 
+  it('halves the budget after a reply runs out of time, and restores it after one stopped at the budget well inside the time', async () => {
+    let clock = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const budgets: Array<number | undefined> = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      budgets.push((args[3] as { maxTokens?: number }).maxTokens);
+      if (budgets.length === 1) {
+        clock += 260_000;
+        throw Object.assign(new Error('gateway timeout'), { timedOut: true, retryAfterMs: 1_000 });
+      }
+      // Stopped at the budget after 50 s of a 265 s deadline, at the same 60 tokens a second.
+      if (budgets.length === 2) {
+        clock += 50_000;
+        return turn({ stopReason: 'max_tokens', text: 'part', usage: { promptTokens: 10, completionTokens: 3_000, totalTokens: 3_010 } });
+      }
+      return turn({ toolCalls: [{ id: 'c', name: 'attempt_completion', input: { summary: 'done' } }] });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 6), evidenceGate: false });
+    vi.restoreAllMocks();
+    const full = Math.floor(60 * 265 * 0.8);
+    expect(budgets.slice(0, 3)).toEqual([full, Math.floor(full / 2), full]);
+  });
+
   it('does not raise the budget after a reply cut off at the limit: the reply is split instead', async () => {
     const budgets: Array<number | undefined> = [];
     const events: string[] = [];
