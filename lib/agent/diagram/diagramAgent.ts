@@ -107,7 +107,7 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
   const deadline = AbortSignal.timeout(input.deadlineMs ?? 10 * 60_000);
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   const runId = `diagram-${Date.now().toString(36)}`;
-  send({ type: 'stage', stage: 'explore', status: 'start', message: 'Exploring the repository…' });
+  send({ type: 'stage', stage: 'context', status: 'start', message: 'Exploring the repository…' });
   const ctx: CodeAgentContext = {
     root: input.root,
     runId,
@@ -118,7 +118,9 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
       const e = event as { type: string; tool?: string; input?: Record<string, unknown>; isError?: boolean; output?: unknown };
       if (e.type === 'tool_start' && e.tool) {
         const arg = e.input?.path ?? e.input?.pattern ?? e.input?.query ?? e.input?.focus ?? '';
-        send({ type: 'log', stage: e.tool === 'compile_diagram' ? 'compile' : 'explore', level: 'info', message: `${e.tool}${arg ? ` ${String(arg).slice(0, 80)}` : ''}` });
+        send({ type: 'log', stage: e.tool === 'compile_diagram' ? 'compile' : 'context', level: 'info', message: `${e.tool}${arg ? ` ${String(arg).slice(0, 80)}` : ''}` });
+        // The panel animates by stage: move it to compile on the first check.
+        if (e.tool === 'compile_diagram') send({ type: 'stage', stage: 'compile', status: 'start', message: 'Checking the diagram…' });
       } else if (e.type === 'tool_result' && e.tool === 'compile_diagram') {
         send({ type: 'stage', stage: 'compile', status: 'progress', message: String(e.output ?? '').split('\n')[0]!.slice(0, 160) });
       }
@@ -152,9 +154,9 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
   } catch (error) {
     if (input.signal?.aborted) throw error;
     if (!deadline.aborted) throw error;
-    send({ type: 'log', stage: 'explore', level: 'warn', message: 'The time limit was reached; using the last diagram that passed its check.' });
+    send({ type: 'log', stage: 'context', level: 'warn', message: 'The time limit was reached; using the last diagram that passed its check.' });
   }
-  send({ type: 'stage', stage: 'explore', status: 'done', message: 'Exploration finished' });
+  send({ type: 'stage', stage: 'compile', status: 'done', message: 'Exploration finished' });
   let dsl = ctx.lastDiagram?.dsl ?? null;
   if (!dsl) {
     // A model that pasted its diagram instead of checking it: check it here, and use it only if it passes.

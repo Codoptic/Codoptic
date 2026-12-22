@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
 import { runPipeline } from '@/lib/agent/planning/pipeline';
+import { runDiagramAgent } from '@/lib/agent/diagram/diagramAgent';
+import path from 'node:path';
 import { makeSseStream } from '@/lib/util/stream';
 import { methodNotAllowedResponse } from '@/lib/util/http';
 import { defaultRepoPath } from '@/lib/security/pathGuard';
@@ -101,10 +103,28 @@ export async function POST(req: Request) {
   const ac = new AbortController();
   req.signal.addEventListener('abort', () => ac.abort());
 
-  runPipeline(
+  const session = { id: cfg.provider, model: cfg.model, apiKey, endpoint };
+  // The agent explores the code with the Code Space tools and checks its own diagram. Quick mode keeps the one-pass pipeline for speed,
+  // and Document Mode keeps it for the guide it writes alongside the diagram.
+  const useAgent = !cfg.quickMode && !cfg.instructionMode;
+  const run = useAgent
+    ? (send({ type: 'stage', stage: 'validate', status: 'done', message: 'Credentials ready' }),
+      runDiagramAgent(
+        {
+          root: repoSource.rootPath,
+          projectName: path.basename(repoSource.rootPath),
+          session,
+          kind: cfg.kind,
+          focus: cfg.focus,
+          deadlineMs: cfg.maxMode ? 20 * 60_000 : 10 * 60_000,
+          signal: ac.signal,
+        },
+        send,
+      ))
+    : runPipeline(
     {
       repoSource,
-      session: { id: cfg.provider, model: cfg.model, apiKey, endpoint },
+      session,
       kind: cfg.kind,
       focus: cfg.focus,
       topK: cfg.topK,
@@ -115,7 +135,8 @@ export async function POST(req: Request) {
       signal: ac.signal,
     },
     send,
-  )
+  );
+  run
     .catch((err) => {
       send({ type: 'error', stage: 'pipeline', message: err instanceof Error ? err.message : String(err) });
       send({ type: 'done' });

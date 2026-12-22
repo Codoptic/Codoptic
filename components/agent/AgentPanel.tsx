@@ -4,6 +4,7 @@ import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useDiagramStore } from '@/lib/state/store';
+import { DIAGRAM_AGENT_STAGES } from '@/lib/agent/diagram/stages';
 import {
   abortGenerationRun,
   beginGenerationRun,
@@ -235,7 +236,7 @@ export function AgentPanel() {
           onCancel={abortGenerationRun}
           onDismiss={() => patchGenerationRun({ terminalState: null })}
           terminalState={singleRun?.terminalState}
-          stages={[
+          stages={!quickMode && !instructionMode ? DIAGRAM_AGENT_STAGES : [
             { id: 'validate', label: 'Validating credentials' },
             { id: 'scan', label: 'Scanning repository' },
             { id: 'classify', label: 'Selecting relevant files' },
