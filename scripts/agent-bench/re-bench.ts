@@ -91,7 +91,7 @@ function scopeOf(task: ReTask): string {
 const capitalised = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 
 /** Runtime events worth a line in the trace: each one can explain time spent between tool calls. */
-const TRACED_EVENTS = /^(?:turn\.|model\.|context\.compacted|review\.|validation\.|repair\.|supervisor\.|run\.(?:completed|failed|cancelled))/;
+const TRACED_EVENTS = /^(?:turn\.|model\.|context\.compacted|file\.long_write|review\.|validation\.|repair\.|supervisor\.|run\.(?:completed|failed|cancelled))/;
 
 /** Never copied into a fixture, tracked or not. */
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*)$/i;
