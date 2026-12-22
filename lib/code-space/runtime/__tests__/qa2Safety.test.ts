@@ -134,6 +134,17 @@ describe('QA2-05: a pattern in a write target is checked for the files it can re
     expect(verdict('echo x > .codoptic-cache/*')).toBe('deny');
   });
 
+  // Re-bench round 5: `node -e "...str[i-1]..."` failed before it ran with "Invalid regular expression ... Range out of
+  // order": the word was read as a pattern and `[i-1]` built an invalid class. An invalid range matches nothing in the
+  // shell, so the text stands for itself.
+  it('judges a word with a bracket range out of order instead of failing', () => {
+    expect(() => verdict('echo x > out[i-1].txt')).not.toThrow();
+    expect(verdict('echo x > out[i-1].txt')).toBe('allow');
+    // node -e asks for approval under the default policy; the point is that it is judged at all.
+    expect(() => verdict(`node -e "const s = 'a.b'; for (let i = 1; i < s.length; i++) console.log(s[i-1], s[i]);"`)).not.toThrow();
+    expect(verdict('echo x > .git/hooks/[z-a]x')).not.toBe('allow');
+  });
+
   it('allows a pattern that cannot reach anything protected', () => {
     for (const line of ['echo x > build/*.log', 'cp a src/{a,b}/c.ts', 'tee dist/out-?.txt', 'echo x > docs/[a-c]*.txt']) {
       expect(verdict(line), line).toBe('allow');

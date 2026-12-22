@@ -25,7 +25,16 @@ const PROTECTED_PATHS = ['.codoptic-cache', '.codoptic-cache/api-token'];
 
 const GLOB_CHARS = /[*?[{]/;
 
-/** Converts one glob segment list to an anchored regex. Unbalanced brackets are literal characters. */
+function isValidClass(body: string): boolean {
+  try {
+    new RegExp(`[${body}]`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Converts one glob segment list to an anchored regex. Unbalanced or invalid brackets are literal characters. */
 function globToRegex(glob: string): RegExp {
   let out = '';
   let segmentStart = true;
@@ -39,8 +48,11 @@ function globToRegex(glob: string): RegExp {
       segmentStart = false;
     } else if (c === '[') {
       const end = glob.indexOf(']', i + 1);
-      if (end > i + 1) {
-        out += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`;
+      const body = end > i + 1 ? glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\') : '';
+      // A range out of order (`str[i-1]` inside `node -e "..."`) matches nothing in the shell, so it is literal text;
+      // building it as a class threw, and the whole command failed before it ran (re-bench round 5).
+      if (body && isValidClass(body)) {
+        out += `[${body}]`;
         i = end;
       } else {
         out += '\\[';

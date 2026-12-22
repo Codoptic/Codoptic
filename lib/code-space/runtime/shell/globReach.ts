@@ -66,6 +66,15 @@ function expandBraces(pattern: string, limit = 64): string[] {
   return out;
 }
 
+function isValidClass(body: string): boolean {
+  try {
+    new RegExp(`[${body}]`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** One path segment of a pattern as a regular expression, case-insensitive because the default macOS file system is. */
 function segmentRegExp(segment: string): RegExp {
   let out = '';
@@ -78,8 +87,14 @@ function segmentRegExp(segment: string): RegExp {
       if (end < 0) out += '\\[';
       else {
         const body = segment.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\');
-        out += `[${body}]`;
-        i = end;
+        if (isValidClass(body)) {
+          out += `[${body}]`;
+          i = end;
+        } else {
+          // A range out of order (`[i-1]` in `node -e "...str[i-1]..."`) is no bracket expression the shell can match,
+          // so the text stands for itself. Building it threw, and the whole command failed before it ran (re-bench r5).
+          out += '\\[';
+        }
       }
     } else out += ch.replace(/[.+^${}()|\]\\]/g, '\\$&');
   }
