@@ -78,3 +78,8 @@ export function changedLineCount(file: ChangedFile): number {
   for (const [line, n] of before) changed += Math.max(0, n - (after.get(line) ?? 0));
   return changed;
 }
+
+/** A documentation-only change large enough to be relied on (a spec, a design note) gets its claims fact-checked. */
+export function shouldFactCheckDocumentation(files: ChangedFile[]): boolean {
+  return files.reduce((total, file) => total + changedLineCount(file), 0) >= LARGE_CHANGE_LINES;
+}

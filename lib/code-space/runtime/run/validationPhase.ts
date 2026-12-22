@@ -22,8 +22,8 @@ import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
-import { shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, CRITIC_MAX_TURNS, verdictOf } from '../cleanCritic';
+import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -237,6 +237,30 @@ export async function runValidationPhase(
     validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
   }
 
+  // Documentation that describes the code is fact-checked against it: no check can fail on prose, and the blind-judged
+  // specs showed unchecked claims as the gap to Claude. Advisory: a checker that records nothing blocks nothing.
+  if (documentationOnly && !signal?.aborted && shouldFactCheckDocumentation(Array.from(ctx.ledger.values()))) {
+    try {
+      await emitRuntime('review.started', { critic: 'fact-check' });
+      const documents = Array.from(ctx.ledger.entries())
+        .filter(([, entry]) => !entry.deleted)
+        .map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent }));
+      const checker = await subagentRunner.spawn({
+        role: 'critic',
+        task: buildFactCheckPrompt({ documents }),
+        readOnly: true,
+        maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
+        maxTurns: FACT_CHECK_MAX_TURNS,
+      });
+      const verdict = verdictOf(checker.verdict);
+      if (verdict.status === 'concerns') criticConcern = verdict.concern;
+      ctx.contextLedger?.add({ kind: 'decision', summary: `fact-check: ${verdict.status === 'concerns' ? verdict.concern : verdict.status}`, status: verdict.status === 'pass' ? 'passed' : verdict.status === 'concerns' ? 'failed' : 'skipped' });
+      await emitRuntime('review.completed', { summary: checker.summary, success: checker.success, verdict: verdict.status, transcript: false });
+    } catch (error) {
+      await emitRuntime('review.completed', { skipped: true, reason: `fact-check failed: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  }
+
   // A reviewer's concern goes back to the agent, as a reviewer's comment does in a pull request. It used to reach only
   // the final message: in re-bench round 4 the critic named the failing function exactly, and nothing acted on it.
   // When validation failed, the repair loop carries the concern with the failures; otherwise the agent gets one turn
@@ -248,7 +272,9 @@ export async function runValidationPhase(
     if (followUp) {
       concernSentBack = true;
       if (followUp.summary.trim()) summary = followUp.summary;
-      validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
+      // Still prose only after the fix: nothing to build or test (the follow-up may have touched code, then it does).
+      if (!(await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()))))
+        validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
     }
   }
 

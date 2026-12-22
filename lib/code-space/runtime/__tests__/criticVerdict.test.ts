@@ -29,3 +29,22 @@ describe('the critic prompt', () => {
     expect(CRITIC_MAX_TURNS).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('the documentation fact-check', () => {
+  it('asks for the riskiest claims to be checked against the source, worked examples recomputed, and a verdict recorded', async () => {
+    const { buildFactCheckPrompt } = await import('../cleanCritic');
+    const prompt = buildFactCheckPrompt({ documents: [{ path: 'SPEC.md', text: '# Spec\ncalculateTaskScore(...) -> 24' }] });
+    expect(prompt).toMatch(/record_verdict/);
+    expect(prompt).toMatch(/recompute/);
+    expect(prompt).toMatch(/file:line/);
+    expect(prompt).toContain('Document SPEC.md:');
+    expect(prompt).toContain('calculateTaskScore(...) -> 24');
+  });
+
+  it('runs for a large documentation change only', async () => {
+    const { shouldFactCheckDocumentation } = await import('../verificationPolicy');
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`).join('\n');
+    expect(shouldFactCheckDocumentation([{ beforeContent: '', afterContent: lines(300), deleted: false }])).toBe(true);
+    expect(shouldFactCheckDocumentation([{ beforeContent: 'a', afterContent: 'b', deleted: false }])).toBe(false);
+  });
+});
