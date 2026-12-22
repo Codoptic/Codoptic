@@ -35,8 +35,17 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
   const base = escaped === text ? [text, fixEscapes(text)] : [text, fixEscapes(text), escaped, fixEscapes(escaped)];
   // An object closed one brace early, with its last flags after the brace: [{"path": "a", "content": "x"}, "more": true}]
   // (re-bench sys10, twice). The pairs go back inside the object; tried only after the text as sent failed to parse.
-  const regrouped = base.map((candidate) => candidate.replace(STRAY_CLOSE_BEFORE_PAIRS, '$1')).filter((candidate, index) => candidate !== base[index]);
-  const candidates = [...base, ...regrouped];
+  const regrouped = base.map((candidate) => regroupPairs(candidate)).filter((candidate, index) => candidate !== base[index]);
+  // A bare quote inside a string (re-bench sys11: '...has 10 items."' then a line break and more text, in a 39,536-character
+  // files value): a quote closes a string only where the JSON can go on after it, as jsonrepair reads it.
+  // Quotes first, on the text as sent: until they are read, the line breaks after a bare quote look like text outside a string.
+  // Flags put back inside their object first, so the quote reader sees "more" as a key.
+  const tried = new Set([...base, ...regrouped]);
+  const extra = [regroupPairs(text), text]
+    .map((candidate) => escapeRawControls(escapeStrayQuotes(candidate)))
+    .flatMap((candidate) => [candidate, fixEscapes(candidate)])
+    .filter((candidate) => !tried.has(candidate));
+  const candidates = [...base, ...regrouped, ...new Set(extra)];
   for (const candidate of candidates) {
     const first = attempt(candidate);
     if (first && 'value' in first) return first.value;
@@ -58,18 +67,63 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
         if (repaired && 'value' in repaired) return repaired.value;
       }
     }
-    // "Unexpected non-whitespace character after JSON at position N": the value before N is complete.
-    if (first && first.at > 1) {
-      const cut = candidate.slice(0, first.at);
-      const second = attempt(cut);
-      if (second && 'value' in second && /after JSON/i.test(String(safeMessage(candidate)))) return second.value;
+  }
+  // "Unexpected non-whitespace character after JSON at position N": the value before N is complete. Last of all: text
+  // after a complete value may be flags that belong inside it, which the candidates above put back.
+  for (const candidate of candidates) {
+    const first = attempt(candidate);
+    if (first && 'at' in first && first.at > 1 && /after JSON/i.test(String(safeMessage(candidate)))) {
+      const second = attempt(candidate.slice(0, first.at));
+      if (second && 'value' in second) return second.value;
     }
   }
   return undefined;
 }
 
-/** A `}` followed by scalar key-value pairs and another `}`: the pairs belong inside the first object. */
-const STRAY_CLOSE_BEFORE_PAIRS = /\}((?:\s*,\s*"[\w-]+"\s*:\s*(?:true|false|null|-?\d+(?:\.\d+)?))+\s*\})/g;
+/**
+ * Escapes each quote inside a string that the JSON could not go on after: a closing quote is followed by a colon (after
+ * a key), a closing bracket or brace, the end, or a comma and then the next key or element.
+ */
+function escapeStrayQuotes(text: string): string {
+  let out = '';
+  let inString = false;
+  let isKey = false;
+  const stack: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (!inString) {
+      if (ch === '"') {
+        inString = true;
+        // A string is a key when it opens inside an object, after '{' or ','.
+        isKey = stack.at(-1) === '{' && /[{,]\s*$/.test(out);
+      } else if (ch === '{' || ch === '[') stack.push(ch);
+      else if (ch === '}' || ch === ']') stack.pop();
+      out += ch;
+      continue;
+    }
+    if (ch === '\\') {
+      out += ch + (text[i + 1] ?? '');
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      const rest = text.slice(i + 1);
+      const closes = isKey ? /^\s*:/.test(rest) : /^\s*(?:$|[}\]]|,\s*(?:"[^"\\\n]{1,64}"\s*:|[{["\d-]|true|false|null))/.test(rest);
+      if (closes) inString = false;
+      out += closes ? ch : '\\"';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * A `}` (or `}]`) followed by scalar key-value pairs and another `}` (or `}]`): the pairs belong inside the first object
+ * (re-bench sys10 wrote '..."}, "more": true}]', sys11 '..."}], "more": true}]').
+ */
+const STRAY_CLOSE_BEFORE_PAIRS = /\}(\s*\])?((?:\s*,\s*"[\w-]+"\s*:\s*(?:true|false|null|-?\d+(?:\.\d+)?))+)\s*\}(\s*\])?/g;
+const regroupPairs = (text: string) => text.replace(STRAY_CLOSE_BEFORE_PAIRS, (_all, arrayAfter: string | undefined, pairs: string, arrayEnd: string | undefined) => `${pairs}}${arrayAfter || arrayEnd ? ']' : ''}`);
 
 /** Control characters inside JSON strings written as escapes; text outside strings is left as it is. */
 function escapeRawControls(text: string): string {

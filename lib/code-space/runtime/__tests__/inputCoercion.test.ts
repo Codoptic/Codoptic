@@ -187,3 +187,15 @@ describe('coerceToolInput closes a value that stops inside its last string (re-b
   });
 });
 
+describe('coerceToolInput reads a bare quote inside a string as text (re-bench sys11)', () => {
+  const schema = { properties: { files: { type: 'array' } } };
+  it('keeps the quote in the content when the JSON cannot go on after it', () => {
+    const text = '[{"path": "SPEC.md", "content": "1 point per sentence; real section has 10 items."\n\n### Module: diagram.js\nSays "hi", then stops.\n", "reason": "spec"}, "more": true}]';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', content: '1 point per sentence; real section has 10 items."\n\n### Module: diagram.js\nSays "hi", then stops.\n', reason: 'spec', more: true }] });
+  });
+  it('changes nothing in valid JSON', () => {
+    const text = '[{"path": "a.md", "content": "a \\"quoted\\" word"}, {"path": "b.md", "content": "x"}]';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'a.md', content: 'a "quoted" word' }, { path: 'b.md', content: 'x' }] });
+  });
+});
+
