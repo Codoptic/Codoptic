@@ -338,13 +338,21 @@ const RAW_CONTROL = /[\u0000-\u0008\u000b\u000e-\u001f]/;
  */
 export function escapeControlChars(text: string, filePath: string): string {
   if (!UNICODE_ESCAPE_SOURCE.test(filePath) || !RAW_CONTROL.test(text)) return text;
-  return text.replace(new RegExp(RAW_CONTROL.source, 'g'), (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return text.replace(new RegExp(RAW_CONTROL.source, 'g'), (ch) => SHORT_ESCAPES[ch] ?? `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
+
+/**
+ * Control characters with a one-letter escape keep it. Above all \b: a regex's word boundary written one escape short
+ * arrives as a raw backspace (re-bench round 4: /\b(Mr|Dr|...)\./ held U+0008, and the agent spent 700 s on od -c and
+ * sed). As \b it is a word boundary in a regex and the same backspace in a string; as \u0008 a regex would demand a
+ * literal backspace.
+ */
+const SHORT_ESCAPES: Record<string, string> = { '\b': '\\b', '\v': '\\v' };
 
 /** The SEARCH with each \u00XX or \xXX escape of a control character turned into the raw character, for a file that holds them raw. */
 function rawControlVariant(search: string): string {
-  return search.replace(/\\(?:u00([01][0-9a-fA-F])|x([01][0-9a-fA-F]))/g, (whole, u: string | undefined, x: string | undefined) => {
-    const ch = String.fromCharCode(parseInt((u ?? x)!, 16));
+  return search.replace(/\\(?:u00([01][0-9a-fA-F])|x([01][0-9a-fA-F])|([bv]))/g, (whole, u: string | undefined, x: string | undefined, letter: string | undefined) => {
+    const ch = letter ? (letter === 'b' ? '\b' : '\v') : String.fromCharCode(parseInt((u ?? x)!, 16));
     return RAW_CONTROL.test(ch) ? ch : whole;
   });
 }

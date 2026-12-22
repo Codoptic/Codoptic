@@ -243,6 +243,23 @@ describe('control characters a model meant as escapes (re-bench round 2, writer-
     expect(after(result)).toBe(`const p = r.replace(/x/g, '$1${RAW}$2');\nconst q = s.replace(/\\u0001/g, ',');\n`);
   });
 
+  it('writes a raw backspace as \\b, so a regex keeps its word boundary', () => {
+    const replace = 'const ABBREVIATIONS = /\b(?:Mr|Dr)\\./g;\n';
+    expect(replace.charCodeAt(replace.indexOf('(') - 1)).toBe(8);
+    const result = applyEditBlocksToContent('services/score.js', '', [{ path: 'services/score.js', reason: 'r', search: '', replace }], { fileExists: false });
+    const written = after(result)!;
+    expect(written).toBe('const ABBREVIATIONS = /\\b(?:Mr|Dr)\\./g;\n');
+    // eslint-disable-next-line no-eval
+    const re = new Function(`${written.replace('const ', 'return (() => { const ')}; return ABBREVIATIONS; })()`)() as RegExp;
+    expect('Dr. Lee'.replace(re, 'X')).toBe('X Lee');
+  });
+
+  it('matches a SEARCH spelled with \\b against a file holding a raw backspace', () => {
+    const before = 'const A = /\b(?:Mr|Dr)\\./g;\n';
+    const result = applyEditBlocksToContent('a.js', before, [{ path: 'a.js', reason: 'r', search: 'const A = /\\b(?:Mr|Dr)\\./g;', replace: 'const A = /\\b(?:Mr|Mrs|Dr)\\./g;' }]);
+    expect(after(result)).toBe('const A = /\\b(?:Mr|Mrs|Dr)\\./g;\n');
+  });
+
   it('does not touch tabs, newlines or a form feed', () => {
     const text = 'a\tb\r\nc\fd';
     expect(after(applyEditBlocksToContent('a.py', '', [{ path: 'a.py', reason: 'r', search: '', replace: text }], { fileExists: false }))).toBe(text);
