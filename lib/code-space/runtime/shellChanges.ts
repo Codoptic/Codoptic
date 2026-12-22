@@ -90,13 +90,14 @@ async function committedText(root: string, prefix: string, file: string): Promis
 
 /**
  * Records in the ledger every file the command changed, and returns their paths. A file the ledger already holds keeps
- * its before-state from earlier in the run. Binary and oversized files are left out, as the edit tools leave them.
+ * its before-state from earlier in the run; one the command put back as it was at the start leaves the ledger. Binary and oversized files are left out, as the edit tools leave them.
  */
-export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<string[]> {
+export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[] }> {
   const after = await changedPaths(ctx.root, before.prefix);
-  if (!after || after.length > MAX_TRACKED_PATHS) return [];
+  if (!after || after.length > MAX_TRACKED_PATHS) return { changed: [], restored: [] };
   const candidates = new Set([...after, ...before.dirty.keys()].filter(tracked));
   const recorded: string[] = [];
+  const restored: string[] = [];
   for (const file of candidates) {
     const now = await safeReadTextFile(ctx.root, file);
     const present = now !== null || (await exists(ctx.root, file));
@@ -107,6 +108,17 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     if (wasDirty && previous === null && present) continue;
     if ((now ?? null) === previous) continue;
     const existing = ctx.ledger.get(file);
+    // Back to how it was when the run started: no longer a change of this run. Re-bench sys8: a build rewrote
+    // client/package-lock.json and the agent restored it with git checkout, but the file stayed on the list of changes,
+    // so a spec-only run was not treated as documentation and a code reviewer was sent to review it.
+    if (existing && (existing.existedBefore ? present && now === existing.beforeContent : !present)) {
+      ctx.ledger.delete(file);
+      ctx.editFailures.delete(file);
+      ctx.syntaxDrafts?.delete(file);
+      restored.push(file);
+      await ctx.emitRuntime('file.updated', { path: file, source: 'shell', restored: true });
+      continue;
+    }
     ctx.ledger.set(file, {
       beforeContent: existing ? existing.beforeContent : previous ?? '',
       afterContent: now ?? '',
@@ -120,5 +132,5 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     ctx.syntaxDrafts?.delete(file);
     await ctx.emitRuntime(!present ? 'file.deleted' : previous === null && !existing ? 'file.created' : 'file.updated', { path: file, source: 'shell' });
   }
-  return recorded.sort();
+  return { changed: recorded.sort(), restored: restored.sort() };
 }

@@ -126,4 +126,15 @@ describe('a pipe whose first stage stopped because head closed it', () => {
     const result = await new ToolExecutor().execute(run('yes | head -1'), makeContext());
     expect(result.content).toMatch(/^Exit code 0 ·/);
   });
+
+  it('leave the change record when a command puts them back as they were at the start (re-bench sys8)', async () => {
+    const ctx = makeContext();
+    const executor = new ToolExecutor();
+    await executor.execute(run("printf 'module.exports = 2;\\n' > kept.js && printf 'x\\n' > made.js"), ctx);
+    expect(Array.from(ctx.ledger.keys()).sort()).toEqual(['kept.js', 'made.js']);
+    const result = await executor.execute(run('git checkout -- kept.js && rm made.js'), ctx);
+    expect(ctx.ledger.size).toBe(0);
+    expect(result.content).toMatch(/this command put kept\.js, made\.js back as it was when the run started; no longer a change of this run/);
+  });
 });
+
