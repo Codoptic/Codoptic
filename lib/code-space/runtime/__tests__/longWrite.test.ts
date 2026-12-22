@@ -68,6 +68,9 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\n## One\nThe limit is 2000.\n## Two\nThe cap is 3000.\n');
     expect(requests[1]!.tools).toEqual([]);
     expect(requests[2]!.tools).toEqual([]);
+    // This context has no task board, so the board's tools are not offered.
+    expect(requests[0]!.tools).toContain('create_files');
+    expect(requests[0]!.tools).not.toContain('todo_write');
     expect(requests[2]!.last).toMatch(/That reply reached the length limit; its complete lines were kept\. SPEC\.md now has 3 lines and ends with:\n# Spec\n## One\nThe limit is 2000\./);
     expect(requests[3]!.tools).toContain('create_files');
     expect(requests[3]!.last).toMatch(/^SPEC\.md is written: \d+ characters, 5 lines, over 2 replies\. Your tools are back\./);

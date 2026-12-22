@@ -1457,6 +1457,13 @@ export class CodeAgentLoop {
   }
 
   private resolveTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
+    // A run without a task board (a helper) is not offered the board's tools: a fact-checker called todo_write after a
+    // 436-second turn and was told the board does not exist (re-bench sys13).
+    const tools = this.offeredTools(ctx, opts);
+    return ctx.todoBoard ? tools : tools.filter((spec) => spec.name !== 'todo_write' && spec.name !== 'todo_update');
+  }
+
+  private offeredTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
     if (opts.tools?.length) return opts.tools;
     if (ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
     const specs = codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
