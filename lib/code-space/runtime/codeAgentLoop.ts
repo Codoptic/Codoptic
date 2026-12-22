@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { CREATE_FILES_PART_KB } from './tools/specs';
-import { LONG_WRITE_END } from './tools/editTools';
+import { LONG_WRITE_END, longWriteStartNote } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
@@ -818,6 +818,21 @@ export class CodeAgentLoop {
         this.messages.pop();
         const last = this.messages[this.messages.length - 1];
         if (last?.role === 'user' && last.content.startsWith(CUT_OFF_NOTE_START)) this.messages.pop();
+        // The run created exactly one file that is still empty: that is the file the lost reply was filling (re-bench sys10
+        // and sys11 both created SPEC.md empty, then lost two whole-spec replies each). It continues as plain replies now,
+        // without waiting for the model to ask for that with more: true, which it did not.
+        const open = Array.from(ctx.ledger.entries()).filter(([, entry]) => !entry.existedBefore && !entry.deleted && !entry.afterContent.trim());
+        if (open.length === 1 && !ctx.longWrite) {
+          const [openPath] = open[0]!;
+          ctx.longWrite = { path: openPath, reason: `Write ${openPath}`, replies: 0 };
+          this.messages.push({
+            role: 'user',
+            content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. ${longWriteStartNote(openPath)} If you were not writing ${openPath}, reply with only the line ${LONG_WRITE_END} and your tools come back.`,
+          });
+          this.cutOffNotes += 1;
+          if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
+          continue;
+        }
         this.messages.push({
           role: 'user',
           content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, call create_files for it with more: true and at most its first ${this.partSizeKb(opts) ?? 40} KB in content (or nothing): the rest then goes in your next replies as plain text, added to the file as it arrives, so a reply cut off here loses nothing. Otherwise, keep the next reply shorter.`,
@@ -927,7 +942,9 @@ export class CodeAgentLoop {
         role: 'user',
         content: failure
           ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.`
-          : finished
+          : finished && !holds
+            ? `Nothing was added to ${write.path}. Your tools are back.`
+            : finished
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.`
             : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.`,
       });

@@ -87,4 +87,47 @@ describe('a file written with create_files more: true', () => {
     await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 8), evidenceGate: false });
     expect(await readFile(path.join(tmpDir, 'notes.md'), 'utf8')).toBe('# Notes\nLine.\n');
   });
+
+  it('after a cut-off reply, continues the one empty file the run created, without being asked (re-bench sys11)', async () => {
+    const requests: Array<{ tools: string[]; last: string }> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '', reason: 'spec' }] } }] }),
+      // The whole spec in one tool call, cut off: nothing of it arrives.
+      turn({ stopReason: 'max_tokens', text: 'Writing the spec now.' }),
+      turn({ stopReason: 'end_turn', text: `# Spec\nAll of it.\n${LONG_WRITE_END}` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      requests.push({ tools: (args[2] as ToolSpec[]).map((spec) => spec.name), last: messages.at(-1)?.content ?? '' });
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
+    expect(requests[2]!.tools).toEqual([]);
+    expect(requests[2]!.last).toMatch(/^Your last reply reached the output limit .* SPEC\.md continues in your next replies/);
+    expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\nAll of it.\n');
+  });
+
+  it('gives the tools back on the end line alone, when the model was writing something else', async () => {
+    const requests: Array<{ tools: string[]; last: string }> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'empty.txt', content: '', reason: 'placeholder' }] } }] }),
+      turn({ stopReason: 'max_tokens', text: '' }),
+      turn({ stopReason: 'end_turn', text: LONG_WRITE_END }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      requests.push({ tools: (args[2] as ToolSpec[]).map((spec) => spec.name), last: messages.at(-1)?.content ?? '' });
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: other');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
+    expect(requests[3]!.tools).toContain('create_files');
+    expect(requests[3]!.last).toBe('Nothing was added to empty.txt. Your tools are back.');
+    expect(await readFile(path.join(tmpDir, 'empty.txt'), 'utf8')).toBe('');
+  });
 });
