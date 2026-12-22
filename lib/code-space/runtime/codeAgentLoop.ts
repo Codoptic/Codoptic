@@ -130,6 +130,10 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string): To
  * the signal ends its own stream; one that does not used to hold the run open for ever.
  */
 /** Thrown inside the loop when a `steer` message cut a model reply short. Never leaves the loop. */
+/** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
+const MAX_CUT_OFF_NOTES = 3;
+const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
+
 class SteerPreempt extends Error {}
 
 function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -425,6 +429,9 @@ export class CodeAgentLoop {
     return true;
   }
 
+  /** Replies in a row cut off at the output limit before any tool call arrived, each answered with a note. */
+  private cutOffNotes = 0;
+
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
   /** A successful completion with open task-list items was sent back once this run. */
@@ -701,12 +708,26 @@ export class CodeAgentLoop {
         }
       }
 
-      if (turn.stopReason !== 'max_tokens') this.outputEscalations = 0;
-      // Cut off at the output limit before a usable tool call (often a reasoning model that spent the budget thinking, or one long
-      // file in one call): run the same turn again with twice the room, instead of answering a turn that never finished.
-      if (turn.stopReason === 'max_tokens' && !turn.toolCalls.length && !opts.budget.turnsExhausted() && this.escalateOutput(opts)) {
+      if (turn.stopReason !== 'max_tokens') {
+        this.outputEscalations = 0;
+        this.cutOffNotes = 0;
+      }
+      // Cut off at the output limit before a usable tool call (often one long file in one call, or a reasoning model that spent the
+      // budget thinking). The cut reply is discarded, so the model cannot see what happened: it is told, with more room for the next
+      // reply. Without the note it wrote the same 32,768-token file again from the start (re-bench sys2: 218 s, no tool call arrived,
+      // because the gateway sends a tool call only once it is complete).
+      if (turn.stopReason === 'max_tokens' && !turn.toolCalls.length && !opts.budget.turnsExhausted() && this.cutOffNotes < MAX_CUT_OFF_NOTES) {
+        const used = turn.usage?.completionTokens ?? this.outputBudget(opts);
+        const grew = this.escalateOutput(opts);
         this.messages.pop();
-        await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
+        const last = this.messages[this.messages.length - 1];
+        if (last?.role === 'user' && last.content.startsWith(CUT_OFF_NOTE_START)) this.messages.pop();
+        this.messages.push({
+          role: 'user',
+          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, write it in parts: create_files with the first part (at most about 40 KB), then create_files with append: true for each further part. Otherwise, keep the next reply shorter.`,
+        });
+        this.cutOffNotes += 1;
+        if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
         continue;
       }
       if (!turn.toolCalls.length) {
