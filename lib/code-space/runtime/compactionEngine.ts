@@ -8,19 +8,49 @@ export interface CompactResult {
   flushed: boolean;
 }
 
-export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4): ChatMessage[] {
-  let toolTurns = 0;
+export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targetTokens?: number): ChatMessage[] {
   const next = messages.map((message) => ({ ...message, toolResults: message.toolResults?.map((result) => ({ ...result })) }));
-  for (let index = next.length - 1; index >= 0; index -= 1) {
-    const message = next[index];
-    if (!message || message.role !== 'tool' || !message.toolResults) continue;
-    toolTurns += 1;
-    if (toolTurns <= keepRecent) continue;
-    for (const result of message.toolResults) {
-      if (result.isError) continue;
-      if (result.content.length <= 160) continue;
-      result.content = `${result.content.slice(0, 120)}\n[prior tool result wiped; re-fetch via read_artifact/read_file]`;
+  // Every tool turn but the newest keepRecent may be wiped, oldest first.
+  const toolTurns = next.map((message, index) => (message.role === 'tool' && message.toolResults ? index : -1)).filter((index) => index >= 0);
+  const wipeable = toolTurns.slice(0, Math.max(0, toolTurns.length - keepRecent));
+  const calls = new Map<string, { name: string; key: string; path?: string }>();
+  for (const message of next)
+    for (const call of message.toolCalls ?? []) {
+      const input = (call.input ?? {}) as Record<string, unknown>;
+      calls.set(call.id, { name: call.name, key: `${call.name}:${JSON.stringify(input)}`, path: typeof input.path === 'string' ? input.path : undefined });
     }
+  const wipe = (result: { content: string; toolCallId: string }) => {
+    const call = calls.get(result.toolCallId);
+    const again = call?.path && call.name === 'read_file' ? `read_file ${call.path} again` : 'read_artifact/read_file';
+    const saved = result.content.length;
+    result.content = `${result.content.slice(0, 120)}\n[prior tool result wiped; re-fetch via ${again}]`;
+    return saved - result.content.length;
+  };
+  const candidates = wipeable.flatMap((index) => next[index]!.toolResults!.filter((result) => !result.isError && result.content.length > 160));
+  // Without a target, every wipeable result goes (the thread store's use).
+  if (targetTokens === undefined) {
+    for (const result of candidates) wipe(result);
+    return next;
+  }
+  let excess = (estimateThreadTokens(next) - targetTokens) * 4;
+  if (excess <= 0) return next;
+  // First what a later identical call fetched again: the same read, twice in the thread, costs twice and adds nothing.
+  const latest = new Map<string, string>();
+  for (const index of toolTurns) for (const result of next[index]!.toolResults!) {
+    const key = calls.get(result.toolCallId)?.key;
+    if (key) latest.set(key, result.toolCallId);
+  }
+  for (const result of candidates) {
+    if (excess <= 0) return next;
+    const key = calls.get(result.toolCallId)?.key;
+    if (key && latest.get(key) !== result.toolCallId) excess -= wipe(result);
+  }
+  // Then the oldest, only until the thread is back under the target: the newest reads are the work in hand. Keeping
+  // only the last four tool turns cut a 196k-token thread on a 256k window to 25k, and the spec written after it named
+  // exports from files no longer in view (re-bench sys10).
+  for (const result of candidates) {
+    if (excess <= 0) break;
+    if (!result.content.includes('\n[prior tool result wiped;')) excess -= wipe(result);
   }
   return next;
 }

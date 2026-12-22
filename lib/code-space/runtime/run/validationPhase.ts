@@ -26,7 +26,7 @@ import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, FACT_CHECK_PARALLEL, factCheckShards, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, CRITIC_PARALLEL, CRITIC_PART_MAX_TOOL_CALLS, CRITIC_PART_MAX_TURNS, criticShards, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, FACT_CHECK_PARALLEL, factCheckShards, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -178,42 +178,55 @@ export async function runValidationPhase(
   let reviewUnavailable: string | undefined;
   if (helperPolicy.run)
     try {
-      const criticPrompt = buildCleanCriticPrompt({
-        diff: (
-          await buildAggregatedDiff(
-            root,
-            Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
-              path: filePath,
-              beforeContent: entry.beforeContent,
-              afterContent: entry.afterContent,
-              deleted: entry.deleted,
-            })),
-          )
-        ).unifiedDiff,
-        acceptance: ctx.implementationContract?.requirements.map((item) => item.text) ?? [],
-        tests: validationRuns.map((run) => run.command),
+      const { files } = await buildAggregatedDiff(
+        root,
+        Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
+          path: filePath,
+          beforeContent: entry.beforeContent,
+          afterContent: entry.afterContent,
+          deleted: entry.deleted,
+        })),
+      );
+      // The diff in parts of whole files, each with its own critic, a few at a time: one critic over a 20-file rebuild
+      // was given the first 24 KB, a lockfile and two services, and judged the change on them (re-bench sys8).
+      const { manifest, shards } = criticShards(files);
+      const acceptance = ctx.implementationContract?.requirements.map((item) => item.text) ?? [];
+      const tests = validationRuns.map((run) => run.command);
+      await emitRuntime('review.started', { critic: 'clean-context', parts: shards.length });
+      const reviews = await mapWithConcurrency(shards.length ? shards : [{ diff: '', files: [], part: 1, parts: 1 }], CRITIC_PARALLEL, async (shard) => {
+        if (signal?.aborted) return { shard, verdict: verdictOf(undefined), summary: '' };
+        try {
+          const critic = await subagentRunner.spawn({
+            role: 'critic',
+            task: buildCleanCriticPrompt({ diff: shard.diff, acceptance, tests, request: prompt, manifest, part: shard.part, parts: shard.parts }),
+            readOnly: true,
+            maxToolCalls: shard.parts > 1 ? CRITIC_PART_MAX_TOOL_CALLS : 4,
+            maxTurns: shard.parts > 1 ? CRITIC_PART_MAX_TURNS : CRITIC_MAX_TURNS,
+          });
+          return { shard, verdict: verdictOf(critic.verdict), summary: critic.summary };
+        } catch {
+          return { shard, verdict: verdictOf(undefined), summary: '' };
+        }
       });
-      await emitRuntime('review.started', { critic: 'clean-context' });
-      const critic = await subagentRunner.spawn({
-        role: 'critic',
-        task: criticPrompt,
-        readOnly: true,
-        maxToolCalls: 4,
-        maxTurns: CRITIC_MAX_TURNS,
-      });
-      const criticVerdict = verdictOf(critic.verdict);
-      if (criticVerdict.status === 'concerns') criticConcern = criticVerdict.concern;
+      const concerns = reviews.flatMap(({ shard, verdict }) =>
+        verdict.status === 'concerns' ? [shard.parts > 1 ? `In ${shard.files.join(', ')}: ${verdict.concern}` : verdict.concern] : [],
+      );
+      const unknown = reviews.filter(({ verdict }) => verdict.status === 'unknown').length;
+      const status = concerns.length ? 'concerns' : unknown ? 'unknown' : 'pass';
+      if (concerns.length) criticConcern = concerns.join('\n\n');
       // No recorded verdict means the review said nothing usable; it must not read as a pass (audit GM-6).
-      if (criticVerdict.status === 'unknown') reviewUnavailable = reviewUnavailableReason('no-verdict');
+      else if (unknown) reviewUnavailable = reviewUnavailableReason('no-verdict');
       ctx.contextLedger?.add({
         kind: 'decision',
-        summary: `critic: ${criticVerdict.status === 'concerns' ? criticVerdict.concern : criticVerdict.status}`,
-        status: criticVerdict.status === 'pass' ? 'passed' : criticVerdict.status === 'concerns' ? 'failed' : 'skipped',
+        summary: `critic: ${status === 'concerns' ? criticConcern.slice(0, 2_000) : status}`,
+        status: status === 'pass' ? 'passed' : status === 'concerns' ? 'failed' : 'skipped',
       });
       await emitRuntime('review.completed', {
-        summary: critic.summary,
-        success: critic.success,
-        verdict: criticVerdict.status,
+        summary: reviews.length > 1
+          ? `review of ${reviews.length} parts: ${reviews.length - concerns.length - unknown} passed, ${concerns.length} with concerns, ${unknown} without a verdict`
+          : reviews[0]?.summary ?? '',
+        success: unknown === 0,
+        verdict: status,
         transcript: false,
       });
     } catch (error) {

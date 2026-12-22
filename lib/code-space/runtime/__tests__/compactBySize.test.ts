@@ -50,3 +50,37 @@ describe('a long thread of small messages', () => {
     expect(loop.messages.filter((message) => message.content.startsWith('step ')).length).toBe(300);
   });
 });
+
+describe('wiping old tool results down to a target (re-bench sys10)', () => {
+  const read = (id: string, path: string, chars: number) => [
+    { role: 'assistant' as const, content: '', toolCalls: [{ id, name: 'read_file', input: { path } }] },
+    { role: 'tool' as const, content: '', toolResults: [{ toolCallId: id, content: `${path}\n${'x'.repeat(chars)}` }] },
+  ];
+
+  it('wipes the oldest results only until the thread is under the target, and says which file to read again', async () => {
+    const { wipeOldToolResults, estimateThreadTokens } = await import('../compactionEngine');
+    const thread = [{ role: 'user' as const, content: 'Task' }, ...Array.from({ length: 10 }, (_, i) => read(`c${i}`, `services/f${i}.js`, 40_000)).flat()];
+    expect(estimateThreadTokens(thread)).toBeGreaterThan(100_000);
+    const wiped = wipeOldToolResults(thread, 4, 60_000);
+    const kept = wiped.filter((m) => m.role === 'tool').map((m) => !m.toolResults![0]!.content.includes('[prior tool result wiped'));
+    // Each read is about 10k tokens and the thread about 100k: five are wiped to fall under 60k; the five newest stay whole.
+    expect(kept).toEqual([false, false, false, false, false, true, true, true, true, true]);
+    expect(estimateThreadTokens(wiped)).toBeLessThanOrEqual(60_000);
+    expect(wiped[2]!.toolResults![0]!.content).toMatch(/re-fetch via read_file services\/f0\.js again\]$/);
+  });
+
+  it('wipes an earlier copy of the same read before anything older', async () => {
+    const { wipeOldToolResults } = await import('../compactionEngine');
+    const thread = [{ role: 'user' as const, content: 'Task' }, ...read('a', 'a.js', 40_000), ...read('b', 'b.js', 40_000), ...read('a2', 'a.js', 40_000), ...Array.from({ length: 4 }, (_, i) => read(`r${i}`, `r${i}.js`, 400)).flat()];
+    const wiped = wipeOldToolResults(thread, 4, 25_000);
+    const status = wiped.filter((m) => m.role === 'tool').slice(0, 3).map((m) => m.toolResults![0]!.content.includes('[prior tool result wiped'));
+    expect(status).toEqual([true, false, false]);
+  });
+
+  it('wipes every old result without a target, as before', async () => {
+    const { wipeOldToolResults } = await import('../compactionEngine');
+    const thread = Array.from({ length: 6 }, (_, i) => read(`c${i}`, `f${i}.js`, 1_000)).flat();
+    const wiped = wipeOldToolResults(thread, 4);
+    expect(wiped.filter((m) => m.role === 'tool').map((m) => m.toolResults![0]!.content.includes('wiped'))).toEqual([true, true, false, false, false, false]);
+  });
+});

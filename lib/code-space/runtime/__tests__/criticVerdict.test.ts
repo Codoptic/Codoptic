@@ -91,3 +91,43 @@ describe('the documentation fact-check charter', () => {
     expect(buildFactCheckPrompt({ shard: factCheckShards([{ path: 'README.md', text: '# x' }])[0]! })).not.toContain('Test files');
   });
 });
+
+describe('the clean critic over a large change (re-bench sys8)', () => {
+  const diffOf = (path: string, lines: number) => `--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, i) => `+line ${i} of ${path}`).join('\n')}`;
+
+  it('reviews every file, in parts of whole files, and lists a lockfile without reviewing it', async () => {
+    const { criticShards } = await import('../cleanCritic');
+    const files = [
+      { path: 'client/package-lock.json', deleted: false, unifiedDiff: diffOf('client/package-lock.json', 2000) },
+      ...Array.from({ length: 10 }, (_, i) => ({ path: `services/s${i}.js`, deleted: false, unifiedDiff: diffOf(`services/s${i}.js`, 300) })),
+    ];
+    const { manifest, shards } = criticShards(files);
+    expect(manifest).toHaveLength(11);
+    expect(manifest[0]).toBe('client/package-lock.json: +2000 -0 (generated; not reviewed)');
+    expect(manifest[1]).toBe('services/s0.js: +300 -0');
+    const reviewed = shards.flatMap((shard) => shard.files);
+    expect(reviewed).toEqual(Array.from({ length: 10 }, (_, i) => `services/s${i}.js`));
+    expect(shards.length).toBeGreaterThan(1);
+    for (const shard of shards) expect(shard.diff.length).toBeLessThanOrEqual(24_000);
+    expect(shards.every((shard) => shard.parts === shards.length)).toBe(true);
+  });
+
+  it('cuts one file larger than a part at its hunks, and never makes more than the part limit', async () => {
+    const { criticShards, CRITIC_MAX_PARTS } = await import('../cleanCritic');
+    const big = { path: 'index.js', deleted: false, unifiedDiff: diffOf('index.js', 4000) };
+    const one = criticShards([big]);
+    expect(one.shards.length).toBeGreaterThan(1);
+    expect(one.shards.every((shard) => shard.files[0] === 'index.js')).toBe(true);
+    const huge = criticShards(Array.from({ length: 40 }, (_, i) => ({ path: `f${i}.js`, deleted: false, unifiedDiff: diffOf(`f${i}.js`, 1500) })));
+    expect(huge.shards.length).toBeLessThanOrEqual(CRITIC_MAX_PARTS);
+    expect(new Set(huge.shards.flatMap((shard) => shard.files)).size).toBe(40);
+  });
+
+  it('gives a part critic the request, the whole file list and which part it reviews', () => {
+    const prompt = buildCleanCriticPrompt({ diff: '+x', acceptance: ['rebuild the backend'], tests: ['npm test'], request: 'Rebuild index.js and services/ from SPEC.md.', manifest: ['index.js: +1 -0', 'services/a.js: +1 -0'], part: 2, parts: 3 });
+    expect(prompt).toMatch(/Request:\nRebuild index\.js and services\/ from SPEC\.md\./);
+    expect(prompt).toMatch(/This is part 2 of 3 of the change/);
+    expect(prompt).toMatch(/Files changed:\n- index\.js: \+1 -0\n- services\/a\.js: \+1 -0/);
+    expect(prompt).toMatch(/Diff, part 2 of 3:\n\+x/);
+  });
+});
