@@ -48,6 +48,16 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
       const closed = attempt(`${candidate}]`);
       if (closed && 'value' in closed) return closed.value;
     }
+    // A value whose text stops inside its last string, in a reply that ended normally (re-bench sys10, twice: a files
+    // string ending '...chosen from the body.\n' with no closing quote, brace or bracket). The tool call is all the model
+    // sent, so the string is closed where it stops, and then whatever is still open. Never in a cut-off reply.
+    if (opts.closeArray !== false) {
+      const closed = closeOpenString(candidate);
+      if (closed) {
+        const repaired = attempt(closed);
+        if (repaired && 'value' in repaired) return repaired.value;
+      }
+    }
     // "Unexpected non-whitespace character after JSON at position N": the value before N is complete.
     if (first && first.at > 1) {
       const cut = candidate.slice(0, first.at);
@@ -86,6 +96,36 @@ function escapeRawControls(text: string): string {
 }
 
 /** True when the text opens one array, every bracket inside it is closed, and it ends outside any string. */
+/**
+ * The text with its open last string, and every bracket still open, closed. Only when that string is a "content" value
+ * that stops at the end of a line: an open path or name, or text cut mid-line, is a guess and stays refused.
+ */
+function closeOpenString(text: string): string | null {
+  if (!/^[[{]/.test(text)) return null;
+  const stack: string[] = [];
+  let inString = false;
+  let opened = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      opened = i;
+    } else if (ch === '[' || ch === '{') stack.push(ch);
+    else if (ch === ']' || ch === '}') {
+      if (stack.pop() === undefined) return null;
+    }
+  }
+  if (!inString || !stack.length) return null;
+  if (!/"content"\s*:\s*$/.test(text.slice(0, opened))) return null;
+  if (!/(?:\n|\\n)$/.test(text)) return null;
+  return `${text}"${stack.reverse().map((open) => (open === '[' ? ']' : '}')).join('')}`;
+}
+
 function unclosedOuterArray(text: string): boolean {
   if (!text.startsWith('[')) return false;
   const stack: string[] = [];
@@ -128,7 +168,8 @@ export function coerceToolInput(input: Record<string, unknown> | undefined, sche
     if (types.includes('array') || types.includes('object')) {
       if (!/^[[{]/.test(text)) continue;
       // Not valid even after the repairs in parseLooseJson: left for the tool to report.
-      const parsed = parseLooseJson(text, { closeArray: !opts.cutOff });
+      // Trimmed at the start only: a trailing line break says whether an unclosed content string stopped at a line's end.
+      const parsed = parseLooseJson(value.trimStart(), { closeArray: !opts.cutOff });
       const isArray = Array.isArray(parsed);
       if ((isArray && types.includes('array')) || (!isArray && parsed && typeof parsed === 'object' && types.includes('object'))) {
         next[key] = parsed;

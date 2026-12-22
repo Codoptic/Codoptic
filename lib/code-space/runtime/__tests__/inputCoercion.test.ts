@@ -148,9 +148,11 @@ describe('coerceToolInput escapes raw control characters inside strings (re-benc
     const text = '[\n  {\n    "path": "SPEC.md",\n    "content": "# Spec\n\n\tindented\n"\n  }\n]';
     expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', content: '# Spec\n\n\tindented\n' }] });
   });
-  it('still refuses one whose content string never closes', () => {
+  it('closes a content string that stops at the end of a line, and refuses one cut mid-line', () => {
     const text = '[\n  {\n    "path": "SPEC.md",\n    "content": "# Spec\n\nnever closed\n';
-    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: text });
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', content: '# Spec\n\nnever closed\n' }] });
+    const midLine = '[\n  {\n    "path": "SPEC.md",\n    "content": "# Spec\n\nnever clo';
+    expect(coerceToolInput({ files: midLine }, schema)).toEqual({ files: midLine });
   });
 });
 
@@ -171,6 +173,17 @@ describe('a flat edit_file call', () => {
     const { mapForeignToolCall } = await import('../inputCoercion');
     expect(mapForeignToolCall('edit_file', { path: 'a.ts', search: 'x', replace: 'y' })).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'x', replace: 'y', reason: 'Code edit' }] } });
     expect(mapForeignToolCall('edit_file', { path: 'a.ts', search: 'x' })).toEqual({ name: 'edit_file', input: { path: 'a.ts', search: 'x' } });
+  });
+});
+
+describe('coerceToolInput closes a value that stops inside its last string (re-bench sys10)', () => {
+  const schema = { properties: { files: { type: 'array' } } };
+  const text = '[{"path": "SPEC.md", "reason": "part 1", "content": "# Spec\n\nThe id can never be chosen from the body.\n';
+  it('in a reply that ended normally, takes the text as sent', () => {
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', reason: 'part 1', content: '# Spec\n\nThe id can never be chosen from the body.\n' }] });
+  });
+  it('not in a reply cut off at the output limit', () => {
+    expect(coerceToolInput({ files: text }, schema, { cutOff: true })).toEqual({ files: text });
   });
 });
 
