@@ -13,7 +13,7 @@
  *   npx tsx scripts/agent-bench/re-bench.ts grade-b <task> <dir>            # hidden tests on a rebuilt folder
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
@@ -39,6 +39,12 @@ export interface ReTask {
   /** Tests the untouched project passes in a fixture, when that is fewer than all: the ceiling a rebuild is read against. */
   baseline?: number;
 }
+
+const WRITER_SYSTEM_TESTS = [
+  'test/agent.test.js', 'test/api.test.js', 'test/diagram.test.js', 'test/exams.test.js', 'test/frontend-smoke.test.js',
+  'test/guard.test.js', 'test/images.test.js', 'test/nimClient.test.js', 'test/pdf.test.js', 'test/questions.test.js',
+  'test/services.test.js', 'test/store.test.js', 'test/theme-claim.test.js', 'test/tts.test.js',
+];
 
 export const RE_TASKS: ReTask[] = [
   {
@@ -70,12 +76,9 @@ export const RE_TASKS: ReTask[] = [
     project: path.join(HOME, 'Downloads/projects/writer'),
     modules: ['index.js', 'services/'],
     scope: 'the backend: index.js and every module under services/',
-    tests: [
-      'test/agent.test.js', 'test/api.test.js', 'test/diagram.test.js', 'test/exams.test.js', 'test/frontend-smoke.test.js',
-      'test/guard.test.js', 'test/images.test.js', 'test/nimClient.test.js', 'test/pdf.test.js', 'test/questions.test.js',
-      'test/services.test.js', 'test/store.test.js', 'test/theme-claim.test.js', 'test/tts.test.js',
-    ],
-    testCommand: ['node', ['--test']],
+    tests: WRITER_SYSTEM_TESTS,
+    // The hidden test files by name: a bare `node --test` would also run the agent's own tests and count them.
+    testCommand: ['node', ['--test', ...WRITER_SYSTEM_TESTS]],
     baseline: 198,
   },
 ];
@@ -87,10 +90,17 @@ function scopeOf(task: ReTask): string {
 
 const capitalised = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 
+/** Runtime events worth a line in the trace: each one can explain time spent between tool calls. */
+const TRACED_EVENTS = /^(?:turn\.|model\.|context\.compacted|review\.|validation\.|repair\.|supervisor\.|run\.(?:completed|failed|cancelled))/;
+
 /** Never copied into a fixture, tracked or not. */
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*)$/i;
 
-/** Every tool call with its input, and the head of its result, one JSON line each: what the agent read decides what its spec gets right. */
+/**
+ * Every tool call with its input, and the head of its result, one JSON line each: what the agent read decides what its spec gets right.
+ * Status lines and the runtime's own events (a turn asked again, compaction, review, validation) go in too, so a long gap between two
+ * tool calls can be explained afterwards.
+ */
 function tracer(label: string, task: string, phase: 'A' | 'B'): (frame: { t: number; event: { type: string; [key: string]: unknown } }) => void {
   const file = path.join(import.meta.dirname, 'results', `re-${label}-${task}-${phase}.trace.jsonl`);
   mkdirSync(path.dirname(file), { recursive: true });
@@ -98,6 +108,11 @@ function tracer(label: string, task: string, phase: 'A' | 'B'): (frame: { t: num
   return ({ t, event }) => {
     if (event.type === 'tool_start') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, input: event.input })}\n`);
     else if (event.type === 'tool_result') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, error: Boolean(event.error), output: String(event.output ?? '').slice(0, 400) })}\n`);
+    else if (event.type === 'agent_status' || event.type === 'agent_error') appendFileSync(file, `${JSON.stringify({ t, status: String(event.message ?? event.status ?? '').slice(0, 300) })}\n`);
+    else if (event.type === 'structured_event') {
+      const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
+      if (inner?.type && TRACED_EVENTS.test(inner.type)) appendFileSync(file, `${JSON.stringify({ t, event: inner.type, payload: JSON.stringify(inner.payload ?? {}).slice(0, 300) })}\n`);
+    }
   };
 }
 
@@ -196,9 +211,16 @@ export interface RebuildScore {
 
 /** Restore the project's own tests into the rebuilt folder, run them, remove them again. */
 export function gradeB(task: ReTask, dir: string): RebuildScore {
+  // An agent's own test may share a hidden test's name (test/services.test.js): it is set aside while grading and put back after.
+  const setAside: string[] = [];
   for (const rel of task.tests) {
-    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    writeFileSync(path.join(dir, rel), readFileSync(path.join(task.project, rel)));
+    const target = path.join(dir, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    if (existsSync(target)) {
+      renameSync(target, `${target}.agent`);
+      setAside.push(target);
+    }
+    writeFileSync(target, readFileSync(path.join(task.project, rel)));
   }
   try {
     const [cmd, args] = task.testCommand;
@@ -218,6 +240,7 @@ export function gradeB(task: ReTask, dir: string): RebuildScore {
     };
   } finally {
     for (const rel of task.tests) rmSync(path.join(dir, rel), { force: true });
+    for (const target of setAside) renameSync(`${target}.agent`, target);
   }
 }
 

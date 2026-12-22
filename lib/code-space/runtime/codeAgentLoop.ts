@@ -386,6 +386,8 @@ export class CodeAgentLoop {
   /** The last recognised test run, when its output reported failing tests and no later run passed. */
   private lastFailedCheck: { command: string; names: string[] } | null = null;
   private verifiedClaimTurnedBack = false;
+  /** Timing of the last streamed turn, for the model.turn event. */
+  private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number } = { ms: 0, reasoningChars: 0, textChars: 0 };
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
   /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
@@ -670,6 +672,15 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      // One line per model turn: how long it took, how long before its first output, and its size. Without it a long gap between two
+      // tool calls (a slow model, a long hidden reasoning, a large file being written) could not be told apart afterwards.
+      await ctx.emitRuntime('model.turn', {
+        ...this.lastTurnStats,
+        promptTokens: turn.usage?.promptTokens,
+        completionTokens: turn.usage?.completionTokens,
+        toolCalls: turn.toolCalls.map((call) => call.name),
+        stopReason: turn.stopReason,
+      });
       // The turn's text was already streamed to the chat in streamTurn.
       this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
       // Recorded whether or not spend is tracked: it is the size the compaction check measures (audit H4).
@@ -767,6 +778,9 @@ export class CodeAgentLoop {
   private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal): Promise<AssistantTurn> {
     let finalTurn: AssistantTurn | null = null;
     let streamedText = '';
+    const startedAt = Date.now();
+    let firstOutputAt: number | undefined;
+    let reasoningChars = 0;
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
@@ -784,6 +798,7 @@ export class CodeAgentLoop {
           },
         });
       } else if (event.type === 'text_delta') {
+        firstOutputAt ??= Date.now();
         const first = !streamedText;
         streamedText += event.delta;
         if (ctx.isSubagent) {
@@ -800,8 +815,11 @@ export class CodeAgentLoop {
           await ctx.emit({ type: 'text_delta', delta: first ? event.delta.trimStart() : event.delta, newMessage: first || undefined });
         }
       } else if (event.type === 'reasoning_delta') {
+        firstOutputAt ??= Date.now();
+        reasoningChars += event.delta.length;
         if (!ctx.isSubagent) await ctx.emit({ type: 'agent_reasoning_delta', delta: event.delta });
       } else if (event.type === 'tool_call_delta') {
+        firstOutputAt ??= Date.now();
         await ctx.emit({
           type: 'agent_status',
           status: {
@@ -818,6 +836,12 @@ export class CodeAgentLoop {
       }
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
+    this.lastTurnStats = {
+      ms: Date.now() - startedAt,
+      firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
+      reasoningChars,
+      textChars: finalTurn.text.length,
+    };
     if (!ctx.isSubagent) {
       // A provider that does not stream deltas still gets its text shown once.
       if (!streamedText.trim() && finalTurn.text.trim()) {

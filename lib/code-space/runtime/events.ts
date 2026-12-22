@@ -27,6 +27,7 @@ export type AgentEventType =
   | 'run.waiting_for_slot'
   | 'turn.preempted'
   | 'turn.retried'
+  | 'model.turn'
   | 'model.output_escalated'
   | 'tool.approved'
   | 'tool.rejected'
