@@ -106,6 +106,10 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
       existedBefore: existing ? existing.existedBefore : previous !== null,
     });
     recorded.push(file);
+    // The file holds new text, so an edit that failed on it earlier is moot, and a refused draft no longer applies
+    // (sys3b: a SYNTAX_ERROR left by refused writes refused every completion after the shell wrote a file that parses).
+    ctx.editFailures.delete(file);
+    ctx.syntaxDrafts?.delete(file);
     await ctx.emitRuntime(!present ? 'file.deleted' : previous === null && !existing ? 'file.created' : 'file.updated', { path: file, source: 'shell' });
   }
   return recorded.sort();

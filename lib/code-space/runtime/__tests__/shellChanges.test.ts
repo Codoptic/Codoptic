@@ -109,3 +109,14 @@ describe('a pipe whose earlier stage fails', () => {
     expect(ctx.shellCwd).toBe(path.join(tmpDir, 'sub'));
   });
 });
+
+describe('a file the shell rewrote after a failed edit', () => {
+  it('drops the failure and the refused draft for that file', async () => {
+    const ctx = makeContext();
+    ctx.editFailures.set('images.js', [{ code: 'SYNTAX_ERROR', message: "',' expected.", line: 339, at: Date.now() }]);
+    ctx.syntaxDrafts = new Map([['images.js', { content: 'broken', base: '' }]]);
+    await new ToolExecutor().execute(run("printf 'module.exports = {};\\n' > images.js"), ctx);
+    expect(ctx.editFailures.has('images.js')).toBe(false);
+    expect(ctx.syntaxDrafts.has('images.js')).toBe(false);
+  });
+});

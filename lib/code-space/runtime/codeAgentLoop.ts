@@ -975,7 +975,12 @@ export class CodeAgentLoop {
           }
 
           const unresolvedDetail = formatUnresolvedEditFailures(ctx);
-          if (unresolvedDetail) {
+          // Held twice at most with no edit in between, as the gate above: the failure list is history, and a file fixed
+          // another way kept it (re-bench sys3b: six refusals against a file that parsed, until the turn budget ran low).
+          const unresolvedKey = `edit:${this.mutationEpoch}:${unresolvedDetail}`;
+          const unresolvedRefusals = this.completionRefusals.get(unresolvedKey) ?? 0;
+          if (unresolvedDetail && unresolvedRefusals < 2) {
+            this.completionRefusals.set(unresolvedKey, unresolvedRefusals + 1);
             toolResults.push({
               toolCallId: call.id,
               isError: true,
