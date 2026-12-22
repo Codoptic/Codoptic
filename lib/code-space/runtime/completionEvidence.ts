@@ -53,50 +53,20 @@ export async function workspaceHasValidation(root: string): Promise<boolean> {
 }
 
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|specs?)\/|\.(?:test|spec)\.[a-z]+$|_test\.[a-z]+$|(?:^|\/)test_[^/]+$/i;
-/** The request asks for tests to be written ("add a regression test"), not merely run. */
-
-/**
- * The request names a test as the thing to change ("fix the failing test", "update the tests", "add a test"). The verb must sit right
- * before the test, so "fix the bug and tell me how many tests pass" does not count.
- */
-const CHANGES_A_TEST = /\b(?:add|write|create|change|update|fix|edit|rewrite|modify|adjust|correct|extend|cover)\s+(?:(?:the|a|an|that|this|these|those|my|our|its|existing|failing|broken|old|new|unit|wrong|flaky)\s+){0,3}(?:tests?|specs?|test cases?|assertions?)\b/i;
-
-export function requestAllowsTestEdit(task: string): boolean {
-  return CHANGES_A_TEST.test(task);
-}
-
 /** Files the request names ("in src/api.mjs", "only `lib/cart.ts`"), by path with an extension. */
 export function namedFilesOf(task: string): string[] {
   return [...task.matchAll(/(?:^|[\s`'"(])((?:[\w.-]+\/)*[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|css|scss|html|vue|svelte|json|ya?ml|toml|md))\b/g)].map((match) => match[1]!.replace(/^\.\//, ''));
 }
 
-/** The request asks for a new file or module, so a created file is not a surprise. */
-const ASKS_FOR_NEW_FILE = /\b(?:new|separate|extract|split|move|helper|module|file|component)\b/i;
-
 /**
  * A created source file the request did not name, when it named the file or files the change belongs in. Tests and docs are not counted
- * (a test is its own rule). Returns the created paths worth a reminder, or an empty list.
+ * (a test is its own rule). Returns the created paths worth a reminder, or an empty list. The reminder itself says "unless the request
+ * needs a separate file": the model reads the request, so no word list decides that here.
  */
 export function unnamedNewFiles(task: string, created: string[]): string[] {
   const named = namedFilesOf(task);
-  if (named.length === 0 || ASKS_FOR_NEW_FILE.test(task)) return [];
+  if (named.length === 0) return [];
   return created.filter((file) => !isTestPath(file) && !/\.(?:md|txt|json|ya?ml|toml)$/i.test(file) && !named.some((item) => file === item || file.endsWith(`/${item}`)));
-}
-
-const VERIFIED_WORDS = /\b(?:verified|tests? (?:now )?pass(?:es|ed|ing)?|all (?:\w+ ){0,2}pass(?:es|ed|ing)?|checked and passed|passing)\b/i;
-const QUALIFIED = /\b(?:not|n't|never|no longer|could ?n[o']t|unable|still|fail(?:s|ed|ing|ure)?|before|previously|prior to|originally|baseline|exits?\s+(?:with\s+)?(?:code\s+)?[1-9]|exit code [1-9])\b/i;
-
-/**
- * The summary says the work is verified or the tests pass, in a sentence that does not qualify it (not, still fails, before the fix, a
- * non-zero exit, a partial count such as "2 of 3"). Used to turn back a completion whose last test run failed.
- */
-export function claimsWorkVerified(summary: string): boolean {
-  return summary.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
-    if (!VERIFIED_WORDS.test(sentence) || QUALIFIED.test(sentence)) return false;
-    const words: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-    const count = (token: string) => (/^\d+$/.test(token) ? Number(token) : words[token.toLowerCase()]);
-    return ![...sentence.matchAll(/\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:of|out of|\/)\s*(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\b/gi)].some((match) => (count(match[1]!) ?? Infinity) < (count(match[2]!) ?? -Infinity));
-  });
 }
 
 export function isTestPath(file: string): boolean {

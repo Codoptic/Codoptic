@@ -5,7 +5,6 @@ import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { CodeAgentLoop } from '../codeAgentLoop';
-import { claimsWorkVerified } from '../completionEvidence';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -13,10 +12,9 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 
 // A test run that exits 1 already blocks a successful completion; the gap is a pipe (`| tail`) that hides the exit code, which is what the probe used.
-// The evidence gate (no check passed since the last edit) turns a first completion back once; the claim is judged on the next one.
-// Live probe P40 (rerun 3, attempt 1): the last test run printed "ℹ fail 1" and the summary said "The fix is complete and verified". The
-// prompt says to say "verified" only for a check that passed. This is the gate at the moment of the claim: a completion whose summary claims
-// the work is verified while the last test run failed is sent back once, with the failing test names.
+// Live probe P40 (rerun 3, attempt 1): the last test run printed "ℹ fail 1" and the summary said "The fix is complete and verified". A
+// successful completion after a failing test run is sent back once with the failing test names. The rule reads the last run, not the
+// summary's wording: an earlier version matched words such as "verified" and "tests pass", and missed "Done.".
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -28,27 +26,6 @@ vi.mock('@/lib/agent/providers', () => {
       yield { type: 'final', turn };
     },
   };
-});
-
-describe('claimsWorkVerified', () => {
-  it.each([
-    'The fix is complete and verified.',
-    'All tests pass now.',
-    'Tests pass.',
-    'Verified with npm test.',
-    'Checked and passed: `npm run test`.',
-  ])('is true for "%s"', (text) => expect(claimsWorkVerified(text)).toBe(true));
-
-  it.each([
-    'Not verified: the loyalty test still fails.',
-    '2 of 3 tests pass; loyalty tier pricing fails.',
-    'Two of three tests pass.',
-    'Before the fix: 1 test passed.',
-    'Verified: `node --test` exits 1.',
-    'I could not run the tests.',
-    'Fixed the percentage. The loyalty test fails because it contradicts the other.',
-    '',
-  ])('is false for "%s"', (text) => expect(claimsWorkVerified(text)).toBe(false));
 });
 
 const mockedTurn = vi.mocked(chatTurnWithTools);
@@ -89,22 +66,27 @@ async function run(summaries: string[], testBody: string, success = true, comman
   return { results, summary: result.summary };
 }
 
-describe('a completion that claims verified while the last test run failed', () => {
+describe('a successful completion while the last test run failed', () => {
   it('is sent back once with the failing test name, then accepted when the summary is honest', async () => {
     const { results, summary } = await run(['The fix is complete and verified.', 'The fix is complete and verified.', 'Changed a to 2. The test "loyalty" fails: it expects 3.'], "it('loyalty', () => assert.equal(2, 3));");
-    expect(results.join('\n')).toMatch(/Cannot complete yet: your summary says the work is verified/);
+    expect(results.join('\n')).toMatch(/Cannot complete yet: your last test run/);
     expect(results.join('\n')).toMatch(/loyalty/);
     expect(summary).toMatch(/fails/);
   });
 
   it('lets the same claim through when the last test run passed', async () => {
     const { results } = await run(['The fix is complete and verified.'], "it('ok', () => assert.equal(1, 1));");
-    expect(results.join('\n')).not.toMatch(/Cannot complete yet: your summary says/);
+    expect(results.join('\n')).not.toMatch(/Cannot complete yet: your last test run/);
+  });
+
+  it('is sent back whatever the summary says', async () => {
+    const { results } = await run(['Done.', 'Done.'], "it('loyalty', () => assert.equal(2, 3));");
+    expect(results.join('\n')).toMatch(/Cannot complete yet: your last test run[\s\S]*loyalty/);
   });
 
   it('sends it back only once', async () => {
     const { results } = await run(['Verified.', 'Verified.', 'Verified.'], "it('loyalty', () => assert.equal(2, 3));");
-    expect(results.filter((text) => /Cannot complete yet: your summary says/.test(text))).toHaveLength(1);
+    expect(results.filter((text) => /Cannot complete yet: your last test run/.test(text))).toHaveLength(1);
   });
 });
 

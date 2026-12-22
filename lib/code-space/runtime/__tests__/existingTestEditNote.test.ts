@@ -5,7 +5,6 @@ import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { CodeAgentLoop } from '../codeAgentLoop';
-import { requestAllowsTestEdit } from '../completionEvidence';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -14,7 +13,8 @@ import { TerminalRunner } from '../terminalRunner';
 
 // Live probe P40 (rerun 2, attempt 3): after the fix, one test still failed because it contradicted another. The agent changed that test
 // ("12.5" in place of "10") so the suite passed, although the request was to fix a bug. The prompt already says never to do that; this is
-// the reminder at the moment it happens: the edit result says an existing test was changed and what to do about it.
+// the reminder at the moment it happens: the edit result says an existing test was changed and what to do about it. It comes once per test
+// file whatever the request says; the model reads the request to know whether the person asked for the change.
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -26,24 +26,6 @@ vi.mock('@/lib/agent/providers', () => {
       yield { type: 'final', turn };
     },
   };
-});
-
-describe('requestAllowsTestEdit', () => {
-  it.each([
-    'Fix the failing test in test/cart.test.mjs',
-    'Update the tests for the new price',
-    'Rewrite that spec to use the new helper',
-    'Correct the assertions in the cart tests',
-    'Add a test for the discount rule',
-  ])('allows it for "%s"', (task) => expect(requestAllowsTestEdit(task)).toBe(true));
-
-  it.each([
-    'Fix the bug and tell me how many tests pass now.',
-    'Fix the discount bug',
-    'Make the build pass',
-    'Run the tests and report what fails',
-    '',
-  ])('does not for "%s"', (task) => expect(requestAllowsTestEdit(task)).toBe(false));
 });
 
 const mockedTurn = vi.mocked(chatTurnWithTools);
@@ -86,14 +68,16 @@ async function editResult(task: string, input: Record<string, unknown>): Promise
 const CHANGE = { path: 'test/cart.test.mjs', search: "test('a', () => {});", replace: "test('a', () => { /* changed */ });", reason: 'x' };
 
 describe('the result of editing an existing test', () => {
-  it('says so when the request did not ask for it', async () => {
-    const text = await editResult('Fix the bug and tell me how many tests pass now.', CHANGE);
-    expect(text).toMatch(/You changed an existing test/);
-    expect(text).toMatch(/restore it/i);
+  it('says so, whatever the request says', async () => {
+    for (const task of ['Fix the bug and tell me how many tests pass now.', 'Fix the failing test in test/cart.test.mjs']) {
+      await writeFile(path.join(tmpDir, 'test/cart.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n", 'utf8');
+      const text = await editResult(task, CHANGE);
+      expect(text).toMatch(/You changed an existing test/);
+      expect(text).toMatch(/If the person did not ask/);
+    }
   });
 
-  it('is silent when the request asked for a test change, or for a source file, or for a new test file', async () => {
-    expect(await editResult('Fix the failing test in test/cart.test.mjs', CHANGE)).not.toMatch(/You changed an existing test/);
+  it('is silent for a source file and for a new test file', async () => {
     await writeFile(path.join(tmpDir, 'src.mjs'), 'export const a = 1;\n', 'utf8');
     expect(await editResult('Fix the bug', { path: 'src.mjs', search: 'a = 1', replace: 'a = 2', reason: 'x' })).not.toMatch(/You changed an existing test/);
     expect(await editResult('Fix the bug', { path: 'test/new.test.mjs', search: '', replace: "import test from 'node:test';\ntest('n', () => {});\n", reason: 'x' })).not.toMatch(/You changed an existing test/);

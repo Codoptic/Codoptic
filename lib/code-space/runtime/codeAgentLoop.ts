@@ -8,7 +8,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
-import { CompletionEvidence, claimsWorkVerified, isTestPath, isValidationCommand, requestAllowsTestEdit, namedFilesOf, unnamedNewFiles } from './completionEvidence';
+import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -386,6 +386,8 @@ export class CodeAgentLoop {
   /** The last recognised test run, when its output reported failing tests and no later run passed. */
   private lastFailedCheck: { command: string; names: string[] } | null = null;
   private verifiedClaimTurnedBack = false;
+  /** Existing test files the model has been reminded about, so the reminder comes once per file. */
+  private testEditsNoted = new Set<string>();
   /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
   private refused = new RefusedWork();
 
@@ -953,14 +955,15 @@ export class CodeAgentLoop {
           }
           // Whitespace-only is no summary (audit GM-7).
           const summary = typeof call.input?.summary === 'string' ? call.input.summary.trim() : '';
-          // The summary calls the work verified while the last test run failed (live probe P40): turned back once, with the failing names.
-          if (success && this.lastFailedCheck && !this.verifiedClaimTurnedBack && claimsWorkVerified(summary)) {
+          // A successful completion after a test run that failed (live probe P40: "complete and verified" over "fail 1") is turned back
+          // once with the failing names, whatever the summary says: the fact is the last run, not the wording of the claim.
+          if (success && this.lastFailedCheck && !this.verifiedClaimTurnedBack) {
             this.verifiedClaimTurnedBack = true;
             const names = this.lastFailedCheck.names.length ? ` (failing: ${this.lastFailedCheck.names.join('; ')})` : '';
             toolResults.push({
               toolCallId: call.id,
               isError: true,
-              content: `Cannot complete yet: your summary says the work is verified or the tests pass, but your last test run (\`${this.lastFailedCheck.command}\`) reported failing tests${names}. Say in the summary which tests still fail and why, instead of calling the work verified; or fix them and run the check again. Then call attempt_completion again.`,
+              content: `Cannot complete yet: your last test run (\`${this.lastFailedCheck.command}\`) reported failing tests${names}. Fix them and run the check again, or say in the summary which tests still fail and why, and do not call the work verified. Then call attempt_completion again.`,
             });
             continue;
           }
@@ -1055,15 +1058,17 @@ export class CodeAgentLoop {
           else if (!result.isError) this.lastFailedCheck = null;
         }
         if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
-        // An existing test changed in a run whose request did not name a test: the prompt says never to, and this is the reminder at the
-        // moment it happens (live probe P40). A new test file (empty search) is not a change to an existing one.
-        if (!repeatBlocked && !result.isError && call.name === 'edit_file' && !requestAllowsTestEdit(opts.task || '')) {
+        // An existing test changed (live probe P40: the agent changed an expectation so the suite passed). The reminder comes once per
+        // test file, at the moment it happens; whether the person asked for the change is the model's to read from the request.
+        // A new test file (empty search) is not a change to an existing one.
+        if (!repeatBlocked && !result.isError && call.name === 'edit_file') {
           const edits = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : [call.input];
-          const changedTests = edits
+          const changedTests = [...new Set(edits
             .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && typeof item?.search === 'string' && item.search !== '')
             .map((item) => String(item.path))
-            .filter(isTestPath);
-          if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}) and the request did not ask for it. Unless the person asked for that test to change, restore it with the original text and report which test fails and why instead: the person decides which expectation is right.]` };
+            .filter((file) => isTestPath(file) && !this.testEditsNoted.has(file)))];
+          for (const file of changedTests) this.testEditsNoted.add(file);
+          if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}). If the person did not ask for that test to change, restore its original text and report which test fails and why instead: the person decides which expectation is right.]` };
         }
         // A new source file the request did not name, when the request named where the change goes (live probe P06): the prompt says so, and
         // this is the reminder at the moment it happens.
