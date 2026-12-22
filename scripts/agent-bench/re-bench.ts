@@ -108,7 +108,12 @@ function tracer(label: string, task: string, phase: 'A' | 'B'): (frame: { t: num
   return ({ t, event }) => {
     if (event.type === 'tool_start') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, input: event.input })}\n`);
     else if (event.type === 'tool_result') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, error: Boolean(event.error), output: String(event.output ?? '').slice(0, 400) })}\n`);
-    else if (event.type === 'agent_status' || event.type === 'agent_error') appendFileSync(file, `${JSON.stringify({ t, status: String(event.message ?? event.status ?? '').slice(0, 300) })}\n`);
+    else if (event.type === 'agent_error') appendFileSync(file, `${JSON.stringify({ t, status: `error: ${String(event.message ?? '').slice(0, 300)}` })}\n`);
+    else if (event.type === 'agent_status') {
+      // Tool-draft and per-delta lines repeat many times a turn; the turn itself is in model.turn.
+      const status = event.status as { title?: string; status?: string; id?: string } | undefined;
+      if (status?.title && !/:tool-draft:|:model:text/.test(status.id ?? '')) appendFileSync(file, `${JSON.stringify({ t, status: `${status.status ?? ''} ${status.title}`.trim().slice(0, 300) })}\n`);
+    }
     else if (event.type === 'structured_event') {
       const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
       if (inner?.type && TRACED_EVENTS.test(inner.type)) appendFileSync(file, `${JSON.stringify({ t, event: inner.type, payload: JSON.stringify(inner.payload ?? {}).slice(0, 300) })}\n`);
