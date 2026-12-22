@@ -43,12 +43,14 @@ function context(): CodeAgentContext {
   } as unknown as CodeAgentContext;
 }
 
-async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string; system?: string }> {
-  let seen: { maxTokens?: number; createFiles?: string; system?: string } = {};
+async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string; contentRequired?: boolean; system?: string }> {
+  let seen: { maxTokens?: number; createFiles?: string; contentRequired?: boolean; system?: string } = {};
   vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
     const tools = args[2] as ToolSpec[];
     const messages = args[1] as Array<{ role: string; content: string }>;
-    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: tools.find((spec) => spec.name === 'create_files')?.description, system: messages.find((message) => message.role === 'system')?.content };
+    const createFiles = tools.find((spec) => spec.name === 'create_files');
+    const items = (createFiles?.inputSchema as { properties?: { files?: { items?: { required?: string[] } } } } | undefined)?.properties?.files?.items;
+    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: createFiles?.description, contentRequired: items?.required?.includes('content'), system: messages.find((message) => message.role === 'system')?.content };
     return turn({ stopReason: 'end_turn', text: 'done' });
   });
   const loop = new CodeAgentLoop();
@@ -58,20 +60,22 @@ async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: numbe
 }
 
 describe('a provider whose gateway ends requests after a fixed time', () => {
-  it('asks for no more output than fits inside the deadline, and create_files says how much a reply carries', async () => {
+  it('asks for no more output than fits inside the deadline, and has files written without content in the call (sysC2)', async () => {
     const seen = await firstRequest('freerouter');
     // 60 tokens a second (assumed before any reply is measured) for 265 s, with a fifth kept in hand.
     expect(seen.maxTokens).toBe(Math.floor(60 * 265 * 0.8));
-    expect(seen.createFiles).toMatch(/over about 16 KB on this connection, which ends a reply after a few minutes/);
+    expect(seen.createFiles).toMatch(/leave content out for any file longer than a few lines/);
+    expect(seen.contentRequired).toBe(false);
     // Said once in the system message too: the description alone did not stop whole-spec replies (re-bench sys8).
     expect(seen.system?.match(/Reply size on this connection/g)).toHaveLength(1);
-    expect(seen.system).toMatch(/Keep each reply under about 16 KB of file content/);
+    expect(seen.system).toMatch(/Write files with create_files without content/);
   });
 
   it('leaves the output budget and create_files alone on a provider with no deadline', async () => {
     const seen = await firstRequest('nvidia');
     expect(seen.maxTokens).toBeUndefined();
     expect(seen.createFiles).toMatch(/over about 60 KB\)/);
+    expect(seen.contentRequired).toBe(true);
     expect(seen.system).not.toMatch(/Reply size on this connection/);
   });
 

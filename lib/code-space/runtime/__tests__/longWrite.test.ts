@@ -173,6 +173,37 @@ describe('a file written with create_files more: true', () => {
     expect(offered[1]).toEqual(['read_file', 'run_command', 'job_output', 'attempt_completion']);
   });
 
+  it('writes files listed without content from plain replies, in order, several in one reply (sysC2)', async () => {
+    const requests: Array<{ tools: string[]; last: string }> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'a' }, { path: 'lib/b.js', reason: 'b' }, { path: 'c.js', reason: 'c' }] } }] }),
+      // a.js whole and lib/b.js begun in one reply, cut off mid-line.
+      turn({ stopReason: 'max_tokens', text: `const a = 1;\n${LONG_WRITE_END}\nconst b = 2;\nconst half` }),
+      // The model names the next file before its content: the line is not written into it.
+      turn({ stopReason: 'end_turn', text: `const bb = 3;\n${LONG_WRITE_END}\nc.js\nconst c = 4;\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote three files.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string; toolResults?: Array<{ content: string }> }>;
+      requests.push({ tools: (args[2] as ToolSpec[]).map((spec) => spec.name), last: messages.at(-1)?.toolResults?.[0]?.content ?? messages.at(-1)?.content ?? '' });
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write three files');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const a = 1;\n');
+    expect(await readFile(path.join(tmpDir, 'lib/b.js'), 'utf8')).toBe('const b = 2;\nconst bb = 3;\n');
+    expect(await readFile(path.join(tmpDir, 'c.js'), 'utf8')).toBe('const c = 4;\n');
+    expect(requests[1]!.last).toMatch(/a\.js continues in your next replies.*After that line, go straight on with the content of lib\/b\.js, then c\.js/s);
+    expect(requests[1]!.tools).toEqual([]);
+    expect(requests[2]!.tools).toEqual([]);
+    expect(requests[2]!.last).toMatch(/lib\/b\.js now has 1 lines.*Still to follow after it: c\.js\./s);
+    expect(requests[3]!.tools).toContain('create_files');
+    expect(ctx.longWrite).toBeUndefined();
+  });
+
   it('asks for no thinking on the replies that continue a file, and only those (sys18: 4,456 tokens, 114 characters)', async () => {
     const thinking: Array<string | undefined> = [];
     const replies: AssistantTurn[] = [

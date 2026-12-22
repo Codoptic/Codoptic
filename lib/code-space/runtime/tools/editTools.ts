@@ -877,6 +877,10 @@ export async function createFiles(
       append: file.append === true || file.append === 'true',
       // The rest of this file follows as the model's plain replies (see LONG_WRITE_END).
       more: file.more === true || file.more === 'true',
+      // No content at all: the whole file follows as plain replies. On a connection that ends replies after a few minutes
+      // a tool call is sent only once complete, so one cut off is lost whole (re-bench sysC2: 14 create_files calls, 120,536
+      // tokens and about 2,800 s); plain text streams, and a cut keeps every complete line.
+      textFollows: file.content === undefined || file.content === null,
     }))
     .filter((file) => file.path);
   // Several entries for one path in one call are its parts, in order (re-bench sys7: two parts of SPEC.md in one call
@@ -955,10 +959,14 @@ export async function createFiles(
   // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
   // more: true beside files, not inside an entry, means the last file.
   if (call.input.more === true || call.input.more === 'true') files[files.length - 1]!.more = true;
-  const continued = [...files].reverse().find((file) => file.more);
-  if (continued && !ctx.longWrite) {
-    ctx.longWrite = { path: continued.path, reason: continued.reason, replies: 0 };
-    notes.push(longWriteStartNote(continued.path));
+  // Files whose text follows are written in the order listed; a file sent with more: true goes after them.
+  const following = files.filter((file) => file.textFollows);
+  const continued = [...files].reverse().find((file) => file.more && !file.textFollows);
+  const order = [...following, ...(continued ? [continued] : [])];
+  if (order.length && !ctx.longWrite) {
+    const [first, ...rest] = order;
+    ctx.longWrite = { path: first!.path, reason: first!.reason, replies: 0, ...(rest.length ? { queue: rest.map((file) => ({ path: file.path, reason: file.reason })) } : {}) };
+    notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path)));
   }
   return notes.length ? { ...result, content: `${notes.join('\n')}\n\n${result.content}` } : result;
 }
@@ -972,8 +980,11 @@ export async function createFiles(
  */
 export const LONG_WRITE_END = '@@END_OF_FILE@@';
 
-export function longWriteStartNote(filePath: string): string {
-  return `${filePath} continues in your next replies: write the rest of its content as plain text, with no tool call, no introduction and no code fence around it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. End the reply that finishes the file with the line ${LONG_WRITE_END}. No tools are offered until then.`;
+export function longWriteStartNote(filePath: string, then: string[] = []): string {
+  const next = then.length
+    ? ` After that line, go straight on with the content of ${then.join(', then ')}, in that order, each ended by the same line; they may share a reply.`
+    : '';
+  return `${filePath} continues in your next replies: write its content as plain text, with no tool call, no introduction and no code fence around it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. End the file with the line ${LONG_WRITE_END}.${next} No tools are offered until then.`;
 }
 
 export async function createDirectory(

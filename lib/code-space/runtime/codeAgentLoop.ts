@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { CREATE_FILES_PART_KB } from './tools/specs';
 import { LONG_WRITE_END, longWriteStartNote } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
@@ -421,29 +420,17 @@ export class CodeAgentLoop {
     const note = this.refused.footnote(summary);
     return note ? `${summary}\n\n${note}` : summary;
   }
-  /**
-   * The size to write a long file in, per reply, under a gateway deadline: half of what the budget holds (about 3 bytes
-   * a token), since models overshoot a stated size and a reply cut at the limit is lost whole (re-bench sys7: three
-   * sections of 7,767 tokens cut off against a 36 KB hint). Undefined without a deadline, or when it is no smaller than
-   * create_files' usual size.
-   */
-  private partSizeKb(opts: CodeAgentLoopOptions): number | undefined {
-    const cap = this.deadlineOutputCap(opts);
-    if (!cap) return undefined;
-    const kb = Math.max(8, Math.min(CREATE_FILES_PART_KB, Math.floor((cap * 3) / 2 / 1024 / 4) * 4));
-    return kb < CREATE_FILES_PART_KB ? kb : undefined;
-  }
 
   /**
-   * Says once, in the system message, how much one reply can carry under a gateway deadline. The create_files description
-   * said it too, and the model still sent the whole spec in one reply twice, each cut off and lost (re-bench sys8).
+   * Says once, in the system message, how to write files under a gateway deadline. A size limit stated here and in the
+   * create_files description was not kept (re-bench sys8: the whole spec sent in one reply twice, each cut off and lost),
+   * so files are written without content in the call, as plain replies.
    */
   private noteReplyLimit(opts: CodeAgentLoopOptions): void {
     if (this.replyLimitNoted) return;
-    const kb = this.partSizeKb(opts);
     const system = this.messages.find((message) => message.role === 'system');
-    if (!kb || !system || typeof system.content !== 'string') return;
-    system.content += `\n\nReply size on this connection: the gateway ends a reply after about four minutes, and a reply cut off there is lost whole, tool calls included. Keep each reply under about ${kb} KB of file content. Write a longer file with create_files more: true: its first part (or nothing) in content, then the rest as your next replies, in plain text, which are added to the file as they arrive.`;
+    if (!REPLY_DEADLINE_MS[opts.session.id] || !system || typeof system.content !== 'string') return;
+    system.content += `\n\nReply size on this connection: the gateway ends a reply after about four minutes, and a tool call cut off there is lost whole. Write files with create_files without content (only path and reason): their text then follows as your next replies, in plain text, which are added to the files as they arrive and survive a cut.`;
     this.replyLimitNoted = true;
   }
   private replyLimitNoted = false;
@@ -851,7 +838,7 @@ export class CodeAgentLoop {
         }
         this.messages.push({
           role: 'user',
-          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, call create_files for it with more: true and at most its first ${this.partSizeKb(opts) ?? 40} KB in content (or nothing): the rest then goes in your next replies as plain text, added to the file as it arrives, so a reply cut off here loses nothing. Otherwise, keep the next reply shorter.`,
+          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a file, call create_files for it without content: its text then goes in your next replies as plain text, added to the file as it arrives, so a reply cut off here loses nothing. Otherwise, keep the next reply shorter.`,
         });
         this.cutOffNotes += 1;
         if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
@@ -934,8 +921,10 @@ export class CodeAgentLoop {
     write.replies += 1;
     const cut = turn.stopReason === 'max_tokens';
     let text = turn.text.replace(/\r\n/g, '\n');
-    const endAt = text.lastIndexOf(LONG_WRITE_END);
+    // With more files to follow, the first end line closes this one and what comes after it starts the next.
+    const endAt = write.queue?.length ? text.indexOf(LONG_WRITE_END) : text.lastIndexOf(LONG_WRITE_END);
     const finished = endAt !== -1;
+    const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
     if (finished) text = text.slice(0, endAt);
     // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
     let replace = false;
@@ -999,12 +988,28 @@ export class CodeAgentLoop {
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
     this.messages.push({ role: 'assistant', content: `[Reply ${write.replies} to ${write.path}: ${text.length.toLocaleString('en-AU')} characters added${cut ? ', cut off at the length limit' : ''}.]` });
     await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished: finishedHere, failed: Boolean(failure) });
+    if (!failure && finishedHere && write.queue?.length) {
+      // The next file listed in the same create_files call follows, in this reply or the next.
+      const [next, ...rest] = write.queue;
+      ctx.longWrite = { path: next!.path, reason: next!.reason, replies: 0, ...(rest.length ? { queue: rest } : {}) };
+      const written = `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines.`;
+      // A model that names the next file before its content: the line is the path, not content.
+      const named = remainder.split('\n', 1)[0]!.trim().replace(/^[#`'"*\s]+|[`'"*:\s]+$/g, '');
+      const body = named === next!.path ? remainder.slice(remainder.indexOf('\n') + 1) : remainder;
+      if (body.trim()) {
+        this.messages.push({ role: 'user', content: `${written} ${next!.path} follows.` });
+        await this.absorbLongWrite({ ...turn, text: body }, ctx);
+        return;
+      }
+      this.messages.push({ role: 'user', content: `${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path))}` });
+      return;
+    }
     if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
       ctx.longWrite = undefined;
       this.messages.push({
         role: 'user',
         content: failure
-          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.`
+          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
           : finishedHere && !holds
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
@@ -1018,7 +1023,7 @@ export class CodeAgentLoop {
     const outline = isMarkdownPath(write.path) ? outlineNote(holds) : '';
     this.messages.push({
       role: 'user',
-      content: `${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.`,
+      content: `${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`,
     });
   }
 
@@ -1497,12 +1502,10 @@ export class CodeAgentLoop {
     if (opts.tools?.length) return opts.tools;
     if (ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
     const specs = codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
-    // Under a gateway deadline a reply carries less than the usual 60 KB, so create_files says how much it can carry.
-    const partKb = this.partSizeKb(opts);
-    if (!partKb) return specs;
-    return specs.map((spec) =>
-      spec.name === 'create_files' ? { ...spec, description: spec.description.replace(`(over about ${CREATE_FILES_PART_KB} KB)`, `(over about ${partKb} KB on this connection, which ends a reply after a few minutes)`) } : spec,
-    );
+    // Under a gateway deadline a file's text goes in plain replies, not in the tool call: the upstream sends a tool call only
+    // once it is complete, so one cut off at the deadline is lost whole (sysC2: 14 calls, 120,536 tokens, about 2,800 s).
+    if (!REPLY_DEADLINE_MS[opts.session.id]) return specs;
+    return specs.map((spec) => (spec.name === 'create_files' ? deadlineCreateFilesSpec(spec) : spec));
   }
 }
 
@@ -1518,6 +1521,34 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
 const REPLY_DEADLINE_MS: Record<string, number> = { freerouter: 265_000 };
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
 const ASSUMED_OUTPUT_RATE = 60;
+
+/**
+ * create_files on a connection that ends replies after a few minutes: content is optional, and leaving it out is the way to
+ * write any file longer than a few lines, because its text then streams as plain replies that survive a cut.
+ */
+function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
+  const schema = spec.inputSchema as { properties: { files: { items: { properties: Record<string, unknown>; required: string[] } } } };
+  const items = schema.properties.files.items;
+  return {
+    ...spec,
+    description:
+      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. On this connection a reply is ended after a few minutes and a tool call cut off there is lost whole, so leave content out for any file longer than a few lines: list the files (path and reason) and write their text as your next replies, in plain text with no tool call and no code fence, in the order listed, ending each file with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line. Put content in the call only for a file of a few lines. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
+    inputSchema: {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        files: {
+          ...schema.properties.files,
+          items: {
+            ...items,
+            properties: { ...items.properties, content: { type: 'string', description: 'Only for a file of a few lines. Leave it out otherwise: the file\'s text then follows as your next replies.' } },
+            required: items.required.filter((name) => name !== 'content'),
+          },
+        },
+      },
+    },
+  };
+}
 
 /** A path from the project root with a file name, as the first line of a plain-text file reply names it: no spaces, no leading slash, no `..`. */
 function isPlainRelativePath(value: string): boolean {
