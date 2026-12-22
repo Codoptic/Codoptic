@@ -4,6 +4,7 @@ import type { ValidationRunResult } from './validationRunner';
 import type { CodeAgentLoop, CodeAgentLoopOptions } from './codeAgentLoop';
 import type { CodeAgentContext } from './toolExecutor';
 import { RepairStateMachine } from './repairStateMachine';
+import type { LedgerEntry } from './tools/context';
 
 export interface RepairRunResult {
   /** Validation results after the final repair attempt (or the initial run if none needed). */
@@ -11,6 +12,7 @@ export interface RepairRunResult {
   /** Number of repair attempts actually performed. */
   attempts: number;
   repaired: boolean;
+  stopReason?: RepairStopReason;
 }
 
 export interface RepairRunParams {
@@ -24,7 +26,12 @@ export interface RepairRunParams {
   runId: string;
   maxAttempts?: number;
   repeatedFailureLimit?: number;
+  /** A reviewer's concern, given to the first repair attempt with the failures. */
+  reviewerNote?: string;
 }
+
+/** Why the repair loop stopped while something still failed, for the run record. */
+export type RepairStopReason = 'no-change' | 'returned-to-earlier-code' | 'repeated-failure' | 'attempt-ceiling' | 'budget' | 'cancelled';
 
 const MAX_FEEDBACK_OUTPUT = 4000;
 
@@ -40,16 +47,34 @@ export class RepairLoop {
     return results.some((result) => result.status === 'failed');
   }
 
+  /**
+   * Repairs until validation passes or the attempts stop making progress. Progress is measured on the code, not on
+   * how the failure looks: an attempt that changed no file, or that brought the changed files back to a state an
+   * earlier attempt already had, ends the loop; so does the same failure (same assertions, same values) repeated
+   * `repeatedFailureLimit` times. `maxAttempts` is only a ceiling. A fixed count of two attempts stopped re-bench
+   * round 4's writer-score run mid-fix, with the agent one edit from green.
+   */
   async run(params: RepairRunParams): Promise<RepairRunResult> {
     let results = params.initialResults;
     let attempts = 0;
+    let stopReason: RepairStopReason | undefined;
     const maxAttempts = params.maxAttempts ?? this.maxAttempts;
     const state = new RepairStateMachine(params.repeatedFailureLimit ?? 3);
+    const seenCode = new Set<string>([codeState(params.ctx)]);
 
-    while (this.shouldRepair(results) && attempts < maxAttempts) {
-      if (params.loopOptions.signal?.aborted) break;
-      if (params.loopOptions.budget.turnsExhausted() || params.loopOptions.budget.mutationBudgetExhausted()) break;
-      attempts += 1;
+    while (this.shouldRepair(results)) {
+      if (params.loopOptions.signal?.aborted) {
+        stopReason = 'cancelled';
+        break;
+      }
+      if (params.loopOptions.budget.turnsExhausted() || params.loopOptions.budget.mutationBudgetExhausted()) {
+        stopReason = 'budget';
+        break;
+      }
+      if (attempts >= maxAttempts) {
+        stopReason = 'attempt-ceiling';
+        break;
+      }
 
       const failures = results.filter((result) => result.status === 'failed');
       const decisions = failures.map((failure) => state.observe(failure));
@@ -63,17 +88,25 @@ export class RepairLoop {
         });
       }
       if (blocker) {
+        stopReason = 'repeated-failure';
         await params.emitRuntime('review.completed', { attempts, repaired: false, stillFailing: failures.map((result) => result.command), blocker });
         break;
       }
+      attempts += 1;
       await params.emitRuntime('review.started', { attempt: attempts, failedCommands: failures.map((result) => result.command) });
 
       for (const failure of failures) {
         if (failure.artifact) params.ctx.artifacts.set(failure.artifact.artifactId, failure.artifact);
       }
 
-      const feedback = this.buildFeedback(failures, attempts);
+      const before = codeState(params.ctx);
+      const feedback = this.buildFeedback(failures, attempts, attempts === 1 ? params.reviewerNote : undefined);
       await params.loop.continueWith(feedback, params.ctx, params.loopOptions);
+      const after = codeState(params.ctx);
+      if (after === before) {
+        stopReason = 'no-change';
+        break;
+      }
 
       results = await params.runValidation();
       for (const result of results) {
@@ -81,14 +114,19 @@ export class RepairLoop {
         await params.emitRuntime(result.status === 'failed' ? 'validation.failed' : 'validation.completed', { command: result.command, status: result.status, artifact: result.artifact, repairAttempt: attempts });
       }
       await params.emitRuntime('review.comment.created', { attempt: attempts, stillFailing: results.filter((result) => result.status === 'failed').map((result) => result.command) });
+      if (this.shouldRepair(results) && seenCode.has(after)) {
+        stopReason = 'returned-to-earlier-code';
+        break;
+      }
+      seenCode.add(after);
     }
 
     const repaired = attempts > 0 && !this.shouldRepair(results);
-    await params.emitRuntime('review.completed', { attempts, repaired, stillFailing: results.filter((result) => result.status === 'failed').map((result) => result.command) });
-    return { results, attempts, repaired };
+    await params.emitRuntime('review.completed', { attempts, repaired, stopReason, stillFailing: results.filter((result) => result.status === 'failed').map((result) => result.command) });
+    return { results, attempts, repaired, ...(repaired || !this.shouldRepair(results) ? {} : { stopReason }) };
   }
 
-  private buildFeedback(failures: ValidationRunResult[], attempt: number): string {
+  private buildFeedback(failures: ValidationRunResult[], attempt: number, reviewerNote?: string): string {
     const blocks = failures.map((failure) => {
       const output = failure.output.length > MAX_FEEDBACK_OUTPUT ? `${failure.output.slice(0, MAX_FEEDBACK_OUTPUT)}\n…[truncated; read full output via read_artifact id=${failure.artifact?.artifactId ?? 'n/a'}]` : failure.output;
       return [`Command: ${failure.command} → FAILED`, failure.artifact ? `artifactId: ${failure.artifact.artifactId}` : '', 'Output:', output].filter(Boolean).join('\n');
@@ -98,7 +136,20 @@ export class RepairLoop {
       '',
       blocks.join('\n\n'),
       '',
+      ...(reviewerNote ? [`An independent reviewer of this change also reported: ${reviewerNote}`, 'Check whether it holds and fix it if it does.', ''] : []),
       'After fixing, the validation commands will be run again. When done, call attempt_completion.',
     ].join('\n');
   }
+}
+
+/** The changed files as they stand: path, deletion and content, in path order. */
+function codeState(ctx: CodeAgentContext): string {
+  const ledger = ctx.ledger as Map<string, LedgerEntry> | undefined;
+  if (!ledger) return '';
+  let hash = 5381;
+  for (const [filePath, entry] of Array.from(ledger.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+    const part = `${filePath}\u0000${entry.deleted ? 'deleted' : entry.afterContent}\u0001`;
+    for (let index = 0; index < part.length; index += 1) hash = (hash * 33) ^ part.charCodeAt(index);
+  }
+  return `${ledger.size}:${(hash >>> 0).toString(16)}`;
 }

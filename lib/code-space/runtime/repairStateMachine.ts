@@ -40,7 +40,7 @@ export function fingerprintValidationFailure(result: ValidationRunResult): Repai
   const output = result.output || '';
   const category = classifyFailure(result.command, output, result.kind);
   const anchor = extractAnchor(output);
-  const normalized = `${result.command}\n${category}\n${anchor}`.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+  const normalized = `${result.command}\n${category}\n${failureDetail(output)}`.toLowerCase();
   return {
     command: result.command,
     kind: result.kind,
@@ -66,6 +66,29 @@ function extractAnchor(output: string): string {
   const fileLine = lines.find((line) => /(?:^|[\s("'`])[\w./-]+\.(?:ts|tsx|js|jsx|py|go|rs|css|scss|json|md)(?::\d+)?/.test(line));
   const errorLine = lines.find((line) => /\b(error|failed|exception|TS\d{4}|SyntaxError|AssertionError)\b/i.test(line));
   return (fileLine || errorLine || lines[0] || 'unknown failure').slice(0, 240);
+}
+
+const FAILURE_LINE = /\b(not ok|fail(?:ed|ure)?|error|exception|assert\w*|expected|actual|received|traceback)\b|[✖✕×]|^E\s/i;
+
+/**
+ * What the failure says, without what changes from run to run: line and column positions and timings are dropped,
+ * every other value is kept. The fingerprint used to be the command and the first line naming a file, so a test file
+ * that failed with a different assertion each attempt (actual 3, then actual 2) read as the same failure, and the
+ * repair loop stopped a run that was still converging (re-bench round 4, writer-score).
+ */
+export function failureDetail(output: string): string {
+  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const salient = lines.filter((line) => FAILURE_LINE.test(line));
+  return (salient.length ? salient.slice(0, 60) : lines.slice(-20))
+    .map((line) =>
+      line
+        .replace(/:\d+(?::\d+)?\b/g, ':#')
+        .replace(/\(?\b\d+(?:\.\d+)?\s?(?:ms|s)\b\)?/g, '')
+        .replace(/\b(duration_ms|time)\b.*$/i, '$1')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .join('\n');
 }
 
 function hashString(value: string): string {

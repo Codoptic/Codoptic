@@ -11,6 +11,7 @@ export interface RuntimeScaleLimits {
   maxDepth: number;
   maxWallClockMs: number;
   maxSpendUnits: number;
+  /** A ceiling only: the repair loop stops earlier when an attempt makes no progress on the code. */
   maxRepairAttempts: number;
   repeatedFailureLimit: number;
 }
@@ -25,8 +26,8 @@ const LIMITS: Record<RuntimeScaleProfile, RuntimeScaleLimits> = {
     maxDepth: 1,
     maxWallClockMs: 10 * 60_000,
     maxSpendUnits: 80,
-    maxRepairAttempts: 2,
-    repeatedFailureLimit: 2,
+    maxRepairAttempts: 6,
+    repeatedFailureLimit: 3,
   },
   deep: {
     profile: 'deep',
@@ -37,7 +38,7 @@ const LIMITS: Record<RuntimeScaleProfile, RuntimeScaleLimits> = {
     maxDepth: 2,
     maxWallClockMs: 25 * 60_000,
     maxSpendUnits: 180,
-    maxRepairAttempts: 3,
+    maxRepairAttempts: 8,
     repeatedFailureLimit: 3,
   },
   massive: {
@@ -49,7 +50,7 @@ const LIMITS: Record<RuntimeScaleProfile, RuntimeScaleLimits> = {
     maxDepth: 3,
     maxWallClockMs: 90 * 60_000,
     maxSpendUnits: 600,
-    maxRepairAttempts: 5,
+    maxRepairAttempts: 12,
     repeatedFailureLimit: 3,
   },
   full_access_local: {
@@ -61,7 +62,7 @@ const LIMITS: Record<RuntimeScaleProfile, RuntimeScaleLimits> = {
     maxDepth: 3,
     maxWallClockMs: 120 * 60_000,
     maxSpendUnits: 900,
-    maxRepairAttempts: 5,
+    maxRepairAttempts: 16,
     repeatedFailureLimit: 4,
   },
 };

@@ -12,6 +12,7 @@ import {
   buildCodeSystemPrompt,
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
+  type CodeAgentLoopResult,
 } from '../codeAgentLoop';
 import { SubagentRunner } from '../subagentRunner';
 import { type DelegationReport } from '../delegationPlanner';
@@ -236,6 +237,21 @@ export async function runValidationPhase(
     validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
   }
 
+  // A reviewer's concern goes back to the agent, as a reviewer's comment does in a pull request. It used to reach only
+  // the final message: in re-bench round 4 the critic named the failing function exactly, and nothing acted on it.
+  // When validation failed, the repair loop carries the concern with the failures; otherwise the agent gets one turn
+  // to check it, fix it if it holds or say why not, and validation runs again.
+  let summary = params.loopSummary ?? '';
+  let concernSentBack = false;
+  if (!host.repairLoop.shouldRepair(validationRuns)) {
+    const followUp = await followUpOnReviewerConcern({ concern: criticConcern, ctx, loop, loopOptions, signal, emitRuntime });
+    if (followUp) {
+      concernSentBack = true;
+      if (followUp.summary.trim()) summary = followUp.summary;
+      validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
+    }
+  }
+
   if (host.repairLoop.shouldRepair(validationRuns) && ctx.ledger.size) {
     await emitRuntime('plan.updated', { phase: 'repairing' });
     const repair = await host.repairLoop.run({
@@ -254,7 +270,9 @@ export async function runValidationPhase(
       repeatedFailureLimit: ctx.scaleProfile
         ? runtimeScaleLimits(ctx.scaleProfile, 'code').repeatedFailureLimit
         : undefined,
+      reviewerNote: criticConcern && !concernSentBack ? criticConcern : undefined,
     });
+    if (repair.attempts && criticConcern) concernSentBack = true;
     validationRuns = repair.results;
   }
 
@@ -340,14 +358,14 @@ export async function runValidationPhase(
       })),
       validationRuns,
       agentChecks: ctx.passedChecks,
-      summary: params.loopSummary ?? '',
+      summary,
       checkpointRef: revertCheckpoint?.id,
     }),
     // One blocker at most, in the user's terms (the rest are in the run details); helper test scripts
     // are removed when the run ends, so their folder is not worth naming.
     verdict.status === 'needs_review' && sanitizedVerdictBlockers.length
       ? `Needs review: ${sanitizedVerdictBlockers[0]}`
-      : criticConcern
+      : criticConcern && !concernSentBack
         ? reviewConcernNote(criticConcern)
         : '',
     // An advisory helper that ran out of turns is not a blocker, so the run would read as clean; say what was not checked (GM-3).
@@ -714,4 +732,25 @@ export async function runAndEmitValidation(
     });
   }
   return validationRuns;
+}
+
+/**
+ * Gives a reviewer's concern back to the agent for one turn: check it, fix it if it holds, or say why not. Nothing is
+ * sent when there is no concern, nothing changed or the run was stopped. Returns the agent's turn, or undefined.
+ */
+export async function followUpOnReviewerConcern(args: {
+  concern: string;
+  ctx: Pick<CodeAgentContext, 'ledger'>;
+  loop: Pick<CodeAgentLoop, 'continueWith'>;
+  loopOptions: CodeAgentLoopOptions;
+  signal?: AbortSignal;
+  emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
+}): Promise<CodeAgentLoopResult | undefined> {
+  if (!args.concern || !args.ctx.ledger.size || args.signal?.aborted) return undefined;
+  await args.emitRuntime('review.started', { followUp: 'reviewer-concern' });
+  return args.loop.continueWith(
+    `An independent reviewer of this change reported: ${args.concern}\nCheck whether it holds. If it does, fix it and run a check that shows the fix. If it does not, say why in your final summary.`,
+    args.ctx as CodeAgentContext,
+    args.loopOptions,
+  );
 }
