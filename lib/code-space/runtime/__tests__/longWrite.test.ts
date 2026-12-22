@@ -173,6 +173,23 @@ describe('a file written with create_files more: true', () => {
     expect(offered[1]).toEqual(['read_file', 'run_command', 'job_output', 'attempt_completion']);
   });
 
+  it('asks for no thinking on the replies that continue a file, and only those (sys18: 4,456 tokens, 114 characters)', async () => {
+    const thinking: Array<string | undefined> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n', reason: 'spec', more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: `## One\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      thinking.push((args[3] as { thinking?: string } | undefined)?.thinking);
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(thinking).toEqual([undefined, 'off', undefined]);
+  });
+
   it('drops a code fence the model wraps the file in, and takes more: true beside files as well as inside an entry', async () => {
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes' }], more: true } }] }),

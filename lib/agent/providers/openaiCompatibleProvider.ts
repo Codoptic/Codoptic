@@ -83,6 +83,12 @@ export function isModelRefusal(err: unknown): boolean {
   return e?.code === 'model_not_entitled' || e?.status === 404;
 }
 
+/** A 400 that names the thinking switch, or an unsupported capability or parameter, which it is when the switch was sent. */
+export function isThinkingSwitchRefusal(err: unknown): boolean {
+  const e = err as { status?: number; message?: string } | undefined;
+  return e?.status === 400 && /unsupported_capability|unsupported_parameter|reasoning_effort|chat_template_kwargs|enable_thinking/i.test(e.message ?? '');
+}
+
 /** How long a rate-limited rung is passed over when the gateway gives no Retry-After. */
 const RUNG_RATE_LIMIT_MS = 60_000;
 /** The longest a rung refused again and again is passed over: a daily quota resets at a fixed hour, not in a minute. */
@@ -225,7 +231,15 @@ export abstract class OpenAICompatibleProvider implements Provider {
       // it failed (re-bench sys7: one 'cannot serve' line per turn for the whole run).
       if (i < models.length - 1 && this.knownUnservable(model)) continue;
       try {
-        yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+        try {
+          yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+        } catch (err) {
+          // A model, or a gateway in front of it, that refuses the thinking switch is asked again without it, and not
+          // sent the switch again in this process.
+          if (!this.thinkingOffFields(params, model) || (err as { emitted?: boolean }).emitted || !isThinkingSwitchRefusal(err)) throw err;
+          this.pool.noteThinkingSwitchRefused(model);
+          yield* this.streamOnce({ ...params, model, thinking: undefined }, i === models.length - 1);
+        }
         return;
       } catch (err) {
         if (i === models.length - 1 || !isModelRefusal(err) || (err as { emitted?: boolean }).emitted) throw err;
@@ -297,11 +311,25 @@ export abstract class OpenAICompatibleProvider implements Provider {
 
   /* ------------------------------------------------------------ internals */
 
+  /**
+   * The request fields that turn thinking off for `model`, or undefined when there is no known switch (the default) or
+   * the caller did not ask. Subclasses name their switch.
+   */
+  protected thinkingSwitch(_model: string): Record<string, unknown> | undefined {
+    return undefined;
+  }
+
+  private thinkingOffFields(params: ChatWithToolsParams, model = params.model): Record<string, unknown> | undefined {
+    if (params.thinking !== 'off' || this.pool.refusedThinkingSwitch(model)) return undefined;
+    return this.thinkingSwitch(model);
+  }
+
   private toolBody(params: ChatWithToolsParams, stream: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: params.model,
       messages: buildOpenAIToolMessages(params.messages),
       max_tokens: this.outputTokens(params.maxTokens),
+      ...this.thinkingOffFields(params),
     };
     if (stream) {
       body.stream = true;

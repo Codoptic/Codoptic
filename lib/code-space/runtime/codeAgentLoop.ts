@@ -1036,6 +1036,9 @@ export class CodeAgentLoop {
           signal,
           toolChoice: 'auto',
           maxTokens: this.outputBudget(opts),
+          // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
+          // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
+          ...(ctx.longWrite ? { thinking: 'off' as const } : {}),
     })) {
       if (event.type === 'status') {
         if (firstOutputAt === undefined) attemptStartedAt = Date.now();

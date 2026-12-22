@@ -81,6 +81,11 @@ export interface ChatWithToolsParams {
   toolChoice?: 'auto' | 'none' | 'required';
   maxTokens?: number;
   signal?: AbortSignal;
+  /**
+   * 'off' asks a model that thinks before answering not to, where the provider knows a switch for it; ignored otherwise.
+   * For replies that only carry content already decided (a file continued as plain text).
+   */
+  thinking?: 'off';
 }
 
 export interface ChatParams {

@@ -62,6 +62,15 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
     });
   }
 
+  /**
+   * FreeRouter maps reasoning_effort "minimal" to NVIDIA's enable_thinking: false for its Nemotron models (FreeRouter
+   * d3b8099). Super VL spent 2,570 of 2,981 output tokens thinking before a short file, unstreamed, 40 s against 14 s.
+   * A gateway older than that refuses "minimal" for the model, and the request goes again without it.
+   */
+  protected override thinkingSwitch(model: string): Record<string, unknown> | undefined {
+    return /^nvidia\/.*nemotron/i.test(model) ? { reasoning_effort: 'minimal' } : undefined;
+  }
+
   protected override adaptBody(body: Record<string, unknown>): Record<string, unknown> {
     const allowed = new Set([
       'model', 'messages', 'stream', 'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature',

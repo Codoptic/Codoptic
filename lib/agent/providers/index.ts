@@ -237,6 +237,8 @@ export async function* chatTurnWithToolsStream(
     onRetry?: RetryListener;
     toolChoice?: 'auto' | 'none' | 'required';
     maxTokens?: number;
+    /** See ChatWithToolsParams.thinking. */
+    thinking?: 'off';
   } = {},
 ): AsyncGenerator<ChatWithToolsStreamEvent> {
   const provider = makeProvider(session.id, {
@@ -253,6 +255,7 @@ export async function* chatTurnWithToolsStream(
     toolChoice: opts.toolChoice,
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
+    ...(opts.thinking ? { thinking: opts.thinking } : {}),
   };
   // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).
   const retryBudget = new RetryBudget(MODEL_CALL_ATTEMPTS);

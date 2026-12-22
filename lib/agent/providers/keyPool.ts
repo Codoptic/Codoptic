@@ -309,6 +309,17 @@ export class KeyPool {
     this.modelLimitStreak.delete(model);
   }
 
+  /** Models that refused a provider's thinking switch: they are not sent it again. */
+  private readonly thinkingSwitchRefusedBy = new Set<string>();
+
+  noteThinkingSwitchRefused(model: string): void {
+    this.thinkingSwitchRefusedBy.add(model);
+  }
+
+  refusedThinkingSwitch(model: string): boolean {
+    return this.thinkingSwitchRefusedBy.has(model);
+  }
+
   /** Skip `model` on every key for `ms`: the model is unavailable behind a shared gateway account, whichever key asks. */
   blockModel(model: string, ms = MODEL_BLOCK_MS): void {
     const until = Date.now() + ms;

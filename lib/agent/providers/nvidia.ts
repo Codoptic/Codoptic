@@ -47,4 +47,9 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
       perKeyModelAccess: true,
     });
   }
+
+  /** NIM's Nemotron chat template takes enable_thinking; low or high reasoning effort did not reduce the thinking (23 Dec 2026). */
+  protected override thinkingSwitch(model: string): Record<string, unknown> | undefined {
+    return /nemotron/i.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : undefined;
+  }
 }

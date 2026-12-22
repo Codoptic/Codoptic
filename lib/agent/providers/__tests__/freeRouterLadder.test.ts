@@ -132,3 +132,51 @@ describe('FreeRouter model ladder', () => {
     expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL]);
   });
 });
+
+describe('thinking off for a reply that only carries content', () => {
+  it('asks a Nemotron rung for minimal effort, and asks again without it when the gateway refuses it', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubEnv('FREE_ROUTER_API_KEY', 'sk-fr-test');
+    vi.stubEnv('FREE_ROUTER_MODEL_LADDER', FREE_ROUTER_STEADY_MODEL);
+    let refuse = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        bodies.push(body);
+        if (refuse && body.reasoning_effort === 'minimal') return json(400, { error: { message: 'The selected model does not support one or more requested capabilities', code: 'unsupported_capability' } });
+        return sse([{ model: body.model, choices: [{ delta: { content: 'part' }, finish_reason: 'stop' }] }]);
+      }),
+    );
+    const p = new FreeRouterProvider({ apiKey: '' });
+    const run = async (thinking?: 'off') => {
+      const events: ChatWithToolsStreamEvent[] = [];
+      for await (const event of p.chatWithToolsStream({ model: 'fr-code', messages: [{ role: 'user', content: 'go on' }], tools: [], ...(thinking ? { thinking } : {}) })) events.push(event);
+      const final = events.find((event) => event.type === 'final');
+      return final && final.type === 'final' ? final.turn.text : '';
+    };
+    await expect(run('off')).resolves.toBe('part');
+    expect(bodies.map((body) => [body.model, body.reasoning_effort])).toEqual([[FREE_ROUTER_STEADY_MODEL, 'minimal'], [FREE_ROUTER_STEADY_MODEL, undefined]]);
+    // Not sent again to a model that refused it; a normal turn never carries it.
+    refuse = false;
+    await run('off');
+    await run();
+    expect(bodies.slice(2).map((body) => body.reasoning_effort)).toEqual([undefined, undefined]);
+  });
+
+  it('sends the switch only for Nemotron models on NVIDIA, never for the OpenRouter rung or an alias', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubEnv('FREE_ROUTER_API_KEY', 'sk-fr-test');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        bodies.push(body);
+        return body.model === FREE_ROUTER_STEADY_MODEL ? sse([{ model: body.model, choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]) : quota();
+      }),
+    );
+    const p = new FreeRouterProvider({ apiKey: '' });
+    for await (const _event of p.chatWithToolsStream({ model: 'fr-code', messages: [{ role: 'user', content: 'x' }], tools: [], thinking: 'off' })) void _event;
+    expect(bodies.map((body) => [body.model, body.reasoning_effort])).toEqual([[FREE_ROUTER_PREFERRED_MODEL, undefined], [FREE_ROUTER_STEADY_MODEL, 'minimal']]);
+  });
+});
