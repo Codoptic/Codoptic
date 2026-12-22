@@ -450,7 +450,9 @@ export class CodeAgentLoop {
 
   /** After a truncated turn: double the budget, up to the ceiling, twice per run of truncations. False when it cannot grow. */
   private escalateOutput(opts: CodeAgentLoopOptions): boolean {
-    if (this.outputEscalations >= 2) return false;
+    // Under a gateway deadline a longer reply would be killed, not finished: a cut-off reply is split instead (the
+    // cut-off note asks for parts), and the budget stays inside the deadline.
+    if (this.outputEscalations >= 2 || this.deadlineOutputCap(opts)) return false;
     const current = this.escalatedOutput ?? opts.maxTokens ?? TOOL_LOOP_OUTPUT_DEFAULT;
     const next = Math.min(current * 2, TOOL_LOOP_OUTPUT_CEILING);
     if (next <= current) return false;

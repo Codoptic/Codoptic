@@ -69,4 +69,20 @@ describe('a provider whose gateway ends requests after a fixed time', () => {
     expect(seen.maxTokens).toBeUndefined();
     expect(seen.createFiles).toMatch(/over about 60 KB\)/);
   });
+
+  it('does not raise the budget after a reply cut off at the limit: the reply is split instead', async () => {
+    const budgets: Array<number | undefined> = [];
+    const events: string[] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      budgets.push((args[3] as { maxTokens?: number }).maxTokens);
+      return budgets.length === 1 ? turn({ stopReason: 'max_tokens', text: '' }) : turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    const ctx = { ...context(), emitRuntime: async (type: string) => { events.push(type); } } as unknown as CodeAgentContext;
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 2), evidenceGate: false });
+    expect(budgets).toHaveLength(2);
+    expect(budgets[1]).toBe(budgets[0]);
+    expect(events).not.toContain('model.output_escalated');
+  });
 });
