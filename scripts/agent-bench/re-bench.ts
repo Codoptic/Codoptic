@@ -85,6 +85,8 @@ function scopeOf(task: ReTask): string {
   return task.scope ?? (task.modules.length === 1 ? `the module ${task.modules[0]}` : `the modules ${task.modules.join(', ')}`);
 }
 
+const capitalised = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+
 /** Never copied into a fixture, tracked or not. */
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*)$/i;
 
@@ -224,14 +226,14 @@ export function promptA(task: ReTask): string {
     'Reverse-engineer this project.',
     'Write SPEC.md at the project root. It must cover:',
     '1. The system: what the product does, its modules and their responsibilities, how data flows between them, external services and configuration.',
-    `2. ${scopeOf(task)}, precisely enough that an engineer who has never seen it could rebuild it and pass its tests: for every module, every export with its signature and types, inputs, outputs, rules and formulas, constants and tables, ordering and tie-breaks, error handling and edge cases, HTTP routes with their request and response shapes, and how each caller uses it.`,
+    `2. ${capitalised(scopeOf(task))}, precisely enough that an engineer who has never seen it could rebuild it and pass its tests: for every module, every export with its signature and types, inputs, outputs, rules and formulas, constants and tables, ordering and tie-breaks, error handling and edge cases, HTTP routes with their request and response shapes, and how each caller uses it.`,
     'Describe behaviour in prose, tables and short examples. Do not paste source code. Check every claim against the code before you write it.',
   ].join('\n');
 }
 
 export function promptB(task: ReTask): string {
   return [
-    `${scopeOf(task)[0]!.toUpperCase()}${scopeOf(task).slice(1)} has been deleted from this project, along with its tests.`,
+    `${capitalised(scopeOf(task))} has been deleted from this project, along with its tests.`,
     'SPEC.md is a specification written from the original project. Rebuild what was deleted so the rest of the project works as before and its original tests would pass.',
     'Read SPEC.md and the code that uses what was deleted. Write your own tests for the behaviour SPEC.md describes and run them before you finish.',
   ].join('\n');
