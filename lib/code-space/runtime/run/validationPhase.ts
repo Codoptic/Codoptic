@@ -20,6 +20,7 @@ import { getCodeSpaceStore } from '../serverStore';
 import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
+import { isDocumentationOnlyChange, markPreExistingFailures } from '../validationBaseline';
 import { shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
 import { buildCleanCriticPrompt, CRITIC_MAX_TURNS, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
@@ -153,21 +154,20 @@ export async function runValidationPhase(
   emit({ type: 'integration_review', findings: coherence.findings });
   await emitRuntime('integration.reviewed', { findings: coherence.findings });
 
-  // Step 2: run validation progressively (syntax → typecheck → lint → test → e2e → build).
-  let validationRuns = await runAndEmitValidation(
-    host,
-    root,
-    runId,
-    progressiveOrder(validationCommands),
-    signal,
-    emit,
-    emitRuntime,
-    ctx,
-  );
+  // Step 2: run validation progressively (syntax → typecheck → lint → test → e2e → build). A change to prose or images
+  // alone cannot pass or fail a build, test or lint, so nothing runs: on re-bench round 1 a SPEC.md-only run was sent to
+  // repair a build it never touched.
+  const documentationOnly = isDocumentationOnlyChange(Array.from(ctx.ledger.keys()));
+  if (documentationOnly) await emitRuntime('validation.completed', { command: 'checks', status: 'skipped', reason: 'only documentation changed' });
+  let validationRuns = documentationOnly
+    ? []
+    : await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
 
   // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/),
   // then a clean-context critic, unless the request opted out or only comments changed.
-  const helperPolicy = shouldRunVerificationHelpers(prompt, Array.from(ctx.ledger.values()));
+  const helperPolicy = documentationOnly
+    ? { run: false, reason: 'only documentation changed' }
+    : shouldRunVerificationHelpers(prompt, Array.from(ctx.ledger.values()));
   // The run already wrote tests and ran them: a second test author costs minutes and adds little. The critic still runs.
   const ownTests = wroteItsOwnTests(Array.from(ctx.ledger, ([filePath, entry]) => ({ path: filePath, existedBefore: entry.existedBefore, deleted: entry.deleted })));
   const suiteGreen = validationRuns.some((run) => run.kind === 'test' && run.status === 'passed');
@@ -228,6 +228,7 @@ export async function runValidationPhase(
   // check or a small repro, then validate again. Capped at one nudge so a model that cannot run anything is not held.
   if (
     ctx.ledger.size &&
+    !documentationOnly &&
     !signal?.aborted &&
     !validationRuns.some((run) => run.status === 'failed') &&
     !hasPassingCheck(validationRuns, ctx.passedChecks)
@@ -248,7 +249,8 @@ export async function runValidationPhase(
       ctx,
       loopOptions,
       initialResults: validationRuns,
-      runValidation: () => verifier.progressiveValidate(root, runId, validationCommands, signal),
+      runValidation: () =>
+        verifier.progressiveValidate(root, runId, validationCommands, signal).then((results) => withBaseline(host, root, runId, ctx, validationCommands, results, signal)),
       emit,
       emitRuntime,
       runId,
@@ -299,6 +301,7 @@ export async function runValidationPhase(
   const verdict = new Supervisor().reconcile({
     // Directories are not in the ledger, so a folder-only run already has ledgerSize 0 and is blocked (audit GM-8, not reproduced).
     ledgerSize: ctx.ledger.size,
+    documentationOnly,
     coherence: finalCoherence.findings,
     validationRuns,
     // Root Cause vs Logic: blocked completion hooks were added here, and the completion hook repeats the
@@ -614,6 +617,35 @@ export async function revertPendingChanges(
   void emit;
 }
 
+const baselines = new WeakMap<CodeAgentContext, Map<string, ValidationRunResult>>();
+/** Baseline results last for the run: repair attempts re-validate, and the untouched tree does not change between them. */
+function baselineCache(ctx: CodeAgentContext): Map<string, ValidationRunResult> {
+  let cache = baselines.get(ctx);
+  if (!cache) baselines.set(ctx, (cache = new Map()));
+  return cache;
+}
+
+/** A check that fails the same way without the run's changes is not the run's to repair (validationBaseline.ts). */
+function withBaseline(
+  host: RuntimeHost,
+  root: string,
+  runId: string,
+  ctx: CodeAgentContext,
+  commands: TerminalCommand[],
+  results: ValidationRunResult[],
+  signal: AbortSignal | undefined,
+): Promise<ValidationRunResult[]> {
+  return markPreExistingFailures({
+    root,
+    results,
+    commands,
+    ledger: ctx.ledger,
+    cache: baselineCache(ctx),
+    signal,
+    runCommand: async (command) => (await host.validation.runValidationCommands(root, runId, [command], signal))[0],
+  });
+}
+
 export async function runAndEmitValidation(
   host: RuntimeHost,
   root: string,
@@ -661,7 +693,7 @@ export async function runAndEmitValidation(
     },
     // The changed files let the syntax fallback check them when no test or build exists (GM-2).
     ctx ? Array.from(ctx.ledger.keys()) : [],
-  );
+  ).then((results) => (ctx ? withBaseline(host, root, runId, ctx, validationCommands, results, signal) : results));
   for (const result of validationRuns) {
     if (ctx) {
       ctx.implementationContract = addValidationCoverage(ctx.implementationContract, result);

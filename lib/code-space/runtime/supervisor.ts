@@ -36,6 +36,8 @@ export interface SupervisorInput {
   implementationContract?: ImplementationContract;
   browserEvidenceRequired?: boolean;
   browserEvidenceCount?: number;
+  /** Every changed file is prose or an image (validationBaseline.isDocumentationOnlyChange): no check is required. */
+  documentationOnly?: boolean;
   /** The coding loop's own outcome. A run that stopped without a successful completion is never verified (GM-1). */
   loopOutcome?: { success: boolean; stopReason?: string };
 }
@@ -61,7 +63,8 @@ export class Supervisor {
       blockers.push(`Validation failed: ${failedValidation.map((run) => run.command).join(', ')}.`);
     }
 
-    const skippedValidation = input.validationRuns.filter((run) => run.status === 'skipped');
+    const skippedValidation = input.validationRuns.filter((run) => run.status === 'skipped' && !run.preExisting);
+    const preExisting = input.validationRuns.filter((run) => run.preExisting).map((run) => run.command);
     onlyManualValidationSkipped =
       skippedValidation.length === input.validationRuns.length &&
       skippedValidation.length === 1 &&
@@ -107,7 +110,7 @@ export class Supervisor {
       ...modelChecks,
     ]));
     const syntaxOnly = passedChecks.length > 0 && checked.length === 0;
-    if (input.ledgerSize > 0 && !checked.length && !blockers.length) {
+    if (input.ledgerSize > 0 && !checked.length && !blockers.length && !input.documentationOnly) {
       blockers.push(
         syntaxOnly
           ? 'Only a syntax check ran (no test or build command was detected or it did not run), so behaviour is not verified.'
@@ -115,14 +118,18 @@ export class Supervisor {
       );
     }
     const status: SupervisorVerdict['status'] = blockers.length ? 'needs_review' : 'verified';
+    const notes = [
+      ...(input.documentationOnly ? ['Only documentation changed, so no build, test or lint applies.'] : []),
+      ...(preExisting.length ? [`Already failing before this run, unchanged by it: ${preExisting.join(', ')}.`] : []),
+    ];
     return {
       status,
       blockers,
       checked: Array.from(new Set([...passedChecks.map((run) => run.command), ...modelChecks])),
       summary:
         status === 'verified'
-          ? `All gates passed: changes applied, integration review clean, passed: ${checked.join(', ')}.`
-          : blockers.join(' '),
+          ? [`All gates passed: changes applied, integration review clean${checked.length ? `, passed: ${checked.join(', ')}` : ''}.`, ...notes].join(' ')
+          : [...blockers, ...notes].join(' '),
     };
   }
 }

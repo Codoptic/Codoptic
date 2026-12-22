@@ -10,6 +10,8 @@ import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from './checkCommands';
 export interface ValidationRunResult extends TerminalRunResult {
   kind: TerminalCommand['kind'];
   artifact?: AgentArtifact;
+  /** The same command fails the same way without this run's changes (validationBaseline.ts). Reported, never repaired or blocking. */
+  preExisting?: boolean;
 }
 
 export interface ValidationRunCallbacks {
