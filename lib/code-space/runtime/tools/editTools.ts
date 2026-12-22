@@ -953,6 +953,8 @@ export async function createFiles(
     ctx.writtenVersions.set(file.path, [...versions, hash].slice(-20));
   }
   // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
+  // more: true beside files, not inside an entry, means the last file.
+  if (call.input.more === true || call.input.more === 'true') files[files.length - 1]!.more = true;
   const continued = [...files].reverse().find((file) => file.more);
   if (continued && !ctx.longWrite) {
     ctx.longWrite = { path: continued.path, reason: continued.reason, replies: 0 };

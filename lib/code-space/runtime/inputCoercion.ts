@@ -32,7 +32,11 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
   // Raw line breaks and tabs inside a string are what strict JSON rejects and many models send (re-bench sys8): escaped,
   // they mean exactly what the model wrote.
   const escaped = escapeRawControls(text);
-  const candidates = escaped === text ? [text, fixEscapes(text)] : [text, fixEscapes(text), escaped, fixEscapes(escaped)];
+  const base = escaped === text ? [text, fixEscapes(text)] : [text, fixEscapes(text), escaped, fixEscapes(escaped)];
+  // An object closed one brace early, with its last flags after the brace: [{"path": "a", "content": "x"}, "more": true}]
+  // (re-bench sys10, twice). The pairs go back inside the object; tried only after the text as sent failed to parse.
+  const regrouped = base.map((candidate) => candidate.replace(STRAY_CLOSE_BEFORE_PAIRS, '$1')).filter((candidate, index) => candidate !== base[index]);
+  const candidates = [...base, ...regrouped];
   for (const candidate of candidates) {
     const first = attempt(candidate);
     if (first && 'value' in first) return first.value;
@@ -53,6 +57,9 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
   }
   return undefined;
 }
+
+/** A `}` followed by scalar key-value pairs and another `}`: the pairs belong inside the first object. */
+const STRAY_CLOSE_BEFORE_PAIRS = /\}((?:\s*,\s*"[\w-]+"\s*:\s*(?:true|false|null|-?\d+(?:\.\d+)?))+\s*\})/g;
 
 /** Control characters inside JSON strings written as escapes; text outside strings is left as it is. */
 function escapeRawControls(text: string): string {
@@ -212,9 +219,19 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
       return { name: 'create_files', input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason }] } };
     case 'create_files':
       if (input.files === undefined && path !== undefined) {
-        return { name, input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason }] } };
+        return { name, input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason, append: input.append, more: input.more }] } };
       }
       return { name, input };
+    case 'edit_file': {
+      // A single edit sent flat, without the edits array. Mapped only with both search and replace: a missing replace
+      // read as '' would delete the matched text.
+      const search = pick(input, 'search', 'old_string', 'oldString');
+      const replace = pick(input, 'replace', 'new_string', 'newString');
+      if (input.edits === undefined && path !== undefined && search !== undefined && replace !== undefined) {
+        return { name, input: { edits: [{ path, search, replace, reason: input.reason ?? 'Code edit' }] } };
+      }
+      return { name, input };
+    }
     case 'bash':
     case 'shell':
     case 'run_shell_command':

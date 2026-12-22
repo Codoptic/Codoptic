@@ -75,9 +75,9 @@ describe('a file written with create_files more: true', () => {
     expect(ctx.ledger.get('SPEC.md')?.afterContent).toContain('The cap is 3000.');
   });
 
-  it('drops a code fence the model wraps the file in', async () => {
+  it('drops a code fence the model wraps the file in, and takes more: true beside files as well as inside an entry', async () => {
     const replies: AssistantTurn[] = [
-      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes', more: true }] } }] }),
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes' }], more: true } }] }),
       turn({ stopReason: 'end_turn', text: `\`\`\`markdown\n# Notes\nLine.\n\`\`\`\n${LONG_WRITE_END}` }),
       turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
     ];

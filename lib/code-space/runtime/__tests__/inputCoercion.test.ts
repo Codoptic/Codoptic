@@ -153,3 +153,24 @@ describe('coerceToolInput escapes raw control characters inside strings (re-benc
     expect(coerceToolInput({ files: text }, schema)).toEqual({ files: text });
   });
 });
+
+describe('coerceToolInput repairs flags written after an object closed (re-bench sys10)', () => {
+  const schema = { properties: { files: { type: 'array' } } };
+  it('puts the pairs back inside the object', () => {
+    const text = '[{"path": "SPEC.md", "content": "# Spec\n\nLine.\n", "reason": "part 1"}, "more": true}]';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'SPEC.md', content: '# Spec\n\nLine.\n', reason: 'part 1', more: true }] });
+  });
+  it('leaves a string that parses as sent alone, even when its content looks like the slip', () => {
+    const text = '[{"path": "a.md", "content": "}, \\"more\\": true}"}]';
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'a.md', content: '}, "more": true}' }] });
+  });
+});
+
+describe('a flat edit_file call', () => {
+  it('becomes one edit when it has both search and replace, and is left alone without replace', async () => {
+    const { mapForeignToolCall } = await import('../inputCoercion');
+    expect(mapForeignToolCall('edit_file', { path: 'a.ts', search: 'x', replace: 'y' })).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'x', replace: 'y', reason: 'Code edit' }] } });
+    expect(mapForeignToolCall('edit_file', { path: 'a.ts', search: 'x' })).toEqual({ name: 'edit_file', input: { path: 'a.ts', search: 'x' } });
+  });
+});
+
