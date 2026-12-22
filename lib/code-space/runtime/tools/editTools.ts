@@ -739,6 +739,9 @@ export async function createFiles(
   }
 
   const seen = new Set<string>();
+  // The text each existing target holds now: replacing it whole is one edit whose SEARCH is all of it, so it goes
+  // through the same freshness check, ledger, checkpoint and review as any edit.
+  const current = new Map<string, string>();
   for (const file of files) {
     if (seen.has(file.path))
       return {
@@ -747,16 +750,19 @@ export async function createFiles(
         recoverable: true,
       };
     seen.add(file.path);
-    if (
-      ctx.proposedLedger.has(file.path) ||
-      (await safeReadTextFile(ctx.root, file.path)) != null
-    ) {
+    const existing = ctx.proposedLedger.get(file.path)?.afterContent ?? (await safeReadTextFile(ctx.root, file.path));
+    if (existing == null) continue;
+    // Replacing a file the run has read (or written) is a full rewrite, as Claude Code's Write allows. Refusing it sent
+    // models to `cat > file <<EOF` through the shell (re-bench round 2), which skipped the ledger, the checkpoint and
+    // the review. A file the run has not read is still refused: the rewrite would rest on a guess.
+    if (!ctx.readFiles.has(file.path) && !ctx.ledger.has(file.path) && !ctx.proposedLedger.has(file.path)) {
       return {
-        content: `create_files refused to overwrite existing file: ${file.path}. Change it with edit_file: a SEARCH block that is a few exact lines from the current file, and a REPLACE with the new lines. Do not delete the file to recreate it.`,
+        content: `create_files will not replace ${file.path}: this run has not read it. Read it with read_file first; then change part of it with edit_file, or send its full new content with create_files to replace it.`,
         isError: true,
         recoverable: true,
       };
     }
+    if (existing.length) current.set(file.path, existing);
   }
 
   return editFile(
@@ -767,7 +773,7 @@ export async function createFiles(
       input: {
         edits: files.map((file) => ({
           path: file.path,
-          search: '',
+          search: current.get(file.path) ?? '',
           replace: file.content,
           reason: file.reason,
         })),

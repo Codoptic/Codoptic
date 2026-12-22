@@ -86,11 +86,13 @@ describe('ToolExecutor.edit_file', () => {
     expect(result.content).toMatch(/not valid JSON/);
   });
 
-  it('tells the model how to change an existing file instead of deleting it', async () => {
+  it('tells the model to read an existing file before replacing it, instead of deleting it', async () => {
     await writeFile(path.join(tmpDir, 'keep.ts'), 'export const k = 1;\n', 'utf8');
-    const result = await new ToolExecutor().execute(call('create_files', { files: [{ path: 'keep.ts', content: 'x', reason: 'r' }] }), makeContext([]));
+    const ctx = makeContext([]);
+    ctx.readFiles = new Set();
+    const result = await new ToolExecutor().execute(call('create_files', { files: [{ path: 'keep.ts', content: 'x', reason: 'r' }] }), ctx);
     expect(result.isError).toBe(true);
-    expect(result.content).toMatch(/Do not delete the file/);
+    expect(result.content).toMatch(/Read it with read_file first/);
   });
 
   it('returns an actionable diagnostic (not a throw) when the search block does not match', async () => {
@@ -239,10 +241,11 @@ describe('ToolExecutor.edit_file', () => {
     expect(events.filter((event) => event.type === 'file_applied')).toHaveLength(2);
   });
 
-  it('refuses to overwrite an existing file through create_files', async () => {
+  it('refuses to replace an existing file the run has not read', async () => {
     await writeFile(path.join(tmpDir, 'src.ts'), 'old\n', 'utf8');
     const events: AgentSSEEvent[] = [];
     const ctx = makeContext(events);
+    ctx.readFiles = new Set();
     const executor = new ToolExecutor();
 
     const result = await executor.execute(
@@ -251,9 +254,43 @@ describe('ToolExecutor.edit_file', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(result.content).toMatch(/refused to overwrite/i);
+    expect(result.content).toMatch(/has not read it/i);
     expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe('old\n');
     expect(ctx.ledger.size).toBe(0);
+  });
+
+  it('replaces a whole file the run has read, through the ledger, so the shell is never the way round', async () => {
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const a = 1;\nexport const b = 2;\n', 'utf8');
+    const events: AgentSSEEvent[] = [];
+    const ctx = makeContext(events);
+    const executor = new ToolExecutor();
+    await executor.execute(call('read_file', { path: 'src.ts' }), ctx);
+
+    const result = await executor.execute(
+      call('create_files', { files: [{ path: 'src.ts', content: 'export const a = 3;\n', reason: 'rewrite' }] }),
+      ctx,
+    );
+
+    expect(result.isError).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe('export const a = 3;\n');
+    expect(ctx.ledger.get('src.ts')?.existedBefore).toBe(true);
+    // A second full rewrite of a file this run wrote needs no new read.
+    const again = await executor.execute(call('create_files', { files: [{ path: 'src.ts', content: 'export const a = 4;\n' }] }), ctx);
+    expect(again.isError).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe('export const a = 4;\n');
+  });
+
+  it('refuses a rewrite when the file changed on disk after the run read it', async () => {
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const a = 1;\n', 'utf8');
+    const events: AgentSSEEvent[] = [];
+    const ctx = makeContext(events);
+    const executor = new ToolExecutor();
+    await executor.execute(call('read_file', { path: 'src.ts' }), ctx);
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const someoneElse = 1;\n', 'utf8');
+
+    const result = await executor.execute(call('create_files', { files: [{ path: 'src.ts', content: 'export const a = 2;\n' }] }), ctx);
+    expect(result.isError).toBe(true);
+    expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe('export const someoneElse = 1;\n');
   });
 
   it('proposes new files through create_files under suggest_only autonomy', async () => {

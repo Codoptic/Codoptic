@@ -256,7 +256,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'create_files',
     description:
-      'Create one or more missing text files, including parent directories, through the same checkpointed diff pipeline as edit_file. Fails if any target file already exists. Use this for new files, scaffolds, and projects built from scratch. Not for a file the request did not ask for: when the person named the file or function to change, do not add a test file, helper module or note beside it; say what you would add instead.',
+      'Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. Replacing a file the run has not read is refused. For a small change to an existing file, prefer edit_file. Use this for new files, scaffolds, and projects built from scratch. Not for a file the request did not ask for: when the person named the file or function to change, do not add a test file, helper module or note beside it; say what you would add instead.',
     inputSchema: {
       type: 'object',
       properties: {
