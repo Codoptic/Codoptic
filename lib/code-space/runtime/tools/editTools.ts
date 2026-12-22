@@ -439,6 +439,12 @@ export async function editFile(
         },
       ]);
     }
+    // A refused whole-file write is told about its draft first, and shown the broken lines of that draft, which it cannot
+    // read with read_file: the generic message (re-read the file, copy its lines into a smaller SEARCH) described a file
+    // that does not exist, and the model resent 22 KB files whole (re-bench sys4).
+    if (drafted.length && drafted.length === new Set(syntaxDiagnostics.map((diagnostic) => normalizeContextPath(diagnostic.path))).size) {
+      return { content: draftRefusal(ctx, syntaxDiagnostics), isError: true, recoverable: true };
+    }
     return {
       content: buildEditFailureResponse(
         'edit_file rejected: proposed content failed syntax pre-validation. Re-read the file, fix indentation/structure, and retry:',
@@ -754,6 +760,39 @@ function applySyntaxDrafts(ctx: CodeAgentContext, currentFiles: Record<string, s
     else if (out.every((item) => item !== whole)) out.push(whole);
   }
   return out;
+}
+
+/** The refusal of whole-file writes kept as drafts: what to do, then each error with its lines from the draft. */
+function draftRefusal(ctx: CodeAgentContext, diagnostics: Array<{ path: string; line?: number; message: string }>): string {
+  const byPath = new Map<string, Array<{ line?: number; message: string }>>();
+  for (const diagnostic of diagnostics) {
+    const filePath = normalizeContextPath(diagnostic.path);
+    byPath.set(filePath, [...(byPath.get(filePath) ?? []), diagnostic]);
+  }
+  const sections = Array.from(byPath, ([filePath, items]) => {
+    const lines = ctx.syntaxDrafts?.get(filePath)?.content.split('\n') ?? [];
+    const shown = new Set<number>();
+    const parts = items.slice(0, 6).map((item) => {
+      const message = item.message.replace(/ Fix the edit so the file parses, then retry\.$/, '');
+      if (!item.line || !lines.length || shown.has(item.line)) return `- ${message}`;
+      shown.add(item.line);
+      const from = Math.max(1, item.line - 1);
+      const to = Math.min(lines.length, item.line + 1);
+      const excerpt = lines.slice(from - 1, to).map((text, index) => `${from + index === item.line ? '>' : ' '}${String(from + index).padStart(5)}\t${visible(text)}`);
+      return [`- ${message}`, ...excerpt].join('\n');
+    });
+    return [`${filePath}:`, ...parts].join('\n');
+  });
+  return [
+    `Not written: ${Array.from(byPath.keys()).join(', ')} does not parse. Your content is kept as a draft. Fix only the lines below with edit_file on the same path, searching for the draft's text as shown (> marks the line the error is on); the file is written as soon as it parses. Do not resend the whole file.`,
+    '',
+    ...sections,
+  ].join('\n');
+}
+
+/** Control characters shown as escapes, so an invisible one that broke the parse can be seen and searched for. */
+function visible(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`).slice(0, 400);
 }
 
 /** Keeps each refused whole-file write as a draft; returns the paths kept. A small edit is not kept: resending it is cheap. */

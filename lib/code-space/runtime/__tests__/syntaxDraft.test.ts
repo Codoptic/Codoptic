@@ -65,7 +65,11 @@ describe('a whole-file write that does not parse', () => {
     const executor = new ToolExecutor();
     const refused = await executor.execute(create('diagram.js', broken), ctx);
     expect(refused.isError).toBe(true);
-    expect(refused.content).toMatch(/kept as a draft/);
+    expect(refused.content).toMatch(/^Not written: diagram\.js does not parse\. Your content is kept as a draft/);
+    // The broken line of the draft is shown, marked, with its neighbours, so the fix can search for it exactly.
+    expect(refused.content).toMatch(/>\s+161\tconst closeTags = \(svg\) => \(svg\.match\(\/<\/\[\^>\]\+>\/g\) \|\| \[\]\)\.length;/);
+    expect(refused.content).toMatch(/ {2}\s+162\tmodule\.exports = \{ closeTags \};/);
+    expect(refused.content).not.toMatch(/Repair protocol|Re-read the file/);
     expect(await exists('diagram.js')).toBe(false);
 
     const fixed = await executor.execute(edit('diagram.js', 'svg.match(/</[^>]+>/g)', 'svg.match(/<\\/[^>]+>/g)'), ctx);
