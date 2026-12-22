@@ -297,7 +297,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        command: { type: 'string', description: 'The shell command line, e.g. "npm test 2>&1 | tail -40".' },
+        command: { type: 'string', description: 'The shell command line, e.g. "npm test 2>&1".' },
         description: { type: 'string', description: 'Five to ten words on what this does, shown to the user.' },
         cwd: { type: 'string', description: 'Folder to run in, relative to the project root.' },
         timeoutMs: { type: 'number', description: 'Default 120000, max 600000.' },

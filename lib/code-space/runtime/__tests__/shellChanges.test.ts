@@ -91,3 +91,21 @@ describe('files a shell command changes', () => {
     expect(Array.from(ctx.ledger.keys())).toEqual(['other.txt']);
   });
 });
+
+describe('a pipe whose earlier stage fails', () => {
+  it('reports every stage exit code, so `npm test | head` cannot pass as a success', async () => {
+    const ctx = makeContext();
+    const result = await new ToolExecutor().execute(run("node -e 'console.log(\"1 failing\"); process.exit(1)' | head -5"), ctx);
+    expect(result.content).toMatch(/^Exit code 0 \(the pipe's stages exited 1, 0: an earlier command failed, and the pipe hid it\)/);
+    expect(result.content).toContain('1 failing');
+    expect(result.content).not.toContain('__CODOPTIC');
+  });
+
+  it('says nothing more for a pipe whose stages all passed, and keeps the shell where a cd left it', async () => {
+    const ctx = makeContext();
+    const result = await new ToolExecutor().execute(run('mkdir -p sub && cd sub && echo hi | cat'), ctx);
+    expect(result.content).toMatch(/^Exit code 0 ·/);
+    expect(result.content).toContain('[shell is now in sub]');
+    expect(ctx.shellCwd).toBe(path.join(tmpDir, 'sub'));
+  });
+});

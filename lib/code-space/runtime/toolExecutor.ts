@@ -111,7 +111,7 @@ export const SHELL_ALIASES = new Set([
 /** Name the tool the model almost certainly meant, instead of telling it only that its guess was wrong. */
 export function unknownToolMessage(name: string): string {
   if (SHELL_ALIASES.has(name.toLowerCase())) {
-    return `Unknown tool "${name}". The shell tool is run_command {command: "<a bash command line>"}, e.g. "npm test 2>&1 | tail -40". Read, search and edit files with read_file, search_text, glob and edit_file.`;
+    return `Unknown tool "${name}". The shell tool is run_command {command: "<a bash command line>"}, e.g. "npm test 2>&1". Read, search and edit files with read_file, search_text, glob and edit_file.`;
   }
   return `Unknown tool "${name}". Use one of the provided tools (read_file, glob, search_text, edit_file, create_files, run_command), or load_tools for one listed under "More tools".`;
 }

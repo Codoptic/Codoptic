@@ -143,7 +143,7 @@ export async function runCommand(
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
   const raw = str(call.input.command).trim();
-  if (!raw) return { content: 'run_command requires "command" (a shell command line, e.g. "npm test 2>&1 | tail -40").', isError: true, recoverable: true };
+  if (!raw) return { content: 'run_command requires "command" (a shell command line, e.g. "npm test 2>&1").', isError: true, recoverable: true };
   const args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
   // Older callers pass a program plus argv; quote the argv so it means exactly what it meant before.
   const line = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
@@ -285,7 +285,12 @@ export async function runCommand(
   // line's own exit status. A line that exits early (exit, exec) leaves the directory unchanged.
   // The marker carries a random nonce, so text the command prints cannot pass as the trailer (audit TM-15).
   const marker = `__CODOPTIC_CWD_${randomBytes(12).toString('hex')}__:`;
-  const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n__codoptic_status=$?; printf '\\n${marker}%s\\n' "$(pwd -P)"; exit $__codoptic_status`] };
+  // Under bash the trailer also carries every stage's exit code: `npm test | head -60` exits 0 when the tests fail, and
+  // the model then read 'Exit code 0' as a pass (re-bench sys3b ran each test pass twice, through head and then tail).
+  const statusLine = command.command.endsWith('bash')
+    ? `__codoptic_pipe=("\${PIPESTATUS[@]}"); __codoptic_status=\${__codoptic_pipe[\${#__codoptic_pipe[@]}-1]}; printf '\\n${marker}%s\\t%s\\n' "\${__codoptic_pipe[*]}" "$(pwd -P)"`
+    : `__codoptic_status=$?; printf '\\n${marker}%s\\n' "$(pwd -P)"`;
+  const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n${statusLine}; exit $__codoptic_status`] };
   // The output reaches the screen while the command runs; the saved result below is still the whole output.
   const live = new LiveOutput({
     marker,
@@ -305,7 +310,7 @@ export async function runCommand(
     live.finish();
   }
   const shellChanged = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : [];
-  const { output: cleaned, cwd: endCwd } = takeCwdMarker(ran.output, marker);
+  const { output: cleaned, cwd: endCwd, stages } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';
   if (endCwd) {
@@ -340,7 +345,7 @@ export async function runCommand(
       ? 'Not run'
       : result.timedOut
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
-        : `Exit code ${result.exitCode ?? 'unknown'}`;
+        : `Exit code ${result.exitCode ?? 'unknown'}${stages && stages.length > 1 && stages.slice(0, -1).some((code) => code !== 0) ? ` (the pipe's stages exited ${stages.join(', ')}: an earlier command failed, and the pipe hid it)` : ''}`;
   const denied = sandboxEnabled() && !escalate && sandboxDeniedOutput(result.status, result.output);
   const sandboxNote = denied
     ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person approves it, except at full access when it only creates something outside the project. Otherwise change it to write inside the project.`
@@ -361,15 +366,21 @@ function formatChanged(files: string[]): string {
   return files.length <= 8 ? files.join(', ') : `${files.slice(0, 8).join(', ')} and ${files.length - 8} more`;
 }
 
-/** Remove the trailer's line from the output and return the directory it reported. */
-export function takeCwdMarker(output: string, marker: string): { output: string; cwd?: string } {
+/**
+ * Remove the trailer's line from the output and return the directory it reported, and, under bash, the exit code of each
+ * stage of the line's last pipeline.
+ */
+export function takeCwdMarker(output: string, marker: string): { output: string; cwd?: string; stages?: number[] } {
   const at = output.lastIndexOf(marker);
   if (at < 0) return { output };
   const end = output.indexOf('\n', at);
-  const cwd = output.slice(at + marker.length, end < 0 ? undefined : end).trim();
+  const body = output.slice(at + marker.length, end < 0 ? undefined : end);
+  const tab = body.indexOf('\t');
+  const cwd = (tab < 0 ? body : body.slice(tab + 1)).trim();
+  const stages = tab < 0 ? undefined : body.slice(0, tab).trim().split(/\s+/).filter(Boolean).map(Number).filter(Number.isFinite);
   const before = output.slice(0, at).replace(/\n$/, '');
   const after = end < 0 ? '' : output.slice(end + 1);
-  return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined };
+  return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined, ...(stages?.length ? { stages } : {}) };
 }
 
 /** Inside the project by where the path really leads, so a link to a folder outside it does not count (QA2-06). */
