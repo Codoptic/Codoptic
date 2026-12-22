@@ -1,3 +1,5 @@
+import { freeRouterModelLadder } from '@/lib/agent/providers/freerouter';
+
 /**
  * Context window management for Codoptic's agent loops.
  *
@@ -109,12 +111,28 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
+/**
+ * Most of a prompt FreeRouter can take in one request: Vercel limits a function's request body to 4.5 MB, and a token is
+ * about four characters before JSON escaping. Measured 22 Dec 2026: a 3 MB prompt reached Nemotron 3 Ultra through
+ * FreeRouter and was answered in 31 s.
+ */
+const FREE_ROUTER_BODY_WINDOW = 800_000;
+
 export function contextWindowForModel(model: string, env: Record<string, string | undefined> = process.env): number {
   const override = Number(env.CODE_SPACE_CONTEXT_WINDOW);
   if (Number.isFinite(override) && override >= 4_096) return Math.floor(override);
   const lower = model.toLowerCase();
   const learned = learnedWindows.get(lower);
   if (learned) return learned;
+  // A FreeRouter text alias is asked for after its preferred model (freeRouterModelLadder), which serves the turn while
+  // it can; the alias's own window is its weakest fallback's (fr-code: 256k). Sizing by the alias compacted Ultra's
+  // 1M-token runs at 196k. When a fallback cannot take the prompt, its overflow error teaches its real limit.
+  const ladder = freeRouterModelLadder(model, env);
+  if (ladder.length > 1 && ladder[0] !== model) return Math.min(FREE_ROUTER_BODY_WINDOW, Math.max(contextWindowForModel(ladder[0]!, env), tableWindow(lower)));
+  return tableWindow(lower);
+}
+
+function tableWindow(lower: string): number {
   const match = CONTEXT_WINDOWS.find(([key]) => lower.includes(key));
   return match?.[1] ?? SAFE_DEFAULT_CONTEXT_WINDOW;
 }
@@ -125,6 +143,12 @@ export function contextWindowForModel(model: string, env: Record<string, string 
  * null when the message names none. Numbers outside 4k..4M are ignored as unrelated.
  */
 export function learnContextWindow(model: string, err: unknown): number | null {
+  if (isPayloadTooLarge(err)) {
+    // The request body was over the gateway's limit, which names no token count: take a quarter off the window.
+    const smaller = Math.max(4_096, Math.floor(contextWindowForModel(model) * 0.75));
+    learnedWindows.set(model.toLowerCase(), smaller);
+    return smaller;
+  }
   const message = err instanceof Error ? err.message : String(err ?? '');
   const match =
     /(?:maximum|max|limit(?:ed)?)\s+(?:context\s+)?(?:length|window|size)?[^0-9]{0,40}?(\d[\d,]{3,8})\s*tokens?/i.exec(message) ??
@@ -289,7 +313,13 @@ function skeletonizePython(filePath: string, content: string): string {
 }
 
 /** True when the error signals the prompt exceeded the model's context window. */
+/** The gateway refused the request body as too large (HTTP 413; Vercel functions take at most 4.5 MB). */
+function isPayloadTooLarge(err: unknown): boolean {
+  return (err as { status?: number } | undefined)?.status === 413;
+}
+
 export function isContextLimitError(err: unknown): boolean {
+  if (isPayloadTooLarge(err)) return true;
   if (!(err instanceof Error)) return false;
   return /context.{0,40}(length|limit|window|exceeded|too.{0,15}long)|maximum.{0,25}token|reduce.{0,20}(input|length|size)|tokens.{0,25}(exceed|over|maximum)/i.test(err.message);
 }
