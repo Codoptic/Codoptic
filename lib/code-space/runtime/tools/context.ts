@@ -168,6 +168,8 @@ export interface CodeAgentContext {
   userRequest?: string;
   /** Throwaway files this run wrote under .agent/scratch/ (shared with its helpers); deleted when the run ends. */
   scratchFiles?: Set<string>;
+  /** New files that were refused once as looking like throwaway checks; writing one again keeps it in the project. */
+  scratchNoticed?: Set<string>;
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;

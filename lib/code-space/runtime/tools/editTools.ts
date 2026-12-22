@@ -314,12 +314,16 @@ export async function editFile(
       return { content: `Write allowlist rejected ${filePath}.`, isError: true, recoverable: true };
     }
     // A throwaway check (verify-subtract.ts at the root) goes under .agent/scratch/, not into the project as a change.
+    // The name is only a hint, so the notice is given once: writing the same path again keeps the file where it is
+    // (the notice used to promise that a reason would do, and refused the path every time).
     if (
       edits.some((edit) => normalizeContextPath(edit.path) === filePath && edit.search === '') &&
+      !(ctx.scratchNoticed ??= new Set()).has(filePath) &&
       looksLikeScratchFile(filePath, ctx.userRequest) &&
       !ctx.proposedLedger.has(filePath) &&
       !(await workspaceFileExists(ctx.root, filePath))
     ) {
+      ctx.scratchNoticed.add(filePath);
       return { content: scratchFileMessage(filePath), isError: true, recoverable: true };
     }
     const proposed = ctx.proposedLedger.get(filePath);

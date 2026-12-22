@@ -50,7 +50,7 @@ export function scratchFileMessage(filePath: string): string {
     `${filePath} looks like a throwaway check, and it would be left in the project as a change. Nothing was written. ` +
     `Write it under ${AGENT_SCRATCH_DIR}/ instead (for example ${AGENT_SCRATCH_DIR}/${base}): files there can import the project, ` +
     'are not shown as project changes, and are deleted when the run ends. A check that should stay belongs in the project\'s test files, as a real test. ' +
-    'If the person asked for this file by name, say so in the reason and use that exact path.'
+    'If this file belongs in the project (the person asked for it, or it is part of what you are building), write it again to the same path and it is kept.'
   );
 }
 

@@ -114,6 +114,18 @@ describe('create_files and throwaway checks', () => {
     expect(ctx.proposedFiles.size).toBe(0);
   });
 
+  it('keeps a scratch-like file the agent writes again after the notice: the name is a hint, not a rule', async () => {
+    const events: AgentSSEEvent[] = [];
+    const ctx = makeContext(events, 'Add a debug panel to the app.');
+    const executor = new ToolExecutor();
+    const file = [{ path: 'debug-panel.ts', content: 'export const debugPanel = () => null;\n' }];
+    expect((await executor.execute(createFiles(file), ctx)).content).toMatch(/write it again to the same path and it is kept/);
+    expect(await exists('debug-panel.ts')).toBe(false);
+    const again = await executor.execute(createFiles(file), ctx);
+    expect(again.isError).not.toBe(true);
+    expect(ctx.ledger.has('debug-panel.ts')).toBe(true);
+  });
+
   it('still creates a scratch-like file the person asked for by name, as a normal change', async () => {
     const events: AgentSSEEvent[] = [];
     const ctx = makeContext(events, 'Create verify-email.ts that exports verifyEmail().');
