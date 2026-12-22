@@ -61,7 +61,7 @@ describe('a provider whose gateway ends requests after a fixed time', () => {
     const seen = await firstRequest('freerouter');
     // 60 tokens a second (assumed before any reply is measured) for 265 s, with a fifth kept in hand.
     expect(seen.maxTokens).toBe(Math.floor(60 * 265 * 0.8));
-    expect(seen.createFiles).toMatch(/over about 36 KB on this connection, which ends a reply after a few minutes/);
+    expect(seen.createFiles).toMatch(/over about 16 KB on this connection, which ends a reply after a few minutes/);
   });
 
   it('leaves the output budget and create_files alone on a provider with no deadline', async () => {

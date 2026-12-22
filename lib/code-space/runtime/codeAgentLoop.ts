@@ -1305,7 +1305,9 @@ export class CodeAgentLoop {
     // Under a gateway deadline a reply carries less than the usual 60 KB, so create_files says how much it can carry.
     const cap = this.deadlineOutputCap(opts);
     if (!cap) return specs;
-    const partKb = Math.max(8, Math.min(CREATE_FILES_PART_KB, Math.floor((cap * 3) / 1024 / 4) * 4));
+    // Half of what the budget holds (about 3 bytes a token): models overshoot a stated size, and a reply cut at the limit
+    // is lost whole (re-bench sys7: three sections of 7,767 tokens cut off against a 36 KB hint).
+    const partKb = Math.max(8, Math.min(CREATE_FILES_PART_KB, Math.floor((cap * 3) / 2 / 1024 / 4) * 4));
     if (partKb >= CREATE_FILES_PART_KB) return specs;
     return specs.map((spec) =>
       spec.name === 'create_files' ? { ...spec, description: spec.description.replace(`(over about ${CREATE_FILES_PART_KB} KB)`, `(over about ${partKb} KB on this connection, which ends a reply after a few minutes)`) } : spec,
