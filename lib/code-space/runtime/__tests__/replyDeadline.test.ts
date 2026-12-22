@@ -43,11 +43,12 @@ function context(): CodeAgentContext {
   } as unknown as CodeAgentContext;
 }
 
-async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string }> {
-  let seen: { maxTokens?: number; createFiles?: string } = {};
+async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string; system?: string }> {
+  let seen: { maxTokens?: number; createFiles?: string; system?: string } = {};
   vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
     const tools = args[2] as ToolSpec[];
-    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: tools.find((spec) => spec.name === 'create_files')?.description };
+    const messages = args[1] as Array<{ role: string; content: string }>;
+    seen = { maxTokens: (args[3] as { maxTokens?: number }).maxTokens, createFiles: tools.find((spec) => spec.name === 'create_files')?.description, system: messages.find((message) => message.role === 'system')?.content };
     return turn({ stopReason: 'end_turn', text: 'done' });
   });
   const loop = new CodeAgentLoop();
@@ -62,12 +63,16 @@ describe('a provider whose gateway ends requests after a fixed time', () => {
     // 60 tokens a second (assumed before any reply is measured) for 265 s, with a fifth kept in hand.
     expect(seen.maxTokens).toBe(Math.floor(60 * 265 * 0.8));
     expect(seen.createFiles).toMatch(/over about 16 KB on this connection, which ends a reply after a few minutes/);
+    // Said once in the system message too: the description alone did not stop whole-spec replies (re-bench sys8).
+    expect(seen.system?.match(/Reply size on this connection/g)).toHaveLength(1);
+    expect(seen.system).toMatch(/Keep each reply under about 16 KB of file content/);
   });
 
   it('leaves the output budget and create_files alone on a provider with no deadline', async () => {
     const seen = await firstRequest('nvidia');
     expect(seen.maxTokens).toBeUndefined();
     expect(seen.createFiles).toMatch(/over about 60 KB\)/);
+    expect(seen.system).not.toMatch(/Reply size on this connection/);
   });
 
   it('does not raise the budget after a reply cut off at the limit: the reply is split instead', async () => {

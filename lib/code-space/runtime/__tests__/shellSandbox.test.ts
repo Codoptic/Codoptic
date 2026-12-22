@@ -9,6 +9,16 @@ import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { buildSeatbeltProfile, looksSandboxDenied, sandboxDeniedOutput, requestedSandboxMode, resetSandboxProbe, sandboxStatus, seatbeltWorks, sandboxInvocation } from '../sandboxRuntime';
 import { takeParkedToolCall } from '../pendingToolApproval';
+
+/** The call parked for approval under `id`, waiting until it is parked: a fixed 100 ms wait failed on a loaded machine. */
+async function parkedCall(id: string, timeoutMs = 10_000): Promise<ReturnType<typeof takeParkedToolCall>> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const parked = takeParkedToolCall(id);
+    if (parked || Date.now() > until) return parked;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 
 // Parity audit, Codex and Claude Code: the shell runs inside macOS Seatbelt by default (decided with the user).
@@ -295,8 +305,7 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     try {
       const executor = new ToolExecutor();
       const pending = executor.execute({ id: 'p32', name: 'run_command', input: { command: `rm -rf ../${path.basename(sibling)}`, escalateSandbox: true } }, context('full_access_local'));
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(takeParkedToolCall('p32')?.name).toBe('run_command');
+      expect((await parkedCall('p32'))?.name).toBe('run_command');
       expect(await exists(path.join(sibling, 'keep.txt'))).toBe(true);
       const { resolveApproval } = await import('../pendingToolApproval');
       resolveApproval('p32', 'rejected');
@@ -311,8 +320,7 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     await writeFile(outside, 'original\n');
     const executor = new ToolExecutor();
     const pending = executor.execute({ id: 'p32b', name: 'run_command', input: { command: `echo replaced > "${outside}"`, escalateSandbox: true } }, context('full_access_local'));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(takeParkedToolCall('p32b')?.name).toBe('run_command');
+    expect((await parkedCall('p32b'))?.name).toBe('run_command');
     expect(await readFile(outside, 'utf8')).toBe('original\n');
     const { resolveApproval } = await import('../pendingToolApproval');
     resolveApproval('p32b', 'rejected');
@@ -323,8 +331,7 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
   it('asks for approval before running outside the sandbox below full access', async () => {
     const executor = new ToolExecutor();
     const pending = executor.execute({ id: 'w4', name: 'run_command', input: { command: `echo x > "${outside}"`, escalateSandbox: true } }, context('auto_safe_tools'));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const parked = takeParkedToolCall('w4');
+    const parked = await parkedCall('w4');
     expect(parked?.name).toBe('run_command');
     expect(await exists(outside)).toBe(false);
     // Rejecting ends the wait; nothing ran.
@@ -341,8 +348,7 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     const asked: Array<{ type: string; reason?: string }> = [];
     const ctx = { ...context('auto_safe_tools'), emitRuntime: async (type: string, payload?: { reason?: string }) => { asked.push({ type, reason: payload?.reason }); } } as unknown as CodeAgentContext;
     const pending = new ToolExecutor().execute({ id: 'q4', name: 'run_command', input: { command: `echo x > "${outside}"` } }, ctx);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(takeParkedToolCall('q4')?.name).toBe('run_command');
+    expect((await parkedCall('q4'))?.name).toBe('run_command');
     const { resolveApproval } = await import('../pendingToolApproval');
     resolveApproval('q4', 'approved');
     const result = await pending;
@@ -356,8 +362,7 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
   it('still runs an approved command that stays inside the project in the sandbox', async () => {
     const ctx = context('approval_required');
     const pending = new ToolExecutor().execute({ id: 'q4b', name: 'run_command', input: { command: 'echo hi > inside.txt' } }, ctx);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(takeParkedToolCall('q4b')?.name).toBe('run_command');
+    expect((await parkedCall('q4b'))?.name).toBe('run_command');
     const { resolveApproval } = await import('../pendingToolApproval');
     resolveApproval('q4b', 'approved');
     const result = await pending;

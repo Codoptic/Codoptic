@@ -214,6 +214,7 @@ export class CodeAgentLoop {
     this.overBudgetTurns = 0;
     this.noEditCompletionQuestioned = false;
     this.constitutionSeeded = false;
+    this.replyLimitNoted = false;
     this.messages.push({ role: 'system', content: systemPrompt });
     this.messages.push({ role: 'user', content: userPrompt });
   }
@@ -260,6 +261,7 @@ export class CodeAgentLoop {
    */
   private async drive(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.seedConstitution(opts.constitution);
+    this.noteReplyLimit(opts);
     this.turnsSynced = opts.budget.turnsUsed;
     this.runStartedAt = Date.now();
     this.wallSyncedAt = this.runStartedAt;
@@ -415,6 +417,33 @@ export class CodeAgentLoop {
     const note = this.refused.footnote(summary);
     return note ? `${summary}\n\n${note}` : summary;
   }
+  /**
+   * The size to write a long file in, per reply, under a gateway deadline: half of what the budget holds (about 3 bytes
+   * a token), since models overshoot a stated size and a reply cut at the limit is lost whole (re-bench sys7: three
+   * sections of 7,767 tokens cut off against a 36 KB hint). Undefined without a deadline, or when it is no smaller than
+   * create_files' usual size.
+   */
+  private partSizeKb(opts: CodeAgentLoopOptions): number | undefined {
+    const cap = this.deadlineOutputCap(opts);
+    if (!cap) return undefined;
+    const kb = Math.max(8, Math.min(CREATE_FILES_PART_KB, Math.floor((cap * 3) / 2 / 1024 / 4) * 4));
+    return kb < CREATE_FILES_PART_KB ? kb : undefined;
+  }
+
+  /**
+   * Says once, in the system message, how much one reply can carry under a gateway deadline. The create_files description
+   * said it too, and the model still sent the whole spec in one reply twice, each cut off and lost (re-bench sys8).
+   */
+  private noteReplyLimit(opts: CodeAgentLoopOptions): void {
+    if (this.replyLimitNoted) return;
+    const kb = this.partSizeKb(opts);
+    const system = this.messages.find((message) => message.role === 'system');
+    if (!kb || !system || typeof system.content !== 'string') return;
+    system.content += `\n\nReply size on this connection: the gateway ends a reply after about four minutes, and a reply cut off there is lost whole, tool calls included. Keep each reply under about ${kb} KB of file content. Write a longer file in parts, one part per reply: create_files with the first part, then create_files with append: true for each further part.`;
+    this.replyLimitNoted = true;
+  }
+  private replyLimitNoted = false;
+
   /** Output speed of recent long replies, in tokens a second: what a reply can carry before a gateway deadline. */
   private outputRates: number[] = [];
   /** Halved each time a reply ran into the gateway deadline, so the next one is asked to stop well inside it. */
@@ -779,7 +808,7 @@ export class CodeAgentLoop {
         if (last?.role === 'user' && last.content.startsWith(CUT_OFF_NOTE_START)) this.messages.pop();
         this.messages.push({
           role: 'user',
-          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, write it in parts: create_files with the first part (at most about 40 KB), then create_files with append: true for each further part. Otherwise, keep the next reply shorter.`,
+          content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a long file, write it in parts, one part per reply: create_files with the first part (at most about ${this.partSizeKb(opts) ?? 40} KB), then create_files with append: true for each further part. Otherwise, keep the next reply shorter.`,
         });
         this.cutOffNotes += 1;
         if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
@@ -1307,12 +1336,8 @@ export class CodeAgentLoop {
     if (ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
     const specs = codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
     // Under a gateway deadline a reply carries less than the usual 60 KB, so create_files says how much it can carry.
-    const cap = this.deadlineOutputCap(opts);
-    if (!cap) return specs;
-    // Half of what the budget holds (about 3 bytes a token): models overshoot a stated size, and a reply cut at the limit
-    // is lost whole (re-bench sys7: three sections of 7,767 tokens cut off against a 36 KB hint).
-    const partKb = Math.max(8, Math.min(CREATE_FILES_PART_KB, Math.floor((cap * 3) / 2 / 1024 / 4) * 4));
-    if (partKb >= CREATE_FILES_PART_KB) return specs;
+    const partKb = this.partSizeKb(opts);
+    if (!partKb) return specs;
     return specs.map((spec) =>
       spec.name === 'create_files' ? { ...spec, description: spec.description.replace(`(over about ${CREATE_FILES_PART_KB} KB)`, `(over about ${partKb} KB on this connection, which ends a reply after a few minutes)`) } : spec,
     );
