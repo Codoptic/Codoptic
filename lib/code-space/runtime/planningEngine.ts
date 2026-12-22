@@ -87,14 +87,15 @@ function filesByGroup(files: ContextGraphFile[]): Record<string, ContextGraphFil
   return groups;
 }
 
+/**
+ * The plan's action line: the request in its own words. It was chosen from keywords, so "Update the address form
+ * labels" read as "Implement the requested behavior" ("add" in "address") and any mention of "agent" turned the plan
+ * into an upgrade of this app's own workflow (keyword-gate audit #8).
+ */
 function summarizeAction(prompt: string): string {
-  const lower = prompt.toLowerCase();
-  if (/workflow|planning|agentic|agent|code\s*space|cursor|codex|claude\s*code/.test(lower)) return 'Upgrade the Code Space agent workflow so planning, context recall, execution, validation, repair, and verdicts are evidence-first and auditable.';
-  if (/disable|turn off|remove|bypass/.test(lower)) return 'Disable or bypass only the requested functionality while keeping the rest of the application path intact.';
-  if (/fix|bug|error|traceback|exception|fail/.test(lower)) return 'Fix the reported failure at the smallest responsible implementation surface.';
-  if (/refactor|cleanup|simplify/.test(lower)) return 'Refactor the relevant implementation path without changing unrelated behavior.';
-  if (/add|implement|support|enable/.test(lower)) return 'Implement the requested behavior in the smallest coherent set of files.';
-  return 'Apply the requested change using the selected repository evidence and avoid unrelated architecture work.';
+  const first = prompt.replace(/\s+/g, ' ').trim();
+  const clipped = first.length > 240 ? `${first.slice(0, 239).trimEnd()}…` : first;
+  return clipped ? `Do what was asked: ${clipped}` : 'Apply the requested change using the selected repository evidence.';
 }
 
 function buildFilePlan(file: ContextGraphFile, prompt: string): string {
@@ -153,15 +154,11 @@ function milestoneLines(files: ContextGraphFile[], validationCommands: TerminalC
   ];
 }
 
-function newFileDirectoryLines(prompt: string): string[] {
-  const lower = prompt.toLowerCase();
-  if (/\b(new file|new files|create file|create files|folder|directory|scratch|from scratch|scaffold|build (an?|the)? ?(app|project|site|tool)|generate (an?|the)? ?(app|project|site|tool))\b/.test(lower)) {
-    return [
-      '- Code mode must create a concrete manifest before editing: list every new file/directory, its purpose, and whether it uses `create_files` or `create_directory`.',
-      '- Use `create_files` for source/config/test/doc scaffold files and `create_directory` only for intentionally empty directories.',
-    ];
-  }
-  return ['- No new files/directories planned unless implementation-time evidence proves one is required.'];
+/** One rule for new files, whatever the request's wording (keyword-gate audit #8). */
+function newFileDirectoryLines(_prompt: string): string[] {
+  return [
+    '- Any new file or directory is listed first, with its purpose, and made with `create_files` (or `create_directory` for one meant to stay empty).',
+  ];
 }
 
 export class PlanningEngine {
@@ -275,8 +272,7 @@ export function sanitizePlanMarkdown(content: string): string {
       if (skippingHiddenSection) continue;
     }
     if (skippingHiddenSection) continue;
-    if (/^[-*]?\s*Status\s*:\s*(ready|needs_recall|needs_review|verified|failed|cancelled)\b/i.test(trimmed)) continue;
-    if (/^[-*]?\s*(Approach\s+\d+|Approach\s+[A-Z])\b/i.test(trimmed)) continue;
+    // Lines of the model's own prose are kept: "Approach B: …" lines were deleted unreported (keyword-gate audit #9).
     kept.push(line);
   }
 

@@ -91,14 +91,20 @@ describe('PL-2: a plan is marked ready only with inspected files and a named val
   // Positive case: a plan with inspected files and a named command still becomes ready, so the gate does not block good plans.
   it('PL-2: a plan that reads files and names a command is ready', () => {
     expect(
-      recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.'), inspectedFiles: ['a.ts'], status: 'ready' }),
+      recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.'), inspectedFiles: ['a.ts'], validationCommands: ['npx vitest run a.test.ts'], status: 'ready' }),
     ).toBe('ready');
+  });
+
+  // The commands come from the field, not from tool names in the prose (keyword-gate audit #6).
+  it('takes the commands from validationCommands, whatever the prose says', () => {
+    expect(recordPlan({ planMarkdown: planSections("Run the project's own test script."), inspectedFiles: ['a.ts'], validationCommands: ['./run-tests'] })).toBe('ready');
+    expect(recordPlan({ planMarkdown: planSections('Open the node list page and check the Go button.'), inspectedFiles: ['a.ts'] })).toBe('needs_review');
   });
 
   // Bug: a Validation Plan with no runnable command still reached "ready".
   it('PL-2: a plan whose Validation Plan names no command is recorded for review, not ready', () => {
     expect(
-      recordPlan({ planMarkdown: planSections('Look over the diff by hand.'), inspectedFiles: ['a.ts'], status: 'ready' }),
+      recordPlan({ planMarkdown: planSections('Look over the diff by hand.'), inspectedFiles: ['a.ts'], validationCommands: [], status: 'ready' }),
     ).toBe('needs_review');
   });
 
@@ -114,7 +120,7 @@ describe('a plan that leaves inspectedFiles out is judged by the files the run r
   // Pilot P09: the first call omitted inspectedFiles, was recorded "for review", and the agent wrote the whole plan again. The run
   // already knows which files it read, so an omitted list is filled from that, and an explicit empty list still means none.
   it('is ready when files were read and the list is omitted', () => {
-    expect(recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.') }, ['a.ts', 'b.ts'])).toBe('ready');
+    expect(recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.'), validationCommands: ['npx vitest run a.test.ts'] }, ['a.ts', 'b.ts'])).toBe('ready');
   });
   it('is not ready when nothing was read, however the list is given', () => {
     expect(recordPlan({ planMarkdown: planSections('Run `npx vitest run a.test.ts`.') }, [])).toBe('needs_review');

@@ -220,6 +220,8 @@ export async function editFile(
   // Models often name the file once at the top ({path, edits: [{search, replace}]}) or send a single
   // edit flat ({path, search, replace}). Both are clear about the target: take the top-level path for
   // any edit without one, and treat a flat call as a one-edit list (bench: the same call refused 3 times).
+  // New files named like throwaway checks: written, with a note in the result (see looksLikeScratchFile).
+  const scratchLike: string[] = [];
   const topPath = str(call.input.path) || str(call.input.file_path);
   const flat =
     !Array.isArray(call.input.edits) && typeof call.input.search === 'string' && typeof call.input.replace === 'string'
@@ -313,18 +315,18 @@ export async function editFile(
     ) {
       return { content: `Write allowlist rejected ${filePath}.`, isError: true, recoverable: true };
     }
-    // A throwaway check (verify-subtract.ts at the root) goes under .agent/scratch/, not into the project as a change.
-    // The name is only a hint, so the notice is given once: writing the same path again keeps the file where it is
-    // (the notice used to promise that a reason would do, and refused the path every time).
+    // A new file named like a throwaway check (verify-subtract.ts at the root) is written, and the result says where
+    // such a check belongs. It used to be refused unless the request held its exact name, so "a root script called
+    // verify-tax" cost a turn (keyword-gate audit #4); the name is a hint, not a reason to refuse.
     if (
       edits.some((edit) => normalizeContextPath(edit.path) === filePath && edit.search === '') &&
       !(ctx.scratchNoticed ??= new Set()).has(filePath) &&
-      looksLikeScratchFile(filePath, ctx.userRequest) &&
+      looksLikeScratchFile(filePath) &&
       !ctx.proposedLedger.has(filePath) &&
       !(await workspaceFileExists(ctx.root, filePath))
     ) {
       ctx.scratchNoticed.add(filePath);
-      return { content: scratchFileMessage(filePath), isError: true, recoverable: true };
+      scratchLike.push(filePath);
     }
     const proposed = ctx.proposedLedger.get(filePath);
     if (proposed) {
@@ -733,8 +735,9 @@ export async function editFile(
   const allNotes = [...formatNotes, ...typeNotes, ...languageNotes, ...lintNotes];
   const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
   const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
+  const scratchBlock = scratchLike.filter((file) => applied.includes(file)).map(scratchFileMessage).join('\n');
   return {
-    content: syntaxBlock + clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
+    content: (scratchBlock ? `${scratchBlock}\n\n` : '') + syntaxBlock + clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
   };
 }
 

@@ -209,12 +209,14 @@ export function writePlanArtifactTool(
   const inspectedFiles = Array.isArray(call.input.inspectedFiles)
     ? call.input.inspectedFiles.filter((file): file is string => typeof file === 'string')
     : Array.from(ctx.readFiles ?? []).slice(0, 200);
-  // A plan is ready only when the agent names the files it read and its validation section names a
-  // command. Without either it is recorded for review, not verified (audit: a plan written before any
-  // read, or with no command, reached "verified").
-  const validationBody = (planMarkdown.split(/^## /m).find((part) => /^Validation/i.test(part)) ?? '').split('\n').slice(1).join('\n');
-  const namesCommand = /`[^`\n]+`|\b(npm|pnpm|yarn|npx|pytest|python3?|node|go|cargo|make|tsc|vitest|eslint|gradle|mvn)\b/i.test(validationBody);
-  const ready = call.input.status !== 'needs_review' && inspectedFiles.length > 0 && namesCommand;
+  // A plan is ready only when the agent names the files it read and the commands that will check the change, as
+  // fields. Without either it is recorded for review, not verified (audit: a plan written before any read, or with no
+  // command, reached "verified"). The commands were read from the validation section's words against a list of tool
+  // names, so "run the project's test script" failed and "open the node list page" passed (keyword-gate audit #6).
+  const validationCommands = Array.isArray(call.input.validationCommands)
+    ? call.input.validationCommands.filter((command): command is string => typeof command === 'string' && command.trim().length > 0)
+    : [];
+  const ready = call.input.status !== 'needs_review' && inspectedFiles.length > 0 && validationCommands.length > 0;
   ctx.planArtifactRequest = {
     planMarkdown,
     summary: str(call.input.summary) || 'Implementation plan ready.',
@@ -222,7 +224,7 @@ export function writePlanArtifactTool(
     status: ready ? 'ready' : 'needs_review',
   };
   if (!ready)
-    return { content: 'Plan artifact recorded for review. To mark it ready, list the files you read in inspectedFiles and name a runnable command in "## Validation Plan". Stop now — do not call any more tools.' };
+    return { content: 'Plan artifact recorded for review. To mark it ready, list the files you read in inspectedFiles and the commands that will check the change in validationCommands. Stop now — do not call any more tools.' };
   return { content: 'Plan artifact recorded. Stop now — do not call any more tools.' };
 }
 

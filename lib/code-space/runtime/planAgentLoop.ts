@@ -63,9 +63,10 @@ const PLAN_TERMINAL_TOOL_SPECS: ToolSpec[] = [
         planMarkdown: { type: 'string' },
         summary: { type: 'string' },
         inspectedFiles: { type: 'array', items: { type: 'string' } },
+        validationCommands: { type: 'array', items: { type: 'string' }, description: 'The exact commands Code mode will run to check the change (tests, build, type check), as written in the plan\'s validation section.' },
         status: { type: 'string', enum: ['ready', 'needs_review'] },
       },
-      required: ['planMarkdown', 'summary'],
+      required: ['planMarkdown', 'summary', 'validationCommands'],
     },
   },
 ];

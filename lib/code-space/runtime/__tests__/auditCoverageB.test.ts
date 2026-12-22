@@ -362,7 +362,7 @@ describe('PL-1: a plan with no files read is not marked ready', () => {
 
   it('PL-1: the same plan is ready once it names the files it read', () => {
     const ctx = { runId: 'run-pl1b' } as unknown as CodeAgentContext;
-    writePlanArtifactTool({} as unknown as ToolHost, { id: 'p', name: 'write_plan_artifact', input: { planMarkdown: planWithValidation, inspectedFiles: ['src.ts'] } }, ctx);
+    writePlanArtifactTool({} as unknown as ToolHost, { id: 'p', name: 'write_plan_artifact', input: { planMarkdown: planWithValidation, inspectedFiles: ['src.ts'], validationCommands: ['npx vitest run'] } }, ctx);
     expect(ctx.planArtifactRequest?.status).toBe('ready');
   });
 });

@@ -544,7 +544,7 @@ describe('AgentRuntime workflow contracts', () => {
     expect(content).toContain('create_directory');
   });
 
-  it('sanitizes hidden status and approach menu sections from model-authored plans', () => {
+  it('drops hidden sections by their heading, and keeps the model\'s own lines elsewhere (keyword-gate audit #9)', () => {
     const content = sanitizePlanMarkdown([
       '# Plan',
       '',
@@ -562,7 +562,7 @@ describe('AgentRuntime workflow contracts', () => {
 
     expect(content).toContain('## Summary');
     expect(content).toContain('## Implementation Milestones');
-    expect(content).not.toContain('Status: ready');
+    expect(content).toContain('- Status: ready');
     expect(content).not.toContain('Candidate Approaches');
     expect(content).not.toContain('Approach 1');
   });

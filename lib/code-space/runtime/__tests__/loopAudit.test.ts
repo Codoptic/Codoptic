@@ -148,14 +148,18 @@ describe('advisory helpers (audit GM-3)', () => {
     });
     expect(verdict.blockers.join(' ')).not.toMatch(/Subagent\(s\) reported failure/);
   });
-  it('still blocks when an advisory helper failed for another reason', () => {
+  it('blocks on a helper that writes, and names an advisory one that did not finish whatever its summary says (keyword-gate audit #2)', () => {
     const verdict = new Supervisor().reconcile({
       ledgerSize: 2,
       coherence: [],
       validationRuns: [passingRun],
       unresolvedEditFailures: '',
-      subagentResults: [{ role: 'test-writer', summary: 'the tests fail', success: false, toolCalls: 3, advisory: true }],
+      subagentResults: [
+        { role: 'test-writer', summary: 'the tests fail', success: false, toolCalls: 3 },
+        { role: 'explorer', summary: 'Found a race in the write path; the fallback lock is unavailable.', success: false, toolCalls: 3, advisory: true },
+      ],
     });
-    expect(verdict.blockers.join(' ')).toMatch(/Subagent\(s\) reported failure: test-writer/);
+    expect(verdict.blockers.join(' ')).toMatch(/Subagent\(s\) reported failure: test-writer\./);
+    expect(verdict.summary).toMatch(/Read-only helper\(s\) did not finish: explorer\./);
   });
 });

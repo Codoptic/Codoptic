@@ -99,9 +99,9 @@ export function assessContextSufficiency(input: {
     warnings.push(`High-priority evidence was truncated: ${file.path}`);
     recommendedRecall.unshift(file.path);
   }
-  if (!hasExplicit && /(?:^|\s)@[\w./-]+/.test(prompt)) {
-    warnings.push('The request @-mentions a file or folder, but none was selected as evidence.');
-  }
+  // An @-mention is resolved against the repository's files when the context graph is built (contextGraphEngine): one
+  // that names a file is explicit evidence. Matching "@word" in the request again only flagged non-files such as
+  // @types/node, and the warning forced recall turns (keyword-gate audit #3).
 
   const score = Math.max(0, Math.min(100,
     (files.length >= 8 ? 24 : files.length * 3) +

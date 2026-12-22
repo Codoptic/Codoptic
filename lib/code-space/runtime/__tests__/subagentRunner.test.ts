@@ -147,9 +147,10 @@ describe('SubagentRunner', () => {
     const completed = runtimeEvents.find((event) => event.type === 'subagent.completed');
 
     expect(result.success).toBe(false);
-    expect(result.summary).toBe('Docs reader could only inspect the repo; it could not make changes in this run. No files were changed.');
+    // The helper's own words, not a canned message chosen from them (keyword-gate audit #1).
+    expect(result.summary).toBe('Docs reader reported: Reviewed the approved plan, but this run is constrained to suggest-only review and source edits are blocked. No source files were modified.');
     expect(completed?.payload).toMatchObject({ summary: result.summary });
-    expect(JSON.stringify(completed?.payload)).not.toMatch(/success=false|summary=|suggest-only review/);
+    expect(JSON.stringify(completed?.payload)).not.toMatch(/success=false|summary=/);
   });
 });
 

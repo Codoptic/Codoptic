@@ -72,22 +72,20 @@ describe('looksLikeScratchFile', () => {
     }
   });
 
-  it('never flags a file the person named in the request', () => {
-    expect(looksLikeScratchFile('verify-email.ts', 'Create verify-email.ts that exports verifyEmail()')).toBe(false);
-    expect(looksLikeScratchFile('verify-email.ts', 'Add email verification')).toBe(true);
-  });
 });
 
 describe('create_files and throwaway checks', () => {
-  it('refuses a scratch script in the project tree, writes nothing, and says where it goes', async () => {
+  it('writes a script named like a throwaway check, and says where such a check belongs (keyword-gate audit #4)', async () => {
     const events: AgentSSEEvent[] = [];
     const ctx = makeContext(events, 'Add an exported subtract(a, b) function to math.ts, next to add.');
     const result = await new ToolExecutor().execute(createFiles([{ path: 'verify-subtract.ts', content: "import { subtract } from './math';\nconsole.log(subtract(7, 3));\n" }]), ctx);
-    expect(result.isError).toBe(true);
-    expect(result.content).toMatch(/throwaway check/);
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toMatch(/verify-subtract\.ts is written, and its name reads like a throwaway check/);
     expect(result.content).toContain('.agent/scratch/verify-subtract.ts');
-    expect(await exists('verify-subtract.ts')).toBe(false);
-    expect(events.some((event) => event.type === 'file_applied')).toBe(false);
+    expect(await exists('verify-subtract.ts')).toBe(true);
+    // Said once per path: writing it again says nothing more.
+    const again = await new ToolExecutor().execute(createFiles([{ path: 'verify-subtract.ts', content: 'console.log(1);\n' }]), ctx);
+    expect(again.content).not.toMatch(/throwaway check/);
   });
 
   it('writes a check under .agent/scratch/ to disk without making it a project change, and the run deletes it', async () => {
@@ -112,18 +110,6 @@ describe('create_files and throwaway checks', () => {
     expect(result.isError).not.toBe(true);
     expect(await exists('.agent/scratch/neg.mjs')).toBe(true);
     expect(ctx.proposedFiles.size).toBe(0);
-  });
-
-  it('keeps a scratch-like file the agent writes again after the notice: the name is a hint, not a rule', async () => {
-    const events: AgentSSEEvent[] = [];
-    const ctx = makeContext(events, 'Add a debug panel to the app.');
-    const executor = new ToolExecutor();
-    const file = [{ path: 'debug-panel.ts', content: 'export const debugPanel = () => null;\n' }];
-    expect((await executor.execute(createFiles(file), ctx)).content).toMatch(/write it again to the same path and it is kept/);
-    expect(await exists('debug-panel.ts')).toBe(false);
-    const again = await executor.execute(createFiles(file), ctx);
-    expect(again.isError).not.toBe(true);
-    expect(ctx.ledger.has('debug-panel.ts')).toBe(true);
   });
 
   it('still creates a scratch-like file the person asked for by name, as a normal change', async () => {

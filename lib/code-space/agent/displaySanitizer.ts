@@ -11,21 +11,9 @@ export function sanitizeAgentDisplayText(text: string | undefined | null): strin
   const completionSummary = extractAttemptCompletionSummary(normalized);
   if (completionSummary) return sanitizeAgentDisplayText(completionSummary);
 
-  if (/\bspawn\b[\s\S]*\benoent\b/i.test(normalized) || /\bcommands?\b[\s\S]*\b(spawn|execute|start)[\s\S]*\benoent\b/i.test(normalized)) {
-    return appendNoFilesChanged('The run is blocked because commands cannot start in this workspace.', normalized);
-  }
-
-  if (
-    /\b(workspace|environment|command runner|execution layer)\b[\s\S]*\b(unable|cannot|can't|nonfunctional|broken|blocked)\b[\s\S]*\b(spawn|execute|run commands?)\b/i.test(normalized) ||
-    /\bunable to spawn any command\b/i.test(normalized)
-  ) {
-    return appendNoFilesChanged('The run is blocked because commands cannot start in this workspace.', normalized);
-  }
-
-  if (/\badvisory-only\b|\bsuggest-only\b|\bsource edits are blocked\b|\bprohibited from editing files\b|\bno edit pipeline was available\b/i.test(normalized)) {
-    return appendNoFilesChanged('The helper could only inspect the repo; it could not make changes in this run.', normalized);
-  }
-
+  // The model's own words are shown, not replaced by a canned message chosen from them (keyword-gate audit #1: "Fixed
+  // the broken workspace panel, so the run can now execute commands" was shown as "commands cannot start"). Whether a
+  // command could start is in the tool results, and the verdict says so.
   let cleaned = normalized
     .replace(/\battempt_completion\s*\(([^)]*)\)/gi, (_match, args: string) => extractSummaryFromArgs(args) || 'Completion recorded.')
     .replace(/\bsuccess\s*=\s*(?:true|false)\b/gi, '')
@@ -47,9 +35,6 @@ export function sanitizeAgentDetailText(text: string | undefined | null): string
 export function agentDisplayDedupeKey(text: string): string {
   const cleaned = sanitizeAgentDisplayText(text).toLowerCase();
   if (!cleaned) return '';
-  if (/commands cannot start in this workspace/.test(cleaned)) return 'blocked:command-spawn';
-  if (/could only inspect the repo/.test(cleaned)) return 'blocked:advisory-only';
-  if (/no files were changed/.test(cleaned)) return 'blocked:no-files-changed';
   return cleaned.replace(/`[^`]+`/g, '`path`').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
 }
 
@@ -81,18 +66,8 @@ function normalizeSubagentFailure(text: string): string | null {
   const role = humanizeRole(match[1] ?? 'helper');
   const detail = match[2] ?? '';
   const unwrappedDetail = extractAttemptCompletionSummary(detail) || detail;
-  if (/\badvisory-only\b|\bsuggest-only\b|\bsource edits are blocked\b|\bprohibited from editing files\b|\bno edit pipeline was available\b/i.test(unwrappedDetail)) {
-    return appendNoFilesChanged(`${role} could only inspect the repo; it could not make changes in this run.`, unwrappedDetail);
-  }
-  if (/\bspawn\b[\s\S]*\benoent\b/i.test(unwrappedDetail)) {
-    return appendNoFilesChanged(`${role} was blocked because commands cannot start in this workspace.`, unwrappedDetail);
-  }
   const cleanDetail = sanitizeAgentDisplayText(unwrappedDetail);
   return cleanDetail ? `${role} reported: ${cleanDetail}` : `${role} could not complete its helper task.`;
-}
-
-function appendNoFilesChanged(lead: string, source: string): string {
-  return /\bno (?:source )?files? (?:were )?(?:modified|changed)\b/i.test(source) ? `${lead} No files were changed.` : lead;
 }
 
 function stripVerboseSections(text: string): string {

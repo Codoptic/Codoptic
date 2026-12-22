@@ -29,28 +29,25 @@ const KEPT_FOLDER = /(?:^|\/)(?:tests?|__tests__|spec|specs|e2e|scripts|bin|tool
 /**
  * A new file that reads as a throwaway check: at the repository root, a script whose name starts with verify,
  * check, scratch, tmp, try, debug, repro and the like; anywhere else, one named scratch, tmp or temp. Never a file
- * in a tests or scripts folder, and never a file the person named in the request, whatever it is called.
+ * in a tests or scripts folder. Only a hint: the file is written and the result says where such a check belongs.
  */
-export function looksLikeScratchFile(filePath: string, userRequest = ''): boolean {
+export function looksLikeScratchFile(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, '/').replace(/^\.\//, '');
   if (isAgentScratchPath(normalized) || normalized.startsWith('.agent/')) return false;
   if (!SCRIPT_EXTENSION.test(normalized) || KEPT_FOLDER.test(normalized)) return false;
-  const base = path.posix.basename(normalized);
-  const stem = base.replace(SCRIPT_EXTENSION, '');
+  const stem = path.posix.basename(normalized).replace(SCRIPT_EXTENSION, '');
   const atRoot = !normalized.includes('/');
-  if (!(atRoot ? ROOT_SCRATCH_STEM : SCRATCH_STEM).test(stem) && !SCRATCH_SUFFIX.test(stem)) return false;
-  const request = userRequest.toLowerCase();
-  return !(request.includes(base.toLowerCase()) || request.includes(normalized.toLowerCase()));
+  return (atRoot ? ROOT_SCRATCH_STEM : SCRATCH_STEM).test(stem) || SCRATCH_SUFFIX.test(stem);
 }
 
 /** The tool result for a refused scratch file: where to put it instead, and how to keep a check that should last. */
 export function scratchFileMessage(filePath: string): string {
   const base = path.posix.basename(filePath.replace(/\\/g, '/'));
   return (
-    `${filePath} looks like a throwaway check, and it would be left in the project as a change. Nothing was written. ` +
-    `Write it under ${AGENT_SCRATCH_DIR}/ instead (for example ${AGENT_SCRATCH_DIR}/${base}): files there can import the project, ` +
-    'are not shown as project changes, and are deleted when the run ends. A check that should stay belongs in the project\'s test files, as a real test. ' +
-    'If this file belongs in the project (the person asked for it, or it is part of what you are building), write it again to the same path and it is kept.'
+    `${filePath} is written, and its name reads like a throwaway check, which would stay in the project as a change. ` +
+    `If it is one, move it under ${AGENT_SCRATCH_DIR}/ (for example ${AGENT_SCRATCH_DIR}/${base}): files there can import the project, ` +
+    'are not shown as project changes, and are deleted when the run ends; a check that should stay belongs in the project\'s test files, as a real test. ' +
+    'If it is part of what was asked for, leave it where it is.'
   );
 }
 

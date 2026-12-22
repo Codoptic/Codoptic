@@ -1878,23 +1878,15 @@ export async function buildCodeSeedMessage(
   ].join('\n');
 }
 
-export function selectEvidenceFiles(context: ContextGraphResult, prompt: string, limit = 24): ContextGraphResult['files'] {
-  const lowerPrompt = prompt.toLowerCase();
-  const isCodeSpacePageWork = /\bcode\s*space\b/.test(lowerPrompt) && /\b(page|workspace|sidebar|editor|diff|patch|accept|reject|changes?)\b/.test(lowerPrompt);
-  const isAgentCapabilityWork = /\b(agent|tool|grep|shell|terminal|context|evidence|explor|self[-\s]?explor|analy[sz]e?|harness|workflow|patch|planner|runtime|apply|edit)\b/.test(lowerPrompt);
-
+export function selectEvidenceFiles(context: ContextGraphResult, _prompt: string, limit = 24): ContextGraphResult['files'] {
+  // Ranked by the context graph's own score (which already weighs what the request names) and by structure: what the
+  // person attached or has open, project rules, config and tests. The weights used to key on request words ("code
+  // space", "apply", "edit") and on this repository's own folder names, which helps no other project and moved the
+  // runtime's files ahead on "rename the Apply coupon button" (keyword-gate audit #7).
   const weighted = context.files.map((file, originalIndex) => {
     const lowerPath = file.path.toLowerCase();
     let weight = file.score;
     if (file.reasons.some((reason) => reason === 'explicit_file' || reason === 'explicit_folder' || reason === 'open_tab' || reason === 'current_editor')) weight += 1000;
-    if (isCodeSpacePageWork && /^components\/code-space\//.test(lowerPath)) weight += 500;
-    if (isCodeSpacePageWork && /components\/code-space\/(codespaceworkspace|agentpanel)/i.test(file.path)) weight += 450;
-    if (isCodeSpacePageWork && /components\/code-space\/__tests__/.test(lowerPath)) weight += 260;
-    if (isCodeSpacePageWork && lowerPath === 'app/page.tsx') weight += 220;
-    if (isCodeSpacePageWork && /patch|diff|terminal|toolregistry|agentruntime|permissionmanager/.test(lowerPath)) weight += 120;
-    if (isAgentCapabilityWork && /lib\/code-space\/runtime\/(agentruntime|contextgraphengine|toolregistry|terminalpolicy|permissionmanager|terminalrunner|workflowpolicy)/.test(lowerPath)) weight += 360;
-    if (isAgentCapabilityWork && /app\/api\/code-space\/(agent|terminal)/.test(lowerPath)) weight += 300;
-    if (/(workflowpolicy|planningengine|codeagentloop|repairloop|validationrunner)/.test(lowerPath)) weight += 220;
     if (/(__tests__|\.test\.|\.spec\.)/.test(lowerPath)) weight += 80;
     if (file.reasons.includes('project_rule')) weight += 180;
     if (file.reasons.includes('package_config')) weight += 80;

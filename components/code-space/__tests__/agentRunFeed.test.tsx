@@ -107,7 +107,7 @@ describe('agentRunFeed', () => {
 
     expect(feed).toHaveLength(1);
     expect(feed[0]?.title).toBe('Docs reader needs attention');
-    expect(feed[0]?.detail).toBe('Docs reader could only inspect the repo; it could not make changes in this run.');
+    expect(feed[0]?.detail).toBe('Docs reader reported: This docs-reader run is prohibited from editing files, so no source changes were made.');
     expect(`${feed[0]?.title} ${feed[0]?.detail}`).not.toMatch(/attempt_completion|success=false|summary=/);
   });
 

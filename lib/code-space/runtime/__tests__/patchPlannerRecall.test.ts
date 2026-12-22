@@ -1,40 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import { selectEvidenceFiles } from '../codeAgentLoop';
 
+const file = (filePath: string, score: number, reasons: string[] = ['route_runtime_surface']) => ({
+  path: filePath,
+  content: `// ${filePath}`,
+  truncated: false,
+  mode: 'full' as const,
+  lineCount: 1,
+  score,
+  reasons,
+  reasonDetails: [],
+  summary: filePath,
+  symbols: [],
+});
+
 describe('code agent evidence ranking', () => {
-  it('balances evidence so Code Space UI files are not crowded out by runtime files', () => {
+  // Keyword-gate audit #7: the weights keyed on request words and on this repository's own folder names.
+  it('puts what the person attached or has open first, then follows the context graph score, whatever the request says', () => {
     const files = [
+      file('lib/code-space/runtime/agentRuntime.ts', 100),
+      file('lib/code-space/runtime/toolRegistry.ts', 90),
+      file('src/pricing/CouponButton.tsx', 80),
+      file('src/pricing/Pricing.tsx', 70, ['explicit_file']),
+      file('package.json', 10, ['package_config']),
+    ];
+    const pick = (prompt: string) =>
+      selectEvidenceFiles({ files, selectedFiles: files.map((item) => item.path) } as never, prompt, 3).map((item: { path: string }) => item.path);
+    expect(pick('On the pricing page, rename the Apply coupon button and edit its tooltip.')).toEqual([
+      'src/pricing/Pricing.tsx',
       'lib/code-space/runtime/agentRuntime.ts',
       'lib/code-space/runtime/toolRegistry.ts',
-      'lib/code-space/runtime/patchReview.ts',
-      'lib/code-space/runtime/permissionManager.ts',
-      'lib/code-space/runtime/terminalPolicy.ts',
-      'lib/code-space/runtime/validationRunner.ts',
-      'components/code-space/CodeSpaceWorkspace.tsx',
-      'components/code-space/AgentPanel.tsx',
-      'components/code-space/__tests__/AgentPanel.test.tsx',
-      'app/page.tsx',
-    ].map((filePath, index) => ({
-      path: filePath,
-      content: `// ${filePath}`,
-      truncated: false,
-      mode: 'full' as const,
-      lineCount: 1,
-      score: 100 - index,
-      reasons: filePath.startsWith('components/code-space') ? ['ui_surface' as const] : ['route_runtime_surface' as const],
-      reasonDetails: [],
-      summary: filePath,
-      symbols: [],
-    }));
-
-    const selected = selectEvidenceFiles(
-      { files, selectedFiles: files.map((file) => file.path) } as never,
-      'Review the Code Space page and make changed files open in the editor diff before accept or reject.',
-      6,
-    ).map((file: { path: string }) => file.path);
-
-    expect(selected).toContain('components/code-space/CodeSpaceWorkspace.tsx');
-    expect(selected).toContain('components/code-space/AgentPanel.tsx');
-    expect(selected).toContain('components/code-space/__tests__/AgentPanel.test.tsx');
+    ]);
+    expect(pick('Review the Code Space agent runtime tools.')).toEqual(pick('On the pricing page, rename the Apply coupon button.'));
   });
 });

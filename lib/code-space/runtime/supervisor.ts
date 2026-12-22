@@ -79,7 +79,11 @@ export class Supervisor {
       blockers.push('Unresolved edit_file failures remain on at least one file.');
     }
 
-    const failedSubagents = (input.subagentResults ?? []).filter((result) => !result.success && !isNonBlockingAdvisoryFailure(result));
+    // A read-only helper only advises: what it found went back to the agent, and the critic's recorded verdict is the
+    // review gate. Its failure is named in the notes, never read from the wording of its summary (keyword-gate audit #2:
+    // "the fallback lock is unavailable" made a real finding non-blocking).
+    const failedSubagents = (input.subagentResults ?? []).filter((result) => !result.success && !result.advisory);
+    const unfinishedAdvisors = (input.subagentResults ?? []).filter((result) => !result.success && result.advisory).map((result) => result.role);
     if (input.reviewUnavailable) {
       blockers.push(`Independent review did not return a verdict (${input.reviewUnavailable}); review the change before relying on it.`);
     }
@@ -114,6 +118,7 @@ export class Supervisor {
     const status: SupervisorVerdict['status'] = blockers.length ? 'needs_review' : 'verified';
     const notes = [
       ...(input.documentationOnly ? ['Only documentation changed, so no build, test or lint applies.'] : []),
+      ...(unfinishedAdvisors.length ? [`Read-only helper(s) did not finish: ${Array.from(new Set(unfinishedAdvisors)).join(', ')}.`] : []),
       ...(preExisting.length ? [`Already failing before this run, unchanged by it: ${preExisting.join(', ')}.`] : []),
     ];
     return {
@@ -126,11 +131,4 @@ export class Supervisor {
           : [...blockers, ...notes].join(' '),
     };
   }
-}
-
-function isNonBlockingAdvisoryFailure(result: SubagentResult): boolean {
-  if (!result.advisory) return false;
-  // A helper that hit its turn or tool budget is non-blocking by its structured stop reason (audit GM-3).
-  if (result.limitReached) return true;
-  return /maximum number of agent turns|tool budget|subagent failed; continuing|not a git repository|not git-managed|policy[- ]blocked|read[- ]only|do not edit|cannot modify|forbids tool execution|requires explicit approval|unavailable|not installed|missing optional/i.test(result.summary);
 }

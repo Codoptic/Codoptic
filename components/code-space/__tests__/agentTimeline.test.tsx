@@ -235,7 +235,7 @@ describe('buildAgentTimeline', () => {
     expect(details?.lines[2]?.status).toBe('running');
   });
 
-  it('cleans repeated blocked-run catch-up messages into one plain blocker', () => {
+  it('shows blocked-run messages in the model\'s own words, without tool-call syntax (keyword-gate audit #1)', () => {
     const session = createSession();
     session.toolCalls = [];
     session.verificationResults = [];
@@ -273,11 +273,10 @@ describe('buildAgentTimeline', () => {
     const items = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] });
     const text = items.map((item) => ('content' in item ? item.content : 'text' in item ? item.text : '')).join('\n');
 
-    expect(text).toContain('The run is blocked because commands cannot start in this workspace. No files were changed.');
-    expect(text).toContain('Refactorer could only inspect the repo; it could not make changes in this run.');
+    expect(text).toContain('Read the approved plan, but validation was blocked because npm run typecheck failed');
+    expect(text).toContain('Refactorer reported: Reviewed the current workspace evidence');
     expect(text).not.toMatch(/attempt_completion|success=false|summary=/);
-    expect((text.match(/commands cannot start in this workspace/g) ?? [])).toHaveLength(1);
-    expect((text.match(/No files were changed/g) ?? [])).toHaveLength(1);
+    expect(text).not.toMatch(/commands cannot start in this workspace/);
   });
 });
 

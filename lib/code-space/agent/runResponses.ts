@@ -147,10 +147,9 @@ export function tightenAgentSummary(summary: string | undefined | null): string 
 
 function normalizeSummary(summary?: string, proposedOnly = false): string | null {
   const tightened = tightenAgentSummary(summary);
+  // Kept whatever its first word: a summary starting "Done" or naming missing evidence was dropped, and with it the
+  // blocker it went on to state (keyword-gate audit #5).
   if (!tightened) return null;
-  if (/^done\b/i.test(tightened)) return null;
-  if (/^plan ready\b/i.test(tightened)) return null;
-  if (/\b(unable to produce|cannot produce|could not produce|insufficient evidence|not enough evidence|no reviewable code patch was produced)\b/i.test(tightened)) return null;
   let normalized = tightened.slice(0, 240);
   if (proposedOnly) {
     normalized = normalized
