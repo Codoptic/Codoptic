@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { failureLines, isDocumentationOnlyChange, markPreExistingFailures, sameFailureAsBaseline } from '../validationBaseline';
+import { changedOnlyDocumentation, failureLines, isDocumentationOnlyChange, markPreExistingFailures, recoverInterruptedBaseline, sameFailureAsBaseline } from '../validationBaseline';
 import type { LedgerEntry } from '../tools/context';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { ValidationRunResult } from '../validationRunner';
@@ -24,6 +25,7 @@ describe('isDocumentationOnlyChange', () => {
     expect(isDocumentationOnlyChange(['SPEC.md', 'src/a.ts'])).toBe(false);
     expect(isDocumentationOnlyChange(['package.json'])).toBe(false);
     expect(isDocumentationOnlyChange(['docs/page.mdx'])).toBe(false);
+    expect(isDocumentationOnlyChange(['requirements.txt'])).toBe(false);
     expect(isDocumentationOnlyChange([])).toBe(false);
   });
 });
@@ -40,7 +42,15 @@ describe('sameFailureAsBaseline', () => {
     expect(sameFailureAsBaseline(result('failed', env), result('passed', 'ok'))).toBe(false);
   });
   it('ignores lines that report no failure', () => {
-    expect(failureLines('✓ adds numbers\nBuilt in 3.2s\n✗ subtracts')).toEqual(new Set(['✗ subtracts']));
+    expect([...failureLines('✓ adds numbers\nBuilt in 3.2s\n✗ subtracts').keys()]).toEqual(['✗ subtracts']);
+  });
+  it('is false for output with no recognisable failure line, such as a hang', () => {
+    expect(sameFailureAsBaseline(result('failed', 'Killed'), result('failed', env))).toBe(false);
+  });
+  it('counts repeats: a second copy of an old error is a new failure', () => {
+    const before = 'a.ts\n  10:5  error  Unexpected any';
+    const after = 'a.ts\n  10:5  error  Unexpected any\nb.ts\n  40:3  error  Unexpected any';
+    expect(sameFailureAsBaseline(result('failed', after), result('failed', before))).toBe(false);
   });
 });
 
@@ -88,18 +98,68 @@ describe('markPreExistingFailures', () => {
     expect(out[0]!.preExisting).toBeUndefined();
   });
 
-  it('does not overwrite a file someone changed while the baseline ran', async () => {
+  it('restores the run\'s version over a file a check rewrote, and keeps the rewritten one aside', async () => {
     await markPreExistingFailures({
       root,
       results: [result('failed', 'Error: x')],
       commands: [build],
       ledger: ledger(),
       runCommand: async () => {
-        await writeFile(path.join(root, 'a.ts'), 'edited by the user\n', 'utf8');
+        await writeFile(path.join(root, 'a.ts'), 'formatted\n', 'utf8');
         return result('failed', 'Error: x');
       },
     });
-    expect(await readFile(path.join(root, 'a.ts'), 'utf8')).toBe('edited by the user\n');
+    expect(await readFile(path.join(root, 'a.ts'), 'utf8')).toBe('after\n');
+    expect(await readFile(path.join(root, '.agent/baseline/set-aside/a.ts'), 'utf8')).toBe('formatted\n');
+    expect(existsSync(path.join(root, '.agent/baseline/restore.json'))).toBe(false);
+  });
+
+  it('keeps the original results when taking the baseline throws', async () => {
+    const out = await markPreExistingFailures({
+      root, results: [result('failed', 'Error: x')], commands: [build], ledger: ledger(),
+      runCommand: async () => { throw new Error('spawn failed'); },
+    });
+    expect(out[0]).toMatchObject({ status: 'failed' });
+    expect(await readFile(path.join(root, 'a.ts'), 'utf8')).toBe('after\n');
+  });
+
+  it('replays an interrupted baseline: the run\'s edits come back after a crash', async () => {
+    let crashedWith = '';
+    await markPreExistingFailures({
+      root, results: [result('failed', 'Error: x')], commands: [build], ledger: ledger(),
+      runCommand: async () => {
+        crashedWith = await readFile(path.join(root, '.agent/baseline/restore.json'), 'utf8');
+        return result('failed', 'Error: x');
+      },
+    });
+    // Simulate the crash: originals on disk, journal still present.
+    await writeFile(path.join(root, 'a.ts'), 'before\n', 'utf8');
+    await rm(path.join(root, 'new.ts'));
+    await mkdir(path.join(root, '.agent/baseline'), { recursive: true });
+    await writeFile(path.join(root, '.agent/baseline/restore.json'), crashedWith, 'utf8');
+    expect(await recoverInterruptedBaseline(root)).toBe(2);
+    expect(await readFile(path.join(root, 'a.ts'), 'utf8')).toBe('after\n');
+    expect(await readFile(path.join(root, 'new.ts'), 'utf8')).toBe('created\n');
+  });
+
+  it('never writes through a symlink that leaves the repository', async () => {
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'outside-'));
+    await writeFile(path.join(outside, 'secret.ts'), 'outside\n', 'utf8');
+    await symlink(outside, path.join(root, 'link'));
+    const entries = new Map<string, LedgerEntry>([['link/secret.ts', { beforeContent: 'clobbered\n', afterContent: 'outside\n', deleted: false, existedBefore: true }]]);
+    await markPreExistingFailures({ root, results: [result('failed', 'Error: x')], commands: [build], ledger: entries, runCommand: async () => result('failed', 'Error: x') });
+    expect(await readFile(path.join(outside, 'secret.ts'), 'utf8')).toBe('outside\n');
+    await rm(outside, { recursive: true, force: true });
+  });
+
+  it('takes no baseline when the run changed files outside its ledger (through the shell)', async () => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: root });
+    await writeFile(path.join(root, 'package.json'), '{}\n', 'utf8');
+    let calls = 0;
+    const out = await markPreExistingFailures({ root, results: [result('failed', 'Error: x')], commands: [build], ledger: ledger(), runCommand: async () => (calls++, result('failed', 'Error: x')) });
+    expect(calls).toBe(0);
+    expect(out[0]).toMatchObject({ status: 'failed' });
   });
 
   it('runs each baseline once per run', async () => {
@@ -110,6 +170,24 @@ describe('markPreExistingFailures', () => {
     await once();
     await once();
     expect(calls).toBe(1);
+  });
+});
+
+describe('changedOnlyDocumentation', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'docs-only-'));
+    execFileSync('git', ['init', '-q'], { cwd: root });
+  });
+  afterEach(async () => rm(root, { recursive: true, force: true }));
+  it('is true when the ledger and git both show only prose', async () => {
+    await writeFile(path.join(root, 'SPEC.md'), '# x\n', 'utf8');
+    expect(await changedOnlyDocumentation(root, ['SPEC.md'])).toBe(true);
+  });
+  it('is false when git shows a code change the ledger does not have', async () => {
+    await writeFile(path.join(root, 'SPEC.md'), '# x\n', 'utf8');
+    await writeFile(path.join(root, 'package.json'), '{}\n', 'utf8');
+    expect(await changedOnlyDocumentation(root, ['SPEC.md'])).toBe(false);
   });
 });
 

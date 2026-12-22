@@ -114,7 +114,9 @@ export class Supervisor {
       blockers.push(
         syntaxOnly
           ? 'Only a syntax check ran (no test or build command was detected or it did not run), so behaviour is not verified.'
-          : 'No test or build command was detected, so the change is not verified by a check.',
+          : preExisting.length
+            ? 'No check passed: the checks that ran were already failing before this run, so the change is not verified by a check.'
+            : 'No test or build command was detected, so the change is not verified by a check.',
       );
     }
     const status: SupervisorVerdict['status'] = blockers.length ? 'needs_review' : 'verified';

@@ -41,7 +41,7 @@ afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true });
 });
 
-async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall = true): Promise<{ users: string[]; summary: string | undefined; calls: number }> {
+async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall = true): Promise<{ users: string[]; summary: string | undefined; calls: number; success: boolean }> {
   await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
   let call = 0;
   mockedTurn.mockImplementation(async () => turn(script[Math.min(call++, script.length - 1)]!));
@@ -55,7 +55,7 @@ async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall 
   loop.seed('System contract.', 'Task: build a CLI');
   const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: 'build a CLI', requireCompletionCall });
   const users = loop.messages.filter((message) => message.role === 'user').map((message) => message.content);
-  return { users, summary: result.summary, calls: call };
+  return { users, summary: result.summary, calls: call, success: result.success };
 }
 
 const TURNED_BACK = /Your reply called no tool, so nothing was done/;
@@ -87,6 +87,8 @@ describe('a reply that calls no tool, when the run must finish through attempt_c
     expect(users.filter((text) => TURNED_BACK.test(text))).toHaveLength(2);
     expect(calls).toBe(4);
     expect(summary).toMatch(/Let me write/);
+    // It never called attempt_completion, so the run did not succeed (a narrated promise is not a finished task).
+    expect((await run([list, narrate, narrate, narrate])).success).toBe(false);
   });
 
   it('resets the count once a tool runs', async () => {

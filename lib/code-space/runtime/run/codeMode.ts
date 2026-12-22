@@ -31,6 +31,7 @@ import { TerminalRunner } from '../terminalRunner';
 import { TodoBoard } from '../todoBoard';
 import { runFolderName } from '../runFolderName';
 import { removeScratchFiles } from '../agentScratch';
+import { recoverInterruptedBaseline } from '../validationBaseline';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadUserHooks } from '../userHooks';
 import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
@@ -83,6 +84,9 @@ export async function finishCode(...args: CodeRunArgs) {
   // dropped, so the user knows the next message will not continue this conversation (audit CL-3).
   const emitRuntime = args[7];
   const userMessageCount = request.messages.filter((message) => message.role === 'user').length;
+  // A baseline interrupted by a crash or a kill left the original files in place: put the last run's edits back first.
+  const recovered = await recoverInterruptedBaseline(root).catch(() => 0);
+  if (recovered) await emitRuntime('checkpoint.restored', { reason: 'interrupted validation baseline', files: recovered }).catch(() => undefined);
   try {
     await runCode(holder, ...args);
   } finally {

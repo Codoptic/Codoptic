@@ -673,8 +673,9 @@ export class CodeAgentLoop {
         }
         return {
           completed: false,
-          // A reply with no text and no tool call is not a finished answer.
-          success: turn.stopReason === 'end_turn' && Boolean(turn.text.trim()),
+          // A reply with no text and no tool call is not a finished answer; nor is one that ends a run which must finish
+          // through attempt_completion (it was sent back twice and still called no tool).
+          success: turn.stopReason === 'end_turn' && Boolean(turn.text.trim()) && !opts.requireCompletionCall,
           summary: turn.text ? this.withRefusedNote(turn.text) : 'The model ended its turn without calling a tool or producing a summary.',
           stopReason: 'provider_end',
         };

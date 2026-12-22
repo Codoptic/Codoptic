@@ -20,7 +20,7 @@ import { getCodeSpaceStore } from '../serverStore';
 import { type FileCheckpoint } from '../checkpointManager';
 import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
-import { isDocumentationOnlyChange, markPreExistingFailures } from '../validationBaseline';
+import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
 import { buildCleanCriticPrompt, CRITIC_MAX_TURNS, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
@@ -157,7 +157,7 @@ export async function runValidationPhase(
   // Step 2: run validation progressively (syntax → typecheck → lint → test → e2e → build). A change to prose or images
   // alone cannot pass or fail a build, test or lint, so nothing runs: on re-bench round 1 a SPEC.md-only run was sent to
   // repair a build it never touched.
-  const documentationOnly = isDocumentationOnlyChange(Array.from(ctx.ledger.keys()));
+  const documentationOnly = await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()));
   if (documentationOnly) await emitRuntime('validation.completed', { command: 'checks', status: 'skipped', reason: 'only documentation changed' });
   let validationRuns = documentationOnly
     ? []
