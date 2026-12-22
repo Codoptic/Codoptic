@@ -31,6 +31,12 @@ export interface FallbackLink {
 
 const BREAKER_MS = 45_000;
 /**
+ * The longest a model is benched. Each failure in a row doubles the time out (45 s, 90 s, 3 min ... 15 min), and a call
+ * that succeeds clears it: a helper model failing all evening (groq gpt-oss-120b answering 502) was tried again every
+ * 45 s, each try a failed request before the call moved on (re-bench sys8).
+ */
+const BREAKER_MAX_MS = 15 * 60_000;
+/**
  * until: when the primary is tried again. kind says what tripped it, which decides what the next turns use:
  * - stall: no data came, so the same model is likely to stall on the fallback too; use the fast model.
  * - unavailable: the gateway refused this model (retired, degraded upstream, no eligible upstream); use the
@@ -38,7 +44,7 @@ const BREAKER_MS = 45_000;
  * - other: the provider as a whole failed; the fallback gets the same model.
  */
 type TripKind = 'stall' | 'unavailable' | 'other';
-const breaker = new Map<string, { until: number; kind: TripKind }>();
+const breaker = new Map<string, { until: number; kind: TripKind; strikes: number }>();
 
 export function resetFallbackBreakers(): void {
   breaker.clear();
@@ -128,10 +134,19 @@ export class FallbackProvider implements Provider {
 
   private trip(err: unknown, model: string): { reason: string; kind: TripKind } {
     const kind: TripKind = isStall(err) ? 'stall' : isModelUnavailable(err) && this.rescueFor(model) ? 'unavailable' : 'other';
-    breaker.set(this.breakerKey(model), { until: Date.now() + BREAKER_MS, kind });
+    const key = this.breakerKey(model);
+    const previous = breaker.get(key);
+    // Failures in a row: one long after the last time out ended starts the count again.
+    const strikes = previous && Date.now() - previous.until < BREAKER_MAX_MS ? previous.strikes + 1 : 1;
+    breaker.set(key, { until: Date.now() + Math.min(BREAKER_MS * 2 ** (strikes - 1), BREAKER_MAX_MS), kind, strikes });
     const reason = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
     this.onFallback?.({ from: this.primary.provider.id, to: kind === 'unavailable' ? this.primary.provider.id : this.fallback.provider.id, reason });
     return { reason, kind };
+  }
+
+  /** The model answered on the primary: its count of failures in a row is cleared. */
+  private recovered(model: string): void {
+    breaker.delete(this.breakerKey(model));
   }
 
   /** A primary failure that a different model or the fallback provider could fix. */
@@ -168,6 +183,7 @@ export class FallbackProvider implements Provider {
           if (event.type !== 'status') emitted = true;
           yield event;
         }
+        this.recovered(params.model);
         return;
       } catch (err) {
         if (emitted || !this.recoverable(err, params.model)) throw err;
@@ -194,6 +210,7 @@ export class FallbackProvider implements Provider {
             if (event.type !== 'status') emitted = true;
             yield event;
           }
+          this.recovered(target);
           return;
         } catch (err) {
           if (emitted || !isFallbackWorthy(err)) throw err;
@@ -210,7 +227,9 @@ export class FallbackProvider implements Provider {
     let target = this.nextModel(this.benchedAs(model), model);
     if (!this.primaryOpen(model)) {
       try {
-        return await fn(this.primary, model);
+        const result = await fn(this.primary, model);
+        this.recovered(model);
+        return result;
       } catch (err) {
         if (!this.recoverable(err, model)) throw err;
         target = this.nextModel(this.trip(err, model).kind, model);
@@ -218,7 +237,9 @@ export class FallbackProvider implements Provider {
     }
     if (target !== model && !this.primaryOpen(target)) {
       try {
-        return await fn(this.primary, target);
+        const result = await fn(this.primary, target);
+        this.recovered(target);
+        return result;
       } catch (err) {
         if (!isFallbackWorthy(err)) throw err;
         this.trip(err, target);

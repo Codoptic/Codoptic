@@ -206,3 +206,42 @@ describe('a refusal inside a stream', () => {
     expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'ok' } });
   });
 });
+
+describe('the breaker backs off a model that keeps failing (re-bench sys8: a 502-ing helper retried every 45 s)', () => {
+  it('doubles the time out after each failure in a row, and a success clears it', async () => {
+    vi.useFakeTimers();
+    try {
+      const outage = () => Object.assign(new Error('502 bad gateway'), { status: 502 });
+      let primaryUp = false;
+      const primaryCalls: number[] = [];
+      const provider = new FallbackProvider(
+        { provider: stub('freerouter', { chat: async () => { primaryCalls.push(Date.now()); if (!primaryUp) throw outage(); return 'primary'; } }), mapModel: (m) => m },
+        { provider: stub('nvidia', { chat: async () => 'fallback' }), mapModel: (m) => m },
+      );
+      const ask = () => provider.chat({ model: 'm', messages: [{ role: 'user', content: 'hi' }] });
+      const start = Date.now();
+      expect(await ask()).toBe('fallback'); // strike 1: benched 45 s
+      vi.setSystemTime(start + 44_000);
+      await ask();
+      expect(primaryCalls).toHaveLength(1);
+      vi.setSystemTime(start + 46_000);
+      await ask(); // strike 2: benched 90 s
+      expect(primaryCalls).toHaveLength(2);
+      vi.setSystemTime(start + 46_000 + 89_000);
+      await ask();
+      expect(primaryCalls).toHaveLength(2);
+      vi.setSystemTime(start + 46_000 + 91_000);
+      primaryUp = true;
+      expect(await ask()).toBe('primary');
+      // Cleared: the next failure benches it for 45 s again, not 180 s.
+      primaryUp = false;
+      const again = Date.now();
+      await ask();
+      vi.setSystemTime(again + 46_000);
+      await ask();
+      expect(primaryCalls).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
