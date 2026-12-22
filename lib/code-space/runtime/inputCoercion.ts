@@ -18,7 +18,7 @@ function wanted(type: string | string[] | undefined): string[] {
  * complete value (a stray "," or ">") is dropped. Text that is cut off, or has an unescaped quote inside a string, is not
  * guessed at: it stays an error for the tool to report. Returns undefined when nothing parses.
  */
-export function parseLooseJson(text: string): unknown {
+export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}): unknown {
   const attempt = (candidate: string): { value: unknown } | { at: number } | null => {
     try {
       return { value: JSON.parse(candidate) };
@@ -33,8 +33,10 @@ export function parseLooseJson(text: string): unknown {
     const first = attempt(candidate);
     if (first && 'value' in first) return first.value;
     // An array whose every element is complete but whose closing ']' never came (re-bench sys7: an 11,780-character
-    // "files" string that ended '..."}'). Nothing inside an element is guessed: only a lone open array is closed.
-    if (unclosedOuterArray(candidate)) {
+    // "files" string that ended '..."}', in a reply that finished normally). Nothing inside an element is guessed: only a
+    // lone open array is closed, and never in a reply cut off at the output limit, where the missing ']' may stand for
+    // elements that never arrived.
+    if (opts.closeArray !== false && unclosedOuterArray(candidate)) {
       const closed = attempt(`${candidate}]`);
       if (closed && 'value' in closed) return closed.value;
     }
@@ -79,7 +81,7 @@ function safeMessage(candidate: string): string {
   }
 }
 
-export function coerceToolInput(input: Record<string, unknown> | undefined, schema: Schema): Record<string, unknown> {
+export function coerceToolInput(input: Record<string, unknown> | undefined, schema: Schema, opts: { cutOff?: boolean } = {}): Record<string, unknown> {
   if (!input || typeof input !== 'object' || !schema?.properties) return input ?? {};
   let changed = false;
   const next: Record<string, unknown> = { ...input };
@@ -91,7 +93,7 @@ export function coerceToolInput(input: Record<string, unknown> | undefined, sche
     if (types.includes('array') || types.includes('object')) {
       if (!/^[[{]/.test(text)) continue;
       // Not valid even after the repairs in parseLooseJson: left for the tool to report.
-      const parsed = parseLooseJson(text);
+      const parsed = parseLooseJson(text, { closeArray: !opts.cutOff });
       const isArray = Array.isArray(parsed);
       if ((isArray && types.includes('array')) || (!isArray && parsed && typeof parsed === 'object' && types.includes('object'))) {
         next[key] = parsed;

@@ -134,4 +134,10 @@ describe('coerceToolInput closes an array that lacks only its final bracket (re-
     const text = '[{"path": "a.js", "content": "const re = /[{]/;\\nconst a = [1, 2;"}';
     expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'a.js', content: 'const re = /[{]/;\nconst a = [1, 2;' }] });
   });
+
+  it('closes nothing in a reply cut off at the output limit, where elements may be missing', () => {
+    const text = '[{"path": "a.ts", "content": "x"}, {"path": "b.ts", "content": "y"}';
+    expect(coerceToolInput({ files: text }, schema, { cutOff: true })).toEqual({ files: text });
+    expect(coerceToolInput({ files: text }, schema)).toEqual({ files: [{ path: 'a.ts', content: 'x' }, { path: 'b.ts', content: 'y' }] });
+  });
 });

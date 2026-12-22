@@ -808,9 +808,10 @@ function draftRefusal(ctx: CodeAgentContext, diagnostics: Array<{ path: string; 
 }
 
 /**
- * Syntax errors in files just written that were not there when the run began. Each is recorded as an edit failure, which
- * holds completion until a later write makes the file parse; the report leads the tool result. Measured against the
- * run's starting content, so a second edit to a file the run broke still reports it.
+ * Syntax errors in files just written that were not there when the run began. Each is recorded as an edit failure (kept
+ * until a later write to the file), and the report leads the tool result. Completion is held by the loop's own check,
+ * which re-reads every changed file from disk (unparsedChangedFiles). Measured against the run's starting content, so
+ * a second edit to a file the run broke still reports it.
  */
 function writtenSyntaxReport(ctx: CodeAgentContext, previews: Array<{ path: string; afterContent: string; beforeContent: string; beforeExists?: boolean }>): string {
   const diagnostics = previews.flatMap((preview) => {

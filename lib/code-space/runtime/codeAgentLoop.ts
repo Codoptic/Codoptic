@@ -129,10 +129,10 @@ const TODO_REMINDER_EVERY_TURNS = 10;
  * comes from the full catalogue, not only the tools shown this turn: helper agents call on-demand
  * tools (create_files) that still run, and their arguments need the same repair.
  */
-function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string): ToolCall {
+function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cutOff = false): ToolCall {
   const mapped = mapForeignToolCall(rawCall.name, rawCall.input ?? {});
   const schema = (tools.find((tool) => tool.name === mapped.name) ?? CODE_MODE_TOOL_SPECS.find((tool) => tool.name === mapped.name))?.inputSchema;
-  return { ...rawCall, name: mapped.name, input: rebaseToolPaths(coerceToolInput(mapped.input, schema as never), root) };
+  return { ...rawCall, name: mapped.name, input: rebaseToolPaths(coerceToolInput(mapped.input, schema as never, { cutOff }), root) };
 }
 
 /**
@@ -669,13 +669,15 @@ export class CodeAgentLoop {
         try {
           turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
         } catch (err) {
-          const deadlineMs = REPLY_DEADLINE_MS[opts.session.id];
-          if (deadlineMs && Date.now() - attemptStartedAt >= deadlineMs * 0.9) this.deadlineScale = Math.max(0.25, this.deadlineScale / 2);
           if (preempt.signal.aborted && !opts.signal?.aborted) {
             preempted = true;
             break;
           }
           learnContextWindow(opts.session.model, err);
+          // A reply that ran into the gateway deadline (not one the person or a steer cut short, which returned above
+          // or aborted the signal) halves the next reply's budget.
+          const deadlineMs = REPLY_DEADLINE_MS[opts.session.id];
+          if (deadlineMs && !turnSignal.aborted && Date.now() - attemptStartedAt >= deadlineMs * 0.9) this.deadlineScale = Math.max(0.25, this.deadlineScale / 2);
           if (!isReduciblePromptError(err)) {
             const waitMs = transientTurnWait(err, this.transientTurnRetries);
             if (waitMs === undefined || turnSignal.aborted) throw err;
@@ -729,6 +731,8 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      // A long reply that ended on its own inside the budget earns half the cut back, so one overrun does not shrink the rest of the run.
+      if (this.deadlineScale < 1 && turn.stopReason !== 'max_tokens' && (turn.usage?.completionTokens ?? 0) >= 1000) this.deadlineScale = Math.min(1, this.deadlineScale * 2);
       const writtenTokens = turn.usage?.completionTokens ?? 0;
       if (writtenTokens >= 1000 && this.lastAttemptMs > 0) this.outputRates = [...this.outputRates, writtenTokens / (this.lastAttemptMs / 1000)].slice(-4);
       // One line per model turn: how long it took, how long before its first output, and its size. Without it a long gap between two
@@ -962,7 +966,7 @@ export class CodeAgentLoop {
         // A file write cut off at the output limit keeps the complete lines that arrived (cutOffWrite.ts).
         const salvage = truncated ? salvageCutOffWrite(rawCall) : null;
         // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
-        const call = prepareToolCall(salvage ? { ...rawCall, input: salvage.input } : rawCall, tools, ctx.root);
+        const call = prepareToolCall(salvage ? { ...rawCall, input: salvage.input } : rawCall, tools, ctx.root, truncated);
         // M6: nothing runs after an accepted completion or a pause in the same turn.
         if (paused || completion) {
           toolResults.push({ toolCallId: call.id, content: `Not run: the run ${completion ? 'completed' : 'paused for the user'} before this call.`, isError: true });
