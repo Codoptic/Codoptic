@@ -1,0 +1,93 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ToolCall } from '@/lib/agent/providers';
+import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+
+// Re-bench sys3b: the model wrote services/images.js with `cat > file <<EOF` and the file never reached the ledger, so the
+// reviewer, the checkpoint and the validation baseline did not see it.
+
+let tmpDir: string;
+
+beforeEach(async () => {
+  tmpDir = await mkdtemp(path.join(os.tmpdir(), 'shell-changes-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: tmpDir });
+  git('init', '-q');
+  git('config', 'user.email', 'bench@example.invalid');
+  git('config', 'user.name', 'bench');
+  await writeFile(path.join(tmpDir, 'kept.js'), 'module.exports = 1;\n');
+  await writeFile(path.join(tmpDir, '.gitignore'), 'ignored/\n');
+  git('add', '.');
+  git('commit', '-qm', 'start');
+});
+
+afterEach(async () => {
+  await rm(tmpDir, { recursive: true, force: true });
+});
+
+function makeContext(): CodeAgentContext {
+  return {
+    root: tmpDir,
+    runId: 'run-shell',
+    projectId: 'proj-shell',
+    sessionId: 'sess-shell',
+    autonomy: 'full_access_local',
+    emit: () => {},
+    emitRuntime: async () => {},
+    ledger: new Map(),
+    proposedFiles: new Set(),
+    proposedLedger: new Map(),
+    editFailures: new Map(),
+    readFiles: new Set(['kept.js']),
+    artifacts: new Map(),
+    checkpoints: [],
+    registry: createDefaultToolRegistry(),
+    permission: new PermissionManager(),
+    terminal: new TerminalRunner(),
+    userRequest: 'Build it.',
+    scratchFiles: new Set(),
+  };
+}
+
+const run = (command: string): ToolCall => ({ id: 'cmd-1', name: 'run_command', input: { command } });
+
+describe('files a shell command changes', () => {
+  it('join the change record with their earlier text, and the model is told', async () => {
+    const ctx = makeContext();
+    const result = await new ToolExecutor().execute(run("printf 'const a = 1;\\n' > made.js && printf 'module.exports = 2;\\n' > kept.js"), ctx);
+    expect(result.isError).toBeFalsy();
+    expect(ctx.ledger.get('made.js')).toEqual({ beforeContent: '', afterContent: 'const a = 1;\n', deleted: false, existedBefore: false });
+    expect(ctx.ledger.get('kept.js')).toEqual({ beforeContent: 'module.exports = 1;\n', afterContent: 'module.exports = 2;\n', deleted: false, existedBefore: true });
+    expect(result.content).toMatch(/this command changed kept\.js, made\.js; recorded as changes of this run/);
+  });
+
+  it('keep the before-state of a file the run already changed, and record a deletion', async () => {
+    const ctx = makeContext();
+    const executor = new ToolExecutor();
+    await executor.execute({ id: 'e1', name: 'edit_file', input: { edits: [{ path: 'kept.js', search: 'module.exports = 1;', replace: 'module.exports = 3;', reason: 'x' }] } }, ctx);
+    await executor.execute(run("printf 'module.exports = 4;\\n' > kept.js"), ctx);
+    expect(ctx.ledger.get('kept.js')?.beforeContent).toBe('module.exports = 1;\n');
+    expect(ctx.ledger.get('kept.js')?.afterContent).toBe('module.exports = 4;\n');
+    await executor.execute(run('rm kept.js'), ctx);
+    expect(ctx.ledger.get('kept.js')).toMatchObject({ beforeContent: 'module.exports = 1;\n', deleted: true, existedBefore: true });
+  });
+
+  it('record nothing for a command that changes nothing, or writes only ignored files', async () => {
+    const ctx = makeContext();
+    const result = await new ToolExecutor().execute(run('mkdir -p ignored && echo x > ignored/out.txt && cat kept.js'), ctx);
+    expect(ctx.ledger.size).toBe(0);
+    expect(result.content).not.toMatch(/this command changed/);
+  });
+
+  it('leave alone a file that was already changed before the command and that the command did not touch', async () => {
+    await writeFile(path.join(tmpDir, 'kept.js'), 'module.exports = 9;\n');
+    const ctx = makeContext();
+    await new ToolExecutor().execute(run("printf 'x\\n' > other.txt"), ctx);
+    expect(Array.from(ctx.ledger.keys())).toEqual(['other.txt']);
+  });
+});

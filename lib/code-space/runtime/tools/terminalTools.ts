@@ -1,4 +1,5 @@
 import { ensureRunTempDir } from '../runTempDir';
+import { recordShellChanges, snapshotBeforeShell } from '../shellChanges';
 import { formatSandboxDenied, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -295,12 +296,15 @@ export async function runCommand(
       await ctx.emitRuntime('terminal.output', { command: line, stream, chunk, toolCallId: call.id });
     },
   });
+  // Files the command writes join the change record (review, checkpoint, baseline) as an edit_file write does.
+  const shellSnapshot = ctx.autonomy === 'suggest_only' ? null : await snapshotBeforeShell(ctx);
   let ran;
   try {
     ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, protectProject: ctx.autonomy !== 'full_access_local', ...(tempDir ? { tempDir } : {}) });
   } finally {
     live.finish();
   }
+  const shellChanged = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : [];
   const { output: cleaned, cwd: endCwd } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';
@@ -342,7 +346,7 @@ export async function runCommand(
     ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person approves it, except at full access when it only creates something outside the project. Otherwise change it to write inside the project.`
     : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed',
     recoverable:
@@ -351,6 +355,10 @@ export async function runCommand(
     command: result.command,
     artifactId: artifact.artifactId,
   };
+}
+
+function formatChanged(files: string[]): string {
+  return files.length <= 8 ? files.join(', ') : `${files.slice(0, 8).join(', ')} and ${files.length - 8} more`;
 }
 
 /** Remove the trailer's line from the output and return the directory it reported. */

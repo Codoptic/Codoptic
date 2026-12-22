@@ -1,0 +1,112 @@
+import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { safeReadTextFile } from './repoMap';
+import { isAgentScratchPath } from './agentScratch';
+import type { CodeAgentContext } from './tools/context';
+
+const execFileAsync = promisify(execFile);
+
+/** More changed files than this before a command (a generated tree, a fresh clone with no commit): not tracked. */
+const MAX_TRACKED_PATHS = 400;
+
+/**
+ * Files a shell command changed, found with git, so they join the run's change record like an edit_file write.
+ *
+ * Re-bench sys3b: after three refused writes the model wrote services/images.js with `cat > file <<EOF`. The file was
+ * missing from the ledger, so the reviewer, the checkpoint, the validation baseline and the list of changed files never
+ * saw it. Now the dirty files are read before the command and git is asked again after it: what differs is recorded,
+ * with the text from before the command (or from HEAD, for a file that was clean) as its before-state.
+ */
+export interface ShellSnapshot {
+  /** Repository-relative prefix of the project root ('' at the top of the repository). */
+  prefix: string;
+  /** Changed files before the command, by project-relative path: their text, or null when missing, binary or too large. */
+  dirty: Map<string, string | null>;
+}
+
+async function git(root: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', args, { cwd: root, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+/** Project-relative paths git sees as changed or untracked under the root (ignored files are left out). */
+async function changedPaths(root: string, prefix: string): Promise<string[] | null> {
+  const stdout = await git(root, ['status', '--porcelain=v1', '-uall', '-z', '--', '.']);
+  if (stdout === null) return null;
+  const entries = stdout.split('\0').filter(Boolean);
+  const paths: string[] = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    const status = entry.slice(0, 2);
+    const repoPath = entry.slice(3);
+    if (repoPath.startsWith(prefix)) paths.push(repoPath.slice(prefix.length));
+    // A rename or copy is followed by its source path, which counts as changed too (it is gone).
+    if (status.includes('R') || status.includes('C')) {
+      const source = entries[index + 1];
+      if (source?.startsWith(prefix)) paths.push(source.slice(prefix.length));
+      index += 1;
+    }
+  }
+  return paths.filter((file) => file && !file.endsWith('/'));
+}
+
+function tracked(file: string): boolean {
+  return !isAgentScratchPath(file) && !file.startsWith('.agent/') && !file.startsWith('.codoptic');
+}
+
+/** Taken before a foreground command; null outside a git repository or when too much is already changed. */
+export async function snapshotBeforeShell(ctx: CodeAgentContext): Promise<ShellSnapshot | null> {
+  const prefix = (await git(ctx.root, ['rev-parse', '--show-prefix']))?.trim();
+  if (prefix === undefined) return null;
+  const paths = await changedPaths(ctx.root, prefix);
+  if (!paths || paths.length > MAX_TRACKED_PATHS) return null;
+  const dirty = new Map<string, string | null>();
+  for (const file of paths) if (tracked(file)) dirty.set(file, await safeReadTextFile(ctx.root, file));
+  return { prefix, dirty };
+}
+
+async function exists(root: string, file: string): Promise<boolean> {
+  return fs.stat(path.join(root, file)).then(() => true, () => false);
+}
+
+/** The committed text of a file that was clean before the command; null when it is not committed. */
+async function committedText(root: string, prefix: string, file: string): Promise<string | null> {
+  return git(root, ['show', `HEAD:${prefix}${file}`]);
+}
+
+/**
+ * Records in the ledger every file the command changed, and returns their paths. A file the ledger already holds keeps
+ * its before-state from earlier in the run. Binary and oversized files are left out, as the edit tools leave them.
+ */
+export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<string[]> {
+  const after = await changedPaths(ctx.root, before.prefix);
+  if (!after || after.length > MAX_TRACKED_PATHS) return [];
+  const candidates = new Set([...after, ...before.dirty.keys()].filter(tracked));
+  const recorded: string[] = [];
+  for (const file of candidates) {
+    const now = await safeReadTextFile(ctx.root, file);
+    const present = now !== null || (await exists(ctx.root, file));
+    // Binary, oversized or a secret: not something the ledger can hold.
+    if (now === null && present) continue;
+    const wasDirty = before.dirty.has(file);
+    const previous = wasDirty ? before.dirty.get(file)! : await committedText(ctx.root, before.prefix, file);
+    if (wasDirty && previous === null && present) continue;
+    if ((now ?? null) === previous) continue;
+    const existing = ctx.ledger.get(file);
+    ctx.ledger.set(file, {
+      beforeContent: existing ? existing.beforeContent : previous ?? '',
+      afterContent: now ?? '',
+      deleted: !present,
+      existedBefore: existing ? existing.existedBefore : previous !== null,
+    });
+    recorded.push(file);
+    await ctx.emitRuntime(!present ? 'file.deleted' : previous === null && !existing ? 'file.created' : 'file.updated', { path: file, source: 'shell' });
+  }
+  return recorded.sort();
+}
