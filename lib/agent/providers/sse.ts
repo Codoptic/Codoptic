@@ -2,24 +2,33 @@
  * Server-Sent Events reader for OpenAI-style streaming responses.
  *
  * Yields each `data:` payload (joined across multi-line events). `[DONE]` ends the
- * stream. An idle timer aborts when no `data:` event arrives in time. Heartbeat comments
- * do not count: FreeRouter sends ": freerouter keepalive" every 10s while the upstream model
- * produces nothing, which kept a byte-based timer alive forever and hung runs.
+ * stream. An idle timer aborts when no `data:` event arrives in time.
+ *
+ * Heartbeat comments alone never keep a stream alive for ever: FreeRouter sends ": freerouter keepalive" every 10 s
+ * while the upstream produces nothing, which once kept a byte-based timer alive indefinitely. But FreeRouter also
+ * buffers a tool call until it is complete (measured: one 21k-token create_files call arrived as a single delta
+ * after 112 s, with only keepalives before it), so a data-only timer killed every long write. With
+ * `keepaliveTimeoutMs`, keepalives extend the wait for data up to that cap, as long as they keep arriving within
+ * `idleTimeoutMs` of each other.
  */
 export async function* readSseData(
   body: ReadableStream<Uint8Array>,
-  opts: { idleTimeoutMs?: number; onIdle?: () => void } = {},
+  opts: { idleTimeoutMs?: number; keepaliveTimeoutMs?: number; onIdle?: () => void } = {},
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let dataLines: string[] = [];
   const idleMs = opts.idleTimeoutMs ?? 0;
+  const keepaliveMs = Math.max(opts.keepaliveTimeoutMs ?? 0, idleMs);
   let lastDataAt = Date.now();
+  let lastHeartbeatAt = 0;
+  const deadline = () => (lastHeartbeatAt > lastDataAt ? Math.min(lastDataAt + keepaliveMs, lastHeartbeatAt + idleMs) : lastDataAt + idleMs);
   try {
     for (;;) {
-      const remaining = idleMs ? Math.max(1, idleMs - (Date.now() - lastDataAt)) : 0;
-      const { value, done } = await readWithIdle(reader, remaining, idleMs, opts.onIdle);
+      const remaining = idleMs ? Math.max(1, deadline() - Date.now()) : 0;
+      const silentFor = () => (lastHeartbeatAt > lastDataAt ? `${Math.round((Date.now() - lastDataAt) / 1000)}s (keepalives only)` : `${Math.round(idleMs / 1000)}s`);
+      const { value, done } = await readWithIdle(reader, remaining, silentFor, opts.onIdle);
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let newline: number;
@@ -35,7 +44,10 @@ export async function* readSseData(
           }
           continue;
         }
-        if (line.startsWith(':')) continue; // heartbeat comment
+        if (line.startsWith(':')) {
+          lastHeartbeatAt = Date.now(); // heartbeat comment: extends the wait only up to keepaliveTimeoutMs
+          continue;
+        }
         if (line.startsWith('data:')) {
           lastDataAt = Date.now();
           dataLines.push(line.slice(5).replace(/^ /, ''));
@@ -60,7 +72,7 @@ export async function* readSseData(
 async function readWithIdle(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   waitMs: number,
-  idleMs: number,
+  silentFor: () => string,
   onIdle?: () => void,
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
   if (!waitMs) return reader.read();
@@ -68,7 +80,7 @@ async function readWithIdle(
   const idle = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       onIdle?.();
-      const err = new Error(`Stream sent no data for ${Math.round(idleMs / 1000)}s`) as Error & { status?: number; timedOut?: boolean };
+      const err = new Error(`Stream sent no data for ${silentFor()}`) as Error & { status?: number; timedOut?: boolean };
       err.status = 504;
       err.timedOut = true;
       reject(err);

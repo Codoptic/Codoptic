@@ -222,6 +222,60 @@ describe('readSseData idle timeout', () => {
   });
 });
 
+describe('readSseData with a keepalive allowance (a gateway that buffers tool calls)', () => {
+  function keepalivesThen(dataAfterMs: number | null, keepaliveEveryMs = 10): ReadableStream<Uint8Array> {
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        timer = setInterval(() => controller.enqueue(encoder.encode(': keepalive\n\n')), keepaliveEveryMs);
+        if (dataAfterMs !== null) {
+          late = setTimeout(() => {
+            clearInterval(timer);
+            controller.enqueue(encoder.encode('data: {"call":1}\n\ndata: [DONE]\n\n'));
+            controller.close();
+          }, dataAfterMs);
+        }
+      },
+      cancel() {
+        clearInterval(timer);
+        clearTimeout(late);
+      },
+    });
+  }
+  const readAll = async (body: ReadableStream<Uint8Array>, opts: { idleTimeoutMs: number; keepaliveTimeoutMs?: number }) => {
+    const out: string[] = [];
+    for await (const data of readSseData(body, opts)) out.push(data);
+    return out;
+  };
+
+  it('waits past the idle limit for data while keepalives keep coming', async () => {
+    await expect(readAll(keepalivesThen(200), { idleTimeoutMs: 60, keepaliveTimeoutMs: 1_000 })).resolves.toEqual(['{"call":1}']);
+  });
+
+  it('still gives up at the keepalive cap, and says it saw keepalives only', async () => {
+    const started = Date.now();
+    await expect(readAll(keepalivesThen(null), { idleTimeoutMs: 40, keepaliveTimeoutMs: 150 })).rejects.toMatchObject({
+      timedOut: true,
+      message: expect.stringMatching(/keepalives only/),
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('gives up at the idle limit once keepalives stop too', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(': keepalive\n\n'));
+      },
+    });
+    const started = Date.now();
+    await expect(readAll(body, { idleTimeoutMs: 60, keepaliveTimeoutMs: 5_000 })).rejects.toMatchObject({ timedOut: true });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
 describe('stalled stream retry', () => {
   it('retries once, on a single key, when a stream sends only keepalives', async () => {
     const { OpenAICompatibleProvider } = await import('../openaiCompatibleProvider');

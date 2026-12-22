@@ -44,6 +44,9 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       // Counts data events only (keepalive comments do not reset it). Healthy streams send their
       // first event within seconds; fr-auto's internal failover took ~56s in live probes.
       streamIdleTimeoutMs: 120_000,
+      // FreeRouter buffers a tool call until it is complete and sends only keepalives meanwhile: a 21k-token
+      // create_files took 112 s (measured 2026-12-22), so a long write waits up to 8 minutes while keepalives flow.
+      streamKeepaliveTimeoutMs: 480_000,
       minOutputTokens: 1024,
       modelLadder: (model) => freeRouterModelLadder(model),
       rungFailover: true,

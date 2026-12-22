@@ -38,6 +38,11 @@ export interface CompatProviderOptions {
   /** Abort a stream after this long with no bytes. */
   streamIdleTimeoutMs?: number;
   /**
+   * Longest wait for data while the gateway still sends keepalive comments (default: streamIdleTimeoutMs, so
+   * keepalives extend nothing). For a gateway that buffers tool calls until they are complete.
+   */
+  streamKeepaliveTimeoutMs?: number;
+  /**
    * Floor for max_tokens. Reasoning models (Nemotron, DeepSeek, gpt-oss behind
    * FreeRouter) spend output budget on hidden reasoning and return an empty answer with
    * finish_reason=length when the cap is small.
@@ -373,7 +378,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     let reasoningChars = 0;
     const toolParts = new Map<number, { id: string; name: string; argumentsText: string }>();
 
-    for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS })) {
+    for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS, keepaliveTimeoutMs: this.options.streamKeepaliveTimeoutMs })) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       let chunk: StreamChunk;
       try {
