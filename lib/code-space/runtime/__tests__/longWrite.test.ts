@@ -100,6 +100,63 @@ describe('a file written with create_files more: true', () => {
     expect(requests[3]).toMatch(/SPEC\.md has these headings more than once: ## 2\. Backend \(lines 4, 6\)\./);
   });
 
+  it('adds a path-first reply that goes on from where the file stopped to its end, and replaces it only when the reply starts it again (re-bench sys16)', async () => {
+    const requests: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n## 1. System\nOne.\n', reason: 'spec' }] } }] }),
+      // A whole create_files call cut off: nothing arrives, and SPEC.md is not empty, so the next reply names its file.
+      turn({ stopReason: 'max_tokens', text: 'Writing section 2.' }),
+      turn({ stopReason: 'end_turn', text: `SPEC.md\n## 2. Backend\nTwo.\n${LONG_WRITE_END}\n` }),
+      turn({ stopReason: 'max_tokens', text: 'Rewriting it.' }),
+      turn({ stopReason: 'end_turn', text: `SPEC.md\n# Spec\n## 1. System\nOne, fixed.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      requests.push(messages.at(-1)?.content ?? '');
+      const next = replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+      return next;
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    let afterSecond = '';
+    const emit = ctx.emitRuntime;
+    ctx.emitRuntime = (async (event: string, payload: unknown) => {
+      if (event === 'file.long_write' && !afterSecond) afterSecond = await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8');
+      return emit(event as never, payload as never);
+    }) as typeof ctx.emitRuntime;
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(afterSecond).toBe('# Spec\n## 1. System\nOne.\n## 2. Backend\nTwo.\n');
+    expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\n## 1. System\nOne, fixed.\n');
+  });
+
+  it('holds a reply whose first line is not a path until the model names its file (re-bench sys16)', async () => {
+    const requests: Array<{ tools: string[]; last: string }> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n## 1. System\n', reason: 'spec' }] } }] }),
+      turn({ stopReason: 'max_tokens', text: 'Writing section 2.' }),
+      turn({ stopReason: 'max_tokens', text: '## 2. Backend\nThe cap is 2000.\n## 3. Da' }),
+      turn({ stopReason: 'end_turn', text: 'SPEC.md' }),
+      turn({ stopReason: 'end_turn', text: `## 3. Data\nFlows.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      requests.push({ tools: (args[2] as ToolSpec[]).map((spec) => spec.name), last: messages.at(-1)?.content ?? '' });
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the spec');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(requests[3]!.last).toMatch(/is not a file path, so it is held and nothing is written yet\. If it is part of a file, reply with only that file's path/);
+    expect(requests[3]!.tools).toEqual([]);
+    expect(requests[4]!.last).toMatch(/SPEC\.md now has 4 lines and ends with:\n# Spec\n## 1\. System\n## 2\. Backend\nThe cap is 2000\./);
+    expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\n## 1. System\n## 2. Backend\nThe cap is 2000.\n## 3. Data\nFlows.\n');
+  });
+
   it('drops a code fence the model wraps the file in, and takes more: true beside files as well as inside an entry', async () => {
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes' }], more: true } }] }),
@@ -175,12 +232,13 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'docs/SPEC.md'), 'utf8')).toBe('# Spec\n## One\nhalf a line, whole now.\n');
   });
 
-  it('runs a tool call sent while no file is named yet, and refuses a first line that is not a path', async () => {
+  it('runs a tool call sent while no file is named yet, and drops a held reply that was not a file', async () => {
     const replies: AssistantTurn[] = [
       turn({ stopReason: 'max_tokens', text: '' }),
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.md', content: 'A\n', reason: 'a' }] } }] }),
       turn({ stopReason: 'max_tokens', text: '' }),
       turn({ stopReason: 'end_turn', text: 'I was thinking about the design.\nMore.' }),
+      turn({ stopReason: 'end_turn', text: LONG_WRITE_END }),
       turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'done' } }] }),
     ];
     const lasts: string[] = [];
@@ -192,6 +250,7 @@ describe('a file written with create_files more: true', () => {
     loop.seed('System contract.', 'Task: a');
     await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
     expect(await readFile(path.join(tmpDir, 'a.md'), 'utf8')).toBe('A\n');
-    expect(lasts[4]).toBe('The first line of that reply is not a file path, so nothing was written. Your tools are back.');
+    expect(lasts[4]).toMatch(/^The first line of that reply is not a file path, so it is held and nothing is written yet\./);
+    expect(lasts[5]).toBe('The held reply was dropped. Your tools are back.');
   });
 });

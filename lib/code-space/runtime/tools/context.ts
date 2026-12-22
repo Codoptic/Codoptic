@@ -173,7 +173,11 @@ export interface CodeAgentContext {
   /** Start-of-run state of files a command put back as they were, which left the ledger. */
   restoredStarts?: Map<string, { content: string; existed: boolean }>;
   /** A file being written as the model's plain replies (create_files with more: true): the loop appends each reply to it. */
-  longWrite?: { path: string; reason: string; replies: number };
+  /**
+   * A file being written as plain replies. `held` is a reply whose first line was not a path, kept until the model names
+   * its file (re-bench sys16 lost two such replies of 13,000 characters each).
+   */
+  longWrite?: { path: string; reason: string; replies: number; held?: { text: string; finished: boolean } };
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;

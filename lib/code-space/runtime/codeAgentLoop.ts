@@ -939,36 +939,57 @@ export class CodeAgentLoop {
     if (finished) text = text.slice(0, endAt);
     // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
     let replace = false;
+    let finishedHere = finished;
     if (!write.path) {
       const body = text.replace(/^\s*```[\w.-]*\n/, '').replace(/^\s*\n/, '');
       const firstLine = body.split('\n', 1)[0] ?? '';
       const named = firstLine.trim().replace(/^[`'"*]+|[`'"*]+$/g, '');
       if (!named && finished) {
         ctx.longWrite = undefined;
-        this.messages.push({ role: 'assistant', content: LONG_WRITE_END }, { role: 'user', content: 'Your tools are back.' });
+        this.messages.push({ role: 'assistant', content: LONG_WRITE_END }, { role: 'user', content: write.held ? 'The held reply was dropped. Your tools are back.' : 'Your tools are back.' });
         return;
       }
-      const valid = /^[\w@.\-/]+$/.test(named) && !named.startsWith('/') && !named.split('/').includes('..') && named.length <= 200 && /\.\w+$|^[\w.-]+$/.test(named.split('/').at(-1) ?? '');
-      if (!valid) {
-        ctx.longWrite = undefined;
+      if (!isPlainRelativePath(named)) {
+        // Held, not dropped: the model was most likely writing the file it had been writing, and only the path line is missing.
+        const kept = cut && !finished ? body.slice(0, body.lastIndexOf('\n') + 1) : body;
+        if (write.held || !kept.trim()) {
+          ctx.longWrite = undefined;
+          this.messages.push(
+            { role: 'assistant', content: `[A reply without a tool call, starting: ${firstLine.slice(0, 120)}]` },
+            { role: 'user', content: write.held ? 'That is not a file path either, so the held reply was dropped and nothing was written. Your tools are back.' : 'The first line of that reply is not a file path, so nothing was written. Your tools are back.' },
+          );
+          return;
+        }
+        write.held = { text: kept, finished };
+        write.replies -= 1;
         this.messages.push(
-          { role: 'assistant', content: `[A reply without a tool call, starting: ${firstLine.slice(0, 120)}]` },
-          { role: 'user', content: `The first line of that reply is not a file path, so nothing was written. Your tools are back.` },
+          { role: 'assistant', content: `[A reply without a tool call: ${kept.length.toLocaleString('en-AU')} characters, starting: ${firstLine.slice(0, 120)}]` },
+          {
+            role: 'user',
+            content: `The first line of that reply is not a file path, so it is held and nothing is written yet. If it is part of a file, reply with only that file's path from the project root: the held text is added to the end of the file${finished ? '' : ', and you then carry on from where it stopped'}. If it is not part of a file, reply with only the line ${LONG_WRITE_END}: it is dropped and your tools come back.`,
+          },
         );
         return;
       }
       write.path = named;
       write.reason = `Write ${named}`;
-      text = body.slice(firstLine.length + 1);
-      // The model wrote the whole file from its start: it replaces what is there (a file the run has not read is still refused).
-      replace = true;
+      text = (write.held?.text ?? '') + body.slice(firstLine.length + 1);
+      finishedHere = finished || Boolean(write.held?.finished);
+      write.held = undefined;
+      // A reply that starts the file again (its first line is the file's first line, or the file is empty or new) replaces it;
+      // any other is the rest of the file and is added to its end. Re-bench sys16: a reply that went on from section 2 replaced
+      // the 92-line section 1 the run had already written.
+      const existing = ctx.ledger.get(named)?.afterContent ?? (await readFile(nodePath.join(ctx.root, named), 'utf8').catch(() => ''));
+      const firstOf = (value: string) => value.split('\n').find((line) => line.trim())?.trim() ?? '';
+      replace = !existing.trim() || firstOf(existing) === firstOf(text);
+      if (!replace && existing && !existing.endsWith('\n')) text = `\n${text}`;
     }
     // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
     if (write.replies === 1) text = text.replace(/^\s*```[\w.-]*\n/, '');
-    if (finished) text = text.replace(/\n```\s*$/, '\n');
+    if (finishedHere) text = text.replace(/\n```\s*$/, '\n');
     // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
-    if (cut && !finished) text = text.slice(0, text.lastIndexOf('\n') + 1);
-    if (finished && text && !text.endsWith('\n')) text += '\n';
+    if (cut && !finishedHere) text = text.slice(0, text.lastIndexOf('\n') + 1);
+    if (finishedHere && text && !text.endsWith('\n')) text += '\n';
     let failure = '';
     if (text) {
       const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);
@@ -977,16 +998,16 @@ export class CodeAgentLoop {
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
     this.messages.push({ role: 'assistant', content: `[Reply ${write.replies} to ${write.path}: ${text.length.toLocaleString('en-AU')} characters added${cut ? ', cut off at the length limit' : ''}.]` });
-    await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished, failed: Boolean(failure) });
-    if (failure || finished || write.replies >= MAX_LONG_WRITE_REPLIES) {
+    await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished: finishedHere, failed: Boolean(failure) });
+    if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
       ctx.longWrite = undefined;
       this.messages.push({
         role: 'user',
         content: failure
           ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.`
-          : finished && !holds
+          : finishedHere && !holds
             ? `Nothing was added to ${write.path}. Your tools are back.`
-            : finished
+            : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
             : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       });
@@ -1491,6 +1512,11 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
 const REPLY_DEADLINE_MS: Record<string, number> = { freerouter: 265_000 };
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
 const ASSUMED_OUTPUT_RATE = 60;
+
+/** A path from the project root with a file name, as the first line of a plain-text file reply names it: no spaces, no leading slash, no `..`. */
+function isPlainRelativePath(value: string): boolean {
+  return /^[\w@.\-/]+$/.test(value) && !value.startsWith('/') && !value.split('/').includes('..') && value.length <= 200 && /\.\w+$|^[\w.-]+$/.test(value.split('/').at(-1) ?? '');
+}
 
 /**
  * Files the run changed that do not parse now but did when it began, read from disk so a file fixed or broken through
