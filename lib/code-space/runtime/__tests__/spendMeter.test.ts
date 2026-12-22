@@ -9,6 +9,21 @@ describe('createRunSpendMeter', () => {
     expect(meter.usd()).toBe(0);
   });
 
+  // Re-bench sys3: a free FreeRouter run with a 190k-token thread hit the old 6M cap after about 30 turns, and its reviewers,
+  // which share the meter, never ran.
+  it('lets a free provider run hundreds of turns at a full context window, and warns no one early', () => {
+    const meter = createRunSpendMeter('freerouter', {});
+    for (let turn = 0; turn < 500; turn += 1) meter.record({ promptTokens: 190_000, completionTokens: 1_000 });
+    expect(meter.exhausted()).toBe(false);
+    expect(meter.warnSoft()).toBe(false);
+  });
+
+  it('keeps the token guard for a paid provider', () => {
+    const paid = createRunSpendMeter('openai', { CODE_SPACE_MAX_RUN_USD: '1000000' });
+    for (let turn = 0; turn < 40; turn += 1) paid.record({ promptTokens: 190_000, completionTokens: 1_000 });
+    expect(paid.exhausted()).toBe(true);
+  });
+
   it('prices paid providers and honours env overrides', () => {
     const paid = createRunSpendMeter('openai', {});
     paid.record({ promptTokens: 1_000_000, completionTokens: 0 });
