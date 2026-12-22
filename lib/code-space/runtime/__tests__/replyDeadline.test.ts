@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AssistantTurn, ToolSpec } from '@/lib/agent/providers';
+import type { AssistantTurn, ProviderId, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
 import { ToolBudget } from '../toolBudget';
@@ -43,7 +43,7 @@ function context(): CodeAgentContext {
   } as unknown as CodeAgentContext;
 }
 
-async function firstRequest(providerId: string): Promise<{ maxTokens?: number; createFiles?: string }> {
+async function firstRequest(providerId: ProviderId): Promise<{ maxTokens?: number; createFiles?: string }> {
   let seen: { maxTokens?: number; createFiles?: string } = {};
   vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
     const tools = args[2] as ToolSpec[];
