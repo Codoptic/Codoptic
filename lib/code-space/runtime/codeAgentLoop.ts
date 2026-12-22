@@ -550,7 +550,9 @@ export class CodeAgentLoop {
         // The reported count described the thread before the wipe; it is measured again on the next turn.
         this.reportedPromptTokens = undefined;
       }
-      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold || this.messages.length > 240) {
+      // Size alone decides. A count of 240 messages also triggered it, a leftover of the message-count design: re-bench sys3b
+      // summarised a 194k-token thread on a 1M-token model, and the run spent the next minutes finding its place again.
+      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold) {
         await ctx.onBeforeCompact?.();
         // PreCompact hooks run for their effect (saving notes, a checkpoint); a main run only, and what they print is not added to the thread.
         if (!ctx.isSubagent && ctx.userHooks?.hooks?.PreCompact?.length) {
