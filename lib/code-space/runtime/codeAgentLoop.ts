@@ -1,3 +1,4 @@
+import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
@@ -1156,8 +1157,8 @@ export class CodeAgentLoop {
 
         if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };
         if (!repeatBlocked) this.refused.note(call, result);
-        updateRecoverableToolFailures(ctx, call.name, result);
-        if (result.isError && result.recoverable) {
+        const heldFailure = updateRecoverableToolFailures(ctx, call.name, result);
+        if (result.isError && result.recoverable && (heldFailure || !(result.command || call.name === 'run_validation_matrix'))) {
           const validationLike = Boolean(result.command) || call.name === 'run_validation_matrix' || call.name === 'run_command';
           await ctx.emit({
             type: 'agent_status',
@@ -1240,15 +1241,28 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
   return ctx.recoverableFailures;
 }
 
-function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, result: ToolExecutionResult): void {
-  if (tool === 'edit_file') return;
+/**
+ * Whether a failing check is the run's to clear. A run that has changed only prose or images cannot have broken a
+ * build or a test, so a failure then was failing already (re-bench sys4: a spec-writing run ran the client build
+ * unasked, the failure was held as the run's to fix, and it installed vite into client/package.json). Before any
+ * change it is held: the task may be to fix that very check.
+ */
+function runCouldBreakChecks(ctx: CodeAgentContext): boolean {
+  const changed = [...ctx.ledger.keys(), ...ctx.proposedLedger.keys()];
+  return changed.length === 0 || !isDocumentationOnlyChange(changed);
+}
+
+/** Records a failed check the run must clear; returns whether it was recorded. */
+function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, result: ToolExecutionResult): boolean {
+  if (tool === 'edit_file') return false;
   const failures = recoverableFailureMap(ctx);
   if (result.isError && result.recoverable) {
     // Only a command that actually ran and failed (or the validation matrix) is a verification
     // failure the agent must clear. A call that never ran (policy gate, shell operator, bad
     // arguments, unreadable file) has no command string, so nothing could ever clear it and it
     // used to block attempt_completion for the rest of the run, one rejected attempt at a time.
-    if (!result.command && tool !== 'run_validation_matrix') return;
+    if (!result.command && tool !== 'run_validation_matrix') return false;
+    if (!runCouldBreakChecks(ctx)) return false;
     const command = result.command || tool;
     failures.set(command, {
       tool,
@@ -1257,7 +1271,7 @@ function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, resu
       output: result.content,
       at: Date.now(),
     });
-    return;
+    return true;
   }
 
   if (!result.isError && result.command) {
@@ -1269,9 +1283,11 @@ function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, resu
   if (!result.isError && tool === 'run_validation_matrix') {
     failures.clear();
   }
+  return false;
 }
 
 function formatRecoverableToolFailures(ctx: CodeAgentContext): string {
+  if (!runCouldBreakChecks(ctx)) return '';
   const failures = Array.from(recoverableFailureMap(ctx).values());
   if (!failures.length) return '';
   return failures
