@@ -80,6 +80,8 @@ export interface CodeAgentContext {
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */
   recordedVerdict?: RecordedVerdict;
+  /** Hashes of the contents create_files has written to each file this run, oldest first (the last 20). */
+  writtenVersions?: Map<string, string[]>;
   root: string;
   /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
   shellCwd?: string;

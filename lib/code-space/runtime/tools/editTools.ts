@@ -868,7 +868,7 @@ export async function createFiles(
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
   const rawFiles = Array.isArray(call.input.files) ? call.input.files : [];
-  const files = rawFiles
+  const entries = rawFiles
     .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
     .map((file) => ({
       path: normalizeContextPath(str(file.path)),
@@ -878,6 +878,14 @@ export async function createFiles(
       append: file.append === true || file.append === 'true',
     }))
     .filter((file) => file.path);
+  // Several entries for one path in one call are its parts, in order (re-bench sys7: two parts of SPEC.md in one call
+  // were refused as a duplicate path): the first is written as it says, the rest are added after it.
+  const files: typeof entries = [];
+  for (const entry of entries) {
+    const earlier = files.find((file) => file.path === entry.path);
+    if (earlier) earlier.content += entry.content;
+    else files.push({ ...entry });
+  }
   if (!files.length) {
     // Same as edit_file: a string that did not parse reached here as an empty list, and the model resent the same broken text.
     const detail = typeof call.input.files === 'string' ? ' The "files" value arrived as a string that is not valid JSON (an unescaped quote or a cut-off): send it as a real array of objects, not a JSON-encoded string.' : '';
@@ -888,18 +896,10 @@ export async function createFiles(
     };
   }
 
-  const seen = new Set<string>();
   // The text each existing target holds now: replacing it whole is one edit whose SEARCH is all of it, so it goes
   // through the same freshness check, ledger, checkpoint and review as any edit.
   const current = new Map<string, string>();
   for (const file of files) {
-    if (seen.has(file.path))
-      return {
-        content: `create_files received duplicate path: ${file.path}`,
-        isError: true,
-        recoverable: true,
-      };
-    seen.add(file.path);
     const existing = ctx.proposedLedger.get(file.path)?.afterContent ?? (await safeReadTextFile(ctx.root, file.path));
     if (existing == null) continue;
     // Replacing a file the run has read (or written) is a full rewrite, as Claude Code's Write allows. Refusing it sent
@@ -915,7 +915,10 @@ export async function createFiles(
     if (existing.length) current.set(file.path, existing);
   }
 
-  return editFile(
+  // Text this run wrote that a whole-file write is about to drop, so the result can say so (re-bench sys7: forty minutes of
+  // spec sections, each written over the last without append, alternating between the same two versions).
+  const runWritten = new Map(files.filter((file) => !file.append && ctx.ledger.has(file.path) && current.has(file.path)).map((file) => [file.path, current.get(file.path)!]));
+  const result = await editFile(
     host,
     {
       ...call,
@@ -931,6 +934,24 @@ export async function createFiles(
     },
     ctx,
   );
+  if (result.isError) return result;
+  const notes: string[] = [];
+  ctx.writtenVersions ??= new Map();
+  for (const file of files) {
+    const written = file.append ? `${current.get(file.path) ?? ''}${file.content}` : file.content;
+    const versions = ctx.writtenVersions.get(file.path) ?? [];
+    const hash = hashContent(written);
+    const dropped = runWritten.get(file.path);
+    if (dropped !== undefined && !written.startsWith(dropped)) {
+      notes.push(
+        versions.slice(0, -1).includes(hash)
+          ? `${file.path} now holds exactly what it held after an earlier write in this run, and the ${dropped.length.toLocaleString('en-AU')} characters it held just now are gone. Without append: true, create_files replaces the whole file.`
+          : `Replaced ${file.path}: the ${dropped.length.toLocaleString('en-AU')} characters this run had written to it are gone; it now holds ${written.length.toLocaleString('en-AU')}. To add a part to the end of a file instead, pass append: true.`,
+      );
+    }
+    ctx.writtenVersions.set(file.path, [...versions, hash].slice(-20));
+  }
+  return notes.length ? { ...result, content: `${notes.join('\n')}\n\n${result.content}` } : result;
 }
 
 export async function createDirectory(
