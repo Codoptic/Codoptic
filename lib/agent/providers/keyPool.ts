@@ -295,6 +295,20 @@ export class KeyPool {
     }
   }
 
+  /** Rate limits in a row on a gateway model, cleared when it answers (see the provider's rung backoff). */
+  private readonly modelLimitStreak = new Map<string, number>();
+
+  /** Counts one more rate limit in a row on `model` and returns the count. */
+  noteModelRateLimit(model: string): number {
+    const streak = (this.modelLimitStreak.get(model) ?? 0) + 1;
+    this.modelLimitStreak.set(model, streak);
+    return streak;
+  }
+
+  clearModelRateLimit(model: string): void {
+    this.modelLimitStreak.delete(model);
+  }
+
   /** Skip `model` on every key for `ms`: the model is unavailable behind a shared gateway account, whichever key asks. */
   blockModel(model: string, ms = MODEL_BLOCK_MS): void {
     const until = Date.now() + ms;

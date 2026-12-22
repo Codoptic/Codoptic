@@ -87,6 +87,34 @@ describe('FreeRouter model ladder', () => {
     }
   });
 
+  it('passes a rung refused again and again over for longer each time, and forgets the streak once it answers (sys16: daily quota)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let limited = true;
+      const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL && limited ? quota() : ok(model)));
+      const ask = () => p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] });
+      const asked = () => seen.filter((model) => model === FREE_ROUTER_PREFERRED_MODEL).length;
+      await ask(); // refused: passed over for 1 minute
+      vi.setSystemTime(Date.now() + 61_000);
+      await ask(); // refused again: 2 minutes
+      expect(asked()).toBe(2);
+      vi.setSystemTime(Date.now() + 61_000);
+      await ask();
+      expect(asked()).toBe(2);
+      vi.setSystemTime(Date.now() + 61_000);
+      limited = false;
+      await expect(ask()).resolves.toBe(`from ${FREE_ROUTER_PREFERRED_MODEL}`);
+      expect(asked()).toBe(3);
+      limited = true;
+      await ask(); // a new streak starts at 1 minute
+      vi.setSystemTime(Date.now() + 61_000);
+      await ask();
+      expect(asked()).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not step down on a bad request: the request is wrong, not the model', async () => {
     const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL ? json(400, { error: { message: 'bad tools' } }) : ok(model)));
     await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow(/bad tools|400/);

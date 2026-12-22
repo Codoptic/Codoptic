@@ -85,6 +85,9 @@ export function isModelRefusal(err: unknown): boolean {
 
 /** How long a rate-limited rung is passed over when the gateway gives no Retry-After. */
 const RUNG_RATE_LIMIT_MS = 60_000;
+/** The longest a rung refused again and again is passed over: a daily quota resets at a fixed hour, not in a minute. */
+const RUNG_RATE_LIMIT_MAX_MS = 30 * 60_000;
+
 const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
 const DEFAULT_STREAM_IDLE_MS = 150_000;
 
@@ -139,7 +142,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // A rate limit is per minute (OpenRouter's free tier: two of three calls a minute later went through), so the rung
     // comes back after its Retry-After, or a minute. The 5-minute block sent 35 of sys15's turns to the weaker fallback.
     const limited = (err as { status?: number }).status === 429;
-    this.pool.blockModel(model, limited ? Math.min(Math.max(retryAfterOf(err) ?? RUNG_RATE_LIMIT_MS, 15_000), 5 * 60_000) : undefined);
+    // Each rate limit in a row doubles the time: OpenRouter's free tier allows 50 requests a day per account, and once all
+    // were used (sys16) the gateway still said "Retry-After: 60", so every minute a turn spent up to 15 s being refused.
+    const streak = limited ? this.pool.noteModelRateLimit(model) : 0;
+    const firstBlock = Math.min(Math.max(retryAfterOf(err) ?? RUNG_RATE_LIMIT_MS, 15_000), 5 * 60_000);
+    this.pool.blockModel(model, limited ? Math.min(firstBlock * 2 ** (streak - 1), RUNG_RATE_LIMIT_MAX_MS) : undefined);
     const reason = err instanceof Error ? err.message : String(err);
     return Object.assign(new Error(`${this.id} could not serve ${model} just now (${reason.slice(0, 160)}); skipping it for now.`), {
       status: 404,
@@ -162,7 +169,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     for (const [i, candidate] of models.entries()) {
       if (i < models.length - 1 && this.knownUnservable(candidate)) continue;
       try {
-        return await fn(candidate, i === models.length - 1);
+        const result = await fn(candidate, i === models.length - 1);
+        this.pool.clearModelRateLimit(candidate);
+        return result;
       } catch (err) {
         lastError = err;
         if (i === models.length - 1 || !isModelRefusal(err)) throw err;
