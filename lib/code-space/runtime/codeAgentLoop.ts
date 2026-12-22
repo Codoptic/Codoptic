@@ -1367,7 +1367,7 @@ export class CodeAgentLoop {
           if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
         }
         if (!repeatBlocked && !result.isError && !maskedFailure) {
-          if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { this.evidence.noteEdit(); for (const edited of pathsOfCall(call.name, call.input)) this.evidence.noteEditedPath(edited); }
+          if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
           else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
             this.evidence.noteValidationPassed();
             // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run

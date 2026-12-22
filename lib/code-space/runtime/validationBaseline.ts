@@ -29,7 +29,7 @@ const execFileAsync = promisify(execFile);
 const NON_CODE = /\.(?:md|markdown|rst|adoc|asciidoc|png|jpe?g|gif|webp|ico|bmp)$/i;
 const NON_CODE_NAMES = /(?:^|\/)(?:LICEN[CS]E|NOTICE|AUTHORS|CHANGELOG|CODEOWNERS)$/i;
 
-function isNonCode(file: string): boolean {
+export function isNonCode(file: string): boolean {
   const normalized = file.replace(/\\/g, '/');
   return NON_CODE.test(normalized) || NON_CODE_NAMES.test(normalized);
 }

@@ -51,6 +51,16 @@ describe('CompletionEvidence', () => {
     expect(await evidence.check(dir)).not.toBeNull();
   });
 
+  it('does not ask for a check after edits to documentation alone (re-bench sys15 ran the whole build for SPEC.md)', async () => {
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', build: 'vite build' } }));
+    const evidence = new CompletionEvidence();
+    evidence.noteEdit(['SPEC.md']);
+    evidence.noteEdit(['docs/guide.md', 'docs/shot.png']);
+    expect(await evidence.check(dir)).toBeNull();
+    evidence.noteEdit(['README.md', 'src/app.ts']);
+    expect(await evidence.check(dir)).toMatch(/no test, typecheck, lint or build has passed/);
+  });
+
   it('does not nudge when there is nothing to run or nothing was edited', async () => {
     const evidence = new CompletionEvidence();
     expect(await evidence.check(dir)).toBeNull();

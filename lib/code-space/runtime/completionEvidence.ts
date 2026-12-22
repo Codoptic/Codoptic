@@ -9,6 +9,7 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { isNonCode } from './validationBaseline';
 
 const VALIDATION_COMMAND =
   /\b(?:test|tests|vitest|jest|mocha|pytest|unittest|tsc|typecheck|type-check|lint|eslint|ruff|mypy|pyright|flake8|build|compile|compileall|check|clippy|vet|rspec|phpunit)\b|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|--test\b/i;
@@ -87,7 +88,13 @@ export class CompletionEvidence {
   }
   private hasValidation: boolean | null = null;
 
-  noteEdit(): void {
+  /**
+   * An edit that needs a check before "done". Prose and images cannot pass or fail a check: re-bench sys15 edited only
+   * SPEC.md, was held here, and ran the project's whole build (which reinstalled the client's packages) to satisfy it.
+   * An edit whose paths are unknown counts.
+   */
+  noteEdit(paths: string[] = []): void {
+    if (paths.length && paths.every(isNonCode)) return;
     this.editsSinceValidation += 1;
   }
 
