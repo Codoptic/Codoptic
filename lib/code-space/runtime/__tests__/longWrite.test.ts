@@ -157,6 +157,22 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\n## 1. System\n## 2. Backend\nThe cap is 2000.\n## 3. Data\nFlows.\n');
   });
 
+  it('offers the background-job tools only beside run_command (re-bench sys15: fact-checkers asked for jobs they never started)', async () => {
+    const offered: string[][] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      offered.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      return turn({ toolCalls: [{ id: `c${offered.length}`, name: 'attempt_completion', input: { summary: 'done' } }] });
+    });
+    const spec = (name: string): ToolSpec => ({ name, description: name, inputSchema: { type: 'object', properties: {} } }) as unknown as ToolSpec;
+    for (const names of [['read_file', 'job_output', 'job_kill', 'attempt_completion'], ['read_file', 'run_command', 'job_output', 'attempt_completion']]) {
+      const loop = new CodeAgentLoop();
+      loop.seed('System contract.', 'Task: check');
+      await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false, tools: names.map(spec) });
+    }
+    expect(offered[0]).toEqual(['read_file', 'attempt_completion']);
+    expect(offered[1]).toEqual(['read_file', 'run_command', 'job_output', 'attempt_completion']);
+  });
+
   it('drops a code fence the model wraps the file in, and takes more: true beside files as well as inside an entry', async () => {
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes' }], more: true } }] }),

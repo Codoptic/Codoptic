@@ -128,9 +128,11 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   if (completion) specs.push(completion);
   if (definition.criticVerdict) specs.push(CRITIC_VERDICT_SPEC);
   const allowed = allowedTools?.length ? specs.filter((spec) => new Set([...allowedTools, 'attempt_completion']).has(spec.name)) : specs;
-  if (!disallowedTools?.length) return allowed;
-  const deny = new Set(disallowedTools);
-  return allowed.filter((spec) => spec.name === 'attempt_completion' || !deny.has(spec.name));
+  const deny = new Set(disallowedTools ?? []);
+  const kept = allowed.filter((spec) => spec.name === 'attempt_completion' || !deny.has(spec.name));
+  // Background jobs are started by run_command only, so a helper without it is not told about job_output (re-bench sys15:
+  // fact-checkers asked for jobs named "test_run", "npm test" and "0" 16 times).
+  return kept.some((spec) => spec.name === 'run_command') ? kept : kept.filter((spec) => spec.name !== 'job_output' && spec.name !== 'job_kill');
 }
 
 /**

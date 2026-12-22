@@ -1483,8 +1483,11 @@ export class CodeAgentLoop {
   private resolveTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
     // A run without a task board (a helper) is not offered the board's tools: a fact-checker called todo_write after a
     // 436-second turn and was told the board does not exist (re-bench sys13).
-    const tools = this.offeredTools(ctx, opts);
-    return ctx.todoBoard ? tools : tools.filter((spec) => spec.name !== 'todo_write' && spec.name !== 'todo_update');
+    const offered = this.offeredTools(ctx, opts);
+    const tools = ctx.todoBoard ? offered : offered.filter((spec) => spec.name !== 'todo_write' && spec.name !== 'todo_update');
+    // Background jobs are started by run_command only: a helper without it was offered job_output and asked for jobs it
+    // never started 16 times (re-bench sys15 fact-checkers: "test_run", "npm test", "0").
+    return tools.some((spec) => spec.name === 'run_command') ? tools : tools.filter((spec) => spec.name !== 'job_output' && spec.name !== 'job_kill');
   }
 
   private offeredTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
