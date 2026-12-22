@@ -139,6 +139,11 @@ export interface CodeAgentContext {
   };
   /** True inside a helper subagent: its text is shown as a status line, not as chat messages. */
   isSubagent?: boolean;
+  /**
+   * A reviewer's shell: run_command runs with the whole project held read-only by the operating system, with no network and
+   * no background jobs, and needs no approval, since it cannot change anything the run made.
+   */
+  readOnlyShell?: boolean;
   /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */
   stopHookBlocks?: number;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */

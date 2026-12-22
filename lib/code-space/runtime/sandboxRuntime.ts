@@ -136,6 +136,11 @@ export interface ProfileInput {
   minimal?: boolean;
   /** Trust, token and similar files when the environment moves them outside ~/.codoptic. */
   stateFiles?: string[];
+  /**
+   * Nothing in the project can be written, whatever the command does: for a reviewer that runs tests and checks without
+   * changing the work it reviews. Temporary folders and tool caches stay writable.
+   */
+  readOnlyProject?: boolean;
 }
 
 /** Seatbelt regex for a project-relative pattern, anchored to the project and matching either spelling of its path. */
@@ -204,6 +209,8 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   // A repository inside the project (a clone, a submodule, a template) keeps its hooks read-only too, whatever --template
   // says (QA3-08). Its config is left alone: `git clone` has to write it.
   if (input.protectProject) rules.push(`(deny file-write* (regex #"${projectRegex(roots, '(.*/)?\\.git/hooks(/|$)')}"))`);
+  // Last, so no allowance above (node_modules, a temporary folder the project sits in) reopens it.
+  if (input.readOnlyProject) for (const rootSpelling of roots) rules.push(`(deny file-write* (subpath "${quoted(rootSpelling)}"))`);
   rules.push(...stateDenials(home, stateFiles));
   return rules.join('');
 }
@@ -212,14 +219,35 @@ export function wrapSandboxedCommand(
   command: string,
   args: string[],
   root: string,
-  options: { disabled?: boolean; protectProject?: boolean } = {},
+  options: { disabled?: boolean; protectProject?: boolean; readOnlyProject?: boolean } = {},
 ): { command: string; args: string[] } {
   const status = sandboxStatus();
+  if (options.readOnlyProject) {
+    // Never run unconfined: the caller offered this shell only because the project could be held read-only.
+    if (!readOnlyShellAvailable()) return { command: 'sh', args: ['-c', 'echo "The read-only sandbox is not available here, so nothing ran." >&2; exit 126'] };
+    const extra = { protectProject: true, readOnlyProject: true };
+    if (process.platform === 'linux') return linuxInvocation(command, args, root, false, extra);
+    return sandboxInvocation(command, args, root, false, extra);
+  }
   if (!status.active) return { command, args };
   // `disabled` is an approved escalation. It leaves the sandbox's confinement but keeps Codoptic's own state denials (X-02).
   const extra = { minimal: options.disabled === true, protectProject: options.protectProject ?? true };
   if (process.platform === 'linux') return linuxInvocation(command, args, root, status.mode !== 'strict', extra);
   return sandboxInvocation(command, args, root, status.mode !== 'strict', extra);
+}
+
+/**
+ * Whether a command can run with the whole project held read-only by the operating system: Seatbelt on macOS, bubblewrap
+ * on Linux. Landlock cannot deny a folder inside one it allows (the project may sit in a temporary folder), so not there.
+ */
+export function readOnlyShellAvailable(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  linuxKind: () => LinuxSandboxKind | null = linuxSandboxKind,
+): boolean {
+  const status = sandboxStatus(env, platform, linuxKind);
+  if (!status.active) return false;
+  return platform === 'darwin' || (platform === 'linux' && linuxKind() === 'bwrap');
 }
 
 /** The Linux command line for one command: bubblewrap, or Landlock where bubblewrap is not installed. */
@@ -228,7 +256,7 @@ export function linuxInvocation(
   args: string[],
   root: string,
   network: boolean,
-  extra: { home?: string; protectProject?: boolean; minimal?: boolean } = {},
+  extra: { home?: string; protectProject?: boolean; minimal?: boolean; readOnlyProject?: boolean } = {},
   kind: LinuxSandboxKind | null = linuxSandboxKind(),
 ): { command: string; args: string[] } {
   if (!kind) return { command, args };
@@ -237,7 +265,10 @@ export function linuxInvocation(
   const input = { root, network, ...extra, stateFiles: configuredStateFiles() };
   // Landlock cannot hold a single file read-only, so an escalated command (which must keep the state files read-only) uses bubblewrap
   // or, where there is none, runs unconfined with the approval rules as its only guard.
-  if (kind === 'landlock') return extra.minimal ? { command, args } : buildLandlockInvocation(input, inner.command, inner.args);
+  if (kind === 'landlock') {
+    if (extra.readOnlyProject) return { command: 'sh', args: ['-c', 'echo "The read-only sandbox needs bubblewrap, so nothing ran." >&2; exit 126'] };
+    return extra.minimal ? { command, args } : buildLandlockInvocation(input, inner.command, inner.args);
+  }
   return { command: 'bwrap', args: buildBwrapArgs(input, inner.command, inner.args) };
 }
 
@@ -263,7 +294,7 @@ export function sandboxInvocation(
   args: string[],
   root: string,
   network: boolean,
-  extra: { home?: string; protectProject?: boolean; minimal?: boolean } = {},
+  extra: { home?: string; protectProject?: boolean; minimal?: boolean; readOnlyProject?: boolean } = {},
 ): { command: string; args: string[] } {
   const profile = buildSeatbeltProfile({ root, network, ...extra });
   // With the project's steering files protected, every command gets the empty template: a repository it makes inside the project

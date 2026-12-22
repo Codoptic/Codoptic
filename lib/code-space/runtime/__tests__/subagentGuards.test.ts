@@ -236,6 +236,26 @@ describe('the critic verdict comes from a structured tool, not prose (audit H-05
     expect(criticTools).toContain('record_verdict');
   });
 
+  it('a critic gets a read-only shell where the sandbox can hold the project read-only, an explorer never does (re-bench sys18)', async () => {
+    vi.stubEnv('CODE_SPACE_SANDBOX', 'on');
+    const { readOnlyShellAvailable } = await import('../sandboxRuntime');
+    const available = readOnlyShellAvailable();
+    mockedTurn.mockResolvedValue(done);
+    await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'critic', task: 'review', readOnly: true });
+    const criticTools = mockedTurn.mock.calls[0]?.[2].map((tool) => tool.name) ?? [];
+    const system = (mockedTurn.mock.calls[0]?.[1] as Array<{ role: string; content: string }>).find((message) => message.role === 'system')?.content ?? '';
+    expect(criticTools.includes('run_command')).toBe(available);
+    expect(criticTools).not.toContain('job_output');
+    expect(system).toMatch(/and record_verdict to finish/);
+    expect(system).toMatch(/When finished, call record_verdict/);
+    if (available) expect(system).toMatch(/run_command runs with the project read-only/);
+    mockedTurn.mockClear();
+    mockedTurn.mockResolvedValue(done);
+    await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'explorer', task: 'look', readOnly: true });
+    expect(mockedTurn.mock.calls[0]?.[2].map((tool) => tool.name)).not.toContain('run_command');
+    vi.unstubAllEnvs();
+  });
+
   it('an explorer cannot record a verdict even if it asks for one', async () => {
     mockedTurn
       .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'pass' } }] }))

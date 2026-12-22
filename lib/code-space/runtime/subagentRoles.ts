@@ -33,6 +33,8 @@ export interface RoleDefinition {
   lane: RoleLane;
   spawnable: boolean;
   criticVerdict?: boolean;
+  /** A read-only role that may still run commands, with the project held read-only by the operating system (see readOnlyShell). */
+  readOnlyShell?: boolean;
 }
 
 export const ROLE_DEFINITIONS: Record<SubagentRole, RoleDefinition> = {
@@ -42,7 +44,7 @@ export const ROLE_DEFINITIONS: Record<SubagentRole, RoleDefinition> = {
   },
   critic: {
     brief: 'Critically review the current changes/approach and report risks, gaps, and concrete improvement suggestions. Do not edit anything.',
-    readOnly: true, writeTools: [], lane: 'critic', spawnable: true, criticVerdict: true,
+    readOnly: true, writeTools: [], lane: 'critic', spawnable: true, criticVerdict: true, readOnlyShell: true,
   },
   'docs-reader': {
     brief: 'Read documentation, READMEs, and comments and report the conventions and constraints that apply. Your helper role is advisory and must not edit files; the parent implementation run may still apply changes later.',

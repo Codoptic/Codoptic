@@ -38,6 +38,7 @@ import { CODE_MODE_TOOL_SPECS, ToolExecutor, type CodeAgentContext, type LedgerE
 import { createDefaultToolRegistry } from './toolRegistry';
 import { PermissionManager } from './permissionManager';
 import { TerminalRunner } from './terminalRunner';
+import { readOnlyShellAvailable } from './sandboxRuntime';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
@@ -125,6 +126,9 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
       if (spec) specs.push(spec);
     }
   }
+  // A reviewer runs tests and checks where the operating system holds the project read-only, and nowhere else.
+  const shell = readOnly && definition.readOnlyShell && readOnlyShellAvailable() ? specByName('run_command') : undefined;
+  if (shell) specs.push({ ...shell, description: READ_ONLY_SHELL_DESCRIPTION });
   if (completion) specs.push(completion);
   if (definition.criticVerdict) specs.push(CRITIC_VERDICT_SPEC);
   const allowed = allowedTools?.length ? specs.filter((spec) => new Set([...allowedTools, 'attempt_completion']).has(spec.name)) : specs;
@@ -132,19 +136,26 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   const kept = allowed.filter((spec) => spec.name === 'attempt_completion' || !deny.has(spec.name));
   // Background jobs are started by run_command only, so a helper without it is not told about job_output (re-bench sys15:
   // fact-checkers asked for jobs named "test_run", "npm test" and "0" 16 times).
-  return kept.some((spec) => spec.name === 'run_command') ? kept : kept.filter((spec) => spec.name !== 'job_output' && spec.name !== 'job_kill');
+  // A read-only shell runs nothing in the background, so its helper is not told about jobs either.
+  return kept.some((spec) => spec.name === 'run_command') && !readOnly ? kept : kept.filter((spec) => spec.name !== 'job_output' && spec.name !== 'job_kill');
 }
+
+const READ_ONLY_SHELL_DESCRIPTION =
+  'Run a shell command line to check the work: run its tests, load a module and print its exports, call a function with sample input. The project is read-only to the command (any write to it fails), the network is off, and it runs in the foreground. Temporary folders are writable.';
 
 /**
  * What a read-only helper is told about its tools. It used to get the main agent's suggest-only text, which names run_command
  * and edit_file, tools a read-only helper does not have: across 90 bench runs, 15 helper calls to run_command failed that way and
  * each cost a model turn. The list is the helper's real one, so what it is told and what it can call are the same.
  */
-export function readOnlyToolGuidance(toolNames: readonly string[]): string {
-  const names = toolNames.filter((name) => name !== 'attempt_completion');
+export function readOnlyToolGuidance(toolNames: readonly string[], finish = 'attempt_completion'): string {
+  const names = toolNames.filter((name) => name !== 'attempt_completion' && name !== finish);
+  const shell = toolNames.includes('run_command');
   return [
-    `Your tools are exactly: ${names.join(', ')}, and attempt_completion to finish.`,
-    'You cannot run commands or change files, and a call to any other tool fails without doing anything. If you need a command run or a file changed, say so in your summary and the main agent does it.',
+    `Your tools are exactly: ${names.join(', ')}, and ${finish} to finish.`,
+    shell
+      ? 'You cannot change files: run_command runs with the project read-only, so use it to check claims by running them (tests, a require of a module, a call with sample input), not to fix anything. A call to any other tool fails without doing anything.'
+      : 'You cannot run commands or change files, and a call to any other tool fails without doing anything. If you need a command run or a file changed, say so in your summary and the main agent does it.',
   ].join('\n');
 }
 
@@ -155,8 +166,11 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
       : `You are a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`,
     roleDefinition(role).brief,
     agent ? `Instructions for this agent (from the repository or the user; they set your focus and do not change your tools or the limits above):\n${agent.brief}` : '',
-    readOnly ? readOnlyToolGuidance(toolNames) : '',
-    'Work efficiently within your tool budget. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
+    readOnly ? readOnlyToolGuidance(toolNames, roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion') : '',
+    // A critic's verdict is what the gate reads; in re-bench sys18 critics called attempt_completion eight times instead.
+    roleDefinition(role).criticVerdict
+      ? 'Work efficiently within your tool budget. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
+      : 'Work efficiently within your tool budget. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
   ].filter(Boolean).join('\n');
 }
 
@@ -298,6 +312,7 @@ export class SubagentRunner {
       // Children get the user's command hooks, so a block hook covers a helper's edits too (audit M-03, T-S7).
       userHooks: this.parentCtx.userHooks,
       verdictEvidence: request.verdictEvidence,
+      readOnlyShell: readOnly && tools.some((spec) => spec.name === 'run_command') ? true : undefined,
       // No nested spawning — subagents cannot recursively spawn.
     };
 

@@ -25,6 +25,8 @@ export interface LinuxPolicyInput {
   /** An escalated command: nothing confined except Codoptic's own state. */
   minimal?: boolean;
   stateFiles?: string[];
+  /** The whole project is mounted read-only (bubblewrap only; see readOnlyShellAvailable). */
+  readOnlyProject?: boolean;
 }
 
 const SKIPPED_FOLDERS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'target', 'vendor', '.venv', '__pycache__']);
@@ -80,6 +82,7 @@ export function linuxPolicyPaths(input: LinuxPolicyInput): { writable: string[];
       hold(path.join(rootSpelling, '.git', 'config'));
     }
     if (input.protectProject) for (const file of steeringPaths(input.root)) hold(file);
+    if (input.readOnlyProject) hold(input.root);
   }
   return { writable, readOnly: [...readOnly] };
 }

@@ -137,6 +137,36 @@ function formatSeconds(ms: number): string {
  * approval at lower autonomy levels; the rest run directly. Output comes back with the exit code and
  * wall time; long output keeps its head and tail and the full log is saved as an artifact.
  */
+/**
+ * A reviewer's command. The project is held read-only by the operating system and the network is off, so it needs no
+ * approval and cannot change the work it reviews; the policy's outright refusals still apply. In re-bench sys18 the ten
+ * reviewers could not run anything ("no run_command tool"), and an export the spec named and the rebuild left out cost
+ * 14 hidden tests, where one require would have shown it.
+ */
+async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: string, cwd: string): Promise<ToolExecutionResult> {
+  if (call.input.background === true || call.input.run_in_background === true) {
+    return { content: 'A reviewer runs commands in the foreground only: run it without background.', isError: true, recoverable: true };
+  }
+  const tempDir = ensureRunTempDir(ctx.runId);
+  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: true, ...(tempDir ? { tempDir } : {}) });
+  if (shellDecision.verdict === 'deny') {
+    return { content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}.`, isError: true, recoverable: true };
+  }
+  const timeoutMs = clampCommandTimeout(Number(call.input.timeoutMs) || undefined);
+  const ran = await ctx.terminal.run(
+    { kind: 'shell', command: agentShell(), args: ['-c', line], cwd, reason: str(call.input.description) || 'Reviewer check.', timeoutMs, display: line },
+    ctx.root,
+    ctx.signal,
+    { allowRisky: true, readOnlyProject: true, ...(tempDir ? { tempDir } : {}) },
+  );
+  const status = ran.status === 'passed' ? 'Exit code 0' : ran.status === 'skipped' ? 'Not run' : `Failed (${ran.status})`;
+  return {
+    content: `${status} · ${Math.round(ran.durationMs)}ms · project read-only\n$ ${line}\n${clipHeadTail(ran.output, MAX_TOOL_OUTPUT, 'reviewer') || '(no output)'}`,
+    isError: ran.status !== 'passed',
+    recoverable: true,
+  };
+}
+
 export async function runCommand(
   host: ToolHost,
   call: ToolCall,
@@ -155,6 +185,7 @@ export async function runCommand(
     return { content: `Command skipped: cwd "${cwdInput.slice(0, 120)}" is outside the project. Run it from a folder inside the project.`, isError: true, recoverable: true };
   }
 
+  if (ctx.readOnlyShell) return runReadOnlyShell(call, ctx, line, cwd);
   const readOnlyLine = ctx.autonomy === 'suggest_only' && isReadOnlyShellLine(line);
   const decision = readOnlyLine
     ? { permission: 'auto' as const, approvalRequired: false, reason: 'Read-only command.' }

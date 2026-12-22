@@ -72,7 +72,7 @@ export function stripAnsi(text: string): string {
 const ORPHAN_PIPE_GRACE_MS = 500;
 
 export class TerminalRunner {
-  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; tempDir?: string } = {}): Promise<TerminalRunResult> {
+  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; tempDir?: string } = {}): Promise<TerminalRunResult> {
     return this.runStreaming(command, root, undefined, signal, options);
   }
 
@@ -81,7 +81,7 @@ export class TerminalRunner {
     root: string,
     onChunk?: (chunk: TerminalChunk) => void | Promise<void>,
     signal?: AbortSignal,
-    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; tempDir?: string } = {},
+    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; tempDir?: string } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
     const displayCommand = command.display ?? formatCommand(command);
@@ -138,7 +138,7 @@ export class TerminalRunner {
       const isGit = path.basename(command.command).replace(/\.exe$/i, '') === 'git';
       const args = isGit ? hardenGitArgs(command.args) : command.args;
       // `sandbox: false` is an approved escalation: this one command runs outside the sandbox.
-      const sandboxed = wrapSandboxedCommand(command.command, args, root, { disabled: options.sandbox === false, protectProject: options.protectProject });
+      const sandboxed = wrapSandboxedCommand(command.command, args, root, { disabled: options.sandbox === false, protectProject: options.protectProject, readOnlyProject: options.readOnlyProject });
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
         // The run's own temp folder is where this command's tools put temporary files (QA pass 3 X7).
