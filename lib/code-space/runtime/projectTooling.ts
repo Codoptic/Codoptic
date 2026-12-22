@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { wrapSandboxedCommand } from './sandboxRuntime';
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 
 /**
  * The project's own formatter and linter, used after an edit (Claude Code runs them from hooks; Cursor reads lints).
@@ -151,7 +152,7 @@ function runTool(root: string, program: string, args: string[], input: string, t
       clearTimeout(timer);
       resolve(value);
     };
-    const child = spawn(wrapped.command, wrapped.args, { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } });
+    const child = spawn(wrapped.command, wrapped.args, { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], env: scrubbedChildEnv(process.env, { NO_COLOR: '1', FORCE_COLOR: '0' }) });
     let stdout = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');

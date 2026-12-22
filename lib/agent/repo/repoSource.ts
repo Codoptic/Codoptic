@@ -187,7 +187,7 @@ async function readCheckoutMetadata(checkoutPath: string): Promise<string | null
 async function readOriginUrl(checkoutPath: string): Promise<string | null> {
   try {
     const result = await execFileAsync('git', ['-C', checkoutPath, 'remote', 'get-url', 'origin'], {
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0' }),
       maxBuffer: 1024 * 1024 * 16,
     });
     const url = result.stdout.trim();

@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { redactSecretText, resetSecretCache, scrubbedChildEnv } from '../secrets';
 
 describe('scrubbedChildEnv', () => {
+  it("drops Codoptic's own process settings, so a project's npm install keeps its devDependencies", () => {
+    const env = scrubbedChildEnv({ PATH: '/bin', NODE_ENV: 'production', NEXT_RUNTIME: 'nodejs', __NEXT_PRIVATE_ORIGIN: 'x', npm_package_name: 'codoptic', npm_lifecycle_event: 'start', npm_config_cache: '/c' } as never, { TERM: 'xterm' });
+    expect(env).toEqual({ PATH: '/bin', npm_config_cache: '/c', TERM: 'xterm' });
+    // A caller that means to set it still can.
+    expect(scrubbedChildEnv({ PATH: '/bin' } as never, { NODE_ENV: 'test' }).NODE_ENV).toBe('test');
+  });
+
   it('drops credential variables and keeps the rest', () => {
     const env = scrubbedChildEnv({ PATH: '/bin', HOME: '/h', FREE_ROUTER_API_KEY_3: 'x', MONGODB_URI: 'y', SSH_AUTH_SOCK: '/s' } as never, { TERM: 'xterm' });
     expect(env).toEqual({ PATH: '/bin', HOME: '/h', SSH_AUTH_SOCK: '/s', TERM: 'xterm' });

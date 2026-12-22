@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
 import { hardenGitArgs } from '@/lib/security/gitSafety';
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +14,7 @@ const Body = z.object({ rootPath: z.string().min(1) });
 
 async function git(rootPath: string, args: string[]): Promise<string> {
   const result = await execFileAsync('git', hardenGitArgs(['-C', rootPath, ...args]), {
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0' }),
     maxBuffer: 1024 * 1024 * 8,
   });
   return result.stdout.trim();

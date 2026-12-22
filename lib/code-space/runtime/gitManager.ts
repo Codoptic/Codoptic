@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { hardenGitArgs } from '@/lib/security/gitSafety';
+import { scrubbedChildEnv } from '@/lib/security/secrets';
 
 const execFileAsync = promisify(execFile);
 
@@ -23,7 +24,7 @@ export interface GitStatusSnapshot {
 
 async function git(rootPath: string, args: string[]): Promise<string> {
   const result = await execFileAsync('git', hardenGitArgs(['-C', rootPath, ...args]), {
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0' }),
     maxBuffer: 1024 * 1024 * 8,
   });
   return result.stdout.trim();
