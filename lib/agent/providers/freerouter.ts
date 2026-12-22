@@ -15,13 +15,20 @@ export const FREE_ROUTER_ALIASES = ['fr-code', 'fr-quality', 'fr-auto', 'fr-fast
  * as the last rung, with its own fallback chain, and a rung that answers 429 is passed over for a while.
  */
 export const FREE_ROUTER_PREFERRED_MODEL = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free';
+/**
+ * The model fr-code resolves to once its Gemini and NVIDIA Ultra rungs refuse, asked for by name. Through the alias a
+ * reply took 18-47 s before its first token (FreeRouter tries the refusing rungs first); by name, 15-18 s whether the
+ * prompt held 1,000 or 100,000 tokens (23 Dec 2026). It carries the run while OpenRouter's daily free quota (50 requests
+ * per account) is spent.
+ */
+export const FREE_ROUTER_STEADY_MODEL = 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
 const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
 
 /** The models to try for `model`, in order. FREE_ROUTER_MODEL_LADDER (comma-separated) replaces the preferred rungs. */
 export function freeRouterModelLadder(model: string, env: Record<string, string | undefined> = process.env): string[] {
   if (!TEXT_ALIASES.has(model)) return [model];
   const configured = env.FREE_ROUTER_MODEL_LADDER?.split(',').map((m) => m.trim()).filter(Boolean);
-  return [...(configured?.length ? configured : [FREE_ROUTER_PREFERRED_MODEL]), model];
+  return [...(configured?.length ? configured : [FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL]), model];
 }
 
 /**

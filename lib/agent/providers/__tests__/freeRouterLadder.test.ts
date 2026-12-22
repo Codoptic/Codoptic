@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FreeRouterProvider, freeRouterModelLadder, FREE_ROUTER_PREFERRED_MODEL } from '../freerouter';
+import { FreeRouterProvider, freeRouterModelLadder, FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL } from '../freerouter';
 import { resetKeyPools } from '../keyPool';
 import type { ChatWithToolsStreamEvent } from '../types';
 
@@ -48,8 +48,8 @@ function provider(fetcher: (model: string) => Response): { p: FreeRouterProvider
 
 describe('FreeRouter model ladder', () => {
   it('puts the preferred model before a text alias, and leaves other models alone', () => {
-    expect(freeRouterModelLadder('fr-code', {})).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code']);
-    expect(freeRouterModelLadder('fr-quality', {})).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-quality']);
+    expect(freeRouterModelLadder('fr-code', {})).toEqual([FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL, 'fr-code']);
+    expect(freeRouterModelLadder('fr-quality', {})).toEqual([FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL, 'fr-quality']);
     expect(freeRouterModelLadder('fr-fast', {})).toEqual(['fr-fast']);
     expect(freeRouterModelLadder('fr-vision', {})).toEqual(['fr-vision']);
     expect(freeRouterModelLadder('google/gemini-3.6-flash', {})).toEqual(['google/gemini-3.6-flash']);
@@ -65,10 +65,10 @@ describe('FreeRouter model ladder', () => {
   it('steps down at once on a rate limit, keeps the key usable, and skips the rung on later calls', async () => {
     const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL ? quota() : ok(model)));
     const started = Date.now();
-    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe('from fr-code');
-    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'again' }] })).resolves.toBe('from fr-code');
-    // One failed hop in all: the second call went straight to the alias, and nothing waited out a key bench.
-    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code', 'fr-code']);
+    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(`from ${FREE_ROUTER_STEADY_MODEL}`);
+    await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'again' }] })).resolves.toBe(`from ${FREE_ROUTER_STEADY_MODEL}`);
+    // One failed hop in all: the second call went straight to the next rung, and nothing waited out a key bench.
+    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL, FREE_ROUTER_STEADY_MODEL]);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
@@ -76,12 +76,12 @@ describe('FreeRouter model ladder', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL && seen.length < 2 ? quota() : ok(model)));
-      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe('from fr-code');
+      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(`from ${FREE_ROUTER_STEADY_MODEL}`);
       vi.setSystemTime(Date.now() + 30_000);
-      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe('from fr-code');
+      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(`from ${FREE_ROUTER_STEADY_MODEL}`);
       vi.setSystemTime(Date.now() + 40_000);
       await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(`from ${FREE_ROUTER_PREFERRED_MODEL}`);
-      expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code', 'fr-code', FREE_ROUTER_PREFERRED_MODEL]);
+      expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL, FREE_ROUTER_STEADY_MODEL, FREE_ROUTER_PREFERRED_MODEL]);
     } finally {
       vi.useRealTimers();
     }
@@ -129,6 +129,6 @@ describe('FreeRouter model ladder', () => {
     for await (const event of p.chatWithToolsStream({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] })) events.push(event);
     const final = events.find((event) => event.type === 'final');
     expect(final && final.type === 'final' ? final.turn.text : '').toBe('hello');
-    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code']);
+    expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL]);
   });
 });
