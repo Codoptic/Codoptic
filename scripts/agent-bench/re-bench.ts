@@ -13,7 +13,7 @@
  *   npx tsx scripts/agent-bench/re-bench.ts grade-b <task> <dir>            # hidden tests on a rebuilt folder
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
@@ -62,6 +62,17 @@ export const RE_TASKS: ReTask[] = [
 
 /** Never copied into a fixture, tracked or not. */
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*)$/i;
+
+/** Every tool call with its input, and the head of its result, one JSON line each: what the agent read decides what its spec gets right. */
+function tracer(label: string, task: string, phase: 'A' | 'B'): (frame: { t: number; event: { type: string; [key: string]: unknown } }) => void {
+  const file = path.join(import.meta.dirname, 'results', `re-${label}-${task}-${phase}.trace.jsonl`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, '');
+  return ({ t, event }) => {
+    if (event.type === 'tool_start') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, input: event.input })}\n`);
+    else if (event.type === 'tool_result') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, error: Boolean(event.error), output: String(event.output ?? '').slice(0, 400) })}\n`);
+  };
+}
 
 function trackedFiles(project: string): string[] {
   return execFileSync('git', ['ls-files', '-z'], { cwd: project, encoding: 'utf8' })
@@ -184,7 +195,7 @@ async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string): Pro
         const spec = existsSync(path.join(root, 'SPEC.md')) ? readFileSync(path.join(root, 'SPEC.md'), 'utf8') : '';
         return { ok: spec.length > 2_000, detail: `SPEC.md ${spec.length} chars` };
       };
-      const a: TaskResult = await runTask(asBenchTask(task, 'A', specGrade), 1, baseUrl, creds, { root: dirA, setup: (root) => copyProject(task, root) });
+      const a: TaskResult = await runTask(asBenchTask(task, 'A', specGrade), 1, baseUrl, creds, { root: dirA, setup: (root) => copyProject(task, root), onFrame: tracer(label, task.id, 'A') });
       const spec = existsSync(path.join(dirA, 'SPEC.md')) ? readFileSync(path.join(dirA, 'SPEC.md'), 'utf8') : '';
       const result: ReResult = {
         task: task.id,
@@ -196,6 +207,7 @@ async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string): Pro
         let score: RebuildScore | undefined;
         const b = await runTask(asBenchTask(task, 'B', () => ({ ok: true, detail: 'graded below' })), 1, baseUrl, creds, {
           root: dirB,
+          onFrame: tracer(label, task.id, 'B'),
           setup: (root) => ({ removedBlocks } = prepareB(task, spec, root)),
           grade: (root) => {
             score = gradeB(task, root);
