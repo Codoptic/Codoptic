@@ -19,7 +19,7 @@ import {
   hasBrokenToolArguments,
 } from './openaiCompat';
 import { makeRetryError } from './retry';
-import { getKeyPool, isRotatableFailure, KeyPool, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
+import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
 import { readSseData } from './sse';
 
 function normalizeUrl(value?: string): string {
@@ -83,6 +83,8 @@ export function isModelRefusal(err: unknown): boolean {
   return e?.code === 'model_not_entitled' || e?.status === 404;
 }
 
+/** How long a rate-limited rung is passed over when the gateway gives no Retry-After. */
+const RUNG_RATE_LIMIT_MS = 60_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
 const DEFAULT_STREAM_IDLE_MS = 150_000;
 
@@ -134,9 +136,12 @@ export abstract class OpenAICompatibleProvider implements Provider {
    */
   private asRungFailure(err: unknown, model: string, lastRung: boolean): unknown {
     if (!this.options.rungFailover || lastRung || !isRungFailure(err)) return err;
-    this.pool.blockModel(model);
+    // A rate limit is per minute (OpenRouter's free tier: two of three calls a minute later went through), so the rung
+    // comes back after its Retry-After, or a minute. The 5-minute block sent 35 of sys15's turns to the weaker fallback.
+    const limited = (err as { status?: number }).status === 429;
+    this.pool.blockModel(model, limited ? Math.min(Math.max(retryAfterOf(err) ?? RUNG_RATE_LIMIT_MS, 15_000), 5 * 60_000) : undefined);
     const reason = err instanceof Error ? err.message : String(err);
-    return Object.assign(new Error(`${this.id} could not serve ${model} just now (${reason.slice(0, 160)}); skipping it for a few minutes.`), {
+    return Object.assign(new Error(`${this.id} could not serve ${model} just now (${reason.slice(0, 160)}); skipping it for now.`), {
       status: 404,
       code: 'model_not_entitled',
       rungFailed: true,

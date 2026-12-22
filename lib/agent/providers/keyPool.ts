@@ -341,6 +341,8 @@ export class KeyPool {
     if (model && (status === 404 || (status !== 401 && status !== 403 && MODEL_UNAVAILABLE.test(message)))) {
       // This account cannot call this model, or the gateway has no upstream for it now; the key is fine for the
       // others. Benching the key instead made the rescue to another model on the same gateway wait 10 s for it.
+      // A rung the provider already passed over (blockModel) keeps the time it was given.
+      if ((outcome.error as { rungFailed?: boolean } | undefined)?.rungFailed) return;
       slot.modelBlocks.set(model, now + MODEL_BLOCK_MS);
       rememberSlot(slot, now);
       return;
@@ -651,7 +653,7 @@ function statusOf(err: unknown): number | undefined {
   return undefined;
 }
 
-function retryAfterOf(err: unknown): number | undefined {
+export function retryAfterOf(err: unknown): number | undefined {
   const e = err as { retryAfterMs?: unknown } | undefined;
   return typeof e?.retryAfterMs === 'number' ? e.retryAfterMs : undefined;
 }

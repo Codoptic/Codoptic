@@ -72,6 +72,21 @@ describe('FreeRouter model ladder', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it('passes a rate-limited rung over for a minute, not five (OpenRouter free limits are per minute)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL && seen.length < 2 ? quota() : ok(model)));
+      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe('from fr-code');
+      vi.setSystemTime(Date.now() + 30_000);
+      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe('from fr-code');
+      vi.setSystemTime(Date.now() + 40_000);
+      await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(`from ${FREE_ROUTER_PREFERRED_MODEL}`);
+      expect(seen).toEqual([FREE_ROUTER_PREFERRED_MODEL, 'fr-code', 'fr-code', FREE_ROUTER_PREFERRED_MODEL]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not step down on a bad request: the request is wrong, not the model', async () => {
     const { p, seen } = provider((model) => (model === FREE_ROUTER_PREFERRED_MODEL ? json(400, { error: { message: 'bad tools' } }) : ok(model)));
     await expect(p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow(/bad tools|400/);
