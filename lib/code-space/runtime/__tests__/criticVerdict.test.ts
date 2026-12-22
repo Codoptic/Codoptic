@@ -48,3 +48,13 @@ describe('the documentation fact-check', () => {
     expect(shouldFactCheckDocumentation([{ beforeContent: 'a', afterContent: 'b', deleted: false }])).toBe(false);
   });
 });
+
+describe('the documentation fact-check charter', () => {
+  it('names the project tests to read first, and counts tested behaviour left out as a finding', async () => {
+    const { buildFactCheckPrompt } = await import('../cleanCritic');
+    const prompt = buildFactCheckPrompt({ documents: [{ path: 'SPEC.md', text: '# Spec' }], testFiles: ['test/nimClient.test.js', 'test/store.test.js'] });
+    expect(prompt).toContain('Test files (2): test/nimClient.test.js, test/store.test.js');
+    expect(prompt).toMatch(/a behaviour its tests assert that the document leaves out is also a finding/);
+    expect(buildFactCheckPrompt({ documents: [{ path: 'README.md', text: '# x' }] })).not.toContain('Test files');
+  });
+});

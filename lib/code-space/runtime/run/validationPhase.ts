@@ -1,3 +1,6 @@
+import { isTestPath } from '../completionEvidence';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { reportUndeliveredSteerBeforeEnd } from '../steerQueue';
 import { type TerminalCommand } from '../terminalPolicy';
 import {
@@ -248,7 +251,7 @@ export async function runValidationPhase(
       const documents = changedDocuments.map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent }));
       const checker = await subagentRunner.spawn({
         role: 'critic',
-        task: buildFactCheckPrompt({ documents }),
+        task: buildFactCheckPrompt({ documents, testFiles: await projectTestFiles(root) }),
         readOnly: true,
         maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
         maxTurns: FACT_CHECK_MAX_TURNS,
@@ -652,6 +655,16 @@ export async function revertPendingChanges(
     }
   }
   void emit;
+}
+
+/** The project's test files as git tracks them, for the fact-check to read first; empty outside a git repository. */
+async function projectTestFiles(root: string): Promise<string[]> {
+  try {
+    const { stdout } = await promisify(execFile)('git', ['ls-files', '-z'], { cwd: root, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
+    return stdout.split('\0').filter((file) => file && isTestPath(file)).sort();
+  } catch {
+    return [];
+  }
 }
 
 /** Prose a reader relies on: Markdown and the other documentation formats (not images, not MDX, which docs sites compile). */
