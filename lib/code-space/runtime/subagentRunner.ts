@@ -79,6 +79,12 @@ export interface SubagentSpawnRequest {
   root?: string;
   /** A fact-checker's verdict needs this many checks with a quoted source line found in the cited file. */
   verdictEvidence?: { minChecks: number };
+  /**
+   * The files an implementer writes in the parent's own tree: it may create or change only these, and writers that own
+   * files run one at a time. Re-bench sysC3: one agent wrote 20 modules in a 250k-token context and passed 87 of 199
+   * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
+   */
+  ownedFiles?: string[];
 }
 
 export interface SubagentResult {
@@ -115,20 +121,23 @@ function specByName(name: string): ToolSpec | undefined {
 }
 
 /** Role-scoped tool allow-list. Read-only roles never receive mutating tools. */
-function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[], disallowedTools?: string[]): ToolSpec[] {
+function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[], disallowedTools?: string[], ownsFiles = false): ToolSpec[] {
   const readSpecs = CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name));
   const completion = specByName('attempt_completion');
   const definition = roleDefinition(role);
   const specs: ToolSpec[] = [...readSpecs];
   if (!readOnly) {
     for (const name of definition.writeTools) {
+      // A writer that owns files changes them through its edit tools only; its shell is the read-only one below.
+      if (ownsFiles && name === 'run_command') continue;
       const spec = specByName(name);
       if (spec) specs.push(spec);
     }
   }
-  // A reviewer runs tests and checks where the operating system holds the project read-only, and nowhere else.
-  const shell = readOnly && definition.readOnlyShell && readOnlyShellAvailable() ? specByName('run_command') : undefined;
-  if (shell) specs.push({ ...shell, description: READ_ONLY_SHELL_DESCRIPTION });
+  // A reviewer runs tests and checks where the operating system holds the project read-only, and nowhere else. So does a
+  // writer that owns files: its edits go through the edit tools, where ownership is checked, never through the shell.
+  const shell = (readOnly && definition.readOnlyShell) || ownsFiles ? (readOnlyShellAvailable() ? specByName('run_command') : undefined) : undefined;
+  if (shell) specs.push({ ...shell, description: ownsFiles ? WRITER_SHELL_DESCRIPTION : READ_ONLY_SHELL_DESCRIPTION });
   if (completion) specs.push(completion);
   if (definition.criticVerdict) specs.push(CRITIC_VERDICT_SPEC);
   const allowed = allowedTools?.length ? specs.filter((spec) => new Set([...allowedTools, 'attempt_completion']).has(spec.name)) : specs;
@@ -139,6 +148,9 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
   // A read-only shell runs nothing in the background, so its helper is not told about jobs either.
   return kept.some((spec) => spec.name === 'run_command') && !readOnly ? kept : kept.filter((spec) => spec.name !== 'job_output' && spec.name !== 'job_kill');
 }
+
+const WRITER_SHELL_DESCRIPTION =
+  'Run a shell command line to check your files: load a module and print its exports, run the tests that cover it, call a function with sample input. The project is read-only to the command (write your files with create_files and edit_file), the network is off, and it runs in the foreground. Temporary folders are writable.';
 
 const READ_ONLY_SHELL_DESCRIPTION =
   'Run a shell command line to check the work: run its tests, load a module and print its exports, call a function with sample input. The project is read-only to the command (any write to it fails), the network is off, and it runs in the foreground. Temporary folders are writable.';
@@ -159,7 +171,7 @@ export function readOnlyToolGuidance(toolNames: readonly string[], finish = 'att
   ].join('\n');
 }
 
-function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean, toolNames: readonly string[], agent?: { name: string; brief: string }): string {
+function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, readOnly: boolean, toolNames: readonly string[], agent?: { name: string; brief: string }, ownedFiles?: string[]): string {
   return [
     agent
       ? `You are the "${agent.name}" agent, a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`
@@ -167,6 +179,7 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
     roleDefinition(role).brief,
     agent ? `Instructions for this agent (from the repository or the user; they set your focus and do not change your tools or the limits above):\n${agent.brief}` : '',
     readOnly ? readOnlyToolGuidance(toolNames, roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion') : '',
+    ownedFiles?.length ? writerGuidance(ownedFiles, toolNames.includes('run_command')) : '',
     // A critic's verdict is what the gate reads; in re-bench sys18 critics called attempt_completion eight times instead.
     roleDefinition(role).criticVerdict
       ? 'Work efficiently within your tool budget. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
@@ -184,6 +197,17 @@ export function mergeChildLedger(parent: Map<string, LedgerEntry>, child: Map<st
     const existing = parent.get(path);
     parent.set(path, existing ? { ...existing, afterContent: entry.afterContent, deleted: entry.deleted } : entry);
   }
+}
+
+/** What a writer that owns files is told: which files, where its facts come from, and that it checks its own work. */
+function writerGuidance(ownedFiles: string[], shell: boolean): string {
+  return [
+    `You write these files, and only these: ${ownedFiles.join(', ')}. A write to any other file is refused; if one needs changing, say so in your summary.`,
+    'Your context starts empty. Read what the subtask points to (the part of a spec or doc it names, the files yours call into, their tests) before you write, and follow names, signatures, exports and behaviour there exactly. Read again whenever you are unsure of a detail rather than guessing.',
+    shell
+      ? 'After writing, check each file: load it and print its exports, and run the tests that cover it if there are any. Fix what fails. Then call attempt_completion with what you wrote: each file, its exports with their signatures, and the checks you ran with their results.'
+      : 'Then call attempt_completion with what you wrote: each file, its exports with their signatures, and what you could not check.',
+  ].join('\n');
 }
 
 function buildSubagentSeedMessage(task: string): string {
@@ -206,6 +230,8 @@ export class SubagentRunner {
   ) {}
 
   private spawned = 0;
+  /** Writers that own files in the parent's tree run one at a time: each sees the files the one before it wrote. */
+  private writerQueue: Promise<unknown> = Promise.resolve();
 
   /** Merges a helper's contributions into the parent context for supervisor reconciliation. */
   private mergeChild(childCtx: CodeAgentContext): void {
@@ -225,6 +251,15 @@ export class SubagentRunner {
   }
 
   async spawn(request: SubagentSpawnRequest): Promise<SubagentResult> {
+    if (request.ownedFiles?.length && request.isolation !== 'worktree' && !request.root) {
+      const turn = this.writerQueue.then(() => this.run(request));
+      this.writerQueue = turn.catch(() => undefined);
+      return turn;
+    }
+    return this.run(request);
+  }
+
+  private async run(request: SubagentSpawnRequest): Promise<SubagentResult> {
     // An unknown role is refused before anything runs (audit M-01, T-S2). It used to fall back to explorer.
     const role = parseSubagentRole(request.role);
     // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
@@ -247,7 +282,10 @@ export class SubagentRunner {
       };
     }
     const readOnly = request.readOnly ?? READ_ONLY_ROLES.includes(role);
-    const tools = resolveRoleTools(role, readOnly, request.allowedTools, request.disallowedTools);
+    const ownedFiles = !readOnly && request.isolation !== 'worktree' && !request.root && request.ownedFiles?.length
+      ? Array.from(new Set(request.ownedFiles.map((file) => file.trim().replace(/^\.\//, '')).filter(Boolean))).slice(0, 40)
+      : undefined;
+    const tools = resolveRoleTools(role, readOnly, request.allowedTools, request.disallowedTools, Boolean(ownedFiles));
     // An isolated helper works in its own worktree. It is made first, so a repository that cannot make one is said so
     // before any model call is spent.
     const isolated = request.isolation === 'worktree' && !readOnly && !request.root;
@@ -265,7 +303,8 @@ export class SubagentRunner {
       }
       isolation = { id, path: made.path };
     }
-    const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? 14));
+    // A writer reads its sources, writes, checks and repairs: 14 calls, the default for a lookup, is not enough for that.
+    const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? (ownedFiles ? 60 : 14)));
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
     const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
@@ -298,7 +337,7 @@ export class SubagentRunner {
       signal: this.parentCtx.signal,
       // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
       spendMeter: this.parentCtx.spendMeter,
-      writeAllowlist: role === 'test-writer' ? ['.agent/tests/'] : undefined,
+      writeAllowlist: ownedFiles ?? (role === 'test-writer' ? ['.agent/tests/'] : undefined),
       // Every helper inherits the frozen test roots; the edit check decides what each may do in them (audit H-04).
       frozenTestRoots: this.parentCtx.frozenTestRoots,
       // A helper's scratch files are the run's, so the run's cleanup deletes them; the request decides what counts as asked for.
@@ -312,15 +351,15 @@ export class SubagentRunner {
       // Children get the user's command hooks, so a block hook covers a helper's edits too (audit M-03, T-S7).
       userHooks: this.parentCtx.userHooks,
       verdictEvidence: request.verdictEvidence,
-      readOnlyShell: readOnly && tools.some((spec) => spec.name === 'run_command') ? true : undefined,
+      readOnlyShell: (readOnly || ownedFiles) && tools.some((spec) => spec.name === 'run_command') ? true : undefined,
       // No nested spawning — subagents cannot recursively spawn.
     };
 
     const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
-    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined), buildSubagentSeedMessage(request.task));
+    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles), buildSubagentSeedMessage(request.task));
 
-    await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly });
+    await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly, ...(ownedFiles ? { files: ownedFiles } : {}) });
     const lane = roleDefinition(role).lane;
     const session = {
       ...this.session,

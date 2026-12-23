@@ -1525,9 +1525,9 @@ export class CodeAgentLoop {
   }
 
   private offeredTools(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): ToolSpec[] {
-    if (opts.tools?.length) return opts.tools;
-    if (ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
-    const specs = codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
+    if (!opts.tools?.length && ctx.permissionMode === 'ask') return ASK_MODE_TOOL_SPECS;
+    // A helper's list comes in opts.tools and gets the same deadline form of create_files as the main run.
+    const specs = opts.tools?.length ? opts.tools : codeModeToolSpecs(ctx.loadedTools, ctx.mcp?.toolSpecs() ?? []);
     // Under a gateway deadline a file's text goes in plain replies, not in the tool call: the upstream sends a tool call only
     // once it is complete, so one cut off at the deadline is lost whole (sysC2: 14 calls, 120,536 tokens, about 2,800 s).
     if (!REPLY_DEADLINE_MS[opts.session.id]) return specs;
@@ -1845,6 +1845,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '- A tool named mcp__<server>__<tool> belongs to an MCP server the person approved. When one fits the question, call it; do not start that server yourself or speak its protocol by hand through the shell, even if you did that earlier in this conversation before the server was approved.',
     '- For renames and search-and-replace, search with a regex and a few variants (the literal, a distinctive fragment, re-exports and aliases, strings in config and docs), change every occurrence, then search again to confirm none remain. Change a name in ONE edit_file call that holds one edit per file with replaceAll: true, not one call per occurrence; a bare name that also sits inside longer names is refused, so use search text that includes the characters around it.',
     '- Never fabricate results. If something blocks you, say exactly what.',
+    '- Work that writes several modules (a new service, a rebuild from a spec, a large feature) goes to implementers, one module or a few small related files each: spawn_subagent {role: "implementer", files: [...], task}. Each starts with a fresh context, so its task names the spec or doc part to follow, the files its code calls into, and the checks to run. Write the parts others depend on first, read each report, run its checks yourself, and fix or hand back what is wrong before the next. A single file or a small change you write yourself.',
     '',
     '# Talking to the user',
     '- Your text reaches the chat as you write it. Before a batch of tool calls, one short sentence on what you are doing is enough. No preambles, no reports of your process.',

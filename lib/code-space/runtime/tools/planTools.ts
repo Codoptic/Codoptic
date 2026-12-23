@@ -83,12 +83,14 @@ export async function spawnSubagentTool(
   // The model asks only for the roles it is offered; an unknown role is an error (audit M-01, T-S2, T-S3).
   const requested = parseSubagentRole(role);
   const isolation = call.input.isolation === 'worktree' ? 'worktree' : undefined;
-  // An implementer edits files, so the model gets one only in its own worktree: its work comes back on a branch and
-  // never lands in the parent's tree unreviewed. Governed packages still start implementers on their own (audit M-01).
-  const offered = requested && (MODEL_SPAWN_ROLES.includes(requested) || (requested === 'implementer' && isolation === 'worktree'));
+  const files = Array.isArray(call.input.files) ? call.input.files.filter((file): file is string => typeof file === 'string' && file.trim() !== '') : [];
+  // An implementer edits files, so the model gets one in its own worktree (its work comes back on a branch), or in this
+  // tree for the files it names and no others, one writer at a time. Governed packages still start implementers on their
+  // own (audit M-01).
+  const offered = requested && (MODEL_SPAWN_ROLES.includes(requested) || (requested === 'implementer' && (isolation === 'worktree' || files.length > 0)));
   if (!requested || !offered)
     return {
-      content: `Unknown subagent role "${role.slice(0, 40)}". Use one of: ${MODEL_SPAWN_ROLES.join(', ')}${requested === 'implementer' ? ' (implementer only with isolation "worktree")' : ', or implementer with isolation "worktree"'}.`,
+      content: `Unknown subagent role "${role.slice(0, 40)}". Use one of: ${MODEL_SPAWN_ROLES.join(', ')}${requested === 'implementer' ? ' (implementer needs files, the paths it writes, or isolation "worktree")' : ', or implementer with files (the paths it writes) or isolation "worktree"'}.`,
       isError: true,
     };
   const allowedTools = Array.isArray(call.input.allowedTools)
@@ -105,6 +107,7 @@ export async function spawnSubagentTool(
     allowedTools,
     disallowedTools,
     isolation,
+    ...(requested === 'implementer' && !isolation ? { ownedFiles: files } : {}),
   });
   // The child's text is data. It is framed so the parent weighs it rather than obeys it, and the child cannot end the
   // frame early by writing the closing tag (audit M-04, T-S6). A verdict is not read from this text (audit H-05).

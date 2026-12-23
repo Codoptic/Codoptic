@@ -159,7 +159,7 @@ describe('isolation: worktree', () => {
     // Without isolation the model is not offered an implementer, so nothing is spawned.
     const refused = await new ToolExecutor().execute({ id: 'y', name: 'spawn_subagent', input: { role: 'implementer', task: 't', isolation: 'moon' } }, ctx);
     expect(refused.isError).toBe(true);
-    expect(refused.content).toMatch(/implementer only with isolation "worktree"/);
+    expect(refused.content).toMatch(/implementer needs files, the paths it writes, or isolation "worktree"/);
     expect(seen).toHaveLength(1);
     await new ToolExecutor().execute({ id: 'z', name: 'spawn_subagent', input: { role: 'explorer', task: 't', isolation: 'moon' } }, ctx);
     expect((seen[1] as { isolation?: string }).isolation).toBeUndefined();

@@ -528,6 +528,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
           allowedTools: { type: 'array', items: { type: 'string' } },
           disallowedTools: { type: 'array', items: { type: 'string' } },
           isolation: { type: 'string', enum: ['worktree'] },
+          files: { type: 'array', items: { type: 'string' } },
           readOnly: { type: 'boolean' },
           maxToolCalls: { type: 'number' },
         },
