@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { safeTest } from './safeRegex';
 
 export interface BackgroundJob {
   jobId: string;
@@ -183,11 +184,7 @@ export function completeJob(jobId: string): BackgroundJob | undefined {
 
 export function matchNotifyPattern(output: string, pattern?: string): boolean {
   if (!pattern) return false;
-  try {
-    return new RegExp(pattern, 'm').test(output);
-  } catch {
-    return output.includes(pattern);
-  }
+  return safeTest(pattern, 'm', output);
 }
 
 export function getBackgroundJob(jobId: string): BackgroundJob | undefined {

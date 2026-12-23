@@ -62,7 +62,7 @@ export function createDiagramServer(root: string): McpServer {
   }
 
   async function check(dsl: string): Promise<{ ok: boolean; report: string }> {
-    const result = checkDiagramDsl(dsl);
+    const result = checkDiagramDsl(dsl, { maxEdges: Infinity, maxElements: Infinity });
     const sources = await checkDiagramSources(dsl, root);
     const lines = sources.map((issue) => `error (line ${issue.line}): ${issue.message}`);
     return { ok: result.ok && sources.length === 0, report: [formatDiagramCheck(result), ...lines].join('\n') };

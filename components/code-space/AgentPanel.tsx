@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
-import { Bot, Check, ChevronRight, Copy, Edit3, ExternalLink, FileCode2, Layers3, Loader2, Mic, Paperclip, Settings, Share2, Sparkles, Zap } from 'lucide-react';
+import { Bot, Check, ChevronRight, Copy, Edit3, ExternalLink, FileCode2, Layers3, Loader2, Settings, Share2, Sparkles, Zap } from 'lucide-react';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import { TokenUsageSpinbar } from './TokenUsageSpinbar';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -979,47 +979,31 @@ export function AgentPanel({
               disabled={!canGenerateDiagram || isRunning}
               title="Generate Diagram"
               aria-label="Generate Diagram"
-              className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent disabled:cursor-not-allowed disabled:text-ink-500 disabled:hover:bg-transparent"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent disabled:cursor-not-allowed disabled:text-ink-500 disabled:hover:bg-transparent"
             >
-              <Layers3 size={11} />
+              <Layers3 size={14} />
             </button>
             <button
               type="button"
               onClick={onOpenAppPlanner}
               title="App Planner"
               aria-label="App Planner"
-              className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent"
             >
-              <Sparkles size={11} />
+              <Sparkles size={14} />
             </button>
-              <button
-                type="button"
-                title="Attach context"
-                aria-label="Attach context"
-                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-              >
-                <Paperclip size={11} />
-              </button>
-              <button
-                type="button"
-                title="Voice input"
-                aria-label="Voice input"
-                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-              >
-                <Mic size={11} />
-              </button>
               {isRunning && onSteer && prompt.trim() ? (
                 <button type="button" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} aria-label="Send now, without waiting for the agent's current step" title="Send now (Ctrl or Cmd+Enter). Enter sends it after the current step." className="ml-0.5 inline-flex min-h-6 items-center justify-center rounded-full border border-ink-700 px-1.5 py-1 font-sans text-[13px] font-medium leading-none text-ink-200 hover:bg-ink-800">
                   Send now
                 </button>
               ) : null}
               {isRunning ? (
-                <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-danger px-1.5 py-1 font-sans text-[13px] font-medium leading-none text-on-accent">
+                <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-7 min-w-7 items-center justify-center rounded-full bg-danger px-3 py-1 font-sans text-[13px] font-medium leading-none text-on-accent">
                   Stop
                 </button>
               ) : (
-                <button type="submit" disabled={!prompt.trim()} className="ml-0.5 inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-accent-cool text-on-accent hover:bg-accent-cool disabled:opacity-40" aria-label="Submit prompt">
-                  <Zap size={10} />
+                <button type="submit" disabled={!prompt.trim()} className="ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-accent-cool text-on-accent hover:bg-accent-cool disabled:opacity-40" aria-label="Submit prompt">
+                  <Zap size={14} />
                 </button>
               )}
             </div>

@@ -63,6 +63,9 @@ const RATE_LIMIT_DEFAULT_MS = 15_000;
 const RATE_LIMIT_CAP_MS = 5 * 60_000;
 const TRANSIENT_MS = 10_000;
 
+/** FreeRouter's wording when the providers behind it, not the caller's key, are out of quota. */
+const UPSTREAM_LIMITED = /upstream quota is temporarily exhausted|no eligible upstream/i;
+
 /** A gateway's answer that it cannot serve this model now, rather than a fault of the key or the service. */
 export const MODEL_UNAVAILABLE = /upstream_request_rejected|upstream rejected|upstream_unavailable|no eligible upstream|model_unavailable|degraded function|model (?:is )?(?:not found|unavailable|not available)/i;
 
@@ -385,7 +388,9 @@ export class KeyPool {
     } else if (status === 403) {
       slot.benchedUntil = now + FORBIDDEN_MS;
     } else if (status === 429) {
-      const wait = outcome.retryAfterMs ?? retryAfterOf(outcome.error) ?? RATE_LIMIT_DEFAULT_MS;
+      // A gateway whose upstreams are out of quota is not limiting this key: a long bench would also block the models
+      // that still answer on it.
+      const wait = UPSTREAM_LIMITED.test(message) ? TRANSIENT_MS : outcome.retryAfterMs ?? retryAfterOf(outcome.error) ?? RATE_LIMIT_DEFAULT_MS;
       slot.benchedUntil = now + Math.min(Math.max(wait, 1_000), RATE_LIMIT_CAP_MS);
     } else if (status === undefined || status >= 500 || status === 408) {
       if (isAbort(outcome.error)) return;

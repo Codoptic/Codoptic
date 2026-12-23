@@ -499,13 +499,13 @@ describe('AgentPanel', () => {
       expect(composerText(second.container)).not.toContain('again');
     });
 
-    it('exposes an accessible 24px Stop control and a polite status region', () => {
+    it('exposes an accessible 28px Stop control and a polite status region', () => {
       const onCancelRun = vi.fn();
       const { container } = renderPanel(vi.fn(), { isRunning: true, onCancelRun });
       const stop = container.querySelector<HTMLButtonElement>('button[aria-label="Stop the agent run"]')!;
       expect(stop).toBeTruthy();
-      expect(stop.className).toContain('min-h-6');
-      expect(stop.className).toContain('min-w-6');
+      expect(stop.className).toContain('min-h-7');
+      expect(stop.className).toContain('min-w-7');
       act(() => stop.click());
       expect(onCancelRun).toHaveBeenCalledTimes(1);
       const status = container.querySelector('[role="status"][aria-live="polite"]');

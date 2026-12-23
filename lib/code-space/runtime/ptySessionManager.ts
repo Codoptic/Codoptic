@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as pty from '@lydell/node-pty';
 import os from 'node:os';
 import { ensureRunTempDir } from './runTempDir';
+import { safeTest } from './safeRegex';
 
 export interface PtySession {
   id: string;
@@ -146,11 +147,11 @@ export async function waitForPtySession(
   const startedAt = Date.now();
   const timeoutMs = options.timeoutMs ?? 30_000;
   const pollMs = options.pollMs ?? 250;
-  const pattern = options.pattern ? new RegExp(options.pattern, 'i') : null;
+  const pattern = options.pattern;
   while (Date.now() - startedAt < timeoutMs) {
     const snapshot = readPtySession(sessionId, 24_000);
     if (!snapshot) return null;
-    const matched = pattern ? pattern.test(snapshot.output) : snapshot.exited;
+    const matched = pattern ? safeTest(pattern, 'i', snapshot.output) : snapshot.exited;
     if (matched || snapshot.exited) return { ...snapshot, matched };
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }

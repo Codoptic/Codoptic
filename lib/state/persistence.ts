@@ -123,8 +123,12 @@ export async function renameProject(oldName: string, newName: string): Promise<R
 export async function deleteProject(name: string): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
+    // Its saved versions go with it, so a new project of the same name does not inherit them.
+    const tx = db.transaction([STORE, VERSIONS_STORE], 'readwrite');
     tx.objectStore(STORE).delete(name);
+    const versions = tx.objectStore(VERSIONS_STORE);
+    const keys = versions.index('projectName').getAllKeys(name);
+    keys.onsuccess = () => keys.result.forEach((key) => versions.delete(key));
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

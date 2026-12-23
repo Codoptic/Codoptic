@@ -19,7 +19,7 @@ interface Props {
  * (deleting a project, deleting a layer, etc.).
  *
  * - Escape → cancel
- * - Enter  → confirm
+ * - Enter  → presses the focused button; focus starts on Cancel, so a stray Enter deletes nothing
  * - Click backdrop → cancel
  *
  * Colours are hardcoded slate/ink values so the dialog looks correct in both
@@ -37,11 +37,10 @@ export function ConfirmDialog({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
-      if (e.key === 'Enter') onConfirm();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onCancel, onConfirm]);
+  }, [open, onCancel]);
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -82,6 +81,7 @@ export function ConfirmDialog({
             className="inline-flex h-8 items-center rounded-md border border-ink-700 bg-ink-800 px-3 text-[13px] text-ink-200 transition-colors hover:bg-ink-700 hover:text-ink-100"
             onClick={onCancel}
             type="button"
+            autoFocus
           >
             Cancel
           </button>
