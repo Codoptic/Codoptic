@@ -156,7 +156,7 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     expect(requests[0]!.task).toMatch(/a\.js \(yours\), b\.js, c\.js/);
     expect(requests[2]!.task).toMatch(/- a\.js: Wrote a\.js: exports run\(input\)\.\n- b\.js: Wrote b\.js/);
     expect(result.isError).toBe(false);
-    expect(result.content).toMatch(/These 3 files were each written by their own writer/);
+    expect(result.content).toMatch(/These 3 files were each handed to their own writer/);
     expect(result.content).toMatch(/- c\.js: written \(7 turns\)/);
     expect(ctx.longWrite).toBeUndefined();
   });
@@ -167,6 +167,25 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     const result = await new ToolExecutor().execute(listed(['z.js']), ctx);
     expect(requests.map((request) => request.ownedFiles)).toEqual([['z.js']]);
     expect(result.content).toMatch(/- z\.js: written/);
+  });
+
+  it('writes a file sent with its text as sent, then has its writer check it against the spec (re-bench sysC5)', async () => {
+    const { ctx, requests } = withWriters(false);
+    const contents: string[] = [];
+    const spawn = ctx.spawnSubagent!;
+    ctx.spawnSubagent = async (request) => {
+      contents.push(await readFile(path.join(tmpDir, request.ownedFiles![0]!), 'utf8').catch(() => 'missing'));
+      return spawn(request);
+    };
+    const result = await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: [{ path: 'a.js', content: 'module.exports = {};\n', reason: 'the a module' }, { path: 'b.js', reason: 'the b module' }, { path: 'c.js', content: 'module.exports = 1;\n', reason: 'the c module' }] } }, ctx);
+    expect(requests.map((request) => request.ownedFiles)).toEqual([['a.js'], ['b.js'], ['c.js']]);
+    // The drafts are on disk before any writer starts; the file whose text follows is its writer's to write.
+    expect(contents).toEqual(['module.exports = {};\n', 'missing', 'module.exports = 1;\n']);
+    expect(requests[0]!.task).toMatch(/The main agent has written a first version of it, which is on disk now[\s\S]*make it match exactly/);
+    expect(requests[1]!.task).toMatch(/Your part: write b\.js\./);
+    expect(result.content).toMatch(/a file you sent with its text was written as sent, then checked against its part of the spec and fixed/);
+    expect(result.content).toMatch(/- a\.js: written/);
+    expect(result.content).toMatch(/- b\.js: NOT written/);
   });
 
   it('says which files no writer wrote', async () => {
@@ -197,7 +216,9 @@ describe('the 60-second tool limit and a create_files call that hands files to w
     const three = [{ path: 'a.js' }, { path: 'b.js' }, { path: './c.js' }];
     expect(mayHandToWriters(call(three), ctx())).toBe(true);
     expect(mayHandToWriters(call(three.slice(0, 2)), ctx())).toBe(false);
-    expect(mayHandToWriters(call([...three.slice(0, 2), { path: 'c.js', content: 'x' }]), ctx())).toBe(false);
+    // A file sent with its text counts too: in re-bench sysC5 every file came that way.
+    expect(mayHandToWriters(call([...three.slice(0, 2), { path: 'c.js', content: 'x' }]), ctx())).toBe(true);
+    expect(mayHandToWriters(call([...three.slice(0, 2), { path: 'c.js', content: 'x', append: true }]), ctx())).toBe(false);
     const helper = ctx();
     helper.isSubagent = true;
     expect(mayHandToWriters(call(three), helper)).toBe(false);
@@ -209,7 +230,7 @@ describe('the 60-second tool limit and a create_files call that hands files to w
     const building = ctx();
     for (const file of ['x.js', 'y.js']) building.ledger.set(file, { beforeContent: '', afterContent: 'x', existedBefore: false } as LedgerEntry);
     expect(mayHandToWriters(call([{ path: 'z.js' }]), building)).toBe(true);
-    expect(mayHandToWriters(call([{ path: 'z.js', content: 'small' }]), building)).toBe(false);
+    expect(mayHandToWriters(call([{ path: 'z.js', content: 'small' }]), building)).toBe(true);
     expect(mayHandToWriters({ ...call(three), name: 'edit_file' }, ctx())).toBe(false);
   });
 });
