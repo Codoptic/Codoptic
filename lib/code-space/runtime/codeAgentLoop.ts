@@ -466,8 +466,9 @@ export class CodeAgentLoop {
    * The output budget for the next turn: the caller's, or one raised after truncation, kept inside what the context window
    * leaves after the prompt (a vLLM-style server rejects prompt + max_tokens above the window).
    */
-  private outputBudget(opts: CodeAgentLoopOptions): number | undefined {
-    const cap = this.deadlineOutputCap(opts);
+  private outputBudget(opts: CodeAgentLoopOptions, shortTurn = false): number | undefined {
+    const deadlineCap = this.deadlineOutputCap(opts);
+    const cap = deadlineCap && shortTurn ? Math.min(deadlineCap, HELPER_TURN_OUTPUT) : deadlineCap;
     const asked = this.escalatedOutput ?? opts.maxTokens;
     const wanted = asked && cap ? Math.min(asked, cap) : (asked ?? cap);
     if (!wanted) return undefined;
@@ -1032,11 +1033,14 @@ export class CodeAgentLoop {
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
     await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished: finishedHere, failed: Boolean(failure) });
+    // Whether the finished file parses. The write itself goes ahead either way, so without this the model was told a file was
+    // written when it held the model's own remarks, read it back and started again (re-bench sysC8: one module seven times).
+    const broken = !failure && finishedHere && holds ? unparsedNote(write.path, holds) : '';
     if (!failure && finishedHere && write.queue?.length) {
       // The next file listed in the same create_files call follows, in this reply or the next.
       const [next, ...rest] = write.queue;
       ctx.longWrite = { path: next!.path, reason: next!.reason, replies: 0, ...(rest.length ? { queue: rest } : {}) };
-      const written = `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines.`;
+      const written = `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines.${broken}`;
       // A model that names the next file before its content: the line is the path, not content.
       const named = remainder.split('\n', 1)[0]!.trim().replace(/^[#`'"*\s]+|[`'"*:\s]+$/g, '');
       const body = named === next!.path ? remainder.slice(remainder.indexOf('\n') + 1) : remainder;
@@ -1056,7 +1060,7 @@ export class CodeAgentLoop {
           : finishedHere && !holds
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
-            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
+            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
             : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       );
       return;
@@ -1080,7 +1084,7 @@ export class CodeAgentLoop {
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
-          maxTokens: this.outputBudget(opts),
+          maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !ctx.longWrite),
           // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
           // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
           ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),
@@ -1559,6 +1563,12 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
  * FreeRouter's chat route stops a request at 275 s (Vercel Hobby allows 300 s per function).
  */
 const REPLY_DEADLINE_MS: Record<string, number> = { freerouter: 265_000 };
+/**
+ * Most tokens a writer helper's turn may take when it is not writing a file. Such a turn carries a tool call or a short report;
+ * with thinking off the model sometimes reasoned aloud instead until the limit (re-bench sysC8: four replies of 27,000 to
+ * 44,000 characters with no tool call, 602 s).
+ */
+const HELPER_TURN_OUTPUT = 6_000;
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
 const ASSUMED_OUTPUT_RATE = 60;
 
@@ -1592,6 +1602,15 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
       },
     },
   };
+}
+
+/** What to tell the model when a finished file does not parse: where, and to fix those lines rather than write it again. */
+function unparsedNote(filePath: string, content: string): string {
+  const found = validateSyntaxLightweight(filePath, content);
+  if (!found.length) return '';
+  const all = content.split('\n');
+  const shown = found.slice(0, 5).map((item) => `- ${item.line ? `line ${item.line}: ${(all[item.line - 1] ?? '').trim().slice(0, 160)}\n  ` : ''}${item.message.replace(/ Fix the edit so the file parses, then retry\.$/, '')}`);
+  return ` It does not parse yet:\n${shown.join('\n')}\nFix those lines with edit_file; do not write the whole file again. If a line is something you said rather than part of the file, remove it.`;
 }
 
 /** The one plain relative file path a short reply names among other words, if exactly one. */

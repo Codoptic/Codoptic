@@ -1103,7 +1103,7 @@ export function longWriteStartNote(filePath: string, then: string[] = []): strin
   const next = then.length
     ? ` After that line, go straight on with the content of ${then.join(', then ')}, in that order, each ended by the same line; they may share a reply.`
     : '';
-  return `${filePath} continues in your next replies: write its content as plain text, with no tool call, no introduction and no code fence around it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. If you must say something first, put the line ${LONG_WRITE_START} between it and the content; what is above that line is left out of the file. End the file with the line ${LONG_WRITE_END}.${next} No tools are offered until then.`;
+  return `${filePath} continues in your next replies: write its content as plain text, with no tool call and no code fence around it. Put the line ${LONG_WRITE_START} directly before the first line of the file: only what follows that line goes into the file, so anything you want to work out or say comes before it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. A reply that carries on from an earlier one starts with the next line of the file. End the file with the line ${LONG_WRITE_END}.${next} No tools are offered until then.`;
 }
 
 export async function createDirectory(

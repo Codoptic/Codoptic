@@ -252,6 +252,54 @@ describe('a file written with create_files more: true', () => {
     expect(thinking).toEqual([undefined, 'off', undefined]);
   });
 
+  it('tells the model where a finished file does not parse, and to fix those lines rather than write it again (re-bench sysC8)', async () => {
+    const seen: string[] = [];
+    const caps: Array<number | undefined> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'pool.js', reason: 'pool' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `Now I'll write the file content in plain text.\n\nconst LIMIT = 100;\nmodule.exports = { LIMIT };\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'edit_file', input: { edits: [{ path: 'pool.js', search: "Now I'll write the file content in plain text.\n\n", replace: '', reason: 'remark' }] } }] }),
+      turn({ toolCalls: [{ id: 'c3', name: 'attempt_completion', input: { summary: 'Wrote pool.js.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const last = (args[1] as Array<{ content: string; toolResults?: Array<{ content: string }> }>).at(-1);
+      seen.push(last?.toolResults?.[0]?.content || last?.content || '');
+      caps.push((args[3] as { maxTokens?: number }).maxTokens);
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = { ...context(), thinking: 'off' as const };
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the pool');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(seen[1]).toContain('Put the line @@FILE_TEXT@@ directly before the first line of the file');
+    expect(seen[2]).toContain('It does not parse yet:');
+    expect(seen[2]).toContain("line 1: Now I'll write the file content in plain text.");
+    expect(seen[2]).toContain('do not write the whole file again');
+    expect(await readFile(path.join(tmpDir, 'pool.js'), 'utf8')).toBe('const LIMIT = 100;\nmodule.exports = { LIMIT };\n');
+    // Turns that are not writing the file are kept short; the file's own reply is not.
+    expect(caps[0]).toBe(6000);
+    expect(caps[1]).toBeGreaterThan(6000);
+  });
+
+  it('says nothing about parsing when the finished file parses', async () => {
+    const seen: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'ok.js', reason: 'ok' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `Let me recall section 20 first.\n@@FILE_TEXT@@\nmodule.exports = 1;\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote ok.js.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      seen.push((args[1] as Array<{ content: string }>).at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write it');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'ok.js'), 'utf8')).toBe('module.exports = 1;\n');
+    expect(seen[2]).not.toContain('It does not parse yet');
+  });
+
   it('drops a code fence the model wraps the file in, and takes more: true beside files as well as inside an entry', async () => {
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'notes.md', content: '', reason: 'notes' }], more: true } }] }),
