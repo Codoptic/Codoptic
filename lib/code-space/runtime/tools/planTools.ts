@@ -85,7 +85,7 @@ export async function spawnSubagentTool(
   const isolation = call.input.isolation === 'worktree' ? 'worktree' : undefined;
   const files = Array.isArray(call.input.files) ? call.input.files.filter((file): file is string => typeof file === 'string' && file.trim() !== '') : [];
   // An implementer edits files, so the model gets one in its own worktree (its work comes back on a branch), or in this
-  // tree for the files it names and no others, one writer at a time. Governed packages still start implementers on their
+  // tree for the files it names and no others. Governed packages still start implementers on their
   // own (audit M-01).
   const offered = requested && (MODEL_SPAWN_ROLES.includes(requested) || (requested === 'implementer' && (isolation === 'worktree' || files.length > 0)));
   if (!requested || !offered)

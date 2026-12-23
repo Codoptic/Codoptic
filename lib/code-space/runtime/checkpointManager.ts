@@ -48,7 +48,8 @@ export async function pruneCheckpoints(dir: string, keep: number = checkpointKee
   }
   if (names.length <= keep) return 0;
   const aged = await Promise.all(
-    names.map(async (name) => ({ name, mtime: (await fs.stat(path.join(dir, name))).mtimeMs })),
+    // Another writer may have removed the file since it was listed: it counts as the oldest, and removing it again is harmless.
+    names.map(async (name) => ({ name, mtime: await fs.stat(path.join(dir, name)).then((stat) => stat.mtimeMs, () => 0) })),
   );
   aged.sort((a, b) => b.mtime - a.mtime);
   const stale = aged.slice(keep);

@@ -1,3 +1,4 @@
+import { WriterSlots } from './writerSchedule';
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
@@ -81,7 +82,7 @@ export interface SubagentSpawnRequest {
   verdictEvidence?: { minChecks: number };
   /**
    * The files an implementer writes in the parent's own tree: it may create or change only these, and writers that own
-   * files run one at a time. Re-bench sysC3: one agent wrote 20 modules in a 250k-token context and passed 87 of 199
+   * files run together, up to 20 at once. Re-bench sysC3: one agent wrote 20 modules in a 250k-token context and passed 87 of 199
    * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
    */
   ownedFiles?: string[];
@@ -238,8 +239,8 @@ export class SubagentRunner {
 
   private spawned = 0;
   private writers = 0;
-  /** Writers that own files in the parent's tree run one at a time: each sees the files the one before it wrote. */
-  private writerQueue: Promise<unknown> = Promise.resolve();
+  /** Writers that own files work in the parent's tree together; no two own the same file at once. */
+  private readonly slots = new WriterSlots();
 
   /** Merges a helper's contributions into the parent context for supervisor reconciliation. */
   private mergeChild(childCtx: CodeAgentContext): void {
@@ -260,9 +261,8 @@ export class SubagentRunner {
 
   async spawn(request: SubagentSpawnRequest): Promise<SubagentResult> {
     if (request.ownedFiles?.length && request.isolation !== 'worktree' && !request.root) {
-      const turn = this.writerQueue.then(() => this.run(request));
-      this.writerQueue = turn.catch(() => undefined);
-      return turn;
+      const owned = request.ownedFiles.map((file) => file.trim().replace(/^\.\//, ''));
+      return this.slots.run(owned, () => this.run(request));
     }
     return this.run(request);
   }

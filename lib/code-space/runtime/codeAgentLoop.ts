@@ -1027,7 +1027,7 @@ export class CodeAgentLoop {
     if (finishedHere && text && !text.endsWith('\n')) text += '\n';
     let failure = '';
     if (text) {
-      const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);
+      const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.path}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);
       if (result.isError) failure = result.content;
     }
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
@@ -1110,7 +1110,7 @@ export class CodeAgentLoop {
           if (first || streamedText.length % 4_000 < event.delta.length) {
             await ctx.emit({
               type: 'agent_status',
-              status: { id: `status:${ctx.runId}:long-write`, title: ctx.longWrite.path ? `Writing ${ctx.longWrite.path}` : 'Writing a file', detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
+              status: { id: `status:${ctx.runId}:long-write:${ctx.longWrite.path}`, title: ctx.longWrite.path ? `Writing ${ctx.longWrite.path}` : 'Writing a file', detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
             });
           }
         } else if (ctx.isSubagent) {
@@ -1582,7 +1582,7 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
   return {
     ...spec,
     description:
-      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. List the files (path and reason); their text follows as your next replies, in plain text with no tool call and no code fence, in the order listed, each file ending with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line, so nothing is lost. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
+      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. List the files (path and reason), all the ones you can plan now in one call, and give each the paths in uses that it calls into; their text follows as your next replies, in plain text with no tool call and no code fence, in the order listed, each file ending with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line, so nothing is lost. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
     inputSchema: {
       ...schema,
       properties: {

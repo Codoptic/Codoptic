@@ -16,6 +16,7 @@ import { readOnlyShellAvailable } from '../sandboxRuntime';
 import { spawnSubagentTool } from '../tools/planTools';
 import { ToolExecutor } from '../toolExecutor';
 import { mayHandToWriters } from '../tools/editTools';
+import { waitsFor, WriterSlots } from '../writerSchedule';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -84,24 +85,28 @@ describe('an implementer that owns files (re-bench sysC3: 87/199 from one long c
     expect(events.find((event) => event.type === 'subagent.started')?.payload).toMatchObject({ role: 'implementer', files: ['services/a.js'] });
   });
 
-  it('runs writers one at a time, each after the one before has finished', async () => {
-    const order: string[] = [];
+  it('runs writers with different files together, and two that own the same file one after the other', async () => {
+    let now = 0;
+    const most: Record<string, number> = {};
+    const started: string[] = [];
     mockedTurn.mockImplementation(async (...args: unknown[]) => {
       const seed = (args[1] as Array<{ role: string; content: string }>).find((message) => message.role === 'user')?.content ?? '';
-      const name = seed.includes('first') ? 'first' : 'second';
-      order.push(`${name}:start`);
-      await new Promise((resolve) => setTimeout(resolve, name === 'first' ? 30 : 1));
-      order.push(`${name}:end`);
+      const name = seed.match(/module (\w+)/)![1]!;
+      started.push(name);
+      now += 1;
+      most[name] = Math.max(most[name] ?? 0, now);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      now -= 1;
       return turn({ toolCalls: [{ id: name, name: 'attempt_completion', input: { success: true, summary: name } }] });
     });
     const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
     await Promise.all([
-      runner.spawn({ role: 'implementer', task: 'the first module', ownedFiles: ['a.js'] }),
-      runner.spawn({ role: 'implementer', task: 'the second module', ownedFiles: ['b.js'] }),
+      runner.spawn({ role: 'implementer', task: 'module one', ownedFiles: ['a.js'] }),
+      runner.spawn({ role: 'implementer', task: 'module two', ownedFiles: ['b.js'] }),
+      runner.spawn({ role: 'implementer', task: 'module again', ownedFiles: ['./a.js'] }),
     ]);
-    // Every model turn of the first writer comes before any of the second's.
-    const lastFirst = order.lastIndexOf('first:end');
-    expect(order.indexOf('second:start')).toBeGreaterThan(lastFirst);
+    expect(most.two).toBeGreaterThanOrEqual(2);
+    expect(started.indexOf('again')).toBeGreaterThan(started.lastIndexOf('one'));
   });
 
   it('offers a writer on a deadline connection create_files without a content field', async () => {
@@ -165,18 +170,47 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     return { ctx, requests };
   }
 
-  it('hands each to its own writer in the order listed, telling each what came before', async () => {
+  it('hands each to its own writer at the same time, and one that uses others after them, with their reports', async () => {
     const { ctx, requests } = withWriters();
-    const result = await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), ctx);
+    let now = 0;
+    let most = 0;
+    const spawn = ctx.spawnSubagent!;
+    ctx.spawnSubagent = async (request) => {
+      now += 1;
+      most = Math.max(most, now);
+      const result = await spawn(request);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      now -= 1;
+      return result;
+    };
+    const call = { id: 'cf', name: 'create_files', input: { files: [{ path: 'c.js', reason: 'the c module', uses: ['a.js', './b.js', 'elsewhere.js'] }, { path: 'a.js', reason: 'the a module' }, { path: 'b.js', reason: 'the b module' }] } };
+    const result = await new ToolExecutor().execute(call, ctx);
+    expect(most).toBe(2);
     expect(requests.map((request) => request.ownedFiles)).toEqual([['a.js'], ['b.js'], ['c.js']]);
-    expect(requests.every((request) => request.role === 'implementer')).toBe(true);
-    expect(requests[0]!.task).toMatch(/Rebuild the backend from SPEC\.md\.[\s\S]*Your part: write a\.js\. The main agent's note on it: the a\.js module/);
-    expect(requests[0]!.task).toMatch(/a\.js \(yours\), b\.js, c\.js/);
+    expect(requests[0]!.task).toMatch(/Rebuild the backend from SPEC\.md\.[\s\S]*Your part: write a\.js\. The main agent's note on it: the a module/);
+    expect(requests[1]!.task).toMatch(/c\.js \(to come\), a\.js \(being written now\), b\.js \(yours\)/);
+    expect(requests[1]!.task).toMatch(/use the names and signatures the spec gives it/);
+    expect(requests[2]!.task).toMatch(/c\.js \(yours\), a\.js \(written\), b\.js \(written\)/);
     expect(requests[2]!.task).toMatch(/- a\.js: Wrote a\.js: exports run\(input\)\.\n- b\.js: Wrote b\.js/);
+    expect(requests[2]!.task).not.toMatch(/half written/);
     expect(result.isError).toBe(false);
     expect(result.content).toMatch(/These 3 files were each handed to their own writer/);
     expect(result.content).toMatch(/- c\.js: written \(7 turns\)/);
     expect(ctx.longWrite).toBeUndefined();
+  });
+
+  it('keeps the other files when one writer throws', async () => {
+    const { ctx } = withWriters();
+    const spawn = ctx.spawnSubagent!;
+    ctx.spawnSubagent = async (request) => {
+      if (request.ownedFiles![0] === 'b.js') throw new Error('No eligible upstream model');
+      return spawn(request);
+    };
+    const result = await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), ctx);
+    expect(result.isError).toBe(false);
+    expect(result.content).toMatch(/- a\.js: written/);
+    expect(result.content).toMatch(/- b\.js: NOT written \(0 turns\)\. The writer failed: No eligible upstream model/);
+    expect(result.content).toMatch(/- c\.js: written/);
   });
 
   it('hands a single new file to a writer once the run has made two new files', async () => {
@@ -192,15 +226,15 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     const contents: string[] = [];
     const spawn = ctx.spawnSubagent!;
     ctx.spawnSubagent = async (request) => {
-      contents.push(await readFile(path.join(tmpDir, request.ownedFiles![0]!), 'utf8').catch(() => 'missing'));
+      contents[['a.js', 'b.js', 'c.js'].indexOf(request.ownedFiles![0]!)] = await readFile(path.join(tmpDir, request.ownedFiles![0]!), 'utf8').catch(() => 'missing');
       return spawn(request);
     };
     const result = await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: [{ path: 'a.js', content: 'module.exports = {};\n', reason: 'the a module' }, { path: 'b.js', reason: 'the b module' }, { path: 'c.js', content: 'module.exports = 1;\n', reason: 'the c module' }] } }, ctx);
-    expect(requests.map((request) => request.ownedFiles)).toEqual([['a.js'], ['b.js'], ['c.js']]);
     // The drafts are on disk before any writer starts; the file whose text follows is its writer's to write.
     expect(contents).toEqual(['module.exports = {};\n', 'missing', 'module.exports = 1;\n']);
-    expect(requests[0]!.task).toMatch(/The main agent has written a first version of it, which is on disk now[\s\S]*make it match exactly/);
-    expect(requests[1]!.task).toMatch(/Your part: write b\.js\./);
+    const taskFor = (file: string) => requests.find((request) => request.ownedFiles![0] === file)!.task;
+    expect(taskFor('a.js')).toMatch(/The main agent has written a first version of it, which is on disk now[\s\S]*make it match exactly/);
+    expect(taskFor('b.js')).toMatch(/Your part: write b\.js\./);
     expect(result.content).toMatch(/a file you sent with its text was written as sent, then checked against its part of the spec and fixed/);
     expect(result.content).toMatch(/- a\.js: written/);
     expect(result.content).toMatch(/- b\.js: NOT written/);
@@ -250,5 +284,27 @@ describe('the 60-second tool limit and a create_files call that hands files to w
     expect(mayHandToWriters(call([{ path: 'z.js' }]), building)).toBe(true);
     expect(mayHandToWriters(call([{ path: 'z.js', content: 'small' }]), building)).toBe(true);
     expect(mayHandToWriters({ ...call(three), name: 'edit_file' }, ctx())).toBe(false);
+  });
+});
+
+describe('the order writers start in', () => {
+  it('waits only for listed files, and drops the wait that would close a circle', () => {
+    const waits = waitsFor([{ path: 'a', uses: ['b', 'x', 'a'] }, { path: 'b', uses: ['c'] }, { path: 'c', uses: ['a'] }]);
+    expect([...waits.get('a')!]).toEqual(['b']);
+    expect([...waits.get('b')!]).toEqual(['c']);
+    expect([...waits.get('c')!]).toEqual([]);
+  });
+
+  it('never has more than the limit working', async () => {
+    const slots = new WriterSlots(() => 3);
+    let now = 0;
+    let most = 0;
+    await Promise.all(Array.from({ length: 10 }, (_, index) => slots.run([`${index}`], async () => {
+      now += 1;
+      most = Math.max(most, now);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      now -= 1;
+    })));
+    expect(most).toBe(3);
   });
 });

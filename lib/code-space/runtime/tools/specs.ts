@@ -271,6 +271,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               path: { type: 'string' },
               content: { type: 'string' },
               reason: { type: 'string' },
+              uses: { type: 'array', items: { type: 'string' }, description: 'Paths of other new files in this call that this one imports or calls into. From a run\'s third new file, files are written by separate writers working at the same time, and one that uses another starts after it.' },
               append: { type: 'boolean', description: 'Add content to the end of the file instead of replacing it. The file must have been read or written in this run.' },
               more: { type: 'boolean', description: 'The file continues past this call: send the rest as your next replies, plain text only, ending the last one with the line @@END_OF_FILE@@. For any file too long for one reply.' },
             },
@@ -490,7 +491,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'spawn_subagent',
     description:
-      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers run one at a time, each seeing what the last one wrote. A helper runs only the tools its role is given; read-only roles cannot edit files.`,
+      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time (up to 20), so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files.`,
     inputSchema: {
       type: 'object',
       properties: {
