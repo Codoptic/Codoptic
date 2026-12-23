@@ -115,6 +115,14 @@ Any single key gets you started. Switch providers in the UI any time.
 
 Full provider matrix, retry semantics, and validation flow: [docs/providers.md](docs/providers.md).
 
+## Use the diagrams from another agent (MCP)
+
+`codoptic mcp --root <project folder>` serves four tools over stdio: `check_diagram`, `read_diagram`, `write_diagram` and `check_diagram_drift`. It reads and writes only diagram files (`.codoptic`, `.dsl`, `.diagram`, `.txt`) inside that folder, and needs no running server. In an MCP client's configuration:
+
+```json
+{ "mcpServers": { "codoptic": { "command": "node", "args": ["<Codoptic folder>/bin/codoptic.mjs", "mcp", "--root", "<project folder>"] } } }
+```
+
 ## Privacy First, By Design
 
 - Repo scanning happens **server-side on your machine**.
