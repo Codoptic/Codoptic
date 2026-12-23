@@ -105,6 +105,18 @@ export class JsonCodeSpaceStore {
     return `${this.filePath}.prev`;
   }
 
+  private async keepPrevious(): Promise<void> {
+    const staged = `${this.previousPath}.${process.pid}`;
+    try {
+      await fs.rm(staged, { force: true });
+      await fs.link(this.filePath, staged);
+      await fs.rename(staged, this.previousPath);
+    } catch {
+      // A filesystem without hard links.
+      await fs.copyFile(this.filePath, this.previousPath);
+    }
+  }
+
   /**
    * Each write is applied to the store as it stands, and a failed mutator rejects only its own update: the queue
    * continues (audit F3). Before a write, the last good file is kept as the previous generation; a corrupt file is
@@ -114,13 +126,17 @@ export class JsonCodeSpaceStore {
     const run = this.writeQueue.then(async () => {
       const { data, source } = await this.readWithSource();
       mutator(data);
-      if (source === 'main') await writeFileAtomic(this.previousPath, await fs.readFile(this.filePath, 'utf8'));
+      // The last good file becomes the previous generation by a second name for it: the write below replaces the main
+      // path with a new file, so nothing is copied.
+      if (source === 'main') await this.keepPrevious();
       if (source === 'previous') await fs.rename(this.filePath, `${this.filePath}.corrupt-${Date.now()}`).catch(() => undefined);
-      await writeFileAtomic(this.filePath, JSON.stringify(data, null, 2));
+      // Compact, and returned from what was written: this file reaches megabytes and is rewritten many times a run.
+      const written = JSON.stringify(data);
+      await writeFileAtomic(this.filePath, written);
+      return JSON.parse(written) as CodeSpaceServerData;
     });
     this.writeQueue = run.then(() => undefined, () => undefined);
-    await run;
-    return this.read();
+    return run;
   }
 
   async upsert<K extends keyof CodeSpaceServerData>(collection: K, item: CodeSpaceServerData[K][number] & { id: string }): Promise<void> {
