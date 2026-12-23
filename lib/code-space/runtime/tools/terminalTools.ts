@@ -152,6 +152,9 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
   if (shellDecision.verdict === 'deny') {
     return { content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}.`, isError: true, recoverable: true };
   }
+  if (shellDecision.secrets) {
+    return { content: `Command refused: it reads or copies a secret (${shellDecision.secrets.join(', ')}), which a reviewer may not do. Read a template such as .env.example instead.`, isError: true, recoverable: true };
+  }
   const timeoutMs = clampCommandTimeout(Number(call.input.timeoutMs) || undefined);
   const ran = await ctx.terminal.run(
     { kind: 'shell', command: agentShell(), args: ['-c', line], cwd, reason: str(call.input.description) || 'Reviewer check.', timeoutMs, display: line },
@@ -231,11 +234,14 @@ export async function runCommand(
   const needsApproval =
     decision.permission === 'approval_required' ||
     (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local') ||
+    // A secret needs the person at every level, full access included (decided with the user).
+    Boolean(shellDecision.secrets) ||
     escapes.length > 0 ||
     unresolved.length > 0;
   // A command the policy asked about (a write outside the project, a protected file) is one the sandbox would block. Approving it covers
   // running it outside the sandbox, and the card says so: the person answers once, not again after a SANDBOX_DENIED (QA pass 3 QA-04).
-  const policyAsked = shellDecision.verdict === 'ask' && escapes.length === 0 && unresolved.length === 0 && sandboxEnabled();
+  // Reading a secret needs no way out of the sandbox, so an approval for that alone does not grant one.
+  const policyAsked = shellDecision.verdict === 'ask' && !(shellDecision.secrets && shellDecision.reasons.length === 1) && escapes.length === 0 && unresolved.length === 0 && sandboxEnabled();
   let approvedOutsideSandbox = false;
   if (needsApproval) {
     const reason =
@@ -579,7 +585,7 @@ export async function terminalWrite(
       );
       if (parked) return parked;
     }
-    if (judged.verdict === 'ask' && ctx.autonomy !== 'full_access_local') {
+    if (judged.verdict === 'ask' && (judged.secrets || ctx.autonomy !== 'full_access_local')) {
       const parked = await host.parkApproval(call, ctx, 'terminal_write', judged.reasons.join('; '));
       if (parked) return parked;
     }

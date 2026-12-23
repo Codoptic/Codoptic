@@ -1,5 +1,6 @@
 import { firstPoolKey, POOL_PREFIXES, type PoolId } from './keyPool';
 import type { ProviderId } from './types';
+import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 
 export const PROVIDER_POOL: Record<ProviderId, PoolId> = {
   freerouter: 'freerouter',
@@ -92,6 +93,9 @@ export function resolveProviderEndpoint(
 
   const host = hostOf(requested);
   if (!host) return { ok: false, error: 'Endpoint must be an http(s) URL.' };
+  // A key of the caller's own lets them pick the host, but not a cloud metadata or link-local address.
+  const outbound = checkOutboundModelUrl(requested);
+  if (!outbound.ok) return { ok: false, error: outbound.error };
   if (clientApiKey?.trim()) return { ok: true, endpoint: requested };
 
   const trusted = new Set<string>(PROVIDER_DEFAULT_HOSTS[id] ?? []);

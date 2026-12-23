@@ -12,6 +12,7 @@ import {
   resolveWorkspacePath,
 } from '../repoMap';
 import { hashContent } from '../patchReview';
+import { globMatches } from '../globMatch';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import {
@@ -97,45 +98,10 @@ export const MAX_SEARCH_MATCHES = 80;
 export function matchesGlob(file: string, glob: string): boolean {
   const pattern = glob.replace(/^\.\//, '');
   const target = pattern.includes('/') ? file : (file.split('/').pop() ?? file);
-  let source = '';
-  for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index]!;
-    if (char === '*') {
-      if (pattern[index + 1] === '*') {
-        const slash = pattern[index + 2] === '/';
-        source += slash ? '(?:.*/)?' : '.*';
-        index += slash ? 2 : 1;
-      } else {
-        source += '[^/]*';
-      }
-    } else if (char === '?') {
-      source += '[^/]';
-    } else if (char === '{') {
-      const close = pattern.indexOf('}', index);
-      if (close === -1) {
-        source += '\\{';
-        continue;
-      }
-      const options = pattern
-        .slice(index + 1, close)
-        .split(',')
-        .map((option) => option.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*'));
-      source += `(?:${options.join('|')})`;
-      index = close;
-    } else if (char === '[') {
-      const close = pattern.indexOf(']', index);
-      if (close === -1) source += '\\[';
-      else {
-        source += pattern.slice(index, close + 1).replace(/^\[!/, '[^');
-        index = close;
-      }
-    } else {
-      source += char.replace(/[.+^$()|\\}]/g, '\\$&');
-    }
-  }
   try {
-    return new RegExp(`^${source}$`).test(target);
+    return globMatches(target, pattern);
   } catch {
+    // A character class that is not valid: fall back to the words of the pattern.
     return target.includes(pattern.replace(/[*?]/g, ''));
   }
 }

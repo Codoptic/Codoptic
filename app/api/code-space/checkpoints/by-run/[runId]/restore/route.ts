@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { getCodeSpaceStore, getEventStore, ProjectManager, loadFileCheckpoint, restoreFileCheckpoint } from '@/lib/code-space/runtime';
 import { changesSince, restoreSnapshot, snapshotForRun } from '@/lib/code-space/runtime/snapshots/shadowGit';
 import { projectForRun } from '@/lib/code-space/runtime/snapshots/runProject';
-import { acquireWorkspaceLock, releaseWorkspaceLock, workspaceLockOwner } from '@/lib/code-space/runtime/workspaceLock';
+import { acquireWorkspaceLock, releaseWorkspaceLock, whileHoldingWorkspace, WORKSPACE_BUSY_MESSAGE, workspaceLockOwner } from '@/lib/code-space/runtime/workspaceLock';
 
 export const runtime = 'nodejs';
 
@@ -77,7 +77,9 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
 
   try {
     const checkpoint = await loadFileCheckpoint(record.snapshotRef);
-    const files = await restoreFileCheckpoint(project.rootPath, checkpoint);
+    const held = await whileHoldingWorkspace(project.rootPath, `restore:${record.id}`, () => restoreFileCheckpoint(project.rootPath, checkpoint));
+    if (!held) return NextResponse.json({ restored: false, error: WORKSPACE_BUSY_MESSAGE }, { status: 409 });
+    const files = held.result;
     await getEventStore().emit({ type: 'checkpoint.restored', projectId: project.id, runId, payload: { checkpointId: record.id, files } });
     return NextResponse.json({ restored: true, checkpointId: record.id, restoredAt: Date.now(), files });
   } catch (error) {

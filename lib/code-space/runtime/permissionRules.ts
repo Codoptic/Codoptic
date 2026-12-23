@@ -56,8 +56,15 @@ const ALIASES: Record<string, string[]> = {
   WebSearch: ['web_search'],
 };
 
-function toolMatches(ruleTool: string, name: string): boolean {
+/**
+ * A deny or ask rule about changing a file covers every tool that changes one: `deny edit_file(.env)` must not leave
+ * create_files free to write it. An allow rule stays with the tool it names.
+ */
+const FILE_CHANGERS = new Set(['edit_file', 'apply_patch', 'create_files', 'propose_patch', 'propose_edit_blocks']);
+
+function toolMatches(ruleTool: string, name: string, effect: RuleEffect): boolean {
   if (ruleTool === name) return true;
+  if (effect !== 'allow' && FILE_CHANGERS.has(ruleTool) && FILE_CHANGERS.has(name)) return true;
   if (ALIASES[ruleTool]?.includes(name)) return true;
   if (ruleTool.endsWith('*')) return name.startsWith(ruleTool.slice(0, -1));
   return false;
@@ -116,6 +123,20 @@ function matchesCommand(specifier: string, effect: RuleEffect, line: string): bo
   return commandTexts(line, 0).some((text) => matchesCommandText(specifier, text));
 }
 
+const SUDO_VALUE_OPTIONS = new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '--close-from', '-D', '--chdir', '-r', '--role', '-t', '--type', '-T', '--command-timeout', '-U', '--other-user', '-a']);
+
+/** The command `sudo` or `doas` runs, or null when the line starts neither. */
+function withoutSudo(argv: string[]): string[] | null {
+  const words = normalisedArgv(argv);
+  if (words[0] !== 'sudo' && words[0] !== 'doas') return null;
+  let i = 1;
+  while (i < words.length && (words[i]!.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!))) {
+    if (words[i] === '--') { i += 1; break; }
+    i += SUDO_VALUE_OPTIONS.has(words[i]!) ? 2 : 1;
+  }
+  return i < words.length ? words.slice(i) : null;
+}
+
 const MAX_PAYLOAD_DEPTH = 4;
 
 /**
@@ -133,6 +154,9 @@ function commandTexts(line: string, depth: number): string[] {
   const texts: string[] = [...analysis.substitutions];
   for (const argv of argvs) {
     texts.push(argv.join(' '), normalisedArgv(argv).join(' '));
+    // `sudo rm -rf src` is the `rm` a deny rule names.
+    const asRoot = withoutSudo(argv);
+    if (asRoot) texts.push(asRoot.join(' '), normalisedArgv(asRoot).join(' '));
     const payload = shellPayload(argv);
     if (payload) texts.push(...commandTexts(payload, depth + 1));
     const runner = runnerPayload(argv);
@@ -141,7 +165,7 @@ function commandTexts(line: string, depth: number): string[] {
   return texts.filter(Boolean);
 }
 
-const PATH_KEYS = ['path', 'filePath', 'file', 'target', 'destination', 'newPath', 'oldPath', 'fileName', 'filename', 'filepath'];
+const PATH_KEYS = ['path', 'filePath', 'file_path', 'file', 'target', 'destination', 'newPath', 'oldPath', 'fileName', 'filename', 'filepath'];
 
 /** Every file path a call names, as written. */
 function pathsOf(input: Record<string, unknown>): string[] {
@@ -192,7 +216,7 @@ const FILE_TOOLS = new Set([
 ]);
 
 export function matchesRule(rule: ParsedRule, effect: RuleEffect, name: string, input: Record<string, unknown>, root: string): boolean {
-  if (!toolMatches(rule.tool, name)) return false;
+  if (!toolMatches(rule.tool, name, effect)) return false;
   if (!rule.specifier) return true;
   if (COMMAND_TOOLS.has(name)) {
     const line = typeof input.command === 'string' ? input.command : '';

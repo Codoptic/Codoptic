@@ -15,6 +15,8 @@ export function isProtectedWriteTarget(relativePath: string): boolean {
   return relativePath
     .split('/')
     .filter(Boolean)
+    // The default macOS and Windows file systems treat .GIT as .git.
+    .map((segment) => segment.toLowerCase())
     .some((segment) => segment === '.git' || CREDENTIAL_FOLDERS.includes(segment));
 }
 

@@ -18,6 +18,7 @@ import { decodeAnsiCQuotes, hasAnsiCQuoting } from './ansiC';
 import { programName, runnerPayload, runsThroughXargs, shellPayload, stripWrappers } from './argv';
 import { extraWriteTargets, sedScriptTargets, serverChoosesFileName } from './extraWriters';
 import { globReach, hasPattern } from './globReach';
+import { secretReads } from './secretReads';
 import { isInsideReal, resolveReal } from '../realPath';
 import { isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
 import { referencesTokenLocation } from '@/lib/security/tokenReference';
@@ -30,12 +31,20 @@ export interface ShellDecision {
   reasons: string[];
   /** Simple commands found, for display ("git log | head" -> ["git log", "head"]). */
   commands: string[];
+  /** Keys, credentials and .env files the line would read or copy. These need the person's approval at every autonomy level. */
+  secrets?: string[];
 }
 
 // A self-piping function that re-spawns itself, under any name ("bomb(){ bomb|bomb& };bomb", ":(){ :|:& };:").
 const FORK_BOMB = /(:|[A-Za-z_]\w*)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\s*\1/;
 /** Variables the shell or a tool reads as a program hook: setting one runs code before the command. */
-const HOOK_VARIABLES = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_EDITOR|GIT_ASKPASS|GIT_CONFIG|GIT_CONFIG_\w+|PAGER|EDITOR|VISUAL|BASH_ENV|ENV|PS4|PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT)$/;
+const HOOK_VARIABLES = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_PROXY_COMMAND|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_CONFIG|GIT_CONFIG_\w+|GIT_DIR|GIT_WORK_TREE|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|PAGER|EDITOR|VISUAL)$/;
+/**
+ * Variables that decide which code a program loads. Common in ordinary work (`PYTHONPATH=. pytest`), and no more than the
+ * agent can do by running its own script, so the sandbox is the boundary: they ask only when there is none.
+ */
+const LOADER_VARIABLES = /^(BASH_ENV|ENV|PS4|PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT)$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const MAX_DEPTH = 4;
 const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh']);
 /** `name() {` and `function name`: a function the line defines and then calls runs words this policy cannot see. */
@@ -227,6 +236,8 @@ function judgeGitGlobalOptions(args: string[], root: string, cwd: string, reason
 
 /** What the analysis collects: what is refused, what needs approval, and the folders a recursive delete may reach. */
 interface Judgement {
+  /** Keys, credentials and .env files the line reads or copies. */
+  secrets?: Set<string>;
   deny: string[];
   ask: string[];
   /**
@@ -268,12 +279,17 @@ function removesOnlyInside(argv: string[], root: string, cwd: string, allowed: s
 function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, reasons: Judgement, commands: string[], depth: number): void {
   // "GIT_EXTERNAL_DIFF='touch x' git diff" runs the value as a program: ask before any such prefix.
   const leading = cmd.argv.findIndex((arg) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg));
-  const assignments = leading === -1 ? cmd.argv : cmd.argv.slice(0, leading);
-  for (const assignment of assignments) {
-    const key = assignment.split('=')[0] ?? '';
-    if (HOOK_VARIABLES.test(key) || /^GIT_/.test(key)) reasons.ask.push(`sets ${key}, which can run a program (${assignment.slice(0, 80)})`);
-  }
   const argv = leading === -1 ? [] : stripWrappers(cmd.argv.slice(leading));
+  // The parser puts leading assignments in `cmd.assignments`; `env X=y cmd` and `export X=y` keep theirs among the words.
+  const beforeProgram = cmd.argv.slice(0, cmd.argv.length - argv.length).filter((arg) => ASSIGNMENT.test(arg));
+  const exported = /^(export|declare|typeset|readonly)$/.test(argv[0] ?? '') ? argv.slice(1).filter((arg) => ASSIGNMENT.test(arg)) : [];
+  for (const assignment of [...cmd.assignments, ...beforeProgram, ...exported]) {
+    const [key = '', value = ''] = [assignment.slice(0, assignment.indexOf('=')), assignment.slice(assignment.indexOf('=') + 1)];
+    // `GIT_PAGER=cat git log` and `GIT_EDITOR=true git rebase` switch the program off.
+    if (HOOK_VARIABLES.test(key) && !/^(|cat|true|:)$/.test(value)) reasons.ask.push(`sets ${key}, which can run a program (${assignment.slice(0, 80)})`);
+    else if (LOADER_VARIABLES.test(key) && !/^--max[-_]old[-_]space[-_]size=\d+$/.test(value)) reasons.unjudged.push(`sets ${key}, which decides what code runs (${assignment.slice(0, 80)})`);
+  }
+  for (const secret of secretReads(cmd, argv, root, cwd.value)) (reasons.secrets ??= new Set()).add(secret);
   // Unmodelled forms, read from the words as written (a wrapper in front of them is still there).
   if (leading !== -1) {
     const written = cmd.argv.slice(leading);
@@ -309,6 +325,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   const payload = shellPayload(argv);
   if (payload) analyse(payload, root, { value: cwd.value }, reasons, commands, depth + 1);
   if (serverChoosesFileName(name, argv.slice(1))) reasons.ask.push(`lets the server choose the name of the file it writes (${display.slice(0, 80)})`);
+  if (runsNamedProgram(name, argv.slice(1))) reasons.ask.push(`has an option that runs another program (${display.slice(0, 80)})`);
   if (OUTSIDE_PROGRAMS.has(name)) reasons.ask.push(`starts or configures something outside the shell (${display.slice(0, 80)})`);
   if (name === 'git') judgeGitGlobalOptions(argv.slice(1), root, cwd.value, reasons);
   for (const target of writeTargets(name, argv.slice(1))) {
@@ -404,6 +421,10 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
     else if (LAUNCHERS.test(line)) reasons.ask.push(`starts a program outside the shell (${reasons.unjudged[0]})`);
   }
   if (reasons.deny.length) return { verdict: 'deny', reasons: reasons.deny, commands };
+  if (reasons.secrets?.size) {
+    const secrets = [...reasons.secrets];
+    return { verdict: 'ask', reasons: Array.from(new Set([`reads or copies a secret (${secrets.slice(0, 4).join(', ')})`, ...reasons.ask])), commands, secrets };
+  }
   if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands };
   return { verdict: 'allow', reasons: [], commands };
 }
@@ -443,6 +464,16 @@ function hasUnsafeFlag(program: string, args: string[]): boolean {
       if ([...rules.short].some((letter) => cluster.includes(letter))) return true;
     }
   }
+  return false;
+}
+
+/** An option of a reading program that names a program to run on each file or result. */
+function runsNamedProgram(program: string, args: string[]): boolean {
+  const end = args.indexOf('--');
+  const options = end === -1 ? args : args.slice(0, end);
+  if (program === 'rg') return options.some((arg) => /^--(pre|hostname-bin)(=|$)/.test(arg));
+  if (program === 'sort') return options.some((arg) => /^--compress-p/.test(arg));
+  if (program === 'git') return options.some((arg) => /^--(ext-d|open-files)/.test(arg) || (options.includes('grep') && /^-O/.test(arg)));
   return false;
 }
 

@@ -1,5 +1,6 @@
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
+import { WORKSPACE_BUSY_MESSAGE, whileHoldingWorkspace } from '@/lib/code-space/runtime/workspaceLock';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
 import { loadFileCheckpoint, restoreFileCheckpoint } from '@/lib/code-space/runtime/checkpointManager';
@@ -23,7 +24,9 @@ export async function POST(req: Request) {
     // loadFileCheckpoint only reads snapshot files from the Code Space checkpoint folder, and
     // restoreFileCheckpoint re-checks every target against the real (symlink-resolved) root.
     const checkpoint = await loadFileCheckpoint(parsed.data.snapshotRef);
-    const files = await restoreFileCheckpoint(guarded.resolved, checkpoint);
+    const held = await whileHoldingWorkspace(guarded.resolved, `restore:${checkpoint.id}`, () => restoreFileCheckpoint(guarded.resolved, checkpoint));
+    if (!held) return NextResponse.json({ error: WORKSPACE_BUSY_MESSAGE }, { status: 409 });
+    const files = held.result;
     return NextResponse.json({ checkpointId: checkpoint.id, restoredAt: Date.now(), files });
   } catch (err) {
     return NextResponse.json({ error: toPublicError(err, 'The restore failed.').message }, { status: 400 });

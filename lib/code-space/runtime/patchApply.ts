@@ -4,6 +4,7 @@ import { createUnifiedDiff, validateSyntaxLightweight } from '@/lib/code-space/a
 import { randomBytes } from 'node:crypto';
 import { createFileCheckpoint } from './checkpointManager';
 import { isRealPathInside } from './filePaths';
+import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
 import { normalizeContextPath } from './repoMap';
 
 export interface PatchApplyFile {
@@ -61,6 +62,11 @@ export function resolvePatchTarget(root: string, relativePath: string): string {
  * be a symlink.
  */
 export async function assertWritableTarget(root: string, target: string, displayPath: string): Promise<void> {
+  // Every writer passes here. A hook or a filter driver written into .git runs later as code, so .git and the credential
+  // folders are closed to patches as they are to the file editor.
+  if (isProtectedWriteTarget(path.relative(root, target).split(path.sep).join('/'))) {
+    throw new PatchApplyError(`Refusing to write into version-control or credential files: ${displayPath}`, 'INVALID_PATH', undefined, 400);
+  }
   if (!(await isRealPathInside(root, target))) {
     throw new PatchApplyError(`Path resolves outside the project root: ${displayPath}`, 'INVALID_PATH', undefined, 400);
   }

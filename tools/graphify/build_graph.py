@@ -308,7 +308,11 @@ def render_html(graph):
         }
         for e in graph["edges"]
     ]
+    # File and folder names come from the repository. Inside a <script> a name holding "</script>" would end it and run as
+    # markup, so the characters that can do that are written as JSON escapes.
     data = json.dumps({"nodes": vis_nodes, "edges": vis_edges})
+    for char, escape in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+        data = data.replace(char, escape)
     metrics = graph["metrics"]
     return """<!doctype html>
 <html><head><meta charset="utf-8"/>
