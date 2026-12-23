@@ -30,10 +30,15 @@ export interface ToolImage {
 }
 
 /** The runtime's answer to a tool call, fed back into the next turn. */
+/** Why a call was not allowed to run: the autonomy mode, an approval it needs, the person, no answer in time, or a rule no mode lifts. */
+export type ToolRefusal = 'mode' | 'needs_approval' | 'rejected' | 'unanswered' | 'always_blocked';
+
 export interface ToolResultMessage {
   toolCallId: string;
   content: string;
   isError?: boolean;
+  /** Set when the call did not run because it was not allowed to, and why. */
+  refused?: ToolRefusal;
   /** Pictures the tool returned (read_file on a screenshot). The text in `content` always describes them too. */
   images?: ToolImage[];
 }
@@ -45,6 +50,11 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
   /** Present on `role: 'tool'` turns carrying the results of prior tool calls. */
   toolResults?: ToolResultMessage[];
+  /**
+   * Set on a `user` message the harness wrote: 'note' for a one-off instruction, 'reload' for a block it rebuilds after each
+   * compaction. Unset means a person wrote it. Read this, never the wording: a person may write anything.
+   */
+  harness?: 'note' | 'reload';
 }
 
 /** 'error': the provider ended the turn because it could not form a valid response (for example a malformed function call). */

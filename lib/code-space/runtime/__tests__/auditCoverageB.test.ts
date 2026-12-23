@@ -171,27 +171,18 @@ describe('MC-6: an oversized session save removes the stale saved file', () => {
   }, 60_000);
 });
 
-describe('MC-8: harness-injected labelled blocks are dropped, real requests are kept', () => {
-  // Pins: a real request that starts with "Steering" or "Todo board" is kept as the user's intent.
-  // Bug: the bare prefix matched, so the real request was dropped from the work state.
-  it('MC-8: a real request that starts with "Steering" or "Todo board" is kept', () => {
-    const state = buildWorkState([
-      user('the brief'),
-      user('Steering the agent towards a faster build, please'),
-      user('Todo board cleanup for the release notes'),
-    ]);
-    expect(state.userMessages).toEqual([
-      'Steering the agent towards a faster build, please',
-      'Todo board cleanup for the release notes',
-    ]);
+describe('MC-8: who wrote a message is recorded, not read from its wording', () => {
+  it('keeps every message a person wrote, however it starts', () => {
+    const texts = ['Steering: keep the tests green', 'Todo board:\n- [ ] ship', 'Constitution (verbatim reload) is a heading I want'];
+    const state = buildWorkState([user('the brief'), ...texts.map((text) => user(text))]);
+    expect(state.userMessages).toEqual(texts.map((text) => text.replace(/\s+/g, ' ')));
   });
 
-  // Pins: the labelled harness blocks (with a colon or newline) are still treated as synthetic.
-  it('MC-8: a labelled "Steering:" or "Todo board:" block is still dropped', () => {
+  it('drops what the harness wrote, however it reads', () => {
     const state = buildWorkState([
       user('the brief'),
-      user('Steering: keep the tests green'),
-      user('Todo board:\n- [ ] ship'),
+      { role: 'user', content: 'Spend is past 70%. Finish with the smallest remaining change.', harness: 'note' },
+      { role: 'user', content: 'Todo board:\n- [ ] ship', harness: 'reload' },
       user('a real follow-up'),
     ]);
     expect(state.userMessages).toEqual(['a real follow-up']);

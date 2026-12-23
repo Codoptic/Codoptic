@@ -68,8 +68,8 @@ describe('the final summary after a blocked command', () => {
     expect(result.summary).toMatch(/Did not run:/);
   });
 
-  it('adds nothing when the summary is honest about it', async () => {
+  it('says so whatever the summary says, since the record is the harness\'s own', async () => {
     const result = await run('I could not run `sleep 1 && echo DONE`: shell commands are blocked in Confirm mode.');
-    expect(result.summary).not.toMatch(/Did not run:/);
+    expect(result.summary).toMatch(/Did not run:/);
   });
 });

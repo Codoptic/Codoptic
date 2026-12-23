@@ -15,6 +15,7 @@ export async function gitCommit(
   const decision = host.decide('run_command', ctx.autonomy);
   if (decision.permission === 'blocked')
     return {
+      refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
       content: formatAutonomyBlockedToolMessage('git_commit', ctx.autonomy, decision.reason),
       isError: true,
     };
@@ -35,6 +36,7 @@ export async function createPullRequest(
   const decision = host.decide('run_command', ctx.autonomy);
   if (decision.permission === 'blocked')
     return {
+      refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
       content: formatAutonomyBlockedToolMessage(
         'create_pull_request',
         ctx.autonomy,

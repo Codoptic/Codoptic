@@ -1,5 +1,5 @@
 import type { McpManager } from '../mcp/manager';
-import type { ToolImage } from '@/lib/agent/providers/types';
+import type { ToolImage, ToolRefusal } from '@/lib/agent/providers/types';
 import { type FileCheckpoint } from '../checkpointManager';
 import type { DiskSkill } from '../skillFormat';
 import { type AutonomyLevel } from '@/lib/code-space/domain';
@@ -31,6 +31,8 @@ export interface ToolExecutionResult {
   isError?: boolean;
   /** Failed validation/test/lint commands are feedback for the agent, not terminal user errors. */
   recoverable?: boolean;
+  /** Set when the call did not run because it was not allowed to, and why. */
+  refused?: ToolRefusal;
   command?: string;
   artifactId?: string;
   parked?: boolean;

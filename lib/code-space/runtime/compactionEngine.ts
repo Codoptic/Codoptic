@@ -55,12 +55,6 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targ
   return next;
 }
 
-/** Messages the harness itself injects; they are not user intent and must not be quoted back. */
-// "Todo board" and "Steering" count only as a labelled block, so a real request that starts with those words is kept.
-/** Harness reloads, rebuilt fresh after every compaction: a copy left in the kept tail would be duplicated (audit M1). */
-export const RELOAD_MESSAGE = /^(?:Constitution \(verbatim reload|Mission state \(durable record|Folder rules in effect|Reminder of your open task list|Open items carried over|Todo board\s*[:\n])/i;
-const SYNTHETIC_USER = new RegExp(`${RELOAD_MESSAGE.source}|^(?:Compacted working state|Opaque compact:|Steering\\s*[:\\n]|\\[original brief clipped)`, 'i');
-
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -137,7 +131,7 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
         seenFirstUser = true;
         continue;
       }
-      if (message.content && !SYNTHETIC_USER.test(message.content)) {
+      if (message.content && !message.harness) {
         state.userMessages.push(clip(message.content, 400));
         latestUser = message.content;
       }
@@ -148,7 +142,7 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
       for (const result of message.toolResults ?? []) {
         const call = calls.get(result.toolCallId);
         if (!call) continue;
-        if (result.isError && /^User rejected |was not approved within/.test(result.content)) {
+        if (result.refused === 'rejected' || result.refused === 'unanswered') {
           const target = pathsOfCall(call.name, call.input)[0] ?? (typeof call.input.command === 'string' ? clip(call.input.command, 100) : '');
           const label = `${call.name}${target ? ` ${target}` : ''}`;
           if (!state.rejections.includes(label)) state.rejections.push(label);
@@ -399,7 +393,7 @@ export function applyLayeredCompact(
   const kept = wiped.slice(start);
   // The brief is the first user message that is not a harness reload. Taking the constitution reload for the brief
   // copied the rules again after the second compaction and dropped the real brief (audit M1, H2).
-  const seedIndex = wiped.findIndex((message, index) => index > 0 && index < start && message.role === 'user' && !SYNTHETIC_USER.test(message.content));
+  const seedIndex = wiped.findIndex((message, index) => index > 0 && index < start && message.role === 'user' && !message.harness);
   const seed = seedIndex > 0 ? wiped[seedIndex] : undefined;
   // The project rules are reloaded verbatim after compaction, so their copy at the top of the seed
   // would only spend the brief's budget (memory audit D7).
@@ -420,8 +414,8 @@ export function applyLayeredCompact(
     messages: [
       wiped[0],
       seedBrief,
-      opaque ? { role: 'user' as const, content: `Opaque compact: ${opaque}` } : undefined,
-      summary ? { role: 'user' as const, content: summary } : undefined,
+      opaque ? { role: 'user' as const, harness: 'note' as const, content: `Opaque compact: ${opaque}` } : undefined,
+      summary ? { role: 'user' as const, harness: 'note' as const, content: summary } : undefined,
       ...kept.filter((message) => message.role !== 'system'),
     ].filter((message): message is ChatMessage => Boolean(message)),
   };

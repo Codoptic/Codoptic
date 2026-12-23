@@ -42,8 +42,8 @@ import { buildStablePrefix } from './contextAssembler';
 import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
-import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, RELOAD_MESSAGE, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
-import { formatMissionBlock, loadMission, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
+import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
@@ -340,7 +340,7 @@ export class CodeAgentLoop {
       return this.messages.some((message) => message.content.includes(marker) || (message.toolResults ?? []).some((result) => result.content.includes(marker)));
     };
     const missing = new Map(Array.from(shown).filter(([path]) => !inThread(path)));
-    if (missing.size) this.messages.push({ role: 'user', content: reloadNestedRules(missing) });
+    if (missing.size) this.messages.push({ role: 'user', harness: 'reload', content: reloadNestedRules(missing) });
   }
 
   /**
@@ -352,9 +352,9 @@ export class CodeAgentLoop {
     const mission = await this.syncMission(opts, opts.mission);
     const block = formatMissionBlock(mission, opts.mission.limits);
     // A block already in the thread is from an earlier compaction, so what was decided since is not in it. It is replaced, not kept (QA M3).
-    const stale = this.messages.findIndex((message) => message.content.startsWith('Mission state (durable record'));
+    const stale = this.messages.findIndex((message) => message.harness === 'reload' && message.content.startsWith(MISSION_BLOCK_START));
     if (stale >= 0) this.messages[stale] = { ...this.messages[stale]!, content: block };
-    else this.messages.splice(1, 0, { role: 'user', content: block });
+    else this.messages.splice(1, 0, { role: 'user', harness: 'reload', content: block });
   }
 
   /** Writes what this run knows into the mission record. The record is what a compaction re-reads. */
@@ -419,7 +419,7 @@ export class CodeAgentLoop {
 
   /** The model's summary, with a line saying what did not run when something was refused and the summary does not say so. */
   private withRefusedNote(summary: string): string {
-    const note = this.refused.footnote(summary);
+    const note = this.refused.footnote();
     return note ? `${summary}\n\n${note}` : summary;
   }
 
@@ -523,7 +523,7 @@ export class CodeAgentLoop {
 
   /** Inject feedback (e.g. validation failures) and continue the live thread. */
   async continueWith(feedback: string, ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
-    this.messages.push({ role: 'user', content: feedback });
+    this.messages.push({ role: 'user', harness: 'note', content: feedback });
     return this.drive(ctx, opts);
   }
 
@@ -586,6 +586,7 @@ export class CodeAgentLoop {
           this.lastTodoReminderTurn = this.loopTurn;
           this.messages.push({
             role: 'user',
+            harness: 'reload',
             content: `${carried ? 'Open items carried over from the earlier run in this session (drop any that no longer apply with todo_write):\n' : 'Reminder of your open task list:\n'}${ctx.todoBoard.format()}`,
           });
         }
@@ -642,15 +643,15 @@ export class CodeAgentLoop {
           this.reportedPromptTokens = undefined;
           const prefix = compacted.messages[0];
           // Harness reloads in the kept tail are rebuilt below; keeping the old copies duplicated them (audit M1).
-          const tail = compacted.messages.slice(1).filter((message) => !(message.role === 'user' && RELOAD_MESSAGE.test(message.content)));
+          const tail = compacted.messages.slice(1).filter((message) => message.harness !== 'reload');
           this.messages.length = 0;
           if (prefix) this.messages.push(prefix);
-          if (opts.constitution) this.messages.push({ role: 'user', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
+          if (opts.constitution) this.messages.push({ role: 'user', harness: 'reload', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
           const nestedRules = reloadNestedRules(ctx.nestedRuleTexts ?? new Map());
-          if (nestedRules) this.messages.push({ role: 'user', content: nestedRules });
-          if (mission) this.messages.push({ role: 'user', content: formatMissionBlock(mission, opts.mission?.limits) });
+          if (nestedRules) this.messages.push({ role: 'user', harness: 'reload', content: nestedRules });
+          if (mission) this.messages.push({ role: 'user', harness: 'reload', content: formatMissionBlock(mission, opts.mission?.limits) });
           this.messages.push(...tail);
-          if (ctx.todoBoard) this.messages.push({ role: 'user', content: ctx.todoBoard.format() });
+          if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
         }
       }
@@ -668,6 +669,7 @@ export class CodeAgentLoop {
         await ctx.emit({ type: 'tool_budget_warning', used: opts.budget.mutationsUsed, max: opts.budget.max });
         this.messages.push({
           role: 'user',
+          harness: 'note',
           content:
             'You are close to the tool budget. Use the evidence already gathered, make only the edits strictly required to finish the task, run validation once, and then call attempt_completion.',
         });
@@ -682,7 +684,7 @@ export class CodeAgentLoop {
         const only = attemptTools.filter((spec) => spec.name === opts.finalTool!.name);
         if (only.length) {
           attemptTools = only;
-          this.messages.push({ role: 'user', content: opts.finalTool.note });
+          this.messages.push({ role: 'user', harness: 'note', content: opts.finalTool.note });
         }
       }
       // A `steer` message cuts the model reply off at once: nothing has run yet, so dropping it loses no work. A tool
@@ -792,7 +794,7 @@ export class CodeAgentLoop {
         const snapshot = opts.spend.record(turn.usage ?? {}, fallbackIn, fallbackOut);
         await ctx.emitRuntime('spend.updated', snapshot);
         if (opts.spend.warnSoft()) {
-          this.messages.push({ role: 'user', content: 'Spend is past 70%. Finish with the smallest remaining change and record any open decision with record_decision before more tools.' });
+          this.messages.push({ role: 'user', harness: 'note', content: 'Spend is past 70%. Finish with the smallest remaining change and record any open decision with record_decision before more tools.' });
         }
         if (opts.spend.exhausted()) {
           await ctx.onBeforeCompact?.();
@@ -824,6 +826,7 @@ export class CodeAgentLoop {
           ctx.longWrite = { path: openPath, reason: `Write ${openPath}`, replies: 0 };
           this.messages.push({
             role: 'user',
+            harness: 'note',
             content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. ${longWriteStartNote(openPath)} If you were not writing ${openPath}, reply with only the line ${LONG_WRITE_END} and your tools come back.`,
           });
           this.cutOffNotes += 1;
@@ -837,6 +840,7 @@ export class CodeAgentLoop {
           ctx.longWrite = { path: '', reason: '', replies: 0 };
           this.messages.push({
             role: 'user',
+            harness: 'note',
             content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If it was a file, write it now as plain text instead: its path from the project root alone on the first line, then its content, with no tool call and no code fence. Each reply is added to the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. End the reply that finishes the file with the line ${LONG_WRITE_END}. If it was not a file, reply with only the line ${LONG_WRITE_END} and your tools come back.`,
           });
           this.cutOffNotes += 1;
@@ -845,6 +849,7 @@ export class CodeAgentLoop {
         }
         this.messages.push({
           role: 'user',
+          harness: 'note',
           content: `${CUT_OFF_NOTE_START} (${used ?? 'all its'} tokens) before any tool call in it was complete, so it was discarded and nothing ran. If you were writing a file, call create_files for it without content: its text then goes in your next replies as plain text, added to the file as it arrives, so a reply cut off here loses nothing. Otherwise, keep the next reply shorter.`,
         });
         this.cutOffNotes += 1;
@@ -854,7 +859,7 @@ export class CodeAgentLoop {
       if (!turn.toolCalls.length) {
         const recoverableFeedback = buildRecoverableFailureDirective(ctx);
         if (recoverableFeedback && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
-          this.messages.push({ role: 'user', content: recoverableFeedback });
+          this.messages.push({ role: 'user', harness: 'note', content: recoverableFeedback });
           continue;
         }
         // A reply without a tool call does not end a run that must finish through attempt_completion: models narrate the next step
@@ -870,6 +875,7 @@ export class CodeAgentLoop {
           this.textOnlyTurnBacks += 1;
           this.messages.push({
             role: 'user',
+            harness: 'note',
             content: [
               'Your reply called no tool, so nothing was done and the run has not finished.',
               'If work remains, do it now with your tools.',
@@ -883,7 +889,7 @@ export class CodeAgentLoop {
         if (turn.stopReason === 'end_turn' && turn.text.trim()) {
           const stopped = await this.stopHookGate(ctx, turn.text, true);
           if (stopped.block) {
-            this.messages.push({ role: 'user', content: `A Stop hook sent this run back to work: ${stopped.reason}\nFix that, then finish again.` });
+            this.messages.push({ role: 'user', harness: 'note', content: `A Stop hook sent this run back to work: ${stopped.reason}\nFix that, then finish again.` });
             continue;
           }
         }
@@ -930,7 +936,7 @@ export class CodeAgentLoop {
     this.messages.push({ role: 'assistant', content: turn.text.trim() ? turn.text : LONG_WRITE_END });
     const notes: string[] = [];
     await this.absorbLongWritePart(turn, ctx, notes);
-    this.messages.push({ role: 'user', content: notes.join('\n\n') || 'Your tools are back.' });
+    this.messages.push({ role: 'user', harness: 'note', content: notes.join('\n\n') || 'Your tools are back.' });
   }
 
   private async absorbLongWritePart(turn: AssistantTurn, ctx: CodeAgentContext, notes: string[]): Promise<void> {
@@ -1474,7 +1480,7 @@ export class CodeAgentLoop {
           recoverable: result.isError && result.recoverable ? true : undefined,
         });
         await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
-        toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError, ...(result.images?.length ? { images: result.images } : {}) });
+        toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
         const pauseReason = PAUSE_TOOLS[call.name];

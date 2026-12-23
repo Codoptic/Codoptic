@@ -46,6 +46,7 @@ export async function browserDecision(
       return null;
     }
     return {
+      refused: 'needs_approval',
       content: `${toolName} requires approval under autonomy "${ctx.autonomy}". ${decision.reason}`,
       isError: true,
     };

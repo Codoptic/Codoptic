@@ -60,8 +60,8 @@ describe('buildWorkState', () => {
   it('ignores harness-injected user turns', () => {
     const state = buildWorkState([
       { role: 'user', content: 'brief' },
-      { role: 'user', content: 'Constitution (verbatim reload after compact):\nrules' },
-      { role: 'user', content: 'Compacted working state (constitution reloads after this): old' },
+      { role: 'user', content: 'Constitution (verbatim reload after compact):\nrules', harness: 'reload' },
+      { role: 'user', content: 'Compacted working state (constitution reloads after this): old', harness: 'note' },
     ]);
     expect(state.userMessages).toEqual([]);
   });
@@ -79,15 +79,16 @@ describe('buildWorkState', () => {
 });
 
 describe('declined actions survive compaction (audit C8)', () => {
+  const refusal = (id: string, refused: 'rejected' | 'unanswered'): ChatMessage => ({ role: 'tool', content: '', toolResults: [{ toolCallId: id, content: 'It did not run.', isError: true, refused }] });
   const thread: ChatMessage[] = [
     { role: 'system', content: 'sys' },
     { role: 'user', content: 'Clean up the repo' },
     call('1', 'run_command', { command: 'rm -rf dist coverage' }),
-    result('1', 'User rejected run_command.', true),
+    refusal('1', 'rejected'),
     call('2', 'edit_file', { edits: [{ path: 'src/a.ts', search: 'a', replace: 'b', reason: 'r' }] }),
-    result('2', 'edit_file was not approved within 15 minutes, so it did not run. Continue without it or ask the user.', true),
+    refusal('2', 'unanswered'),
     call('3', 'run_command', { command: 'rm -rf dist coverage' }),
-    result('3', 'User rejected run_command.', true),
+    refusal('3', 'rejected'),
   ];
 
   it('records each refusal once and does not treat it as a failing command', () => {

@@ -1143,6 +1143,7 @@ export async function createDirectory(
   const decision = host.decide('create_directory', ctx.autonomy);
   if (decision.permission === 'blocked') {
     return {
+      refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
       content: formatAutonomyBlockedToolMessage('create_directory', ctx.autonomy, decision.reason),
       isError: true,
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
@@ -1179,6 +1180,7 @@ export async function restoreCheckpoint(
   const decision = host.decide('restore_checkpoint', ctx.autonomy);
   if (decision.permission === 'blocked') {
     return {
+      refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
       content: formatAutonomyBlockedToolMessage(
         'restore_checkpoint',
         ctx.autonomy,

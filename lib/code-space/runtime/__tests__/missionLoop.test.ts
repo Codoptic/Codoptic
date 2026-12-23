@@ -250,7 +250,7 @@ describe('resume restores the mission', () => {
     const loop = new CodeAgentLoop();
     loop.importThread([
       { role: 'system', content: 'System contract.' },
-      { role: 'user', content: 'Mission state (durable record, re-read after every compaction; trust it over memory):\nDecisions and directions:\n- OLD-DECISION-1 keep the parser' },
+      { role: 'user', content: 'Mission state (durable record, re-read after every compaction; trust it over memory):\nDecisions and directions:\n- OLD-DECISION-1 keep the parser', harness: 'reload' },
       { role: 'user', content: `Task: ${BRIEF}` },
       { role: 'assistant', content: 'Earlier answer.' },
     ]);

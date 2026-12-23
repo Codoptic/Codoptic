@@ -258,12 +258,14 @@ export function renderMissionSummary(mission: MissionRecord, limits: MissionLimi
   ].join('\n');
 }
 
+export const MISSION_BLOCK_START = 'Mission state (durable record';
+
 /** The block re-read after every compaction and on resume. Every field a model must not lose is in it. */
 export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits = {}): string {
   const list = (items: string[]) => (items.length ? items.map((item) => `- ${item}`).join('\n') : '- none');
   const budget = mission.budget;
   const lines = [
-    'Mission state (durable record, re-read after every compaction; trust it over memory):',
+    `${MISSION_BLOCK_START}, re-read after every compaction; trust it over memory):`,
     `Goal (original brief):\n${mission.goal || '(not recorded)'}`,
     `Decisions and directions:\n${list([...mission.decisions, ...mission.directions])}`,
     `Declined by the user (do not retry unless they ask):\n${list(mission.rejections)}`,

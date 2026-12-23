@@ -161,6 +161,7 @@ export class ToolExecutor implements ToolHost {
       const decision = this.decide(toolName, ctx.autonomy);
       if (decision.permission === 'blocked') {
         return {
+          refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
           content: formatAutonomyBlockedToolMessage(toolName, ctx.autonomy, decision.reason),
           isError: true,
           recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
@@ -239,7 +240,8 @@ export class ToolExecutor implements ToolHost {
       if (PRE_DISPATCH_GATED.has(call.name)) {
         const decision = this.decide(call.name, ctx.autonomy);
         if (decision.permission === 'blocked')
-          return { content: formatAutonomyBlockedToolMessage(call.name, ctx.autonomy, decision.reason), isError: true, recoverable: false };
+          return { refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
+ content: formatAutonomyBlockedToolMessage(call.name, ctx.autonomy, decision.reason), isError: true, recoverable: false };
         if (decision.permission === 'approval_required') {
           const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
           if (parked) return parked;
@@ -413,6 +415,7 @@ export class ToolExecutor implements ToolHost {
             const decision = this.decide(call.name, ctx.autonomy);
             if (decision.permission === 'blocked')
               return {
+                refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
                 content: formatAutonomyBlockedToolMessage(call.name, ctx.autonomy, decision.reason),
                 isError: true,
                 recoverable: false,
@@ -494,13 +497,14 @@ export class ToolExecutor implements ToolHost {
     if (verdict === 'timeout') {
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
       return {
+        refused: 'unanswered',
         content: `${name} was not approved in time, so it did not run. Continue without it or ask the user.`,
         isError: true,
         recoverable: true,
       };
     }
     if (verdict !== 'approved')
-      return { content: `User rejected ${name}.`, isError: true, recoverable: true };
+      return { refused: 'rejected', content: `User rejected ${name}.`, isError: true, recoverable: true };
     // Stopped between the answer and the run: the tool does not start (QA P-2).
     if (ctx.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     return null;

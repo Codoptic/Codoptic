@@ -1,3 +1,5 @@
+import type { ToolRefusal } from '@/lib/agent/providers/types';
+
 /**
  * What a run asked for and was refused: a call blocked by the autonomy level or the shell policy, one the person rejected, one nobody
  * answered in time. The model's final words are its own, and QA pass 3 (QA-06) found a summary saying a command ran when it had been
@@ -13,13 +15,13 @@ interface Entry {
   why: string;
 }
 
-const REFUSALS: Array<{ test: RegExp; why: (content: string) => string }> = [
-  { test: /\bis blocked under suggest_only\b/, why: () => 'blocked in Confirm mode' },
-  { test: /^User rejected /, why: () => 'you rejected it' },
-  { test: /was not approved in time/, why: () => 'nobody answered the approval in time' },
-  { test: /requires approval under autonomy/, why: () => 'it needs approval at this autonomy level' },
-  { test: /^(Command|Input) refused \(blocked at every autonomy level\)/, why: () => 'it is blocked at every autonomy level' },
-];
+const WHY: Record<ToolRefusal, string> = {
+  mode: 'blocked in Confirm mode',
+  rejected: 'you rejected it',
+  unanswered: 'nobody answered the approval in time',
+  needs_approval: 'it needs approval at this autonomy level',
+  always_blocked: 'it is blocked at every autonomy level',
+};
 const MAX_LISTED = 4;
 const MAX_LABEL = 120;
 
@@ -37,25 +39,18 @@ export class RefusedWork {
   private readonly entries = new Map<string, Entry>();
 
   /** Record the outcome of one call: a refusal is kept, and a later success of the same call clears it. */
-  note(call: RefusedCall, result: { isError?: boolean; content: string }): void {
+  note(call: RefusedCall, result: { isError?: boolean; refused?: ToolRefusal }): void {
     const key = `${call.name}\u0000${JSON.stringify(call.input ?? {})}`;
     if (!result.isError) {
       this.entries.delete(key);
       return;
     }
-    const match = REFUSALS.find((item) => item.test.test(result.content));
-    if (match) this.entries.set(key, { label: labelOf(call), why: match.why(result.content) });
+    if (result.refused) this.entries.set(key, { label: labelOf(call), why: WHY[result.refused] });
   }
 
-  /** The line to add under the summary, or '' when nothing was refused or the summary already says so. */
-  footnote(summary: string): string {
-    if (!this.entries.size) return '';
-    const text = summary.toLowerCase();
-    const open = [...this.entries.values()].filter((entry) => {
-      const mentioned = text.includes(entry.label.replace(/^[a-z_]+: /i, '').toLowerCase().slice(0, 40));
-      const admitted = /(did not|didn't|could not|couldn't|was not|wasn't|were not|not) (run|ran|execute|executed|apply|applied|allowed)|\bblocked\b|\brejected\b|\bdeclined\b|\bunable to\b/i.test(summary);
-      return !(mentioned && admitted);
-    });
+  /** The line to add under the summary, or '' when nothing was refused. It is added whatever the summary says: the record is the harness's own. */
+  footnote(): string {
+    const open = [...this.entries.values()];
     if (!open.length) return '';
     const shown = open.slice(0, MAX_LISTED).map((entry) => `- ${entry.label} (${entry.why})`);
     const more = open.length > MAX_LISTED ? `\n- ${open.length - MAX_LISTED} more` : '';

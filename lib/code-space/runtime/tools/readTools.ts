@@ -925,6 +925,7 @@ export async function runToolScript(
   const decision = host.decide(registryToolName, ctx.autonomy);
   if (decision.permission === 'blocked') {
     return {
+      refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
       content: formatAutonomyBlockedToolMessage(registryToolName, ctx.autonomy, decision.reason),
       isError: true,
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),

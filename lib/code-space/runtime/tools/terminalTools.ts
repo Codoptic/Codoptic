@@ -151,7 +151,7 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
   const tempDir = ensureRunTempDir(ctx.runId);
   const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: true, ...(tempDir ? { tempDir } : {}) });
   if (shellDecision.verdict === 'deny') {
-    return { content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}.`, isError: true, recoverable: true };
+    return { refused: 'always_blocked', content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}.`, isError: true, recoverable: true };
   }
   if (shellDecision.secrets) {
     return { content: `Command refused: it reads or copies a secret (${shellDecision.secrets.join(', ')}), which a reviewer may not do. Read a template such as .env.example instead.`, isError: true, recoverable: true };
@@ -196,6 +196,7 @@ export async function runCommand(
     : host.decide('run_command', ctx.autonomy);
   if (decision.permission === 'blocked') {
     return {
+      refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
       content: formatAutonomyBlockedToolMessage('run_command', ctx.autonomy, decision.reason),
       isError: true,
       recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
@@ -206,6 +207,7 @@ export async function runCommand(
   const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...(tempDir ? { tempDir } : {}), ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
   if (shellDecision.verdict === 'deny') {
     return {
+      refused: 'always_blocked',
       content: `Command refused (blocked at every autonomy level): ${shellDecision.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
       isError: true,
       recoverable: true,
@@ -504,6 +506,7 @@ export async function ensureTerminalDecision(
   if (call && decision.permission === 'approval_required')
     return host.parkApproval(call, ctx, toolName, decision.reason);
   return {
+    refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',
     content: formatAutonomyBlockedToolMessage(toolName, ctx.autonomy, decision.reason),
     isError: true,
     recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
@@ -563,6 +566,7 @@ export async function terminalWrite(
     const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) });
     if (judged.verdict === 'deny') {
       return {
+        refused: 'always_blocked',
         content: `Input refused (blocked at every autonomy level): ${judged.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
         isError: true,
         recoverable: true,

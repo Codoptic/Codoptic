@@ -98,28 +98,14 @@ function summarizeAction(prompt: string): string {
   return clipped ? `Do what was asked: ${clipped}` : 'Apply the requested change using the selected repository evidence.';
 }
 
-function buildFilePlan(file: ContextGraphFile, prompt: string): string {
-  const lowerPath = file.path.toLowerCase();
-  const lowerPrompt = prompt.toLowerCase();
-  if (/workflowpolicy|planningengine|agentruntime|codeagentloop|contextgraphengine|validationrunner|repairloop|tool/.test(lowerPath) && /workflow|agent|plan|code\s*space|validation|repair|context/.test(lowerPrompt)) {
-    return 'align this agent workflow surface with the shared v3.2 policy and keep state/validation boundaries typed.';
-  }
-  if (/database|mongo|mongodb/.test(lowerPath) && /disable|mongo|mongodb|database/.test(lowerPrompt)) {
-    return 'inspect startup/initialization paths and remove, bypass, or guard the database connection without breaking imports.';
-  }
-  if (/retrieval|rag|rerank|vector|faiss|search/.test(lowerPath) && /rag|retriev|clinical|passage|vector|faiss/.test(lowerPrompt)) {
-    return 'disable clinical passage retrieval/RAG calls and preserve a direct non-RAG response path.';
-  }
-  if (/chatbot|route|app|main|runtime|workspace|panel/.test(lowerPath)) {
-    return 'update the runtime or UI call path so the requested behavior is actually used by users.';
-  }
-  if (/config|settings|env/.test(lowerPath)) {
-    return 'check whether a flag or setting is the safest way to control the feature.';
-  }
-  if (/test|spec/.test(lowerPath)) {
-    return 'add or update focused coverage for the changed workflow behavior.';
-  }
-  return 'review only if it is required by imports, call sites, or validation failures.';
+/**
+ * Why a file is in the plan, from what the context graph found. This line was once chosen by words in the path and the request, so
+ * any project's search module was told to "disable clinical passage retrieval" and a path with "tool" in it to follow this app's own policy.
+ */
+function buildFilePlan(file: ContextGraphFile): string {
+  const why = file.reasonDetails.length ? file.reasonDetails : file.reasons.map((reason) => reason.replace(/_/g, ' '));
+  const symbols = file.symbols.length ? ` It defines ${file.symbols.slice(0, 5).map((name) => `\`${name}\``).join(', ')}.` : '';
+  return `${why.slice(0, 3).join('; ') || 'selected as repository evidence'}.${symbols}`;
 }
 
 function validationLines(validationCommands: TerminalCommand[]): string[] {
@@ -188,7 +174,7 @@ export class PlanningEngine {
     const selectedFiles = planCandidateFiles(context);
     const topFiles = selectedFiles.slice(0, 6).map((file) => `\`${file.path}\``);
     const action = summarizeAction(prompt);
-    const filePlans = selectedFiles.map((file) => `- ${file.path}: ${buildFilePlan(file, prompt)}`);
+    const filePlans = selectedFiles.map((file) => `- ${file.path}: ${buildFilePlan(file)}`);
 
     return [
       `# Plan: ${projectName} Code Space Task`,

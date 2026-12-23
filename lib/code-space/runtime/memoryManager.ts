@@ -210,10 +210,6 @@ function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
     score += entry.path.toLowerCase().includes(term) ? 12 : 4;
     reasons.add(`matches:${term}`);
   }
-  if (/preference|prefer|style|decision|context|research|constraint/i.test(entry.content)) {
-    score += 6;
-    reasons.add('durable_context');
-  }
   return { ...entry, score, reasons: Array.from(reasons) };
 }
 
