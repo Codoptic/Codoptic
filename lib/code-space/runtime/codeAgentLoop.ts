@@ -943,7 +943,7 @@ export class CodeAgentLoop {
     this.messages.push({ role: 'user', harness: 'note', content: notes.join('\n\n') || 'Your tools are back.' });
   }
 
-  private async absorbLongWritePart(turn: AssistantTurn, ctx: CodeAgentContext, notes: string[]): Promise<void> {
+  private async absorbLongWritePart(turn: AssistantTurn, ctx: CodeAgentContext, notes: string[], carried = false): Promise<void> {
     const write = ctx.longWrite!;
     write.replies += 1;
     const cut = turn.stopReason === 'max_tokens';
@@ -953,6 +953,13 @@ export class CodeAgentLoop {
     const finished = endAt !== -1;
     const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
     if (finished) text = text.slice(0, endAt);
+    // A file's first reply that has neither protocol line and stopped on its own is the model talking about the file, not
+    // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
+    const started = write.path ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
+    if (!carried && write.path && write.replies === 1 && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
+      notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path))}`);
+      return;
+    }
     // With no file named yet the first line may be the path, so there the opening line is only taken out.
     text = write.path ? longWriteText(text) : text.split('\n').filter((line) => line.trim() !== LONG_WRITE_START).join('\n');
     // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
@@ -1049,7 +1056,7 @@ export class CodeAgentLoop {
       const body = named === next!.path ? remainder.slice(remainder.indexOf('\n') + 1) : remainder;
       if (body.trim()) {
         notes.push(`${written} ${next!.path} follows.`);
-        await this.absorbLongWritePart({ ...turn, text: body }, ctx, notes);
+        await this.absorbLongWritePart({ ...turn, text: body }, ctx, notes, true);
         return;
       }
       notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path))}`);

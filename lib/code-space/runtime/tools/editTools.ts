@@ -914,9 +914,11 @@ export async function createFiles(
     : [];
   const newDelegated: typeof files = [];
   for (const file of candidates) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
-  if (newDelegated.length && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN) {
-    // Writers work at the same time only on files listed together, so the whole build is listed before the first start.
-    if (!ctx.buildListed && ctx.planBuildList) {
+  const enough = () => newDelegated.length > 0 && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN;
+  // Writers work at the same time only on files listed together, so the whole build is listed before the first start.
+  // Also asked when a single new file is about to be written in plain replies: a model that names a build's files one at
+  // a time otherwise writes the first ones itself (re-bench sysC12: six minutes repairing the first of nineteen).
+  if (newDelegated.length && !ctx.buildListed && ctx.planBuildList && (enough() || newDelegated.some((file) => file.textFollows))) {
       ctx.buildListed = true;
       const planned = await ctx.planBuildList(newDelegated.map((file) => ({ path: file.path, reason: file.reason, uses: file.uses }))).catch(() => []);
       for (const found of planned) {
@@ -930,7 +932,8 @@ export async function createFiles(
         files.push(added);
         newDelegated.push(added);
       }
-    }
+  }
+  if (enough()) {
     const writtenNow = files.filter((file) => !newDelegated.includes(file) || !file.textFollows);
     let first: ToolExecutionResult | undefined;
     if (writtenNow.length) {
@@ -1074,7 +1077,8 @@ export function mayHandToWriters(call: ToolCall, ctx: CodeAgentContext): boolean
       .map((file) => normalizeContextPath(str(file.path)))
       .filter((filePath) => filePath && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
   );
-  return paths.size > 0 && paths.size + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN;
+  const textFollows = files.some((file) => Boolean(file) && typeof file === 'object' && (file as { content?: unknown }).content == null);
+  return paths.size > 0 && (paths.size + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN || (textFollows && !ctx.buildListed && Boolean(ctx.planBuildList)));
 }
 
 /**

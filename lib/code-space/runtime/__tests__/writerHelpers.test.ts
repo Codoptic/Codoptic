@@ -330,3 +330,28 @@ describe('the order writers start in', () => {
     expect(most).toBe(3);
   });
 });
+
+describe('a build whose files are named one at a time (re-bench sysC12)', () => {
+  it('is listed as soon as one new file is to be written in plain replies, and then handed to writers', async () => {
+    const ctx = makeParent();
+    ctx.userRequest = 'Rebuild the backend from SPEC.md.';
+    const owned: string[] = [];
+    ctx.spawnSubagent = async (request) => {
+      owned.push(request.ownedFiles![0]!);
+      await writeFile(path.join(tmpDir, request.ownedFiles![0]!), '// ok\n', 'utf8');
+      return { role: 'implementer', summary: 'done', success: true, toolCalls: 1 };
+    };
+    ctx.planBuildList = async () => ['b.js', 'c.js'].map((file) => ({ path: file, reason: 'x', uses: [] }));
+    await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'first' }] } }, ctx);
+    expect(owned.sort()).toEqual(['a.js', 'b.js', 'c.js']);
+    expect(ctx.longWrite).toBeUndefined();
+  });
+
+  it('leaves a single small job to the main agent when the list adds nothing', async () => {
+    const ctx = makeParent();
+    ctx.spawnSubagent = async () => { throw new Error('no writer expected'); };
+    ctx.planBuildList = async () => [];
+    await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'only' }] } }, ctx);
+    expect(ctx.longWrite?.path).toBe('a.js');
+  });
+});
