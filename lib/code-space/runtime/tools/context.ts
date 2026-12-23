@@ -86,6 +86,8 @@ export interface CodeAgentContext {
   verdictEvidence?: { minChecks: number };
   /** Hashes of the contents create_files has written to each file this run, oldest first (the last 20). */
   writtenVersions?: Map<string, string[]>;
+  /** The run was asked once, before its first writers started, to list every new file it still needs. */
+  buildListAsked?: boolean;
   root: string;
   /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
   shellCwd?: string;

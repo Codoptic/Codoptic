@@ -325,6 +325,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
               required: ['path', 'content', 'reason'],
             },
           },
+          complete: { type: 'boolean' },
         },
         ['files'],
       ),

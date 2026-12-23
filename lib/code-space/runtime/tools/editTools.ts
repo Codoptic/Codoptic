@@ -916,6 +916,17 @@ export async function createFiles(
   for (const file of candidates) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
   if (newDelegated.length && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN) {
     const writtenNow = files.filter((file) => !newDelegated.includes(file) || !file.textFollows);
+    // Writers work at the same time only on files listed together. In re-bench sysC10 the main agent listed one file, then
+    // three, and had 3 of about 20 written after 18 minutes. Asked once a run, and only when no file text would be lost.
+    if (!ctx.buildListAsked && !writtenNow.length && call.input.complete !== true && call.input.complete !== 'true') {
+      ctx.buildListAsked = true;
+      return {
+        content: `Nothing is written yet. Each new file from here goes to its own writer, and files listed in one call are written at the same time, so a list in several calls takes several times as long. Send create_files again with every new file the request still needs, from the spec or plan you have (path and reason for each), and complete: true. If ${newDelegated.length === 1 ? 'this file is' : `these ${newDelegated.length} files are`} all of them, send the same list with complete: true.`,
+        isError: false,
+        recoverable: true,
+      };
+    }
+    ctx.buildListAsked = true;
     let first: ToolExecutionResult | undefined;
     if (writtenNow.length) {
       const input = { ...call.input, files: writtenNow.map((file) => ({ path: file.path, reason: file.reason, ...(file.textFollows ? {} : { content: file.content }), ...(file.append ? { append: true } : {}), ...(file.more ? { more: true } : {}) })), [DIRECT_WRITE]: true };
@@ -1075,7 +1086,7 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
   const write = async (file: (typeof files)[number]): Promise<void> => {
     started.add(file.path);
     const state = (item: string) => (item === file.path ? ' (yours)' : ended.has(item) ? ' (written)' : started.has(item) ? ' (being written now)' : ' (to come)');
-    const before = [...ended.values()].map((report) => `- ${report.path}: ${report.summary.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
+    const before = files.flatMap((item) => ended.get(item.path) ?? []).map((report) => `- ${report.path}: ${report.summary.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
     const task = [
       request ? `The run's request:\n${request.slice(0, 4000)}` : '',
       file.draft

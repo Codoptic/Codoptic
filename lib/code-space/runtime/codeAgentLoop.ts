@@ -1590,7 +1590,7 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
   return {
     ...spec,
     description:
-      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. List the files (path and reason), all the ones you can plan now in one call, and give each the paths in uses that it calls into; their text follows as your next replies, in plain text with no tool call and no code fence, in the order listed, each file ending with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line, so nothing is lost. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
+      `Create text files, including parent directories, or replace a whole file this run has already read, through the same checkpointed diff pipeline as edit_file. List the files (path and reason), every new file the request needs in one call with complete: true; use uses only for a file that cannot be written until another is finished; their text follows as your next replies, in plain text with no tool call and no code fence, in the order listed, each file ending with the line ${LONG_WRITE_END}. Several files may share a reply, and a reply cut off at the length limit keeps every complete line, so nothing is lost. To add to a file later, use append: true. For a small change to an existing file, prefer edit_file. Not for a file the request did not ask for.`,
     inputSchema: {
       ...schema,
       properties: {
