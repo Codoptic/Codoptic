@@ -14,6 +14,7 @@ import { readFile } from 'node:fs/promises';
 import type { ToolSpec } from '@/lib/agent/providers';
 import { readOnlyShellAvailable } from '../sandboxRuntime';
 import { spawnSubagentTool } from '../tools/planTools';
+import { ToolExecutor } from '../toolExecutor';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -127,5 +128,54 @@ describe('spawn_subagent for an implementer', () => {
     const ran = await spawnSubagentTool({} as never, call({ role: 'implementer', task: 'write a.js', files: ['a.js'] }), ctx);
     expect(ran.isError).toBe(false);
     expect(requests).toEqual([expect.objectContaining({ role: 'implementer', ownedFiles: ['a.js'] })]);
+  });
+});
+
+describe('create_files with several new files whose text follows (re-bench sysC4: the main agent listed the whole build)', () => {
+  const listed = (paths: string[]) => ({ id: 'cf', name: 'create_files', input: { files: paths.map((p) => ({ path: p, reason: `the ${p} module` })) } });
+
+  function withWriters(writes = true) {
+    const requests: Array<{ role: string; task: string; ownedFiles?: string[] }> = [];
+    const ctx = makeParent();
+    ctx.userRequest = 'Rebuild the backend from SPEC.md.';
+    ctx.spawnSubagent = async (request) => {
+      requests.push(request);
+      if (writes) await writeFile(path.join(tmpDir, request.ownedFiles![0]!), `// ${request.ownedFiles![0]}\n`, 'utf8');
+      return { role: 'implementer', summary: `Wrote ${request.ownedFiles![0]}: exports run(input).`, success: true, toolCalls: 7 };
+    };
+    return { ctx, requests };
+  }
+
+  it('hands each to its own writer in the order listed, telling each what came before', async () => {
+    const { ctx, requests } = withWriters();
+    const result = await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), ctx);
+    expect(requests.map((request) => request.ownedFiles)).toEqual([['a.js'], ['b.js'], ['c.js']]);
+    expect(requests.every((request) => request.role === 'implementer')).toBe(true);
+    expect(requests[0]!.task).toMatch(/Rebuild the backend from SPEC\.md\.[\s\S]*Your part: write a\.js\. The main agent's note on it: the a\.js module/);
+    expect(requests[0]!.task).toMatch(/a\.js \(yours\), b\.js, c\.js/);
+    expect(requests[2]!.task).toMatch(/- a\.js: Wrote a\.js: exports run\(input\)\.\n- b\.js: Wrote b\.js/);
+    expect(result.isError).toBe(false);
+    expect(result.content).toMatch(/These 3 files were each written by their own writer/);
+    expect(result.content).toMatch(/- c\.js: written \(7 turns\)/);
+    expect(ctx.longWrite).toBeUndefined();
+  });
+
+  it('says which files no writer wrote', async () => {
+    const { ctx } = withWriters(false);
+    const result = await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), ctx);
+    expect(result.content).toMatch(/- a\.js: NOT written/);
+    expect(result.content).toMatch(/3 files were not written/);
+  });
+
+  it('writes two files as plain replies itself, and a helper never hands its files on', async () => {
+    const two = withWriters();
+    await new ToolExecutor().execute(listed(['a.js', 'b.js']), two.ctx);
+    expect(two.requests).toHaveLength(0);
+    expect(two.ctx.longWrite?.path).toBe('a.js');
+    const helper = withWriters();
+    helper.ctx.isSubagent = true;
+    await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), helper.ctx);
+    expect(helper.requests).toHaveLength(0);
+    expect(helper.ctx.longWrite?.queue?.map((item) => item.path)).toEqual(['b.js', 'c.js']);
   });
 });

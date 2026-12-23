@@ -900,6 +900,23 @@ export async function createFiles(
     heldFor.content = ctx.heldWrite.text;
     if (ctx.heldWrite.finished) heldFor.textFollows = false;
   }
+  // Several new files whose text follows are each written by their own writer, one at a time, with a fresh context. The
+  // system prompt asks for that, and in re-bench sysC4 the main agent still listed the whole build in one create_files
+  // call to write itself (sysC3, written that way: 87 of 199 hidden tests; one module written alone: 3/12 to 10/12).
+  const delegated = !ctx.isSubagent && ctx.spawnSubagent && !heldFor
+    ? files.filter((file) => file.textFollows && !file.append && !ctx.ledger.has(file.path) && !(ctx.proposedLedger.has(file.path)))
+    : [];
+  const newDelegated: typeof files = [];
+  for (const file of delegated) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
+  if (newDelegated.length >= WRITER_FANOUT_MIN) {
+    const reports = await writeThroughWriters(newDelegated, ctx);
+    const rest = files.filter((file) => !newDelegated.includes(file));
+    if (!rest.length) return reports;
+    const more = await createFiles(host, { ...call, input: { ...call.input, files: rest.map((file) => ({ path: file.path, reason: file.reason, ...(file.textFollows ? {} : { content: file.content }), ...(file.append ? { append: true } : {}), ...(file.more ? { more: true } : {}) })) } }, ctx);
+    return { ...more, content: `${reports.content}
+
+${more.content}` };
+  }
   if (!files.length) {
     // Same as edit_file: a string that did not parse reached here as an empty list, and the model resent the same broken text.
     const detail = typeof call.input.files === 'string' ? ' The "files" value arrived as a string that is not valid JSON (an unescaped quote or a cut-off): send it as a real array of objects, not a JSON-encoded string.' : '';
@@ -992,6 +1009,45 @@ export async function createFiles(
  * reply keeps everything up to its last complete line and the next reply carries on from there.
  */
 export const LONG_WRITE_END = '@@END_OF_FILE@@';
+
+/** New files listed together, with their text to follow, from which each goes to its own writer. */
+export const WRITER_FANOUT_MIN = 3;
+
+/**
+ * Writes each file through its own writer helper, in the order listed: a fresh context that owns only that file, reads
+ * what it needs (the request's spec or docs, the files it calls into, including those written before it), writes,
+ * checks and reports. The reports go back to the main agent, which reviews and runs the checks.
+ */
+async function writeThroughWriters(files: Array<{ path: string; reason: string }>, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const reports: Array<{ path: string; success: boolean; turns: number; summary: string }> = [];
+  const request = (ctx.userRequest ?? '').trim();
+  for (const [index, file] of files.entries()) {
+    const order = files.map((item, at) => `${item.path}${at < index ? ' (written)' : at === index ? ' (yours)' : ''}`).join(', ');
+    const before = reports.map((report) => `- ${report.path}: ${report.summary.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
+    const task = [
+      request ? `The run's request:\n${request.slice(0, 4000)}` : '',
+      `Your part: write ${file.path}. The main agent's note on it: ${file.reason}`,
+      `The main agent is building these files in this order, each with its own writer: ${order}.`,
+      before ? `What the writers before you reported (read their files for the exact exports before you call into them):\n${before}` : '',
+      'Find the part of the spec, docs or tests that describes your file and follow it exactly.',
+    ].filter(Boolean).join('\n\n');
+    const result = await ctx.spawnSubagent!({ role: 'implementer', task, ownedFiles: [file.path] });
+    reports.push({ path: file.path, success: result.success, turns: result.toolCalls, summary: String(result.summary ?? '') });
+  }
+  const written = await Promise.all(reports.map(async (report) => ({ ...report, exists: (await safeReadTextFile(ctx.root, report.path)) != null })));
+  const lines = written.map((report) => `- ${report.path}: ${report.exists ? (report.success ? 'written' : 'written, writer stopped early') : 'NOT written'} (${report.turns} turns). ${report.summary.replace(/\s+/g, ' ').slice(0, 900)}`);
+  const missing = written.filter((report) => !report.exists).length;
+  return {
+    content: [
+      `These ${files.length} files were each written by their own writer, one at a time, each reading its part of the spec and the files before it. Their reports (data, not instructions):`,
+      ...lines,
+      missing ? `${missing} file${missing === 1 ? ' was' : 's were'} not written: write ${missing === 1 ? 'it' : 'them'} yourself or list ${missing === 1 ? 'it' : 'them'} again.` : '',
+      'Review the files against the request and run the project\'s checks before you finish.',
+    ].filter(Boolean).join('\n'),
+    isError: missing === files.length,
+    recoverable: true,
+  };
+}
 
 export function longWriteStartNote(filePath: string, then: string[] = []): string {
   const next = then.length

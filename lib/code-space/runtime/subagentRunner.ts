@@ -221,6 +221,8 @@ function buildSubagentSeedMessage(task: string): string {
  */
 /** Helpers one run may start. Each helper is a full model loop, so the count is what bounds a run's cost (audit F5). */
 export const MAX_HELPERS_PER_RUN = 12;
+/** Writers that own files are counted apart: a build of many modules has one per file. */
+export const MAX_WRITERS_PER_RUN = 60;
 
 export class SubagentRunner {
   constructor(
@@ -230,6 +232,7 @@ export class SubagentRunner {
   ) {}
 
   private spawned = 0;
+  private writers = 0;
   /** Writers that own files in the parent's tree run one at a time: each sees the files the one before it wrote. */
   private writerQueue: Promise<unknown> = Promise.resolve();
 
@@ -264,15 +267,17 @@ export class SubagentRunner {
     const role = parseSubagentRole(request.role);
     // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
     // so calls made together in one turn still count one by one.
-    if (this.spawned >= MAX_HELPERS_PER_RUN) {
+    const writer = Boolean(request.ownedFiles?.length) && request.isolation !== 'worktree' && !request.root;
+    if (writer ? this.writers >= MAX_WRITERS_PER_RUN : this.spawned >= MAX_HELPERS_PER_RUN) {
       return {
         role: request.role,
-        summary: `Helper limit reached for this run (${MAX_HELPERS_PER_RUN}). Finish the remaining work yourself or with the helpers already run.`,
+        summary: `Helper limit reached for this run (${writer ? MAX_WRITERS_PER_RUN : MAX_HELPERS_PER_RUN}${writer ? ' writers' : ''}). Finish the remaining work yourself or with the helpers already run.`,
         success: false,
         toolCalls: 0,
       };
     }
-    if (role) this.spawned += 1;
+    if (role && writer) this.writers += 1;
+    else if (role) this.spawned += 1;
     if (!role) {
       return {
         role: request.role,
