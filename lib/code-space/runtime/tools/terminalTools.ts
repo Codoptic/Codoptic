@@ -24,6 +24,7 @@ import {
   matchNotifyPattern,
   completeJob,
   getBackgroundJob,
+  recordJobProcess,
 } from '../backgroundJobs';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { clipHeadTail } from '../outputClip';
@@ -304,7 +305,7 @@ export async function runCommand(
           }
         },
         controller.signal,
-        { allowRisky: true },
+        { allowRisky: true, onSpawn: (pid) => recordJobProcess(job.jobId, pid) },
       )
       .then((result) => {
         jobResults.set(job.jobId, result);

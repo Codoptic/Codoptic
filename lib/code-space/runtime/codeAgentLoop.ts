@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { LONG_WRITE_END, longWriteStartNote } from './tools/editTools';
+import { LONG_WRITE_END, LONG_WRITE_START, longWriteStartNote, longWriteText } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
@@ -113,6 +113,8 @@ export interface CodeAgentLoopOptions {
    * verdict, so their findings never reached the writer (re-bench sys4).
    */
   finalTool?: { name: string; done: () => boolean; note: string };
+  /** Called at the start of every turn, when the thread is complete: every tool call in it has its result. */
+  onTurn?: () => void;
 }
 
 /**
@@ -593,6 +595,7 @@ export class CodeAgentLoop {
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });
       }
+      opts.onTurn?.();
       // Size-based compaction (was: any thread over 16 messages, which erased the task brief and
       // early findings after ~8 tool turns). Wipe stale tool output first; summarise only when the
       // thread is still near the context budget.
@@ -940,6 +943,8 @@ export class CodeAgentLoop {
     const finished = endAt !== -1;
     const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
     if (finished) text = text.slice(0, endAt);
+    // With no file named yet the first line may be the path, so there the opening line is only taken out.
+    text = write.path ? longWriteText(text) : text.split('\n').filter((line) => line.trim() !== LONG_WRITE_START).join('\n');
     // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
     let replace = false;
     let finishedHere = finished;

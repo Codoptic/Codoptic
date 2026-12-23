@@ -1,10 +1,15 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
 export interface BackgroundJob {
   jobId: string;
   pid?: number;
+  /** When that process started, as the system reports it. A process id alone may since belong to another program. */
+  pidStarted?: string;
+  /** The server process that started the job. Several servers can share one state folder. */
+  serverPid?: number;
   command: string;
   startedAt: number;
   output: string;
@@ -29,11 +34,81 @@ function jobsFile(): string {
   return path.join(base, 'jobs', 'background.json');
 }
 
+function readJobRecords(): BackgroundJob[] {
+  try {
+    const records = JSON.parse(readFileSync(jobsFile(), 'utf8')) as BackgroundJob[];
+    return Array.isArray(records) ? records.filter((record) => typeof record?.jobId === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** True when a server that is still running started this job, so it is not ours to keep, mark or stop. */
+function ownedByAnotherServer(record: BackgroundJob): boolean {
+  return record.serverPid !== undefined && record.serverPid !== process.pid && isAlive(record.serverPid);
+}
+
+const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 };
+
+/** Records the process a job runs in, so a later server can stop it if this one dies first. */
+export function recordJobProcess(jobId: string, pid: number): void {
+  const job = jobs.get(jobId);
+  if (!job) return;
+  job.pid = pid;
+  persistJobs();
+  if (process.platform === 'win32') return;
+  execFile('ps', ['-o', 'lstart=', '-p', String(pid)], PS_OPTIONS, (error, stdout) => {
+    if (error || job.done || !stdout.trim()) return;
+    job.pidStarted = stdout.trim();
+    persistJobs();
+  });
+}
+
+/** Stops the process group a dead server left behind. Only when the process is provably the one that was recorded. */
+function stopLeftoverProcess(job: BackgroundJob): boolean {
+  if (process.platform === 'win32' || !job.pid || !job.pidStarted) return false;
+  const pid = job.pid;
+  const isSame = () => {
+    try {
+      return String(execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { ...PS_OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] })).trim() === job.pidStarted;
+    } catch {
+      return false;
+    }
+  };
+  if (!isSame()) return false;
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    return false;
+  }
+  setTimeout(() => {
+    if (!isSame()) return;
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }, 3_000).unref();
+  return true;
+}
+
 /** Writes the job records. Tests write nothing unless CODOPTIC_STATE_DIR names a temporary folder. */
 function persistJobs(): void {
   if (process.env.VITEST && !process.env.CODOPTIC_STATE_DIR) return;
-  const records = [...jobs.values()].map((job) => ({ ...job, output: job.output.slice(-OUTPUT_KEPT_ON_DISK) }));
   const file = jobsFile();
+  const records = [
+    ...readJobRecords().filter((record) => !jobs.has(record.jobId) && ownedByAnotherServer(record)),
+    ...[...jobs.values()].map((job) => ({ ...job, output: job.output.slice(-OUTPUT_KEPT_ON_DISK) })),
+  ];
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(records), { mode: 0o600 });
@@ -45,21 +120,15 @@ function persistJobs(): void {
  * has no process to re-attach to, so it is marked lost and its output says so, and the agent sees that (audit E2).
  */
 export function restoreBackgroundJobs(): BackgroundJob[] {
-  let records: BackgroundJob[] = [];
-  try {
-    records = JSON.parse(readFileSync(jobsFile(), 'utf8')) as BackgroundJob[];
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(records)) return [];
-  for (const record of records) {
-    if (typeof record.jobId !== 'string' || jobs.has(record.jobId)) continue;
+  for (const record of readJobRecords()) {
+    if (jobs.has(record.jobId) || ownedByAnotherServer(record)) continue;
     const job: BackgroundJob = { ...record };
     if (!job.done) {
       job.done = true;
       job.lost = true;
       job.finishedAt = job.finishedAt ?? Date.now();
-      job.output = `${job.output}\n[lost: the server restarted while this job was running. Its process was not re-attached; run it again if its result matters.]\n`;
+      const stopped = stopLeftoverProcess(job);
+      job.output = `${job.output}\n[lost: the server restarted while this job was running. Its process was ${stopped ? 'stopped' : 'not re-attached'}; run it again if its result matters.]\n`;
     }
     jobs.set(job.jobId, job);
   }
@@ -84,6 +153,7 @@ export function startBackgroundJob(command: string, pid?: number): BackgroundJob
     jobId: `job:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
     pid,
     command,
+    serverPid: process.pid,
     startedAt: Date.now(),
     output: '',
     done: false,

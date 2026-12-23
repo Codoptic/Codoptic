@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultIsRetryable, withRetry } from '../retry';
 
 const err = (message: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(message), extra);
@@ -40,5 +40,27 @@ describe('stalled request retries', () => {
       }, { baseDelayMs: 1, capDelayMs: 1 }),
     ).rejects.toBe(stalled);
     expect(calls).toBe(2);
+  });
+});
+
+describe('a wait the server states', () => {
+  it('is kept, not cut to eight seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      const waits: number[] = [];
+      let calls = 0;
+      const run = withRetry(async () => {
+        calls += 1;
+        if (calls === 1) throw err('slow down', { status: 429, retryAfterMs: 45_000 });
+        return 'ok';
+      }, { cooldownKey: 'k', onRetry: ({ delayMs }) => waits.push(delayMs) });
+      await vi.advanceTimersByTimeAsync(44_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await run).toBe('ok');
+      expect(waits).toEqual([45_000]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

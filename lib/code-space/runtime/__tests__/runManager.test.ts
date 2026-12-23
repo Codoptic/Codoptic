@@ -11,7 +11,7 @@ function managerWith(run: RunRecord) {
     }),
   };
   const events = { emit: vi.fn(async () => undefined) };
-  const manager = new RunManager(store as never, events as never, {} as never, {} as never, {} as never);
+  const manager = new RunManager(store as never, events as never);
   return { manager, store, events };
 }
 

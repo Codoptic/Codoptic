@@ -50,6 +50,7 @@ import { stopRunJobs } from '../tools/terminalTools';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
 import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
+import { CoalescedSave } from '../coalescedSave';
 import { RunWorker } from '../runWorker';
 import { addWorktree, removeWorktree } from '../worktreeManager';
 import { recordRewindSnapshot } from '../rewindStore';
@@ -87,6 +88,28 @@ export async function finishCode(...args: CodeRunArgs) {
   // A baseline interrupted by a crash or a kill left the original files in place: put the last run's edits back first.
   const recovered = await recoverInterruptedBaseline(root).catch(() => 0);
   if (recovered) await emitRuntime('checkpoint.restored', { reason: 'interrupted validation baseline', files: recovered }).catch(() => undefined);
+  const reportSaveFailure = (error: unknown) =>
+    emitRuntime('run.persistence.failed', {
+      what: 'session thread',
+      reason: error instanceof Error ? error.message : String(error),
+    }).catch(() => undefined);
+  const saveThread = async (pendingChanges: CodeRunHolder['pendingChanges']) => {
+    const messages = holder.loop?.exportThread() ?? [];
+    if (!request.sessionId || messages.length < 2) return;
+    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount, pendingChanges });
+  };
+  // The thread used to be saved only when the run ended, so a server that stopped mid-run lost the user's message and hours
+  // of work, while the run's record said the conversation was saved. It is saved at the start of every turn, with the files
+  // changed so far, as a pause does: the message that continues it owns those changes.
+  let failureReported = false;
+  const turnSaves = new CoalescedSave(() =>
+    saveThread(holder.changes?.()).catch(async (error: unknown) => {
+      if (failureReported) return;
+      failureReported = true;
+      await reportSaveFailure(error);
+    }),
+  );
+  holder.onTurn = () => turnSaves.request();
   try {
     await runCode(holder, ...args);
   } finally {
@@ -95,24 +118,8 @@ export async function finishCode(...args: CodeRunArgs) {
     await holder.cleanup?.().catch(() => undefined);
     const loop = holder.loop;
     if (loop && request.sessionId) {
-      const messages = loop.exportThread();
-      if (messages.length > 2) {
-        const previous = await loadSessionThread(request.sessionId, root).catch(() => null);
-        await saveSessionThread({
-          sessionId: request.sessionId,
-          root,
-          messages,
-          savedAt: Date.now(),
-          turns: (previous?.turns ?? 0) + 1,
-          userMessageCount,
-          pendingChanges: holder.pendingChanges,
-        }).catch((error: unknown) =>
-          emitRuntime('run.persistence.failed', {
-            what: 'session thread',
-            reason: error instanceof Error ? error.message : String(error),
-          }).catch(() => undefined),
-        );
-      }
+      await turnSaves.settled();
+      await saveThread(holder.pendingChanges).catch(reportSaveFailure);
     } else if (!loop && request.sessionId) {
       // The run failed before its loop existed. The saved thread then lacks the user's new message, and
       // the next turn would silently drop it. Append that message to the saved thread (audit CL-2).
@@ -127,12 +134,7 @@ export async function finishCode(...args: CodeRunArgs) {
           turns: previous.turns + 1,
           userMessageCount,
           pendingChanges: previous.pendingChanges,
-        }).catch((error: unknown) =>
-          emitRuntime('run.persistence.failed', {
-            what: 'session thread',
-            reason: error instanceof Error ? error.message : String(error),
-          }).catch(() => undefined),
-        );
+        }).catch(reportSaveFailure);
       }
     }
   }
@@ -162,6 +164,12 @@ export async function restorePendingChanges(
 type CodeRunArgs = Parameters<typeof runCode> extends [unknown, ...infer Rest] ? Rest : never;
 interface CodeRunHolder {
   loop?: CodeAgentLoop;
+  /** Saves the thread; the loop calls it at the start of every turn. */
+  onTurn?: () => void;
+  /** User turns the thread had absorbed before this run. */
+  turnsBefore?: number;
+  /** The files this run has changed so far. */
+  changes?: () => NonNullable<CodeRunHolder['pendingChanges']>;
   /** Removes what this run left in the repository (the helper test scripts). */
   cleanup?: () => Promise<void>;
   /** Files changed before the run paused to ask the user, carried into the run the answer starts. */
@@ -326,6 +334,7 @@ async function runCode(
     task: prompt,
     mission: missionFor(request, root, budget.max),
     requireCompletionCall: true,
+    onTurn: () => holder.onTurn?.(),
   };
 
   // The user's and a trusted repository's custom agents. A failure to read them never stops the run.
@@ -345,7 +354,7 @@ async function runCode(
     });
     const worker = new RunWorker();
     const results = await worker.drain(runId, {
-      executePackage: async (pkg) => {
+      executePackage: async (pkg, stop) => {
         const tree =
           pkg.role === 'implementer'
             ? addWorktree(root, pkg.id)
@@ -360,6 +369,7 @@ async function runCode(
             // A package with no governed ownership owns nothing: it fails closed (audit M-05).
             ownership: persisted.packages.find((governed) => governed.id === pkg.id)?.ownership ?? { allowedPaths: [], forbiddenPaths: [] },
             root: tree.ok ? tree.path : undefined,
+            signal: stop,
           });
         } finally {
           if (tree.ok) removeWorktree(root, pkg.id);
@@ -402,7 +412,7 @@ async function runCode(
   }
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
-  holder.loop = loop;
+  holder.changes = () => Array.from(ledger.entries()).map(([path, entry]) => ({ path, beforeContent: entry.beforeContent, existedBefore: entry.existedBefore }));
   // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
   holder.cleanup = async () => {
     await removeRunTestScripts(root, runId);
@@ -429,6 +439,9 @@ async function runCode(
         request.messages.filter((message) => message.role === 'user').length,
       ).catch(() => null)
     : null;
+  holder.turnsBefore = priorThread?.turns ?? 0;
+  // Set once the prior thread is loaded: a failure before that must not save an empty thread over it.
+  holder.loop = loop;
   if (priorThread) {
     // Same conversation: keep everything the model already read, said and did, refresh the system
     // contract (autonomy may have changed), and add the new message as the next user turn.
@@ -476,7 +489,7 @@ async function runCode(
   // ends, and the answer arrives as the next message in the same conversation.
   if (loopResult.stopReason === 'awaiting_user' && ctx.planClarification?.questions.length) {
     const changed = Array.from(ledger.keys());
-    holder.pendingChanges = Array.from(ledger.entries()).map(([path, entry]) => ({ path, beforeContent: entry.beforeContent, existedBefore: entry.existedBefore }));
+    holder.pendingChanges = holder.changes?.();
     await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
     emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     const answer = 'Pick an answer below (or type your own) and I will carry on from here.';

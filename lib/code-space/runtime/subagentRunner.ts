@@ -85,6 +85,8 @@ export interface SubagentSpawnRequest {
    * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
    */
   ownedFiles?: string[];
+  /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
+  signal?: AbortSignal;
 }
 
 export interface SubagentResult {
@@ -268,6 +270,7 @@ export class SubagentRunner {
   private async run(request: SubagentSpawnRequest): Promise<SubagentResult> {
     // An unknown role is refused before anything runs (audit M-01, T-S2). It used to fall back to explorer.
     const role = parseSubagentRole(request.role);
+    const signal = request.signal && this.parentCtx.signal ? AbortSignal.any([this.parentCtx.signal, request.signal]) : request.signal ?? this.parentCtx.signal;
     // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
     // so calls made together in one turn still count one by one.
     const writer = Boolean(request.ownedFiles?.length) && request.isolation !== 'worktree' && !request.root;
@@ -342,7 +345,7 @@ export class SubagentRunner {
       permission: new PermissionManager(),
       terminal: new TerminalRunner(),
       onCheckpoint: this.parentCtx.onCheckpoint,
-      signal: this.parentCtx.signal,
+      signal,
       // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
       spendMeter: this.parentCtx.spendMeter,
       writeAllowlist: ownedFiles ?? (role === 'test-writer' ? ['.agent/tests/'] : undefined),
@@ -389,7 +392,7 @@ export class SubagentRunner {
             note: `This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found${request.verdictEvidence ? `, and the checks you made (at least ${request.verdictEvidence.minChecks}, each with its quoted source line)` : ''}. A verdict on part of the work is worth more than none.`,
           }
         : undefined;
-      result = await loop.run(childCtx, { session, budget, signal: this.parentCtx.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}) });
+      result = await loop.run(childCtx, { session, budget, signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}) });
     } finally {
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).

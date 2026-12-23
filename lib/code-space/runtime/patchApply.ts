@@ -4,6 +4,7 @@ import { createUnifiedDiff, validateSyntaxLightweight } from '@/lib/code-space/a
 import { randomBytes } from 'node:crypto';
 import { createFileCheckpoint } from './checkpointManager';
 import { isRealPathInside } from './filePaths';
+import { beginWrite } from './toolDeadline';
 import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
 import { normalizeContextPath } from './repoMap';
 
@@ -265,6 +266,7 @@ async function applyPatchFilesUnlocked({
   const written: PatchApplyFile[] = [];
   const priorModes = new Map<string, number>();
   try {
+    beginWrite();
     for (const file of filesToWrite) {
       const target = resolvePatchTarget(root, file.path);
       const prior = await fs.stat(target).catch(() => null);

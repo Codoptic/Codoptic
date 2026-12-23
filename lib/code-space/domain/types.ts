@@ -164,14 +164,6 @@ export interface StoredAgentEvent<TPayload = unknown> extends AgentEvent<TPayloa
   sequence: number;
 }
 
-export interface CreateRunInput {
-  sessionId: string;
-  prompt: string;
-  mode?: AgentMode;
-  autonomy?: AutonomyLevel;
-  model?: string;
-}
-
 export interface CreateSessionInput {
   projectId: string;
   userId?: string;

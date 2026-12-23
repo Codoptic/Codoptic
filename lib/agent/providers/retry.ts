@@ -140,13 +140,15 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function rateLimitCooldownDelay(err: RetryError, fallbackDelayMs: number, opts: RetryOptions): number | null {
+function rateLimitCooldownDelay(err: RetryError, fallbackDelayMs: number, opts: RetryOptions, stated: boolean): number | null {
   const status = typeof err.status === 'number' ? err.status : statusFromMessage(err.message);
   const message = err.message ?? '';
   const isRateLimited = status === 429 || /\b(rate limit|too many requests|quota)\b/i.test(message);
   if (!isRateLimited) return null;
   // Root Cause vs Logic: a shared 15s–10min cooldown parked every worker after one 429.
-  // Only this failing request waits, and the wait is Retry-After (or jitter) capped to 1–8s.
+  // Only this failing request waits. A wait the server states is kept (up to the backoff cap): asking again at 8 s when it
+  // said 60 spends an attempt on a certain refusal. Without one, the jitter is held to 1–8s.
+  if (stated) return Math.max(fallbackDelayMs, opts.cooldownMinMs ?? 1_000);
   if (!opts.cooldownKey) return fallbackDelayMs;
   const min = opts.cooldownMinMs ?? 1_000;
   const max = opts.cooldownMaxMs ?? 8_000;
@@ -181,7 +183,7 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
       const fromHeader = rawRetryAfter === undefined ? undefined : Math.min(rawRetryAfter, cap);
       const exponential = Math.min(cap, base * 2 ** (attempt - 1));
       const jittered = fromHeader ?? Math.round(exponential * (0.5 + Math.random() * 0.5));
-      const cooldownDelay = rateLimitCooldownDelay(retryError, jittered, opts);
+      const cooldownDelay = rateLimitCooldownDelay(retryError, jittered, opts, fromHeader !== undefined);
       const reason = status
         ? `HTTP ${status}`
         : retryError.code

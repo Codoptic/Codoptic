@@ -34,16 +34,7 @@ export interface ReconciliationReport {
 }
 
 export class AgentOrchestrator {
-  constructor(profile: RuntimeScaleProfile | unknown = 'deep', ..._legacyArgs: unknown[]) {
-    this.profile = typeof profile === 'string' ? (profile as RuntimeScaleProfile) : 'deep';
-  }
-
-  private readonly profile: RuntimeScaleProfile;
-
-  async run(_run: unknown, _projectRoot: string, _projectName: string, _options: { openTabs?: string[] } = {}): Promise<void> {
-    // Legacy RunManager compatibility. The modern app route uses AgentRuntime directly; this class
-    // now owns scalable work-graph orchestration rather than full streaming execution.
-  }
+  constructor(private readonly profile: RuntimeScaleProfile = 'deep') {}
 
   buildWorkGraph(input: {
     runId: string;

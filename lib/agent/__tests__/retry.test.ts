@@ -84,7 +84,7 @@ describe('withRetry', () => {
     await expect(withRetry(fn, { signal: ac.signal, baseDelayMs: 50 })).rejects.toThrow();
   });
 
-  it('caps shared-key 429 waits and does not block a sibling call', async () => {
+  it('waits as long as the server asks on a shared-key 429, and does not block a sibling call', async () => {
     const ac = new AbortController();
     const notices: Array<{ delayMs: number }> = [];
     const failing = async () => {
@@ -105,6 +105,6 @@ describe('withRetry', () => {
 
     await expect(withRetry(async () => 'ok', { cooldownKey: 'openai:test:default' })).resolves.toBe('ok');
     await expect(first).rejects.toThrow();
-    expect(notices[0]?.delayMs).toBe(8_000);
+    expect(notices[0]?.delayMs).toBe(60_000);
   });
 });

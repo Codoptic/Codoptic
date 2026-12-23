@@ -81,7 +81,7 @@ export class TerminalRunner {
     root: string,
     onChunk?: (chunk: TerminalChunk) => void | Promise<void>,
     signal?: AbortSignal,
-    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; tempDir?: string } = {},
+    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; tempDir?: string; onSpawn?: (pid: number) => void } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
     const displayCommand = command.display ?? formatCommand(command);
@@ -148,6 +148,7 @@ export class TerminalRunner {
         // Own process group so timeout/Stop can signal every descendant at once.
         detached: process.platform !== 'win32',
       });
+      if (child.pid !== undefined) options.onSpawn?.(child.pid);
 
       let escalation: NodeJS.Timeout | undefined;
       const terminate = () => {

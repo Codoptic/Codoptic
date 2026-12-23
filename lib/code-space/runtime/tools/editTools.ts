@@ -18,6 +18,7 @@ import {
   isAutonomyPolicyFailureRecoverable,
 } from '../autonomyPolicy';
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
+import { beginWrite } from '../toolDeadline';
 import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
 import { lspNoteForEdit } from '../lsp/postEdit';
 import { formatForProject, lintNoteForEdit } from '../projectTooling';
@@ -1014,6 +1015,18 @@ export async function createFiles(
  * reply keeps everything up to its last complete line and the next reply carries on from there.
  */
 export const LONG_WRITE_END = '@@END_OF_FILE@@';
+/**
+ * Optional line that opens a file's text in a reply. Whatever the model says above it is not part of the file. Without it the
+ * whole reply is the file, so a remark ("Here is the module:") went into the source (platform audit).
+ */
+export const LONG_WRITE_START = '@@FILE_TEXT@@';
+
+/** The file's text in a reply: what follows the opening line, or the whole reply when there is none. */
+export function longWriteText(reply: string): string {
+  const lines = reply.split('\n');
+  const at = lines.findIndex((line) => line.trim() === LONG_WRITE_START);
+  return at === -1 ? reply : lines.slice(at + 1).join('\n');
+}
 
 /** New files in a run (made before plus listed now, their text to follow) from which each further one goes to a writer. */
 export const WRITER_FANOUT_MIN = 3;
@@ -1090,7 +1103,7 @@ export function longWriteStartNote(filePath: string, then: string[] = []): strin
   const next = then.length
     ? ` After that line, go straight on with the content of ${then.join(', then ')}, in that order, each ended by the same line; they may share a reply.`
     : '';
-  return `${filePath} continues in your next replies: write its content as plain text, with no tool call, no introduction and no code fence around it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. End the file with the line ${LONG_WRITE_END}.${next} No tools are offered until then.`;
+  return `${filePath} continues in your next replies: write its content as plain text, with no tool call, no introduction and no code fence around it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. If you must say something first, put the line ${LONG_WRITE_START} between it and the content; what is above that line is left out of the file. End the file with the line ${LONG_WRITE_END}.${next} No tools are offered until then.`;
 }
 
 export async function createDirectory(
@@ -1180,6 +1193,7 @@ export async function restoreCheckpoint(
     if (parked) return parked;
   }
   const loaded = await loadFileCheckpoint(checkpoint.snapshotRef);
+  beginWrite();
   const files = await restoreFileCheckpoint(ctx.root, loaded);
   for (const file of files) {
     const normalized = normalizeContextPath(file);
