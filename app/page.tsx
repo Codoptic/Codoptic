@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowRight, Bot, Code2, Layers3, PenTool, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { TopBar } from '@/components/shell/TopBar';
+import { RunBoard } from '@/components/runs/RunBoard';
 import { MonacoPanel } from '@/components/editor/MonacoPanel';
 import { ExampleLoader } from '@/components/editor/ExampleLoader';
 import { DiagramCanvas, type DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
@@ -400,6 +401,10 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
           <CodeSpaceWorkspace />
           <CodeSpaceWorkspaceEnhancements />
         </>
+      ) : mode === 'runs' ? (
+        <main className="flex-1 min-h-0 overflow-hidden">
+          <RunBoard />
+        </main>
       ) : mode === 'custom-prompt' ? (
         <main className="flex-1 min-h-0 overflow-hidden bg-black/42">
           <CustomPromptPanel />

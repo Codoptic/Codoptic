@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { Bot, Code2, GalleryVerticalEnd, Layers3, Sparkles } from 'lucide-react';
+import { Activity, Bot, Code2, GalleryVerticalEnd, Layers3, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useDiagramStore, type Mode } from '@/lib/state/store';
 
@@ -18,6 +18,7 @@ const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon }> 
   { id: 'agent', label: 'Single Layer', hint: 'Repo → single layer diagram', icon: Bot },
   { id: 'multi-layer', label: 'Multi Layer', hint: 'Repo → layered diagrams', icon: Layers3 },
   { id: 'custom-prompt', label: 'App Planner', hint: 'Describe → ask → diagram', icon: Sparkles },
+  { id: 'runs', label: 'Runs', hint: 'Runs, reviews and model comparisons', icon: Activity },
 ];
 
 const MODE_ROUTES: Record<Mode, string> = {
@@ -26,6 +27,7 @@ const MODE_ROUTES: Record<Mode, string> = {
   agent: '/single',
   'multi-layer': '/multi',
   'custom-prompt': '/plan',
+  runs: '/runs',
 };
 
 export function ModeToggle() {

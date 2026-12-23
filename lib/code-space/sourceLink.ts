@@ -4,12 +4,14 @@
  */
 export interface CodeSpaceSourceTarget {
   root: string;
+  /** Empty opens the project without a file. */
   file: string;
   line: number | null;
 }
 
 export function codeSpaceSourceHref(target: CodeSpaceSourceTarget): string {
-  const params = new URLSearchParams({ root: target.root, file: target.file });
+  const params = new URLSearchParams({ root: target.root });
+  if (target.file) params.set('file', target.file);
   if (target.line) params.set('line', String(target.line));
   return `/code?${params.toString()}`;
 }
@@ -18,7 +20,7 @@ export function readCodeSpaceSourceTarget(search: string): CodeSpaceSourceTarget
   const params = new URLSearchParams(search);
   const root = params.get('root')?.trim() ?? '';
   const file = params.get('file')?.trim() ?? '';
-  if (!root || !file) return null;
+  if (!root) return null;
   const line = Number(params.get('line'));
   return { root, file, line: Number.isSafeInteger(line) && line >= 1 ? line : null };
 }

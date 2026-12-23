@@ -1,0 +1,120 @@
+/** What the Runs page reads and sends. The shapes are the server records, less what only the server needs. */
+import type { ProviderId } from '@/lib/agent/providers/types';
+import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
+
+export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted';
+
+export interface Approval { id: string; tool: string; input: string }
+
+export interface BoardRun {
+  runId: string;
+  projectRoot: string;
+  projectName: string;
+  title: string;
+  mode: string;
+  state: RunState;
+  note?: string;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  model?: string;
+  tokens: number;
+  turns: number;
+  filesChanged?: number;
+  comparisonId?: string;
+  live: boolean;
+  approvals: Approval[];
+}
+
+export interface ComparisonTry {
+  index: number;
+  providerId: string;
+  model: string;
+  state: 'queued' | 'working' | 'done' | 'failed' | 'stopped';
+  files: Array<{ path: string; added: number; removed: number }>;
+  verified: boolean;
+  summary?: string;
+  error?: string;
+}
+
+export interface BoardComparison {
+  id: string;
+  projectName: string;
+  task: string;
+  createdAt: number;
+  tries: ComparisonTry[];
+  kept?: number;
+  discarded?: boolean;
+}
+
+export interface Finding {
+  title: string;
+  problem: string;
+  severity: 'high' | 'medium' | 'low';
+  file: string;
+  line: number;
+  suggestion?: string;
+  ruling: 'real' | 'dismissed' | 'unchecked';
+  reason?: string;
+}
+
+export interface BoardReview {
+  id: string;
+  projectName: string;
+  title: string;
+  url?: string;
+  state: 'working' | 'done' | 'failed' | 'stopped';
+  stage: string;
+  createdAt: number;
+  files: string[];
+  notReviewed: string[];
+  reviewers: { asked: number; answered: number };
+  findings: Finding[];
+  error?: string;
+}
+
+export interface Board {
+  runs: BoardRun[];
+  comparisons: BoardComparison[];
+  reviews: BoardReview[];
+  slots: { used: number; limit: number };
+}
+
+export interface ProjectChoice { id: string; name: string; rootPath: string }
+
+export interface ModelChoice { providerId: ProviderId; model: string; apiKey?: string; endpoint?: string }
+
+export type Outcome<T> = { ok: true; value: T } | { ok: false; error: string };
+
+async function call<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Outcome<T>> {
+  try {
+    const response = await fetchWithTimeout(url, { timeoutMs: 20_000, ...init });
+    const data = (await response.json().catch(() => null)) as (T & { error?: unknown }) | null;
+    if (!response.ok || data === null) {
+      const error = data && typeof data.error === 'string' ? data.error : `The server answered ${response.status}.`;
+      return { ok: false, error };
+    }
+    return { ok: true, value: data };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error && error.name === 'FetchTimeoutError' ? 'The server took too long to answer.' : 'The server could not be reached. Check that it is still running.' };
+  }
+}
+
+const post = (body?: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body ?? {}),
+});
+
+const id = encodeURIComponent;
+
+export const readBoard = () => call<Board>('/api/code-space/board');
+export const readProjects = () => call<{ projects: ProjectChoice[] }>('/api/code-space/projects');
+export const approveCall = (callId: string, scope: 'once' | 'session') => call(`/api/code-space/tool-calls/${id(callId)}/approve`, post({ scope }));
+export const refuseCall = (callId: string) => call(`/api/code-space/tool-calls/${id(callId)}/reject`, post({ reason: 'Refused on the Runs page' }));
+export const stopRun = (runId: string) => call(`/api/code-space/runs/${id(runId)}/cancel`, post());
+export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
+export const stopReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { method: 'DELETE' });
+export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });
+export const readTryDiff = (comparisonId: string, index: number) => call<{ diff: string; cut: boolean }>(`/api/code-space/comparisons/${id(comparisonId)}?try=${index}`);
+export const actOnComparison = (comparisonId: string, body: { action: 'stop' } | { action: 'discard' } | { action: 'keep'; try: number }) => call(`/api/code-space/comparisons/${id(comparisonId)}`, post(body));
