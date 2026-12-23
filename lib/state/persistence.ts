@@ -32,9 +32,23 @@ export function openDb(): Promise<IDBDatabase> {
         versions.createIndex('projectName', 'projectName', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Let go when another tab needs to upgrade the database, or that tab waits for this one for ever.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('Codoptic is open in another tab with an older version. Reload that tab, then try again.'));
   });
+}
+
+/** `wanted`, or "wanted 2", "wanted 3" and so on when a saved project already has the name. */
+export async function freeProjectName(wanted: string): Promise<string> {
+  const taken = new Set((await listProjects().catch(() => [])).map((project) => project.name));
+  let name = wanted;
+  for (let next = 2; taken.has(name); next += 1) name = `${wanted} ${next}`;
+  return name;
 }
 
 export async function saveProject(file: ProjectFile): Promise<void> {

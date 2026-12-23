@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ProjectDialogShell } from './ProjectDialogShell';
-import { deleteProject, listProjects, loadProject, renameProject, saveProject, type ProjectFile } from '@/lib/state/persistence';
+import { deleteProject, freeProjectName, listProjects, loadProject, renameProject, saveProject, type ProjectFile } from '@/lib/state/persistence';
 import { renameProjectVersions } from '@/lib/state/versionStore';
-import { applySnapshot, buildProjectFile, currentSnapshot, currentViewport } from '@/lib/state/projectSnapshot';
+import { buildProjectFile, currentSnapshot, currentViewport, keepCurrent, openSnapshot } from '@/lib/state/projectSnapshot';
 import { describeSchemaError, projectFileSchema } from '@/lib/state/projectSchema';
 import type { Overrides } from '@/lib/state/store';
 import { MAX_OPEN_FILE_BYTES, nameFromFile, openDiagramText, OpenFileError, type OpenNotice } from '@/lib/import/openDiagram';
@@ -32,6 +32,8 @@ const NOTICE_KIND: Record<OpenNotice['kind'], string> = {
   error: 'Error',
   warning: 'Warning',
 };
+
+const NOT_KEPT = ' The diagram before it could not be saved as a version; Undo brings its text back.';
 
 export function validProjectName(raw: string): string | null {
   const name = raw.trim();
@@ -90,6 +92,10 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
     const name = nameDraft.trim();
     setBusy(true);
     try {
+      if (name !== projectName && (await loadProject(name))) {
+        setNameError(`A project called "${name}" already exists. Choose another name, or open that project first.`);
+        return;
+      }
       await saveProject(buildProjectFile(name));
       onProjectNameChange(name);
       onStatus(`Saved "${name}".`, 'info');
@@ -147,7 +153,8 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
         return;
       }
       const file = parsed.data;
-      applySnapshot({ dsl: file.dsl, overrides: file.overrides, diagramType: file.diagramType }, file.viewport);
+      if (!(await keepCurrent(projectName, `Before opening ${file.name}`))) throw new Error('The diagram on screen could not be kept first.');
+      openSnapshot({ dsl: file.dsl, overrides: file.overrides, diagramType: file.diagramType }, file.viewport);
       onProjectNameChange(file.name);
       onStatus(`Opened "${file.name}".`, 'info');
       onClose();
@@ -185,18 +192,21 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
       const text = await file.text();
       const opened = openDiagramText(text, file.name);
       if (opened.kind === 'project') {
-        applySnapshot({ dsl: opened.project.dsl, overrides: opened.project.overrides, diagramType: opened.project.diagramType }, opened.project.viewport);
-        onProjectNameChange(opened.project.name);
-        onStatus(`Opened the project "${opened.project.name}" from ${file.name}.`, 'info');
+        const kept = await keepCurrent(projectName, `Before opening ${file.name}`);
+        const name = await freeProjectName(opened.project.name);
+        openSnapshot({ dsl: opened.project.dsl, overrides: opened.project.overrides, diagramType: opened.project.diagramType }, opened.project.viewport);
+        onProjectNameChange(name);
+        onStatus(`Opened the project "${name}" from ${file.name}.${kept ? '' : NOT_KEPT}`, 'info');
         onClose();
         return;
       }
-      const name = nameFromFile(file.name);
-      applySnapshot({ dsl: opened.dsl, overrides: emptyOverrides(), diagramType: currentSnapshot().diagramType }, currentViewport());
+      const kept = await keepCurrent(projectName, `Before opening ${file.name}`);
+      const name = await freeProjectName(nameFromFile(file.name));
+      openSnapshot({ dsl: opened.dsl, overrides: emptyOverrides(), diagramType: currentSnapshot().diagramType }, currentViewport());
       onProjectNameChange(name);
       const kind = opened.kind === 'mermaid' ? `Mermaid ${opened.diagramKind}` : 'DSL text';
       const noteCount = opened.notices.length;
-      onStatus(`Opened ${file.name} as ${kind}${noteCount ? `, with ${noteCount} note${noteCount === 1 ? '' : 's'}` : ''}.`, 'info');
+      onStatus(`Opened ${file.name} as ${kind}${noteCount ? `, with ${noteCount} note${noteCount === 1 ? '' : 's'}` : ''}.${kept ? '' : NOT_KEPT}`, 'info');
       setNotices({ source: file.name, items: opened.notices });
     } catch (err) {
       setFileError(err instanceof OpenFileError ? err.message : `The file could not be opened. ${errorText(err)}`);
