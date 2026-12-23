@@ -451,10 +451,10 @@ export default function Page() {
         <div className="dark-space-bg fixed inset-0 -z-30" />
         <div className="fixed inset-x-0 top-0 -z-20 h-96 bg-[linear-gradient(90deg,rgba(216,196,154,0.035)_1px,transparent_1px),linear-gradient(rgba(216,196,154,0.035)_1px,transparent_1px)] bg-[size:46px_46px] [mask-image:linear-gradient(to_bottom,black,transparent)]" />
 
-        <header className="fixed inset-x-0 top-0 z-30 border-b border-accent/15 bg-ink-900 px-5 py-4 backdrop-blur-xl sm:px-8 lg:px-10">
+        <header className="fixed inset-x-0 top-0 z-30 border-b border-accent/15 bg-ink-900 px-5 py-4 sm:px-8 lg:px-10">
           <div className="mx-auto flex max-w-7xl items-center justify-between">
             <Link href="/" className="group inline-flex items-center gap-3" aria-label="Codoptic home">
-              <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-xl border border-accent/30 bg-ink-950 shadow-[0_0_0_1px_rgba(216,196,154,0.12),0_18px_45px_rgba(0,0,0,0.5)]">
+              <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-xl border border-accent/30 bg-ink-950">
                 <Image alt="Codoptic logo" src={logo} className="h-full w-full object-contain" priority />
               </span>
               <span>
@@ -485,9 +485,6 @@ export default function Page() {
         <div className="mx-auto grid max-w-7xl gap-10 px-5 pt-28 sm:px-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(420px,0.82fr)] lg:px-10">
           <div className="pb-20 lg:pb-36">
             <section className="relative flex min-h-[calc(100vh-7rem)] flex-col justify-center">
-              <p className="mb-6 inline-flex w-fit rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-sm font-medium text-accent">
-                Diagram-first software planning for serious builders
-              </p>
               <h1 className="luxury-display max-w-5xl text-[clamp(4.15rem,10vw,5.9rem)] text-ink-100">
                 A living map for the code you are about to change.
               </h1>
@@ -523,8 +520,7 @@ export default function Page() {
                   className="landing-story-section relative flex min-h-[82vh] max-w-3xl flex-col justify-center py-16 sm:pl-12"
                 >
                   <span className="landing-story-node hidden sm:block" />
-                  <p className="luxury-kicker text-[13px] font-semibold text-accent">{story.kicker}</p>
-                  <h2 className="luxury-display mt-5 text-[clamp(2.8rem,5.7vw,4.8rem)] text-ink-100">
+                  <h2 className="luxury-display text-[clamp(2.8rem,5.7vw,4.8rem)] text-ink-100">
                     {story.title}
                   </h2>
                   <p className="mt-6 text-pretty text-lg leading-8 text-ink-300">{story.copy}</p>
@@ -544,15 +540,11 @@ export default function Page() {
           </div>
 
           <aside className="relative hidden lg:block">
-            <div className="luxury-panel sticky top-28 flex h-[calc(100vh-8rem)] flex-col gap-4 overflow-hidden rounded-2xl border p-5 backdrop-blur-md">
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_28%_20%,rgba(216,196,154,0.16),transparent_20rem),radial-gradient(circle_at_74%_54%,rgba(165,142,255,0.14),transparent_24rem)]" />
-              <div className="landing-morph-orb landing-morph-orb-a" />
-              <div className="landing-morph-orb landing-morph-orb-b" />
-              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-accent/15 bg-ink-900 p-5 backdrop-blur">
+            <div className="luxury-panel sticky top-28 flex h-[calc(100vh-8rem)] flex-col gap-4 overflow-hidden rounded-2xl border p-5">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-accent/15 bg-ink-900 p-5">
                 <div className="flex shrink-0 items-start justify-between gap-4 border-b border-accent/15 pb-4">
                   <div className="min-w-0">
-                    <p className="luxury-kicker text-[13px] font-medium text-accent">Business operating view</p>
-                    <h3 className="mt-2 font-display text-2xl leading-tight tracking-[-0.02em] text-ink-100 xl:text-3xl">
+                    <h3 className="font-display text-2xl leading-tight tracking-[-0.02em] text-ink-100 xl:text-3xl">
                       {activeStory.value}
                     </h3>
                   </div>
@@ -561,7 +553,6 @@ export default function Page() {
                   </div>
                 </div>
                 <div key={activeStory.title} className="landing-morph-slide flex min-h-0 flex-1 flex-col pt-5">
-                  <p className="text-sm font-semibold text-accent">{activeStory.kicker}</p>
                   <p className="mt-4 text-pretty font-display text-[clamp(1.8rem,2.6vw,2.7rem)] leading-tight tracking-[-0.02em] text-ink-100">
                     {activeStory.title}
                   </p>
@@ -571,7 +562,7 @@ export default function Page() {
                         key={item}
                         className="flex min-w-0 items-center gap-3 rounded-xl border border-accent/15 bg-ink-950/72 px-4 py-2.5 text-sm text-ink-300"
                       >
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-accent shadow-[0_0_18px_rgba(216,196,154,0.55)]" />
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-accent" />
                         <span className="truncate">{item}</span>
                       </div>
                     ))}
@@ -585,7 +576,7 @@ export default function Page() {
                     <Link
                       key={route.href}
                       href={route.href}
-                      className="surface-transition group flex min-w-0 items-center gap-3 rounded-xl border border-accent/15 bg-ink-900 px-3 py-3 backdrop-blur hover:-translate-y-0.5 hover:border-accent/45"
+                      className="surface-transition group flex min-w-0 items-center gap-3 rounded-xl border border-accent/15 bg-ink-900 px-3 py-3 hover:-translate-y-0.5 hover:border-accent/45"
                     >
                       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
                         <Icon size={ROUTE_ICON_SIZE} />

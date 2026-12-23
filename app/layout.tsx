@@ -1,6 +1,7 @@
 import './globals.css';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { InlineScript } from '@/components/shell/InlineScript';
 
 export const metadata: Metadata = {
   title: 'Codoptic: diagram-as-code',
@@ -20,7 +21,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" suppressHydrationWarning>
       <head>
         {/* The saved theme is set before the first paint, so a light theme never flashes dark. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_BEFORE_PAINT }} />
+        <InlineScript html={THEME_BEFORE_PAINT} />
       </head>
       <body className="bg-ink-950 text-ink-100">{children}</body>
     </html>
