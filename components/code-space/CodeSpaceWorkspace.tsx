@@ -31,9 +31,11 @@ import { countDiffLines } from '@/components/code-space/diffHunks';
 import { SessionRenameDialog } from '@/components/shared/SessionRenameDialog';
 import { useAppDialogs } from '@/components/shared/useAppDialogs';
 import { useMentionIndex } from '@/lib/code-space/mentions/useMentionIndex';
-import type { CodeSpaceAgentSession, CodeSpaceTreeNode } from '@/lib/code-space/core';
+import { createCodeSpaceProject, type CodeSpaceAgentSession, type CodeSpaceTreeNode } from '@/lib/code-space/core';
+import { readCodeSpaceSourceTarget } from '@/lib/code-space/sourceLink';
+import { clearPendingReveal, getPendingReveal, requestReveal } from '@/lib/code-space/sourceReveal';
 import { performEditPromptRewind } from './workspace/editPromptRewind';
-import { createSession, extractChangedLineNumbers, mergeById } from './workspace/helpers';
+import { createSession, extractChangedLineNumbers, mergeById, projectNameFromPath } from './workspace/helpers';
 import {
   DeleteProjectDialog,
   DiffConfirmationDialog,
@@ -560,6 +562,36 @@ export function CodeSpaceWorkspace() {
   }, [activeTab, pendingDiffs]);
 
   const activeContent = activeTab ? editor.fileContents[activeTab.id]?.content ?? '' : '';
+
+  // A diagram node's "Open source" link (/code?root=&file=&line=) opens that project and file once, on load.
+  const sourceLinkHandled = useRef(false);
+  useEffect(() => {
+    if (sourceLinkHandled.current) return;
+    const target = readCodeSpaceSourceTarget(window.location.search);
+    if (!target) return;
+    sourceLinkHandled.current = true;
+    if (target.line) requestReveal({ file: target.file, line: target.line });
+    const project = createCodeSpaceProject({
+      name: projectNameFromPath(target.root),
+      sourceType: 'local',
+      rootPath: target.root,
+      source: { sourceType: 'local', repoPath: target.root, authMode: 'none' },
+    });
+    void projectActions
+      .addProject(project)
+      .then(() => editor.openFile(project, target.file))
+      .catch(() => undefined);
+  }, [editor, projectActions]);
+
+  // The line from that link is shown once its file is the active tab and its content is in the editor.
+  useEffect(() => {
+    const pending = getPendingReveal();
+    const instance = editorRef.current;
+    if (!pending || !activeTab || activeTab.path !== pending.file || !activeContent || !instance) return;
+    instance.revealLineInCenter(pending.line);
+    instance.setPosition({ lineNumber: pending.line, column: 1 });
+    clearPendingReveal();
+  }, [activeTab, activeContent]);
   const activeTabPayload = activeTab ? editor.fileContents[activeTab.id] ?? null : null;
   const activeTabIsLoading = activeTab ? editor.loadingFileIdsRef.current.has(activeTab.id) : false;
   const activePendingDiff = activeTab ? pendingDiffs.find((item) => item.filePath === activeTab.path) ?? null : null;

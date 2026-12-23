@@ -83,6 +83,8 @@ export interface IRNode {
   height: number | null;
   shape: NodeShape | null;
   note: string | null;
+  /** Repository file and optional line this node stands for, as `path:line` (see lib/dsl/sourceRef.ts). */
+  source?: string | null;
   /** Class-diagram extension */
   fields?: string[];
   methods?: string[];

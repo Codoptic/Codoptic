@@ -37,6 +37,7 @@ const KNOWN_NODE_PROPS = new Set([
   'shape',
   'note',
   'id',
+  'source',
 ]);
 
 const KNOWN_GROUP_PROPS = new Set([
@@ -204,6 +205,7 @@ function compileNode(decl: NodeDecl, parentId: string | null, ctx: Ctx): IRNode 
     height: asNumber(p.get('height')),
     shape: oneOf(ctx, decl.props, 'shape', NODE_SHAPES),
     note: asString(p.get('note')),
+    source: asString(p.get('source')),
   };
   ctx.nodes.push(node);
 

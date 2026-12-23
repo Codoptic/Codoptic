@@ -10,6 +10,7 @@ import type { ProviderId } from '../agent/providers/types';
 import { readUiPreferences, writeUiPreference } from './uiPreferences';
 import { saveDraft, deleteDraft, loadDraft, writeDraftShadow } from '../cache/draftCache';
 import {
+  type DiagramSource,
   type StoredProject,
   type MultiLayerOutput,
   type LayerDiagram,
@@ -254,6 +255,7 @@ interface State {
     dsl: string,
     multiLayer?: MultiLayerOutput,
     instructionMarkdown?: string,
+    source?: DiagramSource,
   ) => Promise<string>;
   openProject: (project: {
     id: string;
@@ -632,8 +634,8 @@ export const useDiagramStore = create<State>()(
         writeUiPreference('instructionMode', enabled);
         set({ instructionMode: enabled });
       },
-      addGeneratedProject: async (name, dsl, multiLayer?, instructionMarkdown?) => {
-        const project = addStoredProject(name, dsl, multiLayer, instructionMarkdown);
+      addGeneratedProject: async (name, dsl, multiLayer?, instructionMarkdown?, source?) => {
+        const project = addStoredProject(name, dsl, multiLayer, instructionMarkdown, source);
         writeActiveProjectId(project.id);
         writeUiPreference('dslText', dsl);
         writeUiPreference('activeLayer', 'overview');

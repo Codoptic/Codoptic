@@ -1,0 +1,27 @@
+'use client';
+
+import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
+import { parseSourceRef } from '@/lib/dsl/sourceRef';
+import type { IRNode } from '@/lib/ir/types';
+import { useDiagramStore } from '@/lib/state/store';
+
+/**
+ * The "Open source" action for a node that names a file. The repository root comes from the diagram's project (set when
+ * the diagram was generated), so the node itself stores only its path and line. A link, so it is reachable with the
+ * keyboard and announced as a link with its visible name.
+ */
+export function NodeSourceLink({ node }: { node: IRNode }) {
+  const root = useDiagramStore((s) => s.generatedProjects.find((p) => p.id === s.activeProjectId)?.source?.root ?? null);
+  if (!node.source || !root) return null;
+  const ref = parseSourceRef(node.source);
+  const href = codeSpaceSourceHref({ root, file: ref.path, line: ref.line });
+  return (
+    <a
+      href={href}
+      className="inline-flex h-8 items-center rounded-md border border-ink-700 bg-ink-900 px-3 text-[13px] text-ink-100 hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      Open source
+      <span className="sr-only"> for {node.name}</span>
+    </a>
+  );
+}

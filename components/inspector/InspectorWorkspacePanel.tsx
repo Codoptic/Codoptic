@@ -1,5 +1,6 @@
 'use client';
 
+import { DriftPanel } from '@/components/diagram/DriftPanel';
 import { useEffect, useState } from 'react';
 import { BookOpenText, Download, SlidersHorizontal } from 'lucide-react';
 import { readUiPreferences, writeUiPreference } from '@/lib/state/uiPreferences';
@@ -94,6 +95,13 @@ export function InspectorWorkspacePanel({ diagramRef }: InspectorWorkspacePanelP
           </button>
         </div>
       </div>
+
+      <details className="border-b border-ink-700/80 text-[13px]">
+        <summary className="flex h-8 cursor-pointer items-center px-3 text-ink-200 hover:text-ink-100">Check against code</summary>
+        <div className="max-h-[50vh] overflow-y-auto">
+          <DriftPanel />
+        </div>
+      </details>
 
       <div className="flex min-h-0 flex-1 flex-col">
         {isPropertiesVisible && (

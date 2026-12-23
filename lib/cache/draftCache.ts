@@ -68,6 +68,8 @@ export interface GenerationRunRecord {
     dsl: string;
     multiLayer?: MultiLayerOutput;
     instructionMarkdown?: string;
+    /** The repository the diagram was drawn from (see DiagramSource in lib/state/projectStorage.ts). */
+    source?: { root: string; commit: string | null };
   };
   committedProjectId?: string;
   updatedAt: number;

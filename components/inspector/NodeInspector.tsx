@@ -4,6 +4,7 @@ import { useDiagramStore } from '@/lib/state/store';
 import type { IRNode } from '@/lib/ir/types';
 import { hex } from '@/lib/ir/colors';
 import { COLORS, ICONS, rewriteDeclProp } from './shared';
+import { NodeSourceLink } from '@/components/diagram/NodeSourceLink';
 
 export function NodeInspector({ node }: { node: IRNode }) {
   const dsl = useDiagramStore((s) => s.dslText);
@@ -19,6 +20,7 @@ export function NodeInspector({ node }: { node: IRNode }) {
         <div className="text-[10px] uppercase tracking-widest text-ink-400">Node</div>
         <div className="font-mono text-sm text-ink-100">{node.name}</div>
       </header>
+      <NodeSourceLink node={node} />
 
       <Field label="Color">
         <div className="grid grid-cols-8 gap-1">

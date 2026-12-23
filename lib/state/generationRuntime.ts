@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { GenerationKind, GenerationRunRecord } from '../cache/draftCache';
-import type { MultiLayerOutput } from './projectStorage';
+import type { DiagramSource, MultiLayerOutput } from './projectStorage';
 import { useDiagramStore } from './store';
 
 export type { GenerationKind, GenerationStatus } from '../cache/draftCache';
@@ -85,6 +85,7 @@ export async function commitGenerationResult(input: {
   dsl: string;
   multiLayer?: MultiLayerOutput;
   instructionMarkdown?: string;
+  source?: DiagramSource;
 }): Promise<string> {
   patchGenerationRun({
     status: 'completed',
@@ -93,6 +94,7 @@ export async function commitGenerationResult(input: {
       dsl: input.dsl,
       ...(input.multiLayer ? { multiLayer: input.multiLayer } : {}),
       ...(input.instructionMarkdown ? { instructionMarkdown: input.instructionMarkdown } : {}),
+      ...(input.source ? { source: input.source } : {}),
     },
     terminalState: null,
   });
@@ -100,7 +102,7 @@ export async function commitGenerationResult(input: {
 
   const projectId = await useDiagramStore
     .getState()
-    .addGeneratedProject(input.name, input.dsl, input.multiLayer, input.instructionMarkdown);
+    .addGeneratedProject(input.name, input.dsl, input.multiLayer, input.instructionMarkdown, input.source);
 
   patchGenerationRun({ committedProjectId: projectId });
   if (current) await persistNow(current);
@@ -125,6 +127,7 @@ export async function recoverCompletedGeneration(): Promise<string | null> {
     dsl: pending.result.dsl,
     multiLayer: pending.result.multiLayer,
     instructionMarkdown: pending.result.instructionMarkdown,
+    source: pending.result.source,
   });
 }
 

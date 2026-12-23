@@ -8,6 +8,7 @@
  * Events follow the analyze route's stream contract (stage, log, result, error, done), so the explorer UI needs no change.
  */
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
+import { gitContext } from '@/lib/diagram-drift/git';
 import { checkDiagramDsl, formatDiagramCheck } from '@/lib/dsl/check';
 import { knownIconNames } from '@/lib/icons/registry';
 import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '@/lib/code-space/runtime/codeAgentLoop';
@@ -25,7 +26,7 @@ export type DiagramKind = 'architecture' | 'sequence' | 'class' | 'data-flow' | 
 export type DiagramEvent =
   | { type: 'stage'; stage: string; status: 'start' | 'progress' | 'done'; message: string }
   | { type: 'log'; stage: string; level: 'info' | 'warn'; message: string }
-  | { type: 'result'; dsl: string; instructionMarkdown?: string }
+  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null }
   | { type: 'error'; stage: string; message: string }
   | { type: 'done' };
 
@@ -61,6 +62,7 @@ export function diagramSystemAddendum(): string {
     '- A node is one line: `Name [icon: server, color: blue, note: "short note"]`. Properties are optional.',
     '- A group: `Name [color: indigo, icon: layers] {` then nodes and groups inside, then `}`.',
     '- An edge: `Source > Target: label`, with spaces around the operator. Operators: `>` forward, `<` backward, `<>` both, `--` loose or optional, `=>` main path.',
+    '- A node that stands for one file, or for one declaration in a file, carries its source: `Auth Service [source: "lib/auth/session.ts:42"]`. The path is relative to the repository root and the line is the line of its main declaration. Only write a path you have read, and check it with compile_diagram: a path that is not in the repository is reported as an error.',
     '- Names are unique across the whole diagram and are what edges refer to. Put a name or value that holds `[ ] { } : ,` in double quotes: `[note: "reads orders, writes totals"]`.',
     `- Colours: orange, green, yellow, amber, coral, teal, slate, indigo, blue, purple, lime, sky, red, pink, gray.`,
     `- Icons: ${knownIconNames().join(', ')}.`,
@@ -174,7 +176,9 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
   }
   const stats = checkDiagramDsl(dsl).stats;
   send({ type: 'stage', stage: 'validate-dsl', status: 'done', message: `Diagram checked: ${stats.groups} groups, ${stats.nodes} nodes, ${stats.edges} edges` });
-  send({ type: 'result', dsl });
+  // The repository root and commit travel with the result, so `source` attributes can be checked for drift later.
+  const sourceCommit = (await gitContext(input.root).catch(() => null))?.head ?? null;
+  send({ type: 'result', dsl, sourceRoot: input.root, sourceCommit });
   send({ type: 'done' });
   return { dsl };
 }
