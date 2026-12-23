@@ -921,6 +921,16 @@ export class CodeAgentLoop {
    * model is shown where the file stops; the line LONG_WRITE_END ends the file and gives the tools back.
    */
   private async absorbLongWrite(turn: AssistantTurn, ctx: CodeAgentContext): Promise<void> {
+    // The history keeps the model's own reply word for word, and what the harness has to say about it follows as one user
+    // message. Re-bench sysC6: a note written as the model's turn ("[Reply 4 to services/score.js: 2,610 characters
+    // added.]") was copied by the model as its next reply, 32 times, and each copy was added to the file.
+    this.messages.push({ role: 'assistant', content: turn.text.trim() ? turn.text : LONG_WRITE_END });
+    const notes: string[] = [];
+    await this.absorbLongWritePart(turn, ctx, notes);
+    this.messages.push({ role: 'user', content: notes.join('\n\n') || 'Your tools are back.' });
+  }
+
+  private async absorbLongWritePart(turn: AssistantTurn, ctx: CodeAgentContext, notes: string[]): Promise<void> {
     const write = ctx.longWrite!;
     write.replies += 1;
     const cut = turn.stopReason === 'max_tokens';
@@ -939,7 +949,7 @@ export class CodeAgentLoop {
       const lineNamed = firstLine.trim().replace(/^[`'"*]+|[`'"*]+$/g, '');
       if (!lineNamed && finished && !body.trim()) {
         ctx.longWrite = undefined;
-        this.messages.push({ role: 'assistant', content: LONG_WRITE_END }, { role: 'user', content: write.held ? 'The held reply was dropped. Your tools are back.' : 'Your tools are back.' });
+        notes.push(write.held ? 'The held reply was dropped. Your tools are back.' : 'Your tools are back.');
         return;
       }
       const kept = cut && !finished ? body.slice(0, body.lastIndexOf('\n') + 1) : body;
@@ -963,24 +973,22 @@ export class CodeAgentLoop {
         else if (write.held) Object.assign(write.held, { tries, attempts });
         write.replies -= 1;
         const held = write.held;
-        this.messages.push({ role: 'assistant', content: `[A reply without a tool call: ${kept.length.toLocaleString('en-AU')} characters, starting: ${firstLine.slice(0, 120)}]` });
         if (!held) {
           ctx.longWrite = undefined;
-          this.messages.push({ role: 'user', content: 'The first line of that reply is not a file path, so nothing was written. Your tools are back.' });
+          notes.push('The first line of that reply is not a file path, so nothing was written. Your tools are back.');
           return;
         }
         if (tries >= 2 || attempts >= 4) {
           // Tools come back with the text kept for the file the model names through create_files.
           ctx.longWrite = undefined;
           ctx.heldWrite = { text: held.text, finished: held.finished };
-          this.messages.push({ role: 'user', content: `The file for the held text (${held.text.length.toLocaleString('en-AU')} characters, starting: ${(held.text.split('\n', 1)[0] ?? '').slice(0, 120)}) is still not named. Your tools are back: call create_files with that file's path and no content, and the held text becomes its start.` });
+          notes.push(`The file for the held text (${held.text.length.toLocaleString('en-AU')} characters, starting: ${(held.text.split('\n', 1)[0] ?? '').slice(0, 120)}) is still not named. Your tools are back: call create_files with that file's path and no content, and the held text becomes its start.`);
           return;
         }
         const named = pathsNamedIn(ctx.userRequest ?? '').filter((file) => !ctx.ledger.has(file));
-        this.messages.push({
-          role: 'user',
-          content: `The first line of that reply is not a file path, so it is held (${held.text.length.toLocaleString('en-AU')} characters) and nothing is written yet. Reply with only that file's path from the project root${named.length ? ` (the request names ${named.slice(0, 4).join(', ')})` : ''}: the held text is added to the file${held.finished ? '' : ', and you then carry on from where it stopped'}. If it is not part of a file, reply with only the line ${LONG_WRITE_END}.`,
-        });
+        notes.push(
+          `The first line of that reply is not a file path, so it is held (${held.text.length.toLocaleString('en-AU')} characters) and nothing is written yet. Reply with only that file's path from the project root${named.length ? ` (the request names ${named.slice(0, 4).join(', ')})` : ''}: the held text is added to the file${held.finished ? '' : ', and you then carry on from where it stopped'}. If it is not part of a file, reply with only the line ${LONG_WRITE_END}.`,
+        );
         return;
       }
       write.path = named;
@@ -1012,7 +1020,6 @@ export class CodeAgentLoop {
     }
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
-    this.messages.push({ role: 'assistant', content: `[Reply ${write.replies} to ${write.path}: ${text.length.toLocaleString('en-AU')} characters added${cut ? ', cut off at the length limit' : ''}.]` });
     await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished: finishedHere, failed: Boolean(failure) });
     if (!failure && finishedHere && write.queue?.length) {
       // The next file listed in the same create_files call follows, in this reply or the next.
@@ -1023,34 +1030,30 @@ export class CodeAgentLoop {
       const named = remainder.split('\n', 1)[0]!.trim().replace(/^[#`'"*\s]+|[`'"*:\s]+$/g, '');
       const body = named === next!.path ? remainder.slice(remainder.indexOf('\n') + 1) : remainder;
       if (body.trim()) {
-        this.messages.push({ role: 'user', content: `${written} ${next!.path} follows.` });
-        await this.absorbLongWrite({ ...turn, text: body }, ctx);
+        notes.push(`${written} ${next!.path} follows.`);
+        await this.absorbLongWritePart({ ...turn, text: body }, ctx, notes);
         return;
       }
-      this.messages.push({ role: 'user', content: `${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path))}` });
+      notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path))}`);
       return;
     }
     if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
       ctx.longWrite = undefined;
-      this.messages.push({
-        role: 'user',
-        content: failure
+      notes.push(
+        failure
           ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
           : finishedHere && !holds
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
             : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
-      });
+      );
       return;
     }
     const tail = holds.split('\n').slice(-6).join('\n').trimEnd();
     // What is already written, so a continuation does not start the document again (re-bench sys15).
     const outline = isMarkdownPath(write.path) ? outlineNote(holds) : '';
-    this.messages.push({
-      role: 'user',
-      content: `${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`,
-    });
+    notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
   }
 
   private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal): Promise<AssistantTurn> {

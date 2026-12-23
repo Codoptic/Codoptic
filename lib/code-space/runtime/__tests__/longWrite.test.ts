@@ -78,6 +78,37 @@ describe('a file written with create_files more: true', () => {
     expect(ctx.ledger.get('SPEC.md')?.afterContent).toContain('The cap is 3000.');
   });
 
+  it('keeps each file reply as the model wrote it and puts no harness text in the model\'s turn (re-bench sysC6)', async () => {
+    // A note in the model's voice ("[Reply 4 to services/score.js: 2,610 characters added.]") was copied by the model as
+    // its next reply, 32 times, and each copy went into the file.
+    const histories: Array<Array<{ role: string; content: string }>> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\n', reason: 'a', more: true }] } }] }),
+      turn({ stopReason: 'max_tokens', text: 'const b = 2;\nconst c = 3;\nconst d' }),
+      turn({ stopReason: 'end_turn', text: `const d = 4;\nmodule.exports = { a, b, c, d };\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote a.js.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      histories.push(structuredClone(args[1] as Array<{ role: string; content: string }>));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nmodule.exports = { a, b, c, d };\n');
+    const last = histories.at(-1)!;
+    const said = last.filter((message) => message.role === 'assistant').map((message) => message.content);
+    expect(said).toContain('const b = 2;\nconst c = 3;\nconst d');
+    expect(said).toContain(`const d = 4;\nmodule.exports = { a, b, c, d };\n${LONG_WRITE_END}\n`);
+    expect(said.join('\n')).not.toMatch(/characters added|\[Reply \d/);
+    // Roles alternate: each file reply is followed by exactly one message from the harness.
+    const roles = last.map((message) => message.role);
+    for (let i = 1; i < roles.length; i += 1) if (roles[i] === 'assistant') expect(roles[i - 1]).not.toBe('assistant');
+    expect(last.at(-1)!.content).toMatch(/^a\.js is written: \d+ characters, 5 lines, over 2 replies\. Your tools are back\./);
+  });
+
   it('shows the headings written so far, and names a section a later reply wrote again (re-bench sys15)', async () => {
     const requests: string[] = [];
     const replies: AssistantTurn[] = [
