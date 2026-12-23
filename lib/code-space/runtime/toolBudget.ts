@@ -8,6 +8,8 @@
 const READ_ONLY_TOOLS = new Set([
   'compile_diagram',
   'record_verdict',
+  'report_findings',
+  'rule_on_findings',
   'read_file',
   'job_output',
   'load_tools',

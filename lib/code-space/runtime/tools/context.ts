@@ -65,6 +65,21 @@ export interface EditFailure {
 export type CheckpointSink = (checkpoint: FileCheckpoint) => void | Promise<void>;
 
 /** The critic's verdict, set only through record_verdict (audit H-05). Prose cannot set it. */
+export interface ReviewFinding {
+  title: string;
+  /** What goes wrong, with the input or state that makes it happen. */
+  problem: string;
+  severity: 'high' | 'medium' | 'low';
+  file: string;
+  line: number;
+  suggestion?: string;
+}
+export interface ReviewReport {
+  findings?: ReviewFinding[];
+  /** One per finding it was given, by number. */
+  rulings?: Array<{ finding: number; real: boolean; reason: string }>;
+}
+
 export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
 
 export interface CodeAgentContext {
@@ -84,6 +99,8 @@ export interface CodeAgentContext {
   recordedVerdict?: RecordedVerdict;
   /** Set on a fact-checker: record_verdict then needs this many checks whose quoted source line is found in the cited file. */
   verdictEvidence?: { minChecks: number };
+  /** Set on a code reviewer or on the one that checks its findings (codeReview.ts): what it reported, by tool call only. */
+  review?: ReviewReport;
   /** Hashes of the contents create_files has written to each file this run, oldest first (the last 20). */
   writtenVersions?: Map<string, string[]>;
   /** The run was asked once, before its first writers started, to list every new file it still needs. */

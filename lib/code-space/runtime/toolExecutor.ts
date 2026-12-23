@@ -38,6 +38,7 @@ import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryToo
 import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
 import { recordVerdict } from './tools/verdictTools';
+import { reportFindings, ruleOnFindings } from './tools/reviewTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
 import { createDirectory, createFiles, editFile, mayHandToWriters, restoreCheckpoint } from './tools/editTools';
 import {
@@ -341,6 +342,10 @@ export class ToolExecutor implements ToolHost {
           return loadTools(call, ctx);
         case 'write_plan_artifact':
           return writePlanArtifactTool(this, call, ctx);
+        case 'report_findings':
+          return await reportFindings(call, ctx);
+        case 'rule_on_findings':
+          return ruleOnFindings(call, ctx);
         case 'record_verdict':
           return await recordVerdict(call, ctx);
         case 'record_decision':

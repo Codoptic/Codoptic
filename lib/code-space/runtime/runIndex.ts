@@ -1,0 +1,173 @@
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import type { RunInfo } from '../runInfo';
+import { reduceRunInfo } from '../runInfo';
+import { writeFileAtomic } from './atomicWrite';
+import type { AgentEvent } from './events';
+import { ownerIsAlive } from './recordStore';
+
+/**
+ * One small record per run, for the run board: what it was asked, how it is going, and whether it needs the person. It is
+ * worked out from the run's own events, so nothing has to report its state twice. The records are on disk because a run
+ * outlives the page that started it, and a server that stopped part-way must not leave a run shown as working.
+ */
+
+/**
+ * working: getting on with it. waiting: a person has to answer or approve. queued: waiting for a free run slot.
+ * blocked: the model provider cannot answer and the run is waiting to try again. The rest say how it ended.
+ */
+export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted';
+
+const ENDED: ReadonlySet<RunState> = new Set(['done', 'failed', 'stopped', 'interrupted']);
+export const hasEnded = (state: RunState): boolean => ENDED.has(state);
+
+const RecordSchema = z.object({
+  version: z.literal(1),
+  runId: z.string(),
+  sessionId: z.string(),
+  projectRoot: z.string(),
+  projectName: z.string(),
+  title: z.string(),
+  mode: z.string(),
+  state: z.enum(['working', 'waiting', 'queued', 'blocked', 'done', 'failed', 'stopped', 'interrupted']),
+  /** What it is waiting for, why it is blocked, or how it ended, in words for the person. */
+  note: z.string().optional(),
+  startedAt: z.number(),
+  updatedAt: z.number(),
+  endedAt: z.number().optional(),
+  model: z.string().optional(),
+  tokens: z.number(),
+  turns: z.number(),
+  filesChanged: z.number().optional(),
+  /** Set on a run that is one of several tries at the same task (compareRuns.ts). */
+  comparisonId: z.string().optional(),
+  /** The process that owns it: a record left "working" by a process that is gone was interrupted. */
+  pid: z.number(),
+});
+
+export type RunIndexRecord = z.infer<typeof RecordSchema>;
+
+const RECORDS_KEPT = 300;
+const FLUSH_MS = 10_000;
+const TITLE_CHARS = 160;
+/** A wait for the provider shorter than this is an ordinary retry, not worth showing as blocked. */
+const BLOCKED_FROM_MS = 30_000;
+
+function indexDir(): string {
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_runs');
+}
+
+const recordPath = (runId: string): string => path.join(indexDir(), `${createHash('sha256').update(runId).digest('hex').slice(0, 32)}.json`);
+
+const words = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 400) : undefined);
+
+/** The record's state after one event, from the event's type and typed fields. */
+function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: Record<string, unknown>): Pick<RunIndexRecord, 'state' | 'note'> {
+  switch (type) {
+    case 'tool.approval.required':
+      return { state: 'waiting', note: `Approve or refuse: ${words(payload.tool) ?? words(payload.name) ?? 'an action'}` };
+    case 'run.waiting_for_slot':
+      return { state: 'queued', note: 'Waiting for another run to finish.' };
+    case 'turn.retried':
+      return typeof payload.waitMs === 'number' && payload.waitMs >= BLOCKED_FROM_MS
+        ? { state: 'blocked', note: words(payload.reason) ?? 'The model provider cannot answer yet.' }
+        : { state: record.state, note: record.note };
+    case 'model.turn':
+    case 'tool.started':
+    case 'tool.completed':
+    case 'tool.approved':
+    case 'tool.rejected':
+      return { state: 'working', note: undefined };
+    case 'plan.updated':
+      return payload.phase === 'awaiting_clarification' ? { state: 'waiting', note: 'It has a question for you.' } : { state: record.state, note: record.note };
+    case 'run.completed': {
+      if (payload.phase === 'awaiting_clarification') return { state: 'waiting', note: 'It has a question for you.' };
+      if (payload.status === 'awaiting_review') return { state: 'waiting', note: 'Its changes are ready for you to review.' };
+      return { state: 'done', note: payload.status === 'verified' ? undefined : words(payload.summary) };
+    }
+    case 'run.failed':
+      return { state: 'failed', note: words(payload.message) };
+    case 'run.cancelled':
+      return { state: 'stopped', note: undefined };
+    default:
+      return { state: record.state, note: record.note };
+  }
+}
+
+/** Keeps one run's record up to date as its events happen. Never throws: a board that cannot be written stops no run. */
+export class RunRecorder {
+  private info: RunInfo | undefined;
+  private writtenAt = 0;
+  private writing: Promise<void> = Promise.resolve();
+  readonly record: RunIndexRecord;
+
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string }) {
+    const { request, ...known } = start;
+    const now = Date.now();
+    this.record = {
+      version: 1, ...known,
+      title: (request.trim().split('\n').find((line) => line.trim()) ?? 'Untitled run').trim().slice(0, TITLE_CHARS),
+      state: 'working', startedAt: now, updatedAt: now, tokens: 0, turns: 0, pid: process.pid,
+    };
+  }
+
+  event(event: AgentEvent): void {
+    const payload = (event.payload ?? {}) as Record<string, unknown>;
+    const before = this.record.state;
+    this.info = reduceRunInfo(this.info, event);
+    Object.assign(this.record, stateAfter(this.record, event.type, payload), { updatedAt: event.createdAt });
+    if (this.info) Object.assign(this.record, { model: this.info.model, tokens: this.info.inputTokens + this.info.outputTokens, turns: this.info.turns });
+    if (Array.isArray(payload.filesChanged)) this.record.filesChanged = payload.filesChanged.length;
+    if (hasEnded(this.record.state)) this.record.endedAt = event.createdAt;
+    if (event.type === 'run.created' || before !== this.record.state || Date.now() - this.writtenAt > FLUSH_MS) this.flush();
+  }
+
+  /** The run is over. One that ended without saying so (Stop between events, a crash inside it) is closed here. */
+  async close(stopped: boolean): Promise<void> {
+    if (this.record.state === 'working' || this.record.state === 'queued' || this.record.state === 'blocked') {
+      this.record.state = stopped ? 'stopped' : 'failed';
+      this.record.note = stopped ? undefined : 'The run ended without a result.';
+    }
+    this.record.endedAt ??= Date.now();
+    this.flush();
+    await this.writing;
+  }
+
+  private flush(): void {
+    this.writtenAt = Date.now();
+    const text = JSON.stringify(this.record);
+    this.writing = this.writing
+      .then(async () => {
+        await fs.mkdir(indexDir(), { recursive: true, mode: 0o700 });
+        await writeFileAtomic(recordPath(this.record.runId), text);
+      })
+      .catch(() => undefined);
+  }
+}
+
+/** Runs, newest first. A run whose process is gone is shown as interrupted. `isLive` answers for this process's own runs. */
+export async function listRunRecords(isLive: (runId: string) => boolean, limit = 100): Promise<RunIndexRecord[]> {
+  const names = await fs.readdir(indexDir()).catch(() => [] as string[]);
+  const read = await Promise.all(
+    names.filter((name) => name.endsWith('.json')).map(async (name) => {
+      const file = path.join(indexDir(), name);
+      try {
+        const parsed = RecordSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')));
+        return parsed.success ? { file, record: parsed.data } : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const all = read.filter((item): item is { file: string; record: RunIndexRecord } => item !== null).sort((a, b) => b.record.startedAt - a.record.startedAt);
+  await Promise.all(all.slice(RECORDS_KEPT).map(({ file }) => fs.rm(file, { force: true }).catch(() => undefined)));
+  return all.slice(0, Math.min(limit, RECORDS_KEPT)).map(({ record }) => {
+    // endedAt is set once the run let go: one that ended by asking the person something stays "waiting".
+    if (hasEnded(record.state) || record.endedAt !== undefined) return record;
+    const alive = record.pid === process.pid ? isLive(record.runId) : ownerIsAlive(record.pid);
+    return alive ? record : { ...record, state: 'interrupted' as const, note: 'The server stopped before this run finished. Its conversation is saved.', endedAt: record.updatedAt };
+  });
+}
