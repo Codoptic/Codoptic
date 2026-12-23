@@ -360,6 +360,8 @@ export class SubagentRunner {
       userHooks: this.parentCtx.userHooks,
       verdictEvidence: request.verdictEvidence,
       readOnlyShell: (readOnly || ownedFiles) && tools.some((spec) => spec.name === 'run_command') ? true : undefined,
+      // A writer's turns carry decided work (its spec part, the files it calls into): no thinking before each answer.
+      ...(ownedFiles?.length ? { thinking: 'off' as const } : {}),
       // No nested spawning — subagents cannot recursively spawn.
     };
 

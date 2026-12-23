@@ -117,6 +117,24 @@ describe('an implementer that owns files (re-bench sysC3: 87/199 from one long c
   });
 });
 
+describe('a writer\'s model requests', () => {
+  it('ask for no thinking on every turn, while a read-only helper\'s do not (A/B: 78 s and 8-10/12 off, no file in 4 tries on)', async () => {
+    const thinking: Array<string | undefined> = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      thinking.push((args[3] as { thinking?: string } | undefined)?.thinking);
+      return thinking.length % 2
+        ? turn({ toolCalls: [{ id: `r${thinking.length}`, name: 'list_files', input: { path: '.' } }] })
+        : turn({ toolCalls: [{ id: `c${thinking.length}`, name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'freerouter', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'implementer', task: 'write it', ownedFiles: ['a.js'] });
+    expect(thinking.slice(0, 2)).toEqual(['off', 'off']);
+    thinking.length = 0;
+    await runner.spawn({ role: 'explorer', task: 'look around' });
+    expect(thinking.slice(0, 2)).toEqual([undefined, undefined]);
+  });
+});
+
 describe('spawn_subagent for an implementer', () => {
   const call = (input: Record<string, unknown>) => ({ id: 's', name: 'spawn_subagent', input });
 

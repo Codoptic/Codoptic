@@ -144,6 +144,12 @@ export interface CodeAgentContext {
    * no background jobs, and needs no approval, since it cannot change anything the run made.
    */
   readOnlyShell?: boolean;
+  /**
+   * 'off' asks the model not to think before it answers, on every turn of this run. Writer helpers work from a spec they
+   * have read: in an A/B on one module (23 Dec 2026), Nemotron Super VL with thinking off wrote it in about 78 s (8/12 and
+   * 10/12 hidden tests); with thinking on, 3 of 4 tries ran out of tokens or hit the gateway's 275 s limit with no file.
+   */
+  thinking?: 'off';
   /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */
   stopHookBlocks?: number;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */
