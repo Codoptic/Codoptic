@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
@@ -22,12 +22,43 @@ function isRepositoryTop(root: string): boolean {
   }
 }
 
-export function addWorktree(root: string, packageId: string): { ok: boolean; path: string; output: string } {
+/** `ref` is what it starts from: the last commit unless said otherwise. No branch is made. */
+export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok: boolean; path: string; output: string } {
   const dest = worktreePath(root, packageId);
   // A project folder inside a larger repository would get a worktree of the whole repository, with the wrong root.
   if (!isRepositoryTop(root)) return { ok: false, path: dest, output: 'The project folder is not the top of a git repository.' };
-  const result = spawnSync('git', ['worktree', 'add', dest, 'HEAD'], { cwd: root, encoding: 'utf8' });
+  const result = spawnSync('git', ['worktree', 'add', '--detach', dest, ref], { cwd: root, encoding: 'utf8' });
+  if (result.status === 0) linkDependencies(root, dest);
   return { ok: result.status === 0, path: dest, output: `${result.stdout}${result.stderr}` };
+}
+
+/** Folders of installed dependencies. Git ignores them, so a new worktree has none and its tests and builds cannot run. */
+const DEPENDENCY_FOLDERS = ['node_modules', '.venv', 'venv', 'vendor'];
+
+/** Gives a worktree the project's installed dependencies through links. Only folders git ignores: a tracked one is there already. */
+function linkDependencies(root: string, dest: string): void {
+  for (const name of DEPENDENCY_FOLDERS) {
+    const source = `${root}/${name}`;
+    const target = `${dest}/${name}`;
+    try {
+      if (existsSync(target) || !lstatSync(source).isDirectory()) continue;
+      if (spawnSync('git', ['check-ignore', '-q', `${name}/`], { cwd: root }).status !== 0) continue;
+      symlinkSync(source, target, 'dir');
+    } catch {
+      // Without the folder there is nothing to link; a helper that needs it is told by its own command.
+    }
+  }
+}
+
+/** The dependency links this module made, as pathspecs to leave out: "node_modules/" in .gitignore does not match a link. */
+function dependencyLinks(dest: string): string[] {
+  return DEPENDENCY_FOLDERS.filter((name) => {
+    try {
+      return lstatSync(`${dest}/${name}`).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }).map((name) => `:(exclude,top)${name}`);
 }
 
 export function removeWorktree(root: string, packageId: string): boolean {
@@ -73,13 +104,14 @@ export function handOffWorktree(root: string, packageId: string, branch: string,
   pruneMergedHelperBranches(root);
   const dest = worktreePath(root, packageId);
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
-  const status = run(['status', '--porcelain']);
+  const links = dependencyLinks(dest);
+  const status = run(['status', '--porcelain', '--', '.', ...links]);
   if (status.status !== 0) return { branch: null, files: [], problem: `git status failed: ${(status.stderr || '').split('\n')[0]}` };
   if (!status.stdout.trim()) {
     removeWorktree(root, packageId);
     return { branch: null, files: [] };
   }
-  const steps: string[][] = [['checkout', '-q', '-b', branch], ['add', '-A'], [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '-m', message.slice(0, 200)]];
+  const steps: string[][] = [['checkout', '-q', '-b', branch], ['add', '-A', '--', '.', ...links], [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '-m', message.slice(0, 200)]];
   for (const step of steps) {
     const result = run(step);
     if (result.status !== 0) return { branch: null, files: [], problem: `git ${step.find((part) => !part.startsWith('-') && part !== 'user.name=Codoptic helper') ?? 'step'} failed: ${(result.stderr || result.stdout || '').split('\n')[0]}. The helper's files are still in ${dest}.` };

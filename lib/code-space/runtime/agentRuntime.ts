@@ -9,6 +9,7 @@ import { RUN_LIMIT_MESSAGE_PREFIX } from '@/lib/code-space/runLimitMessage';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
+import { RunRecorder } from './runIndex';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
 import { normalizeRuntimeScaleProfile } from './scaleProfile';
@@ -155,7 +156,7 @@ export class AgentRuntime implements RuntimeHost {
     request: AgentRuntimeRequest,
     emit: AgentRuntimeEmit,
     signal?: AbortSignal,
-    options: { resumeGoal?: boolean } = {},
+    options: { resumeGoal?: boolean; comparisonId?: string } = {},
   ): Promise<void> {
     const guarded = guardPath(request.projectRoot);
     if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
@@ -234,6 +235,7 @@ export class AgentRuntime implements RuntimeHost {
 
     await ensureAgentStateExcluded(root);
     let goal: GoalRecord | null = null;
+    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: latestUserMessage.content, comparisonId: options.comparisonId });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
       if (goal && RUN_END_EVENTS.has(type)) {
@@ -245,6 +247,7 @@ export class AgentRuntime implements RuntimeHost {
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
       );
+      recorder.event(event);
       await emit({ type: 'structured_event', event });
     });
     const setPhase = async (phase: CodeSpaceRunPhase, payload: Record<string, unknown> = {}) => {
@@ -469,6 +472,7 @@ export class AgentRuntime implements RuntimeHost {
       clearSteerQueue(runId);
       disposeRunPtySessions(runId);
       clearSessionApprovals(runId);
+      await recorder.close(combinedSignal?.aborted === true);
     }
   }
 }

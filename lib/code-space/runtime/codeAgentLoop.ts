@@ -83,6 +83,8 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'load_tools',
 ]);
 const MAX_PARALLEL_READS = 8;
+/** Helpers started together from one turn. Each has its own context; writers of the same file still wait for each other. */
+const MAX_PARALLEL_HELPERS = 20;
 
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
   ask_clarifying_questions: 'awaiting_user',
@@ -1216,7 +1218,7 @@ export class CodeAgentLoop {
           continue;
         }
         // A `steer` message arrived: do not start another call. What already ran stays; the rest wait for the new instruction.
-        if (hasPendingSteer(ctx.runId)) {
+        if (hasPendingSteer(ctx.runId) && !(call.name === 'spawn_subagent' && prefetched.has(callIdentity(call)))) {
           toolResults.push({ toolCallId: call.id, content: 'Not run: the user sent a new instruction first, shown to you next. Re-plan with it, and issue this call again only if it is still needed.', isError: true });
           continue;
         }
@@ -1528,10 +1530,19 @@ export class CodeAgentLoop {
     const eligible = turn.toolCalls
       .slice(0, MAX_TOOL_CALLS_PER_TURN)
       .filter((call) => PARALLEL_SAFE_TOOLS.has(call.name) && tools.some((tool) => tool.name === call.name));
-    if (eligible.length < 2) return started;
+    // Helpers asked for in one turn work at the same time, which spawn_subagent promises the model. Only those with nothing
+    // but reads and other helpers before them: a helper sent after an edit must see that edit. A read after a helper waits.
+    const lead = turn.toolCalls.slice(0, MAX_TOOL_CALLS_PER_TURN);
+    const stop = lead.findIndex((call) => call.name !== 'spawn_subagent' && !PARALLEL_SAFE_TOOLS.has(call.name));
+    const helpers = (stop === -1 ? lead : lead.slice(0, stop)).filter((call) => call.name === 'spawn_subagent' && tools.some((tool) => tool.name === call.name)).slice(0, MAX_PARALLEL_HELPERS);
+    const firstHelper = helpers.length ? turn.toolCalls.indexOf(helpers[0]!) : Infinity;
+    const reads = eligible.filter((call) => turn.toolCalls.indexOf(call) < firstHelper).slice(0, MAX_PARALLEL_READS);
+    if (reads.length + helpers.length < 2) return started;
     // PreToolUse hooks are synchronous gates evaluated per call; keep hooked runs strictly serial.
     if (ctx.userHooks) return started;
-    for (const rawCall of eligible.slice(0, MAX_PARALLEL_READS)) {
+    // Two calls with one id run nothing (audit M4), so neither may be started here.
+    const repeated = duplicateToolCallIds(turn.toolCalls);
+    for (const rawCall of [...reads, ...helpers].filter((call) => !repeated.has(call.id))) {
       const call = prepareToolCall(rawCall, tools, ctx.root);
       const promise = this.executor.execute(call, ctx);
       promise.catch(() => undefined); // the loop awaits it and handles the error; never leave it unhandled

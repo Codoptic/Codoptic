@@ -107,7 +107,7 @@ function readChecks(value: unknown): VerdictCheck[] {
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /** The line the quote starts on, or why it could not be found. Whitespace differences do not count. */
-async function locateQuote(root: string, check: VerdictCheck): Promise<number | string> {
+export async function locateQuote(root: string, check: Pick<VerdictCheck, 'claim' | 'file' | 'line' | 'quote'>): Promise<number | string> {
   if (!check.claim) return 'no claim given';
   if (!check.file) return 'no file given';
   const quote = squash(check.quote);

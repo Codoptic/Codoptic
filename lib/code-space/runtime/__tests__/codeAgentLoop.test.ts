@@ -520,6 +520,35 @@ describe('compaction safety', () => {
     expect(results.slice(0, 3)).toEqual(['t1', 't2', 't3']);
   });
 
+  it('starts helpers sent in one turn together, but not one sent after an edit, nor a read sent after a helper', async () => {
+    let active = 0;
+    let peak = 0;
+    const order: string[] = [];
+    const executor = {
+      execute: vi.fn(async (call: { id: string; name: string }) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        order.push(`start ${call.id}`);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        order.push(`end ${call.id}`);
+        active -= 1;
+        return { content: `result-${call.id}` };
+      }),
+    };
+    const helper = (id: string) => ({ id, name: 'spawn_subagent', input: { role: 'explorer', task: `look ${id}` } });
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [helper('h1'), helper('h2'), helper('h3'), { id: 'r1', name: 'read_file', input: { path: 'a.ts' } }] }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'd1', name: 'create_directory', input: { path: 'x', reason: 'r' } }, helper('h4'), helper('h5')] }))
+      .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'z', name: 'attempt_completion', input: { success: false, summary: 'stop here' } }] }));
+    const loop = new CodeAgentLoop(executor as never);
+    loop.seed('system', 'Look around');
+    await loop.run(makeContext([]), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+    expect(peak).toBe(3);
+    expect(order.indexOf('start r1')).toBeGreaterThan(order.indexOf('end h3'));
+    expect(order.indexOf('start h4')).toBeGreaterThan(order.indexOf('end d1'));
+    expect(executor.execute.mock.calls.filter(([call]) => call.name === 'spawn_subagent')).toHaveLength(5);
+  });
+
   it('ends the run after two turns once the mutation budget is spent, instead of spinning to the turn cap', async () => {
     mockedTurn.mockResolvedValue(turn({
       toolCalls: [{ id: 'e', name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'x', replace: 'y', reason: 'r' }] } }],
