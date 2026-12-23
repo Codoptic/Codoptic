@@ -1013,6 +1013,20 @@ export const LONG_WRITE_END = '@@END_OF_FILE@@';
 /** New files listed together, with their text to follow, from which each goes to its own writer. */
 export const WRITER_FANOUT_MIN = 3;
 
+/** Whether a create_files call may hand its files to writers (checked before it runs, without reading the disk). */
+export function mayHandToWriters(call: ToolCall, ctx: CodeAgentContext): boolean {
+  if (call.name !== 'create_files' || ctx.isSubagent || !ctx.spawnSubagent || ctx.heldWrite) return false;
+  const files = Array.isArray(call.input.files) ? call.input.files : [];
+  const paths = new Set(
+    files
+      .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
+      .filter((file) => (file.content === undefined || file.content === null) && file.append !== true && file.append !== 'true')
+      .map((file) => normalizeContextPath(str(file.path)))
+      .filter((filePath) => filePath && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
+  );
+  return paths.size >= WRITER_FANOUT_MIN;
+}
+
 /**
  * Writes each file through its own writer helper, in the order listed: a fresh context that owns only that file, reads
  * what it needs (the request's spec or docs, the files it calls into, including those written before it), writes,

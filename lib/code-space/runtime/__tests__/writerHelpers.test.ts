@@ -15,6 +15,7 @@ import type { ToolSpec } from '@/lib/agent/providers';
 import { readOnlyShellAvailable } from '../sandboxRuntime';
 import { spawnSubagentTool } from '../tools/planTools';
 import { ToolExecutor } from '../toolExecutor';
+import { mayHandToWriters } from '../tools/editTools';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -177,5 +178,24 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), helper.ctx);
     expect(helper.requests).toHaveLength(0);
     expect(helper.ctx.longWrite?.queue?.map((item) => item.path)).toEqual(['b.js', 'c.js']);
+  });
+});
+
+describe('the 60-second tool limit and a create_files call that hands files to writers (re-bench sysC4)', () => {
+  const call = (files: Array<Record<string, unknown>>) => ({ id: 'cf', name: 'create_files', input: { files } });
+  const ctx = () => ({ ...makeParent(), spawnSubagent: async () => ({ role: 'implementer', summary: '', success: true, toolCalls: 0 }) }) as CodeAgentContext;
+
+  it('is lifted only for a call that may hand three or more new files to writers', () => {
+    const three = [{ path: 'a.js' }, { path: 'b.js' }, { path: './c.js' }];
+    expect(mayHandToWriters(call(three), ctx())).toBe(true);
+    expect(mayHandToWriters(call(three.slice(0, 2)), ctx())).toBe(false);
+    expect(mayHandToWriters(call([...three.slice(0, 2), { path: 'c.js', content: 'x' }]), ctx())).toBe(false);
+    const helper = ctx();
+    helper.isSubagent = true;
+    expect(mayHandToWriters(call(three), helper)).toBe(false);
+    const written = ctx();
+    written.ledger.set('a.js', { beforeContent: '', afterContent: 'x', existedBefore: false } as LedgerEntry);
+    expect(mayHandToWriters(call(three), written)).toBe(false);
+    expect(mayHandToWriters({ ...call(three), name: 'edit_file' }, ctx())).toBe(false);
   });
 });

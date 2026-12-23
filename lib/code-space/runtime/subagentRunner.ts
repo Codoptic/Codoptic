@@ -204,6 +204,9 @@ function writerGuidance(ownedFiles: string[], shell: boolean): string {
   return [
     `You write these files, and only these: ${ownedFiles.join(', ')}. A write to any other file is refused; if one needs changing, say so in your summary.`,
     'Your context starts empty. Read what the subtask points to (the part of a spec or doc it names, the files yours call into, their tests) before you write, and follow names, signatures, exports and behaviour there exactly. Read again whenever you are unsure of a detail rather than guessing.',
+    // Re-bench sysC4: the first writer chose ES modules in a CommonJS package (Node warned about it during its own check),
+    // every writer after it copied that, and two hidden test files could not load the result.
+    'Match the language, module format and conventions the project already uses: its manifest (package.json, pyproject.toml and the like) and the files beside yours. A warning from your own check about the module type or the package is a failure to fix.',
     shell
       ? 'After writing, check each file: load it and print its exports, and run the tests that cover it if there are any. Fix what fails. Then call attempt_completion with what you wrote: each file, its exports with their signatures, and the checks you ran with their results.'
       : 'Then call attempt_completion with what you wrote: each file, its exports with their signatures, and what you could not check.',

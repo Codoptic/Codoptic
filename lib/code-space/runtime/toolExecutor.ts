@@ -38,7 +38,7 @@ import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
 import { recordVerdict } from './tools/verdictTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
-import { createDirectory, createFiles, editFile, restoreCheckpoint } from './tools/editTools';
+import { createDirectory, createFiles, editFile, mayHandToWriters, restoreCheckpoint } from './tools/editTools';
 import {
   runCommand,
   jobOutput,
@@ -220,7 +220,9 @@ export class ToolExecutor implements ToolHost {
       // The project's own allow, ask and deny rules come first. An ask waits for the person before the deadline starts.
       const gate = await this.applyPermissionRules(call, ctx);
       if (gate.result) return gate.result;
-      const run = () => withToolDeadline(call.name, this.executeCall(call, ctx), declared);
+      // A create_files call that hands its files to writers runs their whole loops, like spawn_subagent. Cut at 60 s, the
+      // call returned while its writer went on, and the main agent wrote the same files beside it (re-bench sysC4).
+      const run = () => withToolDeadline(call.name, this.executeCall(call, ctx), mayHandToWriters(call, ctx) ? undefined : declared);
       return await (gate.allowed ? ruleScope.run({ allowed: true }, run) : run());
     } catch (error) {
       if (error instanceof ToolDeadlineError) return { content: error.message, isError: true, recoverable: true };
