@@ -74,7 +74,7 @@ export function ExecutionPolicySelector({
         onClick={() => setOpen((value) => !value)}
         onKeyDown={handleButtonKeyDown}
         title={meta.description}
-        className={`${CODE_SPACE_TOOLBAR_CHIP_BASE} disabled:border-[#30363d] disabled:bg-[#161b22] disabled:text-[#6e7681] ${meta.buttonClassName}`}
+        className={`${CODE_SPACE_TOOLBAR_CHIP_BASE} disabled:border-ink-700 disabled:bg-ink-850 disabled:text-ink-400 ${meta.buttonClassName}`}
       >
         <span>{meta.label}</span>
         <ChevronDown size={8} className="opacity-70" aria-hidden="true" />
@@ -86,7 +86,7 @@ export function ExecutionPolicySelector({
           id={menuId}
           role="menu"
           aria-label="Execution policy"
-          className="absolute bottom-6 right-0 z-20 w-52 overflow-hidden rounded border border-[#30363d] bg-[#0d1117] py-1 shadow-xl"
+          className="absolute bottom-6 right-0 z-20 w-52 overflow-hidden rounded border border-ink-700 bg-ink-900 py-1 shadow-xl"
         >
           {CODE_SPACE_EXECUTION_POLICIES.map((nextPolicy) => {
             const optionMeta = getCodeSpaceExecutionPolicyMeta(nextPolicy);
@@ -102,7 +102,7 @@ export function ExecutionPolicySelector({
               >
                 <Check size={12} className={`mt-0.5 ${selected ? optionMeta.accentClassName : 'text-transparent'}`} aria-hidden="true" />
                 <span className={CODE_SPACE_DROPDOWN_OPTION_TEXT_CLASS}>
-                  <span className={`block text-[9px] font-medium ${optionMeta.accentClassName}`}>{optionMeta.label}</span>
+                  <span className={`block text-[13px] font-medium ${optionMeta.accentClassName}`}>{optionMeta.label}</span>
                   <span className={CODE_SPACE_DROPDOWN_OPTION_DESCRIPTION_CLASS}>{optionMeta.description}</span>
                 </span>
               </button>

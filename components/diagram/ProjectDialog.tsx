@@ -235,7 +235,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
               }}
               aria-invalid={nameError ? true : undefined}
               aria-describedby={nameError ? `${nameId}-error` : undefined}
-              className="h-9 rounded-md border border-accent/20 bg-black/45 px-3 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="h-9 rounded-md border border-accent/20 bg-ink-850 px-3 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             />
           </label>
           <div className="flex flex-wrap gap-2">
@@ -251,7 +251,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
               type="button"
               onClick={rename}
               disabled={busy || nameDraft.trim() === projectName}
-              className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-black/45 px-4 text-[13px] text-ink-200 hover:border-accent/45 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Rename saved project
             </button>
@@ -295,7 +295,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
                       type="button"
                       onClick={() => setPendingDelete(null)}
                       disabled={busy}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-black/45 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Cancel
                     </button>
@@ -324,7 +324,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
                       onClick={() => setPendingDelete(project.name)}
                       disabled={busy}
                       aria-label={`Delete ${project.name}`}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-black/45 px-3 text-[13px] text-ink-300 hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-300 hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Delete
                     </button>
@@ -343,7 +343,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
         <p className="text-[13px] text-ink-400">
           Codoptic project files (.diagram.json), DSL text (.txt, .dsl), and Mermaid (.mmd, or a .md file with a mermaid block). Files up to 2 MB.
         </p>
-        <label htmlFor={fileId} className="inline-flex h-9 cursor-pointer items-center rounded-full border border-accent/15 bg-black/45 px-4 text-[13px] text-ink-200 hover:border-accent/45 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
+        <label htmlFor={fileId} className="inline-flex h-9 cursor-pointer items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
           Choose a file
         </label>
         <input

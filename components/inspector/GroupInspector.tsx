@@ -16,12 +16,12 @@ export function GroupInspector({ group }: { group: IRGroup }) {
   return (
     <div className="space-y-4 p-4 text-xs">
       <header>
-        <div className="text-[10px] uppercase tracking-widest text-ink-400">Group</div>
+        <div className="text-[13px] text-ink-400">Group</div>
         <div className="font-mono text-sm text-ink-100">{group.name}</div>
       </header>
 
       <div>
-        <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Color</div>
+        <div className="mb-1 text-[13px] text-ink-400">Color</div>
         <div className="grid grid-cols-8 gap-1">
           {COLORS.map((c) => (
             <button
@@ -37,7 +37,7 @@ export function GroupInspector({ group }: { group: IRGroup }) {
       </div>
 
       <div>
-        <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Icon</div>
+        <div className="mb-1 text-[13px] text-ink-400">Icon</div>
         <select
           value={group.icon ?? ''}
           onChange={(e) => update('icon', e.target.value)}
@@ -53,7 +53,7 @@ export function GroupInspector({ group }: { group: IRGroup }) {
       </div>
 
       <div>
-        <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Direction</div>
+        <div className="mb-1 text-[13px] text-ink-400">Direction</div>
         <select
           value={group.direction ?? 'DOWN'}
           onChange={(e) => update('direction', e.target.value)}
@@ -67,7 +67,7 @@ export function GroupInspector({ group }: { group: IRGroup }) {
       </div>
 
       <div>
-        <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Children</div>
+        <div className="mb-1 text-[13px] text-ink-400">Children</div>
         <div className="text-ink-400">{group.children.length} child{group.children.length === 1 ? '' : 'ren'}</div>
       </div>
     </div>

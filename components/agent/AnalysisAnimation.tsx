@@ -88,7 +88,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                   ? 'Analysis cancelled'
                   : title}
             </div>
-            <div className="text-[11px] text-ink-400">
+            <div className="text-[13px] text-ink-400">
               {isTerminal ? 'Review the error and log before closing' : 'Streaming live progress · cancel any time'}
             </div>
           </div>
@@ -101,7 +101,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
         </div>
 
         {terminalState?.message && (
-          <div className="mb-4 rounded-lg border border-red-500/50 bg-red-500/10 p-3 text-xs text-red-200">
+          <div className="mb-4 rounded-lg border border-danger/50 bg-danger/10 p-3 text-xs text-danger">
             {terminalState.message}
           </div>
         )}
@@ -124,7 +124,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                 <div
                   className={`flex h-5 w-5 items-center justify-center rounded-full border ${
                     done
-                      ? 'border-green-400/60 bg-green-400/20 text-green-300'
+                      ? 'border-accent-cool/60 bg-accent-cool/20 text-accent-cool'
                       : active
                         ? 'border-accent bg-accent/30 text-accent'
                         : 'border-ink-700 bg-ink-800'
@@ -134,7 +134,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                 </div>
                 <div className="flex-1 text-sm">{s.label}</div>
                 {active && retryNotice?.stage === s.id && (
-                  <span className="text-[11px] text-yellow-300">
+                  <span className="text-[13px] text-warn">
                     Retrying in {Math.round(retryNotice.delayMs / 1000)}s (attempt {retryNotice.attempt})
                   </span>
                 )}
@@ -143,7 +143,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
           })}
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-400">
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-400">
           <div>⏱ {elapsed}s</div>
           {counters?.files !== undefined && <div>📁 {counters.files} files</div>}
           {counters?.selected !== undefined && <div>★ {counters.selected} selected</div>}
@@ -159,9 +159,9 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
           {estimatedTokens > 0 && <div>🧠 ≈ {estimatedTokens.toLocaleString()} tokens</div>}
         </div>
 
-        <details className="mt-3 rounded-lg border border-ink-700 bg-ink-950/40 p-2 text-[11px]">
+        <details className="mt-3 rounded-lg border border-ink-700 bg-ink-950/40 p-2 text-[13px]">
           <summary className="cursor-pointer text-ink-400">Log</summary>
-          <div className="mt-2 max-h-32 overflow-y-auto font-mono text-[11px]">
+          <div className="mt-2 max-h-32 overflow-y-auto font-mono text-[13px]">
             {log.length === 0 ? (
               <div className="text-ink-500">No log entries yet.</div>
             ) : (
@@ -170,9 +170,9 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                   key={i}
                   className={
                     l.level === 'error'
-                      ? 'text-red-300'
+                      ? 'text-danger'
                       : l.level === 'warn'
-                        ? 'text-yellow-300'
+                        ? 'text-warn'
                         : 'text-ink-300'
                   }
                 >

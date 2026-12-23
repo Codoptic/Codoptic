@@ -48,22 +48,22 @@ export function ConfirmDialog({
   return createPortal(
     <div
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 px-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/70 px-4 backdrop-blur-sm"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
       role="dialog"
     >
-      <div className="w-full max-w-sm overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="w-full max-w-sm overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-700 bg-slate-850 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-ink-700 bg-ink-800 px-4 py-3">
           <div className="flex items-center gap-2">
-            <AlertTriangle size={14} className="shrink-0 text-red-400" />
-            <span className="text-[13px] font-medium text-slate-100">{title}</span>
+            <AlertTriangle size={14} className="shrink-0 text-danger" />
+            <span className="text-[13px] font-medium text-ink-100">{title}</span>
           </div>
           <button
             aria-label="Cancel"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ink-700 bg-ink-800 text-ink-400 transition-colors hover:border-ink-600 hover:text-ink-100"
             onClick={onCancel}
             type="button"
           >
@@ -73,20 +73,20 @@ export function ConfirmDialog({
 
         {/* Body */}
         <div className="px-4 py-4">
-          <p className="text-[13px] leading-relaxed text-slate-300">{message}</p>
+          <p className="text-[13px] leading-relaxed text-ink-300">{message}</p>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-slate-700 bg-slate-850 px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-ink-700 bg-ink-800 px-4 py-3">
           <button
-            className="inline-flex h-8 items-center rounded-md border border-slate-700 bg-slate-800 px-3 text-[12px] text-slate-200 transition-colors hover:bg-slate-700 hover:text-slate-100"
+            className="inline-flex h-8 items-center rounded-md border border-ink-700 bg-ink-800 px-3 text-[13px] text-ink-200 transition-colors hover:bg-ink-700 hover:text-ink-100"
             onClick={onCancel}
             type="button"
           >
             Cancel
           </button>
           <button
-            className="inline-flex h-8 items-center rounded-md border border-red-500/50 bg-red-500/15 px-3 text-[12px] text-red-300 transition-colors hover:bg-red-500/25 hover:text-red-200"
+            className="inline-flex h-8 items-center rounded-md border border-danger/50 bg-danger/15 px-3 text-[13px] text-danger transition-colors hover:bg-danger/25 hover:text-danger"
             onClick={onConfirm}
             type="button"
           >

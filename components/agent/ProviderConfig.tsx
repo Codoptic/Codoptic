@@ -95,12 +95,12 @@ function LocalModelTestButton({ baseUrl, apiKey }: { baseUrl: string; apiKey: st
         {status === 'testing' ? 'Testing…' : 'Test Connection'}
       </button>
       {status === 'ok' && (
-        <span className="text-[11px] text-green-400">
+        <span className="text-[13px] text-accent-cool">
           ✓ Connected{models.length > 0 ? ` · ${models.length} model(s)` : ''}
         </span>
       )}
       {status === 'fail' && (
-        <span className="truncate text-[11px] text-red-400" title={error}>
+        <span className="truncate text-[13px] text-danger" title={error}>
           ✕ {error}
         </span>
       )}
@@ -156,8 +156,8 @@ export function ProviderConfig() {
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-accent/15 bg-black/42 p-4 text-xs">
-      <div className="text-[10px] uppercase tracking-widest text-ink-400">AI Provider</div>
+    <div className="space-y-3 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
+      <div className="text-[13px] text-ink-400">AI Provider</div>
 
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="AI Provider">
         {PROVIDERS.map((p) => (
@@ -180,7 +180,7 @@ export function ProviderConfig() {
             />
             <div className="flex-1">
               <div className="text-ink-100">{p.label}</div>
-              <div className="text-[10px] text-ink-400">{p.envVar}</div>
+              <div className="text-[13px] text-ink-400">{p.envVar}</div>
             </div>
           </label>
         ))}
@@ -188,7 +188,7 @@ export function ProviderConfig() {
 
       {showModelSelect && (
         <div>
-          <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Model</div>
+          <div className="mb-1 text-[13px] text-ink-400">Model</div>
           <select
             value={provider.model}
             onChange={(e) => setProvider({ model: e.target.value })}
@@ -200,7 +200,7 @@ export function ProviderConfig() {
               </option>
             ))}
           </select>
-          <div className="mt-1 text-[10px] text-ink-400">
+          <div className="mt-1 text-[13px] text-ink-400">
             Models are listed in order of capability — switch down if the top one isn&apos;t available on your account.
           </div>
         </div>
@@ -209,7 +209,7 @@ export function ProviderConfig() {
       {CUSTOM_ENDPOINT_PROVIDERS.includes(provider.provider) && (
         <>
           <div>
-          <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Endpoint</div>
+          <div className="mb-1 text-[13px] text-ink-400">Endpoint</div>
           <input
             value={provider.endpoint ?? ''}
             onChange={(e) => setProvider({ endpoint: e.target.value })}
@@ -218,7 +218,7 @@ export function ProviderConfig() {
           />
         </div>
         <div>
-          <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">
+          <div className="mb-1 text-[13px] text-ink-400">
             {provider.provider === 'foundry'
               ? 'Deployment (model name)'
               : provider.provider === 'openrouter'
@@ -233,7 +233,7 @@ export function ProviderConfig() {
             placeholder={customModelPlaceholder}
             className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5"
           />
-          <div className="mt-1 text-[10px] text-ink-400">
+          <div className="mt-1 text-[13px] text-ink-400">
             {provider.provider === 'foundry'
               ? 'Point to an Azure deployment (e.g. my-gpt-deployment).'
               : provider.provider === 'openrouter'
@@ -248,12 +248,12 @@ export function ProviderConfig() {
 
       {provider.provider === 'local' && (
         <div className="space-y-3">
-          <div className="rounded-md border border-green-900/50 bg-green-950/30 px-3 py-2 text-[11px] text-green-400">
+          <div className="rounded-md border border-accent-cool/50 bg-accent-cool/30 px-3 py-2 text-[13px] text-accent-cool">
             🟢 OpenAI-compatible API · Works with Ollama, LM Studio, llama.cpp, Jan
           </div>
 
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Base URL</div>
+            <div className="mb-1 text-[13px] text-ink-400">Base URL</div>
             <input
               type="text"
               value={provider.localBaseUrl ?? 'http://localhost:11434/v1'}
@@ -266,7 +266,7 @@ export function ProviderConfig() {
           </div>
 
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Model Name</div>
+            <div className="mb-1 text-[13px] text-ink-400">Model Name</div>
             <input
               type="text"
               value={provider.localModelName ?? ''}
@@ -276,11 +276,11 @@ export function ProviderConfig() {
               autoComplete="off"
               aria-label="Local model name"
             />
-            <div className="mt-1 text-[10px] text-ink-400">e.g. llama3.2, mistral, codestral, phi3</div>
+            <div className="mt-1 text-[13px] text-ink-400">e.g. llama3.2, mistral, codestral, phi3</div>
           </div>
 
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">
+            <div className="mb-1 text-[13px] text-ink-400">
               API Key <span className="normal-case text-ink-500">(optional)</span>
             </div>
             <input
@@ -296,7 +296,7 @@ export function ProviderConfig() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Context Length</div>
+              <div className="mb-1 text-[13px] text-ink-400">Context Length</div>
               <input
                 type="number"
                 value={provider.localContextLength ?? 4096}
@@ -308,7 +308,7 @@ export function ProviderConfig() {
               />
             </div>
             <div>
-              <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Temperature</div>
+              <div className="mb-1 text-[13px] text-ink-400">Temperature</div>
               <input
                 type="number"
                 value={provider.localTemperature ?? 0.7}
@@ -327,12 +327,12 @@ export function ProviderConfig() {
             apiKey={provider.localApiKey ?? ''}
           />
 
-          <div className="text-[10px] text-ink-500">✓ Config auto-saved to browser storage</div>
+          <div className="text-[13px] text-ink-500">✓ Config auto-saved to browser storage</div>
         </div>
       )}
 
       <div>
-        <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-widest text-ink-400">
+        <div className="mb-1 flex items-center justify-between text-[13px] text-ink-400">
           <span>API Key (optional — falls back to .env.local)</span>
         </div>
         <input
@@ -343,7 +343,7 @@ export function ProviderConfig() {
           className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5"
           autoComplete="off"
         />
-        <div className="mt-1 text-[10px] text-ink-400">
+        <div className="mt-1 text-[13px] text-ink-400">
           Held in server memory only for this analysis — never written to disk or sent to the browser again.
         </div>
       </div>
@@ -359,7 +359,7 @@ export function ProviderConfig() {
         </button>
         {validation && (
           <div
-            className={`flex-1 truncate text-[11px] ${validation.ok ? 'text-green-300' : 'text-red-300'}`}
+            className={`flex-1 truncate text-[13px] ${validation.ok ? 'text-accent-cool' : 'text-danger'}`}
             title={validation.error}
           >
             {validation.ok ? '✓ Provider ready' : `✕ ${validation.error}`}

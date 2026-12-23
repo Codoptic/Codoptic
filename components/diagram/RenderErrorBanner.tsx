@@ -175,19 +175,19 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
     // onPointerDown stops propagation so the canvas wrapper's setPointerCapture doesn't
     // redirect the click event away from the buttons inside this overlay.
     <div
-      className="absolute inset-x-3 top-3 z-20 rounded-xl border border-red-500/50 bg-slate-950/95 shadow-xl backdrop-blur-sm"
+      className="absolute inset-x-3 top-3 z-20 rounded-xl border border-danger/50 bg-ink-950/95 shadow-xl backdrop-blur-sm"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="flex items-start gap-3 px-3 py-2.5">
-        <AlertTriangle size={14} className="mt-0.5 flex-shrink-0 text-red-400" />
+        <AlertTriangle size={14} className="mt-0.5 flex-shrink-0 text-danger" />
 
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold text-red-400">{title}</div>
+          <div className="text-[13px] font-semibold text-danger">{title}</div>
 
           {/* Full error messages — no truncation */}
           <div className="mt-1 space-y-0.5">
             {errors.map((e, i) => (
-              <div key={i} className="break-all font-mono text-[10px] text-slate-400">
+              <div key={i} className="break-all font-mono text-[13px] text-ink-400">
                 {e}
               </div>
             ))}
@@ -195,23 +195,23 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
 
           {/* Live fix progress — always dark regardless of app theme */}
           {fixing && (
-            <div className="mt-2 rounded-md border border-slate-700/60 bg-slate-900/80 px-2.5 py-1.5">
+            <div className="mt-2 rounded-md border border-ink-700/60 bg-ink-900/80 px-2.5 py-1.5">
               <div className="flex items-center gap-2">
                 <div className="flex gap-0.5">
                   <span
-                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-400"
+                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent"
                     style={{ animationDelay: '0ms' }}
                   />
                   <span
-                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-400"
+                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent"
                     style={{ animationDelay: '150ms' }}
                   />
                   <span
-                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-400"
+                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent"
                     style={{ animationDelay: '300ms' }}
                   />
                 </div>
-                <div className="flex-1 truncate text-[10px] text-slate-300">
+                <div className="flex-1 truncate text-[13px] text-ink-300">
                   {fixStage || 'Working…'}
                 </div>
               </div>
@@ -220,7 +220,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
 
           {/* Error feedback box */}
           {fixError && !fixing && (
-            <div className="mt-2 rounded-md border border-red-500/40 bg-red-950/60 px-2.5 py-1.5 text-[11px] text-red-300">
+            <div className="mt-2 rounded-md border border-danger/40 bg-danger/60 px-2.5 py-1.5 text-[13px] text-danger">
               {fixError}
             </div>
           )}
@@ -233,7 +233,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
               type="button"
               onClick={onSplitLayer}
               disabled={splitting || fixing || !diagram}
-              className="flex items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/20 px-2.5 py-1.5 text-[11px] text-amber-300 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-md border border-warn/50 bg-warn/20 px-2.5 py-1.5 text-[13px] text-warn transition-colors hover:bg-warn/30 disabled:opacity-50"
               title="Split this diagram into smaller sub-layers within the complexity limit"
             >
               {splitting ? (
@@ -253,7 +253,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
             type="button"
             onClick={onAiFix}
             disabled={fixing || splitting || !dsl.trim()}
-            className="flex items-center gap-1.5 rounded-md border border-blue-500/50 bg-blue-500/20 px-2.5 py-1.5 text-[11px] text-blue-300 transition-colors hover:bg-blue-500/30 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-md border border-accent/50 bg-accent/20 px-2.5 py-1.5 text-[13px] text-accent transition-colors hover:bg-accent/30 disabled:opacity-50"
           >
             {fixing ? (
               <>
@@ -271,7 +271,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
             type="button"
             onClick={onDismiss}
             disabled={fixing || splitting}
-            className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-400 transition-colors hover:bg-slate-700 disabled:opacity-40"
+            className="rounded-md border border-ink-700 bg-ink-800 p-1.5 text-ink-400 transition-colors hover:bg-ink-700 disabled:opacity-40"
           >
             <X size={11} />
           </button>

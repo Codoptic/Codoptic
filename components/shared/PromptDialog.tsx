@@ -109,21 +109,21 @@ export function PromptDialog({
   return createPortal(
     <div
       aria-modal="true"
-      className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/70 px-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[1200] flex items-center justify-center bg-ink-950/70 px-4 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel();
       }}
       role="dialog"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-700 bg-slate-850 px-4 py-3">
+      <div className="w-full max-w-md overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-ink-700 bg-ink-800 px-4 py-3">
           <div className="flex items-center gap-2">
             <Pencil size={14} className="shrink-0 text-accent" />
-            <span className="text-[13px] font-medium text-slate-100">{title}</span>
+            <span className="text-[13px] font-medium text-ink-100">{title}</span>
           </div>
           <button
             aria-label="Cancel"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ink-700 bg-ink-800 text-ink-400 transition-colors hover:border-ink-600 hover:text-ink-100"
             onClick={onCancel}
             type="button"
           >
@@ -133,26 +133,26 @@ export function PromptDialog({
 
         <div className="px-4 py-4">
           {description ? (
-            <p className="mb-3 text-[12px] leading-relaxed text-slate-400">{description}</p>
+            <p className="mb-3 text-[13px] leading-relaxed text-ink-400">{description}</p>
           ) : null}
-          <label className="block text-[12px] font-medium text-slate-200">{label}</label>
+          <label className="block text-[13px] font-medium text-ink-200">{label}</label>
           {choices?.length ? (
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {choices.map((choice) => (
                 <button
                   key={choice.value}
-                  className="flex min-h-24 flex-col justify-between rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-left text-slate-100 transition-colors hover:border-accent/60 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                  className="flex min-h-24 flex-col justify-between rounded-xl border border-ink-700 bg-ink-950 px-4 py-3 text-left text-ink-100 transition-colors hover:border-accent/60 hover:bg-ink-900 focus:outline-none focus:ring-2 focus:ring-accent/30"
                   onClick={() => onConfirm(choice.value)}
                   type="button"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-accent">
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ink-700 bg-ink-900 text-accent">
                       {choice.icon ?? (choice.value === 'local' ? <Server size={16} /> : <Globe size={16} />)}
                     </span>
                     <span className="text-[13px] font-medium">{choice.label}</span>
                   </div>
                   {choice.description ? (
-                    <span className="mt-3 text-[12px] leading-relaxed text-slate-400">{choice.description}</span>
+                    <span className="mt-3 text-[13px] leading-relaxed text-ink-400">{choice.description}</span>
                   ) : null}
                 </button>
               ))}
@@ -165,14 +165,14 @@ export function PromptDialog({
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 placeholder={placeholder}
-                className={`mt-2 h-10 w-full rounded-lg border bg-slate-950 px-3 text-[13px] text-slate-100 outline-none transition-colors focus:border-accent/70 focus:ring-2 focus:ring-accent/20 ${
-                  validationError ? 'border-red-500/60' : 'border-slate-700'
+                className={`mt-2 h-10 w-full rounded-lg border bg-ink-950 px-3 text-[13px] text-ink-100 outline-none transition-colors focus:border-accent/70 focus:ring-2 focus:ring-accent/20 ${
+                  validationError ? 'border-danger/60' : 'border-ink-700'
                 }`}
                 aria-invalid={Boolean(validationError)}
               />
               <p
-                className={`mt-2 text-[12px] leading-relaxed ${
-                  validationError ? 'text-red-300' : 'text-slate-400'
+                className={`mt-2 text-[13px] leading-relaxed ${
+                  validationError ? 'text-danger' : 'text-ink-400'
                 }`}
               >
                 {validationError ?? helperText ?? '\u00A0'}
@@ -181,9 +181,9 @@ export function PromptDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-700 bg-slate-850 px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-ink-700 bg-ink-800 px-4 py-3">
           <button
-            className="inline-flex h-9 items-center rounded-md border border-slate-700 bg-slate-800 px-3 text-[12px] text-slate-200 transition-colors hover:bg-slate-700 hover:text-slate-100"
+            className="inline-flex h-9 items-center rounded-md border border-ink-700 bg-ink-800 px-3 text-[13px] text-ink-200 transition-colors hover:bg-ink-700 hover:text-ink-100"
             onClick={onCancel}
             type="button"
           >
@@ -191,7 +191,7 @@ export function PromptDialog({
           </button>
           {!choices?.length ? (
             <button
-              className="inline-flex h-9 items-center rounded-md border border-accent/40 bg-accent/20 px-3 text-[12px] font-medium text-accent transition-colors hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-9 items-center rounded-md border border-accent/40 bg-accent/20 px-3 text-[13px] font-medium text-accent transition-colors hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
               onClick={() => canSubmit && onConfirm(trimmed)}
               disabled={!canSubmit}
               type="button"

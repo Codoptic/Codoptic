@@ -394,20 +394,20 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
   const previewDisabled = scanning || (sourceType === 'github' ? !repoUrl.trim() : !path.trim());
 
   return (
-    <div className="space-y-3 rounded-xl border border-accent/15 bg-black/42 p-4 text-xs">
-      <div className="text-[10px] uppercase tracking-widest text-ink-400">Repository</div>
+    <div className="space-y-3 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
+      <div className="text-[13px] text-ink-400">Repository</div>
       <div className="flex gap-2">
         <button
           type="button"
           onClick={() => onSourceTypeChange('local')}
-          className={`rounded-md border px-2.5 py-1 text-[11px] ${sourceType === 'local' ? 'border-accent/60 bg-accent/20 text-accent' : 'border-ink-700 bg-ink-800 text-ink-300'}`}
+          className={`rounded-md border px-2.5 py-1 text-[13px] ${sourceType === 'local' ? 'border-accent/60 bg-accent/20 text-accent' : 'border-ink-700 bg-ink-800 text-ink-300'}`}
         >
           Local Path
         </button>
         <button
           type="button"
           onClick={() => onSourceTypeChange('github')}
-          className={`rounded-md border px-2.5 py-1 text-[11px] ${sourceType === 'github' ? 'border-accent/60 bg-accent/20 text-accent' : 'border-ink-700 bg-ink-800 text-ink-300'}`}
+          className={`rounded-md border px-2.5 py-1 text-[13px] ${sourceType === 'github' ? 'border-accent/60 bg-accent/20 text-accent' : 'border-ink-700 bg-ink-800 text-ink-300'}`}
         >
           GitHub URL
         </button>
@@ -416,7 +416,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
       {sourceType === 'github' && (
         <div className="space-y-2 rounded-md border border-ink-800 bg-ink-950/70 p-2">
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Repository URL</div>
+            <div className="mb-1 text-[13px] text-ink-400">Repository URL</div>
           <input
             value={repoUrl}
             onChange={(e) => {
@@ -432,11 +432,11 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                 });
               }}
               placeholder="https://github.com/org/repo or .../repo.git"
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[11px]"
+              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[13px]"
             />
           </div>
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Personal access token (optional)</div>
+            <div className="mb-1 text-[13px] text-ink-400">Personal access token (optional)</div>
             <input
               type="password"
               autoComplete="off"
@@ -454,16 +454,16 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                 });
               }}
               placeholder="ghp_…"
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[11px]"
+              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[13px]"
             />
-            <div className="mt-1 text-[10px] text-ink-400">PAT is optional for public repositories.</div>
-            <div className="text-[10px] text-ink-400">If clone fails with auth/permission errors, provide a PAT and retry.</div>
+            <div className="mt-1 text-[13px] text-ink-400">PAT is optional for public repositories.</div>
+            <div className="text-[13px] text-ink-400">If clone fails with auth/permission errors, provide a PAT and retry.</div>
           </div>
         </div>
       )}
 
       <div>
-        <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">
+        <div className="mb-1 text-[13px] text-ink-400">
           {sourceType === 'github' ? 'Resolved checkout path' : 'Absolute path'}
         </div>
         <div className="flex gap-2">
@@ -472,7 +472,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             onChange={(e) => onPathChange(e.target.value)}
             readOnly={sourceType === 'github'}
             placeholder={sourceType === 'github' ? 'Will populate after clone completes' : '/Users/you/projects/your-repo'}
-            className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[11px]"
+            className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[13px]"
           />
           <button
             type="button"
@@ -484,7 +484,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             ↻
           </button>
         </div>
-        <div className="mt-1 text-[10px] text-ink-400">
+        <div className="mt-1 text-[13px] text-ink-400">
           {sourceType === 'github' ? (
             'This checkout path is created automatically after clone and then used for browsing and scanning.'
           ) : (
@@ -494,7 +494,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
           )}
         </div>
         {sourceType === 'local' && (
-          <div className="mt-1 text-[10px] text-ink-400">
+          <div className="mt-1 text-[13px] text-ink-400">
             Tip: end a folder name with <code>~</code> to list sibling directories from the same parent, like{' '}
             <code>Back~</code> can relate to <code>Backend</code> or <code>Backend.API</code> and etc.
           </div>
@@ -503,12 +503,12 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
 
       <div className="space-y-2 rounded-md border border-ink-800 bg-ink-950/70 p-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[10px] uppercase tracking-widest text-ink-400">Ignored paths</div>
+          <div className="text-[13px] text-ink-400">Ignored paths</div>
           {ignoredFolders.length > 0 && (
             <button
               type="button"
               onClick={() => updateIgnoredFolders([])}
-              className="text-[10px] text-ink-400 hover:text-ink-100"
+              className="text-[13px] text-ink-400 hover:text-ink-100"
             >
               Clear
             </button>
@@ -521,7 +521,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                 key={folder}
                 type="button"
                 onClick={() => updateIgnoredFolders(ignoredFolders.filter((item) => item !== folder))}
-                className="rounded-full border border-ink-700 bg-ink-800 px-2 py-0.5 font-mono text-[10px] text-ink-200 hover:border-coral/60"
+                className="rounded-full border border-ink-700 bg-ink-800 px-2 py-0.5 font-mono text-[13px] text-ink-200 hover:border-coral/60"
                 title="Remove from ignore list"
               >
                 {folder} ×
@@ -529,7 +529,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-ink-500">No extra folders ignored.</div>
+          <div className="text-[13px] text-ink-500">No extra folders ignored.</div>
         )}
       </div>
 
@@ -537,20 +537,20 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
           that a clone/scan is happening and when the GitHub checkout becomes available. */}
       {previewStatus && (
         <div
-          className={`flex items-center gap-2 rounded-md border px-3 py-2 text-[11px] ${
+          className={`flex items-center gap-2 rounded-md border px-3 py-2 text-[13px] ${
             previewStatus.kind === 'loading'
-              ? 'border-blue-400/40 bg-blue-400/10 text-blue-100'
+              ? 'border-accent/40 bg-accent/10 text-accent'
               : previewStatus.kind === 'success'
-                ? 'border-green-400/40 bg-green-400/10 text-green-100'
-                : 'border-red-400/40 bg-red-400/10 text-red-100'
+                ? 'border-accent-cool/40 bg-accent-cool/10 text-accent-cool'
+                : 'border-danger/40 bg-danger/10 text-danger'
           }`}
         >
           {previewStatus.kind === 'loading' ? (
             <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent" />
           ) : previewStatus.kind === 'success' ? (
-            <span className="text-green-300">✓</span>
+            <span className="text-accent-cool">✓</span>
           ) : (
-            <span className="text-red-300">!</span>
+            <span className="text-danger">!</span>
           )}
           <span>{previewStatus.message}</span>
         </div>
@@ -559,8 +559,8 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
       <div ref={browserRef} className="space-y-2 rounded-md border border-ink-700 bg-ink-950 p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-widest text-ink-400">Folder browser</div>
-            <div className="mt-0.5 truncate font-mono text-[10px] text-ink-500" title={browserParent || '.'}>
+            <div className="text-[13px] text-ink-400">Folder browser</div>
+            <div className="mt-0.5 truncate font-mono text-[13px] text-ink-500" title={browserParent || '.'}>
               {browserParent || '.'}
             </div>
           </div>
@@ -569,7 +569,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
               type="button"
               onClick={() => void loadEntries(parentFolder)}
               disabled={!hasLocalCheckout || !browserParent || loadingEntries}
-              className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[11px] hover:bg-ink-700 disabled:opacity-50"
+              className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[13px] hover:bg-ink-700 disabled:opacity-50"
             >
               Up
             </button>
@@ -577,7 +577,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
               type="button"
               onClick={() => void loadEntries('')}
               disabled={!hasLocalCheckout || !path || loadingEntries}
-              className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[11px] hover:bg-ink-700 disabled:opacity-50"
+              className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[13px] hover:bg-ink-700 disabled:opacity-50"
             >
               Root
             </button>
@@ -585,7 +585,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
         </div>
 
         {browseError && (
-          <div className="rounded border border-red-500/50 bg-red-500/10 p-2 text-red-200">{browseError}</div>
+          <div className="rounded border border-danger/50 bg-danger/10 p-2 text-danger">{browseError}</div>
         )}
 
         <div className="max-h-72 space-y-0.5 overflow-y-auto rounded border border-ink-800 bg-ink-900/70 p-1">
@@ -602,21 +602,21 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                   key={entry.path}
                   className="group relative flex items-center gap-2 rounded px-2 py-1 hover:bg-ink-800"
                 >
-                  <span className="w-4 shrink-0 text-center text-[11px] text-ink-500">
+                  <span className="w-4 shrink-0 text-center text-[13px] text-ink-500">
                     {isDir ? '📁' : '📄'}
                   </span>
                   {isDir ? (
                     <button
                       type="button"
                       onClick={() => onOpenEntry(entry)}
-                      className="min-w-0 flex-1 truncate text-left font-mono text-[11px] text-ink-200 hover:text-accent"
+                      className="min-w-0 flex-1 truncate text-left font-mono text-[13px] text-ink-200 hover:text-accent"
                       title={`Open ${entry.path}`}
                     >
                       {entry.name}
                     </button>
                   ) : (
                     <span
-                      className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-300"
+                      className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink-300"
                       title={entry.path}
                     >
                       {entry.name}
@@ -625,7 +625,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                   <button
                     type="button"
                     onClick={() => setActiveMenu((current) => (current === entry.path ? null : entry.path))}
-                    className="shrink-0 rounded px-2 py-0.5 text-[12px] text-ink-400 hover:bg-ink-700 hover:text-ink-100"
+                    className="shrink-0 rounded px-2 py-0.5 text-[13px] text-ink-400 hover:bg-ink-700 hover:text-ink-100"
                     title="Actions"
                     aria-haspopup="menu"
                     aria-expanded={menuOpen}
@@ -642,7 +642,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                           type="button"
                           role="menuitem"
                           onClick={() => onOpenEntry(entry)}
-                          className="rounded px-2 py-1 text-left text-[11px] text-ink-200 hover:bg-ink-800"
+                          className="rounded px-2 py-1 text-left text-[13px] text-ink-200 hover:bg-ink-800"
                         >
                           Open folder
                         </button>
@@ -651,7 +651,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                         type="button"
                         role="menuitem"
                         onClick={() => onIgnoreEntry(entry)}
-                        className="rounded border border-coral/40 bg-coral/10 px-2 py-1 text-left text-[11px] text-coral hover:bg-coral/20"
+                        className="rounded border border-coral/40 bg-coral/10 px-2 py-1 text-left text-[13px] text-coral hover:bg-coral/20"
                       >
                         Ignore
                       </button>
@@ -659,7 +659,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                         type="button"
                         role="menuitem"
                         onClick={() => setActiveMenu(null)}
-                        className="rounded px-2 py-1 text-left text-[11px] text-ink-400 hover:bg-ink-800"
+                        className="rounded px-2 py-1 text-left text-[13px] text-ink-400 hover:bg-ink-800"
                       >
                         Cancel
                       </button>
@@ -674,7 +674,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             </div>
           )}
         </div>
-        <div className="text-[10px] text-ink-500">
+        <div className="text-[13px] text-ink-500">
           Codoptic’s own folder, common build/cache directories
           {hiddenCount > 0 ? `, and ${hiddenCount} ignored entr${hiddenCount === 1 ? 'y' : 'ies'}` : ''} are hidden automatically.
         </div>
@@ -684,7 +684,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
           repo-selection flow and the "scan everything" choice stay visible in one place. */}
       <div className="flex flex-wrap items-center gap-2">
         <label
-          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[11px] transition-colors ${
+          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] transition-colors ${
             maxMode
               ? 'border-coral/60 bg-coral/10 text-coral'
               : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
@@ -698,10 +698,10 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             className="h-4 w-4 rounded border-ink-600 bg-ink-800"
             aria-label="Enable MAX mode"
           />
-          <span className="font-semibold uppercase tracking-wider">MAX mode</span>
+          <span className="font-semibold">MAX mode</span>
         </label>
         <label
-          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[11px] transition-colors ${
+          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] transition-colors ${
             instructionMode
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
@@ -716,7 +716,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             aria-label="Enable Document Mode"
           />
           <BookOpenText size={14} />
-          <span className="font-semibold uppercase tracking-wider">Document Mode</span>
+          <span className="font-semibold">Document Mode</span>
         </label>
         <button
           type="button"
@@ -728,10 +728,10 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
         </button>
       </div>
 
-      {error && <div className="rounded border border-red-500/50 bg-red-500/10 p-2 text-red-200">{error}</div>}
+      {error && <div className="rounded border border-danger/50 bg-danger/10 p-2 text-danger">{error}</div>}
 
       {result && (
-        <div className="space-y-1 rounded border border-ink-700 bg-ink-950 p-2 text-[11px] text-ink-300">
+        <div className="space-y-1 rounded border border-ink-700 bg-ink-950 p-2 text-[13px] text-ink-300">
           <div>
             <span className="text-ink-400">Files:</span> {result.fileCount.toLocaleString()} ·{' '}
             <span className="text-ink-400">Size:</span> {Math.round(result.totalBytes / 1024).toLocaleString()} KB

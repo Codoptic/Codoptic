@@ -68,7 +68,7 @@ export function AgentModeSelector({ mode, disabled = false, onChange }: AgentMod
         onClick={() => setOpen((value) => !value)}
         onKeyDown={handleButtonKeyDown}
         title={activeMeta.description}
-        className={`${CODE_SPACE_TOOLBAR_CHIP_BASE} disabled:border-[#30363d] disabled:bg-[#161b22] disabled:text-[#6e7681] ${activeMeta.buttonClassName}`}
+        className={`${CODE_SPACE_TOOLBAR_CHIP_BASE} disabled:border-ink-700 disabled:bg-ink-850 disabled:text-ink-400 ${activeMeta.buttonClassName}`}
       >
         <span>{activeMeta.label}</span>
         <ChevronDown size={8} className="opacity-70" aria-hidden="true" />
@@ -79,7 +79,7 @@ export function AgentModeSelector({ mode, disabled = false, onChange }: AgentMod
           id={menuId}
           role="menu"
           aria-label="Agent mode"
-          className="absolute bottom-6 right-0 z-20 w-52 overflow-hidden rounded border border-[#30363d] bg-[#0d1117] py-1 shadow-xl"
+          className="absolute bottom-6 right-0 z-20 w-52 overflow-hidden rounded border border-ink-700 bg-ink-900 py-1 shadow-xl"
         >
           {CODE_SPACE_AGENT_MODES.map((nextMode) => {
             const meta = getCodeSpaceAgentModeMeta(nextMode);
@@ -95,7 +95,7 @@ export function AgentModeSelector({ mode, disabled = false, onChange }: AgentMod
               >
                 <Check size={12} className={`mt-0.5 ${selected ? meta.accentClassName : 'text-transparent'}`} aria-hidden="true" />
                 <span className={CODE_SPACE_DROPDOWN_OPTION_TEXT_CLASS}>
-                  <span className={`block text-[9px] font-medium ${meta.accentClassName}`}>{meta.label}</span>
+                  <span className={`block text-[13px] font-medium ${meta.accentClassName}`}>{meta.label}</span>
                   <span className={CODE_SPACE_DROPDOWN_OPTION_DESCRIPTION_CLASS}>{meta.description}</span>
                 </span>
               </button>

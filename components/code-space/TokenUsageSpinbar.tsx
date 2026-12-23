@@ -23,9 +23,9 @@ function usagePct(used: number, limit: number): number {
 }
 
 function usageStroke(pct: number): string {
-  if (pct >= 90) return '#f85149';
-  if (pct >= 70) return '#f0883e';
-  return '#3fb950';
+  if (pct >= 90) return 'rgb(var(--danger))';
+  if (pct >= 70) return 'rgb(var(--accent-warm))';
+  return 'rgb(var(--accent-cool))';
 }
 
 function formatTokens(n: number): string {
@@ -47,7 +47,7 @@ function Ring({ pct, size = 13, strokeWidth = 2 }: RingProps) {
   const color = usageStroke(pct);
   return (
     <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true">
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#30363d" strokeWidth={strokeWidth} />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgb(var(--ink-700))" strokeWidth={strokeWidth} />
       <circle
         cx={size / 2}
         cy={size / 2}
@@ -75,12 +75,12 @@ function UsageRow({ label, used, limit }: UsageRowProps) {
   return (
     <div>
       <div className="mb-0.5 flex items-center justify-between gap-3">
-        <span className="text-[#8b949e]">{label}</span>
-        <span className="text-[#c9d1d9]">
+        <span className="text-ink-400">{label}</span>
+        <span className="text-ink-200">
           {formatTokens(used)}&nbsp;/&nbsp;{formatTokens(limit)}
         </span>
       </div>
-      <div className="h-1 w-full overflow-hidden rounded-full bg-[#30363d]">
+      <div className="h-1 w-full overflow-hidden rounded-full bg-ink-700">
         <div
           className="h-full rounded-full transition-[width] duration-300"
           style={{ width: `${pct}%`, backgroundColor: color }}
@@ -168,7 +168,7 @@ export function TokenUsageSpinbar() {
           setOpen((o) => !o);
           if (!open) refresh();
         }}
-        className="flex h-[22px] w-[22px] items-center justify-center rounded-md hover:bg-[#1f2630]"
+        className="flex h-[22px] w-[22px] items-center justify-center rounded-md hover:bg-ink-800"
       >
         <Ring pct={maxPct} />
       </button>
@@ -176,10 +176,10 @@ export function TokenUsageSpinbar() {
       {open && snapshot && (
         <div
           ref={popupRef}
-          className="absolute bottom-7 left-1/2 z-50 w-56 -translate-x-1/2 rounded border border-[#30363d] bg-[#161b22] p-3 text-xs font-mono shadow-2xl"
+          className="absolute bottom-7 left-1/2 z-50 w-56 -translate-x-1/2 rounded border border-ink-700 bg-ink-850 p-3 text-xs font-mono shadow-2xl"
         >
           {/* Header */}
-          <div className="mb-2.5 text-[10px] uppercase tracking-widest text-[#58a6ff]">
+          <div className="mb-2.5 text-[13px] text-accent">
             Token Usage
           </div>
 
@@ -191,12 +191,12 @@ export function TokenUsageSpinbar() {
           </div>
 
           {/* Settings section */}
-          <div className="mt-2.5 flex items-center justify-between border-t border-[#30363d] pt-2">
-            <span className="text-[10px] uppercase tracking-wider text-[#6e7681]">Settings</span>
+          <div className="mt-2.5 flex items-center justify-between border-t border-ink-700 pt-2">
+            <span className="text-[13px] text-ink-400">Settings</span>
             <button
               type="button"
               onClick={() => setSettingsOpen((s) => !s)}
-              className="text-[10px] text-[#58a6ff] underline underline-offset-2 hover:text-[#79b8ff]"
+              className="text-[13px] text-accent underline underline-offset-2 hover:text-accent"
             >
               {settingsOpen ? 'close' : 'open'}
             </button>
@@ -206,7 +206,7 @@ export function TokenUsageSpinbar() {
             <div className="mt-2 space-y-2">
               {(['session', 'daily', 'weekly'] as const).map((key) => (
                 <div key={key} className="flex items-center justify-between gap-2">
-                  <label className="whitespace-nowrap text-[10px] text-[#8b949e]">
+                  <label className="whitespace-nowrap text-[13px] text-ink-400">
                     {key.charAt(0).toUpperCase() + key.slice(1)} limit
                   </label>
                   <input
@@ -214,11 +214,11 @@ export function TokenUsageSpinbar() {
                     min="1"
                     value={limitDraft[key]}
                     onChange={(e) => handleLimitChange(key, e.target.value)}
-                    className="w-24 rounded border border-[#30363d] bg-[#0d1117] px-1.5 py-0.5 text-[10px] text-[#e6edf3] outline-none focus:border-[#58a6ff]"
+                    className="w-24 rounded border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-[13px] text-ink-100 outline-none focus:border-accent"
                   />
                 </div>
               ))}
-              <p className="text-[9px] text-[#6e7681]">Auto-saved · default: 10M / 10M / 50M</p>
+              <p className="text-[13px] text-ink-400">Auto-saved · default: 10M / 10M / 50M</p>
             </div>
           )}
         </div>

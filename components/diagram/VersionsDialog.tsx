@@ -98,7 +98,7 @@ function ComparisonView({ comparison }: { comparison: Comparison }) {
         {r.textDiff.every((line) => line.kind === 'same') ? (
           <p className="text-[13px] text-ink-400">The diagram text is the same.</p>
         ) : (
-          <pre aria-label="Diagram text differences" className="mt-1 max-h-64 overflow-auto rounded-md border border-accent/15 bg-black/45 p-2 font-mono text-[13px] leading-relaxed">
+          <pre aria-label="Diagram text differences" className="mt-1 max-h-64 overflow-auto rounded-md border border-accent/15 bg-ink-850 p-2 font-mono text-[13px] leading-relaxed">
             {r.textDiff.map((line, i) => (
               <span
                 key={i}
@@ -239,7 +239,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
               }}
               aria-invalid={labelError ? true : undefined}
               placeholder="For example, Before the payments change"
-              className="h-9 rounded-md border border-accent/20 bg-black/45 px-3 text-[13px] text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="h-9 rounded-md border border-accent/20 bg-ink-850 px-3 text-[13px] text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             />
           </label>
           <button
@@ -286,7 +286,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                       type="button"
                       onClick={() => setPendingRestore(null)}
                       disabled={busy}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-black/45 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Cancel
                     </button>
@@ -328,7 +328,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                 id={fromSelectId}
                 value={fromId}
                 onChange={(e) => setFromChoice(e.target.value)}
-                className="h-9 rounded-md border border-accent/20 bg-black/45 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="h-9 rounded-md border border-accent/20 bg-ink-850 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -343,7 +343,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                 id={toSelectId}
                 value={toId}
                 onChange={(e) => setToChoice(e.target.value)}
-                className="h-9 rounded-md border border-accent/20 bg-black/45 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="h-9 rounded-md border border-accent/20 bg-ink-850 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -355,7 +355,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
             <button
               type="button"
               onClick={compare}
-              className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-black/45 px-4 text-[13px] text-ink-200 hover:border-accent/45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Compare
             </button>

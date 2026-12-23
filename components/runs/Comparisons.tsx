@@ -53,7 +53,7 @@ function Try({ comparison, item, busy, act }: { comparison: BoardComparison; ite
       {(item.error || error) && <p className="mt-1 text-[13px] text-[var(--rl-edit)]">{item.error ?? error}</p>}
       {diff && (
         <>
-          <pre className="mt-2 max-h-96 overflow-auto rounded-md border border-[var(--rl-rule)] p-3 font-mono text-[12px] leading-5 text-[var(--rl-text)]">
+          <pre className="mt-2 max-h-96 overflow-auto rounded-md border border-[var(--rl-rule)] p-3 font-mono text-[13px] leading-5 text-[var(--rl-text)]">
             {diff.text.split('\n').map((line, i) => (
               <div key={i} style={line.startsWith('+') && !line.startsWith('+++') ? { background: 'var(--rl-added)' } : line.startsWith('-') && !line.startsWith('---') ? { background: 'var(--rl-removed)' } : undefined}>
                 {line || ' '}

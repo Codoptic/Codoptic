@@ -1,23 +1,19 @@
 'use client';
 
+import Image from 'next/image';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, Code2, GalleryVerticalEnd, Layers3, Sparkles } from 'lucide-react';
+import { Activity, Bot, Code2, GalleryVerticalEnd, Layers3, Moon, Sparkles, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import logo from '@/public/logo.png';
 import { useDiagramStore, type Mode } from '@/lib/state/store';
 
-const ICON_SIZE = 17;
-
 const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon }> = [
-  { id: 'editor', label: 'Diagram Editor', hint: 'DSL → diagram', icon: Code2 },
-  {
-    id: 'code-space',
-    label: 'Code Space',
-    hint: 'Agentic coding workspace',
-    icon: GalleryVerticalEnd,
-  },
-  { id: 'agent', label: 'Single Layer', hint: 'Repo → single layer diagram', icon: Bot },
-  { id: 'multi-layer', label: 'Multi Layer', hint: 'Repo → layered diagrams', icon: Layers3 },
-  { id: 'custom-prompt', label: 'App Planner', hint: 'Describe → ask → diagram', icon: Sparkles },
+  { id: 'code-space', label: 'Code', hint: 'Code Space: the agentic coding workspace', icon: GalleryVerticalEnd },
+  { id: 'editor', label: 'Diagrams', hint: 'Diagram editor: text to diagram', icon: Code2 },
+  { id: 'agent', label: 'Layer', hint: 'Single Layer: a repository as one diagram', icon: Bot },
+  { id: 'multi-layer', label: 'Layers', hint: 'Multi Layer: a repository as layered diagrams', icon: Layers3 },
+  { id: 'custom-prompt', label: 'Plan', hint: 'App Planner: describe, answer, get a diagram', icon: Sparkles },
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews and model comparisons', icon: Activity },
 ];
 
@@ -30,23 +26,23 @@ const MODE_ROUTES: Record<Mode, string> = {
   runs: '/runs',
 };
 
+/** The app's side rail: where you are, the other places, and the light or dark switch. Labels show when there is room. */
 export function ModeToggle() {
   const mode = useDiagramStore((s) => s.mode);
   const setMode = useDiagramStore((s) => s.setMode);
+  const theme = useDiagramStore((s) => s.theme);
+  const setTheme = useDiagramStore((s) => s.setTheme);
   const pathname = usePathname();
   const router = useRouter();
-  const activeIdx = MODES.findIndex((m) => m.id === mode);
-  const offset = Math.max(activeIdx, 0);
+  const next = theme === 'light' ? 'dark' : 'light';
+  const row = 'flex h-11 w-full items-center justify-center gap-3 rounded-md px-3 text-sm min-[1280px]:justify-start';
 
   return (
-    <div className="mode-route-rail relative inline-flex rounded-full border border-accent/15 bg-black/55 p-1 shadow-[0_0_0_1px_rgba(216,196,154,0.08),0_18px_45px_rgba(0,0,0,0.38)]">
-      <div
-        className="mode-route-thumb pointer-events-none absolute bottom-1 top-1 rounded-full border border-accent/25 bg-accent/10"
-        style={{
-          width: 'var(--mode-route-segment-width)',
-          transform: `translateX(calc(var(--mode-route-segment-width) * ${offset}))`,
-        }}
-      />
+    <nav aria-label="Main" className="flex w-16 shrink-0 flex-col gap-1 overflow-y-auto border-r border-ink-700 bg-ink-900 p-2 min-[1280px]:w-[210px]">
+      <Link href="/" aria-label="Codoptic home" className={`${row} mb-3 h-12`}>
+        <Image alt="" src={logo} className="h-8 w-8 shrink-0 rounded-md bg-black object-contain" priority />
+        <span className="hidden text-base font-bold text-ink-100 min-[1280px]:inline">Codoptic</span>
+      </Link>
       {MODES.map((m) => {
         const active = mode === m.id;
         const Icon = m.icon;
@@ -59,23 +55,20 @@ export function ModeToggle() {
               const href = MODE_ROUTES[m.id];
               if (pathname !== href) router.push(href);
             }}
-            className={`mode-route-tab relative z-10 flex items-center justify-center gap-2 rounded-full px-3 py-2 whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-              active ? 'text-ink-100' : 'text-ink-400 hover:text-ink-200'
-            }`}
-            style={{ width: 'var(--mode-route-segment-width)' }}
-            aria-pressed={active}
+            className={`${row} ${active ? 'bg-accent/15 font-semibold text-accent' : 'text-ink-300 hover:bg-ink-800 hover:text-ink-100'}`}
+            aria-current={active ? 'page' : undefined}
             aria-label={m.label}
-            title={`${m.label} - ${m.hint}`}
+            title={m.hint}
           >
-            <span className={`mode-route-icon ${active ? 'mode-route-icon-active' : ''}`}>
-              <Icon size={ICON_SIZE} strokeWidth={1.8} aria-hidden="true" />
-            </span>
-            <span className={`mode-route-label ${active ? 'font-semibold' : 'font-medium'}`}>
-              {m.label}
-            </span>
+            <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+            <span className="hidden min-[1280px]:inline">{m.label}</span>
           </button>
         );
       })}
-    </div>
+      <button type="button" onClick={() => setTheme(next)} className={`${row} mt-auto text-ink-400 hover:bg-ink-800 hover:text-ink-100`} aria-label={`Use the ${next} theme`} title={`Use the ${next} theme`}>
+        {next === 'light' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+        <span className="hidden min-[1280px]:inline">{next === 'light' ? 'Light' : 'Dark'} theme</span>
+      </button>
+    </nav>
   );
 }

@@ -518,10 +518,10 @@ export function CustomPromptPanel() {
       <div className="grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-2">
         <ProviderConfig />
 
-        <div className="space-y-2 rounded-xl border border-accent/15 bg-black/42 p-4 text-xs">
+        <div className="space-y-2 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
           <div className="flex items-center gap-2">
             <Sparkles size={14} className="text-accent" />
-            <div className="text-[10px] uppercase tracking-widest text-ink-400">Custom Prompt mode</div>
+            <div className="text-[13px] text-ink-400">Custom Prompt mode</div>
           </div>
           <p className="text-ink-300">
             Describe anything you want diagrammed — software, workflows, org charts, lifecycles, decision trees,
@@ -535,10 +535,10 @@ export function CustomPromptPanel() {
           </ol>
         </div>
 
-        <div className="col-span-full space-y-4 rounded-xl border border-accent/15 bg-black/42 p-4">
+        <div className="col-span-full space-y-4 rounded-xl border border-accent/15 bg-ink-850 p-4">
           {/* ---- Step header ---- */}
           <div className="flex items-center justify-between">
-            <div className="text-[10px] uppercase tracking-widest text-ink-400">
+            <div className="text-[13px] text-ink-400">
               {step === 'prompt' && 'Step 1 · Describe your diagram'}
               {step === 'questions' && 'Step 2 · Answer clarifying questions'}
               {step === 'generating' && 'Working…'}
@@ -547,7 +547,7 @@ export function CustomPromptPanel() {
               <button
                 type="button"
                 onClick={() => { setStep('prompt'); setClarify(null); setAnswers({}); }}
-                className="text-[11px] text-ink-400 underline-offset-2 hover:underline"
+                className="text-[13px] text-ink-400 underline-offset-2 hover:underline"
               >
                 ← back to prompt
               </button>
@@ -568,7 +568,7 @@ export function CustomPromptPanel() {
                 className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm"
               />
               <div className="flex items-center justify-between">
-                <div className="text-[11px] text-ink-400">
+                <div className="text-[13px] text-ink-400">
                   Provider:{' '}
                   <span className="text-ink-200">{provider.provider}</span>
                   {' · '}Model:{' '}
@@ -590,8 +590,8 @@ export function CustomPromptPanel() {
             <div className="space-y-4">
               {/* Intent summary */}
               <div className="rounded-md border border-accent/30 bg-accent/5 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-widest text-accent">Restated intent</div>
-                <div className="mt-1 text-[11px] text-ink-200">{clarify.intent_summary}</div>
+                <div className="text-[13px] text-accent">Restated intent</div>
+                <div className="mt-1 text-[13px] text-ink-200">{clarify.intent_summary}</div>
               </div>
 
               {/* MCQ questions */}
@@ -600,16 +600,16 @@ export function CustomPromptPanel() {
                 return (
                   <div key={q.id} className="space-y-2 rounded-lg border border-ink-700 bg-ink-850/60 p-3">
                     <div className="flex items-baseline gap-2">
-                      <span className="text-[10px] text-ink-500">Q{idx + 1}</span>
+                      <span className="text-[13px] text-ink-500">Q{idx + 1}</span>
                       <span className="text-sm text-ink-100">{q.question}</span>
                       {q.allow_multiple && (
-                        <span className="ml-auto shrink-0 rounded-sm border border-ink-700 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-400">
+                        <span className="ml-auto shrink-0 rounded-sm border border-ink-700 px-1.5 py-0.5 text-[13px] text-ink-400">
                           multi-select
                         </span>
                       )}
                     </div>
                     {q.rationale && (
-                      <div className="text-[11px] text-ink-400">{q.rationale}</div>
+                      <div className="text-[13px] text-ink-400">{q.rationale}</div>
                     )}
 
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -628,7 +628,7 @@ export function CustomPromptPanel() {
                           >
                             <div className="flex items-center gap-2">
                               <span
-                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border text-[9px] ${
+                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border text-[13px] ${
                                   q.allow_multiple ? 'rounded-sm' : 'rounded-full'
                                 } ${selected ? 'border-accent bg-accent/30 text-accent' : 'border-ink-600'}`}
                               >
@@ -636,7 +636,7 @@ export function CustomPromptPanel() {
                               </span>
                               <span className="text-ink-100">{opt.label}</span>
                             </div>
-                            <div className="mt-1 pl-5 text-[10px] text-ink-400">{opt.description}</div>
+                            <div className="mt-1 pl-5 text-[13px] text-ink-400">{opt.description}</div>
                           </button>
                         );
                       })}
@@ -644,9 +644,9 @@ export function CustomPromptPanel() {
 
                     {/* Other (free text) */}
                     <div className="space-y-1 rounded-md border border-dashed border-ink-700 bg-ink-900/40 p-2">
-                      <label className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-ink-400">
+                      <label className="flex items-center gap-2 text-[13px] text-ink-400">
                         <span
-                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border text-[9px] ${
+                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border text-[13px] ${
                             ans.selected.has(OTHER_TOKEN)
                               ? 'border-accent bg-accent/30 text-accent'
                               : 'border-ink-600'
@@ -669,7 +669,7 @@ export function CustomPromptPanel() {
 
               {/* Diagram style + generate */}
               <div className="rounded-lg border border-ink-700 bg-ink-850/40 p-3 space-y-3">
-                <div className="text-[10px] uppercase tracking-widest text-ink-400">Diagram style</div>
+                <div className="text-[13px] text-ink-400">Diagram style</div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -683,7 +683,7 @@ export function CustomPromptPanel() {
                     <SquareIcon size={14} className={diagramStyle === 'single' ? 'text-accent' : 'text-ink-400'} />
                     <div>
                       <div className="text-ink-100">Single diagram</div>
-                      <div className="text-[10px] text-ink-400">One cohesive view of everything</div>
+                      <div className="text-[13px] text-ink-400">One cohesive view of everything</div>
                     </div>
                   </button>
                   <button
@@ -698,7 +698,7 @@ export function CustomPromptPanel() {
                     <Layers3 size={14} className={diagramStyle === 'multi-layer' ? 'text-accent' : 'text-ink-400'} />
                     <div>
                       <div className="text-ink-100">Multi-layer</div>
-                      <div className="text-[10px] text-ink-400">Overview + one sub-diagram per layer</div>
+                      <div className="text-[13px] text-ink-400">Overview + one sub-diagram per layer</div>
                     </div>
                   </button>
                 </div>
@@ -716,14 +716,14 @@ export function CustomPromptPanel() {
                       <BookOpenText size={14} className={instructionMode ? 'text-accent' : 'text-ink-400'} />
                       Instruction Mode
                     </span>
-                    <span className="mt-1 block text-[11px] leading-5 text-ink-400">
+                    <span className="mt-1 block text-[13px] leading-5 text-ink-400">
                       Also generate a Markdown mentor guide with step-by-step implementation or best-practice instructions.
                     </span>
                   </span>
                 </label>
 
                 <div className="flex items-center justify-between pt-1">
-                  <div className="text-[11px] text-ink-400">
+                  <div className="text-[13px] text-ink-400">
                     {allAnswered
                       ? diagramStyle === 'multi-layer'
                         ? 'Will generate an overview + per-layer sub-diagrams.'

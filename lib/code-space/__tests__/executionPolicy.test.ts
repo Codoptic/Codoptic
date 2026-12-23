@@ -14,9 +14,9 @@ describe('Code Space execution policy', () => {
     expect(normalizeCodeSpaceExecutionPolicy('surprise')).toBe('manual');
   });
 
-  it('uses red for auto and green for confirm', () => {
-    expect(getCodeSpaceExecutionPolicyMeta('auto').accentClassName).toBe('text-[#f85149]');
-    expect(getCodeSpaceExecutionPolicyMeta('manual').accentClassName).toBe('text-[#3fb950]');
+  it('uses the danger colour for auto and teal for confirm', () => {
+    expect(getCodeSpaceExecutionPolicyMeta('auto').accentClassName).toBe('text-danger');
+    expect(getCodeSpaceExecutionPolicyMeta('manual').accentClassName).toBe('text-accent-cool');
     expect(getCodeSpaceExecutionPolicyMeta('auto').label).toBe('Auto');
     expect(getCodeSpaceExecutionPolicyMeta('manual').label).toBe('Confirm');
     expect(getCodeSpaceExecutionPolicyMeta('manual').description).toContain('Review-first mode');

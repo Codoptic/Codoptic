@@ -80,20 +80,20 @@ export function MentionSuggestor({
       role="listbox"
       data-testid="mention-dropdown"
       style={positionStyle}
-      className="mention-suggestor z-50 max-h-80 overflow-y-auto rounded border border-[#30363d] bg-[#161b22] shadow-lg"
+      className="mention-suggestor z-50 max-h-80 overflow-y-auto rounded border border-ink-700 bg-ink-850 shadow-lg"
     >
       {isError && (
-        <li className="px-3 py-2 text-[10px] text-[#f85149]" role="alert">
+        <li className="px-3 py-2 text-[13px] text-danger" role="alert">
           Could not index project files{error ? `: ${error}` : ''}
         </li>
       )}
       {!isError && isLoading && (
-        <li className="px-3 py-2 text-[10px] text-[#8b949e]">Indexing project files...</li>
+        <li className="px-3 py-2 text-[13px] text-ink-400">Indexing project files...</li>
       )}
       {!isError && !isLoading && suggestions.length === 0 && (
-        <li className="px-3 py-2 text-[10px] text-[#8b949e]">
+        <li className="px-3 py-2 text-[13px] text-ink-400">
           <div>No matching files or folders</div>
-          <div className="text-[#6e7681]">Try a different path or check ignored files.</div>
+          <div className="text-ink-400">Try a different path or check ignored files.</div>
         </li>
       )}
       {suggestions.map((suggestion, index) => {
@@ -121,8 +121,8 @@ export function MentionSuggestor({
               onSelect(suggestion);
             }}
             onMouseEnter={() => onHighlight(index)}
-            className={`flex cursor-pointer items-start gap-2 border-b border-transparent px-2 py-1.5 text-[11px] ${
-              isActive ? 'bg-[#1f6feb33] text-[#e6edf3]' : 'text-[#c9d1d9] hover:bg-[#1f1f1f]'
+            className={`flex cursor-pointer items-start gap-2 border-b border-transparent px-2 py-1.5 text-[13px] ${
+              isActive ? 'bg-accent/20 text-ink-100' : 'text-ink-200 hover:bg-ink-850'
             }`}
           >
             <span
@@ -130,27 +130,27 @@ export function MentionSuggestor({
               aria-hidden="true"
             />
             <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex items-center gap-1.5 truncate font-medium text-[#e6edf3]">
+              <div className="flex items-center gap-1.5 truncate font-medium text-ink-100">
                 <span className="truncate">
                   {highlightBasename(suggestion.basename, suggestion.matchRanges)}
-                  {suggestion.type === 'folder' ? <span className="text-[#8b949e]">/</span> : null}
+                  {suggestion.type === 'folder' ? <span className="text-ink-400">/</span> : null}
                 </span>
                 {suggestion.badges.includes('open') && (
-                  <span className="rounded bg-[#1f6feb33] px-1 text-[9px] uppercase text-[#58a6ff]">open</span>
+                  <span className="rounded bg-accent/20 px-1 text-[13px] text-accent">open</span>
                 )}
                 {suggestion.badges.includes('recent') && (
-                  <span className="rounded bg-[#3fb95033] px-1 text-[9px] uppercase text-[#3fb950]">recent</span>
+                  <span className="rounded bg-accent-cool/20 px-1 text-[13px] text-accent-cool">recent</span>
                 )}
               </div>
               {suggestion.parentPath ? (
                 <div
-                  className="truncate text-[10px] text-[#6e7681]"
+                  className="truncate text-[13px] text-ink-400"
                   title={suggestion.relativePath}
                 >
                   {suggestion.parentPath}
                 </div>
               ) : (
-                <div className="text-[10px] text-[#6e7681]">project root</div>
+                <div className="text-[13px] text-ink-400">project root</div>
               )}
             </div>
           </li>

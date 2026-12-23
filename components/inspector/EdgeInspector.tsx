@@ -16,20 +16,20 @@ export function EdgeInspector({ edge }: { edge: IREdge }) {
   return (
     <div className="space-y-4 p-4 text-xs">
       <header>
-        <div className="text-[10px] uppercase tracking-widest text-ink-400">Edge</div>
+        <div className="text-[13px] text-ink-400">Edge</div>
         <div className="font-mono text-sm text-ink-100">
           {sourceName} <span className="text-accent">{edgeSymbol(edge.kind)}</span> {targetName}
         </div>
       </header>
 
       <div>
-        <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Kind</div>
+        <div className="mb-1 text-[13px] text-ink-400">Kind</div>
         <div className="text-ink-300">{edge.kind}</div>
       </div>
 
       {edge.label && (
         <div>
-          <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">Label</div>
+          <div className="mb-1 text-[13px] text-ink-400">Label</div>
           <div className="text-ink-300">{edge.label}</div>
         </div>
       )}
@@ -45,7 +45,7 @@ export function EdgeInspector({ edge }: { edge: IREdge }) {
         Clear bend points
       </button>
 
-      <div className="rounded border border-ink-700 bg-ink-900 p-2 text-[11px] text-ink-400">
+      <div className="rounded border border-ink-700 bg-ink-900 p-2 text-[13px] text-ink-400">
         Tip: edit edge source / target by changing the DSL line directly.
       </div>
     </div>

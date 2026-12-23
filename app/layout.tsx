@@ -13,9 +13,15 @@ export const metadata: Metadata = {
   },
 };
 
+const THEME_BEFORE_PAINT = `try{var t=JSON.parse(localStorage.getItem('codoptic:ui-preferences:v1')||'{}').theme;document.documentElement.dataset.theme=t==='light'?'light':'dark'}catch(e){document.documentElement.dataset.theme='dark'}`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* The saved theme is set before the first paint, so a light theme never flashes dark. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BEFORE_PAINT }} />
+      </head>
       <body className="bg-ink-950 text-ink-100">{children}</body>
     </html>
   );

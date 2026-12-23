@@ -72,11 +72,11 @@ export function PlanClarificationPanel({
   return (
     <section
       data-testid="plan-clarification-panel"
-      className="flex h-full min-h-0 max-h-full flex-col rounded border border-[#30363d] bg-[#0f141b] p-3"
+      className="flex h-full min-h-0 max-h-full flex-col rounded border border-ink-700 bg-ink-900 p-3"
       aria-label="Plan clarifying questions"
     >
-      <div className="mb-3 flex shrink-0 items-center gap-2 text-[11px] uppercase tracking-wider text-[#8b949e]">
-        <HelpCircle size={14} className="text-[#d2a8ff]" />
+      <div className="mb-3 flex shrink-0 items-center gap-2 text-[13px] text-ink-400">
+        <HelpCircle size={14} className="text-accent" />
         <span>Clarify Plan</span>
       </div>
       <div
@@ -87,12 +87,12 @@ export function PlanClarificationPanel({
           const selectedChoices = answers[question.id] ?? [];
           return (
             <div key={question.id} className="space-y-2">
-              <div className="text-[13px] leading-5 text-[#c9d1d9]">
-                <span className="text-[#6e7681]">{index + 1}. </span>
+              <div className="text-[13px] leading-5 text-ink-200">
+                <span className="text-ink-400">{index + 1}. </span>
                 {question.question}
               </div>
               {question.rationale && (
-                <div className="text-[11px] leading-4 text-[#8b949e]">Why it matters: {question.rationale}</div>
+                <div className="text-[13px] leading-4 text-ink-400">Why it matters: {question.rationale}</div>
               )}
               <div className="grid gap-1.5">
                 {(question.options?.length
@@ -106,18 +106,18 @@ export function PlanClarificationPanel({
                       type="button"
                       disabled={disabled}
                       onClick={() => toggleChoice(question, option.label)}
-                      className={`flex min-h-10 items-start gap-2.5 rounded border px-3 py-2 text-left text-[12px] leading-5 transition ${
+                      className={`flex min-h-10 items-start gap-2.5 rounded border px-3 py-2 text-left text-[13px] leading-5 transition ${
                         selected
-                          ? 'border-[#8957e5] bg-[#2b1b40] text-[#f0e6ff]'
-                          : 'border-[#30363d] bg-[#111111] text-[#c9d1d9] hover:border-[#58a6ff66] hover:bg-[#161b22]'
+                          ? 'border-accent bg-ink-800 text-ink-100'
+                          : 'border-ink-700 bg-ink-950 text-ink-200 hover:border-accent/40 hover:bg-ink-850'
                       } disabled:cursor-not-allowed disabled:opacity-60`}
                     >
-                      <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${selected ? 'border-[#d2a8ff] bg-[#8957e5]' : 'border-[#6e7681]'}`}>
+                      <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${selected ? 'border-accent bg-accent' : 'border-ink-500'}`}>
                         {selected && <Check size={11} />}
                       </span>
                       <span className="min-w-0 break-words">
                         <span className="block">{option.label}</span>
-                        {option.description && <span className="mt-0.5 block text-[11px] text-[#8b949e]">{option.description}</span>}
+                        {option.description && <span className="mt-0.5 block text-[13px] text-ink-400">{option.description}</span>}
                       </span>
                     </button>
                   );
@@ -129,7 +129,7 @@ export function PlanClarificationPanel({
                   onChange={(event) => typeOther(question, event.target.value)}
                   placeholder="Other: type your own answer"
                   aria-label={`Other answer for question ${index + 1}`}
-                  className="min-h-10 rounded border border-[#30363d] bg-[#111111] px-3 py-2 text-[12px] leading-5 text-[#c9d1d9] placeholder:text-[#6e7681] focus:border-[#58a6ff] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-10 rounded border border-ink-700 bg-ink-950 px-3 py-2 text-[13px] leading-5 text-ink-200 placeholder:text-ink-400 focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -140,7 +140,7 @@ export function PlanClarificationPanel({
         type="button"
         disabled={disabled || !allAnswered}
         onClick={() => onSubmitAnswers(formatAnswerPrompt(questions, answers, other))}
-        className="mt-4 flex w-full shrink-0 items-center justify-center gap-1.5 rounded bg-[#8957e5] px-3 py-2 text-[12px] text-white hover:bg-[#a371f7] disabled:cursor-not-allowed disabled:opacity-40"
+        className="mt-4 flex w-full shrink-0 items-center justify-center gap-1.5 rounded bg-accent px-3 py-2 text-[13px] text-on-accent hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Send size={13} />
         Send answers

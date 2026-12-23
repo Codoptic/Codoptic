@@ -70,12 +70,12 @@ function MermaidDiagram({ source, theme }: { source: string; theme: 'dark' | 'li
 
   if (error) {
     return (
-      <div className="my-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+      <div className="my-4 rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
         <div className="mb-2 flex items-center gap-2 font-semibold">
           <AlertTriangle size={14} />
           Mermaid render failed
         </div>
-        <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px] leading-6">{error}</pre>
+        <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[13px] leading-6">{error}</pre>
       </div>
     );
   }
@@ -109,7 +109,7 @@ function MarkdownCodeBlock({ children, theme }: { children?: ReactNode; theme: '
   }
 
   return (
-    <pre className="my-4 overflow-x-auto rounded-lg border border-ink-700 bg-ink-950 p-3 text-[11px] leading-6 text-ink-100 shadow-inner">
+    <pre className="my-4 overflow-x-auto rounded-lg border border-ink-700 bg-ink-950 p-3 text-[13px] leading-6 text-ink-100 shadow-inner">
       <code className={`${className} font-mono`}>{codeElement?.props.children ?? children}</code>
     </pre>
   );
@@ -130,9 +130,9 @@ function renderHeading(level: 1 | 2 | 3 | 4 | 5 | 6, children: ReactNode) {
   if (level === 1) return <h1 id={id} className={`${base} text-2xl tracking-tight`}>{children}</h1>;
   if (level === 2) return <h2 id={id} className={`${base} border-b border-ink-700 pb-2 text-lg`}>{children}</h2>;
   if (level === 3) return <h3 id={id} className={`${base} text-base`}>{children}</h3>;
-  if (level === 4) return <h4 id={id} className={`${base} text-sm uppercase tracking-wide text-ink-300`}>{children}</h4>;
+  if (level === 4) return <h4 id={id} className={`${base} text-sm text-ink-300`}>{children}</h4>;
   if (level === 5) return <h5 id={id} className={`${base} text-sm`}>{children}</h5>;
-  return <h6 id={id} className={`${base} text-xs uppercase tracking-wide text-ink-300`}>{children}</h6>;
+  return <h6 id={id} className={`${base} text-xs text-ink-300`}>{children}</h6>;
 }
 
 export interface MarkdownRendererProps {

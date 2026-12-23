@@ -368,28 +368,28 @@ export function CodeSpaceWorkspaceEnhancements() {
       {menu && target ? (
         <div
           data-code-space-explorer-menu="true"
-          className="fixed z-[1000] min-w-48 rounded-md border border-[#3a3a3a] bg-[#1f1f1f] py-1 text-[12px] text-[#d4d4d4] shadow-2xl"
+          className="fixed z-[1000] min-w-48 rounded-md border border-ink-700 bg-ink-850 py-1 text-[13px] text-ink-200 shadow-2xl"
           style={{ left: menu.x, top: menu.y }}
           onClick={(event) => event.stopPropagation()}
           role="menu"
         >
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2d2e]" onClick={() => void renameTarget(target)} role="menuitem">
+          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void renameTarget(target)} role="menuitem">
             Edit name
           </button>
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2d2e]" onClick={() => void createFileInDirectory(target)} role="menuitem">
+          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void createFileInDirectory(target)} role="menuitem">
             Create file
           </button>
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2d2e]" onClick={() => void createFolderInDirectory(target)} role="menuitem">
+          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void createFolderInDirectory(target)} role="menuitem">
             Create folder
           </button>
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2d2e]" onClick={() => void duplicateTarget(target)} role="menuitem">
+          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void duplicateTarget(target)} role="menuitem">
             Duplicate
           </button>
-          <div className="my-1 border-t border-[#333]" />
-          <button type="button" className="block w-full px-3 py-1.5 text-left text-red-300 hover:bg-red-500/10" onClick={() => void deleteTarget(target)} role="menuitem">
+          <div className="my-1 border-t border-ink-700" />
+          <button type="button" className="block w-full px-3 py-1.5 text-left text-danger hover:bg-danger/10" onClick={() => void deleteTarget(target)} role="menuitem">
             Delete
           </button>
-          <div className="border-t border-[#333] px-3 py-1 text-[10px] text-[#8b8b8b]">
+          <div className="border-t border-ink-700 px-3 py-1 text-[13px] text-ink-400">
             Target: {directoryLabel}
           </div>
         </div>

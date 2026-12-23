@@ -202,7 +202,7 @@ const COMPACT_MARKDOWN_COMPONENTS = {
     <h3 className="mb-0.5 mt-1.5 text-[13px] font-semibold leading-5 text-inherit">{children}</h3>
   ),
   h4: ({ children }: { children?: React.ReactNode }) => (
-    <h4 className="mb-0.5 mt-1 text-[12px] font-medium leading-5 text-inherit">{children}</h4>
+    <h4 className="mb-0.5 mt-1 text-[13px] font-medium leading-5 text-inherit">{children}</h4>
   ),
   p: ({ children }: { children?: React.ReactNode }) => (
     <p className="my-0 break-words leading-5 text-inherit">{children}</p>
@@ -215,12 +215,12 @@ const COMPACT_MARKDOWN_COMPONENTS = {
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="pl-1 leading-5 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0 [&>p]:my-0">{children}</li>,
   pre: ({ children }: { children?: React.ReactNode }) => (
-    <pre className="my-2 max-h-40 max-w-full overflow-auto rounded-md border border-[#30363d] bg-[#0b1017] p-2 font-mono text-[11px] leading-5 text-[#c9d1d9]">
+    <pre className="my-2 max-h-40 max-w-full overflow-auto rounded-md border border-ink-700 bg-ink-950 p-2 font-mono text-[13px] leading-5 text-ink-200">
       {children}
     </pre>
   ),
   code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="break-all rounded border border-[#30363d] bg-[#0b1017] px-1 py-0.5 font-mono text-[0.92em] text-[#9ecbff]">
+    <code className="break-all rounded border border-ink-700 bg-ink-950 px-1 py-0.5 font-mono text-[0.92em] text-accent">
       {children}
     </code>
   ),
@@ -228,13 +228,13 @@ const COMPACT_MARKDOWN_COMPONENTS = {
 
 function renderDiff(diff: string) {
   return diff.split('\n').map((line, index) => {
-    let className = 'text-[#c9d1d9]';
+    let className = 'text-ink-200';
     if (line.startsWith('+') && !line.startsWith('+++')) {
-      className = 'bg-[#12261b] text-[#3fb950]';
+      className = 'bg-ink-850 text-accent-cool';
     } else if (line.startsWith('-') && !line.startsWith('---')) {
-      className = 'bg-[#2d1517] text-[#f85149]';
+      className = 'bg-ink-850 text-danger';
     } else if (line.startsWith('@@')) {
-      className = 'text-[#79c0ff]';
+      className = 'text-accent';
     }
 
     return (
@@ -270,7 +270,7 @@ function formatPhaseLabel(phase?: string) {
 function modeContract(mode: CodeSpaceAgentMode) {
   if (mode === 'ask') return 'Read-only answers from repository evidence';
   if (mode === 'plan') return 'Writes an executable plan artifact';
-  return 'Reviewable patches with validation gates';
+  return 'Makes changes you can review';
 }
 
 function mentionForPath(filePath: string): SelectedMention {
@@ -295,14 +295,14 @@ function ToolGroup({
 }) {
   const [open, setOpen] = useState(false);
   const [openCall, setOpenCall] = useState<string | null>(null);
-  const tone = item.failed ? 'text-[#c9a46a]' : 'text-[#8e8e93]';
+  const tone = item.failed ? 'text-warn' : 'text-ink-400';
   return (
-    <div className={`min-w-0 max-w-full font-sans text-[12px] font-medium leading-5 ${tone}`}>
+    <div className={`min-w-0 max-w-full font-sans text-[13px] font-medium leading-5 ${tone}`}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-[#161b22] hover:text-[#d6d6d6]"
+        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-ink-850 hover:text-ink-200"
       >
         {item.running ? (
           <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden="true" />
@@ -310,13 +310,13 @@ function ToolGroup({
           <ChevronRight size={11} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
         )}
         <span className="truncate">{item.text}</span>
-        {item.failed ? <span className="shrink-0 text-[10px] text-[#c9a46a]">· {item.failed} failed</span> : null}
+        {item.failed ? <span className="shrink-0 text-[13px] text-warn">· {item.failed} failed</span> : null}
       </button>
       {open ? (
-        <ul className="mt-1 space-y-0.5 border-l border-[#242424] pl-3 text-[11.5px] font-normal">
+        <ul className="mt-1 space-y-0.5 border-l border-ink-700 pl-3 text-[13px] font-normal">
           {item.calls.map((call) => {
             const expanded = openCall === call.id;
-            const statusTone = call.status === 'error' ? 'text-[#f85149]' : call.status === 'success' ? 'text-[#8e8e93]' : 'text-[#58a6ff]';
+            const statusTone = call.status === 'error' ? 'text-danger' : call.status === 'success' ? 'text-ink-400' : 'text-accent';
             return (
               <li key={call.id} className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -325,7 +325,7 @@ function ToolGroup({
                     aria-expanded={expanded}
                     onClick={() => setOpenCall(expanded ? null : call.id)}
                     disabled={!call.detail}
-                    className={`min-w-0 truncate rounded px-1 text-left hover:bg-[#161b22] hover:text-[#d6d6d6] disabled:hover:bg-transparent ${statusTone}`}
+                    className={`min-w-0 truncate rounded px-1 text-left hover:bg-ink-850 hover:text-ink-200 disabled:hover:bg-transparent ${statusTone}`}
                     title={call.label}
                   >
                     {call.label}
@@ -334,7 +334,7 @@ function ToolGroup({
                     <button
                       type="button"
                       onClick={() => onOpenFile(call.filePath!)}
-                      className="shrink-0 rounded p-0.5 text-[#6e7681] hover:bg-[#161b22] hover:text-[#d6d6d6]"
+                      className="shrink-0 rounded p-0.5 text-ink-400 hover:bg-ink-850 hover:text-ink-200"
                       aria-label={`Open ${call.filePath}`}
                       title={`Open ${call.filePath}`}
                     >
@@ -343,7 +343,7 @@ function ToolGroup({
                   ) : null}
                 </div>
                 {expanded && call.detail ? (
-                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-[#242424] bg-[#0b1017] px-2 py-1.5 font-mono text-[10.5px] leading-4 text-[#c9d1d9]">
+                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-ink-700 bg-ink-950 px-2 py-1.5 font-mono text-[13px] leading-4 text-ink-200">
                     {call.detail}
                   </pre>
                 ) : null}
@@ -360,20 +360,20 @@ function ToolGroup({
 function RunDetails({ item }: { item: Extract<AgentTimelineItem, { kind: 'run_details' }> }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="min-w-0 max-w-full font-sans text-[11px] leading-5 text-[#6e7681]">
+    <div className="min-w-0 max-w-full font-sans text-[13px] leading-5 text-ink-400">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#161b22] hover:text-[#8e8e93]"
+        className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-ink-850 hover:text-ink-400"
       >
         <ChevronRight size={10} aria-hidden="true" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
         Run details ({item.lines.length})
       </button>
       {open ? (
-        <ol className="mt-1 max-h-60 space-y-0.5 overflow-auto border-l border-[#242424] pl-3">
+        <ol className="mt-1 max-h-60 space-y-0.5 overflow-auto border-l border-ink-700 pl-3">
           {item.lines.map((line) => (
-            <li key={line.id} className={`break-words ${line.status === 'error' ? 'text-[#f85149]' : line.status === 'warning' ? 'text-[#c9a46a]' : ''}`}>
+            <li key={line.id} className={`break-words ${line.status === 'error' ? 'text-danger' : line.status === 'warning' ? 'text-warn' : ''}`}>
               {line.text}
             </li>
           ))}
@@ -629,20 +629,20 @@ export function AgentPanel({
       };
       return (
         <div key={item.id} className="group">
-          <div className="relative max-h-36 min-w-0 max-w-full overflow-hidden break-words rounded-2xl border border-[#343434] bg-[#1b1b1d] px-3 py-2.5 font-sans text-[13px] font-normal leading-5 text-[#dedede] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+          <div className="relative max-h-36 min-w-0 max-w-full overflow-hidden break-words rounded-2xl border border-ink-700 bg-ink-850 px-3 py-2.5 font-sans text-[13px] font-normal leading-5 text-ink-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
             <MarkdownRenderer
               markdown={item.content}
               className="text-inherit"
               contentClassName="text-[13px] leading-5"
               componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
             />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#1b1b1d] to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-ink-850 to-transparent" />
           </div>
           <div className="mt-1.5 flex items-center gap-1 px-1 opacity-70 transition-opacity group-hover:opacity-100">
             <button
               type="button"
               onClick={() => void handleCopyPrompt(syntheticMessage)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[#8b949e] hover:bg-[#242424] hover:text-[#d6d6d6]"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-200"
               title="Copy prompt"
               aria-label="Copy prompt"
             >
@@ -653,7 +653,7 @@ export function AgentPanel({
               type="button"
               onClick={() => onEditPrompt(item.messageId)}
               disabled={isRunning}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[#8b949e] hover:bg-[#242424] hover:text-[#d6d6d6] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-200 disabled:cursor-not-allowed disabled:opacity-40"
               title="Edit prompt and rewind context"
               aria-label="Edit prompt and rewind context"
             >
@@ -670,7 +670,7 @@ export function AgentPanel({
         <MarkdownRenderer
           key={item.id}
           markdown={item.content}
-          className="min-w-0 max-w-full overflow-hidden text-[#d6d6d6]"
+          className="min-w-0 max-w-full overflow-hidden text-ink-200"
           contentClassName="break-words font-sans text-[13px] font-normal leading-5 [&>*+*]:mt-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
           componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
         />
@@ -688,14 +688,14 @@ export function AgentPanel({
     if (item.kind === 'status_summary') {
       const tone =
         item.status === 'error'
-          ? 'text-[#f85149]'
+          ? 'text-danger'
           : item.status === 'warning'
-            ? 'text-[#c9a46a]'
+            ? 'text-warn'
             : item.status === 'success'
-              ? 'text-[#56d364]'
-              : 'text-[#8e8e93]';
+              ? 'text-accent-cool'
+              : 'text-ink-400';
       return (
-        <div key={item.id} className={`min-w-0 max-w-full break-words font-sans text-[12px] font-medium leading-5 ${tone}`}>
+        <div key={item.id} className={`min-w-0 max-w-full break-words font-sans text-[13px] font-medium leading-5 ${tone}`}>
           {item.text}
         </div>
       );
@@ -705,36 +705,36 @@ export function AgentPanel({
       const isPending = item.status === 'pending';
       const isRemovalHeavy = item.removed > item.added;
       return (
-        <div key={item.id} className="overflow-hidden rounded-[20px] border border-[#303030] bg-[#141414] shadow-[0_12px_36px_rgba(0,0,0,0.18)]">
-          <div className="flex items-center gap-2 border-b border-[#282828] px-4 py-3">
-            <FileCode2 size={15} className="shrink-0 text-[#7dd3fc]" />
+        <div key={item.id} className="overflow-hidden rounded-[20px] border border-ink-700 bg-ink-900 shadow-[0_12px_36px_rgba(0,0,0,0.18)]">
+          <div className="flex items-center gap-2 border-b border-ink-700 px-4 py-3">
+            <FileCode2 size={15} className="shrink-0 text-accent" />
             <button
               type="button"
               onClick={() => onOpenDiffFile?.(item.filePath)}
-              className="min-w-0 truncate text-left font-sans text-[12px] font-medium leading-5 text-[#bfbfbf] hover:text-[#e6e6e6]"
+              className="min-w-0 truncate text-left font-sans text-[13px] font-medium leading-5 text-ink-300 hover:text-ink-100"
               title={`Open ${item.filePath}`}
             >
               {item.title}
             </button>
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 font-sans text-[12px] font-medium">
-              {item.added > 0 ? <span className="text-[#2fbf71]">+{item.added}</span> : null}
-              {item.removed > 0 ? <span className="text-[#ff5c8a]">-{item.removed}</span> : null}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 font-sans text-[13px] font-medium">
+              {item.added > 0 ? <span className="text-accent-cool">+{item.added}</span> : null}
+              {item.removed > 0 ? <span className="text-danger">-{item.removed}</span> : null}
             </div>
           </div>
-          {item.explanation ? <div className="px-4 py-2 text-[12px] leading-5 text-[#8e8e93]">{item.explanation}</div> : null}
-          <div className={`max-h-36 overflow-hidden border-l-4 ${isRemovalHeavy ? 'border-[#b7425a]' : 'border-[#2f9f61]'} bg-[#101010] py-2 font-mono text-[11px] leading-5`}>
+          {item.explanation ? <div className="px-4 py-2 text-[13px] leading-5 text-ink-400">{item.explanation}</div> : null}
+          <div className={`max-h-36 overflow-hidden border-l-4 ${isRemovalHeavy ? 'border-danger' : 'border-accent-cool'} bg-ink-950 py-2 font-mono text-[13px] leading-5`}>
             {renderDiff(item.diff)}
           </div>
-          <div className="flex items-center justify-between gap-2 border-t border-[#282828] px-4 py-2 text-[10px] uppercase tracking-[0.16em] text-[#777]">
+          <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-4 py-2 text-[13px] text-ink-400">
             <span>
               {item.hunks} hunk{item.hunks === 1 ? '' : 's'} · {item.status}
             </span>
             {isPending && executionPolicy !== 'auto' ? (
               <span className="flex items-center gap-2">
-                <button type="button" onClick={() => onRejectDiff(item.diffId)} className="rounded border border-[#3a2a2f] px-2 py-1 text-[#ff7b8a] hover:bg-[#2d1517]">
+                <button type="button" onClick={() => onRejectDiff(item.diffId)} className="rounded border border-ink-700 px-2 py-1 text-danger hover:bg-ink-850">
                   Reject
                 </button>
-                <button type="button" onClick={() => onAcceptDiff(item.diffId)} className="rounded bg-[#238636] px-2 py-1 text-white hover:bg-[#2ea043]">
+                <button type="button" onClick={() => onAcceptDiff(item.diffId)} className="rounded bg-accent-cool px-2 py-1 text-on-accent hover:bg-accent-cool">
                   Accept
                 </button>
               </span>
@@ -752,7 +752,7 @@ export function AgentPanel({
           key={item.id}
           type="button"
           onClick={() => item.files[0] && onOpenDiffFile?.(item.files[0])}
-          className="inline-flex items-center gap-2 rounded-lg px-1 font-sans text-[12px] font-medium leading-5 text-[#8e8e93] hover:text-[#d6d6d6]"
+          className="inline-flex items-center gap-2 rounded-lg px-1 font-sans text-[13px] font-medium leading-5 text-ink-400 hover:text-ink-200"
           title={item.files.join('\n')}
         >
           <ChevronRight size={18} />
@@ -767,7 +767,7 @@ export function AgentPanel({
           <button
             type="button"
             onClick={() => pendingDiffs[0] && onOpenDiffFile?.(pendingDiffs[0].filePath)}
-            className="rounded-lg bg-[#7a7a7a] px-3 py-1.5 font-sans text-[12px] font-medium leading-5 text-white hover:bg-[#8b8b8b]"
+            className="rounded-lg bg-ink-600 px-3 py-1.5 font-sans text-[13px] font-medium leading-5 text-ink-100 hover:bg-ink-500"
           >
             Review
           </button>
@@ -776,31 +776,31 @@ export function AgentPanel({
     }
 
     if (item.kind === 'validation_summary') {
-      const tone = item.status === 'passed' ? 'text-[#56d364]' : item.status === 'failed' ? 'text-[#ff7b8a]' : 'text-[#c9a46a]';
+      const tone = item.status === 'passed' ? 'text-accent-cool' : item.status === 'failed' ? 'text-danger' : 'text-warn';
       return (
-        <div key={item.id} className="min-w-0 max-w-full overflow-hidden rounded-lg border border-[#303030] bg-[#131313] px-3 py-2">
-        <div className={`break-words text-[12px] font-medium leading-3 ${tone}`}>
+        <div key={item.id} className="min-w-0 max-w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
+        <div className={`break-words text-[13px] font-medium leading-3 ${tone}`}>
             {item.status} · {item.command}
           </div>
-          {item.output ? <pre className="mt-1 max-h-28 max-w-full overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-[#8e8e93]">{item.output}</pre> : null}
+          {item.output ? <pre className="mt-1 max-h-28 max-w-full overflow-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-ink-400">{item.output}</pre> : null}
         </div>
       );
     }
 
     return (
-      <div key={item.id} className="min-w-0 max-w-full overflow-hidden break-words rounded-lg border border-[#4a242a] bg-[#1f1114] px-3 py-2 text-[13px] leading-5 text-[#ff9aa8]">
+      <div key={item.id} className="min-w-0 max-w-full overflow-hidden break-words rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-[13px] leading-5 text-danger">
         {item.text}
       </div>
     );
   };
 
   return (
-    <div className="flex h-full flex-col border-l border-[#30363d] bg-[#0d1117] font-sans text-xs text-[#e6edf3]">
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#30363d] px-3 py-2">
-        <Bot size={14} className="text-[#58a6ff]" />
-        <span className="text-[10px] uppercase tracking-wider text-[#8b949e]">Agent</span>
+    <div className="flex h-full flex-col border-l border-ink-700 bg-ink-900 font-sans text-xs text-ink-100">
+      <div className="flex flex-wrap items-center gap-2 border-b border-ink-700 px-3 py-2">
+        <Bot size={14} className="text-accent" />
+        <span className="text-[13px] text-ink-400">Agent</span>
         {activeProjectName ? (
-          <span className="rounded-full border border-[#1f6feb66] bg-[#1f6feb22] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#79b8ff]">
+          <span className="rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 text-[13px] font-semibold text-accent">
             {activeProjectName}
           </span>
         ) : null}
@@ -809,17 +809,18 @@ export function AgentPanel({
             type="button"
             onClick={onOpenKnowledgeGraph}
             title={`${visibleKnowledgeGraph.nodeCount} files · ${visibleKnowledgeGraph.edgeCount} import edges`}
-            className="inline-flex items-center gap-1 rounded-full border border-[#2ea04366] bg-[#2ea04322] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#56d364] hover:bg-[#2ea04333]"
+            className="inline-flex items-center gap-1 rounded-full border border-accent-cool/40 bg-accent-cool/15 px-2 py-0.5 text-[13px] font-semibold text-accent-cool hover:bg-accent-cool/20"
           >
             <Share2 size={10} />
             Knowledge graph
           </button>
         ) : null}
-        <span className="ml-auto truncate text-[10px] text-[#6e7681]">{providerSummary}</span>
+        {/* The model's own name; the whole route is on hover. */}
+        <span className="ml-auto min-w-0 truncate text-[13px] text-ink-400" title={providerSummary}>{providerSummary.split('/').pop()}</span>
         <button
           type="button"
           onClick={onOpenModelConfig}
-          className="rounded p-1 text-[#8b949e] hover:bg-[#161b22] hover:text-[#79b8ff]"
+          className="rounded p-1 text-ink-400 hover:bg-ink-850 hover:text-accent"
           title="Model Configuration"
           aria-label="Model Configuration"
         >
@@ -831,7 +832,7 @@ export function AgentPanel({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
-          className={`flex flex-col gap-2 border-b border-[#242424] px-2 py-2 ${
+          className={`flex flex-col gap-2 border-b border-ink-700 px-2 py-2 ${
             hasClarifyingQuestions ? 'min-h-0 flex-[3] overflow-hidden' : 'shrink-0'
           }`}
         >
@@ -855,15 +856,15 @@ export function AgentPanel({
           onSubmitAnswers={onSubmitPrompt}
         />
         </div>
-          <div className="flex shrink-0 items-center justify-between gap-3 px-1 text-[9px] uppercase tracking-[0.18em] text-[#6e7681]">
+          <div className="flex shrink-0 items-center justify-between gap-3 px-1 text-[13px] text-ink-400">
             <span className="truncate">{modeContract(agentMode)}</span>
             <span
               className={
                 session?.runtimeStatus === 'needs_review'
-                  ? 'shrink-0 text-[#f0883e]'
+                  ? 'shrink-0 text-accent-warm'
                   : session?.runtimeStatus === 'verified'
-                    ? 'shrink-0 text-[#3fb950]'
-                    : 'shrink-0 text-[#58a6ff]'
+                    ? 'shrink-0 text-accent-cool'
+                    : 'shrink-0 text-accent'
               }
             >
               {formatPhaseLabel(session?.runtimePhase)}
@@ -878,7 +879,7 @@ export function AgentPanel({
         >
           <MissionBoard runFeed={session?.runFeed} />
           {agentTimeline.length === 0 ? (
-            <p className="mt-6 text-center text-[13px] text-[#6e7681]">Describe a task to get started</p>
+            <p className="mt-6 text-center text-[13px] text-ink-400">Describe a task to get started</p>
           ) : (
             <div className="min-w-0 space-y-3">
               {agentTimeline.map(renderTimelineItem)}
@@ -890,7 +891,7 @@ export function AgentPanel({
                 onRun={handleBuildFromPlan}
               />
               {isRunning && (
-                <div className="flex items-center gap-2 font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
+                <div className="flex items-center gap-2 font-sans text-[13px] font-medium leading-5 text-ink-400">
                   <Loader2 size={18} className="animate-spin" />
                   <span>
                     {reconnecting
@@ -906,12 +907,12 @@ export function AgentPanel({
                 </div>
               )}
               {!isRunning && session?.status === 'interrupted' && session.connectionLost && onReconnect && (
-                <div className="flex items-center gap-2 font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
+                <div className="flex items-center gap-2 font-sans text-[13px] font-medium leading-5 text-ink-400">
                   <span>Connection lost. The task may still be running.</span>
                   <button
                     type="button"
                     onClick={onReconnect}
-                    className="rounded-md border border-[#3a3a3c] px-2 py-0.5 text-[12px] font-medium text-[#e5e5ea] hover:bg-[#2c2c2e]"
+                    className="rounded-md border border-ink-700 px-2 py-0.5 text-[13px] font-medium text-ink-100 hover:bg-ink-800"
                   >
                     Try again
                   </button>
@@ -928,12 +929,12 @@ export function AgentPanel({
         {describeRunStatus({ isRunning, reconnecting, offline, reattached, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status })}
       </div>
       {steerError ? (
-        <div role="alert" className="flex-shrink-0 border-t border-[#5b1d1d] bg-[#2a1214] px-3 py-1.5 font-sans text-[11px] text-[#ffa198]">
+        <div role="alert" className="flex-shrink-0 border-t border-danger bg-ink-850 px-3 py-1.5 font-sans text-[13px] text-danger">
           {steerError}
         </div>
       ) : null}
       {steerWaiting && isRunning ? (
-        <div role="status" aria-live="polite" data-testid="steer-waiting-note" className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-3 py-1.5 font-sans text-[11px] text-[#8b949e]">
+        <div role="status" aria-live="polite" data-testid="steer-waiting-note" className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-3 py-1.5 font-sans text-[13px] text-ink-400">
           The agent is waiting for your approval above. It reads your message as soon as you answer.
         </div>
       ) : null}
@@ -942,15 +943,15 @@ export function AgentPanel({
       ) : null}
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" />
-      <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>
+      <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>
       {reviewNotice && (
-        <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-[#242424] bg-[#0d1117] px-3 py-2 text-[13px] text-ink-200">
+        <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] text-ink-200">
           <span className="min-w-0 flex-1">{reviewNotice.text}</span>
           {reviewNotice.done && <Link href="/runs" className="text-accent underline underline-offset-4">Open Runs</Link>}
           <button type="button" className="min-h-6 px-1 text-ink-400 hover:text-ink-100" onClick={() => setReviewNotice(null)}>Dismiss</button>
         </p>
       )}
-      <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
+      <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-ink-700 bg-ink-900 p-2">
         {showSlashPicker ? (
           <SlashCommandPicker
             commands={slashCommands}
@@ -962,7 +963,7 @@ export function AgentPanel({
             onDismiss={() => setDismissedSlashPrompt(prompt)}
           />
         ) : null}
-        <div className="rounded-xl border border-[#30363d] bg-[#161b22] px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
+        <div className="rounded-xl border border-ink-700 bg-ink-850 px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
           <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
             <div className="flex shrink-0 items-center gap-1">
@@ -978,7 +979,7 @@ export function AgentPanel({
               disabled={!canGenerateDiagram || isRunning}
               title="Generate Diagram"
               aria-label="Generate Diagram"
-              className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-[#58a6ff] hover:bg-[#21262d] hover:text-[#79b8ff] disabled:cursor-not-allowed disabled:text-[#484f58] disabled:hover:bg-transparent"
+              className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent disabled:cursor-not-allowed disabled:text-ink-500 disabled:hover:bg-transparent"
             >
               <Layers3 size={11} />
             </button>
@@ -987,7 +988,7 @@ export function AgentPanel({
               onClick={onOpenAppPlanner}
               title="App Planner"
               aria-label="App Planner"
-              className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-[#58a6ff] hover:bg-[#21262d] hover:text-[#79b8ff]"
+              className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent"
             >
               <Sparkles size={11} />
             </button>
@@ -995,7 +996,7 @@ export function AgentPanel({
                 type="button"
                 title="Attach context"
                 aria-label="Attach context"
-                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-[#8b949e] hover:bg-[#21262d] hover:text-[#c9d1d9]"
+                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-200"
               >
                 <Paperclip size={11} />
               </button>
@@ -1003,21 +1004,21 @@ export function AgentPanel({
                 type="button"
                 title="Voice input"
                 aria-label="Voice input"
-                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-[#8b949e] hover:bg-[#21262d] hover:text-[#c9d1d9]"
+                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-200"
               >
                 <Mic size={11} />
               </button>
               {isRunning && onSteer && prompt.trim() ? (
-                <button type="button" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} aria-label="Send now, without waiting for the agent's current step" title="Send now (Ctrl or Cmd+Enter). Enter sends it after the current step." className="ml-0.5 inline-flex min-h-6 items-center justify-center rounded-full border border-[#30363d] px-1.5 py-1 font-sans text-[8.5px] font-medium leading-none text-[#c9d1d9] hover:bg-[#21262d]">
+                <button type="button" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} aria-label="Send now, without waiting for the agent's current step" title="Send now (Ctrl or Cmd+Enter). Enter sends it after the current step." className="ml-0.5 inline-flex min-h-6 items-center justify-center rounded-full border border-ink-700 px-1.5 py-1 font-sans text-[13px] font-medium leading-none text-ink-200 hover:bg-ink-800">
                   Send now
                 </button>
               ) : null}
               {isRunning ? (
-                <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-[#b91c1c] px-1.5 py-1 font-sans text-[8.5px] font-medium leading-none text-white">
+                <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-danger px-1.5 py-1 font-sans text-[13px] font-medium leading-none text-on-accent">
                   Stop
                 </button>
               ) : (
-                <button type="submit" disabled={!prompt.trim()} className="ml-0.5 inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-[#238636] text-white hover:bg-[#2ea043] disabled:opacity-40" aria-label="Submit prompt">
+                <button type="submit" disabled={!prompt.trim()} className="ml-0.5 inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-accent-cool text-on-accent hover:bg-accent-cool disabled:opacity-40" aria-label="Submit prompt">
                   <Zap size={10} />
                 </button>
               )}

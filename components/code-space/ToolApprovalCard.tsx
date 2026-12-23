@@ -110,9 +110,9 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
       onKeyUp={(event) => {
         if (event.key === 'Enter' || event.key === 'Escape') armedRef.current = true;
       }}
-      className="shrink-0 rounded border border-[#9e6a03] bg-[#1c1708] p-3"
+      className="shrink-0 rounded border border-warn bg-ink-900 p-3"
     >
-      <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#d29922]">
+      <div className="mb-2 flex items-center gap-2 text-[13px] text-warn">
         <ShieldAlert size={14} aria-hidden="true" />
         <span>{approvals.length === 1 ? 'Waiting for your approval' : `${approvals.length} actions waiting for approval`}</span>
       </div>
@@ -141,13 +141,13 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 if (event.repeat || !armedRef.current || inFlightRef.current) return;
                 void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject');
               }}
-              className="flex flex-col gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
+              className="flex flex-col gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
-              <div className="text-xs text-[#e6edf3]">
+              <div className="text-xs text-ink-100">
                 <span id={titleId} className="font-semibold">{item.tool}</span>
                 {item.cwd && (
-                  <p className="mt-1 text-[11px] text-[#8b949e]">
-                    In <code className="break-all text-[#c9d1d9]">{item.cwd}</code>
+                  <p className="mt-1 text-[13px] text-ink-400">
+                    In <code className="break-all text-ink-200">{item.cwd}</code>
                   </p>
                 )}
                 <pre
@@ -155,36 +155,36 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   role="region"
                   aria-label="Full command or change"
                   tabIndex={0}
-                  className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
+                  className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-ink-900 px-2 py-1 font-mono text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   {item.target}
                 </pre>
                 {item.hiddenCharacters > 0 && (
-                  <p role="note" className="mt-1 text-[11px] text-[#d29922]">
+                  <p role="note" className="mt-1 text-[13px] text-warn">
                     {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.
                   </p>
                 )}
                 {item.details.map((detail, detailIndex) => (
                   <details key={`${detail.label}-${detailIndex}`} open className="mt-1">
-                    <summary className="cursor-pointer text-[11px] text-[#8b949e]">{detail.label}</summary>
+                    <summary className="cursor-pointer text-[13px] text-ink-400">{detail.label}</summary>
                     <pre
                       role="region"
                       aria-label={`Full text: ${detail.label}`}
                       tabIndex={0}
-                      className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-[#0d1117] px-2 py-1 font-mono text-[11px] text-[#c9d1d9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff]"
+                      className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-900 px-2 py-1 font-mono text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       {detail.text}
                     </pre>
                   </details>
                 ))}
-                <p className="mt-1 text-[11px] text-[#8b949e]">{item.reason}</p>
+                <p className="mt-1 text-[13px] text-ink-400">{item.reason}</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   disabled={disabled}
                   onClick={() => void decide(item.toolCallId, 'once')}
-                  className="rounded bg-[#238636] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2ea043] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                  className="rounded bg-accent-cool px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-accent-cool focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                 >
                   {busy === item.toolCallId ? 'Sending…' : 'Approve'}
                 </button>
@@ -193,7 +193,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   disabled={disabled}
                   onClick={() => void decide(item.toolCallId, 'session')}
                   title="Also allow this exact action again for the rest of this run"
-                  className="rounded border border-[#30363d] px-2.5 py-1 text-xs text-[#c9d1d9] hover:bg-[#21262d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                  className="rounded border border-ink-700 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                 >
                   Approve for this run
                 </button>
@@ -203,7 +203,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                     disabled={disabled}
                     onClick={() => void decide(item.toolCallId, 'always')}
                     title={`Saves the rule ${item.suggestedRule} for this project. You can change it later.`}
-                    className="rounded border border-[#30363d] px-2.5 py-1 text-xs text-[#c9d1d9] hover:bg-[#21262d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                    className="rounded border border-ink-700 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                   >
                     Always allow in this project
                   </button>
@@ -212,7 +212,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   type="button"
                   disabled={disabled}
                   onClick={() => void decide(item.toolCallId, 'reject')}
-                  className="rounded border border-[#30363d] px-2.5 py-1 text-xs text-[#f85149] hover:bg-[#21262d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58a6ff] disabled:opacity-50"
+                  className="rounded border border-ink-700 px-2.5 py-1 text-xs text-danger hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                 >
                   Reject
                 </button>
@@ -222,7 +222,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
         })}
       </ul>
       {error && (
-        <p role="alert" className="mt-2 text-[11px] text-[#f85149]">
+        <p role="alert" className="mt-2 text-[13px] text-danger">
           {error}
         </p>
       )}

@@ -17,7 +17,7 @@ export function NodeInspector({ node }: { node: IRNode }) {
   return (
     <div className="space-y-4 p-4 text-xs">
       <header>
-        <div className="text-[10px] uppercase tracking-widest text-ink-400">Node</div>
+        <div className="text-[13px] text-ink-400">Node</div>
         <div className="font-mono text-sm text-ink-100">{node.name}</div>
       </header>
       <NodeSourceLink node={node} />
@@ -85,7 +85,7 @@ export function NodeInspector({ node }: { node: IRNode }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-[10px] uppercase tracking-widest text-ink-400">{label}</div>
+      <div className="mb-1 text-[13px] text-ink-400">{label}</div>
       {children}
     </div>
   );

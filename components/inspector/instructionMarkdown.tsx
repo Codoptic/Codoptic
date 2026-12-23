@@ -9,7 +9,7 @@ export const instructionMarkdownComponents: Components = {
   ),
   h3: ({ children }) => <h3 className="mb-2 mt-5 text-base font-semibold text-ink-100">{children}</h3>,
   h4: ({ children }) => (
-    <h4 className="mb-2 mt-4 text-sm font-semibold uppercase tracking-wide text-ink-300">{children}</h4>
+    <h4 className="mb-2 mt-4 text-sm font-semibold text-ink-300">{children}</h4>
   ),
   p: ({ children }) => <p className="my-3 leading-7 text-ink-200">{children}</p>,
   a: ({ children, href }) => (
@@ -39,7 +39,7 @@ export const instructionMarkdownComponents: Components = {
   th: ({ children }) => <th className="px-3 py-2 font-semibold">{children}</th>,
   td: ({ children }) => <td className="px-3 py-2 align-top text-ink-200">{children}</td>,
   pre: ({ children }) => (
-    <pre className="my-4 overflow-x-auto rounded-lg border border-ink-700 bg-ink-950 p-3 text-[11px] leading-6 text-ink-100 shadow-inner">
+    <pre className="my-4 overflow-x-auto rounded-lg border border-ink-700 bg-ink-950 p-3 text-[13px] leading-6 text-ink-100 shadow-inner">
       {children}
     </pre>
   ),

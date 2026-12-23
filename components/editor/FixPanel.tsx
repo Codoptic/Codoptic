@@ -346,7 +346,7 @@ export function FixPanel({ onFixApplied }: Props) {
           <button
             type="button"
             onClick={() => setShowProviderConfig((v) => !v)}
-            className="flex w-full items-center justify-between rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-[10px] uppercase tracking-wider text-ink-400 hover:bg-ink-800 transition-colors"
+            className="flex w-full items-center justify-between rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-[13px] text-ink-400 hover:bg-ink-800 transition-colors"
           >
             <span>
               AI Provider ·{' '}
@@ -367,7 +367,7 @@ export function FixPanel({ onFixApplied }: Props) {
         <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 space-y-3">
           <div className="flex items-center gap-2">
             <Wrench size={12} className="text-accent" />
-            <div className="text-[10px] uppercase tracking-widest text-ink-400">
+            <div className="text-[13px] text-ink-400">
               {step === 'prompt' && 'Describe your change'}
               {step === 'questions' && 'Clarifying questions'}
               {step === 'generating' && 'Working…'}
@@ -377,7 +377,7 @@ export function FixPanel({ onFixApplied }: Props) {
               <button
                 type="button"
                 onClick={() => { setStep('prompt'); setClarify(null); setAnswers({}); }}
-                className="ml-auto text-[10px] text-ink-400 underline-offset-2 hover:underline"
+                className="ml-auto text-[13px] text-ink-400 underline-offset-2 hover:underline"
               >
                 ← back
               </button>
@@ -394,7 +394,7 @@ export function FixPanel({ onFixApplied }: Props) {
                 rows={5}
                 className="w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-xs placeholder:text-ink-600 focus:outline-none focus:ring-1 focus:ring-accent/40"
               />
-              <p className="text-[10px] text-ink-500">
+              <p className="text-[13px] text-ink-500">
                 Choose how to proceed — fix directly (faster) or clarify ambiguous details first.
               </p>
               <div className="flex gap-2">
@@ -414,7 +414,7 @@ export function FixPanel({ onFixApplied }: Props) {
                 </button>
               </div>
               {!dsl.trim() && (
-                <p className="text-[10px] text-yellow-400/80">No diagram loaded — write or generate a diagram in the DSL tab first.</p>
+                <p className="text-[13px] text-warn/80">No diagram loaded — write or generate a diagram in the DSL tab first.</p>
               )}
             </div>
           )}
@@ -422,8 +422,8 @@ export function FixPanel({ onFixApplied }: Props) {
           {/* Questions step */}
           {step === 'questions' && clarify && (
             <div className="space-y-3">
-              <div className="rounded-md border border-accent/30 bg-accent/5 px-2.5 py-2 text-[10px] text-ink-200">
-                <span className="text-[9px] uppercase tracking-widest text-accent">Restated intent</span>
+              <div className="rounded-md border border-accent/30 bg-accent/5 px-2.5 py-2 text-[13px] text-ink-200">
+                <span className="text-[13px] text-accent">Restated intent</span>
                 <div className="mt-1">{clarify.intent_summary}</div>
               </div>
 
@@ -432,15 +432,15 @@ export function FixPanel({ onFixApplied }: Props) {
                 return (
                   <div key={q.id} className="space-y-1.5 rounded-lg border border-ink-700 bg-ink-850/60 p-2.5">
                     <div className="flex items-start gap-1.5">
-                      <span className="mt-0.5 text-[9px] text-ink-500 flex-shrink-0">Q{idx + 1}</span>
+                      <span className="mt-0.5 text-[13px] text-ink-500 flex-shrink-0">Q{idx + 1}</span>
                       <span className="text-xs text-ink-100 flex-1">{q.question}</span>
                       {q.allow_multiple && (
-                        <span className="flex-shrink-0 rounded-sm border border-ink-700 px-1 py-0.5 text-[8px] uppercase tracking-wider text-ink-400">
+                        <span className="flex-shrink-0 rounded-sm border border-ink-700 px-1 py-0.5 text-[13px] text-ink-400">
                           multi
                         </span>
                       )}
                     </div>
-                    {q.rationale && <div className="pl-4 text-[10px] text-ink-500">{q.rationale}</div>}
+                    {q.rationale && <div className="pl-4 text-[13px] text-ink-500">{q.rationale}</div>}
 
                     <div className="space-y-1 pl-1">
                       {q.options.map((opt) => {
@@ -450,7 +450,7 @@ export function FixPanel({ onFixApplied }: Props) {
                             key={opt.label}
                             type="button"
                             onClick={() => toggleOption(q.id, opt.label, q.allow_multiple)}
-                            className={`w-full rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors ${
+                            className={`w-full rounded-md border px-2 py-1.5 text-left text-[13px] transition-colors ${
                               selected
                                 ? 'border-accent/60 bg-accent/10'
                                 : 'border-ink-700 bg-ink-800 hover:bg-ink-700'
@@ -458,7 +458,7 @@ export function FixPanel({ onFixApplied }: Props) {
                           >
                             <div className="flex items-center gap-1.5">
                               <span
-                                className={`flex h-3 w-3 flex-shrink-0 items-center justify-center border text-[8px] ${
+                                className={`flex h-3 w-3 flex-shrink-0 items-center justify-center border text-[13px] ${
                                   q.allow_multiple ? 'rounded-sm' : 'rounded-full'
                                 } ${selected ? 'border-accent bg-accent/30 text-accent' : 'border-ink-600'}`}
                               >
@@ -466,7 +466,7 @@ export function FixPanel({ onFixApplied }: Props) {
                               </span>
                               <span className="text-ink-100">{opt.label}</span>
                             </div>
-                            <div className="mt-0.5 pl-5 text-[9px] text-ink-400">{opt.description}</div>
+                            <div className="mt-0.5 pl-5 text-[13px] text-ink-400">{opt.description}</div>
                           </button>
                         );
                       })}
@@ -474,9 +474,9 @@ export function FixPanel({ onFixApplied }: Props) {
 
                     {/* Other free-text */}
                     <div className="space-y-1 rounded-md border border-dashed border-ink-700 bg-ink-900/40 p-1.5 pl-1">
-                      <label className="flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-ink-400">
+                      <label className="flex items-center gap-1.5 text-[13px] text-ink-400">
                         <span
-                          className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-sm border text-[8px] ${
+                          className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-sm border text-[13px] ${
                             ans.selected.has(OTHER_TOKEN)
                               ? 'border-accent bg-accent/30 text-accent'
                               : 'border-ink-600'
@@ -490,7 +490,7 @@ export function FixPanel({ onFixApplied }: Props) {
                         value={ans.custom}
                         onChange={(e) => setCustomText(q.id, e.target.value)}
                         placeholder="Type a custom answer…"
-                        className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-[11px]"
+                        className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-[13px]"
                       />
                     </div>
                   </div>
@@ -498,7 +498,7 @@ export function FixPanel({ onFixApplied }: Props) {
               })}
 
               <div className="flex items-center justify-between pt-1">
-                <div className="text-[10px] text-ink-400">
+                <div className="text-[13px] text-ink-400">
                   {allAnswered ? 'All answered.' : 'Answer each question to continue.'}
                 </div>
                 <button
@@ -515,7 +515,7 @@ export function FixPanel({ onFixApplied }: Props) {
           {/* Complete step */}
           {step === 'complete' && (
             <div className="space-y-2.5">
-              <div className="rounded-md border border-green-500/30 bg-green-500/10 px-2.5 py-2 text-[11px] text-green-300">
+              <div className="rounded-md border border-accent-cool/30 bg-accent-cool/10 px-2.5 py-2 text-[13px] text-accent-cool">
                 ✓ Diagram updated. Switched to DSL tab to show changes.
               </div>
               <button
@@ -526,7 +526,7 @@ export function FixPanel({ onFixApplied }: Props) {
                   setClarify(null);
                   setAnswers({});
                 }}
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1.5 text-[11px] text-ink-200 hover:bg-ink-700 transition-colors"
+                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1.5 text-[13px] text-ink-200 hover:bg-ink-700 transition-colors"
               >
                 Make another change
               </button>

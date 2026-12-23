@@ -15,8 +15,8 @@ export function DiagramTypePicker() {
   const setKind = useDiagramStore((s) => s.setDiagramType);
 
   return (
-    <div className="space-y-2 rounded-xl border border-accent/15 bg-black/42 p-4 text-xs">
-      <div className="text-[10px] uppercase tracking-widest text-ink-400">Diagram type</div>
+    <div className="space-y-2 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
+      <div className="text-[13px] text-ink-400">Diagram type</div>
       <div className="grid grid-cols-2 gap-2">
         {KINDS.map((k) => (
           <button
@@ -27,7 +27,7 @@ export function DiagramTypePicker() {
             }`}
           >
             <div className="text-ink-100">{k.label}</div>
-            <div className="text-[10px] text-ink-400">{k.hint}</div>
+            <div className="text-[13px] text-ink-400">{k.hint}</div>
           </button>
         ))}
       </div>

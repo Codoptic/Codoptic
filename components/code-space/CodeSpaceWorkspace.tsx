@@ -613,7 +613,7 @@ export function CodeSpaceWorkspace() {
   const showCenter = !narrow || (!showLeft && !showRight);
 
   return (
-    <main className="code-space-workbench flex min-h-0 flex-1 flex-col overflow-hidden bg-black text-ink-200 md:flex-row">
+    <main className="code-space-workbench flex min-h-0 flex-1 flex-col overflow-hidden bg-ink-900 text-ink-200 md:flex-row">
       {narrow && (
         <div role="tablist" aria-label="Workspace pane" className="flex shrink-0 border-b border-accent/15 bg-ink-950 text-xs">
           {([
@@ -731,7 +731,7 @@ export function CodeSpaceWorkspace() {
       </section>
 
       {showRight && (
-        <aside className="flex min-h-0 shrink-0 flex-col border-l border-[#2a2a2a] bg-[#181818]" style={{ width: narrow ? viewportWidth : rightWidth }}>
+        <aside className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900" style={{ width: narrow ? viewportWidth : rightWidth }}>
           <AgentPanel
             session={activeSession}
             pendingApprovals={agentRun.pendingApprovals}

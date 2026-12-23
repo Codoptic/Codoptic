@@ -24,11 +24,11 @@ export function CollapsibleSection({
   // Motivation vs Logic: Code Space's right sidebar is density-sensitive, so the shared header supports a compact mode
   // instead of duplicating thin-tab styling in each section that needs it.
   const headerClassName = compact
-    ? 'flex w-full items-center gap-1 rounded border border-[#2a2a2a] bg-[#151515] px-1.5 py-0.5 text-left hover:bg-[#1b1b1b]'
-    : 'flex w-full items-center gap-1.5 rounded border border-[#2a2a2a] bg-[#151515] px-2 py-1 text-left hover:bg-[#1b1b1b]';
+    ? 'flex w-full items-center gap-1 rounded border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-left hover:bg-ink-850'
+    : 'flex w-full items-center gap-1.5 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-left hover:bg-ink-850';
   const titleClassName = compact
-    ? 'truncate text-[9px] font-semibold uppercase tracking-[0.2em] text-[#cccccc]'
-    : 'truncate text-[10px] font-semibold uppercase tracking-wider text-[#cccccc]';
+    ? 'truncate text-[13px] font-semibold uppercase tracking-[0.2em] text-ink-200'
+    : 'truncate text-[13px] font-semibold uppercase tracking-wider text-ink-200';
 
   return (
     <section className={className}>
@@ -40,9 +40,9 @@ export function CollapsibleSection({
       >
         <span className={`flex min-w-0 flex-1 items-center ${compact ? 'gap-1' : 'gap-1.5'}`}>
           {open ? (
-            <ChevronDown size={compact ? 10 : 11} className="text-[#8b8b8b]" />
+            <ChevronDown size={compact ? 10 : 11} className="text-ink-400" />
           ) : (
-            <ChevronRight size={compact ? 10 : 11} className="text-[#8b8b8b]" />
+            <ChevronRight size={compact ? 10 : 11} className="text-ink-400" />
           )}
           <span className={titleClassName}>{title}</span>
         </span>

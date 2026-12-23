@@ -54,12 +54,12 @@ export function InspectorWorkspacePanel({ diagramRef }: InspectorWorkspacePanelP
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-11 items-center justify-between gap-2 border-b border-ink-700 bg-ink-950/60 px-3">
-        <div className="text-[10px] uppercase tracking-[0.18em] text-ink-400">Workspace</div>
+        <div className="text-[13px] text-ink-400">Workspace</div>
         <div className="flex items-center gap-2">
           <button
             aria-label={isPropertiesVisible ? 'Hide Inspector properties' : 'Show Inspector properties'}
             aria-pressed={isPropertiesVisible}
-            className={`surface-transition inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] ${
+            className={`surface-transition inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[13px] ${
               isPropertiesVisible
                 ? 'border-accent/50 bg-accent/15 text-accent'
                 : 'border-ink-700 bg-ink-850 text-ink-300 hover:border-accent/50 hover:text-ink-100'
@@ -73,7 +73,7 @@ export function InspectorWorkspacePanel({ diagramRef }: InspectorWorkspacePanelP
           <button
             aria-label={isInstructionVisible ? 'Hide Instruction tab' : 'Show Instruction tab'}
             aria-pressed={isInstructionVisible}
-            className={`surface-transition inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] ${
+            className={`surface-transition inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[13px] ${
               isInstructionVisible
                 ? 'border-accent/50 bg-accent/15 text-accent'
                 : 'border-ink-700 bg-ink-850 text-ink-300 hover:border-accent/50 hover:text-ink-100'
@@ -86,7 +86,7 @@ export function InspectorWorkspacePanel({ diagramRef }: InspectorWorkspacePanelP
             </button>
           <button
             aria-label="Export diagram, code, and instructions"
-            className="surface-transition inline-flex h-7 items-center gap-1.5 rounded-md border border-accent/50 bg-accent/15 px-2 text-[11px] text-accent hover:-translate-y-0.5 hover:bg-accent/25"
+            className="surface-transition inline-flex h-7 items-center gap-1.5 rounded-md border border-accent/50 bg-accent/15 px-2 text-[13px] text-accent hover:-translate-y-0.5 hover:bg-accent/25"
             onClick={() => setIsExportOpen(true)}
             type="button"
           >

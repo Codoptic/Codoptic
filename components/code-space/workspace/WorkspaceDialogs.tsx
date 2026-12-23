@@ -34,11 +34,11 @@ export function DiffConfirmationDialog({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-[#2a2a2a] bg-[#181818] shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-[#2a2a2a] p-5">
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-ink-700 p-5">
           <div>
             <h2 className="text-lg font-semibold">Review changes before validation</h2>
-            <p className="mt-1 text-[12px] text-[#8b8b8b]">
+            <p className="mt-1 text-[13px] text-ink-400">
               {diffConfirmation.files.length} file(s) changed · diff source:{' '}
               {diffConfirmation.isGit ? 'git' : 'in-memory change ledger (no git repo)'}. Confirm to run the project&apos;s
               detected validation, or cancel to revert every change.
@@ -47,7 +47,7 @@ export function DiffConfirmationDialog({
           <button
             type="button"
             onClick={() => void handleDiffDecision('cancel')}
-            className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]"
+            className="rounded p-1 text-ink-400 hover:bg-ink-800"
             aria-label="Cancel and revert"
           >
             <X size={16} />
@@ -58,14 +58,14 @@ export function DiffConfirmationDialog({
             {diffConfirmation.files.map((file) => (
               <li
                 key={file.path}
-                className="rounded border border-[#2a2a2a] bg-[#202020] px-2 py-1 text-[11px] text-[#d4d4d4]"
+                className="rounded border border-ink-700 bg-ink-850 px-2 py-1 text-[13px] text-ink-200"
               >
                 {file.deleted ? '🗑 ' : ''}
                 {file.path}
               </li>
             ))}
           </ul>
-          <pre className="overflow-auto rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] p-3 text-[11px] leading-relaxed text-[#cccccc]">
+          <pre className="overflow-auto rounded-lg border border-ink-700 bg-ink-950 p-3 text-[13px] leading-relaxed text-ink-200">
             {(diffConfirmation.unifiedDiff || '(no textual diff available)')
               .split('\n')
               .map((line, index) => (
@@ -73,11 +73,11 @@ export function DiffConfirmationDialog({
                   key={index}
                   className={
                     line.startsWith('+') && !line.startsWith('+++')
-                      ? 'block text-[#6ccf6c]'
+                      ? 'block text-accent-cool'
                       : line.startsWith('-') && !line.startsWith('---')
-                        ? 'block text-[#e06c6c]'
+                        ? 'block text-danger'
                         : line.startsWith('@@')
-                          ? 'block text-[#6c9ce0]'
+                          ? 'block text-accent'
                           : 'block'
                   }
                 >
@@ -86,18 +86,18 @@ export function DiffConfirmationDialog({
               ))}
           </pre>
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-[#2a2a2a] p-4">
+        <div className="flex items-center justify-end gap-2 border-t border-ink-700 p-4">
           <button
             type="button"
             onClick={() => void handleDiffDecision('cancel')}
-            className="rounded border border-[#2a2a2a] bg-[#252526] px-3 py-1.5 text-[13px] text-[#d4d4d4] hover:bg-[#2a2d2e]"
+            className="rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-[13px] text-ink-200 hover:bg-ink-800"
           >
             Cancel &amp; revert
           </button>
           <button
             type="button"
             onClick={() => void handleDiffDecision('confirm')}
-            className="rounded bg-[#2d6cdf] px-3 py-1.5 text-[13px] font-medium text-white hover:bg-[#3a78e8]"
+            className="rounded bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent hover:bg-accent"
           >
             Confirm &amp; validate
           </button>
@@ -125,11 +125,11 @@ export function KnowledgeGraphDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex h-[88vh] w-full max-w-6xl flex-col rounded-xl border border-[#2a2a2a] bg-[#181818] shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-[#2a2a2a] p-4">
+      <div className="flex h-[88vh] w-full max-w-6xl flex-col rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-ink-700 p-4">
           <div>
             <h2 className="text-lg font-semibold">Knowledge graph</h2>
-            <p className="mt-1 text-[12px] text-[#8b8b8b]">
+            <p className="mt-1 text-[13px] text-ink-400">
               {graph.nodeCount} files · {graph.edgeCount} import edges · interactive
               Graphify map of this project. Bright halo nodes are central modules.
             </p>
@@ -137,7 +137,7 @@ export function KnowledgeGraphDialog({
           <button
             type="button"
             onClick={() => onClose()}
-            className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]"
+            className="rounded p-1 text-ink-400 hover:bg-ink-800"
           >
             <X size={16} />
           </button>
@@ -145,7 +145,7 @@ export function KnowledgeGraphDialog({
         <iframe
           title="Knowledge graph"
           src={graph.viewUrl}
-          className="min-h-0 flex-1 rounded-b-xl border-0 bg-[#0f1115]"
+          className="min-h-0 flex-1 rounded-b-xl border-0 bg-ink-900"
           sandbox="allow-scripts allow-same-origin"
         />
       </div>
@@ -187,15 +187,15 @@ export function FolderBrowserDialog({
         if (event.target === event.currentTarget) closeFolderBrowser();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-[#2a2a2a] bg-[#181818] p-5 shadow-2xl">
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Open local folder</h2>
-            <p className="mt-1 text-[12px] text-[#8b8b8b]">
+            <p className="mt-1 text-[13px] text-ink-400">
               Browse your machine&apos;s filesystem and pick a project root. The selected absolute path is used directly—no upload prompt required.
             </p>
           </div>
-          <button type="button" onClick={closeFolderBrowser} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]">
+          <button type="button" onClick={closeFolderBrowser} className="rounded p-1 text-ink-400 hover:bg-ink-800">
             <X size={16} />
           </button>
         </div>
@@ -208,7 +208,7 @@ export function FolderBrowserDialog({
               void loadFolderBrowserEntries(folderBrowserRoot, next);
             }}
             disabled={folderBrowserLoading || !folderBrowserParent}
-            className="rounded border border-[#2a2a2a] bg-[#252526] p-1.5 text-[#d4d4d4] hover:bg-[#2a2d2e] disabled:opacity-40"
+            className="rounded border border-ink-700 bg-ink-800 p-1.5 text-ink-200 hover:bg-ink-800 disabled:opacity-40"
           >
             <ChevronLeft size={14} />
           </button>
@@ -224,7 +224,7 @@ export function FolderBrowserDialog({
               }
             }}
             placeholder="/absolute/path/to/folder"
-            className="h-8 w-full rounded border border-[#2a2a2a] bg-[#1e1e1e] px-2 font-mono text-[11px] outline-none focus:border-accent/70"
+            className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px] outline-none focus:border-accent/70"
           />
           <button
             type="button"
@@ -233,30 +233,30 @@ export function FolderBrowserDialog({
               if (!next) return;
               void loadFolderBrowserEntries(next, '');
             }}
-            className="rounded border border-[#2a2a2a] bg-[#252526] px-3 py-1.5 text-[11px] hover:bg-[#2a2d2e]"
+            className="rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-[13px] hover:bg-ink-800"
           >
             Go
           </button>
         </div>
-        <div className="mt-2 flex items-center gap-1 text-[11px] text-[#8b8b8b]">
-          <span className="uppercase tracking-wider">Root</span>
-          <span className="font-mono text-[11px] text-[#d4d4d4]">{folderBrowserRoot || '—'}</span>
+        <div className="mt-2 flex items-center gap-1 text-[13px] text-ink-400">
+          <span className="">Root</span>
+          <span className="font-mono text-[13px] text-ink-200">{folderBrowserRoot || '—'}</span>
           {folderBrowserParent && (
             <>
-              <span className="text-[#555]">/</span>
-              <span className="font-mono text-[11px] text-[#d4d4d4]">{folderBrowserParent}</span>
+              <span className="text-ink-500">/</span>
+              <span className="font-mono text-[13px] text-ink-200">{folderBrowserParent}</span>
             </>
           )}
         </div>
-        <div className="mt-3 min-h-[200px] flex-1 overflow-y-auto rounded border border-[#2a2a2a] bg-[#0f0f0f]">
+        <div className="mt-3 min-h-[200px] flex-1 overflow-y-auto rounded border border-ink-700 bg-ink-950">
           {folderBrowserLoading ? (
-            <div className="p-4 text-[12px] text-[#8b8b8b]">Loading…</div>
+            <div className="p-4 text-[13px] text-ink-400">Loading…</div>
           ) : folderBrowserError ? (
-            <div className="p-4 text-[12px] text-red-300">{folderBrowserError}</div>
+            <div className="p-4 text-[13px] text-danger">{folderBrowserError}</div>
           ) : folderBrowserEntries.length === 0 ? (
-            <div className="p-4 text-[12px] text-[#8b8b8b]">This folder is empty.</div>
+            <div className="p-4 text-[13px] text-ink-400">This folder is empty.</div>
           ) : (
-            <ul className="divide-y divide-[#1f1f1f]">
+            <ul className="divide-y divide-ink-800">
               {folderBrowserEntries.map((entry) => (
                 <li key={`${entry.type}:${entry.path}`}>
                   <button
@@ -266,7 +266,7 @@ export function FolderBrowserDialog({
                       void loadFolderBrowserEntries(folderBrowserRoot, entry.path);
                     }}
                     disabled={entry.type !== 'dir'}
-                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] hover:bg-[#1a1a1a] ${entry.type === 'dir' ? 'text-[#d4d4d4]' : 'cursor-default text-[#8b8b8b]'}`}
+                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-ink-900 ${entry.type === 'dir' ? 'text-ink-200' : 'cursor-default text-ink-400'}`}
                   >
                     {entry.type === 'dir' ? (
                       <Folder size={14} className="text-accent-warm" />
@@ -274,7 +274,7 @@ export function FolderBrowserDialog({
                       <File size={14} className="text-ink-400" />
                     )}
                     <span className="flex-1 truncate">{entry.name}</span>
-                    <span className="text-[10px] uppercase tracking-wider text-[#6d6d6d]">{entry.type}</span>
+                    <span className="text-[13px] text-ink-500">{entry.type}</span>
                   </button>
                 </li>
               ))}
@@ -282,13 +282,13 @@ export function FolderBrowserDialog({
           )}
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          <span className="mr-auto text-[11px] text-[#8b8b8b]">
+          <span className="mr-auto text-[13px] text-ink-400">
             Opens the folder currently shown above as a Code Space project.
           </span>
           <button
             type="button"
             onClick={closeFolderBrowser}
-            className="rounded border border-[#2a2a2a] bg-[#252526] px-3 py-1.5 text-[12px] hover:bg-[#2a2d2e]"
+            className="rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-[13px] hover:bg-ink-800"
           >
             Cancel
           </button>
@@ -301,7 +301,7 @@ export function FolderBrowserDialog({
               void handleFolderBrowserSelect(absolute);
             }}
             disabled={folderBrowserLoading || (!folderBrowserRoot && !folderBrowserParent)}
-            className="rounded border border-accent/40 bg-accent/20 px-3 py-1.5 text-[12px] font-semibold text-accent hover:bg-accent/30 disabled:opacity-40"
+            className="rounded border border-accent/40 bg-accent/20 px-3 py-1.5 text-[13px] font-semibold text-accent hover:bg-accent/30 disabled:opacity-40"
           >
             Open this folder
           </button>
@@ -328,29 +328,29 @@ export function FreshStartDialog({
   return (
 
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg rounded-xl border border-[#2a2a2a] bg-[#181818] p-5 shadow-2xl">
+      <div className="w-full max-w-lg rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Fresh Start</h2>
-            <p className="mt-1 text-sm text-[#8b8b8b]">Upload the planning zip generated from Custom App, or brainstorm a new app there first.</p>
+            <p className="mt-1 text-sm text-ink-400">Upload the planning zip generated from Custom App, or brainstorm a new app there first.</p>
           </div>
-          <button type="button" onClick={() => onClose()} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]"><X size={16} /></button>
+          <button type="button" onClick={() => onClose()} className="rounded p-1 text-ink-400 hover:bg-ink-800"><X size={16} /></button>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="cursor-pointer rounded-lg border border-accent/40 bg-accent/10 p-4 hover:bg-accent/20">
             <Upload className="mb-2 text-accent" size={22} />
             <div className="font-semibold">Upload Zip</div>
-            <div className="mt-1 text-xs text-[#8b8b8b]">Validates planning/instruction markdown plus DSL/code files and starts a fresh-build session.</div>
+            <div className="mt-1 text-xs text-ink-400">Validates planning/instruction markdown plus DSL/code files and starts a fresh-build session.</div>
             <input type="file" accept=".zip" className="hidden" onChange={(e) => e.target.files?.[0] && onUploadZip(e.target.files[0])} />
           </label>
-          <button type="button" onClick={() => { onBrainstorm(); }} className="rounded-lg border border-[#2a2a2a] bg-[#252526] p-4 text-left hover:bg-[#2a2d2e]">
+          <button type="button" onClick={() => { onBrainstorm(); }} className="rounded-lg border border-ink-700 bg-ink-800 p-4 text-left hover:bg-ink-800">
             <Sparkles className="mb-2 text-accent-warm" size={22} />
             <div className="font-semibold">Brainstorm App</div>
-            <div className="mt-1 text-xs text-[#8b8b8b]">Go to Custom App and choose instruction/planning mode so the generated zip includes an app-planning .md file plus all DSL code files.</div>
+            <div className="mt-1 text-xs text-ink-400">Go to Custom App and choose instruction/planning mode so the generated zip includes an app-planning .md file plus all DSL code files.</div>
           </button>
         </div>
-        {zipSummary && <div className="mt-4 rounded border border-green-400/40 bg-green-400/10 p-3 text-sm text-green-200">{zipSummary}</div>}
-        {error && <details className="mt-4 rounded border border-red-400/40 bg-red-400/10 p-3 text-sm text-red-200"><summary>Upload or workspace error</summary><div className="mt-2 whitespace-pre-wrap font-mono text-xs">{error}</div></details>}
+        {zipSummary && <div className="mt-4 rounded border border-accent-cool/40 bg-accent-cool/10 p-3 text-sm text-accent-cool">{zipSummary}</div>}
+        {error && <details className="mt-4 rounded border border-danger/40 bg-danger/10 p-3 text-sm text-danger"><summary>Upload or workspace error</summary><div className="mt-2 whitespace-pre-wrap font-mono text-xs">{error}</div></details>}
       </div>
     </div>
   );
@@ -378,31 +378,31 @@ export function DeleteProjectDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-xl border border-[#2a2a2a] bg-[#181818] p-5 shadow-2xl">
+      <div className="w-full max-w-md rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Delete project</h2>
-            <p className="mt-1 text-sm text-[#8b8b8b]">
-              This removes <span className="font-semibold text-[#d4d4d4]">{projectToDelete.name}</span> from referencing by Codoptic permanently.
+            <p className="mt-1 text-sm text-ink-400">
+              This removes <span className="font-semibold text-ink-200">{projectToDelete.name}</span> from referencing by Codoptic permanently.
             </p>
           </div>
-          <button type="button" onClick={() => onClose()} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]">
+          <button type="button" onClick={() => onClose()} className="rounded p-1 text-ink-400 hover:bg-ink-800">
             <X size={16} />
           </button>
         </div>
-        <div className="mt-4 text-[11px] text-[#8b8b8b]">
+        <div className="mt-4 text-[13px] text-ink-400">
           <div>Project root:</div>
-          <div className="font-mono text-[11px] text-[#d4d4d4]">{projectToDelete.rootPath ?? 'Unknown'}</div>
+          <div className="font-mono text-[13px] text-ink-200">{projectToDelete.rootPath ?? 'Unknown'}</div>
         </div>
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => onClose()} className="rounded border border-[#2a2a2a] bg-[#252526] px-4 py-2 text-sm hover:bg-[#2a2d2e]">
+          <button type="button" onClick={() => onClose()} className="rounded border border-ink-700 bg-ink-800 px-4 py-2 text-sm hover:bg-ink-800">
             Cancel
           </button>
           <button
             type="button"
             onClick={onConfirm}
             disabled={isDeletingProject}
-            className="rounded bg-red-500 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            className="rounded bg-danger px-4 py-2 text-sm font-semibold text-on-accent disabled:opacity-50"
           >
             {isDeletingProject ? 'Deleting…' : 'Delete project'}
           </button>
@@ -434,13 +434,13 @@ export function ProviderConfigDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="my-auto flex w-full max-w-md max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-[#2a2a2a] bg-[#181818] shadow-2xl">
+      <div className="my-auto flex w-full max-w-md max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="p-5 pb-0">
             <h2 className="text-lg font-semibold">Model Configs</h2>
-            <p className="mt-1 text-sm text-[#8b8b8b]">Choose or validate the AI provider you want this session to use.</p>
+            <p className="mt-1 text-sm text-ink-400">Choose or validate the AI provider you want this session to use.</p>
           </div>
-          <button type="button" onClick={() => onClose()} className="m-4 shrink-0 rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]"><X size={16} /></button>
+          <button type="button" onClick={() => onClose()} className="m-4 shrink-0 rounded p-1 text-ink-400 hover:bg-ink-800"><X size={16} /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">
           <ProviderConfig />
@@ -448,14 +448,14 @@ export function ProviderConfigDialog({
             <button
               type="button"
               onClick={() => onAddPlugin()}
-              className="inline-flex items-center gap-2 rounded-md border border-[#2a2a2a] bg-[#252526] px-3 py-1.5 text-xs font-semibold text-[#d4d4d4] hover:bg-[#2a2d2e]"
+              className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-ink-200 hover:bg-ink-800"
             >
               <Plus size={14} />
               Add Plugin
             </button>
           </div>
-          <div className="mt-4 rounded-xl border border-[#2a2a2a] bg-[#111111] p-3">
-            <label htmlFor="code-space-instruction" className="block text-[10px] uppercase tracking-widest text-[#8b8b8b]">
+          <div className="mt-4 rounded-xl border border-ink-700 bg-ink-950 p-3">
+            <label htmlFor="code-space-instruction" className="block text-[13px] text-ink-400">
               Instruction
             </label>
             <textarea
@@ -464,9 +464,9 @@ export function ProviderConfigDialog({
               onChange={(event) => onInstructionChange(event.target.value)}
               placeholder="Add your coding preferences, constraints, or style notes here."
               rows={4}
-              className="mt-2 w-full rounded-md border border-[#2a2a2a] bg-[#181818] px-3 py-1 text-sm text-[#d4d4d4] outline-none transition-colors placeholder:text-[#5f5f5f] focus:border-accent/60 focus:bg-[#1c1c1c]"
+              className="mt-2 w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-1 text-sm text-ink-200 outline-none transition-colors placeholder:text-ink-500 focus:border-accent/60 focus:bg-ink-850"
             />
-            <p className="mt-2 text-[11px] leading-4 text-[#8b8b8b]">
+            <p className="mt-2 text-[13px] leading-4 text-ink-400">
               Your custom instructions for the agent to follow.
             </p>
           </div>

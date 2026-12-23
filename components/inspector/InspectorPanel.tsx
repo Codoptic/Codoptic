@@ -50,7 +50,7 @@ function PanelHeader() {
   return (
     <div className="flex h-12 items-center border-b border-ink-700 bg-ink-850 px-4">
       <div>
-        <div className="text-[10px] uppercase tracking-[0.2em] text-ink-400">Inspector</div>
+        <div className="text-[13px] text-ink-400">Inspector</div>
         <div className="text-xs text-ink-300">Properties</div>
       </div>
     </div>

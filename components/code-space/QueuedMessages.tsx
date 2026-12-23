@@ -59,13 +59,13 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
   };
 
   return (
-    <div className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1.5 font-sans text-[11px] text-[#c9d1d9]">
+    <div className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-2 py-1.5 font-sans text-[13px] text-ink-200">
       {messages.length ? (
         <>
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-[#8b949e]">Queued. Sent when the agent finishes its current step.</div>
+          <div className="mb-1 text-[13px] text-ink-400">Queued. Sent when the agent finishes its current step.</div>
           <ul className="flex flex-col gap-1">
             {messages.map((message) => (
-              <li key={message.id} className="rounded-md border border-[#30363d] bg-[#161b22] px-2 py-1">
+              <li key={message.id} className="rounded-md border border-ink-700 bg-ink-850 px-2 py-1">
                 {editing?.id === message.id ? (
                   <div className="flex flex-col gap-1">
                     <textarea
@@ -81,17 +81,17 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
                           void save();
                         }
                       }}
-                      className="w-full resize-none rounded border border-[#30363d] bg-[#0d1117] p-1 text-[11px] text-[#e6edf3] outline-none focus:border-[#58a6ff]"
+                      className="w-full resize-none rounded border border-ink-700 bg-ink-900 p-1 text-[13px] text-ink-100 outline-none focus:border-accent"
                     />
                     <div className="flex justify-end gap-1">
-                      <button type="button" onClick={() => setEditing(null)} className="rounded px-1.5 py-0.5 text-[#8b949e] hover:bg-[#21262d]">
+                      <button type="button" onClick={() => setEditing(null)} className="rounded px-1.5 py-0.5 text-ink-400 hover:bg-ink-800">
                         Cancel
                       </button>
                       <button
                         type="button"
                         onClick={() => void save()}
                         disabled={busy || !editing.draft.trim()}
-                        className="rounded bg-[#238636] px-1.5 py-0.5 text-white hover:bg-[#2ea043] disabled:opacity-50"
+                        className="rounded bg-accent-cool px-1.5 py-0.5 text-on-accent hover:bg-accent-cool disabled:opacity-50"
                       >
                         Save
                       </button>
@@ -107,7 +107,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
                         setNotice(null);
                         setEditing({ id: message.id, draft: message.text });
                       }}
-                      className="rounded px-1 text-[#8b949e] hover:bg-[#21262d] hover:text-[#c9d1d9]"
+                      className="rounded px-1 text-ink-400 hover:bg-ink-800 hover:text-ink-200"
                     >
                       Edit
                     </button>
@@ -116,7 +116,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
                       aria-label={`Remove queued message: ${message.text}`}
                       onClick={() => void remove(message.id)}
                       disabled={busy}
-                      className="rounded px-1 text-[#8b949e] hover:bg-[#21262d] hover:text-[#ffa198] disabled:opacity-50"
+                      className="rounded px-1 text-ink-400 hover:bg-ink-800 hover:text-danger disabled:opacity-50"
                     >
                       Remove
                     </button>
@@ -128,7 +128,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
         </>
       ) : null}
       {notice ? (
-        <div role="status" className="mt-1 text-[#d29922]">
+        <div role="status" className="mt-1 text-warn">
           {notice}
         </div>
       ) : null}

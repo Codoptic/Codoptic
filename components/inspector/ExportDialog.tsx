@@ -241,7 +241,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
       <div className="flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-ink-700 bg-ink-850 px-4 py-3">
           <div>
-            <div className="text-[10px] uppercase tracking-[0.2em] text-ink-400">Export</div>
+            <div className="text-[13px] text-ink-400">Export</div>
             <div className="text-sm text-ink-200">Choose the artifacts to download</div>
           </div>
           <button
@@ -257,7 +257,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
         <div className="space-y-4 p-4">
           {hasMultiLayer && (
             <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-              <div className="mb-3 flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-400">
+              <div className="mb-3 flex items-center gap-2 text-[13px] text-ink-400">
                 <Layers3 size={13} />
                 Layer scope
               </div>
@@ -277,7 +277,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
                   onChange={(value) => setDiagramScope(value as DiagramScope)}
                 />
               </div>
-              <p className="mt-2 text-[11px] leading-5 text-ink-400">
+              <p className="mt-2 text-[13px] leading-5 text-ink-400">
                 This layer exports the diagram you are actively viewing. All layers exports the overview and every
                 layer together.
               </p>
@@ -285,7 +285,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
           )}
 
           <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-            <div className="mb-3 flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-400">
+            <div className="mb-3 flex items-center gap-2 text-[13px] text-ink-400">
               <ImageIcon size={13} />
               Diagram
             </div>
@@ -308,7 +308,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
           </section>
 
           <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-400">
+            <div className="flex items-center gap-2 text-[13px] text-ink-400">
               <input
                 aria-label="Export code"
                 checked={includeCode}
@@ -344,7 +344,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
 
           {hasInstructionContent && (
             <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-              <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-400">
+              <div className="flex items-center gap-2 text-[13px] text-ink-400">
                 <input
                   aria-label="Export instructions"
                   checked={includeInstructions}
@@ -379,7 +379,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
             </section>
           )}
 
-          {error && <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</div>}
+          {error && <div className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div>}
         </div>
 
         <div className="flex items-center justify-between border-t border-ink-700 bg-ink-850 px-4 py-3">

@@ -61,29 +61,29 @@ export function PendingSkills({ rootPath, running }: { rootPath: string | undefi
 
   if (!skills.length && !problems.length) return null;
   return (
-    <div role="region" aria-label="Skills waiting for approval" className="flex flex-col gap-1.5 border-t border-[#242424] bg-[#0d1117] px-3 py-2 font-sans text-[12px] leading-5 text-[#8e8e93]">
-      <span className="text-[11px] uppercase tracking-wider text-[#6e7681]">Skills the agent wrote, waiting for you</span>
+    <div role="region" aria-label="Skills waiting for approval" className="flex flex-col gap-1.5 border-t border-ink-700 bg-ink-900 px-3 py-2 font-sans text-[13px] leading-5 text-ink-400">
+      <span className="text-[13px] text-ink-400">Skills the agent wrote, waiting for you</span>
       {skills.map((skill) => (
         <div key={skill.name} className="flex flex-col gap-1">
           <div className="flex min-w-0 items-center gap-2">
-            <button type="button" aria-expanded={open === skill.name} onClick={() => setOpen(open === skill.name ? null : skill.name)} className="min-w-0 truncate text-left font-medium text-[#d6d6d6] hover:text-white">
+            <button type="button" aria-expanded={open === skill.name} onClick={() => setOpen(open === skill.name ? null : skill.name)} className="min-w-0 truncate text-left font-medium text-ink-200 hover:text-ink-100">
               {skill.name}
             </button>
             <span className="min-w-0 truncate">{skill.description}</span>
-            <button type="button" aria-label={`Approve skill ${skill.name}`} disabled={busy !== null} onClick={() => void decide(skill.name, 'approve')} className="ml-auto shrink-0 rounded-md border border-[#2f5d3a] px-2 py-0.5 font-medium text-[#7ee787] hover:bg-[#12261a] disabled:opacity-40">
+            <button type="button" aria-label={`Approve skill ${skill.name}`} disabled={busy !== null} onClick={() => void decide(skill.name, 'approve')} className="ml-auto shrink-0 rounded-md border border-accent-cool px-2 py-0.5 font-medium text-accent-cool hover:bg-ink-850 disabled:opacity-40">
               Approve
             </button>
-            <button type="button" aria-label={`Reject skill ${skill.name}`} disabled={busy !== null} onClick={() => void decide(skill.name, 'reject')} className="shrink-0 rounded-md border border-[#5b1d1d] px-2 py-0.5 font-medium text-[#ffa198] hover:bg-[#2a1214] disabled:opacity-40">
+            <button type="button" aria-label={`Reject skill ${skill.name}`} disabled={busy !== null} onClick={() => void decide(skill.name, 'reject')} className="shrink-0 rounded-md border border-danger px-2 py-0.5 font-medium text-danger hover:bg-ink-850 disabled:opacity-40">
               Reject
             </button>
           </div>
-          {open === skill.name ? <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-[#0b0f14] p-2 text-[11px] text-[#c9d1d9]">{skill.content}</pre> : null}
+          {open === skill.name ? <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 p-2 text-[13px] text-ink-200">{skill.content}</pre> : null}
         </div>
       ))}
       {problems.map((problem) => (
-        <span key={problem} className="text-[#c9a46a]">{problem}</span>
+        <span key={problem} className="text-warn">{problem}</span>
       ))}
-      {error ? <span role="alert" className="text-[#ffa198]">{error}</span> : null}
+      {error ? <span role="alert" className="text-danger">{error}</span> : null}
     </div>
   );
 }

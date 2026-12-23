@@ -59,7 +59,7 @@ export function PermissionRulesPanel({ rootPath }: { rootPath: string | null }) 
 
   if (!rootPath) {
     return (
-      <div role="region" aria-label="Permission rules" className="font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
+      <div role="region" aria-label="Permission rules" className="font-sans text-[13px] font-medium leading-5 text-ink-400">
         Open a project to see its permission rules.
       </div>
     );
@@ -74,10 +74,10 @@ export function PermissionRulesPanel({ rootPath }: { rootPath: string | null }) 
   };
 
   return (
-    <div role="region" aria-label="Permission rules" className="flex flex-col gap-2 font-sans text-[12px] font-medium leading-5 text-[#8e8e93]">
+    <div role="region" aria-label="Permission rules" className="flex flex-col gap-2 font-sans text-[13px] font-medium leading-5 text-ink-400">
       {loading ? <span>Loading rules…</span> : null}
       {error ? (
-        <span role="alert" className="text-[#c9a46a]">
+        <span role="alert" className="text-warn">
           {error}
         </span>
       ) : null}
@@ -86,19 +86,19 @@ export function PermissionRulesPanel({ rootPath }: { rootPath: string | null }) 
             const items = rules[groupEffect];
             return (
               <div key={groupEffect} role="group" aria-label={`${heading} rules`} className="flex flex-col gap-1">
-                <span className="text-[11px] uppercase tracking-wider text-[#6e7681]">{heading}</span>
+                <span className="text-[13px] text-ink-400">{heading}</span>
                 {items.length === 0 ? <span>No {groupEffect} rules</span> : null}
                 {items.length > 0 ? (
                   <ul className="flex flex-col gap-1">
                     {items.map((rule) => (
                       <li key={rule} className="flex min-w-0 items-center gap-2">
-                        <code className="min-w-0 truncate text-[#d6d6d6]">{rule}</code>
+                        <code className="min-w-0 truncate text-ink-200">{rule}</code>
                         <button
                           type="button"
                           aria-label={`Remove ${groupEffect} rule ${rule}`}
                           disabled={busy}
                           onClick={() => void runChange(() => removeRule(rootPath, groupEffect, rule))}
-                          className="ml-auto shrink-0 rounded-md border border-[#30363d] px-2 py-0.5 text-[12px] font-medium text-[#8e8e93] hover:bg-[#21262d] disabled:opacity-40"
+                          className="ml-auto shrink-0 rounded-md border border-ink-700 px-2 py-0.5 text-[13px] font-medium text-ink-400 hover:bg-ink-800 disabled:opacity-40"
                         >
                           Remove
                         </button>
@@ -116,7 +116,7 @@ export function PermissionRulesPanel({ rootPath }: { rootPath: string | null }) 
           value={effect}
           disabled={busy}
           onChange={(event) => setEffect(event.target.value as RuleEffect)}
-          className="rounded-md border border-[#30363d] bg-[#161b22] px-1 py-0.5 text-[12px] text-[#d6d6d6]"
+          className="rounded-md border border-ink-700 bg-ink-850 px-1 py-0.5 text-[13px] text-ink-200"
         >
           <option value="allow">Allow</option>
           <option value="ask">Ask</option>
@@ -129,12 +129,12 @@ export function PermissionRulesPanel({ rootPath }: { rootPath: string | null }) 
           value={draft}
           disabled={busy}
           onChange={(event) => setDraft(event.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-[#30363d] bg-[#161b22] px-2 py-0.5 text-[12px] text-[#d6d6d6]"
+          className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-850 px-2 py-0.5 text-[13px] text-ink-200"
         />
         <button
           type="submit"
           disabled={busy || draft.trim() === ''}
-          className="shrink-0 rounded-md border border-[#30363d] px-2 py-0.5 text-[12px] font-medium text-[#d6d6d6] hover:bg-[#21262d] disabled:opacity-40"
+          className="shrink-0 rounded-md border border-ink-700 px-2 py-0.5 text-[13px] font-medium text-ink-200 hover:bg-ink-800 disabled:opacity-40"
         >
           Add
         </button>

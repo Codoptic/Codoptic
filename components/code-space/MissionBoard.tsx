@@ -23,13 +23,13 @@ export function MissionBoard({ runFeed = [] }: MissionBoardProps) {
   const evidence = coworking.filter((entry) => entry.status === 'success').slice(-4);
 
   return (
-    <section className="mb-3 rounded-lg border border-[#30363d] bg-[#0d1117] px-3 py-2 font-sans">
+    <section className="mb-3 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 font-sans">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#6e7681]">Mission Board</div>
-          <div className="mt-0.5 text-[12px] font-medium text-[#c9d1d9]">Phase: {latestPhase}</div>
+          <div className="text-[13px] font-semibold text-ink-400">Mission Board</div>
+          <div className="mt-0.5 text-[13px] font-medium text-ink-200">Phase: {latestPhase}</div>
         </div>
-        <div className="rounded-full border border-[#30363d] px-2 py-0.5 text-[10px] text-[#8e8e93]">
+        <div className="rounded-full border border-ink-700 px-2 py-0.5 text-[13px] text-ink-400">
           {packages.length} package{packages.length === 1 ? '' : 's'}
         </div>
       </div>
@@ -37,25 +37,25 @@ export function MissionBoard({ runFeed = [] }: MissionBoardProps) {
       {packages.length ? (
         <div className="mt-2 grid gap-1.5">
           {packages.slice(0, 5).map((pkg, index) => (
-            <div key={`${index}:${pkg.role}:${pkg.goal}`} className="rounded border border-[#242424] bg-[#101419] px-2 py-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-medium text-[#d6d6d6]">{pkg.role}</span>
-                <span className="text-[#6e7681]">{pkg.status || 'ready'}</span>
+            <div key={`${index}:${pkg.role}:${pkg.goal}`} className="rounded border border-ink-700 bg-ink-900 px-2 py-1.5">
+              <div className="flex items-center justify-between gap-2 text-[13px]">
+                <span className="font-medium text-ink-200">{pkg.role}</span>
+                <span className="text-ink-400">{pkg.status || 'ready'}</span>
               </div>
-              <div className="mt-0.5 text-[11px] leading-4 text-[#8e8e93]">{pkg.goal}</div>
+              <div className="mt-0.5 text-[13px] leading-4 text-ink-400">{pkg.goal}</div>
             </div>
           ))}
         </div>
       ) : null}
 
       {blockers.length ? (
-        <div className="mt-2 rounded border border-[#3b2323] bg-[#1b1010] px-2 py-1.5 text-[11px] leading-4 text-[#ffb4a8]">
+        <div className="mt-2 rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-[13px] leading-4 text-danger">
           {blockers[blockers.length - 1]?.detail || blockers[blockers.length - 1]?.title}
         </div>
       ) : null}
 
       {evidence.length ? (
-        <div className="mt-2 text-[10px] leading-4 text-[#6e7681]">
+        <div className="mt-2 text-[13px] leading-4 text-ink-400">
           Latest evidence: {evidence.map((entry) => entry.title).join(' | ')}
         </div>
       ) : null}

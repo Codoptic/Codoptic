@@ -33,13 +33,13 @@ export function InstructionPanel() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-12 items-center justify-between gap-3 border-b border-ink-700 bg-ink-850 px-4">
         <div>
-          <div className="text-[10px] uppercase tracking-[0.2em] text-ink-400">Instruction</div>
+          <div className="text-[13px] text-ink-400">Instruction</div>
           <div className="text-xs text-ink-300">AI step-by-step guide</div>
         </div>
         <div className="flex items-center gap-2">
           <button
             aria-label="Download Instruction guide as Markdown"
-            className="surface-transition inline-flex h-8 items-center gap-1.5 rounded-md border border-ink-700 bg-ink-900 px-2 text-[11px] text-ink-200 hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+            className="surface-transition inline-flex h-8 items-center gap-1.5 rounded-md border border-ink-700 bg-ink-900 px-2 text-[13px] text-ink-200 hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
             disabled={!instructionMarkdown.trim()}
             onClick={onDownloadMarkdown}
             type="button"
@@ -49,7 +49,7 @@ export function InstructionPanel() {
           </button>
           <button
             aria-label="Download rendered Instruction guide as PDF"
-            className="surface-transition inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 text-[11px] text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
+            className="surface-transition inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 text-[13px] text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
             disabled={!instructionMarkdown.trim() || isExportingPdf}
             onClick={onDownloadPdf}
             type="button"

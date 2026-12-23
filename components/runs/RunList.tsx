@@ -43,7 +43,7 @@ function RunRow({ run, now, busy, act }: { run: BoardRun; now: number; busy: str
           <p className="text-[13px] text-[var(--rl-text)]">
             It wants to use <strong>{approval.tool}</strong>:
           </p>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] text-[var(--rl-muted)]">{approval.input}</pre>
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[13px] text-[var(--rl-muted)]">{approval.input}</pre>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button primary disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'once'), 'The approval did not go through.')}>
               Approve once

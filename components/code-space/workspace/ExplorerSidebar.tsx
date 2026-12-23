@@ -68,7 +68,7 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
     const key = `${project.id}:${folderPath}`;
     const nodes = treeChildren[key] ?? [];
     if (loadingTree[key]) {
-      return <div className="px-3 py-1.5 text-[12px] text-ink-500">Loading folder…</div>;
+      return <div className="px-3 py-1.5 text-[13px] text-ink-500">Loading folder…</div>;
     }
     return nodes
       .filter((node) => revealHidden || !isCodeSpaceHiddenPath(node.path, node.type === 'dir'))
@@ -92,8 +92,8 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
                   void openFile(project, node.path);
                 }
               }}
-              className={`group flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[12px] ${
-                isActive ? 'bg-[#37373d] text-[#d4d4d4]' : 'text-[#b9b9b9] hover:bg-[#2a2d2e]'
+              className={`group flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[13px] ${
+                isActive ? 'bg-ink-700 text-ink-200' : 'text-ink-300 hover:bg-ink-800'
               }`}
               style={{ paddingLeft: 8 + depth * 14 }}
               title={node.path}
@@ -109,7 +109,7 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
                 fileIcon(node.path)
               )}
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
-              {node.hidden && <span className="rounded bg-ink-800 px-1 text-[9px] text-ink-500">hidden</span>}
+              {node.hidden && <span className="rounded bg-ink-800 px-1 text-[13px] text-ink-500">hidden</span>}
             </button>
             {node.type === 'dir' && isOpen && renderTree(project, node.path, depth + 1)}
           </div>
@@ -119,7 +119,7 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
 
   return (
     <aside className="flex min-h-0 shrink-0 border-r border-accent/15 bg-ink-950" style={{ width: leftWidth }}>
-      <div className="flex w-11 flex-col items-center gap-2 border-r border-accent/15 bg-black py-3">
+      <div className="flex w-11 flex-col items-center gap-2 border-r border-accent/15 bg-ink-900 py-3">
         <button className="rounded-md bg-accent/15 p-2 text-accent" type="button" title="Explorer">
           <Folder size={17} />
         </button>
@@ -131,45 +131,45 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
         </button>
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-9 items-center justify-between border-b border-[#2a2a2a] px-3 text-[11px] font-semibold uppercase tracking-wider text-[#cccccc]">
+        <div className="flex h-9 items-center justify-between border-b border-ink-700 px-3 text-[13px] font-semibold text-ink-200">
           Explorer
           <div className="flex items-center gap-1">
-            <button type="button" title="Create file" onClick={createFile} disabled={!activeProject} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e] disabled:opacity-40">
+            <button type="button" title="Create file" onClick={createFile} disabled={!activeProject} className="rounded p-1 text-ink-400 hover:bg-ink-800 disabled:opacity-40">
               <File size={13} />
             </button>
-            <button type="button" title="Create folder" onClick={createFolder} disabled={!activeProject} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e] disabled:opacity-40">
+            <button type="button" title="Create folder" onClick={createFolder} disabled={!activeProject} className="rounded p-1 text-ink-400 hover:bg-ink-800 disabled:opacity-40">
               <Folder size={13} />
             </button>
-            <button type="button" title="Refresh tree" onClick={() => activeProject && void loadTree(activeProject, '')} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]">
+            <button type="button" title="Refresh tree" onClick={() => activeProject && void loadTree(activeProject, '')} className="rounded p-1 text-ink-400 hover:bg-ink-800">
               <RefreshCw size={13} />
             </button>
-            <button type="button" title="Collapse all" onClick={() => setExpanded({})} className="rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]">
+            <button type="button" title="Collapse all" onClick={() => setExpanded({})} className="rounded p-1 text-ink-400 hover:bg-ink-800">
               <X size={13} />
             </button>
           </div>
         </div>
-        <div className="space-y-3 border-b border-[#2a2a2a] p-3">
-          <input value={projectSearch} onChange={(e) => setProjectSearch(e.target.value)} placeholder="Search in project" className="h-8 w-full rounded border border-[#2a2a2a] bg-[#1e1e1e] px-2 text-[12px] outline-none focus:border-accent/70" />
+        <div className="space-y-3 border-b border-ink-700 p-3">
+          <input value={projectSearch} onChange={(e) => setProjectSearch(e.target.value)} placeholder="Search in project" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 text-[13px] outline-none focus:border-accent/70" />
           <div className="space-y-3">
-            <div className="space-y-1 text-[11px] text-[#8b8b8b]">
-              <div className="uppercase tracking-wider">Enter path manually</div>
-              <input value={localPath} onChange={(e) => setLocalPath(e.target.value)} placeholder="/path/to/repo" className="h-8 w-full rounded border border-[#2a2a2a] bg-[#1e1e1e] px-2 font-mono text-[11px]" />
-              <button type="button" onClick={() => void handleManualOpen()} className="w-full rounded border border-[#2a2a2a] bg-[#252526] px-2 py-1.5 text-[11px] hover:bg-[#2a2d2e]">Open Path</button>
+            <div className="space-y-1 text-[13px] text-ink-400">
+              <div className="">Enter path manually</div>
+              <input value={localPath} onChange={(e) => setLocalPath(e.target.value)} placeholder="/path/to/repo" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px]" />
+              <button type="button" onClick={() => void handleManualOpen()} className="w-full rounded border border-ink-700 bg-ink-800 px-2 py-1.5 text-[13px] hover:bg-ink-800">Open Path</button>
             </div>
-            <div className="space-y-1 text-[11px] text-[#8b8b8b]">
-              <div className="uppercase tracking-wider">Clone GitHub</div>
-              <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/org/repo" className="h-8 w-full rounded border border-[#2a2a2a] bg-[#1e1e1e] px-2 font-mono text-[11px]" />
-              <button type="button" onClick={() => void cloneGithubProject()} className="w-full rounded border border-accent/40 bg-accent/15 px-2 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent/25">Clone GitHub</button>
+            <div className="space-y-1 text-[13px] text-ink-400">
+              <div className="">Clone GitHub</div>
+              <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/org/repo" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px]" />
+              <button type="button" onClick={() => void cloneGithubProject()} className="w-full rounded border border-accent/40 bg-accent/15 px-2 py-1.5 text-[13px] font-semibold text-accent hover:bg-accent/25">Clone GitHub</button>
             </div>
           </div>
-          <label className="flex items-center gap-2 text-[11px] text-[#8b8b8b]">
+          <label className="flex items-center gap-2 text-[13px] text-ink-400">
             <input type="checkbox" checked={revealHidden} onChange={(e) => setRevealHidden(e.target.checked)} />
             Reveal hidden/generated folders
           </label>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-1">
           {projects.length === 0 ? (
-            <div className="m-3 rounded border border-dashed border-[#37373d] p-4 text-[12px] text-[#8b8b8b]">
+            <div className="m-3 rounded border border-dashed border-ink-700 p-4 text-[13px] text-ink-400">
               Open a local path or clone GitHub to start.
             </div>
           ) : (
@@ -186,12 +186,12 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
                     setActiveProjectId(project.id);
                     setExpanded((current) => ({ ...current, [project.id]: !isOpen }));
                   }}
-                  className={`flex h-8 w-full items-center gap-1 rounded px-2 pr-16 text-left text-[12px] ${isActiveProject ? 'bg-[#37373d] text-[#d4d4d4]' : 'text-[#cccccc] hover:bg-[#2a2d2e]'}`}
+                  className={`flex h-8 w-full items-center gap-1 rounded px-2 pr-16 text-left text-[13px] ${isActiveProject ? 'bg-ink-700 text-ink-200' : 'text-ink-200 hover:bg-ink-800'}`}
                 >
                   {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                   <Box size={14} className={project.sourceType === 'github' ? 'text-accent-cool' : 'text-accent-warm'} />
                   <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
-                  <span className="rounded bg-[#252526] px-1.5 py-0.5 text-[9px] uppercase text-[#8b8b8b]">{project.sourceType}</span>
+                  <span className="rounded bg-ink-800 px-1.5 py-0.5 text-[13px] text-ink-400">{project.sourceType}</span>
                 </button>
                 <div className="absolute right-1 top-1/2 flex -translate-y-1/2 gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 pointer-events-none">
                   <button
@@ -201,7 +201,7 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
                       event.stopPropagation();
                       void promptProjectRename(project);
                     }}
-                    className="pointer-events-auto rounded p-1 text-[#8b8b8b] hover:bg-[#2a2d2e]"
+                    className="pointer-events-auto rounded p-1 text-ink-400 hover:bg-ink-800"
                   >
                     <Pencil size={13} />
                   </button>
@@ -212,7 +212,7 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
                       event.stopPropagation();
                       setProjectToDelete(project);
                     }}
-                    className="pointer-events-auto rounded p-1 text-red-400 hover:bg-red-500/10"
+                    className="pointer-events-auto rounded p-1 text-danger hover:bg-danger/10"
                   >
                     <Trash2 size={13} />
                   </button>
@@ -220,7 +220,7 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
               </div>
               {isOpen && (
                 <>
-                  <div className="ml-7 flex gap-2 py-1 text-[10px] text-[#8b8b8b]">
+                  <div className="ml-7 flex gap-2 py-1 text-[13px] text-ink-400">
                     <span>{project.git?.branch ?? project.branch ?? 'no branch'}</span>
                     <span>{project.git?.changedFiles ?? 0} changed</span>
                   </div>

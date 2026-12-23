@@ -52,13 +52,13 @@ export function SlashCommandPicker({ commands, query, onPick, onDismiss }: Slash
   }, [matches, index, onDismiss, onPick]);
 
   return (
-    <div role="listbox" aria-label="Slash commands" className="mb-2 flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-xl border border-[#30363d] bg-[#161b22] p-1 font-sans text-[12px] leading-5 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
+    <div role="listbox" aria-label="Slash commands" className="mb-2 flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-xl border border-ink-700 bg-ink-850 p-1 font-sans text-[13px] leading-5 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
       {matches.length === 0 && commands.length === 0 ? (
-        <div className="px-2 py-1.5 text-[#8e8e93]">
+        <div className="px-2 py-1.5 text-ink-400">
           No custom commands for this project. Add prompt files in .codoptic/commands/ (commands from the repository load once you trust the workspace).
         </div>
       ) : null}
-      {matches.length === 0 && commands.length > 0 ? <div className="px-2 py-1.5 text-[#8e8e93]">No matching commands</div> : null}
+      {matches.length === 0 && commands.length > 0 ? <div className="px-2 py-1.5 text-ink-400">No matching commands</div> : null}
       {matches.map((command, position) => (
         <div
           key={`${command.origin}:${command.name}`}
@@ -67,10 +67,10 @@ export function SlashCommandPicker({ commands, query, onPick, onDismiss }: Slash
           onMouseDown={(event) => event.preventDefault()}
           onMouseEnter={() => setHighlight(position)}
           onClick={() => onPick(command.name)}
-          className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 ${position === index ? 'bg-[#21262d] text-[#e6edf3]' : 'text-[#8e8e93]'}`}
+          className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 ${position === index ? 'bg-ink-800 text-ink-100' : 'text-ink-400'}`}
         >
-          <span className="shrink-0 font-mono text-[#d6d6d6]">/{command.name}</span>
-          {command.argumentHint ? <span className="shrink-0 font-mono text-[11px] text-[#6e7681]">{command.argumentHint}</span> : null}
+          <span className="shrink-0 font-mono text-ink-200">/{command.name}</span>
+          {command.argumentHint ? <span className="shrink-0 font-mono text-[13px] text-ink-400">{command.argumentHint}</span> : null}
           <span className="min-w-0 truncate">{command.description}</span>
         </div>
       ))}

@@ -103,7 +103,7 @@ export function registerDslLanguage(monaco: Monaco) {
       { token: 'delimiter.curly', foreground: '8b95a8' },
     ],
     colors: {
-      'editor.background': '#07090c',
+      'editor.background': '#11131c',
       'editor.foreground': '#c1c7d3',
       'editor.lineHighlightBackground': '#0f1218',
       'editorLineNumber.foreground': '#3c4658',
@@ -123,7 +123,7 @@ export function registerDslLanguage(monaco: Monaco) {
       { token: 'delimiter.curly', foreground: '64748b' },
     ],
     colors: {
-      'editor.background': '#f8fafd',
+      'editor.background': '#ffffff',
       'editor.foreground': '#1f2937',
       'editor.lineHighlightBackground': '#eef3fb',
       'editorLineNumber.foreground': '#94a3b8',

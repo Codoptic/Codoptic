@@ -28,17 +28,17 @@ afterEach(() => {
 });
 
 describe('AgentModeSelector', () => {
-  it('shows Code by default and uses the blue mode class', () => {
+  it('shows Code by default and uses the accent mode class', () => {
     const view = renderSelector('code');
     const button = view.container.querySelector('button');
 
     expect(button?.textContent).toContain('Code');
-    expect(button?.className).toContain('text-[#79b8ff]');
+    expect(button?.className).toContain('text-accent');
   });
 
-  it('shows Ask in green and Plan in purple', () => {
+  it('shows Ask in teal and Plan in amber', () => {
     let view = renderSelector('ask');
-    expect(view.container.querySelector('button')?.className).toContain('text-[#7ee787]');
+    expect(view.container.querySelector('button')?.className).toContain('text-accent-cool');
 
     act(() => root?.unmount());
     view.container.remove();
@@ -46,7 +46,7 @@ describe('AgentModeSelector', () => {
     container = null;
 
     view = renderSelector('plan');
-    expect(view.container.querySelector('button')?.className).toContain('text-[#d2a8ff]');
+    expect(view.container.querySelector('button')?.className).toContain('text-warn');
   });
 
   it('calls onChange when a menu item is selected', () => {

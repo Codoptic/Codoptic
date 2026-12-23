@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowRight, Bot, Code2, Layers3, PenTool, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { ModeToggle } from '@/components/shell/ModeToggle';
 import { TopBar } from '@/components/shell/TopBar';
 import { RunBoard } from '@/components/runs/RunBoard';
 import { MonacoPanel } from '@/components/editor/MonacoPanel';
@@ -353,8 +354,10 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
 
   // Motivation vs Logic: the shell owns product-level theming and fixed workspace regions so editor, canvas, and inspector read as one enterprise workbench while the canvas remains layout-contained.
   return (
-    <div data-theme={theme} className="dark-space-bg flex h-screen flex-col overflow-hidden text-ink-100 surface-transition">
-      <TopBar
+    <div data-theme={theme} className="flex h-screen overflow-hidden bg-ink-950 text-ink-100">
+      <ModeToggle />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {mode === 'editor' && <TopBar
         onExportPng={onExportPng}
         onExportSvg={onExportSvg}
         onCopyPng={onCopyPng}
@@ -364,12 +367,12 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
         isInspectorVisible={showInspectorPanel}
         onToggleEditor={onToggleEditor}
         onToggleInspector={onToggleInspector}
-      />
+      />}
 
       {mode === 'editor' ? (
-        <main className="grid min-h-0 flex-1 bg-black/35" style={{ gridTemplateColumns: editorGridColumns, gridTemplateRows: 'minmax(0, 1fr)' }}>
+        <main className="grid min-h-0 flex-1 bg-ink-850" style={{ gridTemplateColumns: editorGridColumns, gridTemplateRows: 'minmax(0, 1fr)' }}>
           {showEditorPanel && (
-            <section className="flex min-w-0 min-h-0 overflow-hidden flex-col border-r border-accent/15 bg-black/62">
+            <section className="flex min-w-0 min-h-0 overflow-hidden flex-col border-r border-accent/15 bg-ink-900">
               <div className="flex min-h-12 items-center justify-between border-b border-accent/15 bg-ink-950/78 px-3">
                 <ExampleLoader />
               </div>
@@ -385,14 +388,14 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
             </div>
           </section>
           {showInspectorPanel && (
-            <aside className="min-w-0 border-l border-accent/15 bg-black/62">
+            <aside className="min-w-0 border-l border-accent/15 bg-ink-900">
               <InspectorWorkspacePanel diagramRef={canvasRef} />
             </aside>
           )}
         </main>
       ) : mode === 'multi-layer' ? (
         // Root Cause vs Logic: Multi Layer was reachable from the toggle but fell through to AgentPanel, so the dedicated pipeline UI never mounted. Keep it as an explicit shell branch while editor remains the rendering destination for generated layers.
-        <main className="flex-1 min-h-0 overflow-hidden bg-black/42">
+        <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
           <MultiLayerPanel />
         </main>
       ) : mode === 'code-space' ? (
@@ -406,14 +409,15 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
           <RunBoard />
         </main>
       ) : mode === 'custom-prompt' ? (
-        <main className="flex-1 min-h-0 overflow-hidden bg-black/42">
+        <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
           <CustomPromptPanel />
         </main>
       ) : (
-        <main className="flex-1 min-h-0 overflow-hidden bg-black/42">
+        <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
           <AgentPanel />
         </main>
       )}
+      </div>
     </div>
   );
 }
@@ -447,7 +451,7 @@ export default function Page() {
         <div className="dark-space-bg fixed inset-0 -z-30" />
         <div className="fixed inset-x-0 top-0 -z-20 h-96 bg-[linear-gradient(90deg,rgba(216,196,154,0.035)_1px,transparent_1px),linear-gradient(rgba(216,196,154,0.035)_1px,transparent_1px)] bg-[size:46px_46px] [mask-image:linear-gradient(to_bottom,black,transparent)]" />
 
-        <header className="fixed inset-x-0 top-0 z-30 border-b border-accent/15 bg-black/82 px-5 py-4 backdrop-blur-xl sm:px-8 lg:px-10">
+        <header className="fixed inset-x-0 top-0 z-30 border-b border-accent/15 bg-ink-900 px-5 py-4 backdrop-blur-xl sm:px-8 lg:px-10">
           <div className="mx-auto flex max-w-7xl items-center justify-between">
             <Link href="/" className="group inline-flex items-center gap-3" aria-label="Codoptic home">
               <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-xl border border-accent/30 bg-ink-950 shadow-[0_0_0_1px_rgba(216,196,154,0.12),0_18px_45px_rgba(0,0,0,0.5)]">
@@ -455,7 +459,7 @@ export default function Page() {
               </span>
               <span>
                 <span className="font-luxury block text-xl leading-none tracking-[-0.02em] text-ink-100">Codoptic</span>
-                <span className="luxury-kicker mt-1 block text-[9px] text-ink-400">Black Space Studio</span>
+                <span className="luxury-kicker mt-1 block text-[13px] text-ink-400">Black Space Studio</span>
               </span>
             </Link>
             <nav className="hidden items-center gap-2 sm:flex">
@@ -465,7 +469,7 @@ export default function Page() {
                   <Link
                     key={route.href}
                     href={route.href}
-                    className="surface-transition flex items-center gap-2 rounded-full border border-ink-700/40 bg-black/40 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.35em] text-ink-400 transition hover:-translate-y-0.5 hover:border-accent/35 hover:text-ink-100"
+                    className="surface-transition flex items-center gap-2 rounded-full border border-ink-700/40 bg-ink-850 px-3 py-2 text-[13px] font-semibold text-ink-400 transition hover:-translate-y-0.5 hover:border-accent/35 hover:text-ink-100"
                   >
                     <span className="grid h-6 w-6 place-items-center rounded bg-accent/15 text-accent">
                       <Icon size={ROUTE_ICON_SIZE} />
@@ -495,14 +499,14 @@ export default function Page() {
               <div className="mt-9 flex flex-col gap-3 sm:flex-row">
                 <Link
                   href="/diagram"
-                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full bg-accent px-6 py-3 text-sm font-semibold text-black hover:-translate-y-0.5 hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full bg-accent px-6 py-3 text-sm font-semibold text-on-accent hover:-translate-y-0.5 hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   Open Diagram Editor
                   <ArrowRight size={17} />
                 </Link>
                 <Link
                   href="/code"
-                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full border border-accent/35 bg-black/35 px-6 py-3 text-sm font-semibold text-ink-100 hover:-translate-y-0.5 hover:border-accent/65 hover:bg-accent/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full border border-accent/35 bg-ink-850 px-6 py-3 text-sm font-semibold text-ink-100 hover:-translate-y-0.5 hover:border-accent/65 hover:bg-accent/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   Open Coding Agent
                   <ArrowRight size={17} />
@@ -519,7 +523,7 @@ export default function Page() {
                   className="landing-story-section relative flex min-h-[82vh] max-w-3xl flex-col justify-center py-16 sm:pl-12"
                 >
                   <span className="landing-story-node hidden sm:block" />
-                  <p className="luxury-kicker text-[10px] font-semibold text-accent">{story.kicker}</p>
+                  <p className="luxury-kicker text-[13px] font-semibold text-accent">{story.kicker}</p>
                   <h2 className="luxury-display mt-5 text-[clamp(2.8rem,5.7vw,4.8rem)] text-ink-100">
                     {story.title}
                   </h2>
@@ -529,7 +533,7 @@ export default function Page() {
                   </div>
                   <div className="mt-7 grid gap-3 sm:grid-cols-3">
                     {story.proof.map((item) => (
-                      <div key={item} className="rounded-xl border border-accent/15 bg-black/36 p-4 text-sm leading-6 text-ink-300">
+                      <div key={item} className="rounded-xl border border-accent/15 bg-ink-850 p-4 text-sm leading-6 text-ink-300">
                         {item}
                       </div>
                     ))}
@@ -544,15 +548,15 @@ export default function Page() {
               <div className="absolute inset-0 bg-[radial-gradient(circle_at_28%_20%,rgba(216,196,154,0.16),transparent_20rem),radial-gradient(circle_at_74%_54%,rgba(165,142,255,0.14),transparent_24rem)]" />
               <div className="landing-morph-orb landing-morph-orb-a" />
               <div className="landing-morph-orb landing-morph-orb-b" />
-              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-accent/15 bg-black/66 p-5 backdrop-blur">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-accent/15 bg-ink-900 p-5 backdrop-blur">
                 <div className="flex shrink-0 items-start justify-between gap-4 border-b border-accent/15 pb-4">
                   <div className="min-w-0">
-                    <p className="luxury-kicker text-[9px] font-medium text-accent">Business operating view</p>
+                    <p className="luxury-kicker text-[13px] font-medium text-accent">Business operating view</p>
                     <h3 className="mt-2 font-display text-2xl leading-tight tracking-[-0.02em] text-ink-100 xl:text-3xl">
                       {activeStory.value}
                     </h3>
                   </div>
-                  <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border border-accent/25 bg-black">
+                  <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border border-accent/25 bg-ink-900">
                     <Image alt="Codoptic logo" src={logo} className="h-full w-full object-contain" />
                   </div>
                 </div>
@@ -581,7 +585,7 @@ export default function Page() {
                     <Link
                       key={route.href}
                       href={route.href}
-                      className="surface-transition group flex min-w-0 items-center gap-3 rounded-xl border border-accent/15 bg-black/58 px-3 py-3 backdrop-blur hover:-translate-y-0.5 hover:border-accent/45"
+                      className="surface-transition group flex min-w-0 items-center gap-3 rounded-xl border border-accent/15 bg-ink-900 px-3 py-3 backdrop-blur hover:-translate-y-0.5 hover:border-accent/45"
                     >
                       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
                         <Icon size={ROUTE_ICON_SIZE} />
@@ -610,14 +614,14 @@ export default function Page() {
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Link
                   href="/diagram"
-                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full bg-ink-100 px-6 py-3 text-sm font-semibold text-black hover:-translate-y-0.5"
+                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full bg-ink-100 px-6 py-3 text-sm font-semibold text-on-accent hover:-translate-y-0.5"
                 >
                   Start diagramming
                   <ArrowRight size={17} />
                 </Link>
                 <Link
                   href="/code"
-                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full border border-ink-100/25 bg-black/35 px-6 py-3 text-sm font-semibold text-ink-100 hover:-translate-y-0.5 hover:bg-ink-950/55"
+                  className="surface-transition inline-flex items-center justify-center gap-3 rounded-full border border-ink-100/25 bg-ink-850 px-6 py-3 text-sm font-semibold text-ink-100 hover:-translate-y-0.5 hover:bg-ink-950/55"
                 >
                   Start coding with agent
                   <ArrowRight size={17} />

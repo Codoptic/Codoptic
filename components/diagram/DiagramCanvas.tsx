@@ -775,7 +775,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
       )}
       {isLayingOut && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <div className="flex items-center gap-2 rounded-lg border border-ink-700/60 bg-ink-900/80 px-3 py-2 text-[11px] text-ink-400 backdrop-blur-sm">
+          <div className="flex items-center gap-2 rounded-lg border border-ink-700/60 bg-ink-900/80 px-3 py-2 text-[13px] text-ink-400 backdrop-blur-sm">
             <span className="h-3 w-3 animate-spin rounded-full border border-ink-600 border-t-accent" />
             {layoutElapsedMs >= 1_000
               ? `Computing layout… (${Math.round(layoutElapsedMs / 1_000)}s)`
@@ -807,7 +807,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
           No diagram
         </div>
       )}
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-ink-900/80 px-2 py-1 text-[10px] uppercase tracking-wider text-ink-400">
+      <div className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-ink-900/80 px-2 py-1 text-[13px] text-ink-400">
         {Math.round(viewport.scale * 100)}%
       </div>
     </div>

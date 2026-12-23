@@ -108,13 +108,13 @@ export function MonacoPanel() {
           <button
             key={t}
             onClick={() => selectTab(t)}
-            className={`px-3 py-2 uppercase tracking-wider transition-colors ${
+            className={`px-3 py-2 transition-colors ${
               tab === t ? 'border-b-2 border-accent text-ink-100' : 'text-ink-400 hover:text-ink-200'
             }`}
           >
             {t === 'dsl' ? 'DSL' : t === 'ir' ? 'JSON IR' : t === 'diagnostics' ? 'Diagnostics' : 'Fix'}
             {t === 'diagnostics' && diagnostics.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-coral/20 px-1.5 text-coral text-[10px]">{diagnostics.length}</span>
+              <span className="ml-1.5 rounded-full bg-coral/20 px-1.5 text-coral text-[13px]">{diagnostics.length}</span>
             )}
           </button>
         ))}
@@ -171,13 +171,13 @@ export function MonacoPanel() {
                     key={i}
                     className={`flex items-start gap-2 rounded border px-2 py-1.5 ${
                       d.severity === 'error'
-                        ? 'border-red-500/40 bg-red-500/10 text-red-200'
+                        ? 'border-danger/40 bg-danger/10 text-danger'
                         : d.severity === 'warning'
-                          ? 'border-yellow-500/40 bg-yellow-500/10 text-yellow-200'
-                          : 'border-sky-500/40 bg-sky-500/10 text-sky-200'
+                          ? 'border-warn/40 bg-warn/10 text-warn'
+                          : 'border-accent/40 bg-accent/10 text-accent'
                     }`}
                   >
-                    <span className="font-semibold uppercase text-[10px] tracking-wider">{d.severity}</span>
+                    <span className="font-semibold text-[13px]">{d.severity}</span>
                     <span className="text-ink-400">L{d.line}:{d.column}</span>
                     <span className="flex-1">{d.message}</span>
                   </li>

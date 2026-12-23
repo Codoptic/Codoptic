@@ -121,22 +121,22 @@ function createHunkActionWidgetNode(options: {
   } = options;
   const container = document.createElement('div');
   container.className =
-    'code-space-inline-hunk-widget flex items-center gap-1.5 rounded-md border border-[#30363d] bg-[#161b22f2] px-2 py-1 text-[10px] shadow-lg backdrop-blur';
+    'code-space-inline-hunk-widget flex items-center gap-1.5 rounded-md border border-ink-700 bg-ink-850/95 px-2 py-1 text-[13px] shadow-lg backdrop-blur';
   container.dataset.hunkId = hunk.id;
 
   const counter = document.createElement('span');
-  counter.className = 'whitespace-nowrap text-[#8b949e]';
+  counter.className = 'whitespace-nowrap text-ink-400';
   counter.textContent = `${patchIndex} of ${patchTotal}`;
   container.appendChild(counter);
 
   const count = document.createElement('span');
-  count.className = 'whitespace-nowrap text-[#8b949e]';
-  count.innerHTML = `<span class="text-[#3fb950]">+${counts.added}</span> <span class="text-[#f85149]">-${counts.removed}</span>`;
+  count.className = 'whitespace-nowrap text-ink-400';
+  count.innerHTML = `<span class="text-accent-cool">+${counts.added}</span> <span class="text-danger">-${counts.removed}</span>`;
   container.appendChild(count);
 
   if (status) {
     const badge = document.createElement('span');
-    badge.className = status === 'accepted' ? 'text-[#3fb950]' : 'text-[#f85149]';
+    badge.className = status === 'accepted' ? 'text-accent-cool' : 'text-danger';
     badge.textContent = status;
     container.appendChild(badge);
   }
@@ -148,7 +148,7 @@ function createHunkActionWidgetNode(options: {
   rejectButton.disabled = isBusy || isResolved;
   rejectButton.title = `Reject ${glyphs.reject}`;
   rejectButton.className =
-    'inline-flex h-6 w-6 items-center justify-center rounded border border-[#30363d] text-[#f85149] hover:bg-[#2d1517] disabled:cursor-not-allowed disabled:opacity-40';
+    'inline-flex h-6 w-6 items-center justify-center rounded border border-ink-700 text-danger hover:bg-ink-850 disabled:cursor-not-allowed disabled:opacity-40';
   rejectButton.textContent = '✕';
   rejectButton.addEventListener('click', (event) => {
     event.preventDefault();
@@ -162,7 +162,7 @@ function createHunkActionWidgetNode(options: {
   acceptButton.disabled = isBusy || isResolved;
   acceptButton.title = isBusy ? 'Applying…' : `Accept ${glyphs.accept}`;
   acceptButton.className =
-    'inline-flex h-6 w-6 items-center justify-center rounded bg-[#238636] text-white hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-40';
+    'inline-flex h-6 w-6 items-center justify-center rounded bg-accent-cool text-on-accent hover:bg-accent-cool disabled:cursor-not-allowed disabled:opacity-40';
   acceptButton.textContent = isBusy ? '…' : '✓';
   acceptButton.addEventListener('click', (event) => {
     event.preventDefault();
@@ -391,19 +391,19 @@ export function InlinePatchReview({
 
   return (
     <div className="relative h-full" data-code-space-inline-patch-review="true">
-      <div className="pointer-events-none absolute right-3 top-2 z-20 flex items-center gap-2 rounded-md border border-[#30363d] bg-[#161b22e6] px-2 py-1 text-[10px] shadow-lg backdrop-blur">
-        <span className="text-[#8b949e]">
+      <div className="pointer-events-none absolute right-3 top-2 z-20 flex items-center gap-2 rounded-md border border-ink-700 bg-ink-850/90 px-2 py-1 text-[13px] shadow-lg backdrop-blur">
+        <span className="text-ink-400">
           Change {activePatchIndex}/{diff.hunks.length}
         </span>
-        <span className="text-[#8b949e]">
-          <span className="text-[#3fb950]">+{totalCounts.added}</span>{' '}
-          <span className="text-[#f85149]">-{totalCounts.removed}</span>
+        <span className="text-ink-400">
+          <span className="text-accent-cool">+{totalCounts.added}</span>{' '}
+          <span className="text-danger">-{totalCounts.removed}</span>
         </span>
         <button
           type="button"
           disabled={hasBusyDiff}
           onClick={onRejectAll}
-          className="pointer-events-auto rounded border border-[#30363d] px-2 py-0.5 text-[#f85149] hover:bg-[#2d1517] disabled:cursor-not-allowed disabled:opacity-40"
+          className="pointer-events-auto rounded border border-ink-700 px-2 py-0.5 text-danger hover:bg-ink-850 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Reject All {modLabel}Shift+N
         </button>
@@ -411,13 +411,13 @@ export function InlinePatchReview({
           type="button"
           disabled={hasBusyDiff}
           onClick={onAcceptAll}
-          className="pointer-events-auto rounded bg-[#238636] px-2 py-0.5 text-white hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-40"
+          className="pointer-events-auto rounded bg-accent-cool px-2 py-0.5 text-on-accent hover:bg-accent-cool disabled:cursor-not-allowed disabled:opacity-40"
         >
           {hasBusyDiff ? 'Applying…' : `Accept All ${modLabel}Shift+Y`}
         </button>
       </div>
       {diff.error ? (
-        <div className="absolute left-3 right-3 top-10 z-20 rounded border border-[#f8514944] bg-[#2d1517] px-2 py-1 text-[10px] text-[#f85149]">
+        <div className="absolute left-3 right-3 top-10 z-20 rounded border border-danger/25 bg-ink-850 px-2 py-1 text-[13px] text-danger">
           {diff.error}
         </div>
       ) : null}

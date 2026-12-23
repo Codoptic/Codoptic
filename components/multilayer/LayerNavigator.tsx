@@ -37,15 +37,15 @@ export function LayerNavigator() {
 
   return (
     <>
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-accent/15 bg-black/58 px-3 py-2">
-        <span className="mr-2 shrink-0 text-[10px] uppercase tracking-widest text-ink-400">
+      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-accent/15 bg-ink-900 px-3 py-2">
+        <span className="mr-2 shrink-0 text-[13px] text-ink-400">
           Layers
         </span>
 
         {/* Overview tab — never deletable */}
         <button
           onClick={() => select('overview', ml.overview.dsl)}
-          className={`shrink-0 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+          className={`shrink-0 rounded-md border px-2.5 py-1 text-[13px] transition-colors ${
             active === 'overview'
               ? 'border-accent/60 bg-accent/15 text-ink-100'
               : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
@@ -63,7 +63,7 @@ export function LayerNavigator() {
               <button
                 onClick={() => select(l.name, l.dsl)}
                 title={l.description}
-                className={`rounded-l-md border-b border-l border-t px-2.5 py-1 text-[11px] transition-colors ${
+                className={`rounded-l-md border-b border-l border-t px-2.5 py-1 text-[13px] transition-colors ${
                   isActive
                     ? 'border-accent/60 bg-accent/15 text-ink-100'
                     : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
@@ -82,8 +82,8 @@ export function LayerNavigator() {
                 }}
                 className={`flex items-center rounded-r-md border-b border-r border-t px-1 opacity-0 transition-opacity group-hover:opacity-100 ${
                   isActive
-                    ? 'border-accent/60 bg-accent/15 text-ink-400 hover:bg-red-500/20 hover:text-red-300'
-                    : 'border-ink-700 bg-ink-800 text-ink-500 hover:bg-red-500/20 hover:text-red-300'
+                    ? 'border-accent/60 bg-accent/15 text-ink-400 hover:bg-danger/20 hover:text-danger'
+                    : 'border-ink-700 bg-ink-800 text-ink-500 hover:bg-danger/20 hover:text-danger'
                 }`}
               >
                 <X size={9} />

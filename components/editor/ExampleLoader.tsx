@@ -95,7 +95,7 @@ export function ExampleLoader() {
 
   return (
     <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-      <span className="mr-1 flex shrink-0 items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-ink-400">
+      <span className="mr-1 flex shrink-0 items-center gap-1.5 text-[13px] text-ink-400">
         <span>Projects</span>
         <button
           type="button"
@@ -121,7 +121,7 @@ export function ExampleLoader() {
               onDragOver={(e) => handleDragOver(e, proj.id)}
               onDrop={(e) => handleDrop(e, proj.id)}
               onDragEnd={handleDragEnd}
-              className={`surface-transition group flex shrink-0 cursor-grab items-center gap-0.5 rounded-md border text-[11px] hover:-translate-y-0.5 ${
+              className={`surface-transition group flex shrink-0 cursor-grab items-center gap-0.5 rounded-md border text-[13px] hover:-translate-y-0.5 ${
                 isActive
                   ? 'border-accent/60 bg-accent/10'
                   : 'border-ink-700 bg-ink-900 hover:border-accent/50'
@@ -138,7 +138,7 @@ export function ExampleLoader() {
                     if (e.key === 'Escape') setEditingId(null);
                   }}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-24 min-w-0 bg-transparent px-2.5 py-1.5 text-[11px] text-ink-100 outline-none"
+                  className="w-24 min-w-0 bg-transparent px-2.5 py-1.5 text-[13px] text-ink-100 outline-none"
                 />
               ) : (
                 <button
@@ -159,7 +159,7 @@ export function ExampleLoader() {
                   e.stopPropagation();
                   setPendingDeleteId(proj.id);
                 }}
-                className="mr-1 flex h-4 w-4 items-center justify-center rounded-sm text-ink-500 opacity-0 transition-opacity hover:bg-ink-700 hover:text-red-300 group-hover:opacity-100"
+                className="mr-1 flex h-4 w-4 items-center justify-center rounded-sm text-ink-500 opacity-0 transition-opacity hover:bg-ink-700 hover:text-danger group-hover:opacity-100"
                 type="button"
                 title="Remove project"
               >
@@ -179,7 +179,7 @@ export function ExampleLoader() {
             <button
               key={proj.id}
               onClick={() => loadProject({ id: proj.id, dsl: proj.dsl })}
-              className={`surface-transition shrink-0 rounded-md border px-2.5 py-1.5 text-[11px] hover:-translate-y-0.5 ${
+              className={`surface-transition shrink-0 rounded-md border px-2.5 py-1.5 text-[13px] hover:-translate-y-0.5 ${
                 isActive
                   ? 'border-accent/60 bg-accent/10 text-ink-100'
                   : 'border-ink-700 bg-ink-900 text-ink-200 hover:border-accent/50 hover:text-ink-100'

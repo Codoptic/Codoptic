@@ -65,7 +65,7 @@ export function ProjectDialogShell({ open, title, description, onClose, children
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-accent/15 bg-black/45 text-ink-300 hover:border-accent/45 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-accent/15 bg-ink-850 text-ink-300 hover:border-accent/45 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               <X size={16} />
             </button>

@@ -28,7 +28,7 @@ function readStoredName(): string {
 
 const buttonBase =
   'surface-transition inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
-const buttonQuiet = `${buttonBase} border-accent/15 bg-black/45 text-ink-200 hover:-translate-y-0.5 hover:border-accent/45`;
+const buttonQuiet = `${buttonBase} border-accent/15 bg-ink-850 text-ink-200 hover:-translate-y-0.5 hover:border-accent/45`;
 
 /**
  * The project actions beside the export buttons: Projects, Versions, Save, JSON and Copy PNG, with one status line.
@@ -121,7 +121,7 @@ export function ProjectToolbar({ onCopyPng }: ProjectToolbarProps) {
         role="status"
         aria-live="polite"
         title={status?.text}
-        className={`absolute right-0 top-full z-30 mt-3 max-w-[360px] truncate rounded-lg border border-accent/15 bg-black px-3 py-1.5 text-[13px] ${
+        className={`absolute right-0 top-full z-30 mt-3 max-w-[360px] truncate rounded-lg border border-accent/15 bg-ink-900 px-3 py-1.5 text-[13px] ${
           status ? '' : 'sr-only'
         } ${status?.tone === 'error' ? 'text-accent-warm' : 'text-ink-300'}`}
       >

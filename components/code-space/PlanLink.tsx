@@ -13,18 +13,18 @@ export function PlanLink({ filePath, disabled = false, buildStatus = 'available'
   const showBuildButton = buildStatus !== 'completed';
   const buildDisabled = disabled || buildStatus === 'running';
   return (
-    <div className="rounded border border-[#8957e566] bg-[#160f24] p-2">
+    <div className="rounded border border-accent/40 bg-ink-900 p-2">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-[10px] font-semibold text-[#f0e6ff]">Editable plan generated</div>
-          <div className="mt-0.5 truncate text-[9px] text-[#8b949e]" title={filePath}>{filePath}</div>
+          <div className="text-[13px] font-semibold text-ink-100">Editable plan generated</div>
+          <div className="mt-0.5 truncate text-[13px] text-ink-400" title={filePath}>{filePath}</div>
         </div>
         {showBuildButton && (
           <button
             type="button"
             disabled={buildDisabled}
             onClick={() => onRun(filePath)}
-            className="rounded bg-[#8957e5] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#a371f7] disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded bg-accent px-2 py-1 text-[13px] font-semibold text-on-accent hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
           >
             {buildStatus === 'running' ? 'Building…' : 'Build'}
           </button>
@@ -33,7 +33,7 @@ export function PlanLink({ filePath, disabled = false, buildStatus = 'available'
       <button
         type="button"
         onClick={() => onView(filePath)}
-        className="mt-2 text-[10px] text-[#58a6ff] underline underline-offset-2 hover:text-[#79b8ff]"
+        className="mt-2 text-[13px] text-accent underline underline-offset-2 hover:text-accent"
       >
         View plan...
       </button>

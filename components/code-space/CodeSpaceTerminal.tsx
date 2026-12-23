@@ -54,8 +54,8 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
     const fitAddon = new FitAddon();
     const term = new Terminal({
       cursorBlink: true,
-      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
-      fontSize: 12,
+      fontFamily: '"JetBrains Mono Variable", Menlo, monospace',
+      fontSize: 13,
       lineHeight: 1.2,
       theme: {
         background: '#0c0c0c',
@@ -172,8 +172,8 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
   }, [active, connect, postResize, projectRoot, teardown]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col rounded border border-[#232323] bg-[#0c0c0c]">
-      <div className="flex items-center justify-between border-b border-[#232323] px-2 py-1 text-[10px] text-[#8b8b8b]">
+    <div className="flex h-full min-h-0 flex-col rounded border border-ink-700 bg-ink-950">
+      <div className="flex items-center justify-between border-b border-ink-700 px-2 py-1 text-[13px] text-ink-400">
         <span>
           {projectRoot ? 'Integrated shell' : 'Open a project to use the terminal'}
           {status === 'connected' && projectRoot ? ' · connected' : null}
@@ -183,7 +183,7 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
           <button
             type="button"
             onClick={() => void connect()}
-            className="rounded border border-[#2a2a2a] px-2 py-0.5 text-[9px] uppercase tracking-widest text-[#c6c6c6] hover:text-white"
+            className="rounded border border-ink-700 px-2 py-0.5 text-[13px] text-ink-200 hover:text-ink-100"
           >
             Restart
           </button>
@@ -196,12 +196,12 @@ export function CodeSpaceTerminal({ projectRoot, active }: CodeSpaceTerminalProp
           aria-label="Code Space terminal"
         />
         {!projectRoot && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[12px] text-[#8b8b8b]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-ink-400">
             Open a project folder to launch your system shell here.
           </div>
         )}
       </div>
-      {statusMessage && <p className="border-t border-[#232323] px-2 py-1 text-[10px] text-[#ff7b72]">{statusMessage}</p>}
+      {statusMessage && <p className="border-t border-ink-700 px-2 py-1 text-[13px] text-danger">{statusMessage}</p>}
     </div>
   );
 }

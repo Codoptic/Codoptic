@@ -19,14 +19,14 @@ export function CodeSpaceMarkdownPreview({
   onOpenFile,
 }: CodeSpaceMarkdownPreviewProps) {
   return (
-    <div className="markdown-preview h-full min-h-0 overflow-auto bg-[#1e1e1e] px-5 py-4">
+    <div className="markdown-preview h-full min-h-0 overflow-auto bg-ink-850 px-5 py-4">
       <MarkdownRenderer
         markdown={markdown}
         theme={theme}
         currentFilePath={filePath}
         rootPath={project.rootPath ?? ''}
         onOpenFile={onOpenFile}
-        contentClassName="mx-auto max-w-4xl rounded-xl border border-[#2a2a2a] bg-[#181818] px-5 py-4 shadow-2xl"
+        contentClassName="mx-auto max-w-4xl rounded-xl border border-ink-700 bg-ink-900 px-5 py-4 shadow-2xl"
       />
     </div>
   );

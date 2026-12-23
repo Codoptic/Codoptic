@@ -11,7 +11,7 @@ function FindingItem({ finding }: { finding: Finding }) {
         <strong className={finding.severity === 'high' ? 'text-[var(--rl-edit)]' : ''}>{finding.severity}</strong> · {finding.title}
         {finding.ruling === 'unchecked' && <span className="text-[var(--rl-muted)]"> (not checked)</span>}
       </p>
-      <p className="font-mono text-[12px] text-[var(--rl-muted)]">{finding.file}:{finding.line}</p>
+      <p className="font-mono text-[13px] text-[var(--rl-muted)]">{finding.file}:{finding.line}</p>
       <p className="mt-1 whitespace-pre-wrap text-[13px] text-[var(--rl-text)]">{finding.problem}</p>
       {finding.suggestion && <p className="mt-1 whitespace-pre-wrap text-[13px] text-[var(--rl-muted)]">Suggested: {finding.suggestion}</p>}
       {finding.reason && <p className="mt-1 whitespace-pre-wrap text-[13px] text-[var(--rl-muted)]">Checker: {finding.reason}</p>}
