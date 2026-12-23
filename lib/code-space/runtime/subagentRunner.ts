@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { WriterSlots } from './writerSchedule';
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
@@ -232,6 +234,9 @@ export const MAX_HELPERS_PER_RUN = 12;
 /** Writers that own files are counted apart: a build of many modules has one per file. */
 export const MAX_WRITERS_PER_RUN = 60;
 
+/** Turns a writer may spend reading before the files it owns must exist. */
+export const WRITER_TURNS_BEFORE_WRITING = 3;
+
 export class SubagentRunner {
   constructor(
     private readonly parentCtx: CodeAgentContext,
@@ -394,7 +399,17 @@ export class SubagentRunner {
             note: `This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found${request.verdictEvidence ? `, and the checks you made (at least ${request.verdictEvidence.minChecks}, each with its quoted source line)` : ''}. A verdict on part of the work is worth more than none.`,
           }
         : undefined;
-      result = await loop.run(childCtx, { session, budget, signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}) });
+      // A writer with a file still to make looks for a few turns and then writes; reading opens again once each exists.
+      const toWrite = (ownedFiles ?? []).filter((file) => !existsSync(path.join(childCtx.root, file)));
+      const writeBy = toWrite.length
+        ? {
+            turns: WRITER_TURNS_BEFORE_WRITING,
+            tools: ['create_files', 'edit_file', 'attempt_completion'],
+            done: () => toWrite.every((file) => childCtx.ledger.has(file)),
+            note: `Write now: ${toWrite.join(', ')}. Only create_files, edit_file and attempt_completion work until each exists; reading and checking open again afterwards.`,
+          }
+        : undefined;
+      result = await loop.run(childCtx, { session, budget, signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
     } finally {
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).

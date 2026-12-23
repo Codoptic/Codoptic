@@ -228,6 +228,8 @@ export interface CodeAgentContext {
   /** Set on a helper's context: called after each mutation the helper makes, to charge the parent live (audit M2). */
   onMutationCharged?: () => void;
   /** Set on a helper's context: the only tools it may run. Enforced at dispatch, not only offered (audit M1, T-S4). */
+  /** Set for a turn in which only these tools run: a writer that has looked long enough (CodeAgentLoopOptions.writeBy). */
+  writeNow?: ReadonlySet<string>;
   allowedToolNames?: ReadonlySet<string>;
   onBeforeCompact?: () => Promise<void>;
   userHooks?: import('../userHooks').UserHooksConfig;

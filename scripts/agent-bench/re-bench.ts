@@ -68,6 +68,13 @@ export const RE_TASKS: ReTask[] = [
     tests: ['test/guard.test.js'],
     testCommand: ['node', ['--test', 'test/guard.test.js']],
   },
+  {
+    id: 'fretboard-guards',
+    project: path.join(HOME, 'Downloads/projects/fretboard'),
+    modules: ['lib/agent/guards.ts'],
+    tests: ['tests/guards.test.ts', 'tests/gate.test.ts', 'tests/bowed-fingers.test.ts'],
+    testCommand: ['npx', ['vitest', 'run', 'tests/guards.test.ts', 'tests/gate.test.ts', 'tests/bowed-fingers.test.ts']],
+  },
   // The whole backend from a whole-system spec: 6,371 lines in index.js and 18 service modules, graded by the project's
   // 199 tests. client/ stays (the frontend smoke test reads it), and so do the eval and script callers. The untouched
   // project passes 198 in a fixture: the streamed-marking error test needs model keys from .env, which is never copied.
@@ -235,8 +242,10 @@ export function gradeB(task: ReTask, dir: string): RebuildScore {
     const args = at < 0 ? baseArgs : [...baseArgs.slice(0, at + 1), '--test-timeout=20000', '--test-force-exit', ...baseArgs.slice(at + 1)];
     const res = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', timeout: 180_000, env: { ...process.env, NODE_ENV: 'test' } });
     const out = `${res.stdout ?? ''}${res.stderr ?? ''}`;
-    const passed = Number(/ℹ pass (\d+)/.exec(out)?.[1] ?? 0);
-    const failed = Number(/ℹ fail (\d+)/.exec(out)?.[1] ?? 0);
+    // node:test prints "ℹ pass N"; vitest prints one "Tests  F failed | P passed (T)" line.
+    const vitest = /^\s*Tests\s+(.+?)\(\d+\)/m.exec(out.replace(/\u001b\[[0-9;]*m/g, ''))?.[1];
+    const passed = Number((vitest ? /(\d+) passed/.exec(vitest)?.[1] : /ℹ pass (\d+)/.exec(out)?.[1]) ?? 0);
+    const failed = Number((vitest ? /(\d+) failed/.exec(vitest)?.[1] : /ℹ fail (\d+)/.exec(out)?.[1]) ?? 0);
     const total = passed + failed;
     const failing = Array.from(out.matchAll(/^not ok \d+ - (.+)$/gm)).map((m) => m[1]).slice(0, 8);
     const crash = total === 0 ? out.trim().split('\n').slice(-4).join(' | ').slice(0, 300) : '';

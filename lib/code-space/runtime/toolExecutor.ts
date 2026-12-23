@@ -237,6 +237,8 @@ export class ToolExecutor implements ToolHost {
       // A helper runs only the tools its role was given (audit M1, T-S4). The model is told the same list.
       if (ctx.allowedToolNames && !ctx.allowedToolNames.has(call.name))
         return { content: `${call.name} is not available to this subagent role. Use the tools you were given, or report what is blocked.`, isError: true, recoverable: true };
+      if (ctx.writeNow && !ctx.writeNow.has(call.name))
+        return { content: `${call.name} is closed until your files are written. What you were given holds what you need: write them with create_files now; you can read and check again afterwards.`, isError: true, recoverable: true };
       // These handlers never call decide, so the registry's permission is enforced here (audit Phase 0).
       if (PRE_DISPATCH_GATED.has(call.name)) {
         const decision = this.decide(call.name, ctx.autonomy);

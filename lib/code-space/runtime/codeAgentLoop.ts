@@ -116,6 +116,12 @@ export interface CodeAgentLoopOptions {
    * verdict, so their findings never reached the writer (re-bench sys4).
    */
   finalTool?: { name: string; done: () => boolean; note: string };
+  /**
+   * A writer's limit on looking before writing: after `turns` turns with `done()` still false, only `tools` are offered
+   * (and only they run) until it is true. Re-bench sysC14: twenty writers holding the whole spec re-read it and listed
+   * folders for eleven minutes without writing a line.
+   */
+  writeBy?: { turns: number; tools: string[]; done: () => boolean; note: string };
   /** Called at the start of every turn, when the thread is complete: every tool call in it has its result. */
   onTurn?: () => void;
 }
@@ -690,6 +696,12 @@ export class CodeAgentLoop {
           attemptTools = only;
           this.messages.push({ role: 'user', harness: 'note', content: opts.finalTool.note });
         }
+      }
+      const overdue = opts.writeBy && this.loopTurn > opts.writeBy.turns && !opts.writeBy.done() ? opts.writeBy : undefined;
+      ctx.writeNow = overdue ? new Set(overdue.tools) : undefined;
+      if (overdue && !ctx.longWrite) {
+        attemptTools = attemptTools.filter((spec) => overdue.tools.includes(spec.name));
+        if (this.loopTurn === overdue.turns + 1) this.messages.push({ role: 'user', harness: 'note', content: overdue.note });
       }
       // A `steer` message cuts the model reply off at once: nothing has run yet, so dropping it loses no work. A tool
       // that is already running is never cut off; the calls after it are skipped instead (see the batch below).

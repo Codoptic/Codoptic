@@ -122,6 +122,82 @@ describe('an implementer that owns files (re-bench sysC3: 87/199 from one long c
   });
 });
 
+describe('a writer that keeps reading (re-bench sysC14: eleven minutes, no line written)', () => {
+  it('is left only the write tools after three turns, and gets reading back once its file exists', async () => {
+    const offered: string[][] = [];
+    const results: string[] = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      offered.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      const messages = args[1] as Array<{ toolResults?: Array<{ content: string }> }>;
+      results.push(messages.at(-1)?.toolResults?.[0]?.content ?? '');
+      // It reads on turns 1 to 4 (the fourth after the tool is gone), then writes, then finishes.
+      if (offered.length <= 4) return turn({ toolCalls: [{ id: `r${offered.length}`, name: 'list_files', input: { path: '.' } }] });
+      if (offered.length === 5) return turn({ toolCalls: [{ id: 'w', name: 'create_files', input: { files: [{ path: 'a.js', content: 'module.exports = 1;\n', reason: 'a' }] } }] });
+      return turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'implementer', task: 'write it', ownedFiles: ['a.js'] });
+
+    expect(offered[2]).toContain('list_files');
+    expect(offered[3]!.sort()).toEqual(['attempt_completion', 'create_files', 'edit_file']);
+    expect(results[4]).toMatch(/list_files is closed until your files are written/);
+    expect(offered[5]).toContain('list_files');
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('module.exports = 1;\n');
+  });
+
+  it('is not hurried when the file it checks already exists', async () => {
+    await writeFile(path.join(tmpDir, 'a.js'), 'module.exports = 1;\n');
+    const offered: string[][] = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      offered.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      return offered.length <= 4
+        ? turn({ toolCalls: [{ id: `r${offered.length}`, name: 'list_files', input: { path: '.' } }] })
+        : turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'implementer', task: 'check it', ownedFiles: ['a.js'] });
+    expect(offered[4]).toContain('list_files');
+  });
+});
+
+describe('a writer that keeps reading (re-bench sysC14: eleven minutes, no line written)', () => {
+  it('is left only the write tools after three turns, and gets reading back once its file exists', async () => {
+    const offered: string[][] = [];
+    const results: string[] = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      offered.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      const messages = args[1] as Array<{ toolResults?: Array<{ content: string }> }>;
+      results.push(messages.findLast((message) => message.toolResults)?.toolResults?.[0]?.content ?? '');
+      // It reads on turns 1 to 4 (the fourth after the tool is gone), then writes, then finishes.
+      if (offered.length <= 4) return turn({ toolCalls: [{ id: `r${offered.length}`, name: 'list_files', input: { path: '.' } }] });
+      if (offered.length === 5) return turn({ toolCalls: [{ id: 'w', name: 'create_files', input: { files: [{ path: 'a.js', content: 'module.exports = 1;\n', reason: 'a' }] } }] });
+      return turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'implementer', task: 'write it', ownedFiles: ['a.js'] });
+
+    expect(offered[2]).toContain('list_files');
+    expect([...offered[3]!].sort()).toEqual(['attempt_completion', 'create_files', 'edit_file']);
+    expect(results[4]).toMatch(/list_files is closed until your files are written/);
+    expect(offered[5]).toContain('list_files');
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('module.exports = 1;\n');
+  });
+
+  it('is not hurried when the file it checks already exists', async () => {
+    await writeFile(path.join(tmpDir, 'a.js'), 'module.exports = 1;\n');
+    const offered: string[][] = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      offered.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      return offered.length <= 4
+        ? turn({ toolCalls: [{ id: `r${offered.length}`, name: 'list_files', input: { path: '.' } }] })
+        : turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'implementer', task: 'check it', ownedFiles: ['a.js'] });
+    expect(offered[4]).toContain('list_files');
+  });
+});
+
 describe('a writer\'s model requests', () => {
   it('ask for no thinking on every turn, while a read-only helper\'s do not (A/B: 78 s and 8-10/12 off, no file in 4 tries on)', async () => {
     const thinking: Array<string | undefined> = [];
