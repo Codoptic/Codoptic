@@ -583,7 +583,7 @@ export function CodeSpaceWorkspace() {
     void projectActions
       .addProject(project)
       .then(() => editor.openFile(project, target.file))
-      .catch(() => undefined);
+      .catch((err: unknown) => setError(`Could not open ${target.file} from the diagram. ${err instanceof Error ? err.message : 'Check that the folder still exists.'}`));
   }, [editor, projectActions]);
 
   // The line from that link is shown once its file is the active tab and its content is in the editor.
