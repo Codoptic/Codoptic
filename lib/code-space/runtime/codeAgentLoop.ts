@@ -1111,7 +1111,11 @@ export class CodeAgentLoop {
     notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
   }
 
+  /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */
+  private stoppedThinking = false;
+
   private async stopThinking(ctx: CodeAgentContext): Promise<void> {
+    this.stoppedThinking = true;
     ctx.thinking = 'off';
     await ctx.emit({
       type: 'agent_status',
@@ -1133,7 +1137,7 @@ export class CodeAgentLoop {
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
-          maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && ctx.isSubagent && !ctx.longWrite),
+          maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
           // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
           // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
           ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),
