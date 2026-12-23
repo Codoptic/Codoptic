@@ -232,7 +232,7 @@ export class ToolExecutor implements ToolHost {
 
   private async executeCall(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
     try {
-      const modeBlock = blockedByMode(call.name, ctx.permissionMode);
+      const modeBlock = blockedByMode(call.name, ctx.permissionMode, ctx.review !== undefined);
       if (modeBlock) return { content: modeBlock, isError: true, recoverable: true };
       // A helper runs only the tools its role was given (audit M1, T-S4). The model is told the same list.
       if (ctx.allowedToolNames && !ctx.allowedToolNames.has(call.name))

@@ -39,9 +39,17 @@ import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
 import { filterCommands, slashQuery } from '@/lib/code-space/client/slashPicker';
+import Link from 'next/link';
+import { useDiagramStore } from '@/lib/state/store';
+import { parseReviewCommand, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
+import { startReview } from '@/components/runs/runsApi';
+import { getApiKey } from './workspace/helpers';
+import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'skill' };
+
+const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR]', origin: 'skill' };
 
 export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
@@ -428,6 +436,7 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const [prompt, setPrompt] = useState('');
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
+  const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
   const [dismissedSlashPrompt, setDismissedSlashPrompt] = useState<string | null>(null);
   const slashRootRequested = useRef<string | null>(null);
@@ -444,7 +453,7 @@ export function AgentPanel({
     if (slashRootRequested.current === projectRootPath) return;
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
-      if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, ...outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name)] });
+      if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, ...outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name)] });
     });
   }, [prompt, projectRootPath]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -535,10 +544,35 @@ export function AgentPanel({
       });
   };
 
+  // A review runs beside the conversation, so it can start while the agent is working.
+  const runReview = async (source: ReviewRequest, root: string) => {
+    setPrompt('');
+    setPromptMentions([]);
+    setReviewNotice({ text: 'Starting the review…' });
+    const { provider } = useDiagramStore.getState();
+    const started = await startReview({
+      projectRoot: root,
+      projectName: root.split('/').filter(Boolean).pop() ?? root,
+      source,
+      model: {
+        providerId: provider.provider,
+        model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider),
+        apiKey: provider.apiKey || getApiKey(provider.provider) || undefined,
+        endpoint: provider.endpoint?.trim() || undefined,
+      },
+    });
+    setReviewNotice(started.ok ? { text: 'The review is running.', done: true } : { text: started.error });
+  };
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const value = prompt.trim();
     if (!value) return;
+    const review = parseReviewCommand(value);
+    if (review && projectRootPath) {
+      void runReview(review, projectRootPath);
+      return;
+    }
     if (isRunning && onSteer) {
       sendSteer(value, promptMentions);
       return;
@@ -909,6 +943,13 @@ export function AgentPanel({
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" />
       <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>
+      {reviewNotice && (
+        <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-[#242424] bg-[#0d1117] px-3 py-2 text-[13px] text-ink-200">
+          <span className="min-w-0 flex-1">{reviewNotice.text}</span>
+          {reviewNotice.done && <Link href="/runs" className="text-accent underline underline-offset-4">Open Runs</Link>}
+          <button type="button" className="min-h-6 px-1 text-ink-400 hover:text-ink-100" onClick={() => setReviewNotice(null)}>Dismiss</button>
+        </p>
+      )}
       <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-[#242424] bg-[#0d1117] p-2">
         {showSlashPicker ? (
           <SlashCommandPicker

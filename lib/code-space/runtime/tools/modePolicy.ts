@@ -13,8 +13,11 @@ const ASK_ALLOWED = new Set(ASK_MODE_TOOL_SPECS.map((spec) => spec.name));
 
 export type PermissionMode = 'ask' | 'plan' | 'code' | undefined;
 
-export function blockedByMode(toolName: string, mode: PermissionMode): string | null {
-  if (mode === 'ask' && !ASK_ALLOWED.has(toolName)) {
+/** The tools a code reviewer or its checker answers with. They record a finding in memory and touch nothing. */
+const REVIEW_ANSWERS = new Set(['report_findings', 'rule_on_findings']);
+
+export function blockedByMode(toolName: string, mode: PermissionMode, reviewer = false): string | null {
+  if (mode === 'ask' && !ASK_ALLOWED.has(toolName) && !(reviewer && REVIEW_ANSWERS.has(toolName))) {
     return `${toolName} is not available in Ask mode (read-only). Answer from what you can read, or tell the user to switch to Code mode.`;
   }
   if (mode === 'plan') {

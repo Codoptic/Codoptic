@@ -1,3 +1,4 @@
+import { blockedByMode } from '../tools/modePolicy';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -128,5 +129,15 @@ describe('the reviewers\' tools', () => {
     expect(ruleOnFindings(call('rule_on_findings', { rulings: [{ finding: 1, real: 'perhaps' }] }), target).isError).toBe(true);
     ruleOnFindings(call('rule_on_findings', { rulings: [{ finding: 1, real: false, reason: 'r' }] }), target);
     expect(target.review!.rulings).toEqual([{ finding: 1, real: false, reason: 'r' }]);
+  });
+});
+
+describe("a reviewer's answer tools", () => {
+  it('are not refused by the read-only mode a reviewer runs in', () => {
+    // A live review once failed with no answers at all: every report_findings call was refused as an Ask mode tool.
+    expect(blockedByMode('report_findings', 'ask', true)).toBeNull();
+    expect(blockedByMode('rule_on_findings', 'ask', true)).toBeNull();
+    expect(blockedByMode('edit_file', 'ask', true)).toContain('Ask mode');
+    expect(blockedByMode('report_findings', 'ask')).toContain('Ask mode');
   });
 });
