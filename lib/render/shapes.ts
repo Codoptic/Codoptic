@@ -245,6 +245,10 @@ export function shapeSize(node: IRNode): { width: number; height: number } {
   const label = node.label ?? node.name;
   const base = nodeSize(label);
   const text = nodeLabelLayout(label);
+  // What actually sits in a centred shape: the icon and the label. Shapes that cut into their box are sized from
+  // this, not from the rectangle's minimum width, which would make them far larger than their words.
+  const contentW = ICON_SIZE + 6 + text.textWidth;
+  const contentH = Math.max(ICON_SIZE, text.textHeight);
   switch (node.shape) {
     case 'cylinder':
       return { width: base.width, height: base.height + 10 };
@@ -253,9 +257,10 @@ export function shapeSize(node: IRNode): { width: number; height: number } {
     case 'document':
       return { width: base.width, height: base.height + 10 };
     case 'diamond':
-      return { width: Math.ceil(base.width * 1.9), height: Math.ceil(base.height * 1.9) };
+      // A w by h block fits a rhombus when w/W + h/H <= 1, so twice each side fits with no spare corners.
+      return { width: Math.max(110, Math.ceil(contentW * 2) + 8), height: Math.max(64, Math.ceil(contentH * 2) + 12) };
     case 'circle': {
-      const d = Math.max(64, Math.ceil(Math.hypot(base.width, base.height) * 0.8));
+      const d = Math.max(72, Math.ceil(Math.hypot(contentW, contentH)) + 20);
       return { width: d, height: d };
     }
     case 'hexagon':

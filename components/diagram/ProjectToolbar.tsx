@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Clipboard, FolderOpen, GitBranch, Save, FileJson } from 'lucide-react';
 import { ProjectDialog } from './ProjectDialog';
 import { VersionsDialog } from './VersionsDialog';
@@ -52,6 +52,13 @@ export function ProjectToolbar({ onCopyPng }: ProjectToolbarProps) {
 
   const report = useCallback((text: string, tone: Tone) => setStatus({ text, tone }), []);
 
+  // The notice floats over the canvas, so a success clears itself. An error stays until the next action.
+  useEffect(() => {
+    if (status?.tone !== 'info') return;
+    const timer = window.setTimeout(() => setStatus(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
   const save = async () => {
     setBusy(true);
     try {
@@ -89,7 +96,7 @@ export function ProjectToolbar({ onCopyPng }: ProjectToolbarProps) {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2" aria-label="Project actions" role="toolbar">
+    <div className="relative flex flex-wrap items-center gap-2" aria-label="Project actions" role="toolbar">
       <button type="button" className={buttonQuiet} onClick={() => setProjectsOpen(true)} aria-haspopup="dialog">
         <FolderOpen size={15} aria-hidden="true" />
         Projects
@@ -114,7 +121,9 @@ export function ProjectToolbar({ onCopyPng }: ProjectToolbarProps) {
         role="status"
         aria-live="polite"
         title={status?.text}
-        className={`max-w-[280px] truncate text-[13px] ${status?.tone === 'error' ? 'text-accent-warm' : 'text-ink-400'}`}
+        className={`absolute right-0 top-full z-30 mt-3 max-w-[360px] truncate rounded-lg border border-accent/15 bg-black px-3 py-1.5 text-[13px] ${
+          status ? '' : 'sr-only'
+        } ${status?.tone === 'error' ? 'text-accent-warm' : 'text-ink-300'}`}
       >
         {status?.text ?? ''}
       </p>

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { compile } from '../../dsl/compiler';
 import { layout } from '../../layout/elk';
 import { NODE_SHAPES, type NodeShape } from '../../ir/types';
-import { containsPoint, fitEdgeEnd, fitRoutedEdge, nodeMarkup, shapeSize } from '../shapes';
+import { containsPoint, fitEdgeEnd, fitRoutedEdge, ICON_SIZE, nodeMarkup, shapeSize } from '../shapes';
+import { nodeLabelLayout } from '../../layout/measure';
 import { paletteFor } from '../theme';
 import { renderSvg } from '../svgString';
 import { edgeEndStyle, UML_INHERIT_ID } from '../markers';
@@ -87,13 +88,26 @@ describe('edge ends meet the outline', () => {
 });
 
 describe('sizing and label placement', () => {
-  it('gives a diamond or circle more room than the label alone needs', () => {
-    const plain = compile('Label [shape: rect]').nodes[0]!;
-    const diamond = compile('Label [shape: diamond]').nodes[0]!;
-    const circle = compile('Label [shape: circle]').nodes[0]!;
-    const rectSize = shapeSize(plain);
-    expect(shapeSize(diamond).width).toBeGreaterThan(rectSize.width);
-    expect(shapeSize(circle).width).toBe(shapeSize(circle).height);
+  it('sizes a diamond and a circle so the icon and label fit inside the outline', () => {
+    for (const shape of ['diamond', 'circle'] as const) {
+      for (const label of ['A', 'Valid', 'Is the request valid and signed?']) {
+        const node = compile(`"${label}" [shape: ${shape}]`).nodes[0]!;
+        const { width, height } = shapeSize(node);
+        const layout = nodeLabelLayout(label);
+        const w = ICON_SIZE + 6 + layout.textWidth;
+        const h = Math.max(ICON_SIZE, layout.textHeight);
+        const box = { x: 0, y: 0, width, height };
+        for (const [x, y] of [[-w / 2, -h / 2], [w / 2, -h / 2], [-w / 2, h / 2], [w / 2, h / 2]]) {
+          expect(containsPoint(shape, box, { x: width / 2 + x!, y: height / 2 + y! })).toBe(true);
+        }
+        if (shape === 'circle') expect(width).toBe(height);
+      }
+    }
+  });
+
+  it('does not blow a short label up into a huge shape', () => {
+    expect(shapeSize(compile('Start [shape: circle]').nodes[0]!).width).toBeLessThan(110);
+    expect(shapeSize(compile('Valid [shape: diamond]').nodes[0]!).width).toBeLessThan(160);
   });
 
   it('sizes a class box to its longest member and its member count', () => {
