@@ -1,4 +1,5 @@
 import type { Diagram } from '../ir/types';
+import { layoutSequence } from './sequenceLayout';
 import { layout, terminateElkWorker, type LayoutOptions, type LayoutResult } from './elk';
 import { cacheGet, cacheSet, diagramHash } from './layoutCache';
 import { layoutWithGraphviz, prewarmGraphvizWasm, terminateGraphvizWorker } from './graphviz';
@@ -64,6 +65,8 @@ export async function runLayout(
   opts?: LayoutOptions,
   control: LayoutRunControl = {},
 ): Promise<LayoutResult> {
+  // A sequence diagram has its own layout whatever strategy is asked for.
+  if (diagram.sequence) return layoutSequence(diagram);
   const resolvedOpts = resolveOpts(diagram, strategy, opts);
   const thresholds = getEffectiveThresholds();
   const { score: complexity } = diagramComplexity(diagram);

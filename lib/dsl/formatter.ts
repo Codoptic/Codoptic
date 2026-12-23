@@ -28,7 +28,7 @@ function fmtLabel(text: string): string {
 }
 
 function edgeProps(e: IREdge): string {
-  const entries = [e.color ? `color: ${e.color}` : '', e.style ? `style: ${e.style}` : ''].filter(Boolean);
+  const entries = [e.color ? `color: ${e.color}` : '', e.style ? `style: ${e.style}` : '', e.relation ? `relation: ${e.relation}` : ''].filter(Boolean);
   return entries.length ? ` [${entries.join(', ')}]` : '';
 }
 
@@ -47,6 +47,8 @@ function nodeProps(n: IRNode): string {
   if (n.height) entries.push(['height', n.height]);
   if (n.shape) entries.push(['shape', n.shape]);
   if (n.note) entries.push(['note', n.note]);
+  for (const field of n.fields ?? []) entries.push(['field', field]);
+  for (const method of n.methods ?? []) entries.push(['method', method]);
   if (!entries.length) return '';
   return ` [${entries.map(([k, v]) => `${k}: ${fmtPropValue(v)}`).join(', ')}]`;
 }
@@ -79,7 +81,41 @@ function edgeOp(e: IREdge): string {
   }
 }
 
+/** A sequence diagram: its header, participants, then every message, note and frame in the order written. */
+function formatSequence(diagram: Diagram): string {
+  const seq = diagram.sequence!;
+  const nodesById = new Map(diagram.nodes.map((n) => [n.id, n]));
+  const name = (id: string) => formatDslText(nodesById.get(id)?.name ?? id);
+  const lines: string[] = ['diagram: sequence', ''];
+  for (const id of seq.participants) {
+    const node = nodesById.get(id);
+    if (node) lines.push(`${formatDslText(node.name)}${nodeProps(node)}`);
+  }
+  lines.push('');
+  for (const item of seq.items) {
+    if (item.type === 'message') {
+      const label = item.label ? `: ${fmtLabel(item.label)}` : '';
+      // Written so that the arrow reads the way the message runs (see the compiler's sequencePass).
+      const op = item.kind === 'async' ? '=>' : item.kind === 'reply' ? '--' : '>';
+      const [src, tgt] = item.kind === 'reply' ? [item.to, item.from] : [item.from, item.to];
+      lines.push(`${name(src)} ${op} ${name(tgt)}${label}`);
+    } else if (item.type === 'note') {
+      const over = item.over.map((id) => name(id)).join(', ');
+      const where = item.side === 'over' ? `over ${over}` : `${item.side} of ${over}`;
+      lines.push(`note ${where}${item.text ? `: ${fmtLabel(item.text)}` : ''}`);
+    } else if (item.type === 'frame-start') {
+      lines.push(`${item.keyword}${item.label ? ` ${item.label}` : ''}`);
+    } else if (item.type === 'frame-else') {
+      lines.push(`else${item.label ? ` ${item.label}` : ''}`);
+    } else {
+      lines.push('end');
+    }
+  }
+  return lines.join('\n');
+}
+
 export function formatDiagram(diagram: Diagram): string {
+  if (diagram.sequence) return formatSequence(diagram);
   const lines: string[] = [];
   const nodesById = new Map(diagram.nodes.map((n) => [n.id, n]));
   const groupsById = new Map(diagram.groups.map((g) => [g.id, g]));

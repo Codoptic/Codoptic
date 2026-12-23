@@ -47,10 +47,51 @@ export interface CommentNode {
   span: SrcSpan;
 }
 
-export type Statement = NodeDecl | GroupDecl | EdgeDecl | CommentNode;
+/** Sequence diagrams only: `note over A, B: text`, `note left of A: text` or `note right of A: text`. */
+export interface NoteDecl {
+  type: 'note';
+  side: 'over' | 'left' | 'right';
+  over: string[];
+  overSpans: SrcSpan[];
+  text: string | null;
+  span: SrcSpan;
+}
+
+/** Sequence diagrams only: the opening line of a frame such as `alt [cond]`, `opt`, `loop Retry`. */
+export interface FrameDecl {
+  type: 'frame';
+  keyword: string;
+  label: string;
+  span: SrcSpan;
+}
+
+/** Sequence diagrams only: `else` inside an alt frame. */
+export interface FrameElseDecl {
+  type: 'else';
+  label: string;
+  span: SrcSpan;
+}
+
+/** Sequence diagrams only: `end` closing a frame. */
+export interface FrameEndDecl {
+  type: 'end';
+  span: SrcSpan;
+}
+
+export type Statement =
+  | NodeDecl
+  | GroupDecl
+  | EdgeDecl
+  | CommentNode
+  | NoteDecl
+  | FrameDecl
+  | FrameElseDecl
+  | FrameEndDecl;
 
 export interface Program {
   statements: Statement[];
+  /** Set by a `diagram: sequence` line before the first statement. */
+  kind?: 'sequence';
 }
 
 export function spanOf(t: Token): SrcSpan {

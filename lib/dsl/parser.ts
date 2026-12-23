@@ -23,6 +23,10 @@ import {
   type NodeDecl,
   type GroupDecl,
   type EdgeDecl,
+  type NoteDecl,
+  type FrameDecl,
+  type FrameElseDecl,
+  type FrameEndDecl,
   type PropList,
   type PropValue,
   type SrcSpan,
@@ -38,12 +42,30 @@ class ParseError extends Error {
 /** Deeper nesting than any diagram can show; each level is a level of recursion here and in the compiler. */
 const MAX_GROUP_DEPTH = 64;
 
+const NOTE_LINE = /^note\s+(over|left\s+of|right\s+of)\s+(.+)$/i;
+const FRAME_LINE = /^(alt|opt|loop|par|break|critical)(?:\s+(.*))?$/i;
+const ELSE_LINE = /^else(?:\s+(.*))?$/i;
+
 class Parser {
   private idx = 0;
   private depth = 0;
+  /** Set by `diagram: sequence`. Only then are notes and frames read; every other source parses as before. */
+  private sequence = false;
   public diagnostics: Diagnostic[] = [];
 
   constructor(private tokens: Token[], private lines: string[]) {}
+
+  /** `diagram: sequence` as the first statement (comments and blank lines may come before it). */
+  private readSequenceDirective(): boolean {
+    let n = 0;
+    while (this.tokens[n] && (this.tokens[n]!.kind === 'NEWLINE' || this.tokens[n]!.kind === 'COMMENT')) n++;
+    const [a, b, c] = [this.tokens[n], this.tokens[n + 1], this.tokens[n + 2]];
+    if (a?.kind === 'IDENT' && a.value === 'diagram' && b?.kind === 'COLON' && c?.kind === 'IDENT' && c.value === 'sequence') {
+      this.idx = n + 3;
+      return true;
+    }
+    return false;
+  }
 
   private peek(offset = 0): Token {
     return this.tokens[this.idx + offset] ?? this.tokens[this.tokens.length - 1]!;
@@ -72,6 +94,8 @@ class Parser {
 
   parse(): Program {
     const statements: Statement[] = [];
+    const directive = this.readSequenceDirective();
+    this.sequence = directive;
 
     while (this.peek().kind !== 'EOF') {
       const t = this.peek();
@@ -114,7 +138,7 @@ class Parser {
       }
     }
 
-    return { statements };
+    return directive ? { statements, kind: 'sequence' } : { statements };
   }
 
   private recoverToNextStatement(): void {
@@ -146,8 +170,77 @@ class Parser {
       return this.parseEdge();
     }
 
+    if (this.sequence) {
+      const special = this.parseSequenceLine(first, this.tokens[this.idx + 1]);
+      if (special) return special;
+    }
+
     // Otherwise it's a node or group declaration.
     return this.parseDeclaration();
+  }
+
+  /**
+   * Notes, frames and `else`/`end` lines of a sequence diagram. Each is a whole line: the keyword is the start of the
+   * identifier token, and the rest of that token is its text. A line that opens a property list or a group is a
+   * declaration, so a participant named `Loop` still declares one.
+   */
+  private parseSequenceLine(first: Token, after: Token | undefined): NoteDecl | FrameDecl | FrameElseDecl | FrameEndDecl | null {
+    const value = first.value.trim();
+    const endsLine = !after || after.kind === 'NEWLINE' || after.kind === 'EOF' || after.kind === 'COLON' || after.kind === 'COMMA';
+    if (!endsLine) return null;
+    const span = spanOf(first);
+
+    const note = NOTE_LINE.exec(value);
+    if (note) {
+      this.consume();
+      const keyword = note[1]!.toLowerCase().replace(/\s+/g, ' ');
+      const side = keyword === 'left of' ? 'left' : keyword === 'right of' ? 'right' : 'over';
+      const over = [note[2]!.trim()];
+      const overSpans: SrcSpan[] = [span];
+      while (this.peek().kind === 'COMMA') {
+        this.consume();
+        const name = this.peek();
+        if (name.kind !== 'IDENT') break;
+        this.consume();
+        over.push(name.value.trim());
+        overSpans.push(spanOf(name));
+      }
+      let text: string | null = null;
+      if (this.peek().kind === 'COLON') {
+        this.consume();
+        text = this.parseLabel();
+      }
+      return { type: 'note', side, over, overSpans, text, span };
+    }
+
+    if (value.toLowerCase() === 'end') {
+      this.consume();
+      return { type: 'end', span };
+    }
+
+    const else_ = ELSE_LINE.exec(value);
+    if (else_) {
+      this.consume();
+      let label = (else_[1] ?? '').trim();
+      if (this.peek().kind === 'COLON') {
+        this.consume();
+        label = this.parseLabel() ?? '';
+      }
+      return { type: 'else', label, span };
+    }
+
+    const frame = FRAME_LINE.exec(value);
+    if (frame) {
+      this.consume();
+      let label = (frame[2] ?? '').trim();
+      if (this.peek().kind === 'COLON') {
+        this.consume();
+        label = this.parseLabel() ?? '';
+      }
+      return { type: 'frame', keyword: frame[1]!.toLowerCase(), label, span };
+    }
+
+    return null;
   }
 
   private parseDeclaration(): NodeDecl | GroupDecl {
@@ -252,6 +345,15 @@ class Parser {
       });
     }
     const tgt = this.consume();
+    if (this.sequence && op === '<>') {
+      this.diagnostics.push({
+        message: 'A sequence message has one direction: use > (call), => (async), -- (reply) or < (call pointing left)',
+        line: opTok.line,
+        column: opTok.col,
+        length: opTok.length,
+        severity: 'warning',
+      });
+    }
 
     let label: string | null = null;
     if (this.peek().kind === 'COLON') {

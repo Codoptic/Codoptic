@@ -49,8 +49,8 @@ const KIND_GUIDE: Record<DiagramKind, string> = {
   architecture: 'the main components (apps, services, modules, stores, external services) grouped by subsystem, and how requests and data move between them',
   'data-flow': 'where data enters, every place it is transformed or stored, and where it leaves, with each edge labelled by the data it carries',
   deployment: 'what runs where (processes, containers, hosted services, databases, queues) and how they connect at runtime',
-  class: 'the main types and classes grouped by module, with edges for inheritance, composition and use',
-  sequence: 'one representative request end to end, as components connected in call order, with edges labelled by numbered steps ("1 login", "2 verify token")',
+  class: 'the main types and classes grouped by module, each as a class box (shape: class) listing its key fields and methods, with UML relation edges for inheritance, implementation, composition, aggregation and use',
+  sequence: 'one representative request end to end, starting with diagram: sequence, participants declared once, then the messages in call order with labels that say what is sent (for example "POST /login"), and a note or alt frame where the flow branches',
 };
 
 export function diagramSystemAddendum(): string {
@@ -63,6 +63,9 @@ export function diagramSystemAddendum(): string {
     '- An edge: `Source > Target: label`, with spaces around the operator. Operators: `>` forward, `<` backward, `<>` both, `--` loose or optional, `=>` main path.',
     '- Names are unique across the whole diagram and are what edges refer to. Put a name or value that holds `[ ] { } : ,` in double quotes: `[note: "reads orders, writes totals"]`.',
     `- Colours: orange, green, yellow, amber, coral, teal, slate, indigo, blue, purple, lime, sky, red, pink, gray.`,
+    '- Shapes: Name [shape: cylinder] for a database, actor for a person, queue, document, cloud, diamond for a decision, hexagon, circle, rounded; the default rect needs no shape. An unknown shape is an error.',
+    '- Class box: Name [shape: class, field: "- id: int", method: "+ save(): void"], one field: or method: per member, in order. Relation edges: Dog > Animal [relation: inheritance], also implementation, composition, aggregation, dependency.',
+    '- Sequence diagram: the first line is diagram: sequence. Messages are edges in the order written: A > B: call, A => B: async, A -- B: result (B replies to A), A > A: self step. Notes: note over A, B: text. Frames: alt [condition], else, loop [every 5s], opt, each closed by end.',
     `- Icons: ${knownIconNames().join(', ')}.`,
     '',
     'Rules for a useful diagram:',
