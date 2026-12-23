@@ -184,6 +184,17 @@ const OVERFLOW_SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
 
 const EDIT_TOOLS = new Set(['edit_file', 'create_files', 'apply_patch']);
 
+/** Output tokens beyond what a turn shows (text and tool inputs) at which its thinking is taken to be running away. */
+export const HIDDEN_THINKING_LIMIT = 6_000;
+
+/** The completion tokens of `turn` that are in neither its text nor its tool calls, by a generous four characters a token. */
+export function hiddenTokens(turn: AssistantTurn): number {
+  const spent = turn.usage?.completionTokens;
+  if (!spent) return 0;
+  const shown = turn.text.length + turn.toolCalls.reduce((total, call) => total + JSON.stringify(call.input ?? {}).length, 0);
+  return Math.max(0, spent - Math.ceil(shown / 4));
+}
+
 /** Pictures kept in the thread at once. */
 const MAX_IMAGES_IN_THREAD = 3;
 
@@ -723,7 +734,11 @@ export class CodeAgentLoop {
           // A reply that ran into the gateway deadline (not one the person or a steer cut short, which returned above
           // or aborted the signal) halves the next reply's budget.
           const deadlineMs = REPLY_DEADLINE_MS[opts.session.id];
-          if (deadlineMs && !turnSignal.aborted && Date.now() - attemptStartedAt >= deadlineMs * 0.9) this.deadlineScale = Math.max(0.25, this.deadlineScale / 2);
+          if (deadlineMs && !turnSignal.aborted && Date.now() - attemptStartedAt >= deadlineMs * 0.9) {
+            this.deadlineScale = Math.max(0.25, this.deadlineScale / 2);
+            // A reply lost whole to the deadline is the dearer form of the same thing.
+            if (ctx.thinking !== 'off') await this.stopThinking(ctx);
+          }
           if (!isReduciblePromptError(err)) {
             const waitMs = transientTurnWait(err, this.transientTurnRetries);
             if (waitMs === undefined || turnSignal.aborted) throw err;
@@ -818,6 +833,9 @@ export class CodeAgentLoop {
         }
       }
 
+      // A turn that spent thousands of tokens nobody sees is a model thinking itself out of time: re-bench cmp1's rebuilds
+      // had turns of 175 to 763 s that ended in one file read. Thinking goes off for the rest of the run.
+      if (!longWriteTurn && ctx.thinking !== 'off' && hiddenTokens(turn) > HIDDEN_THINKING_LIMIT) await this.stopThinking(ctx);
       if (longWriteTurn) continue;
       if (turn.stopReason !== 'max_tokens') {
         this.outputEscalations = 0;
@@ -1093,6 +1111,14 @@ export class CodeAgentLoop {
     notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
   }
 
+  private async stopThinking(ctx: CodeAgentContext): Promise<void> {
+    ctx.thinking = 'off';
+    await ctx.emit({
+      type: 'agent_status',
+      status: { id: `status:${ctx.runId}:thinking-off`, title: 'Hidden thinking was costing minutes a turn; it is off for the rest of this run.', phase: 'model_turn', status: 'warning', createdAt: Date.now() },
+    });
+  }
+
   private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal): Promise<AssistantTurn> {
     let finalTurn: AssistantTurn | null = null;
     let streamedText = '';
@@ -1107,7 +1133,7 @@ export class CodeAgentLoop {
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
-          maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !ctx.longWrite),
+          maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && ctx.isSubagent && !ctx.longWrite),
           // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
           // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
           ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),

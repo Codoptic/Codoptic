@@ -18,6 +18,7 @@ import { ToolExecutor } from '../toolExecutor';
 import { mayHandToWriters } from '../tools/editTools';
 import { waitsFor, WriterSlots } from '../writerSchedule';
 import { factCheckBudgetMs } from '../cleanCritic';
+import { HIDDEN_THINKING_LIMIT, hiddenTokens } from '../codeAgentLoop';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -459,5 +460,26 @@ describe('the documentation fact-check budget (re-bench cmp1: 25 minutes of chec
     expect(factCheckBudgetMs({})).toBe(480_000);
     expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: '1000' })).toBe(1000);
     expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: 'soon' })).toBe(480_000);
+  });
+});
+
+describe('a main turn that thinks itself out of time (re-bench cmp1: 763 s for one file read)', () => {
+  const big = { promptTokens: 60_000, completionTokens: 12_071 };
+  it('counts only the tokens that show nowhere', () => {
+    expect(hiddenTokens(turn({ usage: big, text: 'x'.repeat(200) }))).toBeGreaterThan(HIDDEN_THINKING_LIMIT);
+    expect(hiddenTokens(turn({ usage: big, toolCalls: [{ id: 'a', name: 'create_files', input: { content: 'y'.repeat(48_000) } }] }))).toBeLessThan(200);
+    expect(hiddenTokens(turn({}))).toBe(0);
+  });
+  it('switches thinking off for the turns after it', async () => {
+    const thinking: Array<string | undefined> = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      thinking.push((args[3] as { thinking?: string } | undefined)?.thinking);
+      return thinking.length === 1
+        ? turn({ usage: big, toolCalls: [{ id: 'r', name: 'list_files', input: { path: '.' } }] })
+        : turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'freerouter', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'explorer', task: 'look' });
+    expect(thinking.slice(0, 2)).toEqual([undefined, 'off']);
   });
 });
