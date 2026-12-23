@@ -278,7 +278,6 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
             required: ['path', 'content', 'reason'],
           },
         },
-        complete: { type: 'boolean', description: 'True when this list holds every new file the request still needs. Files listed together are written at the same time.' },
       },
       required: ['files'],
     },

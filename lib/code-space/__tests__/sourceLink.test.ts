@@ -15,9 +15,9 @@ describe('codeSpaceSourceHref and readCodeSpaceSourceTarget', () => {
     expect(readCodeSpaceSourceTarget(href.slice('/code'.length))).toEqual({ root: '/r', file: 'a.ts', line: null });
   });
 
-  it('refuses a link without a root or a file, and a line that is not a positive whole number', () => {
+  it('refuses a link without a root, opens the project for one without a file, and a line that is not a positive whole number', () => {
     expect(readCodeSpaceSourceTarget('?file=a.ts')).toBeNull();
-    expect(readCodeSpaceSourceTarget('?root=%2Fr')).toBeNull();
+    expect(readCodeSpaceSourceTarget('?root=%2Fr')).toEqual({ root: '/r', file: '', line: null });
     expect(readCodeSpaceSourceTarget('?root=%2Fr&file=a.ts&line=-3')?.line).toBeNull();
     expect(readCodeSpaceSourceTarget('?root=%2Fr&file=a.ts&line=abc')?.line).toBeNull();
   });

@@ -1,4 +1,5 @@
 import { isTestPath } from '../completionEvidence';
+import { planBuildList } from '../buildList';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { reportUndeliveredSteerBeforeEnd } from '../steerQueue';
@@ -622,6 +623,7 @@ export async function resumeValidation(
   const loopOptions = resumeLoopOptions({ session, budget, signal, spend: ctx.spendMeter, root, sessionId: record.sessionId });
   const subagentRunner = new SubagentRunner(ctx, session, projectId);
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
+  ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   loop.seed(

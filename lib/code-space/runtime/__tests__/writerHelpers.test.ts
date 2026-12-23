@@ -156,7 +156,7 @@ describe('spawn_subagent for an implementer', () => {
 });
 
 describe('create_files with several new files whose text follows (re-bench sysC4: the main agent listed the whole build)', () => {
-  const listed = (paths: string[]) => ({ id: 'cf', name: 'create_files', input: { complete: true, files: paths.map((p) => ({ path: p, reason: `the ${p} module` })) } });
+  const listed = (paths: string[]) => ({ id: 'cf', name: 'create_files', input: { files: paths.map((p) => ({ path: p, reason: `the ${p} module` })) } });
 
   function withWriters(writes = true) {
     const requests: Array<{ role: string; task: string; ownedFiles?: string[] }> = [];
@@ -183,7 +183,7 @@ describe('create_files with several new files whose text follows (re-bench sysC4
       now -= 1;
       return result;
     };
-    const call = { id: 'cf', name: 'create_files', input: { complete: true, files: [{ path: 'c.js', reason: 'the c module', uses: ['a.js', './b.js', 'elsewhere.js'] }, { path: 'a.js', reason: 'the a module' }, { path: 'b.js', reason: 'the b module' }] } };
+    const call = { id: 'cf', name: 'create_files', input: { files: [{ path: 'c.js', reason: 'the c module', uses: ['a.js', './b.js', 'elsewhere.js'] }, { path: 'a.js', reason: 'the a module' }, { path: 'b.js', reason: 'the b module' }] } };
     const result = await new ToolExecutor().execute(call, ctx);
     expect(most).toBe(2);
     expect(requests.map((request) => request.ownedFiles)).toEqual([['a.js'], ['b.js'], ['c.js']]);
@@ -199,20 +199,26 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     expect(ctx.longWrite).toBeUndefined();
   });
 
-  it('asks once for the whole list before its first writers start, and never when file text came with it (re-bench sysC10)', async () => {
+  it('lists the whole build itself before its first writers start, keeping the text that was sent (re-bench sysC10, sysC11)', async () => {
     const { ctx, requests } = withWriters();
-    const partial = { id: 'cf', name: 'create_files', input: { files: listed(['a.js', 'b.js', 'c.js']).input.files } };
-    const asked = await new ToolExecutor().execute(partial, ctx);
-    expect(asked.isError).toBe(false);
-    expect(asked.content).toMatch(/Nothing is written yet[\s\S]*every new file the request still needs[\s\S]*complete: true/);
-    expect(requests).toHaveLength(0);
-    await new ToolExecutor().execute(partial, ctx);
-    expect(requests).toHaveLength(3);
+    const planned: string[][] = [];
+    ctx.planBuildList = async (started) => {
+      planned.push(started.map((file) => file.path));
+      return ['c.js', 'd.js', 'a.js'].map((file) => ({ path: file, reason: `the ${file} module`, uses: [] }));
+    };
+    const files = [{ path: 'a.js', reason: 'x' }, { path: 'b.js', reason: 'y' }, { path: 'e.js', reason: 'z', content: 'module.exports = 1;\n' }];
+    await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files } }, ctx);
+    expect(planned).toEqual([['a.js', 'b.js', 'e.js']]);
+    expect(requests.map((request) => request.ownedFiles![0]).sort()).toEqual(['a.js', 'b.js', 'c.js', 'd.js', 'e.js']);
+    await new ToolExecutor().execute({ id: 'cf2', name: 'create_files', input: { files: [{ path: 'f.js', reason: 'later' }] } }, ctx);
+    expect(planned).toHaveLength(1);
+  });
 
-    const withText = withWriters();
-    const files = ['d.js', 'e.js', 'f.js'].map((file) => ({ path: file, reason: 'x', content: 'module.exports = 1;\n' }));
-    await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files } }, withText.ctx);
-    expect(withText.requests).toHaveLength(3);
+  it('goes on with the listed files when the list call fails', async () => {
+    const { ctx, requests } = withWriters();
+    ctx.planBuildList = async () => { throw new Error('upstream'); };
+    await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), ctx);
+    expect(requests).toHaveLength(3);
   });
 
   it('keeps the other files when one writer throws', async () => {

@@ -1,4 +1,5 @@
 import { safeReadTextFile } from '../repoMap';
+import { planBuildList } from '../buildList';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
 import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
@@ -362,6 +363,7 @@ async function runCode(
   ctx.customAgents = customAgents;
   const subagentRunner = new SubagentRunner(ctx, session, request.projectName);
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
+  ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {
     const graph = { runId, profile: scaleProfile, packages, createdAt: Date.now(), limits };
     const persisted = await host.coworking.persistGraph(coworkingRun, graph);

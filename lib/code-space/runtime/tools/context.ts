@@ -103,8 +103,10 @@ export interface CodeAgentContext {
   review?: ReviewReport;
   /** Hashes of the contents create_files has written to each file this run, oldest first (the last 20). */
   writtenVersions?: Map<string, string[]>;
-  /** The run was asked once, before its first writers started, to list every new file it still needs. */
-  buildListAsked?: boolean;
+  /** The whole build was listed once, before the run's first writers started. */
+  buildListed?: boolean;
+  /** Asks a model, in a call of its own, for every file the build still needs (buildList.ts). */
+  planBuildList?: (started: import('../buildList').BuildFile[]) => Promise<import('../buildList').BuildFile[]>;
   root: string;
   /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
   shellCwd?: string;

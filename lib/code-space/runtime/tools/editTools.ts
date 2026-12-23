@@ -915,18 +915,23 @@ export async function createFiles(
   const newDelegated: typeof files = [];
   for (const file of candidates) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
   if (newDelegated.length && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN) {
-    const writtenNow = files.filter((file) => !newDelegated.includes(file) || !file.textFollows);
-    // Writers work at the same time only on files listed together. In re-bench sysC10 the main agent listed one file, then
-    // three, and had 3 of about 20 written after 18 minutes. Asked once a run, and only when no file text would be lost.
-    if (!ctx.buildListAsked && !writtenNow.length && call.input.complete !== true && call.input.complete !== 'true') {
-      ctx.buildListAsked = true;
-      return {
-        content: `Nothing is written yet. Each new file from here goes to its own writer, and files listed in one call are written at the same time, so a list in several calls takes several times as long. Send create_files again with every new file the request still needs, from the spec or plan you have (path and reason for each), and complete: true. If ${newDelegated.length === 1 ? 'this file is' : `these ${newDelegated.length} files are`} all of them, send the same list with complete: true.`,
-        isError: false,
-        recoverable: true,
-      };
+    // Writers work at the same time only on files listed together, so the whole build is listed before the first start.
+    if (!ctx.buildListed && ctx.planBuildList) {
+      ctx.buildListed = true;
+      const planned = await ctx.planBuildList(newDelegated.map((file) => ({ path: file.path, reason: file.reason, uses: file.uses }))).catch(() => []);
+      for (const found of planned) {
+        const listed = files.find((file) => file.path === found.path);
+        if (listed) {
+          if (!listed.uses.length) listed.uses = found.uses;
+          continue;
+        }
+        if (ctx.ledger.has(found.path) || ctx.proposedLedger.has(found.path) || (await safeReadTextFile(ctx.root, found.path)) != null) continue;
+        const added = { path: found.path, content: '', reason: found.reason, uses: found.uses, append: false, more: false, textFollows: true };
+        files.push(added);
+        newDelegated.push(added);
+      }
     }
-    ctx.buildListAsked = true;
+    const writtenNow = files.filter((file) => !newDelegated.includes(file) || !file.textFollows);
     let first: ToolExecutionResult | undefined;
     if (writtenNow.length) {
       const input = { ...call.input, files: writtenNow.map((file) => ({ path: file.path, reason: file.reason, ...(file.textFollows ? {} : { content: file.content }), ...(file.append ? { append: true } : {}), ...(file.more ? { more: true } : {}) })), [DIRECT_WRITE]: true };
