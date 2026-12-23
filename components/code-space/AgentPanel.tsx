@@ -12,6 +12,7 @@ import { AgentModeSelector } from './AgentModeSelector';
 import { ExecutionPolicySelector } from './ExecutionPolicySelector';
 import { ScaleProfileSelector } from './ScaleProfileSelector';
 import { MissionBoard } from './MissionBoard';
+import { RunHeader } from './RunHeader';
 import { SessionListSection } from './SessionListSection';
 import { FileMentionInput } from './FileMentionInput';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
@@ -38,6 +39,9 @@ import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
 import { filterCommands, slashQuery } from '@/lib/code-space/client/slashPicker';
+
+/** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
+const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'skill' };
 
 export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
@@ -440,7 +444,7 @@ export function AgentPanel({
     if (slashRootRequested.current === projectRootPath) return;
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
-      if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: outcome.commands });
+      if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, ...outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name)] });
     });
   }, [prompt, projectRootPath]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -788,6 +792,8 @@ export function AgentPanel({
           <Settings size={14} />
         </button>
       </div>
+
+      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} onStop={onCancelRun} /> : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div

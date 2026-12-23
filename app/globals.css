@@ -10,6 +10,14 @@
 
 
 :root {
+  /* Run line: the colours of the new design. The run header uses them first; the rest of the app follows. */
+  --rl-ground: #11131c;
+  --rl-text: #eceef6;
+  --rl-muted: #a3a9bd;
+  --rl-rule: #2f3446;
+  --rl-accent: #7d95ff;
+  --rl-edit: #ff8064;
+  --rl-test: #3fd0b8;
   --ink-950: 2 2 4;
   --ink-900: 7 7 10;
   --ink-850: 12 12 16;

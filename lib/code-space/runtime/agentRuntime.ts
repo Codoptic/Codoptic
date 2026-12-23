@@ -78,7 +78,8 @@ const RUN_END_EVENTS = new Set<AgentEventType>(['run.completed', 'run.failed', '
  * being started again after a server stop). A session with no goal, or one that ended, has none.
  */
 async function openGoal(request: AgentRuntimeRequest, root: string, runId: string, mode: string, resuming: boolean): Promise<GoalRecord | null> {
-  if (mode !== 'code' || !request.sessionId) return null;
+  // Proposed changes wait for the person, so the run cannot keep going by itself; the run says so.
+  if (mode !== 'code' || !request.sessionId || request.autonomy === 'suggest_only') return null;
   const asked = resuming ? null : goalFromRequest(request);
   if (asked) await createGoal({ ...asked, root, request });
   else {
@@ -258,6 +259,15 @@ export class AgentRuntime implements RuntimeHost {
       await emitRuntime('run.started', { projectName: request.projectName });
       goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
       if (goal) await emitRuntime('goal.updated', goalView(goal));
+      else if (mode === 'code' && request.autonomy === 'suggest_only' && goalFromRequest(request)) {
+        await emit({
+          type: 'agent_status',
+          status: {
+            id: `status:${runId}:goal-needs-auto`, title: 'The goal is not being checked: Confirm mode waits for you to accept each change. Switch to Auto and send it again to keep working until it is met.',
+            phase: 'setup', status: 'warning', createdAt: Date.now(),
+          },
+        });
+      }
       if (slash) await emitRuntime('command.expanded', { command: slash.command, origin: slash.origin, promptChars: slash.expanded.length });
       // Say what protects the shell, so nobody has to guess on a system where it cannot be applied.
       const sandbox = sandboxStatus();

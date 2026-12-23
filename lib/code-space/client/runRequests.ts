@@ -1,5 +1,6 @@
 import { fetchWithTimeout, isAbortError, type FetchWithTimeoutInit } from './fetchWithTimeout';
 import { describeNetworkError } from './networkError';
+import type { RunGoal } from '../runInfo';
 
 type Fetcher = (input: RequestInfo | URL, init?: FetchWithTimeoutInit) => Promise<Response>;
 
@@ -140,4 +141,15 @@ export async function fetchActiveRuns(fetcher: Fetcher = fetchWithTimeout): Prom
   if (!response.ok) throw new Error(await describeFailure(response, 'Could not load the active runs'));
   const payload = (await response.json()) as { runs?: ActiveRunSummary[] };
   return Array.isArray(payload.runs) ? payload.runs : [];
+}
+
+/** The session's goal as the server has it, or null when there is none or the server cannot be reached. */
+export async function fetchGoal(sessionId: string, fetcher: Fetcher = fetchWithTimeout): Promise<RunGoal | null> {
+  try {
+    const response = await fetcher(`/api/code-space/goals/${encodeURIComponent(sessionId)}`, {});
+    if (!response.ok) return null;
+    return ((await response.json()) as { goal: RunGoal | null }).goal;
+  } catch {
+    return null;
+  }
 }

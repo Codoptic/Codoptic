@@ -4,6 +4,7 @@ import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/c
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { reduceToolApprovals, type PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { createDeltaCoalescer, type DeltaCoalescer, type FrameScheduler } from '@/lib/code-space/client/frameCoalescer';
+import { reduceRunInfo } from '@/lib/code-space/runInfo';
 import { appendRunFeedEvent, appendPatchHistory } from '../agentRunFeed';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { buildPendingDiffFromEvent, nowId, statusForRuntimePhase } from './helpers';
@@ -156,6 +157,7 @@ function recordFeed(deps: AgentEventDeps, event: AgentSSEEvent) {
     queuedMessages: queueAfter(event, current.queuedMessages),
     runFeed: appendRunFeedEvent(current.runFeed ?? [], event),
     patchHistory: appendPatchHistory(current.patchHistory ?? [], event),
+    runInfo: event.type === 'structured_event' ? reduceRunInfo(current.runInfo, event.event) : current.runInfo,
     coverageLedger: event.type === 'coverage_updated' ? event.contract : current.coverageLedger,
     updatedAt: Date.now(),
   }));

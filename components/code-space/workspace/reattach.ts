@@ -5,6 +5,7 @@ const SETTLED_STATUSES: ReadonlyArray<CodeSpaceAgentSession['status']> = ['idle'
 
 /** The newest run the session started: the user message that carries the runId stamped by run.created. */
 export function latestRunId(session: CodeSpaceAgentSession): string | null {
+  if (session.followRunId) return session.followRunId;
   for (let index = session.messages.length - 1; index >= 0; index -= 1) {
     const message = session.messages[index];
     if (message?.role === 'user' && message.metadata?.runId) return message.metadata.runId;
@@ -59,4 +60,9 @@ export function selectReattachCandidates(
 /** In flight but with no run id: the page unloaded before run.created was stored, so there is nothing to follow. */
 export function selectOrphanedInFlightSessions(sessions: CodeSpaceAgentSession[], attempted: ReadonlySet<string>): CodeSpaceAgentSession[] {
   return sessions.filter((session) => !attempted.has(session.id) && isInFlightSession(session) && !latestRunId(session));
+}
+
+/** Sessions whose goal was still being worked on when their run was lost: the server starts it again under a new run id. */
+export function selectLostGoalSessions(sessions: CodeSpaceAgentSession[]): CodeSpaceAgentSession[] {
+  return sessions.filter((session) => !session.archived && session.status === 'interrupted' && session.runInfo?.goal?.status === 'active');
 }

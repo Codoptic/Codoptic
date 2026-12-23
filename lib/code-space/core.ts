@@ -1,3 +1,4 @@
+import type { RunInfo } from './runInfo';
 import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
 import type { CodeSpaceAgentMode } from './agentModes';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
@@ -269,6 +270,10 @@ export interface CodeSpaceAgentSession {
   }>;
   /** Last server event sequence seen for `runId`; lets a reloaded page reattach and replay only newer events. */
   runCursor?: { runId: string; sequence: number };
+  /** The current or last run: model, tokens, timing, the run line and its goal. */
+  runInfo?: RunInfo;
+  /** A run the server started again for this session's goal, which no message on the page started. */
+  followRunId?: string;
   /** The page lost its connection to a run that may still be going. Offers Try again (reattach) while the session is interrupted. */
   connectionLost?: boolean;
   /** The run was approved and is waiting for a free run slot to continue. Set by `run.waiting_for_slot`, cleared when the tool runs. */

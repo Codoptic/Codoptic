@@ -122,6 +122,14 @@ describe('a run with a goal', () => {
     }
   }, 30_000);
 
+  it('says so, and sets no goal, when changes wait for the person', async () => {
+    script([done()], [verdict(true, 'ok')]);
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run(request('/goal x', { autonomy: 'suggest_only' }), (event) => void events.push(event));
+    expect(await loadGoal('s-goal')).toBeNull();
+    expect(events.flatMap((event) => (event.type === 'agent_status' ? [event.status.title] : [])).join()).toMatch(/goal is not being checked.*Switch to Auto/);
+  }, 20_000);
+
   it('never stores the key', async () => {
     script([done()], [verdict(true, 'ok')]);
     await new AgentRuntime().run(request('/goal x'), () => undefined);

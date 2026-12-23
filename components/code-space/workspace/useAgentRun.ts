@@ -12,20 +12,23 @@ import { extractBuildPlanPath, type CodeSpacePromptOptions } from '@/lib/code-sp
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { appendCapped } from '@/lib/code-space/client/boundedBuffer';
 import type { StreamConnectionState } from '@/lib/code-space/client/streamReconnect';
-import { editQueuedMessageRequest, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
+import { editQueuedMessageRequest, fetchGoal, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
 import { buildAgentRuntimeHistory } from '../agentRuntimeHistory';
 import { confirmPatchHistory } from '../agentRunFeed';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { handleValidationEvent, createRunEventState, type AgentEventDeps } from './agentEvents';
 import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
 import { applyRunInterrupted } from './agentEvents';
-import { selectOrphanedInFlightSessions, selectReattachCandidates } from './reattach';
+import { latestRunId, selectLostGoalSessions, selectOrphanedInFlightSessions, selectReattachCandidates } from './reattach';
 import { BUILD_RUN_WATCHDOG_MS, getApiKey, nowId, readAgentErrorResponse } from './helpers';
 import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
 import type { SessionStore } from './useSessionStore';
 import type { WorkspaceRequest } from './useRequestScope';
 import type { AgentChangeset, DiffConfirmationState, KnowledgeGraphSummary } from './types';
 import type { RuntimeScaleProfile } from '../AgentPanel';
+
+/** How often to ask for a goal's new run while the server is coming back. */
+const GOAL_FOLLOW_MS = 10_000;
 
 type ProviderSettings = ReturnType<typeof useDiagramStore.getState>['provider'];
 
@@ -183,6 +186,8 @@ export function useAgentRun(params: UseAgentRunParams) {
         runFeed: [],
         patchHistory: [],
         coverageLedger: undefined,
+        runInfo: undefined,
+        followRunId: undefined,
         // Root Cause vs Logic: the plan card used to keep its Build affordance forever because build completion
         // was never persisted on the session; track the build lifecycle so the sidebar can hide the action when done.
         planMarkdown:
@@ -543,6 +548,38 @@ export function useAgentRun(params: UseAgentRunParams) {
       });
     }
   }, [buildEventDeps, recordCursor]);
+
+  /**
+   * A goal outlives the server: after a restart it goes on under a run this page did not start. While a session's run is lost
+   * and its goal was still active, ask the server which run is working on it, and follow that one.
+   */
+  const followRestartedGoals = useCallback(async () => {
+    const store = paramsRef.current.sessionStore;
+    for (const session of selectLostGoalSessions(store.sessionsRef.current)) {
+      const goal = await fetchGoal(session.id);
+      if (!goal) continue;
+      const followed = goal.status === 'active' && goal.runId && goal.runId !== latestRunId(session) ? goal.runId : null;
+      if (!followed && goal.status === 'active') continue;
+      store.patchSession(session.id, (current) => ({
+        ...current,
+        runInfo: current.runInfo ? { ...current.runInfo, goal } : current.runInfo,
+        ...(followed ? { followRunId: followed, runCursor: { runId: followed, sequence: 0 }, status: 'running' as const, connectionLost: undefined, runtimePhase: undefined } : {}),
+        updatedAt: Date.now(),
+      }));
+      if (followed) {
+        reattachAttemptedRef.current.delete(session.id);
+        reattachInFlightSessions();
+      }
+    }
+  }, [reattachInFlightSessions]);
+
+  const goalLost = selectLostGoalSessions(params.sessions).length > 0;
+  useEffect(() => {
+    if (!goalLost) return;
+    void followRestartedGoals();
+    const timer = setInterval(() => void followRestartedGoals(), GOAL_FOLLOW_MS);
+    return () => clearInterval(timer);
+  }, [goalLost, followRestartedGoals]);
 
   // A session deleted while its run was being followed must not keep a stream open.
   const sessionsForGuard = params.sessions;
