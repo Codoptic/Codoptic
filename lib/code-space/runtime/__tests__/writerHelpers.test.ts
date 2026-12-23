@@ -161,6 +161,14 @@ describe('create_files with several new files whose text follows (re-bench sysC4
     expect(ctx.longWrite).toBeUndefined();
   });
 
+  it('hands a single new file to a writer once the run has made two new files', async () => {
+    const { ctx, requests } = withWriters();
+    for (const file of ['x.js', 'y.js']) ctx.ledger.set(file, { beforeContent: '', afterContent: 'x', existedBefore: false } as LedgerEntry);
+    const result = await new ToolExecutor().execute(listed(['z.js']), ctx);
+    expect(requests.map((request) => request.ownedFiles)).toEqual([['z.js']]);
+    expect(result.content).toMatch(/- z\.js: written/);
+  });
+
   it('says which files no writer wrote', async () => {
     const { ctx } = withWriters(false);
     const result = await new ToolExecutor().execute(listed(['a.js', 'b.js', 'c.js']), ctx);
@@ -193,9 +201,15 @@ describe('the 60-second tool limit and a create_files call that hands files to w
     const helper = ctx();
     helper.isSubagent = true;
     expect(mayHandToWriters(call(three), helper)).toBe(false);
-    const written = ctx();
-    written.ledger.set('a.js', { beforeContent: '', afterContent: 'x', existedBefore: false } as LedgerEntry);
-    expect(mayHandToWriters(call(three), written)).toBe(false);
+    // A file the run already changed is not handed on; one it did not make does not count towards the build.
+    const changed = ctx();
+    changed.ledger.set('a.js', { beforeContent: 'old', afterContent: 'x', existedBefore: true } as LedgerEntry);
+    expect(mayHandToWriters(call(three), changed)).toBe(false);
+    // Two new files made earlier in the run: the next new file goes to a writer, even listed alone (re-bench sysC5).
+    const building = ctx();
+    for (const file of ['x.js', 'y.js']) building.ledger.set(file, { beforeContent: '', afterContent: 'x', existedBefore: false } as LedgerEntry);
+    expect(mayHandToWriters(call([{ path: 'z.js' }]), building)).toBe(true);
+    expect(mayHandToWriters(call([{ path: 'z.js', content: 'small' }]), building)).toBe(false);
     expect(mayHandToWriters({ ...call(three), name: 'edit_file' }, ctx())).toBe(false);
   });
 });
