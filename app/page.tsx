@@ -20,7 +20,7 @@ import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, typ
 import { recoverCompletedGeneration } from '@/lib/state/generationRuntime';
 import { hydrateProjectsFromCatalog } from '@/lib/state/projectStorage';
 import { readUiPreferences, writeUiPreference } from '@/lib/state/uiPreferences';
-import { downloadPng } from '@/lib/export/png';
+import { copyPngToClipboard, downloadPng } from '@/lib/export/png';
 import { downloadSvg } from '@/lib/export/svg';
 import { printSvgDiagram } from '@/lib/export/print';
 import logo from '@/public/logo.png';
@@ -279,6 +279,12 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
     downloadSvg(svg, 'diagram.svg', { includeBackground: true });
   }, []);
 
+  const onCopyPng = useCallback(async () => {
+    const svg = canvasRef.current?.getSvg();
+    if (!svg) throw new Error('The diagram is not ready yet.');
+    await copyPngToClipboard(svg, { scale: 2, includeBackground: true });
+  }, []);
+
   const onResetLayout = useCallback(() => {
     clearOverrides();
     setTimeout(() => canvasRef.current?.fitView(), 50);
@@ -350,6 +356,7 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
       <TopBar
         onExportPng={onExportPng}
         onExportSvg={onExportSvg}
+        onCopyPng={onCopyPng}
         onResetLayout={onResetLayout}
         onFitView={onFitView}
         isEditorVisible={showEditorPanel}

@@ -1,10 +1,13 @@
 'use client';
 
 import type { Overrides, Viewport } from './store';
+import { projectFileSchema } from './projectSchema';
 
 const DB_NAME = 'codoptic';
 const STORE = 'projects';
-const VERSION = 1;
+/** Version 2 adds the diagram version store. Version 1 databases keep their projects: the upgrade only adds stores. */
+export const VERSIONS_STORE = 'diagramVersions';
+const VERSION = 2;
 
 export interface ProjectFile {
   format: 'codoptic-project-v1';
@@ -16,13 +19,17 @@ export interface ProjectFile {
   savedAt: number;
 }
 
-function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) {
         db.createObjectStore(STORE, { keyPath: 'name' });
+      }
+      if (!db.objectStoreNames.contains(VERSIONS_STORE)) {
+        const versions = db.createObjectStore(VERSIONS_STORE, { keyPath: 'id' });
+        versions.createIndex('projectName', 'projectName', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -40,12 +47,20 @@ export async function saveProject(file: ProjectFile): Promise<void> {
   });
 }
 
+/** Stored projects that still match the project format. A damaged record is skipped rather than failing the list. */
 export async function listProjects(): Promise<ProjectFile[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readonly');
     const req = tx.objectStore(STORE).getAll();
-    req.onsuccess = () => resolve(req.result as ProjectFile[]);
+    req.onsuccess = () => {
+      const valid: ProjectFile[] = [];
+      for (const item of req.result as unknown[]) {
+        const parsed = projectFileSchema.safeParse(item);
+        if (parsed.success) valid.push(parsed.data as ProjectFile);
+      }
+      resolve(valid);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -57,6 +72,47 @@ export async function loadProject(name: string): Promise<ProjectFile | null> {
     const req = tx.objectStore(STORE).get(name);
     req.onsuccess = () => resolve((req.result as ProjectFile | undefined) ?? null);
     req.onerror = () => reject(req.error);
+  });
+}
+
+export type RenameResult = 'renamed' | 'missing' | 'exists';
+
+/** Renames a stored project. Refuses when the new name is already taken, so nothing is overwritten. */
+export async function renameProject(oldName: string, newName: string): Promise<RenameResult> {
+  if (oldName === newName) return 'renamed';
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const getOld = store.get(oldName);
+    const getNew = store.get(newName);
+    let result: RenameResult = 'missing';
+    getNew.onsuccess = () => {
+      if (getNew.result) {
+        result = 'exists';
+        tx.abort();
+        return;
+      }
+      const old = getOld.result as ProjectFile | undefined;
+      if (!old) return;
+      store.delete(oldName);
+      store.put({ ...old, name: newName });
+      result = 'renamed';
+    };
+    // An abort is the "exists" path: it was done on purpose to leave both records untouched.
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteProject(name: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).delete(name);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
   });
 }
 
