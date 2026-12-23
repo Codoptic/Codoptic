@@ -7,5 +7,5 @@ it('keeps source, fields and methods through formatting', () => {
   const out = formatDiagram(compile(src));
   const again = compile(out);
   expect(again.nodes.map((n) => [n.shape, n.source, n.fields, n.methods])).toEqual([['class', 'src/dog.ts:4', ['- name: string'], ['+ bark(): void']], ['cylinder', 'db.ts', undefined, undefined]]);
-  expect(again.edges[0].relation).toBe('composition');
+  expect(again.edges[0]?.relation).toBe('composition');
 });
