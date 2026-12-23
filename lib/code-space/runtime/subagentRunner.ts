@@ -86,6 +86,8 @@ export interface SubagentSpawnRequest {
    * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
    */
   ownedFiles?: string[];
+  /** Material the helper starts with, after its task. Kept out of the run's events, which record the task. */
+  reference?: string;
   /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
   signal?: AbortSignal;
 }
@@ -370,7 +372,7 @@ export class SubagentRunner {
 
     const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
-    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles), buildSubagentSeedMessage(request.task));
+    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles), [buildSubagentSeedMessage(request.task), request.reference].filter(Boolean).join('\n\n'));
 
     await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly, ...(ownedFiles ? { files: ownedFiles } : {}) });
     const lane = roleDefinition(role).lane;

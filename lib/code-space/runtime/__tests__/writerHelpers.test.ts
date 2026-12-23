@@ -355,3 +355,24 @@ describe('a build whose files are named one at a time (re-bench sysC12)', () => 
     expect(ctx.longWrite?.path).toBe('a.js');
   });
 });
+
+describe('what a writer starts with', () => {
+  it('is given the documents the request names and the files that exist, without reading them', async () => {
+    const ctx = makeParent();
+    await writeFile(path.join(tmpDir, 'SPEC.md'), '# Spec\nexport add(a, b)\n', 'utf8');
+    ctx.userRequest = 'Rebuild from SPEC.md.';
+    ctx.readFiles.add('SPEC.md');
+    const references: string[] = [];
+    ctx.spawnSubagent = async (request) => {
+      references.push(request.reference ?? '');
+      expect(request.task).not.toContain('export add(a, b)');
+      await writeFile(path.join(tmpDir, request.ownedFiles![0]!), '// ok\n', 'utf8');
+      return { role: 'implementer', summary: 'done', success: true, toolCalls: 1 };
+    };
+    await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: ['a.js', 'b.js', 'c.js'].map((file) => ({ path: file, reason: 'x' })) } }, ctx);
+    expect(references).toHaveLength(3);
+    expect(references[0]).toContain('<file path="SPEC.md">');
+    expect(references[0]).toContain('export add(a, b)');
+    expect(references[0]).toContain('Files that exist in the project now:');
+  });
+});

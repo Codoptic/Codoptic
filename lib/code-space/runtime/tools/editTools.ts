@@ -29,6 +29,7 @@ import { loadFileCheckpoint, restoreFileCheckpoint } from '../checkpointManager'
 import { CodeAgentContext, EditFailure, EditFailureCode, ToolExecutionResult } from './context';
 import { clip, locateSearchAnchor, str } from './shared';
 import type { ToolHost } from './host';
+import { writerReference } from '../buildList';
 
 export function formatEditDiagnostics(diagnostics: EditBlockDiagnostic[]): string {
   return diagnostics
@@ -1092,6 +1093,7 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
   const ended = new Map<string, { path: string; success: boolean; turns: number; summary: string }>();
   const started = new Set<string>();
   const request = (ctx.userRequest ?? '').trim();
+  const reference = await writerReference({ root: ctx.root, request, read: ctx.readFiles });
   const write = async (file: (typeof files)[number]): Promise<void> => {
     started.add(file.path);
     const state = (item: string) => (item === file.path ? ' (yours)' : ended.has(item) ? ' (written)' : started.has(item) ? ' (being written now)' : ' (to come)');
@@ -1107,7 +1109,7 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
       'Find the part of the spec, docs or tests that describes your file and follow it exactly.',
     ].filter(Boolean).join('\n\n');
     try {
-      const result = await ctx.spawnSubagent!({ role: 'implementer', task, ownedFiles: [file.path] });
+      const result = await ctx.spawnSubagent!({ role: 'implementer', task, reference, ownedFiles: [file.path] });
       ended.set(file.path, { path: file.path, success: result.success, turns: result.toolCalls, summary: String(result.summary ?? '') });
     } catch (error) {
       // A stopped run stops here; a writer that failed on its own (its provider gave out) does not lose the others' work.
