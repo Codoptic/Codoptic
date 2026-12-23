@@ -49,7 +49,8 @@ export function MonacoPanel() {
     editorRef.current = editor as Monaco.editor.IStandaloneCodeEditor;
     mountedRef.current = true;
     registerDslLanguage(monaco);
-    monaco.editor.setTheme(theme === 'light' ? 'codoptic-light' : 'codoptic-dark');
+    // Read now, not at first render: the stored theme is often restored while Monaco is still loading.
+    monaco.editor.setTheme(useDiagramStore.getState().theme === 'light' ? 'codoptic-light' : 'codoptic-dark');
   };
 
   // When the DSL is changed externally (AI Fix, example loader, project switch) and
