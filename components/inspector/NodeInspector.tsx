@@ -1,7 +1,7 @@
 'use client';
 
 import { useDiagramStore } from '@/lib/state/store';
-import type { IRNode } from '@/lib/ir/types';
+import { NODE_SHAPES, type IRNode } from '@/lib/ir/types';
 import { hex } from '@/lib/ir/colors';
 import { COLORS, ICONS, rewriteDeclProp } from './shared';
 import { NodeSourceLink } from '@/components/diagram/NodeSourceLink';
@@ -71,9 +71,11 @@ export function NodeInspector({ node }: { node: IRNode }) {
           onChange={(e) => update('shape', e.target.value)}
           className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-xs"
         >
-          <option value="rect">rect</option>
-          <option value="class">class</option>
-          <option value="participant">participant</option>
+          {[...NODE_SHAPES, 'class', 'participant'].filter((v, i, all) => all.indexOf(v) === i).map((shape) => (
+            <option key={shape} value={shape}>
+              {shape}
+            </option>
+          ))}
         </select>
       </Field>
     </div>

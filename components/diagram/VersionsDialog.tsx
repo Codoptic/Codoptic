@@ -129,7 +129,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
   const [listError, setListError] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [labelError, setLabelError] = useState<string | null>(null);
-  const [fromChoice, setFromChoice] = useState(CURRENT);
+  const [fromChoice, setFromChoice] = useState('');
   const [toChoice, setToChoice] = useState(CURRENT);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
@@ -155,7 +155,8 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
 
   // A choice that no longer exists (for example after a restore) falls back to the current diagram.
   const known = (id: string) => id === CURRENT || (versions?.some((v) => v.id === id) ?? false);
-  const fromId = known(fromChoice) ? fromChoice : CURRENT;
+  // Until one is picked, compare the newest saved version with what is on screen.
+  const fromId = known(fromChoice) ? fromChoice : (versions?.[0]?.id ?? CURRENT);
   const toId = known(toChoice) ? toChoice : CURRENT;
 
   const nameVersion = async () => {

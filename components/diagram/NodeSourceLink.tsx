@@ -12,7 +12,9 @@ import { useDiagramStore } from '@/lib/state/store';
  */
 export function NodeSourceLink({ node }: { node: IRNode }) {
   const root = useDiagramStore((s) => s.generatedProjects.find((p) => p.id === s.activeProjectId)?.source?.root ?? null);
-  if (!node.source || !root) return null;
+  if (!node.source) return null;
+  // A diagram that was opened or typed by hand has no repository to open, but the path is still worth showing.
+  if (!root) return <p className="break-all font-mono text-[12px] text-ink-300">Source: {node.source}</p>;
   const ref = parseSourceRef(node.source);
   const href = codeSpaceSourceHref({ root, file: ref.path, line: ref.line });
   return (
