@@ -27,7 +27,7 @@ import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, CRITIC_PARALLEL, CRITIC_PART_MAX_TOOL_CALLS, CRITIC_PART_MAX_TURNS, criticShards, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, FACT_CHECK_PARALLEL, factCheckShards, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, CRITIC_PARALLEL, CRITIC_PART_MAX_TOOL_CALLS, CRITIC_PART_MAX_TURNS, criticShards, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, FACT_CHECK_PARALLEL, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -266,9 +266,12 @@ export async function runValidationPhase(
       const testFiles = await projectTestFiles(root);
       // Each part has its own checker, a few at a time: one checker over a whole 73 KB spec read a few files and passed
       // claims it had not opened (re-bench sys8).
+      // Advisory work is time-boxed: on slow shared models a spec written in five minutes was still being checked twenty-five
+      // minutes later (re-bench cmp1). A part not finished in time is reported as unchecked.
+      const deadline = AbortSignal.timeout(factCheckBudgetMs());
       const verdicts = await mapWithConcurrency(shards, FACT_CHECK_PARALLEL, async (shard) => {
         // One checker failing leaves its part without a verdict; the other parts' findings still count.
-        if (signal?.aborted) return { shard, verdict: verdictOf(undefined) };
+        if (signal?.aborted || deadline.aborted) return { shard, verdict: verdictOf(undefined) };
         try {
           const checker = await subagentRunner.spawn({
             role: 'critic',
@@ -277,6 +280,7 @@ export async function runValidationPhase(
             maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
             maxTurns: FACT_CHECK_MAX_TURNS,
             verdictEvidence: { minChecks: shard.minChecks },
+            signal: deadline,
           });
           return { shard, verdict: verdictOf(checker.verdict) };
         } catch {

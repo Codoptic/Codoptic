@@ -116,7 +116,9 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
     // Frame times count from the request, not from the first turn, so a late turn is not measured against the first.
     const turnStarted = Date.now();
     options.onTurnStart?.(index, turn.prompt);
-    const result = await runAgent(body, {
+    let result: Awaited<ReturnType<typeof runAgent>>;
+    try {
+      result = await runAgent(body, {
       baseUrl,
       // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
       timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
@@ -154,7 +156,14 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
           stop = `agent_error: ${String(event.message).slice(0, 120)}`;
         }
       },
-    });
+      });
+    } catch (error) {
+      // A timeout or a dropped stream ends this task, not the whole round: what is on disk is still graded (re-bench cmp1).
+      // A request for approval is the harness set up wrongly, and still fails the call.
+      if ((error as Error).name !== 'AbortError' && !(error instanceof TypeError)) throw error;
+      stop = `client error: ${(error as Error).message.slice(0, 120)}`;
+      break;
+    }
     if (/awaiting|clarif/i.test(JSON.stringify(result.structured.slice(-5)))) askedUser = true;
     texts.push(result.text);
     history.push({ role: 'assistant', content: result.text.slice(-4_000) || '(no reply)' });

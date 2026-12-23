@@ -116,6 +116,12 @@ export const FACT_CHECK_SHARD_CHARS = 14_000;
  */
 export const FACT_CHECK_PARALLEL = 8;
 
+/** How long the whole documentation fact-check may take. CODE_SPACE_FACT_CHECK_BUDGET_MS overrides it. */
+export function factCheckBudgetMs(env: Record<string, string | undefined> = process.env): number {
+  const configured = Number(env.CODE_SPACE_FACT_CHECK_BUDGET_MS);
+  return configured > 0 ? configured : 8 * 60_000;
+}
+
 export interface FactCheckShard {
   path: string;
   /** This part's text: whole sections of the document. */

@@ -17,6 +17,7 @@ import { spawnSubagentTool } from '../tools/planTools';
 import { ToolExecutor } from '../toolExecutor';
 import { mayHandToWriters } from '../tools/editTools';
 import { waitsFor, WriterSlots } from '../writerSchedule';
+import { factCheckBudgetMs } from '../cleanCritic';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -450,5 +451,13 @@ describe('what a writer starts with', () => {
     expect(references[0]).toContain('<file path="SPEC.md">');
     expect(references[0]).toContain('export add(a, b)');
     expect(references[0]).toContain('Files that exist in the project now:');
+  });
+});
+
+describe('the documentation fact-check budget (re-bench cmp1: 25 minutes of checking after 5 of writing)', () => {
+  it('is eight minutes unless the environment names another', () => {
+    expect(factCheckBudgetMs({})).toBe(480_000);
+    expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: '1000' })).toBe(1000);
+    expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: 'soon' })).toBe(480_000);
   });
 });
