@@ -18,7 +18,7 @@ import type {
   Meta,
   EdgeKind,
 } from '../ir/types';
-import { isColorName } from '../ir/types';
+import { isColorName, NODE_SHAPES } from '../ir/types';
 import {
   type Statement,
   type GroupDecl,
@@ -98,14 +98,35 @@ function asString(v: string | number | boolean | undefined): string | null {
 function asNumber(v: string | number | boolean | undefined): number | null {
   if (v === undefined || v === null) return null;
   if (typeof v === 'number') return v;
-  const n = Number(v);
-  return Number.isNaN(n) ? null : n;
+  const n = typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+const DIRECTIONS = ['DOWN', 'RIGHT', 'UP', 'LEFT'] as const;
+const EDGE_STYLES = ['solid', 'dashed', 'thick'] as const;
+
+/** A property that takes one of a few values. Another value is reported and left out, not passed on for the canvas to ignore. */
+function oneOf<T extends string>(ctx: Ctx, props: PropList | null, key: string, allowed: readonly T[], normalise = (value: string) => value.toLowerCase()): T | null {
+  const entry = props?.entries.filter((item) => item.key === key).at(-1);
+  if (!entry) return null;
+  const value = normalise(String(entry.value));
+  const match = allowed.find((item) => item === value);
+  if (match) return match;
+  ctx.diagnostics.push({
+    message: `Unknown ${key} "${entry.value}": use ${allowed.join(', ')}`,
+    line: entry.span.line,
+    column: entry.span.col,
+    length: entry.span.length,
+    severity: 'warning',
+  });
+  return null;
 }
 
 function compileGroup(decl: GroupDecl, parentId: string | null, ctx: Ctx): IRGroup {
   const id = decl.props?.entries.find((e) => e.key === 'id')?.value;
   const baseId = id ? slugify(String(id)) : slugify(decl.name);
   const gid = ensureUniqueId(ctx, baseId);
+  noteDuplicateName(ctx, decl.name, decl.nameSpan);
   ctx.byName.set(decl.name, gid);
 
   const p = propMap(decl.props);
@@ -128,17 +149,12 @@ function compileGroup(decl: GroupDecl, parentId: string | null, ctx: Ctx): IRGro
     icon: asString(p.get('icon')),
     label: asString(p.get('label')),
     collapsed: p.get('collapsed') === true || p.get('collapsed') === 'true',
-    direction:
-      (asString(p.get('direction'))?.toUpperCase() as IRGroup['direction']) ?? null,
+    direction: oneOf(ctx, decl.props, 'direction', DIRECTIONS, (value) => value.toUpperCase()),
     padding: asNumber(p.get('padding')) ?? 24,
     children: [],
     note: asString(p.get('note')),
   };
   ctx.groups.push(group);
-
-  for (const stmt of decl.body) {
-    compileStatement(stmt, gid, ctx, group);
-  }
 
   // Warn about unknown props (keep parsing)
   if (decl.props) {
@@ -163,6 +179,7 @@ function compileNode(decl: NodeDecl, parentId: string | null, ctx: Ctx): IRNode 
   const explicitId = p.get('id');
   const baseId = explicitId ? slugify(String(explicitId)) : slugify(decl.name);
   const nid = ensureUniqueId(ctx, baseId);
+  noteDuplicateName(ctx, decl.name, decl.nameSpan);
   ctx.byName.set(decl.name, nid);
 
   const color = p.get('color');
@@ -185,7 +202,7 @@ function compileNode(decl: NodeDecl, parentId: string | null, ctx: Ctx): IRNode 
     label: asString(p.get('label')),
     width: asNumber(p.get('width')),
     height: asNumber(p.get('height')),
-    shape: (asString(p.get('shape')) as IRNode['shape']) ?? null,
+    shape: oneOf(ctx, decl.props, 'shape', NODE_SHAPES),
     note: asString(p.get('note')),
   };
   ctx.nodes.push(node);
@@ -266,7 +283,7 @@ function compileEdge(decl: EdgeDecl, ctx: Ctx): void {
     kind: edgeKind(decl.op),
     label: decl.label ?? asString(p.get('label')) ?? null,
     color: isColorName(color) ? color : null,
-    style: (asString(p.get('style')) as IREdge['style']) ?? null,
+    style: oneOf(ctx, decl.props, 'style', EDGE_STYLES),
   };
   ctx.edges.push(edge);
 
@@ -282,31 +299,6 @@ function compileEdge(decl: EdgeDecl, ctx: Ctx): void {
         });
       }
     }
-  }
-}
-
-function compileStatement(
-  stmt: Statement,
-  parentId: string | null,
-  ctx: Ctx,
-  parentGroup: IRGroup | null = null,
-): void {
-  switch (stmt.type) {
-    case 'group': {
-      const g = compileGroup(stmt, parentId, ctx);
-      if (parentGroup) parentGroup.children.push(g.id);
-      return;
-    }
-    case 'node': {
-      const n = compileNode(stmt, parentId, ctx);
-      if (parentGroup) parentGroup.children.push(n.id);
-      return;
-    }
-    case 'edge':
-      compileEdge(stmt, ctx);
-      return;
-    case 'comment':
-      return;
   }
 }
 
@@ -334,103 +326,19 @@ export function compile(source: string, sourceText?: string): Diagram {
     edgeCounter: 0,
   };
 
-  // Two passes: first, register all declarations (so edges can reference
-  // forward declarations within groups); then resolve edges.
-  function registerPass(stmts: Statement[], parentId: string | null, parentGroup: IRGroup | null) {
-    for (const stmt of stmts) {
-      if (stmt.type === 'group') {
-        const g = compileGroup(stmt, parentId, ctx);
-        if (parentGroup) parentGroup.children.push(g.id);
-      } else if (stmt.type === 'node') {
-        const n = compileNode(stmt, parentId, ctx);
-        if (parentGroup) parentGroup.children.push(n.id);
-      }
-    }
-  }
-
-  // Single-pass compile preserving order; do declarations only first
-  // by walking the tree.
+  // Declarations first, in source order, so an edge can name something declared after it.
   function declPass(stmts: Statement[], parentId: string | null, parentGroup: IRGroup | null) {
     for (const stmt of stmts) {
       if (stmt.type === 'group') {
-        const p = propMap(stmt.props);
-        const explicitId = p.get('id');
-        const baseId = explicitId ? slugify(String(explicitId)) : slugify(stmt.name);
-        const gid = ensureUniqueId(ctx, baseId);
-        noteDuplicateName(ctx, stmt.name, stmt.nameSpan);
-        ctx.byName.set(stmt.name, gid);
-
-        const color = p.get('color');
-        const group: IRGroup = {
-          id: gid,
-          name: stmt.name,
-          parentId,
-          color: isColorName(color) ? color : null,
-          icon: asString(p.get('icon')),
-          label: asString(p.get('label')),
-          collapsed: p.get('collapsed') === true || p.get('collapsed') === 'true',
-          direction:
-            (asString(p.get('direction'))?.toUpperCase() as IRGroup['direction']) ?? null,
-          padding: asNumber(p.get('padding')) ?? 24,
-          children: [],
-          note: asString(p.get('note')),
-        };
-        ctx.groups.push(group);
-        if (parentGroup) parentGroup.children.push(gid);
-
-        if (color !== undefined && !isColorName(color)) {
-          ctx.diagnostics.push({
-            message: `Unknown color "${color}" on group "${stmt.name}"`,
-            line: stmt.nameSpan.line,
-            column: stmt.nameSpan.col,
-            length: stmt.nameSpan.length,
-            severity: 'warning',
-          });
-        }
-        declPass(stmt.body, gid, group);
+        const group = compileGroup(stmt, parentId, ctx);
+        parentGroup?.children.push(group.id);
+        declPass(stmt.body, group.id, group);
       } else if (stmt.type === 'node') {
-        const p = propMap(stmt.props);
-        const explicitId = p.get('id');
-        const baseId = explicitId ? slugify(String(explicitId)) : slugify(stmt.name);
-        const nid = ensureUniqueId(ctx, baseId);
-        noteDuplicateName(ctx, stmt.name, stmt.nameSpan);
-        ctx.byName.set(stmt.name, nid);
-
-        const color = p.get('color');
-        const node: IRNode = {
-          id: nid,
-          name: stmt.name,
-          parentId,
-          color: isColorName(color) ? color : null,
-          icon: asString(p.get('icon')),
-          label: asString(p.get('label')),
-          width: asNumber(p.get('width')),
-          height: asNumber(p.get('height')),
-          shape: (asString(p.get('shape')) as IRNode['shape']) ?? null,
-          note: asString(p.get('note')),
-        };
-        ctx.nodes.push(node);
-        if (parentGroup) parentGroup.children.push(nid);
-
-        if (color !== undefined && !isColorName(color)) {
-          ctx.diagnostics.push({
-            message: `Unknown color "${color}" on node "${stmt.name}"`,
-            line: stmt.nameSpan.line,
-            column: stmt.nameSpan.col,
-            length: stmt.nameSpan.length,
-            severity: 'warning',
-          });
-        }
+        const node = compileNode(stmt, parentId, ctx);
+        parentGroup?.children.push(node.id);
       }
     }
   }
-
-  // Reset and run the proper two-pass compile
-  ctx.groups = [];
-  ctx.nodes = [];
-  ctx.edges = [];
-  ctx.byName.clear();
-  ctx.byId.clear();
   declPass(program.statements, null, null);
 
   function edgePass(stmts: Statement[]) {
@@ -448,10 +356,6 @@ export function compile(source: string, sourceText?: string): Diagram {
   const roots: string[] = [];
   for (const g of ctx.groups) if (!g.parentId) roots.push(g.id);
   for (const n of ctx.nodes) if (!n.parentId) roots.push(n.id);
-
-  // Re-introduce intentionally unused references for ESLint
-  void registerPass;
-  void compileStatement;
 
   const meta: Meta = {
     kind: 'flow',

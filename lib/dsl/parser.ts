@@ -15,7 +15,7 @@
  *   newline, it's a node/group.
  */
 
-import { lex, type Token } from './lexer';
+import { lex, sourceLines, type Token } from './lexer';
 import type { Diagnostic } from '../ir/types';
 import {
   type Program,
@@ -35,11 +35,15 @@ class ParseError extends Error {
   }
 }
 
+/** Deeper nesting than any diagram can show; each level is a level of recursion here and in the compiler. */
+const MAX_GROUP_DEPTH = 64;
+
 class Parser {
   private idx = 0;
+  private depth = 0;
   public diagnostics: Diagnostic[] = [];
 
-  constructor(private tokens: Token[]) {}
+  constructor(private tokens: Token[], private lines: string[]) {}
 
   private peek(offset = 0): Token {
     return this.tokens[this.idx + offset] ?? this.tokens[this.tokens.length - 1]!;
@@ -159,6 +163,12 @@ class Parser {
     // Optional: { ... } body makes it a group
     if (this.peek().kind === 'LBRACE') {
       const open = this.consume();
+      if (this.depth >= MAX_GROUP_DEPTH) {
+        this.skipBody();
+        this.diagnostics.push({ message: `Groups are nested more than ${MAX_GROUP_DEPTH} deep; what is inside "${name}" was left out`, line: open.line, column: open.col, length: open.length, severity: 'error' });
+        return { type: 'group', name, nameSpan, props, body: [] };
+      }
+      this.depth += 1;
       const body: Statement[] = [];
       while (this.peek().kind !== 'RBRACE' && this.peek().kind !== 'EOF') {
         const t = this.peek();
@@ -181,6 +191,7 @@ class Parser {
           } else throw err;
         }
       }
+      this.depth -= 1;
       if (this.peek().kind === 'RBRACE') {
         this.consume();
       } else {
@@ -245,11 +256,7 @@ class Parser {
     let label: string | null = null;
     if (this.peek().kind === 'COLON') {
       this.consume();
-      // Label is the rest of the line until newline / [ / comment
-      if (this.peek().kind === 'IDENT') {
-        const labelTok = this.consume();
-        label = labelTok.value;
-      }
+      label = this.parseLabel();
     }
 
     let props: PropList | null = null;
@@ -270,11 +277,48 @@ class Parser {
     };
   }
 
+  /** Moves past a group's body, whatever is nested in it. */
+  private skipBody(): void {
+    let open = 1;
+    while (open > 0 && this.peek().kind !== 'EOF') {
+      const kind = this.consume().kind;
+      if (kind === 'LBRACE') open += 1;
+      else if (kind === 'RBRACE') open -= 1;
+    }
+  }
+
+  /** The rest of the line as written, up to a property list, a closing brace or a comment. Commas, colons and arrows are part of it. */
+  private parseLabel(): string | null {
+    const first = this.peek();
+    let last: Token | null = null;
+    while (!this.match('NEWLINE', 'EOF', 'LBRACKET', 'LBRACE', 'RBRACE', 'COMMENT')) last = this.consume();
+    if (!last) return null;
+    if (last === first && first.quoted) return first.value;
+    return (this.lines[first.line - 1] ?? '').slice(first.col - 1, last.col - 1 + last.length);
+  }
+
+  /**
+   * Whether the list opened here is closed before something that cannot be inside one: another `[`, a brace, or an arrow
+   * on a later line. A missing `]` used to swallow the statements after it, to the end of the file.
+   */
+  private listIsClosed(open: Token): boolean {
+    for (let n = this.idx; n < this.tokens.length; n += 1) {
+      const t = this.tokens[n]!;
+      if (t.kind === 'RBRACKET') return true;
+      if (t.kind === 'EOF' || t.kind === 'LBRACKET' || t.kind === 'LBRACE' || t.kind === 'RBRACE') return false;
+      if (t.line > open.line && ['ARROW_FWD', 'ARROW_BWD', 'ARROW_BI', 'EDGE_DASH', 'EDGE_FAT'].includes(t.kind)) return false;
+    }
+    return false;
+  }
+
   private parsePropList(): PropList {
     const open = this.consume(); // [
     const entries: PropList['entries'] = [];
+    // Left open, the list ends with its own line, and the lines after it are read as usual.
+    const closed = this.listIsClosed(open);
+    const ended = () => this.match('RBRACKET', 'EOF') || (!closed && this.match('NEWLINE', 'LBRACE', 'RBRACE', 'LBRACKET'));
 
-    while (this.peek().kind !== 'RBRACKET' && this.peek().kind !== 'EOF') {
+    while (!ended()) {
       if (this.peek().kind === 'NEWLINE' || this.peek().kind === 'COMMA') {
         this.idx++;
         continue;
@@ -324,7 +368,7 @@ class Parser {
       const valTok = this.consume();
       entries.push({
         key,
-        value: parseValue(valTok.value),
+        value: valTok.quoted ? valTok.value : parseValue(valTok.value),
         span: { line: keyTok.line, col: keyTok.col, length: valTok.col + valTok.length - keyTok.col },
       });
     }
@@ -335,7 +379,7 @@ class Parser {
       closeSpan = spanOf(c);
     } else {
       this.diagnostics.push({
-        message: 'Unclosed property list (missing ])',
+        message: 'Unclosed property list (missing ]); it was ended at the end of this line',
         line: open.line,
         column: open.col,
         length: open.length,
@@ -356,17 +400,14 @@ function parseValue(raw: string): PropValue {
   if (s === 'true') return true;
   if (s === 'false') return false;
   const n = Number(s);
-  if (!Number.isNaN(n) && /^-?\d+(\.\d+)?$/.test(s)) return n;
-  // Strip surrounding quotes if present
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1);
-  }
+  // Only a number that prints as it was written: a label of 1.50 or 007 is text, not 1.5 or 7.
+  if (s && String(n) === s && Number.isFinite(n)) return n;
   return s;
 }
 
 export function parse(source: string): { program: Program; diagnostics: Diagnostic[] } {
   const tokens = lex(source);
-  const parser = new Parser(tokens);
+  const parser = new Parser(tokens, sourceLines(source));
   const program = parser.parse();
   return { program, diagnostics: parser.diagnostics };
 }

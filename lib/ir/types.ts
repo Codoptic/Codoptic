@@ -33,6 +33,9 @@ export type ColorName =
 
 export type DiagramKind = 'flow' | 'sequence' | 'class' | 'deployment' | 'data-flow';
 
+export const NODE_SHAPES = ['rect', 'class', 'participant'] as const;
+export type NodeShape = (typeof NODE_SHAPES)[number];
+
 export type EdgeKind = 'fwd' | 'bwd' | 'bi' | 'dashed' | 'thick';
 
 export interface Point {
@@ -78,7 +81,7 @@ export interface IRNode {
   label: string | null;
   width: number | null;
   height: number | null;
-  shape: 'rect' | 'class' | 'participant' | null;
+  shape: NodeShape | null;
   note: string | null;
   /** Class-diagram extension */
   fields?: string[];

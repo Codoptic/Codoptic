@@ -267,6 +267,52 @@ interface State {
   reorderGeneratedProjects: (projects: StoredProject[]) => void;
 }
 
+/*
+ * Undo history belongs to one document: a project and the layer of it that is open. It used to run across them, so an undo
+ * after a switch put the last project's text into the open one, and the next save kept it there.
+ */
+const TYPING_PAUSE_MS = 700;
+let historyKey: string | undefined;
+let historySettling = false;
+let lastTextStepAt = 0;
+/** A drag sets the position on every pointer move; between these two calls only the first change is a step. */
+let gesture: 'none' | 'open' | 'recorded' = 'none';
+export function beginHistoryGesture(): void {
+  gesture = 'open';
+}
+export function endHistoryGesture(): void {
+  gesture = 'none';
+}
+
+function documentKey(): string {
+  const state = _getState?.();
+  return `${state?.activeProjectId ?? ''}\u0000${state?.activeLayer ?? ''}`;
+}
+
+/** Forgets the steps so far. A switch sets the document and then its text in one go, so nothing is recorded until it is over. */
+function startHistory(): void {
+  historyKey = documentKey();
+  lastTextStepAt = 0;
+  useDiagramStore.temporal.getState().clear();
+  if (historySettling) return;
+  historySettling = true;
+  setTimeout(() => { historySettling = false; }, 0);
+}
+
+/** Undoes or redoes one step, and saves the result as an edit is saved: the project's copy used to keep the undone text. */
+export function stepHistory(direction: 'undo' | 'redo'): void {
+  const history = useDiagramStore.temporal.getState();
+  history[direction]();
+  history.pause();
+  try {
+    const state = useDiagramStore.getState();
+    state.setDsl(state.dslText);
+  } finally {
+    history.resume();
+  }
+  lastTextStepAt = 0;
+}
+
 export const useDiagramStore = create<State>()(
   temporal(
     (set, get) => {
@@ -352,6 +398,7 @@ export const useDiagramStore = create<State>()(
             stateUpdatedAt: nextUpdatedAt,
           };
         });
+        startHistory();
       },
       toggleMultiSelectItem: (item) =>
         set((state) => {
@@ -657,15 +704,30 @@ export const useDiagramStore = create<State>()(
       };
     },
     {
-      partialize: (state) => ({
-        dslText: state.dslText,
-        overrides: state.overrides,
-        theme: state.theme,
-      }),
+      partialize: (state) => ({ dslText: state.dslText, overrides: state.overrides }),
       limit: 100,
+      // Selecting, panning and compiling also set state; only a change to the diagram is a step.
+      equality: (past, current) => past.dslText === current.dslText && past.overrides === current.overrides,
+      handleSet: (handle) => (past, replace, current, delta) => {
+        // The library declares this with setState's type, which has fewer arguments than it is called with.
+        const record = handle as unknown as (...step: unknown[]) => void;
+        if (historySettling || gesture === 'recorded') return;
+        if (gesture === 'open') gesture = 'recorded';
+        // Typing is one step per pause, not one per letter.
+        const before = past as { dslText: string; overrides: Overrides };
+        const now = Date.now();
+        const sameBurst = before.overrides === current.overrides && now - lastTextStepAt < TYPING_PAUSE_MS;
+        lastTextStepAt = before.overrides === current.overrides ? now : 0;
+        if (!sameBurst) record(past, replace, current, delta);
+      },
     },
   ),
 );
+
+historyKey = documentKey();
+useDiagramStore.subscribe(() => {
+  if (documentKey() !== historyKey) startHistory();
+});
 
 export function storeHasFreshProject(): boolean {
   const state = useDiagramStore.getState();

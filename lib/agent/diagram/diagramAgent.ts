@@ -61,7 +61,7 @@ export function diagramSystemAddendum(): string {
     '- A node is one line: `Name [icon: server, color: blue, note: "short note"]`. Properties are optional.',
     '- A group: `Name [color: indigo, icon: layers] {` then nodes and groups inside, then `}`.',
     '- An edge: `Source > Target: label`, with spaces around the operator. Operators: `>` forward, `<` backward, `<>` both, `--` loose or optional, `=>` main path.',
-    '- Names are unique across the whole diagram and are what edges refer to. Do not use `[ ] { } > < : ,` inside a name.',
+    '- Names are unique across the whole diagram and are what edges refer to. Put a name or value that holds `[ ] { } : ,` in double quotes: `[note: "reads orders, writes totals"]`.',
     `- Colours: orange, green, yellow, amber, coral, teal, slate, indigo, blue, purple, lime, sky, red, pink, gray.`,
     `- Icons: ${knownIconNames().join(', ')}.`,
     '',

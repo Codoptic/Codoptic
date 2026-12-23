@@ -16,7 +16,7 @@ import { MultiLayerPanel } from '@/components/multilayer/MultiLayerPanel';
 import { LayerNavigator } from '@/components/multilayer/LayerNavigator';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
 import { CodeSpaceWorkspaceEnhancements } from '@/components/code-space/CodeSpaceWorkspaceEnhancements';
-import { flushDraftSave, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
+import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
 import { recoverCompletedGeneration } from '@/lib/state/generationRuntime';
 import { hydrateProjectsFromCatalog } from '@/lib/state/projectStorage';
 import { readUiPreferences, writeUiPreference } from '@/lib/state/uiPreferences';
@@ -162,15 +162,16 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
       } else if (key === 'p') {
         e.preventDefault();
         onPrintDiagram();
-      } else if (activeElement?.closest('.monaco-editor')) {
+      } else if (activeElement?.closest('input, textarea, select, [contenteditable="true"]')) {
+        // A text field has its own undo.
         return;
       } else if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
-        useDiagramStore.temporal.getState().undo();
+        stepHistory('undo');
       } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.metaKey)) {
         // Cmd+Shift+Z (Mac redo) and Ctrl+Y (Windows redo)
         e.preventDefault();
-        useDiagramStore.temporal.getState().redo();
+        stepHistory('redo');
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);

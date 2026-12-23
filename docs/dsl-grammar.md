@@ -22,8 +22,22 @@ value         := IDENT | number | quoted-string | "true" | "false"
 
 IDENT         := one or more chars that are NOT: [ ] { } > < -- => : , newline
                  — trimmed of trailing whitespace. May contain spaces, |,
-                 &, parens, etc.
+                 &, parens, etc. Or a quoted-string.
+quoted-string := '"' text '"' | "'" text "'"   // on one line
+LABEL         := the rest of the line up to [ ] { } or a comment, commas and
+                 colons included. Or a quoted-string.
 ```
+
+### Quoted text
+
+Put a name, value or label in quotes when it holds a structural character:
+`[label: "Users, admins"]`, `"Orders: v2" > Billing`. Inside double quotes,
+`\"` is a quote, `\\` a backslash and `\n` a line break. Quoted text is always
+text: `"true"` is the word. A number is read as a number only when it prints
+the same way, so `1.50` and `007` stay as written.
+
+A property list may span lines. When its `]` is missing, the list ends at the
+end of its own line with an error, and the lines after it are read as usual.
 
 ## Identifier rules
 
@@ -108,5 +122,5 @@ They flow through to Monaco as squiggly underlines and to the Diagnostics
 tab. Severity:
 
 - **error** — would block compilation (rare; the compiler is forgiving)
-- **warning** — known property/color/edge has unexpected value
+- **warning** — known property (color, shape, direction, style) has an unexpected value, or an edge names something undeclared
 - **info** — unknown property name (still preserved)

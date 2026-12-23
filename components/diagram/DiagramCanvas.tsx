@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { flushDraftSave, useDiagramStore } from '@/lib/state/store';
+import { beginHistoryGesture, endHistoryGesture, flushDraftSave, useDiagramStore } from '@/lib/state/store';
 import { compile } from '@/lib/dsl/compiler';
 import { runLayout } from '@/lib/layout/strategies';
 import { buildScene, type SceneResult } from '@/lib/render/svgScene';
@@ -51,6 +51,10 @@ interface DragState {
 }
 
 const PAD = 32;
+/** Text is legible from about here; a diagram too big to fit at this size opens at its top instead of as a smudge. */
+const READABLE_SCALE = 0.45;
+const MIN_SCALE = 0.02;
+const ERROR_BANNER_DELAY_MS = 1_200;
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
@@ -90,12 +94,6 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   const wrapperRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
-  // Always-current viewport ref — read inside buildScene calls without adding
-  // viewport to effect deps (which would rebuild the scene on every pan/zoom frame).
-  const viewportRef = useRef(viewport);
-  useEffect(() => {
-    viewportRef.current = viewport;
-  }, [viewport]);
   const drag = useRef<DragState | null>(null);
   const [isLayingOut, setIsLayingOut] = useState(false);
   // Elapsed-time counter shown in the "Computing layout…" spinner.
@@ -135,9 +133,11 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   const [renderErrors, setRenderErrors] = useState<string[]>([]);
   const [renderErrorsDismissed, setRenderErrorsDismissed] = useState(false);
 
-  // Reset dismissed state whenever the DSL changes so fresh errors surface again.
+  // A half-typed line is an error too, so the banner waits for a pause. Fresh errors surface again after a dismissal.
   useEffect(() => {
-    setRenderErrorsDismissed(false);
+    setRenderErrorsDismissed(true);
+    const timer = setTimeout(() => setRenderErrorsDismissed(false), ERROR_BANNER_DELAY_MS);
+    return () => clearTimeout(timer);
   }, [diagram]);
 
   useEffect(() => {
@@ -161,13 +161,6 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
             multiSelectedIds: multiSelectedIdsRef.current,
             overrides,
             theme,
-            viewport: wrapperRef.current
-              ? {
-                  ...viewportRef.current,
-                  containerW: wrapperRef.current.clientWidth,
-                  containerH: wrapperRef.current.clientHeight,
-                }
-              : undefined,
             preRoutedEdges: routed,
             missingPreRoutedEdge,
           }),
@@ -184,21 +177,12 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         layoutRef.current = null;
       }
 
-      // Bail out early if the compiler already found hard errors — running ELK
-      // on a structurally broken diagram can hang the main thread indefinitely.
+      // A syntax error costs the line it is on, not the picture: the compiler returns what it could read, and that is laid
+      // out and drawn with the error shown beside it.
       const compileErrors = diagram.diagnostics
         .filter((d) => d.severity === 'error')
         .map((d) => `Line ${d.line}:${d.column} — ${d.message}`);
-
-      if (compileErrors.length > 0) {
-        if (isCurrent()) {
-          setScene(null);
-          setLayoutResult(null);
-          setRenderErrors(compileErrors);
-          setIsLayingOut(false);
-        }
-        return;
-      }
+      setRenderErrors(compileErrors);
 
       // Get adaptive thresholds based on device capacity
       const effectiveThresholds = getEffectiveThresholds();
@@ -252,7 +236,6 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
           layoutRef.current = result;
           setLayoutResult(result);
           setPreRoutedEdges(partialRoutes);
-          setRenderErrors([]);
 
           // Motivation vs Logic: complex diagrams should become inspectable as
           // soon as layout exists, so the canvas paints nodes/groups first and
@@ -289,7 +272,6 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         setLayoutResult(result);
         setPreRoutedEdges(routed);
         setIsRoutingComplete(true);
-        setRenderErrors([]);
         scheduleSceneCommit(result, routed, 'sync');
 
         if (!cached) {
@@ -344,42 +326,46 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         multiSelectedIds,
         overrides,
         theme,
-        viewport: wrapperRef.current
-          ? {
-              ...viewportRef.current,
-              containerW: wrapperRef.current.clientWidth,
-              containerH: wrapperRef.current.clientHeight,
-            }
-          : undefined,
         preRoutedEdges: preRoutedEdges ?? undefined,
         missingPreRoutedEdge: isRoutingComplete ? 'sync' : 'skip',
       }),
     );
   }, [overrides, selection, multiSelectedIds, diagram, theme, preRoutedEdges, isRoutingComplete]);
 
-  const fitView = useCallback(() => {
+  /** Shows the whole diagram, or with `readable` its top part when the whole of it would be too small to read. */
+  const fitView = useCallback((readable = false) => {
     if (!scene || !wrapperRef.current) return;
     const w = wrapperRef.current.clientWidth;
     const h = wrapperRef.current.clientHeight;
     if (w === 0 || h === 0) return;
-    const bw = scene.bbox.width + PAD * 2;
-    const bh = scene.bbox.height + PAD * 2;
-    const scale = Math.max(0.08, Math.min(w / bw, h / bh) * 0.92);
-    const cx = scene.bbox.x + scene.bbox.width / 2;
-    const cy = scene.bbox.y + scene.bbox.height / 2;
-    setViewport({ x: w / 2 - cx * scale, y: h / 2 - cy * scale, scale });
+    const { bbox } = scene;
+    const fit = Math.min(1.5, Math.min(w / (bbox.width + PAD * 2), h / (bbox.height + PAD * 2)) * 0.92);
+    const scale = Math.max(readable ? READABLE_SCALE : MIN_SCALE, fit);
+    const cropped = scale > fit;
+    setViewport({
+      x: w / 2 - (bbox.x + bbox.width / 2) * scale,
+      y: cropped && bbox.height * scale > h ? PAD - bbox.y * scale : h / 2 - (bbox.y + bbox.height / 2) * scale,
+      scale,
+    });
   }, [scene]);
 
+  // Opening a document frames it. After that the view is the reader's: once they pan or zoom, an edit leaves it alone.
+  const documentKey = useDiagramStore((s) => `${s.activeProjectId ?? ''}\u0000${s.activeLayer}`);
+  const viewMoved = useRef(false);
+  useEffect(() => { viewMoved.current = false; }, [documentKey]);
   useEffect(() => {
-    if (scene && wrapperRef.current) fitView();
+    if (scene && !viewMoved.current) fitView(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene?.bbox.width, scene?.bbox.height]);
+  }, [documentKey, scene?.bbox.x, scene?.bbox.y, scene?.bbox.width, scene?.bbox.height]);
 
   useImperativeHandle(
     ref,
     (): DiagramCanvasHandle => ({
       getSvg: () => svgRef.current,
-      fitView,
+      fitView: () => {
+        viewMoved.current = false;
+        fitView();
+      },
     }),
     [fitView],
   );
@@ -390,9 +376,10 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     const rect = wrapperRef.current.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
+    viewMoved.current = true;
     const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
     setViewport((v) => {
-      const nextScale = Math.max(0.1, Math.min(5, v.scale * factor));
+      const nextScale = Math.max(MIN_SCALE, Math.min(5, v.scale * factor));
       const k = nextScale / v.scale;
       return { x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k, scale: nextScale };
     });
@@ -559,6 +546,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!wrapperRef.current) return;
+    beginHistoryGesture();
     // Do NOT capture the pointer while layout is running. Capturing here would
     // redirect all subsequent pointer events (including clicks on nav links
     // outside the canvas) to this element, making the rest of the UI unclickable
@@ -699,6 +687,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     const dx = e.clientX - d.start.x;
     const dy = e.clientY - d.start.y;
     if (d.kind === 'pan') {
+      viewMoved.current = true;
       setViewport({ x: d.origin.x + dx, y: d.origin.y + dy, scale: d.origin.scale });
       return;
     }
@@ -758,6 +747,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   };
 
   const onPointerUp = () => {
+    endHistoryGesture();
     if (drag.current) {
       // Root Cause vs Logic: drag movement streams a burst of override updates,
       // so we flush on pointer-up to make sure the final geometry lands in the
@@ -804,7 +794,8 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
           height={scene.bbox.height + PAD * 2}
           viewBox={`${scene.bbox.x - PAD} ${scene.bbox.y - PAD} ${scene.bbox.width + PAD * 2} ${scene.bbox.height + PAD * 2}`}
           style={{
-            transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+            // The picture's own corner is not the scene's origin; without this offset the view was centred on the wrong point.
+            transform: `translate(${viewport.x + (scene.bbox.x - PAD) * viewport.scale}px, ${viewport.y + (scene.bbox.y - PAD) * viewport.scale}px) scale(${viewport.scale})`,
             transformOrigin: '0 0',
           }}
         >

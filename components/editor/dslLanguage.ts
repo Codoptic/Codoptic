@@ -22,6 +22,7 @@ export function registerDslLanguage(monaco: Monaco) {
       tokenizer: {
         root: [
           [/\/\/.*$/, 'comment'],
+          [/"(?:[^"\\]|\\.)*"/, 'string'],
           [/\[/, { token: 'delimiter.bracket', next: '@props' }],
           [/[{}]/, 'delimiter.curly'],
           [/<>|>|<|--|=>/, 'operator'],
@@ -30,6 +31,7 @@ export function registerDslLanguage(monaco: Monaco) {
         ],
         props: [
           [/\]/, { token: 'delimiter.bracket', next: '@pop' }],
+          [/"(?:[^"\\]|\\.)*"/, 'string'],
           [/,/, 'delimiter'],
           [/:/, 'delimiter'],
           [/[a-zA-Z_][\w-]*/, 'attribute.name'],

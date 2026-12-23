@@ -11,8 +11,29 @@
 
 import type { Diagram, IREdge, IRGroup, IRNode } from '../ir/types';
 
+function quote(text: string): string {
+  return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r\n?|\n/g, '\\n')}"`;
+}
+
+const EDGE_WORD = /(^|\s)(?:<>|=>|--|<|>)(?=\s|$)/;
+
+/** A name or property value, in quotes when the DSL would otherwise read part of it as structure. */
+export function formatDslText(text: string): string {
+  return !text || text !== text.trim() || /[[\]{}:,\r\n]|\/\/|^["']/.test(text) || EDGE_WORD.test(text) ? quote(text) : text;
+}
+
+/** An edge label runs to the end of its line, so only what would end it early needs quotes. */
+function fmtLabel(text: string): string {
+  return text !== text.trim() || /[[\]{}\r\n]|\/\/|^["']/.test(text) ? quote(text) : text;
+}
+
+function edgeProps(e: IREdge): string {
+  const entries = [e.color ? `color: ${e.color}` : '', e.style ? `style: ${e.style}` : ''].filter(Boolean);
+  return entries.length ? ` [${entries.join(', ')}]` : '';
+}
+
 function fmtPropValue(v: unknown): string {
-  if (typeof v === 'string') return v;
+  if (typeof v === 'string') return formatDslText(v);
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   return '';
 }
@@ -64,12 +85,12 @@ export function formatDiagram(diagram: Diagram): string {
   const groupsById = new Map(diagram.groups.map((g) => [g.id, g]));
 
   function writeNode(n: IRNode, indent: number) {
-    lines.push(`${'  '.repeat(indent)}${n.name}${nodeProps(n)}`);
+    lines.push(`${'  '.repeat(indent)}${formatDslText(n.name)}${nodeProps(n)}`);
   }
 
   function writeGroup(g: IRGroup, indent: number) {
     const pad = '  '.repeat(indent);
-    lines.push(`${pad}${g.name}${groupProps(g)} {`);
+    lines.push(`${pad}${formatDslText(g.name)}${groupProps(g)} {`);
     for (const childId of g.children) {
       const child = groupsById.get(childId);
       if (child) {
@@ -98,8 +119,8 @@ export function formatDiagram(diagram: Diagram): string {
     for (const e of diagram.edges) {
       const src = nodesById.get(e.source)?.name ?? groupsById.get(e.source)?.name ?? e.source;
       const tgt = nodesById.get(e.target)?.name ?? groupsById.get(e.target)?.name ?? e.target;
-      const label = e.label ? `: ${e.label}` : '';
-      lines.push(`${src} ${edgeOp(e)} ${tgt}${label}`);
+      const label = e.label ? `: ${fmtLabel(e.label)}` : '';
+      lines.push(`${formatDslText(src)} ${edgeOp(e)} ${formatDslText(tgt)}${label}${edgeProps(e)}`);
     }
   }
 

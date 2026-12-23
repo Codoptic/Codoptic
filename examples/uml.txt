@@ -1,6 +1,6 @@
 // E-commerce domain model — class diagram.
 
-Customer [color: sky, icon: users] {
+Customers [color: sky, icon: users] {
   Customer [icon: user, color: sky, shape: class]
   Address [icon: map-pin, color: sky, shape: class]
   Cart [icon: shopping-cart, color: sky, shape: class]
