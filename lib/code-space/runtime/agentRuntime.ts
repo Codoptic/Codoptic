@@ -1,3 +1,5 @@
+import { closeGoalRun } from './run/goalDriver';
+import { createGoal, goalCommand, goalFromRequest, goalView, loadGoal, updateGoal, type GoalRecord } from './goalStore';
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -69,6 +71,43 @@ export function findOriginalPlanPrompt(
   );
 }
 
+const RUN_END_EVENTS = new Set<AgentEventType>(['run.completed', 'run.failed', 'run.cancelled']);
+
+/**
+ * The goal this run works on: the one its request sets, or the session's own when it was waiting for this message (or is
+ * being started again after a server stop). A session with no goal, or one that ended, has none.
+ */
+async function openGoal(request: AgentRuntimeRequest, root: string, runId: string, mode: string, resuming: boolean): Promise<GoalRecord | null> {
+  if (mode !== 'code' || !request.sessionId) return null;
+  const asked = resuming ? null : goalFromRequest(request);
+  if (asked) await createGoal({ ...asked, root, request });
+  else {
+    const existing = await loadGoal(request.sessionId);
+    if (!existing || existing.projectRoot !== root || !(resuming ? existing.status === 'active' : existing.status === 'waiting')) return null;
+  }
+  return updateGoal(request.sessionId, (goal) => {
+    goal.status = 'active';
+    goal.note = undefined;
+    goal.runId = runId;
+    goal.runStartedAt = Date.now();
+  });
+}
+
+/** Marks the goal's run as alive, at most every 20 s: a restart counts the time worked up to the last mark. */
+function goalHeartbeat(sessionId: string): () => void {
+  let last = 0;
+  let turns = 0;
+  return () => {
+    turns += 1;
+    if (Date.now() - last < 20_000 && turns !== 2) return;
+    last = Date.now();
+    void updateGoal(sessionId, (goal) => {
+      // The second turn starting means the first one finished: this run is getting somewhere.
+      if (turns >= 2) goal.restartsWithoutProgress = 0;
+    }).catch(() => undefined);
+  };
+}
+
 export class AgentRuntime implements RuntimeHost {
   constructor(
     readonly context = new ContextGraphEngine(),
@@ -115,6 +154,7 @@ export class AgentRuntime implements RuntimeHost {
     request: AgentRuntimeRequest,
     emit: AgentRuntimeEmit,
     signal?: AbortSignal,
+    options: { resumeGoal?: boolean } = {},
   ): Promise<void> {
     const guarded = guardPath(request.projectRoot);
     if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
@@ -143,7 +183,8 @@ export class AgentRuntime implements RuntimeHost {
         return null;
       }
     })();
-    const userText = slash ? slash.expanded : latestUserMessage.content;
+    // `/goal <condition>` is the request and its finish condition in one.
+    const userText = goalCommand(latestUserMessage.content) || (slash ? slash.expanded : latestUserMessage.content);
     let prompt =
       mode === 'plan'
         ? findOriginalPlanPrompt(request.messages, userText)
@@ -191,7 +232,15 @@ export class AgentRuntime implements RuntimeHost {
     }
 
     await ensureAgentStateExcluded(root);
-    const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown) => {
+    let goal: GoalRecord | null = null;
+    const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
+      // The goal's outcome comes before the run's last event: a page stops reading there.
+      if (goal && RUN_END_EVENTS.has(type)) {
+        const ending = goal;
+        goal = null;
+        const reason = type === 'run.failed' && !combinedSignal?.aborted ? String((payload as { message?: unknown } | undefined)?.message ?? 'The run failed.') : undefined;
+        await closeGoalRun(ending.sessionId, runId, combinedSignal, emitRuntime, reason).catch(() => undefined);
+      }
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
       );
@@ -207,6 +256,8 @@ export class AgentRuntime implements RuntimeHost {
     try {
       await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
       await emitRuntime('run.started', { projectName: request.projectName });
+      goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
+      if (goal) await emitRuntime('goal.updated', goalView(goal));
       if (slash) await emitRuntime('command.expanded', { command: slash.command, origin: slash.origin, promptChars: slash.expanded.length });
       // Say what protects the shell, so nobody has to guess on a system where it cannot be applied.
       const sandbox = sandboxStatus();
@@ -381,6 +432,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
+        { goal: goal ?? undefined, resumed: options.resumeGoal === true, onTurn: goal ? goalHeartbeat(goal.sessionId) : undefined },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -398,6 +450,7 @@ export class AgentRuntime implements RuntimeHost {
           .transition(runId, 'blocked', 'The run ended before it finished; the changes are not verified.', [])
           .catch(() => undefined);
       }
+      if (goal) await closeGoalRun(goal.sessionId, runId, combinedSignal, emitRuntime).catch(() => undefined);
       releaseWorkspaceLock(root, runId);
       releaseRunSlot(runId);
       clearRunAbort(runId);

@@ -46,6 +46,8 @@ export const AgentRuntimeRequestSchema = z.object({
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
   scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),
+  /** Work until this condition holds (goal mode), for at most this many hours of working time. */
+  goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(24).optional() }).optional(),
 });
 
 export type AgentRuntimeRequest = z.infer<typeof AgentRuntimeRequestSchema>;

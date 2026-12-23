@@ -9,6 +9,7 @@ import type {
   ToolStopReason,
   ValidationResult,
 } from './types';
+import { isProgressEvent } from './types';
 import { resolveMaxTokens } from './maxTokens';
 import {
   buildOpenAIToolMessages,
@@ -266,10 +267,16 @@ export abstract class OpenAICompatibleProvider implements Provider {
       }
       tried.add(lease.slot);
       let emitted = false;
+      const startedAt = Date.now();
+      let servedBy: string | undefined;
       try {
         const res = await this.fetchWithKey(lease.key, body, params.signal, true);
-        for await (const event of this.parseStream(res, params.signal)) {
-          if (event.type !== 'status') emitted = true;
+        for await (const event of this.parseStream(res, params.signal, (model) => { servedBy = model; })) {
+          if (!isProgressEvent(event)) emitted = true;
+          // Before the final event: a caller that stops reading there still has the record.
+          if (event.type === 'final') {
+            yield { type: 'attempt', attempt: { provider: this.id, model: params.model, ...(servedBy && servedBy !== params.model ? { servedBy } : {}), outcome: 'answered', ms: Date.now() - startedAt } };
+          }
           yield event;
         }
         lease.release();
@@ -278,6 +285,10 @@ export abstract class OpenAICompatibleProvider implements Provider {
         const err = emitted ? rawErr : this.asRungFailure(rawErr, params.model, lastRung);
         lease.release({ error: err });
         lastError = err;
+        if (!params.signal?.aborted) {
+          const status = (err as { status?: number })?.status;
+          yield { type: 'attempt', attempt: { provider: this.id, model: params.model, outcome: (err as { timedOut?: boolean })?.timedOut ? 'stalled' : 'failed', ms: Date.now() - startedAt, ...(status ? { status } : {}), reason: shortError(err) } };
+        }
         // Once text or tool deltas reached the caller, a retry would splice two answers.
         if (emitted) {
           if (err && typeof err === 'object') (err as { emitted?: boolean }).emitted = true;
@@ -414,7 +425,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return res;
   }
 
-  private async *parseStream(res: Response, signal?: AbortSignal): AsyncGenerator<ChatWithToolsStreamEvent> {
+  private async *parseStream(res: Response, signal?: AbortSignal, onServedBy?: (model: string) => void): AsyncGenerator<ChatWithToolsStreamEvent> {
     if (!res.body) throw new Error(`${this.id} returned an empty stream body`);
     const contentType = res.headers.get('content-type') ?? '';
     if (!contentType.includes('event-stream')) {
@@ -453,6 +464,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
           totalTokens: chunk.usage.total_tokens,
         };
       }
+      if (chunk.model) onServedBy?.(chunk.model);
       const choice = chunk.choices?.[0];
       if (!choice) continue;
       const delta = choice.delta ?? {};
@@ -505,6 +517,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
 }
 
 interface StreamChunk {
+  model?: string;
   error?: { message?: string; code?: number | string };
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   choices?: Array<{

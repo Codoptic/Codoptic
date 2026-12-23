@@ -18,6 +18,7 @@ import type {
   ProviderId,
   ValidationResult,
 } from './types';
+import { isProgressEvent } from './types';
 import { isRotatableFailure, MODEL_UNAVAILABLE } from './keyPool';
 import { NVIDIA_NIM_DEFAULT_MODEL } from './nvidia';
 import { modelAcceptsImages } from './vision';
@@ -180,7 +181,7 @@ export class FallbackProvider implements Provider {
       let emitted = false;
       try {
         for await (const event of streamOf(this.primary, params)) {
-          if (event.type !== 'status') emitted = true;
+          if (!isProgressEvent(event)) emitted = true;
           yield event;
         }
         this.recovered(params.model);
@@ -207,7 +208,7 @@ export class FallbackProvider implements Provider {
         let emitted = false;
         try {
           for await (const event of streamOf(this.primary, nextParams)) {
-            if (event.type !== 'status') emitted = true;
+            if (!isProgressEvent(event)) emitted = true;
             yield event;
           }
           this.recovered(target);

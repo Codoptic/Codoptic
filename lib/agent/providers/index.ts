@@ -1,3 +1,4 @@
+import { isProgressEvent } from './types';
 import { OpenAIProvider } from './openai';
 import { AnthropicProvider } from './anthropic';
 import { GeminiProvider } from './gemini';
@@ -265,7 +266,7 @@ export async function* chatTurnWithToolsStream(
     let emitted = false;
     try {
       for await (const event of provider.chatWithToolsStream(params)) {
-        if (event.type !== 'status') emitted = true;
+        if (!isProgressEvent(event)) emitted = true;
         yield names.decodeEvent(event);
       }
       return;

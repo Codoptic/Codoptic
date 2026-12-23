@@ -31,11 +31,12 @@ export function clearRunAbort(runId: string): void {
 
 export function composeAbortSignals(...signals: Array<AbortSignal | undefined>): AbortSignal {
   const controller = new AbortController();
-  const onAbort = () => {
-    if (!controller.signal.aborted) controller.abort();
-  };
+  // The reason goes with it: a time limit (TimeoutError) ends a run differently from a stop the person asked for.
   for (const signal of signals) {
     if (!signal) continue;
+    const onAbort = () => {
+      if (!controller.signal.aborted) controller.abort(signal.reason);
+    };
     if (signal.aborted) {
       onAbort();
       break;

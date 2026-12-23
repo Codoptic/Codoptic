@@ -28,6 +28,7 @@ export type AgentEventType =
   | 'turn.preempted'
   | 'turn.retried'
   | 'model.turn'
+  | 'model.attempt'
   | 'model.output_escalated'
   | 'tool.approved'
   | 'tool.rejected'
@@ -105,6 +106,7 @@ export type AgentEventType =
   | 'user.steering.undelivered'
   | 'context.compacted'
   | 'spend.updated'
+  | 'goal.updated'
   | 'run.waking'
   | 'tool.parked'
   | 'job.notify';

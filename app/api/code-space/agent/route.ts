@@ -4,7 +4,8 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
-import { AgentRuntime, AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
+import { goalFromRequest, goalTimeLeft, loadGoal } from '@/lib/code-space/runtime/goalStore';
+import { AgentRuntime, AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '@/lib/code-space/runtime/agentRuntime';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 import { ContextGraphEngine, type ContextGraphResult } from '@/lib/code-space/runtime/contextGraphEngine';
 import { PlanningEngine } from '@/lib/code-space/runtime/planningEngine';
@@ -88,6 +89,14 @@ function maxRunMs(): number {
   return Number.isFinite(value) && value >= 60_000 ? value : 2 * 60 * 60 * 1000;
 }
 
+/** How long this run may work: the goal's time when it sets one or continues one, else the server's limit. */
+async function runTimeMs(request: AgentRuntimeRequest): Promise<number> {
+  const asked = goalFromRequest(request);
+  if (asked) return asked.maxMs;
+  const goal = request.mode === 'code' ? await loadGoal(request.sessionId) : null;
+  return goal?.status === 'waiting' ? Math.max(maxRunMs(), goalTimeLeft(goal)) : maxRunMs();
+}
+
 export async function POST(req: NextRequest) {
   const read = await readJsonBody(req, BODY_LIMITS.agent);
   if (!read.ok) return read.response;
@@ -155,7 +164,8 @@ export async function POST(req: NextRequest) {
         await agentRuntime.run(
           { ...runRequest, projectRoot: guarded.resolved },
           send,
-          AbortSignal.timeout(maxRunMs()),
+          // A goal has its own time allowance, set by the person; the server's limit is for a run without one.
+          AbortSignal.timeout(await runTimeMs(runRequest)),
         );
       } catch (error) {
         const message = toPublicError(error, 'The agent request failed.').message;

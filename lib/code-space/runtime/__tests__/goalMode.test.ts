@@ -1,0 +1,223 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { AgentRuntime } from '../agentRuntime';
+import { goalEvidence, judgeGoal } from '../goalJudge';
+import { resumeGoals } from '../goalResume';
+import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, updateGoal } from '../goalStore';
+import { loadSessionThread } from '../sessionThreadStore';
+
+// Goal mode: the person sets a finish condition, and a separate model decides whether it holds each time the agent stops.
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return {
+    chatTurnWithTools,
+    chatTurnWithToolsStream: async function* (...args: unknown[]) {
+      yield { type: 'final', turn: await chatTurnWithTools(...args) };
+    },
+  };
+});
+
+const mocked = vi.mocked(chatTurnWithTools);
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: `${name}-${Math.random()}`, name, input }] });
+const done = (summary = 'Done.') => call('attempt_completion', { success: true, completedOriginalRequest: true, summary });
+const verdict = (met: boolean, reason: string) => call('goal_verdict', { met, reason });
+const write = (file: string, content: string) => call('create_files', { files: [{ path: file, content, reason: 'x' }] });
+
+/** Answers the agent's turns and the judge's from separate scripts, so their order between each other does not matter. */
+function script(agent: AssistantTurn[], judge: AssistantTurn[], after: 'answer' | 'hang' = 'answer') {
+  const seen: { agent: ChatMessage[][]; judge: ChatMessage[][] } = { agent: [], judge: [] };
+  mocked.mockImplementation(async (...args: unknown[]) => {
+    const messages = args[1] as ChatMessage[];
+    const isJudge = (args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_verdict');
+    seen[isJudge ? 'judge' : 'agent'].push(JSON.parse(JSON.stringify(messages)));
+    const next = (isJudge ? judge : agent).shift();
+    // The review after the goal is met asks the model too; a 'dead' server's model never answers.
+    if (!next) return after === 'hang' ? new Promise<never>(() => {}) : done();
+    return next;
+  });
+  return seen;
+}
+
+let dir: string;
+let root: string;
+const saved = { threads: process.env.CODE_SPACE_SESSION_THREAD_DIR, state: process.env.CODOPTIC_STATE_DIR, key: process.env.OPENAI_API_KEY };
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), '.tmp-goal-'));
+  root = path.join(dir, 'project');
+  await mkdir(root);
+  await writeFile(path.join(root, 'README.md'), '# p\n');
+  process.env.CODE_SPACE_SESSION_THREAD_DIR = path.join(dir, 'threads');
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  process.env.OPENAI_API_KEY = 'sk-test-not-real';
+  mocked.mockReset();
+});
+
+afterEach(async () => {
+  for (const [name, value] of [['CODE_SPACE_SESSION_THREAD_DIR', saved.threads], ['CODOPTIC_STATE_DIR', saved.state], ['OPENAI_API_KEY', saved.key]] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const request = (content: string, extra: Record<string, unknown> = {}) => ({
+  sessionId: 's-goal', projectRoot: root, projectName: 'p', messages: [{ role: 'user' as const, content }], mode: 'code' as const, model: 'test', providerId: 'openai' as const,
+  apiKey: 'sk-test-secret-value', openTabs: [], toolBudget: 10, autonomy: 'full_access_local' as const, attachments: [], ...extra,
+});
+const goalEvents = (events: AgentSSEEvent[]) =>
+  events.flatMap((event) => (event.type === 'structured_event' && event.event.type === 'goal.updated' ? [event.event.payload as { status: string; checkCount: number }] : []));
+const typesOf = (events: AgentSSEEvent[]) => events.flatMap((event) => (event.type === 'structured_event' ? [event.event.type] : []));
+
+describe('a run with a goal', () => {
+  it('goes on until the separate check says the condition holds', async () => {
+    const seen = script(
+      [write('a.txt', 'a\n'), done('Both files are written.'), write('b.txt', 'b\n'), done('Now both are.')],
+      [verdict(false, 'b.txt was never written.'), verdict(true, 'Both writes succeeded.')],
+    );
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run(request('/goal a.txt and b.txt both exist'), (event) => void events.push(event));
+    expect(await readFile(path.join(root, 'b.txt'), 'utf8')).toBe('b\n');
+    expect(seen.judge).toHaveLength(2);
+    // It is given what the tools returned, and the agent's words only as a claim.
+    expect(seen.judge[0]![1]!.content).toMatch(/summary \(a claim\):\nBoth files are written\./);
+    expect(seen.judge[0]![1]!.content).toMatch(/create_files \{.*a\.txt/);
+    expect(JSON.stringify(seen.agent[2])).toMatch(/The goal is not met yet[\s\S]*b\.txt was never written/);
+    expect(goalEvents(events).map((goal) => goal.status)).toEqual(['active', 'active', 'met', 'met']);
+    expect(typesOf(events).lastIndexOf('goal.updated')).toBeLessThan(typesOf(events).indexOf('run.completed'));
+    const goal = (await loadGoal('s-goal'))!;
+    expect(goal).toMatchObject({ status: 'met', checkCount: 2, condition: 'a.txt and b.txt both exist' });
+    expect(goal.runStartedAt).toBeUndefined();
+  }, 20_000);
+
+  it('gives up when checks come back with no work done between them', async () => {
+    script([done(), done(), done(), done()], [verdict(false, 'no'), verdict(false, 'no'), verdict(false, 'still no'), verdict(false, 'no')]);
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run(request('Do it', { goal: { condition: 'it is done' } }), (event) => void events.push(event));
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'stalled', checkCount: 3 });
+  }, 20_000);
+
+  it('does not take an unusable check as met', async () => {
+    script([done()], [turn({ text: 'Looks good to me!', stopReason: 'end_turn' }), turn({ text: '{"met": "yes"}', stopReason: 'end_turn' })]);
+    await new AgentRuntime().run(request('/goal x'), () => undefined);
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', checkCount: 0 });
+  }, 20_000);
+
+  it('records a stop by the person and a time-out differently', async () => {
+    for (const [reason, status] of [[undefined, 'stopped'], [new DOMException('t', 'TimeoutError'), 'out_of_time']] as const) {
+      script([], [], 'hang');
+      const stop = new AbortController();
+      const running = new AgentRuntime().run(request('/goal x'), () => undefined, stop.signal);
+      await vi.waitFor(() => expect(mocked).toHaveBeenCalled(), { timeout: 8000 });
+      stop.abort(reason);
+      await running;
+      expect((await loadGoal('s-goal'))!.status).toBe(status);
+      mocked.mockReset();
+    }
+  }, 30_000);
+
+  it('never stores the key', async () => {
+    script([done()], [verdict(true, 'ok')]);
+    await new AgentRuntime().run(request('/goal x'), () => undefined);
+    const [file] = (await readdir(goalDir())).filter((name) => name.endsWith('.json'));
+    expect(await readFile(path.join(goalDir(), file!), 'utf8')).not.toContain('sk-test-secret-value');
+  }, 20_000);
+});
+
+describe('a goal whose server stopped', () => {
+  it('goes on in the same conversation, and the next message from the page still finds it', async () => {
+    script([write('a.txt', 'a\n')], [], 'hang');
+    const stop = new AbortController();
+    const dead = new AgentRuntime().run(request('/goal a.txt and b.txt both exist'), () => undefined, stop.signal);
+    await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root))?.pendingChanges?.length).toBe(1), { timeout: 8000 });
+    const before = await loadGoal('s-goal');
+    const thread = await loadSessionThread('s-goal', root);
+    stop.abort();
+    await dead;
+    // What a dead server leaves: the goal still active and the thread as it was at the last turn.
+    const { saveSessionThread } = await import('../sessionThreadStore');
+    await saveSessionThread(thread!);
+    await updateGoal('s-goal', (goal) => Object.assign(goal, { ...before, usedMs: 0 }));
+
+    const seen = script([write('b.txt', 'b\n'), done()], [verdict(true, 'both there')]);
+    expect(await resumeGoals(Date.now() + 1000)).toEqual(['s-goal']);
+    await vi.waitFor(async () => expect((await loadGoal('s-goal'))!.status).toBe('met'), { timeout: 10_000 });
+    const first = JSON.stringify(seen.agent[0]);
+    expect(first).toContain('a.txt and b.txt both exist');
+    expect(first).toContain('The server stopped part-way through');
+    expect(await loadGoal('s-goal')).toMatchObject({ checkCount: 1 });
+    expect((await loadGoal('s-goal'))!.runId).not.toBe(before!.runId);
+    // The page never saw the restart's message: its second message is still a continuation, not a rewind.
+    await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root, 2))?.turns).toBe(2), { timeout: 5000 });
+  }, 30_000);
+
+  it('leaves alone a goal that ended, one with no time left, and one that keeps failing to start', async () => {
+    script([done()], [verdict(true, 'ok')]);
+    await new AgentRuntime().run(request('/goal x'), () => undefined);
+    const run = vi.fn(async () => undefined);
+    expect(await resumeGoals(Date.now() + 1000, run)).toEqual([]);
+    await updateGoal('s-goal', (goal) => { goal.status = 'active'; goal.usedMs = goal.maxMs; });
+    expect(await resumeGoals(Date.now() + 1000, run)).toEqual([]);
+    expect((await loadGoal('s-goal'))!.status).toBe('out_of_time');
+    await updateGoal('s-goal', (goal) => { goal.status = 'active'; goal.usedMs = 0; goal.restartsWithoutProgress = 0; });
+    for (let index = 0; index < 4; index += 1) await resumeGoals(Date.now() + 1000, run);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect((await loadGoal('s-goal'))!).toMatchObject({ status: 'waiting' });
+  }, 20_000);
+});
+
+describe('waiting out a provider outage', () => {
+  it('tries again from the same place, and passes any other failure on', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { createGoal } = await import('../goalStore');
+    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
+    const down = Object.assign(new Error('all keys rate limited'), { status: 429 });
+    const run = vi.fn().mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValue(ok);
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const input = { goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 2 };
+    expect(await driveToGoal(input)).toBe(ok);
+    expect(run).toHaveBeenCalledTimes(3);
+    run.mockReset().mockRejectedValue(new TypeError('a bug'));
+    await expect(driveToGoal(input)).rejects.toThrow('a bug');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('goal requests and evidence', () => {
+  it('reads the condition from the field or the command, in Code mode only, within the time limit', () => {
+    const messages = [{ role: 'user' as const, content: '/goal  all tests pass' }];
+    expect(goalFromRequest({ messages, mode: 'code' })).toEqual({ condition: 'all tests pass', maxMs: 8 * 3_600_000 });
+    expect(goalFromRequest({ messages, mode: 'plan' })).toBeNull();
+    expect(goalFromRequest({ messages: [{ role: 'user', content: 'the /goal is x' }], mode: 'code' })).toBeNull();
+    expect(goalFromRequest({ messages: [{ role: 'user', content: '/goalkeeper x' }], mode: 'code' })).toBeNull();
+    expect(goalFromRequest({ messages, goal: { condition: 'y', maxHours: 0.5 }, mode: 'code' })).toEqual({ condition: 'y', maxMs: 1_800_000 });
+  });
+
+  it('keeps the newest calls when there are too many', () => {
+    const messages: ChatMessage[] = Array.from({ length: 40 }, (_, index) => [
+      { role: 'assistant' as const, content: '', toolCalls: [{ id: `${index}`, name: 'run_command', input: { command: `step-${index}` } }] },
+      { role: 'tool' as const, content: '', toolResults: [{ toolCallId: `${index}`, content: 'x'.repeat(5000) }] },
+    ]).flat();
+    const evidence = goalEvidence(messages, 20_000);
+    expect(evidence.length).toBeLessThan(21_000);
+    expect(evidence).toContain('step-39');
+    expect(evidence).not.toContain('step-1"');
+    expect(evidence).toMatch(/^\(Earlier tool calls are left out\.\)/);
+  });
+
+  it('accepts a verdict sent as text', async () => {
+    mocked.mockResolvedValue(turn({ text: 'Here: {"met": true, "reason": "tests pass"}', stopReason: 'end_turn' }));
+    expect(await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'c', request: '', summary: '', filesChanged: [], messages: [] })).toEqual({ met: true, reason: 'tests pass' });
+  });
+
+  it('counts the running time against the allowance', () => {
+    expect(goalTimeLeft({ maxMs: 100, usedMs: 30, runStartedAt: 1000 } as never, 1050)).toBe(20);
+  });
+});

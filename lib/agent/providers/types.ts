@@ -76,13 +76,33 @@ export interface AssistantTurn {
   usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
 }
 
+/** One request to one model, as it ended. A call that rotated keys or fell back to another model has several. */
+export interface ModelAttempt {
+  provider: ProviderId;
+  /** The model asked for on this attempt. */
+  model: string;
+  /** The model the gateway says answered, when it names one and it is not the one asked for. */
+  servedBy?: string;
+  outcome: 'answered' | 'failed' | 'stalled';
+  ms: number;
+  /** Why it did not answer: the HTTP status and a short reason. */
+  status?: number;
+  reason?: string;
+}
+
 export type ChatWithToolsStreamEvent =
   | { type: 'status'; message: string }
+  | { type: 'attempt'; attempt: ModelAttempt }
   | { type: 'text_delta'; delta: string }
   /** Hidden reasoning tokens (NIM `reasoning_content`); shown as progress, never as the answer. */
   | { type: 'reasoning_delta'; delta: string }
   | { type: 'tool_call_delta'; toolCallId: string; name?: string; inputDelta?: string }
   | { type: 'final'; turn: AssistantTurn };
+
+/** Progress about a call, not output from the model: after one of these the call can still be tried again elsewhere. */
+export function isProgressEvent(event: ChatWithToolsStreamEvent): boolean {
+  return event.type === 'status' || event.type === 'attempt';
+}
 
 export interface ChatWithToolsParams {
   messages: ChatMessage[];

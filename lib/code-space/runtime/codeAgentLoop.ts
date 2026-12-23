@@ -1,3 +1,4 @@
+import type { ModelAttempt } from '@/lib/agent/providers/types';
 import { readFile } from 'node:fs/promises';
 import { LONG_WRITE_END, LONG_WRITE_START, longWriteStartNote, longWriteText } from './tools/editTools';
 import nodePath from 'node:path';
@@ -411,7 +412,7 @@ export class CodeAgentLoop {
   /** Timing of the last streamed turn, for the model.turn event. */
   /** How long the attempt that produced the last reply took, without attempts that failed before it. */
   private lastAttemptMs = 0;
-  private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number } = { ms: 0, reasoningChars: 0, textChars: 0 };
+  private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number; provider?: string; model?: string } = { ms: 0, reasoningChars: 0, textChars: 0 };
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
   /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
@@ -1081,6 +1082,7 @@ export class CodeAgentLoop {
     // rotation inside one turn read as 9 tokens a second and cut the next reply to the 4,096 floor).
     let attemptStartedAt = startedAt;
     let reasoningChars = 0;
+    let answered: ModelAttempt | undefined;
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
@@ -1101,6 +1103,10 @@ export class CodeAgentLoop {
             createdAt: Date.now(),
           },
         });
+      } else if (event.type === 'attempt') {
+        if (event.attempt.outcome === 'answered') answered = event.attempt;
+        // Only what went wrong gets its own line; the attempt that answered is in the turn's record.
+        else await ctx.emitRuntime('model.attempt', event.attempt);
       } else if (event.type === 'text_delta') {
         firstOutputAt ??= Date.now();
         const first = !streamedText;
@@ -1154,6 +1160,8 @@ export class CodeAgentLoop {
       firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
       reasoningChars,
       textChars: finalTurn.text.length,
+      provider: answered?.provider ?? opts.session.id,
+      model: answered?.servedBy ?? answered?.model ?? opts.session.model,
     };
     if (!ctx.isSubagent && !ctx.longWrite) {
       // A provider that does not stream deltas still gets its text shown once.
@@ -2026,12 +2034,12 @@ export function transientTurnWait(err: unknown, retriesSoFar: number): number | 
   return typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(120_000, Math.max(e.retryAfterMs, 1_000)) : backoff;
 }
 
-function shortFailure(err: unknown): string {
+export function shortFailure(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   return message.replace(/\s+/g, ' ').slice(0, 120);
 }
 
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
     const onAbort = () => {

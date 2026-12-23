@@ -72,6 +72,8 @@ import {
   missionFor,
 } from './shared';
 import type { RuntimeHost } from './host';
+import { driveToGoal } from './goalDriver';
+import type { GoalRecord } from '../goalStore';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 /**
@@ -84,7 +86,10 @@ export async function finishCode(...args: CodeRunArgs) {
   // args[7] is the run's emitRuntime (see runCode). A failed save is reported to the client rather than
   // dropped, so the user knows the next message will not continue this conversation (audit CL-3).
   const emitRuntime = args[7];
-  const userMessageCount = request.messages.filter((message) => message.role === 'user').length;
+  const options: CodeRunOptions = args[14] ?? {};
+  // The page does not know the message a restart added, so it is not counted: counted, the person's next message would
+  // look like a rewind and lose the thread.
+  const userMessageCount = request.messages.filter((message) => message.role === 'user').length - (options.resumed ? 1 : 0);
   // A baseline interrupted by a crash or a kill left the original files in place: put the last run's edits back first.
   const recovered = await recoverInterruptedBaseline(root).catch(() => 0);
   if (recovered) await emitRuntime('checkpoint.restored', { reason: 'interrupted validation baseline', files: recovered }).catch(() => undefined);
@@ -109,7 +114,10 @@ export async function finishCode(...args: CodeRunArgs) {
       await reportSaveFailure(error);
     }),
   );
-  holder.onTurn = () => turnSaves.request();
+  holder.onTurn = () => {
+    turnSaves.request();
+    options.onTurn?.();
+  };
   try {
     await runCode(holder, ...args);
   } finally {
@@ -162,6 +170,13 @@ export async function restorePendingChanges(
 }
 
 type CodeRunArgs = Parameters<typeof runCode> extends [unknown, ...infer Rest] ? Rest : never;
+export interface CodeRunOptions {
+  goal?: GoalRecord;
+  /** The last message came from the harness (a restart after a server stop), not from the person's conversation. */
+  resumed?: boolean;
+  /** Called at the start of every turn. */
+  onTurn?: () => void;
+}
 interface CodeRunHolder {
   loop?: CodeAgentLoop;
   /** Saves the thread; the loop calls it at the start of every turn. */
@@ -202,6 +217,7 @@ async function runCode(
   sufficiency: ContextSufficiencyReport,
   memoryContext: MemoryContext,
   signal?: AbortSignal,
+  options: CodeRunOptions = {},
 ) {
   const credentials = await resolveProviderCredentials(root, request);
   if (!credentials.apiKey && request.providerId !== 'local') {
@@ -314,10 +330,12 @@ async function runCode(
     },
   });
 
-  const budget = new ToolBudget(
+  const newBudget = () => new ToolBudget(
     Math.max(request.toolBudget, limits.maxSpendUnits),
     resolveMaxTurns(Math.max(request.toolBudget, limits.maxSpendUnits)),
   );
+  const budget = newBudget();
+  const goal = options.goal;
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,
@@ -483,7 +501,10 @@ async function runCode(
     );
   }
 
-  let loopResult = await loop.run(ctx, loopOptions);
+  // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
+  let loopResult = goal && request.autonomy !== 'suggest_only'
+    ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget })
+    : await loop.run(ctx, loopOptions);
 
   // The model asked the user (ask_clarifying_questions): pause here. The thread is saved when this run
   // ends, and the answer arrives as the next message in the same conversation.
