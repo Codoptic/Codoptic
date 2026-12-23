@@ -1,0 +1,31 @@
+import { z } from 'zod';
+import { ReviewSourceSchema, startReview } from '@/lib/code-space/runtime/codeReview';
+import { ModelTargetSchema, checkTargets, saidPlainly } from '@/lib/code-space/runtime/modelTarget';
+import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+
+export const runtime = 'nodejs';
+
+const Body = z.object({ projectRoot: z.string().min(1).max(4_096), projectName: z.string().min(1).max(200), source: ReviewSourceSchema, model: ModelTargetSchema });
+
+/** Starts a review of a pull request, a branch or the uncommitted changes. Answers as soon as it is started. */
+export async function POST(req: Request) {
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const body = Body.safeParse(read.value);
+  if (!body.success) return Response.json({ error: 'Say what to review: uncommitted changes, a branch, or a pull request number.' }, { status: 400 });
+  const { projectRoot, projectName, source, model } = body.data;
+  const checked = checkTargets(projectRoot, [model]);
+  if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
+  try {
+    // Refuses to send a key kept on the server to an address the page chose.
+    const credentials = await resolveProviderCredentials(checked.root, { providerId: model.providerId, apiKey: model.apiKey ?? '', endpoint: model.endpoint });
+    const { review } = await startReview({
+      projectRoot: checked.root, projectName, source,
+      session: { id: model.providerId, model: model.model, apiKey: credentials.apiKey || 'local', endpoint: credentials.endpoint },
+    });
+    return Response.json({ id: review.id }, { status: 202 });
+  } catch (error) {
+    return Response.json({ error: saidPlainly(error, 'The review could not be started.') }, { status: 400 });
+  }
+}

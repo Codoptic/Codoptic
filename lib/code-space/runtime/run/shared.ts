@@ -64,7 +64,7 @@ export async function streamAnswer(
 
 export async function resolveProviderCredentials(
   root: string,
-  request: AgentRuntimeRequest,
+  request: Pick<AgentRuntimeRequest, 'providerId' | 'apiKey' | 'endpoint'>,
 ): Promise<{ apiKey: string; endpoint?: string }> {
   // Root Cause vs Logic: OPENAI_BASE_URL used to leak into every provider, sending FreeRouter or
   // NIM traffic to the OpenAI endpoint. Only an explicit request endpoint overrides a provider.

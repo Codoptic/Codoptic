@@ -113,6 +113,8 @@ export function CodeSpaceWorkspace() {
   const [minimapEnabled, setMinimapEnabled] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
   const [revealHidden, setRevealHidden] = useState(false);
+  /** Counts editor mounts: the editor often mounts after the file's content has arrived. */
+  const [editorMounts, setEditorMounts] = useState(0);
   const [localPath, setLocalPath] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -533,6 +535,7 @@ export function CodeSpaceWorkspace() {
     configureMonacoForCodeFiles(monaco);
     registerDslLanguage(monaco);
     monaco.editor.setTheme(theme === 'light' ? 'codoptic-light' : 'codoptic-dark');
+    setEditorMounts((count) => count + 1);
   };
 
   const routeToSystemDiagram = () => {
@@ -591,7 +594,7 @@ export function CodeSpaceWorkspace() {
     instance.revealLineInCenter(pending.line);
     instance.setPosition({ lineNumber: pending.line, column: 1 });
     clearPendingReveal();
-  }, [activeTab, activeContent]);
+  }, [activeTab, activeContent, editorMounts]);
   const activeTabPayload = activeTab ? editor.fileContents[activeTab.id] ?? null : null;
   const activeTabIsLoading = activeTab ? editor.loadingFileIdsRef.current.has(activeTab.id) : false;
   const activePendingDiff = activeTab ? pendingDiffs.find((item) => item.filePath === activeTab.path) ?? null : null;
