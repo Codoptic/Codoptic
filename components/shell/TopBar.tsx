@@ -13,11 +13,13 @@ import {
 } from 'lucide-react';
 import logo from '@/public/logo.png';
 import { ModeToggle } from './ModeToggle';
+import { ProjectToolbar } from '@/components/diagram/ProjectToolbar';
 import { useDiagramStore } from '@/lib/state/store';
 
 interface TopBarProps {
   onExportPng: () => void;
   onExportSvg: () => void;
+  onCopyPng: () => Promise<void>;
   onResetLayout: () => void;
   onFitView: () => void;
   isEditorVisible: boolean;
@@ -29,6 +31,7 @@ interface TopBarProps {
 export function TopBar({
   onExportPng,
   onExportSvg,
+  onCopyPng,
   onResetLayout,
   onFitView,
   isEditorVisible,
@@ -127,6 +130,8 @@ export function TopBar({
               <Download size={15} />
               PNG
             </button>
+            <span className="mx-1 h-8 w-px bg-accent/15" />
+            <ProjectToolbar onCopyPng={onCopyPng} />
           </>
         )}
       </div>
