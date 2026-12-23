@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../parser';
+import { compile } from '../compiler';
 
 const dir = join(__dirname, '../../../examples');
 const samples = readdirSync(dir).filter((name) => name.endsWith('.txt'));
@@ -15,5 +16,24 @@ describe('the shipped example diagrams', () => {
     const { diagnostics } = parse(readFileSync(join(dir, name), 'utf8'));
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors.map((d) => `${d.line}:${d.column} ${d.message}`)).toEqual([]);
+  });
+});
+
+/** Group, node and edge counts of each shipped example as compiled before shapes, class boxes and sequence mode existed. */
+const COUNTS_BEFORE_SHAPES: Record<string, [groups: number, nodes: number, edges: number]> = {
+  'flow.txt': [16, 99, 160],
+  'sequence.txt': [0, 6, 18],
+  'tiny-flow.txt': [5, 14, 17],
+  'uml.txt': [4, 11, 11],
+};
+
+describe('the shipped example diagrams compile as before', () => {
+  it.each(Object.keys(COUNTS_BEFORE_SHAPES))('%s keeps its counts and stays a flow', (name) => {
+    const diagram = compile(readFileSync(join(dir, name), 'utf8'));
+    const [groups, nodes, edges] = COUNTS_BEFORE_SHAPES[name]!;
+    expect([diagram.groups.length, diagram.nodes.length, diagram.edges.length]).toEqual([groups, nodes, edges]);
+    expect(diagram.meta.kind).toBe('flow');
+    expect(diagram.sequence).toBeUndefined();
+    expect(diagram.diagnostics).toEqual([]);
   });
 });

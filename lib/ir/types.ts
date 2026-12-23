@@ -33,10 +33,44 @@ export type ColorName =
 
 export type DiagramKind = 'flow' | 'sequence' | 'class' | 'deployment' | 'data-flow';
 
-export const NODE_SHAPES = ['rect', 'class', 'participant'] as const;
+/**
+ * Node outlines. `rect` is the default. `class` is a UML class box with name, field and method compartments; `participant`
+ * is accepted for older sources and drawn as a rectangle. `rectangle` in the DSL is read as `rect`.
+ */
+export const NODE_SHAPES = [
+  'rect',
+  'rounded',
+  'cylinder',
+  'actor',
+  'queue',
+  'document',
+  'cloud',
+  'diamond',
+  'hexagon',
+  'circle',
+  'class',
+  'participant',
+] as const;
 export type NodeShape = (typeof NODE_SHAPES)[number];
 
+export const EDGE_RELATIONS = ['inheritance', 'implementation', 'composition', 'aggregation', 'dependency'] as const;
+export type EdgeRelation = (typeof EDGE_RELATIONS)[number];
+
 export type EdgeKind = 'fwd' | 'bwd' | 'bi' | 'dashed' | 'thick';
+
+/** One item of a sequence diagram, in the order it is written. */
+export type SequenceItem =
+  | { type: 'message'; edgeId: string; from: string; to: string; kind: 'sync' | 'async' | 'reply' | 'self'; label: string | null }
+  | { type: 'note'; over: string[]; side: 'over' | 'left' | 'right'; text: string }
+  | { type: 'frame-start'; keyword: string; label: string }
+  | { type: 'frame-else'; label: string }
+  | { type: 'frame-end' };
+
+export interface SequenceModel {
+  /** Participant node ids, in declaration order: the columns, left to right. */
+  participants: string[];
+  items: SequenceItem[];
+}
 
 export interface Point {
   x: number;
@@ -98,6 +132,8 @@ export interface IREdge {
   label: string | null;
   color: ColorName | null;
   style: 'solid' | 'dashed' | 'thick' | null;
+  /** UML end style, set with `relation:` on an edge. Absent for plain edges. */
+  relation?: EdgeRelation;
 }
 
 export interface Diagram {
@@ -108,6 +144,8 @@ export interface Diagram {
   /** Top-level (root) child ids, in source order */
   roots: string[];
   diagnostics: Diagnostic[];
+  /** Present only for a sequence diagram (`diagram: sequence` on the first line). */
+  sequence?: SequenceModel;
 }
 
 export const COLOR_NAMES: ColorName[] = [

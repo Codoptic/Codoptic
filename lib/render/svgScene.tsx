@@ -17,8 +17,10 @@ import type { Diagram, IRGroup, IRNode, IREdge, Point } from '../ir/types';
 import type { LayoutResult, LayoutRect } from '../layout/elk';
 import { paletteFor, themeFor, type RenderThemeMode } from './theme';
 import { getIcon } from '../icons/registry';
-import { ARROW_FWD_ID, ARROW_BWD_ID, ARROW_THICK_ID, MARKER_DEFS } from './markers';
-import { edgeLabelSize, groupTitleSize, nodeLabelLayout } from '../layout/measure';
+import { MARKER_DEFS, edgeEndStyle } from './markers';
+import { edgeLabelSize, groupTitleSize } from '../layout/measure';
+import { fitRoutedEdge, nodeMarkup } from './shapes';
+import { sequenceMarkup } from './sequenceMarkup';
 import {
   collectLabelObstacles,
   placeEdgeLabel,
@@ -67,7 +69,6 @@ export interface SceneResult {
 }
 
 const ICON_SIZE = 14;
-const NODE_BASELINE_CENTER_FACTOR = 1.05;
 
 /**
  * Always the whole diagram. It once left out what was off screen, but nothing rebuilt it on a pan and the exports read this
@@ -79,6 +80,26 @@ export function buildScene(
   opts: SceneOptions = {},
 ): SceneResult {
   const theme = themeFor(opts.theme);
+  if (layout.sequence) {
+    // A sequence diagram is drawn from its own geometry: messages are not routed, so no edge routing is needed.
+    return {
+      defsHtml: MARKER_DEFS,
+      layers: [
+        <g
+          key="sequence"
+          dangerouslySetInnerHTML={{
+            __html: sequenceMarkup(diagram, layout, {
+              mode: opts.theme,
+              selectedId: opts.selectedId,
+              multiSelectedIds: opts.multiSelectedIds,
+            }),
+          }}
+        />,
+      ],
+      bbox: { x: layout.bbox.x, y: layout.bbox.y, width: layout.bbox.width, height: layout.bbox.height },
+    };
+  }
+  const nodesById = new Map(diagram.nodes.map((n) => [n.id, n]));
   const groupsById = new Map(diagram.groups.map((g) => [g.id, g]));
   const edgeOffsets = edgeLaneOffsets(diagram.edges);
   const labelObstacles = collectLabelObstacles(layout, opts.overrides);
@@ -180,55 +201,14 @@ export function buildScene(
     if (!rect) return null;
     const color = effectiveColor(n);
     const pal = paletteFor(color, opts.theme);
-    const icon = getIcon(n.icon);
-    const label = n.label ?? n.name;
-    const labelBox = nodeLabelLayout(label);
-    const labelX = rect.x + 8 + ICON_SIZE + 6;
-    const labelY =
-      rect.y + rect.height / 2 - labelBox.textHeight / 2 + labelBox.fontSize * NODE_BASELINE_CENTER_FACTOR;
     const isSelected = opts.selectedId === n.id || (opts.multiSelectedIds?.has(n.id) ?? false);
-
     return (
-      <g key={`n-${n.id}`} data-id={n.id} data-kind="node">
-        <rect
-          x={rect.x}
-          y={rect.y}
-          width={rect.width}
-          height={rect.height}
-          rx={8}
-          ry={8}
-          fill={pal.nodeFill}
-          stroke={isSelected ? theme.selectionRing : pal.nodeBorder}
-          strokeWidth={isSelected ? 2 : 1}
-        />
-        <g transform={`translate(${rect.x + 8}, ${rect.y + (rect.height - ICON_SIZE) / 2})`}>
-          <svg
-            width={ICON_SIZE}
-            height={ICON_SIZE}
-            viewBox={icon.viewBox}
-            fill="none"
-            stroke={pal.nodeIcon}
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            dangerouslySetInnerHTML={{ __html: icon.paths.join('') }}
-          />
-        </g>
-        <text
-          x={labelX}
-          y={labelY}
-          fill={pal.nodeLabel}
-          fontSize={labelBox.fontSize}
-          fontFamily="Inter, sans-serif"
-          fontWeight={500}
-        >
-          {labelBox.lines.map((line, index) => (
-            <tspan key={`${n.id}-${index}`} x={labelX} dy={index === 0 ? 0 : labelBox.lineHeight}>
-              {line}
-            </tspan>
-          ))}
-        </text>
-      </g>
+      <g
+        key={`n-${n.id}`}
+        dangerouslySetInnerHTML={{
+          __html: nodeMarkup(n, rect, { palette: pal, selected: isSelected, selectionRing: theme.selectionRing, color }),
+        }}
+      />
     );
   }
 
@@ -258,15 +238,13 @@ export function buildScene(
       return null;
     }
 
-    const routed =
+    const plainRouted =
       prerouted ?? routeEdgePath(edge, layout, opts.overrides, edgeOffsets.get(edge.id) ?? 0);
-    if (!routed?.path) return null;
+    if (!plainRouted?.path) return null;
+    // The ends sit on the outline of each node's shape, not on its box.
+    const routed = fitRoutedEdge(plainRouted, endpointOf(edge.source), endpointOf(edge.target));
     const isSelected = opts.selectedId === edge.id || (opts.multiSelectedIds?.has(edge.id) ?? false);
-    const fwdMarker = edge.kind === 'thick' ? ARROW_THICK_ID : ARROW_FWD_ID;
-    const markerEnd = edge.kind === 'bwd' ? undefined : `url(#${fwdMarker})`;
-    const markerStart =
-      edge.kind === 'bwd' || edge.kind === 'bi' ? `url(#${ARROW_BWD_ID})` : undefined;
-    const dash = edge.kind === 'dashed' ? '4 4' : undefined;
+    const { markerEnd, markerStart, dash } = edgeEndStyle(edge);
     const strokeWidth = edge.kind === 'thick' ? 2 : 1.1;
     let label: React.ReactElement | null = null;
     if (edge.label) {
@@ -392,6 +370,14 @@ export function buildScene(
         {label}
       </g>
     );
+  }
+
+  /** A node's shape and rect, for fitting an edge end to its outline. Groups are boxes. */
+  function endpointOf(id: string): { shape: IRNode['shape']; box: LayoutRect } | undefined {
+    const node = nodesById.get(id);
+    const box = rectFor(id);
+    if (!box) return undefined;
+    return { shape: node?.shape ?? null, box };
   }
 
   function groupDepth(g: IRGroup): number {

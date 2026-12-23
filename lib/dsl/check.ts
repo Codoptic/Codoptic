@@ -25,7 +25,8 @@ export interface DiagramCheck {
   diagram: Diagram;
 }
 
-const DATA_LOSS = /^(Unknown edge (source|target)|Duplicate name)/;
+/** Problems that would drop or misdraw part of the system: an unknown shape is drawn as a box, so it is an error too. */
+const DATA_LOSS = /^(Unknown edge (source|target)|Duplicate name|Unknown shape|Unknown participant)/;
 const PATH_LIKE = /[\\/]|\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|cs|kt|swift)$/i;
 
 export function checkDiagramDsl(dsl: string, limits: { maxEdges?: number; maxElements?: number } = {}): DiagramCheck {

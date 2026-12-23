@@ -13,9 +13,11 @@
 import ELKApi from 'elkjs/lib/elk-api.js';
 import type { ELK as ELKType } from 'elkjs/lib/elk-api.js';
 import type { Diagram, Point } from '../ir/types';
-import { nodeSize, groupTitleSize, edgeLabelSize } from './measure';
+import { groupTitleSize, edgeLabelSize } from './measure';
 import { diagramComplexity } from './constants';
 import { bundleEdges } from './bundleEdges';
+import { layoutSequence, type SequenceGeometry } from './sequenceLayout';
+import { shapeSize } from '../render/shapes';
 
 // Singleton — created once per browser session, reset whenever the worker crashes.
 // In the browser we spin up a real Web Worker (elk-worker.min.js served from /public)
@@ -99,6 +101,8 @@ export interface LayoutResult {
   groups: Map<string, LayoutRect>;
   edges: Map<string, LayoutEdge>;
   bbox: { x: number; y: number; width: number; height: number };
+  /** Sequence diagrams only: lifelines, messages, activations, notes and frames. Edges are not routed for them. */
+  sequence?: SequenceGeometry;
 }
 
 interface ElkNode {
@@ -186,6 +190,7 @@ async function tryElkLayout(elkGraph: ElkNode): Promise<ElkLayoutNode> {
 }
 
 export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promise<LayoutResult> {
+  if (diagram.sequence) return layoutSequence(diagram);
   const o = { ...DEFAULT_OPTS, ...opts };
 
   // Use the accurate cross-group × depth complexity metric to decide where in the
@@ -223,7 +228,7 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
       }
       const node = nodesById.get(id);
       if (node) {
-        const sz = nodeSize(node.label ?? node.name);
+        const sz = shapeSize(node);
         out.push({
           id: node.id,
           width: node.width ?? sz.width,

@@ -11,13 +11,14 @@ import type { Diagram, IRGroup, IRNode, IREdge, Point } from '../ir/types';
 import type { LayoutResult, LayoutRect } from '../layout/elk';
 import { paletteFor, THEME } from './theme';
 import { getIcon } from '../icons/registry';
-import { ARROW_FWD_ID, ARROW_BWD_ID, ARROW_THICK_ID, MARKER_DEFS } from './markers';
-import { edgeLabelSize, groupTitleSize, nodeLabelLayout } from '../layout/measure';
+import { MARKER_DEFS, edgeEndStyle } from './markers';
+import { edgeLabelSize, groupTitleSize } from '../layout/measure';
+import { fitRoutedEdge, nodeMarkup } from './shapes';
+import { sequenceMarkup } from './sequenceMarkup';
 import { collectLabelObstacles, placeEdgeLabel, rectAtCenter, type RectLike } from './labelPlacement';
 import { edgeLaneOffsets, routeEdgePath } from './edgePath';
 
 const ICON_SIZE = 14;
-const NODE_BASELINE_CENTER_FACTOR = 1.05;
 
 export interface RenderOptions {
   padding?: number;
@@ -119,32 +120,7 @@ function renderNode(n: IRNode, layout: LayoutResult, opts: RenderOptions, groups
   const rect = rectFor(n.id, layout, opts.overrides);
   if (!rect) return '';
   const color = effectiveColor(n, groupsById);
-  const pal = paletteFor(color);
-  const icon = getIcon(n.icon);
-  const label = n.label ?? n.name;
-  const labelBox = nodeLabelLayout(label);
-  const labelX = rect.x + 8 + ICON_SIZE + 6;
-  const labelY =
-    rect.y + rect.height / 2 - labelBox.textHeight / 2 + labelBox.fontSize * NODE_BASELINE_CENTER_FACTOR;
-  const iconPaths = icon.paths.join('');
-  const labelXml = labelBox.lines
-    .map((line, index) =>
-      `<tspan x="${labelX}" dy="${index === 0 ? 0 : labelBox.lineHeight}">${escapeXml(line)}</tspan>`,
-    )
-    .join('');
-
-  return `
-    <g data-id="${escapeXml(n.id)}" data-kind="node">
-      <rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}"
-            rx="8" ry="8" fill="${pal.nodeFill}" stroke="${pal.nodeBorder}" stroke-width="1" />
-      <g transform="translate(${rect.x + 8}, ${rect.y + (rect.height - ICON_SIZE) / 2})">
-        <svg width="${ICON_SIZE}" height="${ICON_SIZE}" viewBox="${icon.viewBox}"
-             fill="none" stroke="${pal.nodeIcon}" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round">${iconPaths}</svg>
-      </g>
-      <text x="${labelX}" y="${labelY}" fill="${pal.nodeLabel}" font-size="${labelBox.fontSize}"
-            font-family="Inter, sans-serif" font-weight="500">${labelXml}</text>
-    </g>`;
+  return nodeMarkup(n, rect, { palette: paletteFor(color), selected: false, selectionRing: THEME.selectionRing, color });
 }
 
 function renderEdge(
@@ -154,14 +130,20 @@ function renderEdge(
   edgeOffsets: Map<string, number>,
   edgeLabelRects: RectLike[],
   labelObstacles: RectLike[],
+  shapeOf: Map<string, IRNode['shape']>,
+  boxOf: (id: string) => LayoutRect | undefined,
 ): string {
-  const routed = routeEdgePath(edge, layout, opts.overrides, edgeOffsets.get(edge.id) ?? 0);
-  if (!routed?.path) return '';
-  const fwdMarker = edge.kind === 'thick' ? ARROW_THICK_ID : ARROW_FWD_ID;
-  const markerEnd = edge.kind === 'bwd' ? '' : ` marker-end="url(#${fwdMarker})"`;
-  const markerStart =
-    edge.kind === 'bwd' || edge.kind === 'bi' ? ` marker-start="url(#${ARROW_BWD_ID})"` : '';
-  const dash = edge.kind === 'dashed' ? ' stroke-dasharray="4 4"' : '';
+  const plainRouted = routeEdgePath(edge, layout, opts.overrides, edgeOffsets.get(edge.id) ?? 0);
+  if (!plainRouted?.path) return '';
+  const endpoint = (id: string) => {
+    const box = boxOf(id);
+    return box ? { shape: shapeOf.get(id) ?? null, box } : undefined;
+  };
+  const routed = fitRoutedEdge(plainRouted, endpoint(edge.source), endpoint(edge.target));
+  const style = edgeEndStyle(edge);
+  const markerEnd = style.markerEnd ? ` marker-end="${style.markerEnd}"` : '';
+  const markerStart = style.markerStart ? ` marker-start="${style.markerStart}"` : '';
+  const dash = style.dash ? ` stroke-dasharray="${style.dash}"` : '';
   const strokeWidth = edge.kind === 'thick' ? 2 : 1.1;
 
   let label = '';
@@ -207,23 +189,31 @@ export function renderSvg(diagram: Diagram, layout: LayoutResult, opts: RenderOp
     ? `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${THEME.background}" />`
     : '';
 
-  const groupsXml = sortedGroups.map((g) => renderGroup(g, layout, opts, groupsById)).join('\n');
-  const nodesXml = diagram.nodes.map((n) => renderNode(n, layout, opts, groupsById)).join('\n');
-  const edgeOffsets = edgeLaneOffsets(diagram.edges);
-  const labelObstacles = collectLabelObstacles(layout, opts.overrides);
-  const edgeLabelRects: RectLike[] = [];
-  const edgesXml = diagram.edges
-    .map((e) => renderEdge(e, layout, opts, edgeOffsets, edgeLabelRects, labelObstacles))
-    .join('\n');
+  let body: string;
+  if (layout.sequence) {
+    body = sequenceMarkup(diagram, layout, { mode: 'dark' });
+  } else {
+    const groupsXml = sortedGroups.map((g) => renderGroup(g, layout, opts, groupsById)).join('\n');
+    const nodesXml = diagram.nodes.map((n) => renderNode(n, layout, opts, groupsById)).join('\n');
+    const edgeOffsets = edgeLaneOffsets(diagram.edges);
+    const labelObstacles = collectLabelObstacles(layout, opts.overrides);
+    const edgeLabelRects: RectLike[] = [];
+    const shapeOf = new Map(diagram.nodes.map((n) => [n.id, n.shape] as const));
+    const boxOf = (id: string) => rectFor(id, layout, opts.overrides);
+    const edgesXml = diagram.edges
+      .map((e) => renderEdge(e, layout, opts, edgeOffsets, edgeLabelRects, labelObstacles, shapeOf, boxOf))
+      .join('\n');
+    body = `
+  <g>${groupsXml}</g>
+  <g>${nodesXml}</g>
+  <g>${edgesXml}</g>`;
+  }
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="${width}" height="${height}"
      viewBox="${minX} ${minY} ${width} ${height}">
   <defs>${MARKER_DEFS}</defs>
-  ${background}
-  <g>${groupsXml}</g>
-  <g>${nodesXml}</g>
-  <g>${edgesXml}</g>
+  ${background}${body}
 </svg>`;
 }
