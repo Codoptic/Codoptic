@@ -150,13 +150,16 @@ export interface ProfileInput {
  */
 const SCRATCH_WRITES = [
   '(.*/)?node_modules/\\.(vite|vite-temp|cache)(/|$)',
-  '(.*/)?[^/]+\\.timestamp-[0-9]+-[0-9a-f]+\\.mjs$',
+  // Older Vite writes the copy beside the config. Only a copy of its config: any other name could be a source module.
+  '(.*/)?(vite|vitest)[^/]*[.]config[.][cm]?[jt]s[.]timestamp-[0-9]+-[0-9a-f]+[.]mjs$',
   '(.*/)?[^/]+\\.tsbuildinfo$',
 ];
 
 /** Seatbelt regex for a project-relative pattern, anchored to the project and matching either spelling of its path. */
 function projectRegex(roots: string[], tail: string): string {
-  const escapeRoot = (value: string) => value.replace(/[.*+?()[\]{}|^$\\]/g, '\\$&');
+  // A quote cannot be written inside a #"..." string at all, and one left in stops sandbox-exec from running anything in
+  // such a folder, so it is matched as any one character.
+  const escapeRoot = (value: string) => value.replace(/[.*+?()[\]{}|^$\\]/g, '\\$&').replace(/"/g, '.');
   return `^(${roots.map(escapeRoot).join('|')})/${tail}`;
 }
 

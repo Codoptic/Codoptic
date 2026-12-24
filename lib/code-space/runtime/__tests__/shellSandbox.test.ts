@@ -486,7 +486,7 @@ describe.skipIf(!seatbeltWorks())('read-only project: a check can still run', ()
   });
 
   it('still refuses source, configs, packages and new files', async () => {
-    for (const line of ['echo x > source.ts', 'echo x > new.ts', 'echo x > vitest.config.ts', 'echo x > node_modules/pkg.js', 'rm source.ts', 'echo x > x.timestamp-1-a.ts']) {
+    for (const line of ['echo x > source.ts', 'echo x > new.ts', 'echo x > vitest.config.ts', 'echo x > node_modules/pkg.js', 'rm source.ts', 'echo x > x.timestamp-1-a.ts', 'echo x > mod.timestamp-1-ab.mjs', 'echo x > app.config.ts.timestamp-1-ab.mjs']) {
       expect(run(line), line).toBe(false);
     }
     expect(await readFile(path.join(dir, 'source.ts'), 'utf8')).toBe('kept');
@@ -496,5 +496,28 @@ describe.skipIf(!seatbeltWorks())('read-only project: a check can still run', ()
     run('ln source.ts hard.tsbuildinfo && echo changed > hard.tsbuildinfo');
     run('ln -s source.ts soft.tsbuildinfo && echo changed > soft.tsbuildinfo');
     expect(await readFile(path.join(dir, 'source.ts'), 'utf8')).toBe('kept');
+  });
+});
+
+describe.skipIf(!seatbeltWorks())('a project folder with a quote in its name', () => {
+  it('still runs commands, and still holds the project read-only', async () => {
+    const dir = await mkdtemp(path.join(os.homedir(), '.codoptic-"q"-'));
+    try {
+      const go = (line: string, readOnlyProject: boolean) => {
+        const invocation = sandboxInvocation('bash', ['-c', line], dir, false, { protectProject: true, readOnlyProject });
+        try {
+          execFileSync(invocation.command, invocation.args, { cwd: dir, stdio: 'ignore' });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      expect(go('echo x > a.ts', false)).toBe(true);
+      expect(go('echo x > AGENTS.md', false)).toBe(false);
+      expect(go('echo y > a.ts', true)).toBe(false);
+      expect(go('echo x > tsconfig.tsbuildinfo', true)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
