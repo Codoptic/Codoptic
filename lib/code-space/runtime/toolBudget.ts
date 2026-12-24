@@ -59,8 +59,20 @@ export function isMutatingTool(name: string): boolean {
   return !isReadOnlyTool(name) || name === 'propose_memory_update';
 }
 
+/**
+ * A command is how work gets checked, not a change to it, so it has an allowance of its own. Counted with the edits, a
+ * helper's test runs used up its 60 and its next fix was refused (re-bench cmp6-end: 113 commands against 39 edits).
+ */
+export function isCommandTool(name: string): boolean {
+  return name === 'run_command';
+}
+
+/** Commands allowed for each change allowed: a fix is usually run more than once. */
+const COMMANDS_PER_CHANGE = 2;
+
 export class ToolBudget {
   private mutations = 0;
+  private commands = 0;
   private turns = 0;
 
   constructor(
@@ -75,7 +87,19 @@ export class ToolBudget {
 
   /** Charge a tool call. Read-only tools cost nothing. */
   charge(toolName: string): void {
-    if (isMutatingTool(toolName)) this.mutations += 1;
+    if (isCommandTool(toolName)) this.commands += 1;
+    else if (isMutatingTool(toolName)) this.mutations += 1;
+  }
+
+  /** Why this call may not run, or nothing. Changes and commands are counted apart. */
+  refusal(toolName: string): string | undefined {
+    if (isCommandTool(toolName)) {
+      const max = this.maxMutations * COMMANDS_PER_CHANGE;
+      return this.commands >= max ? `Command budget exhausted (${this.commands}/${max}). Finish with the current state and say what is unchecked.` : undefined;
+    }
+    return isMutatingTool(toolName) && this.mutationBudgetExhausted()
+      ? `Mutation budget exhausted (${this.mutations}/${this.maxMutations}). Finish with the current state and exact blockers.`
+      : undefined;
   }
 
   get mutationsUsed(): number {

@@ -25,9 +25,23 @@ describe('ToolBudget', () => {
     const budget = new ToolBudget(2, 100);
     budget.charge('edit_file');
     expect(budget.mutationBudgetExhausted()).toBe(false);
-    budget.charge('run_command');
+    budget.charge('create_files');
     expect(budget.mutationsUsed).toBe(2);
     expect(budget.mutationBudgetExhausted()).toBe(true);
+    expect(budget.refusal('edit_file')).toMatch(/Mutation budget exhausted \(2\/2\)/);
+  });
+
+  // Re-bench cmp6-end: test runs were charged as changes, so a helper that had checked its work could not fix it.
+  it('counts commands apart from changes, with their own limit', () => {
+    const budget = new ToolBudget(2, 100);
+    for (let i = 0; i < 3; i += 1) budget.charge('run_command');
+    expect(budget.mutationsUsed).toBe(0);
+    expect(budget.refusal('edit_file')).toBeUndefined();
+    expect(budget.refusal('run_command')).toBeUndefined();
+    budget.charge('run_command');
+    expect(budget.refusal('run_command')).toMatch(/Command budget exhausted \(4\/4\)/);
+    expect(budget.refusal('edit_file')).toBeUndefined();
+    expect(budget.refusal('read_file')).toBeUndefined();
   });
 
   it('enforces a hard turn cap independent of tool cost', () => {

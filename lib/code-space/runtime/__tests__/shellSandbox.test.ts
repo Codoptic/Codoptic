@@ -483,6 +483,7 @@ describe.skipIf(!seatbeltWorks())('read-only project: a check can still run', ()
     expect(run('mkdir -p node_modules/.vite/vitest && echo x > node_modules/.vite/vitest/results.json')).toBe(true);
     expect(run('echo x > vite.config.ts.timestamp-1798102599030-c2483f37b92de8.mjs')).toBe(true);
     expect(run('echo x > tsconfig.tsbuildinfo')).toBe(true);
+    expect(run('echo x > .eslintcache')).toBe(true);
   });
 
   it('still refuses source, configs, packages and new files', async () => {

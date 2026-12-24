@@ -11,7 +11,7 @@ import { RefusedWork } from './refusedWork';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
-import { ToolBudget, isMutatingTool } from './toolBudget';
+import { ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
@@ -1473,8 +1473,8 @@ export class CodeAgentLoop {
         } else if (repeatGuard.check(call.name, call.input) === 'block') {
           repeatBlocked = true;
           result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
-        } else if (mutating && (opts.budget.mutationBudgetExhausted() || ctx.parentMutationBudgetExhausted?.())) {
-          result = { content: `Mutation budget exhausted (${opts.budget.mutationsUsed}/${opts.budget.max}). Finish with the current state and exact blockers.`, isError: true };
+        } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
+          result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
         } else {
           // A prefetched read is used only for the same name and input (audit M3); a shared id runs nothing (audit M4).
           result = await (prefetched.get(callIdentity(call)) ?? this.executor.execute(call, ctx));
@@ -1483,7 +1483,7 @@ export class CodeAgentLoop {
           if (mutating) {
             opts.budget.charge(call.name);
             // A helper charges its parent now, so the parent's budget stops the helper before it overspends (audit M2).
-            ctx.onMutationCharged?.();
+            if (!isCommandTool(call.name)) ctx.onMutationCharged?.();
             if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
           }
         }

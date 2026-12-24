@@ -66,8 +66,10 @@ async function documentBlocks(root: string, files: readonly string[], budget: nu
  * the run has read them, and which files exist (re-bench sysC13: twenty writers listed the folders 150 times).
  */
 export async function writerReference(input: { root: string; request: string; read: Iterable<string> }): Promise<string> {
-  const documents = await documentBlocks(input.root, [...new Set(input.read)].filter(namedIn(input.request)), DOCUMENT_CHARS);
   const existing = await listRepositoryFiles(input.root);
+  // A named document the run has not read yet goes too: otherwise each writer spends its first turns looking for it.
+  const named = [...new Set([...input.read, ...existing.filter((file) => /\.(md|mdx|txt|rst)$/i.test(file))])].filter(namedIn(input.request));
+  const documents = await documentBlocks(input.root, named, DOCUMENT_CHARS);
   return [
     `Files that exist in the project now:\n${existing.slice(0, 300).join('\n') || '(none)'}`,
     documents.length

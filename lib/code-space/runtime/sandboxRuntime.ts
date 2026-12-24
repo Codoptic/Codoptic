@@ -153,6 +153,7 @@ const SCRATCH_WRITES = [
   // Older Vite writes the copy beside the config. Only a copy of its config: any other name could be a source module.
   '(.*/)?(vite|vitest)[^/]*[.]config[.][cm]?[jt]s[.]timestamp-[0-9]+-[0-9a-f]+[.]mjs$',
   '(.*/)?[^/]+\\.tsbuildinfo$',
+  '(.*/)?\\.eslintcache$',
 ];
 
 /** Seatbelt regex for a project-relative pattern, anchored to the project and matching either spelling of its path. */
