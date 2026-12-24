@@ -76,7 +76,7 @@
     "eslint-config-next": "16.5.3",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fast-check": "^5.0.1",
-    "happy-dom": "^15.7.4",
+    "happy-dom": "^21.0.4",
     "madge": "^8.0.0",
     "pixelmatch": "^6.0.0",
     "pngjs": "^7.0.0",
