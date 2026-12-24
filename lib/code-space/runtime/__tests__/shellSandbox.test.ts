@@ -460,3 +460,41 @@ describe.runIf(canSandbox)('the profile enforces the protected files whatever th
     }
   });
 });
+
+// Re-bench cmp6-end: a writer's read-only shell could not run a single test, because vitest writes a copy of its config and
+// tsc writes its build cache inside the project.
+describe.skipIf(!seatbeltWorks())('read-only project: a check can still run', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(path.join(os.homedir(), '.codoptic-ro-test-')); await mkdir(path.join(dir, 'node_modules'), { recursive: true }); await writeFile(path.join(dir, 'source.ts'), 'kept'); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const run = (line: string): boolean => {
+    const invocation = sandboxInvocation('bash', ['-c', line], dir, false, { protectProject: true, readOnlyProject: true });
+    try {
+      execFileSync(invocation.command, invocation.args, { cwd: dir, stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('writes the scratch files a test run and a type check need', async () => {
+    expect(run('mkdir -p node_modules/.vite-temp && echo x > node_modules/.vite-temp/vitest.config.ts.timestamp-1-a.mjs')).toBe(true);
+    expect(run('mkdir -p node_modules/.vite/vitest && echo x > node_modules/.vite/vitest/results.json')).toBe(true);
+    expect(run('echo x > vite.config.ts.timestamp-1798102599030-c2483f37b92de8.mjs')).toBe(true);
+    expect(run('echo x > tsconfig.tsbuildinfo')).toBe(true);
+  });
+
+  it('still refuses source, configs, packages and new files', async () => {
+    for (const line of ['echo x > source.ts', 'echo x > new.ts', 'echo x > vitest.config.ts', 'echo x > node_modules/pkg.js', 'rm source.ts', 'echo x > x.timestamp-1-a.ts']) {
+      expect(run(line), line).toBe(false);
+    }
+    expect(await readFile(path.join(dir, 'source.ts'), 'utf8')).toBe('kept');
+  });
+
+  it('cannot reach source through a link given a scratch name', async () => {
+    run('ln source.ts hard.tsbuildinfo && echo changed > hard.tsbuildinfo');
+    run('ln -s source.ts soft.tsbuildinfo && echo changed > soft.tsbuildinfo');
+    expect(await readFile(path.join(dir, 'source.ts'), 'utf8')).toBe('kept');
+  });
+});

@@ -143,6 +143,17 @@ export interface ProfileInput {
   readOnlyProject?: boolean;
 }
 
+/**
+ * What a test run or type check writes beside the work it checks, none of it source: Vite's bundled copy of its config and
+ * its caches, and TypeScript's build cache. In re-bench cmp6-end the writer helpers, whose shell holds the project
+ * read-only, got EPERM from vitest and TS5033 from tsc, and spent their turns writing configs in /tmp to get round it.
+ */
+const SCRATCH_WRITES = [
+  '(.*/)?node_modules/\\.(vite|vite-temp|cache)(/|$)',
+  '(.*/)?[^/]+\\.timestamp-[0-9]+-[0-9a-f]+\\.mjs$',
+  '(.*/)?[^/]+\\.tsbuildinfo$',
+];
+
 /** Seatbelt regex for a project-relative pattern, anchored to the project and matching either spelling of its path. */
 function projectRegex(roots: string[], tail: string): string {
   const escapeRoot = (value: string) => value.replace(/[.*+?()[\]{}|^$\\]/g, '\\$&');
@@ -210,7 +221,11 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   // says (QA3-08). Its config is left alone: `git clone` has to write it.
   if (input.protectProject) rules.push(`(deny file-write* (regex #"${projectRegex(roots, '(.*/)?\\.git/hooks(/|$)')}"))`);
   // Last, so no allowance above (node_modules, a temporary folder the project sits in) reopens it.
-  if (input.readOnlyProject) for (const rootSpelling of roots) rules.push(`(deny file-write* (subpath "${quoted(rootSpelling)}"))`);
+  if (input.readOnlyProject) {
+    for (const rootSpelling of roots) rules.push(`(deny file-write* (subpath "${quoted(rootSpelling)}"))`);
+    // A check has to be able to run: without these, vitest and tsc die before the first test (see SCRATCH_WRITES).
+    for (const tail of SCRATCH_WRITES) rules.push(`(allow file-write* (regex #"${projectRegex(roots, tail)}"))`);
+  }
   rules.push(...stateDenials(home, stateFiles));
   return rules.join('');
 }

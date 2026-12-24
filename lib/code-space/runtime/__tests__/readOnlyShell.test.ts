@@ -18,7 +18,10 @@ describe('a project held read-only by the sandbox', () => {
     const root = '/private/tmp/project';
     const profile = buildSeatbeltProfile({ root, home: '/nonexistent-home', network: false, protectProject: true, readOnlyProject: true, tmp: ['/private/tmp'] });
     const deny = profile.lastIndexOf(`(deny file-write* (subpath "${root}"))`);
-    expect(deny).toBeGreaterThan(profile.lastIndexOf('(allow file-write*'));
+    // The only allowances after it are the scratch files a check writes (tool caches, build info), never a folder of the project.
+    const later = profile.slice(deny).match(/\(allow file-write\* [^ ]+/g) ?? [];
+    expect(later).toHaveLength(3);
+    expect(later.every((rule) => rule.endsWith('(regex'))).toBe(true);
     expect(profile).toContain('(deny network*)');
     expect(buildSeatbeltProfile({ root, home: '/nonexistent-home', network: false })).not.toContain(`(deny file-write* (subpath "${root}"))`);
   });
