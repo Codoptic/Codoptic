@@ -1,7 +1,7 @@
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
-import { judgeGoal, type GoalVerdict } from '../goalJudge';
+import { isOutage, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { closeRunTime, goalView, updateGoal, type GoalRecord, type GoalStatus } from '../goalStore';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
@@ -22,19 +22,11 @@ async function settle(sessionId: string, status: GoalStatus, note: string | unde
 /** Waits between tries while the provider cannot answer, in minutes; the last one repeats until the goal's time is up. */
 const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15];
 
-/** The provider could not answer, and may later. A bug in this code can also be a TypeError, so only a failed fetch counts as one. */
-function isOutage(error: unknown): boolean {
-  const { status, timedOut, name } = (error ?? {}) as { status?: number; timedOut?: boolean; name?: string };
-  if (name === 'AbortError') return false;
-  if (timedOut || status === 408 || status === 429 || (status !== undefined && status >= 500)) return true;
-  return error instanceof TypeError && /fetch failed|network/i.test(error.message);
-}
-
 /**
  * Runs the loop, and waits out a provider that cannot answer (rate limits on every key, a gateway that is down): the
  * conversation is intact, so the loop carries on from the same place. Any other failure is thrown as before.
  */
-async function throughOutages(work: () => Promise<CodeAgentLoopResult>, again: () => Promise<CodeAgentLoopResult>, ctx: CodeAgentContext, signal?: AbortSignal, waitUnitMs = 60_000): Promise<CodeAgentLoopResult> {
+async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, signal?: AbortSignal, waitUnitMs = 60_000): Promise<T> {
   let failures = 0;
   let next = work;
   for (;;) {
@@ -51,7 +43,7 @@ async function throughOutages(work: () => Promise<CodeAgentLoopResult>, again: (
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:outage`, title, phase: 'model_turn', status: 'warning', createdAt: Date.now() } });
       await ctx.emitRuntime('turn.retried', { attempt: failures, waitMs: minutes * waitUnitMs, reason: title });
       await abortableSleep(minutes * waitUnitMs, signal ?? new AbortController().signal).catch(() => undefined);
-      if (signal?.aborted) return { completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' };
+      if (signal?.aborted) return stopped();
       next = again;
     }
   }
@@ -85,7 +77,8 @@ export async function driveToGoal(input: {
 }): Promise<CodeAgentLoopResult> {
   const { goal, loop, ctx, options, signal } = input;
   const judge = input.judge ?? judgeGoal;
-  const work = (start: () => Promise<CodeAgentLoopResult>) => throughOutages(start, () => loop.run(ctx, options), ctx, signal, input.waitUnitMs);
+  const work = (start: () => Promise<CodeAgentLoopResult>) =>
+    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, signal, input.waitUnitMs);
   let result = await work(() => loop.run(ctx, options));
   let idle = 0;
   let mark = '';
@@ -102,11 +95,13 @@ export async function driveToGoal(input: {
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
     let verdict: GoalVerdict | null;
     try {
-      verdict = await judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread() }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread() }, signal);
+      verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs);
     } catch (error) {
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
       throw error;
     }
+    if (signal?.aborted) return { ...result, stopReason: 'aborted' };
     if (!verdict) {
       await settle(goal.sessionId, 'waiting', 'The goal could not be checked: no model gave a usable answer. Send a message to try again.', ctx.emitRuntime);
       return result;

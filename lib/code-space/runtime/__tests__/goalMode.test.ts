@@ -196,6 +196,20 @@ describe('waiting out a provider outage', () => {
     await expect(driveToGoal(input)).rejects.toThrow('a bug');
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+  // QA pass 9: a provider that was down at check time ended the unattended run as "waiting".
+  it('waits out an outage during the goal check too', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { createGoal } = await import('../goalStore');
+    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
+    mocked.mockReset();
+    mocked.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 })).mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 })).mockResolvedValue(verdict(true, 'holds'));
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const input = { goal, loop: { run: async () => ok, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 2 };
+    expect(await driveToGoal(input)).toBe(ok);
+    expect(ctx.emitRuntime).toHaveBeenCalledWith('turn.retried', expect.objectContaining({ attempt: 1 }));
+  });
 });
 
 describe('goal requests and evidence', () => {

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { z } from 'zod';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -7,7 +8,7 @@ import type { AgentRuntimeRequest } from './run/schemas';
 import { activeRunCount, maxActiveRuns } from './runCapacity';
 import { trackRun, untrackRun } from './runClients';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
-import { addWorktree, handOffWorktree, removeWorktree } from './worktreeManager';
+import { addWorktree, handOffWorktree, removeWorktree, worktreePath } from './worktreeManager';
 
 /**
  * The same task given to several models at once. Each try works in its own git worktree of the last commit, so none sees
@@ -196,8 +197,21 @@ export function comparisonDiff(comparison: Comparison, index: number): string {
   return diff.stdout;
 }
 
+const keeping = new Set<string>();
+
 /** Applies one try's changes to the person's working tree, uncommitted. All or nothing: a change that does not fit applies none. */
 export async function keepTry(id: string, index: number): Promise<Comparison> {
+  // Two requests at once both read "nothing kept yet" and applied two models' changes.
+  if (keeping.has(id)) throw new Error('A result of this comparison is already being kept.');
+  keeping.add(id);
+  try {
+    return await applyTry(id, index);
+  } finally {
+    keeping.delete(id);
+  }
+}
+
+async function applyTry(id: string, index: number): Promise<Comparison> {
   const comparison = await loadComparison(id);
   const chosen = comparison?.tries[index];
   if (!comparison || !chosen) throw new Error('Unknown comparison.');
@@ -225,12 +239,24 @@ export async function discardComparison(id: string): Promise<Comparison> {
   if (running.has(id)) throw new Error('This comparison is still running. Stop it first.');
   const comparison = await loadComparison(id);
   if (!comparison) throw new Error('Unknown comparison.');
+  const rescued = new Map<number, string>();
   for (const item of comparison.tries) {
     if (item.branch === `codoptic/${item.worktreeId}`) git(comparison.projectRoot, ['branch', '-D', item.branch]);
+    else if (existsSync(worktreePath(comparison.projectRoot, item.worktreeId))) {
+      // A working copy with no branch is one a stopped server left behind. Its work was never shown, so it is saved.
+      const left = handOffWorktree(comparison.projectRoot, item.worktreeId, `codoptic/${item.worktreeId}`, `Unfinished work of ${item.model || item.providerId}`);
+      if (left.branch) rescued.set(item.index, `Unsaved work from this interrupted try was kept on branch ${left.branch}.`);
+      else if (left.problem) rescued.set(item.index, left.problem.slice(0, 600));
+      if (left.problem) continue;
+    }
     removeWorktree(comparison.projectRoot, item.worktreeId);
   }
   return update(id, (record) => {
     record.discarded = true;
-    for (const item of record.tries) delete item.branch;
+    for (const item of record.tries) {
+      delete item.branch;
+      const note = rescued.get(item.index);
+      if (note) item.error = note;
+    }
   });
 }

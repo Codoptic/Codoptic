@@ -29,7 +29,7 @@ export function CodeSpaceTabActions({
         type="button"
         onClick={onSave}
         disabled={!activeTab?.dirty}
-        className="mx-1 rounded p-1.5 text-ink-400 hover:bg-ink-800 disabled:opacity-40"
+        className="mx-1 shrink-0 rounded p-1.5 text-ink-400 hover:bg-ink-800 disabled:opacity-40"
         title="Save active file (Cmd/Ctrl+S)"
       >
         <Save size={15} />
@@ -38,7 +38,7 @@ export function CodeSpaceTabActions({
         type="button"
         onClick={onRename}
         disabled={!activeTab}
-        className="rounded px-2 py-1 text-[13px] text-ink-400 hover:bg-ink-800 disabled:opacity-40"
+        className="shrink-0 rounded px-2 py-1 text-[13px] text-ink-400 hover:bg-ink-800 disabled:opacity-40"
       >
         Rename
       </button>
@@ -47,7 +47,7 @@ export function CodeSpaceTabActions({
           type="button"
           onClick={onTogglePreview}
           disabled={!activeTab}
-          className="rounded px-2 py-1 text-[13px] font-medium text-accent hover:bg-accent/10 disabled:opacity-40"
+          className="shrink-0 rounded px-2 py-1 text-[13px] font-medium text-accent hover:bg-accent/10 disabled:opacity-40"
         >
           {previewLabel}
         </button>
@@ -56,7 +56,7 @@ export function CodeSpaceTabActions({
           type="button"
           onClick={onDuplicate}
           disabled={!activeTab}
-          className="rounded px-2 py-1 text-[13px] text-ink-400 hover:bg-ink-800 disabled:opacity-40"
+          className="shrink-0 rounded px-2 py-1 text-[13px] text-ink-400 hover:bg-ink-800 disabled:opacity-40"
         >
           Duplicate
         </button>
@@ -65,7 +65,7 @@ export function CodeSpaceTabActions({
         type="button"
         onClick={onDelete}
         disabled={!activeTab}
-        className="rounded px-2 py-1 text-[13px] text-danger hover:bg-danger/10 disabled:opacity-40"
+        className="shrink-0 rounded px-2 py-1 text-[13px] text-danger hover:bg-danger/10 disabled:opacity-40"
       >
         Delete
       </button>

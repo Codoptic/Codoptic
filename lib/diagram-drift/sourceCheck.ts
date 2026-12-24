@@ -51,12 +51,11 @@ export async function checkDiagramSources(dsl: string, root: string): Promise<So
       issues.push({ line: node.line, message: `${label}: ${ref.path} is not a file in this repository. Use a path from repo_map or list_files.` });
       continue;
     }
-    if (ref.line === null) continue;
     try {
       const stat = await fs.stat(real);
       if (!stat.isFile()) {
         issues.push({ line: node.line, message: `${label}: ${ref.path} is not a file.` });
-      } else if (stat.size <= MAX_TEXT_FILE_BYTES) {
+      } else if (ref.line !== null && stat.size <= MAX_TEXT_FILE_BYTES) {
         const lines = (await fs.readFile(real, 'utf8')).split(/\r?\n/).length;
         if (ref.line > lines) issues.push({ line: node.line, message: `${label}: ${ref.path} has ${lines} lines, so line ${ref.line} does not exist.` });
       }

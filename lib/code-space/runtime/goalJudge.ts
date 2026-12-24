@@ -78,7 +78,20 @@ function readVerdict(turn: { text: string; toolCalls: Array<{ name: string; inpu
   return { met: value.met, reason: value.reason.trim().slice(0, 1_500) };
 }
 
-/** Null when no model gave a usable answer: the caller must not read that as met. */
+/** The provider could not answer, and may later. A bug in this code can also be a TypeError, so only a failed fetch counts as one. */
+export function isOutage(error: unknown): boolean {
+  const { status, timedOut, name } = (error ?? {}) as { status?: number; timedOut?: boolean; name?: string };
+  if (name === 'AbortError') return false;
+  if (timedOut || status === 408 || status === 429 || (status !== undefined && status >= 500)) return true;
+  // The SDK reports an unreachable provider as its own class, with no status.
+  if ((error as { constructor?: { name?: string } } | null)?.constructor?.name?.startsWith('APIConnection')) return true;
+  return error instanceof TypeError && /fetch failed|network/i.test(error.message);
+}
+
+/**
+ * Null when no model gave a usable answer: the caller must not read that as met. When no model could be reached at all the
+ * provider's error is thrown, so an unattended run can wait it out instead of stopping.
+ */
 export async function judgeGoal(
   session: ProviderSession,
   input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[] },
@@ -99,13 +112,19 @@ export async function judgeGoal(
   ];
   const fast = getProviderFastModel(session.id, session.model);
   // The main model reads long evidence better, so it judges first; the fast one is the backup when it cannot answer.
+  let outage: unknown;
+  let answered = false;
   for (const model of Array.from(new Set([session.model, fast]))) {
     try {
-      const verdict = readVerdict(await chatTurnWithTools({ ...session, model }, messages, [VERDICT_TOOL], { signal, toolChoice: 'required', maxTokens: 6_000 }));
+      const turn = await chatTurnWithTools({ ...session, model }, messages, [VERDICT_TOOL], { signal, toolChoice: 'required', maxTokens: 6_000 });
+      answered = true;
+      const verdict = readVerdict(turn);
       if (verdict) return verdict;
     } catch (error) {
       if (signal?.aborted) throw error;
+      if (isOutage(error)) outage = error;
     }
   }
+  if (outage && !answered) throw outage;
   return null;
 }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { comparisonDiff, discardComparison, keepTry, listComparisons, loadComparison, startComparison, stopComparison } from '../compareRuns';
+import { addWorktree } from '../worktreeManager';
 import { createAgentEvent, type AgentEventType } from '../events';
 import type { AgentRuntimeRequest } from '../run/schemas';
 
@@ -71,6 +72,31 @@ describe('the same task on several models', () => {
     await discardComparison(comparison.id);
     expect(git('branch', '--list', 'codoptic/*')).toBe('');
     expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('first\n');
+  });
+
+  // QA pass 9: two requests at once applied both models' changes to the person's files.
+  it('keeps only one result when two are asked for at once', async () => {
+    const { comparison, finished } = await startComparison(request(), models, 60_000, agent);
+    await finished;
+    const settled = await Promise.allSettled([keepTry(comparison.id, 0), keepTry(comparison.id, 1)]);
+    expect(settled.map((item) => item.status)).toEqual(['fulfilled', 'rejected']);
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('first\n');
+  });
+
+  // QA pass 9: a try cut off by a server stop has a working copy and no branch; discarding deleted the only copy.
+  it('saves unfinished work of an interrupted try before discarding', async () => {
+    const { comparison, finished } = await startComparison(request(), models, 60_000, agent);
+    await finished;
+    git('branch', '-D', `codoptic/${comparison.tries[0]!.worktreeId}`);
+    const again = addWorktree(repo, comparison.tries[0]!.worktreeId);
+    await writeFile(path.join(again.path, 'halfway.txt'), 'kept\n');
+    const file = path.join(process.env.CODOPTIC_STATE_DIR!, '_comparisons', `${comparison.id}.json`);
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    delete record.tries[0].branch;
+    await writeFile(file, JSON.stringify(record));
+    const discarded = await discardComparison(comparison.id);
+    expect(discarded.tries[0]!.error).toContain(`codoptic/${comparison.tries[0]!.worktreeId}`);
+    expect(git('show', `codoptic/${comparison.tries[0]!.worktreeId}:halfway.txt`)).toBe('kept\n');
   });
 
   it('applies nothing when the person changed the same file meanwhile', async () => {

@@ -57,6 +57,7 @@ import { useProjectGit } from './workspace/useProjectGit';
 import { useProjectTree } from './workspace/useProjectTree';
 import { useRequestScope } from './workspace/useRequestScope';
 import { useSessionStore } from './workspace/useSessionStore';
+import { fitPanelWidths } from './workspace/panelWidths';
 
 /** Current window width, updated on resize. Starts wide so server and first client render agree. */
 function useViewportWidth(): number {
@@ -313,8 +314,13 @@ export function CodeSpaceWorkspace() {
     setAgentMode(normalizeCodeSpaceAgentMode(activeSession.mode));
   }, [activeSession]);
 
+  // Nothing is saved until the saved preferences are read. Saving on mount wrote the defaults over them, and React's
+  // development double-run of effects then read those defaults back: a reload reset widths, mode and word wrap.
+  const [preferencesRead, setPreferencesRead] = useState(false);
+
   useEffect(() => {
     const preferences = readCodeSpacePreferences();
+    setPreferencesRead(true);
     setActiveProjectId(preferences.activeProjectId ?? null);
     setActiveSessionId(preferences.activeSessionId ?? null);
     setAgentMode(normalizeCodeSpaceAgentMode(preferences.agentMode));
@@ -369,6 +375,7 @@ export function CodeSpaceWorkspace() {
   }, []);
 
   useEffect(() => {
+    if (!preferencesRead) return;
     writeCodeSpacePreferences({
       activeProjectId,
       activeSessionId,
@@ -387,6 +394,7 @@ export function CodeSpaceWorkspace() {
       revealHiddenFiles: revealHidden,
     });
   }, [
+    preferencesRead,
     activeProjectId,
     activeSessionId,
     activeTabId,
@@ -608,6 +616,7 @@ export function CodeSpaceWorkspace() {
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 
   // On a phone exactly one pane shows (agent first, then explorer, else the editor).
+  const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, leftVisible, rightVisible);
   const showRight = rightVisible;
   const showLeft = leftVisible && (!narrow || !rightVisible);
   const showCenter = !narrow || (!showLeft && !showRight);
@@ -637,7 +646,7 @@ export function CodeSpaceWorkspace() {
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {showLeft && (
         <ExplorerSidebar
-          leftWidth={narrow ? '100%' : leftWidth}
+          leftWidth={narrow ? '100%' : panels.left}
           projects={projects}
           activeProject={activeProject}
           activeProjectId={activeProjectId}
@@ -731,7 +740,7 @@ export function CodeSpaceWorkspace() {
       </section>
 
       {showRight && (
-        <aside className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900" style={{ width: narrow ? '100%' : rightWidth }}>
+        <aside className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900" style={{ width: narrow ? '100%' : panels.right }}>
           <AgentPanel
             session={activeSession}
             pendingApprovals={agentRun.pendingApprovals}

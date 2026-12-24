@@ -24,7 +24,8 @@ export type OpenedDiagram =
   | { kind: 'dsl'; dsl: string; notices: OpenNotice[] }
   | { kind: 'mermaid'; dsl: string; diagramKind: 'flowchart' | 'sequence'; notices: OpenNotice[] };
 
-const MERMAID_HEADER = /^(flowchart|graph|sequenceDiagram)\b/;
+// The whole header, so a diagram whose first node is called `graph` or `flowchart` still opens as this language.
+const MERMAID_HEADER = /^(?:(?:flowchart|graph)(?:\s+(?:TB|TD|BT|RL|LR))?\s*(?:;.*)?|sequenceDiagram\b.*)$/;
 const MERMAID_FENCE = /```mermaid[^\n]*\n([\s\S]*?)```/g;
 
 function fromMermaidIssues(issues: MermaidIssue[], lineOffset: number): OpenNotice[] {

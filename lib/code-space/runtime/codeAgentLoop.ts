@@ -1553,7 +1553,8 @@ export class CodeAgentLoop {
         if (!repeatBlocked) this.refused.note(call, result);
         const heldFailure = updateRecoverableToolFailures(ctx, call.name, result);
         if (result.isError && result.recoverable && (heldFailure || !(result.command || call.name === 'run_validation_matrix'))) {
-          const validationLike = Boolean(result.command) || call.name === 'run_validation_matrix' || call.name === 'run_command';
+          // Only a check is a validation: a failed `ls` or `git` command was announced as "Validation failed".
+          const validationLike = call.name === 'run_validation_matrix' || Boolean(result.command && isRecognisedCheckCommand(result.command));
           await ctx.emit({
             type: 'agent_status',
             status: {

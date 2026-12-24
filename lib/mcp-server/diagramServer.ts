@@ -51,7 +51,10 @@ export function createDiagramServer(root: string): McpServer {
   async function read(file: string): Promise<string> {
     const absolute = await diagramFile(file);
     if ((await fs.stat(absolute)).size > MAX_DSL_CHARS * 4) throw new Refused(`${file} is too large to be a diagram.`);
-    return fs.readFile(absolute, 'utf8');
+    const content = await fs.readFile(absolute, 'utf8');
+    // The same limit as checking and writing: a larger file could be read and then neither checked nor saved again.
+    if (content.length > MAX_DSL_CHARS) throw new Refused(`${file} is ${content.length} characters; the limit is ${MAX_DSL_CHARS}. Split it into layers.`);
+    return content;
   }
 
   async function source(args: { dsl?: string; path?: string }): Promise<string> {

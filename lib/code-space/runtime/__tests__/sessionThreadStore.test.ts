@@ -51,6 +51,12 @@ describe('sessionThreadStore', () => {
     expect(await loadSessionThread('s3', '/a')).toBeNull();
   });
 
+  // QA pass 9: a goal restarted after a crash sends only its original brief, which read as a rewind.
+  it('restores a thread when the caller has no conversation to compare, as a restarted goal does not', async () => {
+    await saveSessionThread({ sessionId: 's5r', root: '/a', messages: thread(), savedAt: Date.now(), turns: 2, userMessageCount: 3 });
+    expect(await loadSessionThread('s5r', '/a', undefined)).not.toBeNull();
+  });
+
   it('drops a thread when the client conversation was rewound past it', async () => {
     await saveSessionThread({ sessionId: 's5', root: '/a', messages: thread(), savedAt: Date.now(), turns: 2, userMessageCount: 3 });
     expect(await loadSessionThread('s5', '/a', 4)).not.toBeNull();

@@ -45,6 +45,8 @@ const MAX_GROUP_DEPTH = 64;
 const NOTE_LINE = /^note\s+(over|left\s+of|right\s+of)\s+(.+)$/i;
 const FRAME_LINE = /^(alt|opt|loop|par|break|critical)(?:\s+(.*))?$/i;
 const ELSE_LINE = /^else(?:\s+(.*))?$/i;
+/** `alt [valid]`, `loop [every 5s]`, `else [no]`: one bracket with no `key:` in it is a condition, not a property list. */
+const BRACKETED_FRAME = /^(alt|opt|loop|par|break|critical|else)\s*\[([^\]\[:{}]*)\]\s*(?:(?:\/\/|#).*)?$/i;
 
 class Parser {
   private idx = 0;
@@ -186,6 +188,14 @@ class Parser {
    */
   private parseSequenceLine(first: Token, after: Token | undefined): NoteDecl | FrameDecl | FrameElseDecl | FrameEndDecl | null {
     const value = first.value.trim();
+    // The documented form of a condition used to be read as a node named `alt` or `loop`, and the frame was lost.
+    const bracketed = after?.kind === 'LBRACKET' ? BRACKETED_FRAME.exec((this.lines[first.line - 1] ?? '').slice(first.col - 1)) : null;
+    if (bracketed) {
+      while (!['NEWLINE', 'EOF', 'COMMENT'].includes(this.peek().kind)) this.consume();
+      const keyword = bracketed[1]!.toLowerCase();
+      const label = bracketed[2]!.trim();
+      return keyword === 'else' ? { type: 'else', label, span: spanOf(first) } : { type: 'frame', keyword, label, span: spanOf(first) };
+    }
     const endsLine = !after || after.kind === 'NEWLINE' || after.kind === 'EOF' || after.kind === 'COLON' || after.kind === 'COMMA';
     if (!endsLine) return null;
     const span = spanOf(first);

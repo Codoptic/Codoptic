@@ -164,12 +164,15 @@ export function useProjectTree(params: UseProjectTreeParams) {
   });
 
   // Root Cause vs Logic: Depending on `loadTree` in this effect re-ran whenever project state changed, causing a refresh loop; only react to active project / reveal-hidden changes.
+  // The saved selection is read before the stored project list arrives, so the folder to list is not known yet; without
+  // this the tree stayed empty after a reload.
+  const activeRoot = projects.find((item) => item.id === activeProjectId)?.rootPath;
   useEffect(() => {
     const project = projectsRef.current.find((item) => item.id === activeProjectId);
     if (!project) return;
     void loadTreeRef.current(project, '');
     void refreshGitStatusRef.current(project);
-  }, [activeProjectId, projectsRef, revealHidden]);
+  }, [activeProjectId, activeRoot, projectsRef, revealHidden]);
 
   // Motivation vs Logic: `loadTree` only sweeps the active project, so a non-active dead row (for
   // example, a half-finished `git clone` that produced an empty folder named "triage") would sit

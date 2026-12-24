@@ -104,6 +104,27 @@ describe('declined actions survive compaction (audit C8)', () => {
   });
 });
 
+// QA pass 9: the second compaction read only the compacted thread and said nothing had been edited or checked.
+describe('work state across two compactions', () => {
+  it('keeps what the first one summarised away', () => {
+    const work = (n: number): ChatMessage[] => [
+      call(`e${n}`, 'edit_file', { edits: [{ path: `src/${n}.ts` }] }),
+      result(`e${n}`, 'ok'),
+    ];
+    let thread: ChatMessage[] = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'Build it' }];
+    for (let n = 0; n < 10; n += 1) thread.push(...work(n));
+    thread.push(call('t', 'run_command', { command: 'npm test' }), result('t', '10 passed'));
+    for (let n = 0; n < 2; n += 1) {
+      thread = applyLayeredCompact(thread, `summary ${n}`).messages;
+      thread.push(call(`r${n}`, 'read_file', { path: 'a.md' }), result(`r${n}`, 'x'), call(`s${n}`, 'read_file', { path: 'b.md' }), result(`s${n}`, 'y'), call(`u${n}`, 'read_file', { path: 'c.md' }), result(`u${n}`, 'z'), call(`v${n}`, 'read_file', { path: 'd.md' }), result(`v${n}`, 'z'));
+    }
+    const state = buildWorkState(JSON.parse(JSON.stringify(thread)) as ChatMessage[]);
+    expect(state.editedFiles).toHaveLength(10);
+    expect(state.validationPassed).toBe(true);
+    expect(state.commands.map((item) => item.command)).toEqual(['npm test']);
+  });
+});
+
 describe('files this run created', () => {
   const thread: ChatMessage[] = [
     { role: 'system', content: 'sys' },

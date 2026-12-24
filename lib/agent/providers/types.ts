@@ -55,6 +55,11 @@ export interface ChatMessage {
    * compaction. Unset means a person wrote it. Read this, never the wording: a person may write anything.
    */
   harness?: 'note' | 'reload';
+  /**
+   * On a compaction summary: the working state of the messages it replaced, which the next one starts from. Kept by the
+   * harness and saved with the thread; it is not sent to a provider.
+   */
+  work?: unknown;
 }
 
 /** 'error': the provider ended the turn because it could not form a valid response (for example a malformed function call). */

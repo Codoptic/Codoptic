@@ -119,13 +119,40 @@ export interface WorkState {
  * calls and results it already holds: what was edited, what was run and how it ended, whether a
  * check has passed since the last edit, and what is still failing.
  */
+/** What one stretch of a thread leaves for the next: the state, and the failures still open under their keys. */
+interface CarriedWork {
+  state: WorkState;
+  unresolved: Array<[string, string]>;
+}
+
 export function buildWorkState(messages: ChatMessage[]): WorkState {
+  return collectWork(messages).state;
+}
+
+function collectWork(messages: ChatMessage[]): CarriedWork {
   const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '' };
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
   let seenFirstUser = false;
   let latestUser: string | null = null;
   for (const message of messages) {
+    // Root Cause vs Logic: the second compaction read only the compacted thread, so its summary said nothing had been
+    // edited or checked. The summary message carries what it replaced.
+    const carried = message.work as CarriedWork | undefined;
+    if (carried?.state) {
+      const from = carried.state;
+      state.userMessages.push(...from.userMessages);
+      state.editedFiles.push(...from.editedFiles.filter((file) => !state.editedFiles.includes(file)));
+      state.createdFiles.push(...from.createdFiles.filter((file) => !state.createdFiles.includes(file)));
+      state.readFiles.push(...from.readFiles);
+      state.commands.push(...from.commands);
+      state.rejections.push(...from.rejections.filter((label) => !state.rejections.includes(label)));
+      state.editsSinceValidation = from.editsSinceValidation;
+      state.validationPassed = from.validationPassed;
+      state.lastNote = from.lastNote || state.lastNote;
+      for (const [key, value] of carried.unresolved) unresolved.set(key, value);
+      continue;
+    }
     if (message.role === 'user') {
       if (!seenFirstUser) {
         seenFirstUser = true;
@@ -190,7 +217,7 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   // of older messages, which may fall outside the verbatim tail (audit: latest request clipped).
   if (latestUser !== null && state.userMessages.length) state.userMessages[state.userMessages.length - 1] = clip(latestUser, 4_000);
   state.userMessages = keepUserMessages(state.userMessages);
-  return state;
+  return { state, unresolved: [...unresolved] };
 }
 
 /**
@@ -415,7 +442,7 @@ export function applyLayeredCompact(
       wiped[0],
       seedBrief,
       opaque ? { role: 'user' as const, harness: 'note' as const, content: `Opaque compact: ${opaque}` } : undefined,
-      summary ? { role: 'user' as const, harness: 'note' as const, content: summary } : undefined,
+      summary ? { role: 'user' as const, harness: 'note' as const, content: summary, work: collectWork(messages.slice(0, start)) } : undefined,
       ...kept.filter((message) => message.role !== 'system'),
     ].filter((message): message is ChatMessage => Boolean(message)),
   };

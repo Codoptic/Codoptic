@@ -456,7 +456,9 @@ async function runCode(
     ? await loadSessionThread(
         request.sessionId,
         root,
-        request.messages.filter((message) => message.role === 'user').length,
+        // A goal restarted by the server sends the brief it started from, not the person's conversation: it is never a
+        // rewind, and counting it as one deleted the thread the run had built up.
+        options.resumed ? undefined : request.messages.filter((message) => message.role === 'user').length,
       ).catch(() => null)
     : null;
   holder.turnsBefore = priorThread?.turns ?? 0;
