@@ -66,10 +66,24 @@ function dataPath(): string {
   return path.join(cwd, '.codoptic-cache', 'server-store.json');
 }
 
+/** Records kept of each kind. The file is rewritten whole on every change, so it cannot be left to grow. */
+export const KEPT_PER_COLLECTION = 1_000;
+
+/** Drops all but the newest records of each kind (they are appended as they are made). True when any were dropped. */
+function trim(data: CodeSpaceServerData, kept: number): boolean {
+  let trimmed = false;
+  for (const list of Object.values(data)) {
+    if (!Array.isArray(list) || list.length <= kept) continue;
+    list.splice(0, list.length - kept);
+    trimmed = true;
+  }
+  return trimmed;
+}
+
 export class JsonCodeSpaceStore {
   private writeQueue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly filePath = dataPath()) {}
+  constructor(private readonly filePath = dataPath(), private readonly kept = KEPT_PER_COLLECTION) {}
 
   /**
    * A store file that does not parse is kept aside on the next write, and the previous good generation is read
@@ -105,6 +119,13 @@ export class JsonCodeSpaceStore {
     return `${this.filePath}.prev`;
   }
 
+  private async keepUntrimmed(): Promise<void> {
+    const backup = `${this.filePath.replace(/\.json$/, '')}.backup.json`;
+    await fs.copyFile(this.filePath, backup, fs.constants.COPYFILE_EXCL).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+  }
+
   private async keepPrevious(): Promise<void> {
     const staged = `${this.previousPath}.${process.pid}`;
     try {
@@ -126,6 +147,8 @@ export class JsonCodeSpaceStore {
     const run = this.writeQueue.then(async () => {
       const { data, source } = await this.readWithSource();
       mutator(data);
+      // The file as it stood before anything was ever dropped from it is kept once.
+      if (trim(data, this.kept) && source === 'main') await this.keepUntrimmed();
       // The last good file becomes the previous generation by a second name for it: the write below replaces the main
       // path with a new file, so nothing is copied.
       if (source === 'main') await this.keepPrevious();
