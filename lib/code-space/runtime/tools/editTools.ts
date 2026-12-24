@@ -1022,6 +1022,10 @@ export async function createFiles(
     }
     ctx.writtenVersions.set(file.path, [...versions, hash].slice(-20));
   }
+  // A part added here counts as going back to the file; any write of other files is told it is still open.
+  for (const file of writing) ctx.unfinishedFiles?.delete(file.path);
+  for (const file of rewrites) ctx.unfinishedFiles?.delete(file.path);
+  if (ctx.unfinishedFiles?.size) notes.push(`Still unfinished: ${[...ctx.unfinishedFiles].join(', ')} (its write stopped without its end line). Add what is missing before other work.`);
   // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
   // more: true beside files, not inside an entry, means the last file.
   if (call.input.more === true || call.input.more === 'true') files[files.length - 1]!.more = true;

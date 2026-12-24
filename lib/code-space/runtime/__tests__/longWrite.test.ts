@@ -133,6 +133,31 @@ describe('a file written with create_files more: true', () => {
     expect(offered[2]).toEqual([]);
     expect(offered[3]).toContain('read_file');
     expect(lasts[3]).toMatch(/was never marked finished/);
+    expect([...ctx.unfinishedFiles ?? []]).toEqual(['a.js']);
+  });
+
+  it('says a file is still unfinished when the run turns to other files, until it is added to (re-bench cmp5: forgotten for 15 minutes)', async () => {
+    const results: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\n', reason: 'a', more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: 'Let me check.' }),
+      turn({ stopReason: 'end_turn', text: 'Let me read it.' }),
+      turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'b.js', content: 'const b = 2;\n', reason: 'b' }] } }] }),
+      turn({ toolCalls: [{ id: 'c3', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const c = 3;\n', reason: 'a', append: true }] } }] }),
+      turn({ toolCalls: [{ id: 'c4', name: 'create_files', input: { files: [{ path: 'c.js', content: 'const d = 4;\n', reason: 'c' }] } }] }),
+      turn({ toolCalls: [{ id: 'c5', name: 'attempt_completion', input: { summary: 'Done.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      results.push(JSON.stringify((args[1] as unknown[]).at(-1)));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(results[4]).toMatch(/Still unfinished: a\.js/);
+    expect(results[6]).not.toMatch(/Still unfinished/);
   });
 
   it('keeps each file reply as the model wrote it and puts no harness text in the model\'s turn (re-bench sysC6)', async () => {

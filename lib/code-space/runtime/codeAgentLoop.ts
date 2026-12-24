@@ -999,6 +999,7 @@ export class CodeAgentLoop {
         return;
       }
       ctx.longWrite = undefined;
+      (ctx.unfinishedFiles ??= new Set()).add(write.path);
       const holding = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
       notes.push(`${write.path} holds ${holding.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
       return;
@@ -1114,6 +1115,8 @@ export class CodeAgentLoop {
       notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path), next!.replace)}`);
       return;
     }
+    if (!failure && finishedHere) ctx.unfinishedFiles?.delete(write.path);
+    else if (failure || write.replies >= MAX_LONG_WRITE_REPLIES) (ctx.unfinishedFiles ??= new Set()).add(write.path);
     if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
       ctx.longWrite = undefined;
       notes.push(

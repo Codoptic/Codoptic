@@ -213,6 +213,8 @@ export interface CodeAgentContext {
    * create_files call whose text follows this one's, in order.
    */
   longWrite?: { path: string; reason: string; replies: number; /** A rewrite: the file keeps its text until the first new text arrives, which replaces it. */ replace?: boolean; /** Short unmarked replies in a row, none of them added. */ remarks?: number; held?: { text: string; finished: boolean; tries?: number; attempts?: number }; queue?: Array<{ path: string; reason: string; replace?: boolean }> };
+  /** Files whose plain-text write stopped without its end line. Named on later writes until each is added to. */
+  unfinishedFiles?: Set<string>;
   /**
    * File text from plain replies whose file was never named. It becomes the start of the next file create_files makes
    * without content, so a whole reply is not lost for a missing path line (re-bench sys19: 77,000 characters).

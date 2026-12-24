@@ -112,7 +112,21 @@ function tracer(label: string, task: string, phase: 'A' | 'B'): (frame: { t: num
   const file = path.join(import.meta.dirname, 'results', `re-${label}-${task}-${phase}.trace.jsonl`);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, '');
+  // What the model said between tool calls, one line per message: without it a run that waits or gives up cannot be explained.
+  let said = '';
+  let saidAt = 0;
+  const flush = () => {
+    if (said.trim()) appendFileSync(file, `${JSON.stringify({ t: saidAt, said: said.trim().slice(0, 600) })}\n`);
+    said = '';
+  };
   return ({ t, event }) => {
+    if (event.type === 'text_delta') {
+      if (event.newMessage) flush();
+      if (!said) saidAt = t;
+      if (said.length < 600) said += String(event.delta ?? '');
+      return;
+    }
+    if (event.type === 'tool_start') flush();
     if (event.type === 'tool_start') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, input: event.input })}\n`);
     else if (event.type === 'tool_result') appendFileSync(file, `${JSON.stringify({ t, tool: event.tool, error: Boolean(event.error), output: String(event.output ?? '').slice(0, 400) })}\n`);
     else if (event.type === 'agent_error') appendFileSync(file, `${JSON.stringify({ t, status: `error: ${String(event.message ?? '').slice(0, 300)}` })}\n`);
