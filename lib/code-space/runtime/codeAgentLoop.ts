@@ -985,15 +985,17 @@ export class CodeAgentLoop {
     if (finished) text = text.slice(0, endAt);
     // A file's first reply that has neither protocol line and stopped on its own is the model talking about the file, not
     // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
-    const started = write.path ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
-    if (!carried && write.path && write.replies === 1 && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
-      notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path))}`);
+    const rewriting = Boolean(write.replace);
+    const started = write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
+    // A file being rewritten gets one more such reply: taking a remark would replace the whole file with it.
+    if (!carried && write.path && (write.replies === 1 || (rewriting && write.replies === 2)) && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
+      notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting)}`);
       return;
     }
     // With no file named yet the first line may be the path, so there the opening line is only taken out.
     text = write.path ? longWriteText(text) : text.split('\n').filter((line) => line.trim() !== LONG_WRITE_START).join('\n');
     // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
-    let replace = false;
+    let replace = rewriting;
     let finishedHere = finished;
     if (!write.path) {
       const body = text.replace(/^\s*```[\w.-]*\n/, '').replace(/^\s*\n/, '');
@@ -1060,7 +1062,7 @@ export class CodeAgentLoop {
       if (!replace && existing && !existing.endsWith('\n')) text = `\n${text}`;
     }
     // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
-    if (write.replies === 1) text = text.replace(/^\s*```[\w.-]*\n/, '');
+    if (write.replies === 1 || rewriting) text = text.replace(/^\s*```[\w.-]*\n/, '');
     if (finishedHere) text = text.replace(/\n```\s*$/, '\n');
     // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
     if (cut && !finishedHere) text = text.slice(0, text.lastIndexOf('\n') + 1);
@@ -1069,6 +1071,7 @@ export class CodeAgentLoop {
     if (text) {
       const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.path}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);
       if (result.isError) failure = result.content;
+      else delete write.replace;
     }
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
@@ -1079,7 +1082,7 @@ export class CodeAgentLoop {
     if (!failure && finishedHere && write.queue?.length) {
       // The next file listed in the same create_files call follows, in this reply or the next.
       const [next, ...rest] = write.queue;
-      ctx.longWrite = { path: next!.path, reason: next!.reason, replies: 0, ...(rest.length ? { queue: rest } : {}) };
+      ctx.longWrite = { ...next!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
       const written = `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines.${broken}`;
       // A model that names the next file before its content: the line is the path, not content.
       const named = remainder.split('\n', 1)[0]!.trim().replace(/^[#`'"*\s]+|[`'"*:\s]+$/g, '');
@@ -1089,7 +1092,7 @@ export class CodeAgentLoop {
         await this.absorbLongWritePart({ ...turn, text: body }, ctx, notes, true);
         return;
       }
-      notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path))}`);
+      notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path), next!.replace)}`);
       return;
     }
     if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
@@ -1097,7 +1100,7 @@ export class CodeAgentLoop {
       notes.push(
         failure
           ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
-          : finishedHere && !holds
+          : finishedHere && (!holds || write.replace)
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`

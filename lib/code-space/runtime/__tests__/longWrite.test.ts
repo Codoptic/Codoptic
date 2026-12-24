@@ -78,6 +78,38 @@ describe('a file written with create_files more: true', () => {
     expect(ctx.ledger.get('SPEC.md')?.afterContent).toContain('The cap is 3000.');
   });
 
+  it('keeps a file as it is until the first new text of a rewrite arrives (re-bench cmp1: 57,000 characters wiped by one call)', async () => {
+    const onDisk: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\n', reason: 'a' }] } }] }),
+      // A rewrite listed without content: nothing may be lost yet.
+      turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'a.js', more: true }] } }] }),
+      // A remark with no protocol line is not the file.
+      turn({ stopReason: 'end_turn', text: 'Let me write it now.' }),
+      turn({ stopReason: 'max_tokens', text: '@@FILE_TEXT@@\nconst b = 2;\nconst c' }),
+      turn({ stopReason: 'end_turn', text: `const c = 3;\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c3', name: 'create_files', input: { files: [{ path: 'a.js', content: '', reason: 'a' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `const d = 4;\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c4', name: 'attempt_completion', input: { summary: 'Rewrote a.js.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => {
+      onDisk.push(await readFile(path.join(tmpDir, 'a.js'), 'utf8').catch(() => ''));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    // Before the reply to the rewrite call, and after the remark, the file is untouched.
+    expect(onDisk.slice(2, 4)).toEqual(['const a = 1;\n', 'const a = 1;\n']);
+    // The first text replaces it; the next is added.
+    expect(onDisk.slice(4, 6)).toEqual(['const b = 2;\n', 'const b = 2;\nconst c = 3;\n']);
+    // An empty string for a file that has text is the same request, not a request to empty it.
+    expect(onDisk[6]).toBe('const b = 2;\nconst c = 3;\n');
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const d = 4;\n');
+  });
+
   it('keeps each file reply as the model wrote it and puts no harness text in the model\'s turn (re-bench sysC6)', async () => {
     // A note in the model's voice ("[Reply 4 to services/score.js: 2,610 characters added.]") was copied by the model as
     // its next reply, 32 times, and each copy went into the file.

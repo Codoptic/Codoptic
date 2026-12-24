@@ -974,16 +974,24 @@ export async function createFiles(
     if (existing.length) current.set(file.path, existing);
   }
 
+  // A rewrite whose text is still to come leaves the file as it is: the first new text replaces it. Writing the empty file
+  // here lost whatever the run had built, up to 57,000 characters in one call, when the model asked to "continue" a file
+  // with create_files (re-bench cmp1, fretboard-guards). An empty string for a file that has text asks the same thing;
+  // emptying or removing a file has its own tools.
+  const rewrites = new Set(files.filter((file) => file !== heldFor && !file.append && current.has(file.path) && (file.textFollows || file.content === '')));
+  for (const file of rewrites) file.textFollows = true;
+  const writing = files.filter((file) => !rewrites.has(file));
+
   // Text this run wrote that a whole-file write is about to drop, so the result can say so (re-bench sys7: forty minutes of
   // spec sections, each written over the last without append, alternating between the same two versions).
-  const runWritten = new Map(files.filter((file) => !file.append && ctx.ledger.has(file.path) && current.has(file.path)).map((file) => [file.path, current.get(file.path)!]));
-  const result = await editFile(
+  const runWritten = new Map(writing.filter((file) => !file.append && ctx.ledger.has(file.path) && current.has(file.path)).map((file) => [file.path, current.get(file.path)!]));
+  const result: ToolExecutionResult = !writing.length ? { content: '' } : await editFile(
     host,
     {
       ...call,
       name: 'edit_file',
       input: {
-        edits: files.map((file) => ({
+        edits: writing.map((file) => ({
           path: file.path,
           search: current.get(file.path) ?? '',
           replace: file.append ? `${current.get(file.path) ?? ''}${file.content}` : file.content,
@@ -1000,7 +1008,7 @@ export async function createFiles(
     ctx.heldWrite = undefined;
   }
   ctx.writtenVersions ??= new Map();
-  for (const file of files) {
+  for (const file of writing) {
     const written = file.append ? `${current.get(file.path) ?? ''}${file.content}` : file.content;
     const versions = ctx.writtenVersions.get(file.path) ?? [];
     const hash = hashContent(written);
@@ -1022,11 +1030,11 @@ export async function createFiles(
   const continued = [...files].reverse().find((file) => file.more && !file.textFollows);
   const order = [...following, ...(continued ? [continued] : [])];
   if (order.length && !ctx.longWrite) {
-    const [first, ...rest] = order;
-    ctx.longWrite = { path: first!.path, reason: first!.reason, replies: 0, ...(rest.length ? { queue: rest.map((file) => ({ path: file.path, reason: file.reason })) } : {}) };
-    notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path)));
+    const [first, ...rest] = order.map((file) => ({ path: file.path, reason: file.reason, ...(rewrites.has(file) ? { replace: true } : {}) }));
+    ctx.longWrite = { ...first!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
+    notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path), first!.replace));
   }
-  return notes.length ? { ...result, content: `${notes.join('\n')}\n\n${result.content}` } : result;
+  return notes.length ? { ...result, content: [notes.join('\n'), result.content].filter(Boolean).join('\n\n') } : result;
 }
 
 /**
@@ -1137,11 +1145,12 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
   };
 }
 
-export function longWriteStartNote(filePath: string, then: string[] = []): string {
+export function longWriteStartNote(filePath: string, then: string[] = [], rewrite = false): string {
   const next = then.length
     ? ` After that line, go straight on with the content of ${then.join(', then ')}, in that order, each ended by the same line; they may share a reply.`
     : '';
-  return `${filePath} continues in your next replies: write its content as plain text, with no tool call and no code fence around it. Put the line ${LONG_WRITE_START} directly before the first line of the file: only what follows that line goes into the file, so anything you want to work out or say comes before it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. A reply that carries on from an earlier one starts with the next line of the file. End the file with the line ${LONG_WRITE_END}.${next} No tools are offered until then.`;
+  const kept = rewrite ? ` ${filePath} keeps its present text until your first new text arrives, which replaces all of it, so send the whole file.` : '';
+  return `${filePath} continues in your next replies: write its content as plain text, with no tool call and no code fence around it. Put the line ${LONG_WRITE_START} directly before the first line of the file: only what follows that line goes into the file, so anything you want to work out or say comes before it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. A reply that carries on from an earlier one starts with the next line of the file. End the file with the line ${LONG_WRITE_END}.${next}${kept} No tools are offered until then.`;
 }
 
 export async function createDirectory(
