@@ -63,7 +63,7 @@
   "devDependencies": {
     "@playwright/test": "^1.47.2",
     "@resvg/resvg-js": "^2.6.2",
-    "@types/node": "^20.16.10",
+    "@types/node": "^24.19.5",
     "@types/pixelmatch": "^5.2.6",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19",
@@ -84,6 +84,6 @@
     "prettier": "^3.3.3",
     "tailwindcss": "^3.4.13",
     "tsx": "^4.22.3",
-    "vitest": "^2.1.2"
+    "vitest": "^5.1.2"
   }
 }

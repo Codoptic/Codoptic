@@ -3,6 +3,7 @@ import { isClickInsideExplorerMenu, postFileAction } from '../CodeSpaceWorkspace
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('postFileAction', () => {
@@ -13,7 +14,8 @@ describe('postFileAction', () => {
     } as Response);
     const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
 
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const alertSpy = vi.fn();
+    vi.stubGlobal('alert', alertSpy);
 
     const result = await postFileAction(
       {

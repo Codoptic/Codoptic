@@ -10,6 +10,7 @@
  *      while preserving everything the user did not ask to change.
  */
 
+import { quoted } from './quoted';
 import type { ProviderSession, RetryListener } from '../providers';
 import { chatStructuredWithRetry } from './structuredOutput';
 import { DiagramPlanSchema, type DiagramPlan } from './planner';
@@ -162,7 +163,7 @@ export async function generateFixClarifyingQuestions(
         '```',
         '',
         `## Requested change`,
-        changeDescription.trim(),
+        quoted(changeDescription),
         '',
         `Produce the clarifying-questions JSON now.`,
       ].join('\n'),
@@ -193,7 +194,7 @@ export async function generateFixedPlan(
     '```',
     '',
     `## Requested change`,
-    changeDescription.trim(),
+    quoted(changeDescription),
     '',
     answersSection ? `## Clarifying answers\n${answersSection}` : '',
     '',

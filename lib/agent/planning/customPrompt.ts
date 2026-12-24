@@ -17,6 +17,7 @@
  *      flow, biology cycle, …).
  */
 
+import { quoted } from './quoted';
 import { z } from 'zod';
 import type { ProviderSession, RetryListener } from '../providers';
 import { chatWithRetry } from '../providers';
@@ -218,7 +219,7 @@ export async function generatePlanFromPrompt(
 ): Promise<DiagramPlan> {
   const userMsg = [
     `## User's original description`,
-    input.prompt.trim(),
+    quoted(input.prompt),
     '',
     input.intentSummary ? `## Restated intent\n${input.intentSummary}` : '',
     '',
@@ -304,7 +305,7 @@ export async function generateInstructionGuide(
 ): Promise<string> {
   const userMsg = [
     `## User's original request`,
-    input.prompt.trim(),
+    quoted(input.prompt),
     '',
     input.intentSummary ? `## Restated intent\n${input.intentSummary}` : '',
     '',

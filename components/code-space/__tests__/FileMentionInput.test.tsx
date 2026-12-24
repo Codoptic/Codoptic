@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { FileMentionInput } from '../FileMentionInput';
 import { buildMentionIndex } from '@/lib/code-space/mentions/index';
 
@@ -17,8 +17,8 @@ function buildIndex(paths: ReadonlyArray<string>) {
 interface RenderOptions {
   value?: string;
   filePaths?: ReadonlyArray<string>;
-  onChange?: ReturnType<typeof vi.fn>;
-  onSubmit?: ReturnType<typeof vi.fn>;
+  onChange?: Mock<(...args: unknown[]) => void>;
+  onSubmit?: Mock<(...args: unknown[]) => void>;
   disabled?: boolean;
   placeholder?: string;
 }
@@ -27,8 +27,8 @@ function renderInput(opts: RenderOptions = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  const onChange = opts.onChange ?? vi.fn();
-  const onSubmit = opts.onSubmit ?? vi.fn();
+  const onChange = opts.onChange ?? vi.fn<(...args: unknown[]) => void>();
+  const onSubmit = opts.onSubmit ?? vi.fn<(...args: unknown[]) => void>();
   const filePaths = opts.filePaths ?? ['src/foo.ts', 'src/bar/baz.tsx', 'lib/utils.ts'];
   const index = buildIndex(filePaths);
   act(() => {
@@ -155,7 +155,7 @@ describe('FileMentionInput (contenteditable)', () => {
   });
 
   it('keyboard navigation: ArrowDown changes highlight; Enter selects', () => {
-    const onChange = vi.fn();
+    const onChange = vi.fn<(...args: unknown[]) => void>();
     renderInput({
       onChange,
       filePaths: ['src/Alpha.ts', 'src/Beta.ts'],
@@ -194,7 +194,7 @@ describe('FileMentionInput (contenteditable)', () => {
   });
 
   it('clicking a suggestion inserts a chip with markdown-style text and full-path metadata', () => {
-    const onChange = vi.fn();
+    const onChange = vi.fn<(...args: unknown[]) => void>();
     renderInput({
       onChange,
       filePaths: ['app/components/control/controlPanel.tsx'],
@@ -228,7 +228,7 @@ describe('FileMentionInput (contenteditable)', () => {
     const lastCall = onChange.mock.calls.at(-1) ?? [];
     expect(lastCall[0]).toContain('[controlPanel.tsx](app/components/control/controlPanel.tsx)');
     expect(Array.isArray(lastCall[1])).toBe(true);
-    expect(lastCall[1][0].relativePath).toBe('app/components/control/controlPanel.tsx');
+    expect((lastCall[1] as Array<{ relativePath: string }>)[0]!.relativePath).toBe('app/components/control/controlPanel.tsx');
   });
 
   it('does not trigger the suggestor on email-like patterns', () => {
@@ -238,7 +238,7 @@ describe('FileMentionInput (contenteditable)', () => {
   });
 
   it('Enter without an open dropdown submits with text + mentions', () => {
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn<(...args: unknown[]) => void>();
     renderInput({ onSubmit, filePaths: ['lib/utils.ts'] });
     typeIntoEditor('hello there');
     act(() => {
@@ -253,7 +253,7 @@ describe('FileMentionInput (contenteditable)', () => {
   });
 
   it('Ctrl+Enter and Cmd+Enter submit with now=true; plain Enter does not', () => {
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn<(...args: unknown[]) => void>();
     renderInput({ onSubmit, filePaths: ['lib/utils.ts'] });
     typeIntoEditor('hello there');
     const press = (init: KeyboardEventInit) => act(() => { editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })); });
@@ -280,7 +280,7 @@ describe('FileMentionInput (contenteditable)', () => {
               currentValue = nextValue;
               render();
             }}
-            onSubmit={vi.fn()}
+            onSubmit={vi.fn<(...args: unknown[]) => void>()}
             mentionIndex={index}
             placeholder=""
           />,
@@ -296,7 +296,7 @@ describe('FileMentionInput (contenteditable)', () => {
   });
 
   it('folder selections render with a trailing slash and folder metadata', () => {
-    const onChange = vi.fn();
+    const onChange = vi.fn<(...args: unknown[]) => void>();
     renderInput({ onChange, filePaths: ['backend/components/Button.tsx', 'backend/main.py'] });
     typeIntoEditor('@back');
     const folder = optionEls().find(
@@ -354,7 +354,7 @@ describe('FileMentionInput (contenteditable)', () => {
     act(() => {
       selectNode(chip!);
     });
-    const setData = vi.fn();
+    const setData = vi.fn<(...args: unknown[]) => void>();
     const copyEvent = new Event('copy', { bubbles: true, cancelable: true });
     Object.defineProperty(copyEvent, 'clipboardData', {
       value: { setData },
