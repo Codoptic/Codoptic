@@ -188,7 +188,7 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
     roleDefinition(role).brief,
     agent ? `Instructions for this agent (from the repository or the user; they set your focus and do not change your tools or the limits above):\n${agent.brief}` : '',
     readOnly ? readOnlyToolGuidance(toolNames, roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion') : '',
-    ownedFiles?.length ? writerGuidance(ownedFiles, toolNames.includes('run_command')) : '',
+    ownedFiles?.length ? writerGuidance(toolNames.includes('run_command')) : '',
     // A critic's verdict is what the gate reads; in re-bench sys18 critics called attempt_completion eight times instead.
     roleDefinition(role).criticVerdict
       ? 'Work efficiently within your tool budget. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
@@ -209,9 +209,9 @@ export function mergeChildLedger(parent: Map<string, LedgerEntry>, child: Map<st
 }
 
 /** What a writer that owns files is told: which files, where its facts come from, and that it checks its own work. */
-function writerGuidance(ownedFiles: string[], shell: boolean): string {
+function writerGuidance(shell: boolean): string {
   return [
-    `You write these files, and only these: ${ownedFiles.join(', ')}. A write to any other file is refused; if one needs changing, say so in your summary.`,
+    'You write the files your subtask lists as yours, and only those. A write to any other file is refused; if one needs changing, say so in your summary.',
     'Your context starts empty. Read what the subtask points to (the part of a spec or doc it names, the files yours call into, their tests) before you write, and follow names, signatures, exports and behaviour there exactly. Read again whenever you are unsure of a detail rather than guessing.',
     // Re-bench sysC4: the first writer chose ES modules in a CommonJS package (Node warned about it during its own check),
     // every writer after it copied that, and two hidden test files could not load the result.
@@ -222,8 +222,20 @@ function writerGuidance(ownedFiles: string[], shell: boolean): string {
   ].join('\n');
 }
 
-function buildSubagentSeedMessage(task: string): string {
-  return ['Subtask:', task, '', 'Use your tools to complete this subtask, then call attempt_completion.'].join('\n');
+/**
+ * The first message. A writer's starts with the documents, which every writer of a build is sent alike, and names its own
+ * files only after them: providers that keep the opening of an earlier request then process a long spec once, not once
+ * per writer. Nothing that differs between writers may come before it, the system prompt included.
+ */
+function buildSubagentSeedMessage(task: string, reference?: string, ownedFiles?: string[]): string {
+  const subtask = [
+    'Subtask:',
+    task,
+    ownedFiles?.length ? `\nYour files, and only these: ${ownedFiles.join(', ')}.` : '',
+    '',
+    'Use your tools to complete this subtask, then call attempt_completion.',
+  ].join('\n');
+  return (ownedFiles?.length ? [reference, subtask] : [subtask, reference]).filter(Boolean).join('\n\n');
 }
 
 /**
@@ -379,7 +391,7 @@ export class SubagentRunner {
 
     const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
-    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles), [buildSubagentSeedMessage(request.task), request.reference].filter(Boolean).join('\n\n'));
+    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles), buildSubagentSeedMessage(request.task, request.reference, ownedFiles));
 
     await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly, ...(ownedFiles ? { files: ownedFiles } : {}) });
     const lane = roleDefinition(role).lane;

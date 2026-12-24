@@ -515,3 +515,23 @@ describe('what comes back from writers (QA pass 7)', () => {
     expect(tasks.find((task) => task.includes('write b.js'))).toContain('It exports buildIndex.');
   });
 });
+
+describe('what two writers of one build are sent', () => {
+  it('opens the same, documents included, and differs only after them', async () => {
+    const seeds: Array<{ system: string; user: string }> = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      seeds.push({ system: messages.find((m) => m.role === 'system')!.content, user: messages.find((m) => m.role === 'user')!.content });
+      return turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: true, summary: 'ok' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    const reference = `<file path="SPEC.md">\n${'rule\n'.repeat(500)}</file>`;
+    await runner.spawn({ role: 'implementer', task: 'Write the first.', reference, ownedFiles: ['a.js'] });
+    await runner.spawn({ role: 'implementer', task: 'Write the second.', reference, ownedFiles: ['b.js'] });
+
+    expect(seeds[0]!.system).toBe(seeds[1]!.system);
+    expect(seeds[0]!.user.startsWith(reference)).toBe(true);
+    expect(seeds[1]!.user.startsWith(reference)).toBe(true);
+    expect(seeds[0]!.user).toContain('Your files, and only these: a.js.');
+  });
+});
