@@ -259,6 +259,17 @@ describe('ToolExecutor.edit_file', () => {
     expect(ctx.ledger.size).toBe(0);
   });
 
+  it('fills an existing empty file the run has not read, since nothing can be lost', async () => {
+    await writeFile(path.join(tmpDir, 'empty.ts'), '', 'utf8');
+    const ctx = makeContext([]);
+    ctx.readFiles = new Set();
+
+    const result = await new ToolExecutor().execute(call('create_files', { files: [{ path: 'empty.ts', content: 'new\n', reason: 'fill' }] }), ctx);
+
+    expect(result.isError).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, 'empty.ts'), 'utf8')).toBe('new\n');
+  });
+
   it('replaces a whole file the run has read, through the ledger, so the shell is never the way round', async () => {
     await writeFile(path.join(tmpDir, 'src.ts'), 'export const a = 1;\nexport const b = 2;\n', 'utf8');
     const events: AgentSSEEvent[] = [];

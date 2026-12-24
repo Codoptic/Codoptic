@@ -961,6 +961,8 @@ export async function createFiles(
   for (const file of files) {
     const existing = ctx.proposedLedger.get(file.path)?.afterContent ?? (await safeReadTextFile(ctx.root, file.path));
     if (existing == null) continue;
+    // An empty file holds nothing a rewrite could lose, so it needs no read first.
+    if (!existing.length) ctx.readFiles.add(file.path);
     // Replacing a file the run has read (or written) is a full rewrite, as Claude Code's Write allows. Refusing it sent
     // models to `cat > file <<EOF` through the shell (re-bench round 2), which skipped the ledger, the checkpoint and
     // the review. A file the run has not read is still refused: the rewrite would rest on a guess.
