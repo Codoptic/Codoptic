@@ -397,6 +397,76 @@ const REG: Record<string, IconDef> = {
       '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     ],
   },
+  sliders: {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<line x1="4" y1="6" x2="20" y2="6"/>',
+      '<line x1="4" y1="12" x2="20" y2="12"/>',
+      '<line x1="4" y1="18" x2="20" y2="18"/>',
+      '<circle cx="9" cy="6" r="2"/>',
+      '<circle cx="15" cy="12" r="2"/>',
+      '<circle cx="7" cy="18" r="2"/>',
+    ],
+  },
+  'shopping-cart': {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<circle cx="9" cy="20" r="1.5"/>',
+      '<circle cx="18" cy="20" r="1.5"/>',
+      '<path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h8.4a2 2 0 0 0 2-1.6L22 7H6"/>',
+    ],
+  },
+  radio: {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<circle cx="12" cy="12" r="2"/>',
+      '<path d="M7.8 16.2a6 6 0 0 1 0-8.4"/>',
+      '<path d="M16.2 7.8a6 6 0 0 1 0 8.4"/>',
+      '<path d="M4.9 19.1a10 10 0 0 1 0-14.2"/>',
+      '<path d="M19.1 4.9a10 10 0 0 1 0 14.2"/>',
+    ],
+  },
+  'map-pin': {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/>',
+      '<circle cx="12" cy="10" r="3"/>',
+    ],
+  },
+  box: {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z"/>',
+      '<polyline points="3.3 7 12 12 20.7 7"/>',
+      '<line x1="12" y1="22" x2="12" y2="12"/>',
+    ],
+  },
+  hash: {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<line x1="4" y1="9" x2="20" y2="9"/>',
+      '<line x1="4" y1="15" x2="20" y2="15"/>',
+      '<line x1="10" y1="3" x2="8" y2="21"/>',
+      '<line x1="16" y1="3" x2="14" y2="21"/>',
+    ],
+  },
+  clipboard: {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+      '<rect x="8" y="2" width="8" height="4" rx="1"/>',
+    ],
+  },
+  truck: {
+    viewBox: '0 0 24 24',
+    paths: [
+      '<path d="M14 17V5H2v12h3"/>',
+      '<path d="M14 8h4l4 5v4h-3"/>',
+      '<line x1="9" y1="17" x2="15" y2="17"/>',
+      '<circle cx="7" cy="17" r="2"/>',
+      '<circle cx="17" cy="17" r="2"/>',
+    ],
+  },
   user: {
     viewBox: '0 0 24 24',
     paths: ['<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>', '<circle cx="12" cy="7" r="4"/>'],

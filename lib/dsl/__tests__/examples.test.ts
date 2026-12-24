@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { checkDiagramDsl, formatDiagramCheck } from '../check';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../parser';
@@ -17,6 +18,13 @@ describe('the shipped example diagrams', () => {
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors.map((d) => `${d.line}:${d.column} ${d.message}`)).toEqual([]);
   });
+});
+
+it('the shipped examples name only icons the editor can draw', () => {
+  for (const name of samples) {
+    const issues = formatDiagramCheck(checkDiagramDsl(readFileSync(join(dir, name), 'utf8')));
+    expect(issues, name).not.toContain('Icons the editor cannot draw');
+  }
 });
 
 /** Group, node and edge counts of each shipped example as compiled before shapes, class boxes and sequence mode existed. */
