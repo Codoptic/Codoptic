@@ -88,7 +88,7 @@ function MermaidDiagram({ source, theme }: { source: string; theme: 'dark' | 'li
     );
   }
 
-  return <div className="my-4 overflow-x-auto rounded-lg border border-ink-700 bg-white p-3" dangerouslySetInnerHTML={{ __html: svg }} />;
+  return <div className={`my-4 overflow-x-auto rounded-lg border border-ink-700 p-3 ${theme === 'light' ? 'bg-white' : 'bg-ink-950'}`} dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 function InlineCode({ children }: { children?: ReactNode }) {
