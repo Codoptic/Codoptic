@@ -215,7 +215,7 @@ describe('waiting out a provider outage', () => {
 describe('goal requests and evidence', () => {
   it('reads the condition from the field or the command, in Code mode only, within the time limit', () => {
     const messages = [{ role: 'user' as const, content: '/goal  all tests pass' }];
-    expect(goalFromRequest({ messages, mode: 'code' })).toEqual({ condition: 'all tests pass', maxMs: 8 * 3_600_000 });
+    expect(goalFromRequest({ messages, mode: 'code' })).toEqual({ condition: 'all tests pass', maxMs: 24 * 3_600_000 });
     expect(goalFromRequest({ messages, mode: 'plan' })).toBeNull();
     expect(goalFromRequest({ messages: [{ role: 'user', content: 'the /goal is x' }], mode: 'code' })).toBeNull();
     expect(goalFromRequest({ messages: [{ role: 'user', content: '/goalkeeper x' }], mode: 'code' })).toBeNull();

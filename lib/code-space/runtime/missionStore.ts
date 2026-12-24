@@ -65,7 +65,7 @@ export interface MissionLimits {
  * is not billed by Codoptic records 0, so it never trips); time is the agent's own running time, not idle time between
  * messages. A value of 0 turns that limit off.
  */
-export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax' | 'tokensMax'> {
+export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env, free = false): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax' | 'tokensMax'> {
   const read = (name: string, fallback: number): number => {
     const raw = env[name]?.trim();
     if (!raw) return fallback;
@@ -73,9 +73,11 @@ export function missionLimitsFromEnv(env: Record<string, string | undefined> = p
     return Number.isFinite(value) && value >= 0 ? value : fallback;
   };
   const spend = read('CODE_SPACE_MAX_MISSION_USD', 40);
-  const wall = read('CODE_SPACE_MAX_MISSION_MS', 24 * 60 * 60 * 1000);
+  // As long as the longest goal; a goal's own time limit is the tighter bound.
+  const wall = read('CODE_SPACE_MAX_MISSION_MS', 7 * 24 * 60 * 60 * 1000);
   // Tokens bound a mission on a gateway or self-hosted model, where the dollars are $0 and the spend limit never trips.
-  const tokens = read('CODE_SPACE_MAX_MISSION_TOKENS', 60_000_000);
+  // A free model has no token limit unless one is set.
+  const tokens = read('CODE_SPACE_MAX_MISSION_TOKENS', free ? 0 : 60_000_000);
   return { ...(spend > 0 ? { spendMaxUsd: spend } : {}), ...(wall > 0 ? { wallMsMax: wall } : {}), ...(tokens > 0 ? { tokensMax: tokens } : {}) };
 }
 

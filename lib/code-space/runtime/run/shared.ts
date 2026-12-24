@@ -10,6 +10,7 @@ import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schema
 import type { CodeAgentContext } from '../tools/context';
 import { noteShownText, unshownRemainder, wasAlreadyShown } from '../streamedText';
 import { missionLimitsFromEnv } from '../missionStore';
+import { isFreeOfCharge } from '../spendMeter';
 
 export async function emitTool<T>(
   emit: AgentRuntimeEmit,
@@ -186,6 +187,6 @@ export async function finishCancelled(
  * The mission this message belongs to: the conversation's session. The whole-mission spend and wall-clock limits are
  * counted across every message of it, in every mode, so plan and ask runs are counted too.
  */
-export function missionFor(request: { sessionId?: string }, root: string, maxTurns: number) {
-  return request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: maxTurns, ...missionLimitsFromEnv() } } : undefined;
+export function missionFor(request: { sessionId?: string; providerId?: string }, root: string, maxTurns: number) {
+  return request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: maxTurns, ...missionLimitsFromEnv(process.env, isFreeOfCharge(request.providerId ?? '')) } } : undefined;
 }

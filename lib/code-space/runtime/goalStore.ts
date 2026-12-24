@@ -51,8 +51,8 @@ export interface GoalRecord {
 }
 
 const HOUR = 60 * 60_000;
-export const DEFAULT_GOAL_HOURS = 8;
-export const MAX_GOAL_HOURS = 24;
+export const DEFAULT_GOAL_HOURS = 24;
+export const MAX_GOAL_HOURS = 7 * 24;
 const CHECKS_KEPT = 50;
 const CONDITION_CHARS = 8_000;
 
