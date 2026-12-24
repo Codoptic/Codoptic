@@ -223,6 +223,8 @@ export interface CodeAgentContext {
   spendMeter?: import('../spendMeter').SpendMeter;
   /** Counts mutations made by a subagent against the parent run's mutation budget (audit TL-1). */
   chargeMutations?: (count: number) => void;
+  /** How much one read_file may return, sized by the loop to the model's context window. */
+  readOutputCap?: number;
   /** Set by the loop that owns this run's mutation budget: true once no further mutation is allowed (audit M2). */
   mutationBudgetExhausted?: () => boolean;
   /** Set on a helper's context: true once the parent's mutation budget is spent, so the helper stops too (audit M2). */

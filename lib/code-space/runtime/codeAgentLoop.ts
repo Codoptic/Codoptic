@@ -36,6 +36,7 @@ import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
 import { defaultIsRetryable } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
+import { readOutputCap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
@@ -255,6 +256,7 @@ export class CodeAgentLoop {
     ctx.mutationBudgetExhausted = () => opts.budget.mutationBudgetExhausted();
     // read_file attaches a picture only when this run's model can take one.
     ctx.imageInput = modelAcceptsImages(opts.session.id, opts.session.model);
+    ctx.readOutputCap = readOutputCap(contextWindowForModel(opts.session.model));
     return this.drive(ctx, opts);
   }
 

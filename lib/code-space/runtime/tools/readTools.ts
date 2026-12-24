@@ -55,6 +55,18 @@ export const READ_DEFAULT_LINES = 2_000;
  */
 export const READ_MAX_OUTPUT = 48_000;
 
+/** The most one read returns on a model with a very large window: about 40k tokens. */
+const READ_MAX_OUTPUT_LARGE = 160_000;
+
+/**
+ * The read cap for a model: a tenth of its context window, from 48,000 characters up to 160,000. A fixed 48,000 made every
+ * reader of a 139,000-character spec take three turns over it on a model that holds it many times over (re-bench cmp6-end:
+ * 16 of 43 reads were partial).
+ */
+export function readOutputCap(windowTokens: number): number {
+  return Math.round(Math.min(READ_MAX_OUTPUT_LARGE, Math.max(READ_MAX_OUTPUT, windowTokens * 0.38)));
+}
+
 const num = (value: unknown): number | undefined => {
   const n = typeof value === 'string' && value.trim() ? Number(value) : value;
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
@@ -214,7 +226,7 @@ export async function readFile(
         ? `${raw.slice(0, READ_MAX_LINE_CHARS)}…[line truncated]`
         : raw;
     const entry = `${line}\t${text}`;
-    if (used + entry.length + 1 > READ_MAX_OUTPUT - 400 && rendered.length) {
+    if (used + entry.length + 1 > (ctx.readOutputCap ?? READ_MAX_OUTPUT) - 400 && rendered.length) {
       end = line - 1;
       break;
     }
