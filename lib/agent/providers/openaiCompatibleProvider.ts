@@ -133,7 +133,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
   protected modelsFor(model: string, messages: ChatMessage[] = []): string[] {
     const pictures = messages.some((message) => message.toolResults?.some((result) => result.images?.length));
     const ladder = this.options.modelLadder?.(model, pictures) ?? [model];
-    return Array.from(new Set([...ladder, model].map((m) => m.trim()).filter(Boolean)));
+    const models = Array.from(new Set([...ladder, model].map((m) => m.trim()).filter(Boolean)));
+    // With no model named the call still goes out, so the provider says what is wrong; an empty list called nothing.
+    return models.length ? models : [model];
   }
 
   /** The model the key pool tracks per key (blocks and skips), when this provider tracks models at all. */

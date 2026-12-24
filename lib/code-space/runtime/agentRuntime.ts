@@ -1,4 +1,5 @@
 import { closeGoalRun } from './run/goalDriver';
+import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { createGoal, goalCommand, goalFromRequest, goalView, loadGoal, updateGoal, type GoalRecord } from './goalStore';
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -158,6 +159,8 @@ export class AgentRuntime implements RuntimeHost {
     signal?: AbortSignal,
     options: { resumeGoal?: boolean; comparisonId?: string } = {},
   ): Promise<void> {
+    // The API accepts a run with no model named; it gets the provider's default.
+    if (!request.model.trim()) request = { ...request, model: getProviderDefaultModel(request.providerId) };
     const guarded = guardPath(request.projectRoot);
     if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
     const root = guarded.resolved;
