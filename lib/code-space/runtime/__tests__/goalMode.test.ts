@@ -26,7 +26,7 @@ const mocked = vi.mocked(chatTurnWithTools);
 const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
 const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: `${name}-${Math.random()}`, name, input }] });
 const done = (summary = 'Done.') => call('attempt_completion', { success: true, completedOriginalRequest: true, summary });
-const verdict = (met: boolean, reason: string) => call('goal_verdict', { met, reason });
+const verdict = (met: boolean, reason: string) => call('goal_verdict', { unmet: met ? [] : [1], reason });
 const write = (file: string, content: string) => call('create_files', { files: [{ path: file, content, reason: 'x' }] });
 
 /** Answers the agent's turns and the judge's from separate scripts, so their order between each other does not matter. */
@@ -34,6 +34,8 @@ function script(agent: AssistantTurn[], judge: AssistantTurn[], after: 'answer' 
   const seen: { agent: ChatMessage[][]; judge: ChatMessage[][] } = { agent: [], judge: [] };
   mocked.mockImplementation(async (...args: unknown[]) => {
     const messages = args[1] as ChatMessage[];
+    // The checklist call comes before each verdict and takes nothing from the judge's script.
+    if ((args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_checklist')) return call('goal_checklist', { items: ['the condition'] });
     const isJudge = (args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_verdict');
     seen[isJudge ? 'judge' : 'agent'].push(JSON.parse(JSON.stringify(messages)));
     const next = (isJudge ? judge : agent).shift();
@@ -234,8 +236,21 @@ describe('goal requests and evidence', () => {
     expect(evidence).toMatch(/^\(Earlier tool calls are left out\.\)/);
   });
 
+  it('judges a checklist made from the condition and the files, and names what is not shown', async () => {
+    mocked
+      .mockResolvedValueOnce(call('goal_checklist', { items: ['a.js has tests', 'b.js has tests'] }))
+      .mockResolvedValueOnce(call('goal_verdict', { unmet: [2], reason: 'Only a.js is covered.' }));
+    const result = await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'every module has tests', request: '', summary: 'All pass.', filesChanged: [], messages: [], projectFiles: ['a.js', 'b.js'] });
+    expect(result).toEqual({ met: false, reason: 'Only a.js is covered.\nNot shown yet:\n- b.js has tests' });
+    const [list, judged] = mocked.mock.calls.map((args) => (args[1] as ChatMessage[])[1]!.content);
+    expect(list).toContain('b.js');
+    // The checklist is written before any evidence or claim is seen, so neither can shrink it.
+    expect(list).not.toContain('All pass.');
+    expect(judged).toContain('2. b.js has tests');
+  });
+
   it('accepts a verdict sent as text', async () => {
-    mocked.mockResolvedValue(turn({ text: 'Here: {"met": true, "reason": "tests pass"}', stopReason: 'end_turn' }));
+    mocked.mockResolvedValue(turn({ text: 'Here: {"unmet": [], "reason": "tests pass"}', stopReason: 'end_turn' }));
     expect(await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'c', request: '', summary: '', filesChanged: [], messages: [] })).toEqual({ met: true, reason: 'tests pass' });
   });
 

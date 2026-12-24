@@ -50,7 +50,7 @@ Rebuild of the writer backend from a 138k-character spec, full access, FreeRoute
 - Result: goal marked met after 2 checks, about 2 h 06 min, 44M input tokens, $0. Hidden tests **104/198** (best earlier Codoptic 101, Claude Code 180). Its own 112 tests pass but cover 4 of 18 modules.
 - Survived two server restarts and resumed by itself.
 - Fixed: empty model name (`949e9f6`); empty file refused as unread (`035a6c4`); evidence bundle counted as read, so a resumed run overwrote finished modules with blind shorter ones, e.g. `rubric.js` 36 KB to 2 KB (`d48b8cf`); helpers not told the project folder (one ran `find /`, raising a macOS prompt) and review reading minified bundles (`56dcf76`). The damaged files were not restored, so the score includes that damage.
-- **Open: the goal judge accepts partial evidence.** The condition asked for tests of every module. A per-part verdict schema was tried and replayed on this run's thread: still "met" 3 of 3, same as before, so it was not committed.
+- Fixed: **the goal judge accepted partial evidence.** It now takes the condition apart into a checklist (from the condition and the project's files, before seeing any evidence) and judges each item. Replayed on this run's thread: "not met" 3 of 3, naming the 14 untested modules; an easier true condition "met" 3 of 3. A per-part field on the single call was tried first and changed nothing. One extra model call per check.
 - Open: the agent changed `client/src/lib/exam.js` to fit its own backend, against "the rest of the project works as before", and nothing flagged it.
 - Open: unbenchmarked since: the last two fixes landed after most of the run.
 

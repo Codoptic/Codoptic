@@ -2,6 +2,7 @@ import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
 import { isOutage, judgeGoal, type GoalVerdict } from '../goalJudge';
+import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, updateGoal, type GoalRecord, type GoalStatus } from '../goalStore';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
@@ -95,7 +96,9 @@ export async function driveToGoal(input: {
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
     let verdict: GoalVerdict | null;
     try {
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread() }, signal);
+      // Read afresh each time: the judge takes "every module" apart into the files that are there now.
+      const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles }, signal);
       verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs);
     } catch (error) {
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
