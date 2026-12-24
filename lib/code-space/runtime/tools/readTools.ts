@@ -59,12 +59,14 @@ export const READ_MAX_OUTPUT = 48_000;
 const READ_MAX_OUTPUT_LARGE = 160_000;
 
 /**
- * The read cap for a model: a tenth of its context window, from 48,000 characters up to 160,000. A fixed 48,000 made every
+ * The read cap for a model: a tenth of its context window, up to 160,000 characters, shared by the reads of one turn but
+ * never under 48,000 for each. A fixed 48,000 made every
  * reader of a 139,000-character spec take three turns over it on a model that holds it many times over (re-bench cmp6-end:
  * 16 of 43 reads were partial).
  */
-export function readOutputCap(windowTokens: number): number {
-  return Math.round(Math.min(READ_MAX_OUTPUT_LARGE, Math.max(READ_MAX_OUTPUT, windowTokens * 0.38)));
+export function readOutputCap(windowTokens: number, readsThisTurn = 1): number {
+  const turn = Math.min(READ_MAX_OUTPUT_LARGE, windowTokens * 0.38);
+  return Math.round(Math.max(READ_MAX_OUTPUT, turn / Math.max(1, readsThisTurn)));
 }
 
 const num = (value: unknown): number | undefined => {

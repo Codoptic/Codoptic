@@ -34,4 +34,11 @@ describe('one read_file, sized to the model', () => {
     expect(readOutputCap(256_000)).toBe(97_280);
     expect(readOutputCap(1_000_000)).toBe(160_000);
   });
+
+  // QA pass 8: 24 reads of 160,000 characters in one turn were cut again by the loop, and read a second time.
+  it('shares one large allowance between the reads of a turn, never below the old cap for each', () => {
+    expect(readOutputCap(800_000, 2)).toBe(80_000);
+    expect(readOutputCap(800_000, 24)).toBe(48_000);
+    expect(readOutputCap(32_768)).toBe(48_000);
+  });
 });

@@ -256,7 +256,6 @@ export class CodeAgentLoop {
     ctx.mutationBudgetExhausted = () => opts.budget.mutationBudgetExhausted();
     // read_file attaches a picture only when this run's model can take one.
     ctx.imageInput = modelAcceptsImages(opts.session.id, opts.session.model);
-    ctx.readOutputCap = readOutputCap(contextWindowForModel(opts.session.model));
     return this.drive(ctx, opts);
   }
 
@@ -1270,6 +1269,8 @@ export class CodeAgentLoop {
     // from a truncated turn; tell the model to retry with smaller output instead.
     const truncated = turn.stopReason === 'max_tokens';
     let paused: CodeAgentLoopResult | null = null;
+    // Sized each turn: a window learned from an overflow applies to the next reads, and the reads of one turn share it.
+    ctx.readOutputCap = readOutputCap(contextWindowForModel(opts.session.model), turn.toolCalls.filter((call) => call.name === 'read_file').length);
 
     // Independent reads in one turn run concurrently (OpenCode/Claude Code batch them); their results
     // are still consumed, emitted and recorded one by one in call order below.
