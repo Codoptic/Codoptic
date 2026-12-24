@@ -7,19 +7,17 @@ export const FREE_ROUTER_DEFAULT_BASE_URL = 'https://free-router-mauve.vercel.ap
 export const FREE_ROUTER_ALIASES = ['fr-code', 'fr-quality', 'fr-auto', 'fr-fast', 'fr-vision'] as const;
 
 /**
- * Tried before a text alias, by exact id through FreeRouter. Nemotron 3 Ultra is Prophet's primary model. FreeRouter's
- * direct NVIDIA route for it answers 429 "No eligible upstream model" on every key (22 Dec 2026), so fr-code served
- * Nemotron 3.5 Super VL 120B instead (its x-freerouter-resolved-model header), taking 7-27 s even for "Say ok".
- * Through OpenRouter's free route the same Ultra model answered a 200k-character prompt in 15 s where fr-code took
- * 28 s, and streamed a whole create_files call in 15 s. OpenRouter's free tier is rate-limited, so the alias stays
- * as the last rung, with its own fallback chain, and a rung that answers 429 is passed over for a while.
+ * Tried before a text alias, by exact id through FreeRouter. Nemotron 3 Ultra held this place until it left the gateway
+ * (404 on every request, 24 Dec 2026). Writing two modules from their specs in one reply, three rounds each, graded by
+ * the projects' hidden tests: DeepSeek V4.1 Flash 66 of 102, Laguna XS 2.1 50, and Nemotron 3.5 Super VL answered
+ * one round of the three (18 of 34). It is served by TokenHarbor's free tier, which the user chose knowing that
+ * prompts, and so their code, go there.
  */
-export const FREE_ROUTER_PREFERRED_MODEL = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free';
+export const FREE_ROUTER_PREFERRED_MODEL = 'tokenharbor/deepseek-v4.1-flash:free';
 /**
- * The model fr-code resolves to once its Gemini and NVIDIA Ultra rungs refuse, asked for by name. Through the alias a
+ * The second rung: the model fr-code resolves to once its Gemini and NVIDIA Ultra rungs refuse, asked for by name. Through the alias a
  * reply took 18-47 s before its first token (FreeRouter tries the refusing rungs first); by name, 15-18 s whether the
- * prompt held 1,000 or 100,000 tokens (23 Dec 2026). It carries the run while OpenRouter's daily free quota (50 requests
- * per account) is spent.
+ * prompt held 1,000 or 100,000 tokens (23 Dec 2026). It carries the run while TokenHarbor's allowance is spent.
  */
 export const FREE_ROUTER_STEADY_MODEL = 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
 const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
