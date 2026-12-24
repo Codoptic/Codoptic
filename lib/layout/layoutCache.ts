@@ -57,6 +57,11 @@ export function diagramHash(diagram: Diagram, opts: LayoutOptions): string {
       kind: e.kind,
     })),
     roots: diagram.roots,
+    // A sequence diagram draws messages and their words in the order written, so the same nodes and edges lay out
+    // differently: without this a cached flow layout was replayed for it.
+    sequence: diagram.sequence,
+    // What the participants' boxes say is part of a sequence layout.
+    labels: diagram.sequence ? [...diagram.nodes, ...diagram.edges].map((x) => x.label) : undefined,
   };
   return String(djb2(JSON.stringify(structural) + '|' + JSON.stringify(opts)));
 }

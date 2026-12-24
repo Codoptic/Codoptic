@@ -343,7 +343,8 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     const scale = Math.max(readable ? READABLE_SCALE : MIN_SCALE, fit);
     const cropped = scale > fit;
     setViewport({
-      x: w / 2 - (bbox.x + bbox.width / 2) * scale,
+      // Too big to show whole at a readable size: start at its beginning, on both axes, rather than cutting both ends.
+      x: cropped && bbox.width * scale > w ? PAD - bbox.x * scale : w / 2 - (bbox.x + bbox.width / 2) * scale,
       y: cropped && bbox.height * scale > h ? PAD - bbox.y * scale : h / 2 - (bbox.y + bbox.height / 2) * scale,
       scale,
     });

@@ -22,10 +22,18 @@ describe('the shipped example diagrams', () => {
 /** Group, node and edge counts of each shipped example as compiled before shapes, class boxes and sequence mode existed. */
 const COUNTS_BEFORE_SHAPES: Record<string, [groups: number, nodes: number, edges: number]> = {
   'flow.txt': [16, 99, 160],
-  'sequence.txt': [0, 6, 18],
   'tiny-flow.txt': [5, 14, 17],
   'uml.txt': [4, 11, 11],
 };
+
+it('the example named Sequence is drawn as a sequence diagram, and its lines still work as a flow without the header', () => {
+  const text = readFileSync(join(dir, 'sequence.txt'), 'utf8');
+  const sequence = compile(text);
+  expect(sequence.meta.kind).toBe('sequence');
+  expect(sequence.diagnostics).toEqual([]);
+  const flow = compile(text.replace('diagram: sequence\n', ''));
+  expect([flow.nodes.length, flow.edges.length]).toEqual([6, 18]);
+});
 
 describe('the shipped example diagrams compile as before', () => {
   it.each(Object.keys(COUNTS_BEFORE_SHAPES))('%s keeps its counts and stays a flow', (name) => {
