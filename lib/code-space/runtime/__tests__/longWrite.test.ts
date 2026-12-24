@@ -110,6 +110,31 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const d = 4;\n');
   });
 
+  it('keeps short remarks between parts out of the file and gives the tools back after two (re-bench cmp2: 13 remarks in guards.ts)', async () => {
+    const offered: string[][] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\n', reason: 'a', more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: 'The file is incomplete. I need to rewrite it.' }),
+      turn({ stopReason: 'end_turn', text: 'Let me read the current end of a.js:' }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote a.js.' } }] }),
+    ];
+    const lasts: string[] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      offered.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      lasts.push((args[1] as Array<{ content: string }>).at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const a = 1;\n');
+    expect(offered[2]).toEqual([]);
+    expect(offered[3]).toContain('read_file');
+    expect(lasts[3]).toMatch(/was never marked finished/);
+  });
+
   it('keeps each file reply as the model wrote it and puts no harness text in the model\'s turn (re-bench sysC6)', async () => {
     // A note in the model's voice ("[Reply 4 to services/score.js: 2,610 characters added.]") was copied by the model as
     // its next reply, 32 times, and each copy went into the file.

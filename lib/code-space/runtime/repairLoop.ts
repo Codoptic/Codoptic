@@ -62,6 +62,9 @@ export class RepairLoop {
     const state = new RepairStateMachine(params.repeatedFailureLimit ?? 3);
     const seenCode = new Set<string>([codeState(params.ctx)]);
 
+    // Attempts in a row that changed nothing. One is asked again: a reply that only talked is not proof there is no fix.
+    let idle = 0;
+
     while (this.shouldRepair(results)) {
       if (params.loopOptions.signal?.aborted) {
         stopReason = 'cancelled';
@@ -100,13 +103,19 @@ export class RepairLoop {
       }
 
       const before = codeState(params.ctx);
-      const feedback = this.buildFeedback(failures, attempts, attempts === 1 ? params.reviewerNote : undefined);
+      const feedback = [
+        ...(idle ? ['Your last attempt changed no file, so the failure stands. Read the file named in it and change it.'] : []),
+        this.buildFeedback(failures, attempts, attempts === 1 ? params.reviewerNote : undefined),
+      ].join('\n\n');
       await params.loop.continueWith(feedback, params.ctx, params.loopOptions);
       const after = codeState(params.ctx);
       if (after === before) {
+        idle += 1;
+        if (idle < 2 && attempts < maxAttempts) continue;
         stopReason = 'no-change';
         break;
       }
+      idle = 0;
 
       results = await params.runValidation();
       for (const result of results) {

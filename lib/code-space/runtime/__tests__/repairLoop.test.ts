@@ -74,13 +74,24 @@ describe('RepairLoop', () => {
     expect(result.attempts).toBe(3);
   });
 
-  it('stops when an attempt changes no file', async () => {
+  it('asks once more after an attempt that changes no file (re-bench cmp2: one 91-character reply ended a repair with 22 minutes left)', async () => {
+    const edits = editingCtx([undefined as never, 'v1']);
+    const params = makeParams({ ...edits, maxAttempts: 6, runValidation: vi.fn(async () => [passing()]) });
+
+    const result = await new RepairLoop().run(params);
+
+    expect(result.repaired).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect((edits.continueWith.mock.calls[1] as unknown[])[0]).toMatch(/changed no file/);
+  });
+
+  it('stops after two attempts in a row that change no file', async () => {
     const edits = editingCtx([]);
     const params = makeParams({ ...edits, maxAttempts: 6, runValidation: vi.fn(async () => [failing()]) });
 
     const result = await new RepairLoop().run(params);
 
-    expect(result.attempts).toBe(1);
+    expect(result.attempts).toBe(2);
     expect(result.stopReason).toBe('no-change');
     expect(params.runValidation).not.toHaveBeenCalled();
   });

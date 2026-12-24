@@ -157,6 +157,8 @@ const MAX_CUT_OFF_NOTES = 3;
 const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
 /** Replies one file written with create_files more: true may take before writing it stops. */
 const MAX_LONG_WRITE_REPLIES = 16;
+/** A part with neither protocol line, shorter than this, is a remark about the file and not a part of it. */
+const FILE_PART_FLOOR = 600;
 
 class SteerPreempt extends Error {}
 
@@ -983,10 +985,27 @@ export class CodeAgentLoop {
     const finished = endAt !== -1;
     const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
     if (finished) text = text.slice(0, endAt);
-    // A file's first reply that has neither protocol line and stopped on its own is the model talking about the file, not
-    // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
     const rewriting = Boolean(write.replace);
     const started = write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
+    // Later in a write, or when thinking used the whole reply, a short unmarked reply is the model talking while it has no
+    // tools: taken as file text it went into the source, 13 times in one file (re-bench cmp2). Two in a row and the model
+    // gets its tools back to read what the file holds.
+    const marked = text.split('\n').some((line) => line.trim() === LONG_WRITE_START);
+    const remark = !marked && !finished && text.trim().length < FILE_PART_FLOOR && (cut ? hiddenTokens(turn) > HIDDEN_THINKING_LIMIT : write.replies > 1 || Boolean(started));
+    if (!carried && write.path && remark) {
+      write.remarks = (write.remarks ?? 0) + 1;
+      if (write.remarks < 2) {
+        notes.push(`Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting)}`);
+        return;
+      }
+      ctx.longWrite = undefined;
+      const holding = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
+      notes.push(`${write.path} holds ${holding.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+      return;
+    }
+    if (text.trim()) write.remarks = 0;
+    // A file's first reply that has neither protocol line and stopped on its own is the model talking about the file, not
+    // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
     // A file being rewritten gets one more such reply: taking a remark would replace the whole file with it.
     if (!carried && write.path && (write.replies === 1 || (rewriting && write.replies === 2)) && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
       notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting)}`);
