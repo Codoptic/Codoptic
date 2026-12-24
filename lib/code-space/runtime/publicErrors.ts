@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { redactSecretText } from '@/lib/security/secrets';
 
 /**
  * An error whose message is safe to return to the client. Anything else is logged on the server and
@@ -41,4 +42,13 @@ export function toPublicError(error: unknown, fallback = 'The file operation fai
 export function publicErrorResponse(error: unknown, fallback?: string) {
   const { status, message } = toPublicError(error, fallback);
   return NextResponse.json({ error: message }, { status });
+}
+
+/**
+ * For errors a person needs to read, such as a provider's refusal: the message is kept, without secrets or the
+ * server's absolute paths.
+ */
+export function clientMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return redactSecretText(message).replace(/(?<![\w:/.])\/(?:Users|home|private|var|tmp|opt|etc|srv|root)\/[^\s'"),;]*/g, '<path>');
 }

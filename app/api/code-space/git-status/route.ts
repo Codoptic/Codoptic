@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -21,7 +22,9 @@ async function git(rootPath: string, args: string[]): Promise<string> {
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
 

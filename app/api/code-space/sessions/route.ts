@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AgentModeSchema } from '@/lib/code-space/domain';
@@ -18,7 +19,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const parsed = Body.safeParse(await req.json().catch(() => ({})));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = Body.safeParse(read.value ?? {});
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
   return NextResponse.json({ session: await new SessionManager().createSession(parsed.data) }, { status: 201 });
 }

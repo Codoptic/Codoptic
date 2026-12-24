@@ -1,3 +1,4 @@
+import { refuseRepeatedSubmission } from '@/lib/code-space/runtime/idempotencyKeys';
 import { z } from 'zod';
 import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { clampAutonomy } from '@/lib/code-space/runtime/autonomyCeiling';
@@ -24,6 +25,8 @@ export async function POST(req: Request) {
   if (!read.ok) return read.response;
   const body = Body.safeParse(read.value);
   if (!body.success) return Response.json({ error: `Send a task and ${MIN_TRIES} to ${MAX_TRIES} models.` }, { status: 400 });
+  const repeated = refuseRepeatedSubmission(req);
+  if (repeated) return repeated;
   const { projectRoot, projectName, task, models, maxHours } = body.data;
   const checked = checkTargets(projectRoot, models);
   if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });

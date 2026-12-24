@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -18,7 +19,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const parsed = CreateProjectBody.safeParse(await req.json().catch(() => ({})));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const parsed = CreateProjectBody.safeParse(read.value ?? {});
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
   }

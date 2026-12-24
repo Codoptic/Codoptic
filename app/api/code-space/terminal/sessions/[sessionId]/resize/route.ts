@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { resizePtySession } from '@/lib/code-space/runtime/ptySessionManager';
@@ -16,7 +17,9 @@ interface RouteContext {
 
 export async function POST(req: Request, context: RouteContext) {
   const { sessionId } = await context.params;
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });

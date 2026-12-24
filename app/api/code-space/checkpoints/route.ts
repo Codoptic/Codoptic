@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -15,7 +16,9 @@ const Body = z.discriminatedUnion('action', [
 ]);
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
 

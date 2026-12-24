@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextRequest } from 'next/server';
 import { promises as fs } from 'node:fs';
@@ -32,7 +33,9 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/code-space/knowledge-graph — (re)build the knowledge graph for a project. */
 export async function POST(req: NextRequest) {
-  const parsed = BuildSchema.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = BuildSchema.safeParse(read.value);
   if (!parsed.success) return Response.json({ error: parsed.error.message }, { status: 400 });
   const guarded = guardPath(parsed.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });

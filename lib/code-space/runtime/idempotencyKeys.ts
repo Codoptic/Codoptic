@@ -48,5 +48,15 @@ export class RecentKeys {
   }
 }
 
-/** The process-wide store used by the agent route. */
+/** The answer to refuse a repeated submission with, or null when this one may go ahead. No key: not checked. */
+export function refuseRepeatedSubmission(req: Request): Response | null {
+  const idempotency = parseIdempotencyKey(req.headers.get('idempotency-key'));
+  if (!idempotency.ok) return Response.json({ error: 'Idempotency-Key must be 8 to 128 letters, digits, hyphens or underscores.' }, { status: 400 });
+  if (idempotency.key && runSubmissionKeys.checkAndRecord(idempotency.key)) {
+    return Response.json({ error: 'This run was already submitted.', reason: 'duplicate_submission' }, { status: 409 });
+  }
+  return null;
+}
+
+/** The process-wide store used by the routes that start work. */
 export const runSubmissionKeys = new RecentKeys();

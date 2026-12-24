@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -16,7 +17,9 @@ const Body = z.object({ rootPath: z.string().min(1) });
  * text. A repository's commands are listed only once the user has trusted the workspace.
  */
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   const guarded = guardPath(parsed.data.rootPath);

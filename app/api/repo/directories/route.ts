@@ -1,3 +1,5 @@
+import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
@@ -28,7 +30,9 @@ function childPath(root: string, rel: string): string | null {
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
@@ -90,7 +94,7 @@ export async function POST(req: Request) {
       directories: entries.filter((entry) => entry.type === 'dir').map(({ name, path: p }) => ({ name, path: p })),
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = clientMessage(err);
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

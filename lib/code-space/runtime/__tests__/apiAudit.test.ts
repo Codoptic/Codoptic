@@ -135,7 +135,7 @@ describe('symlinks and assets (audit API-9)', () => {
   });
 });
 
-describe('code-space routes do not return raw error messages (audit API-8)', () => {
+describe('API routes do not return raw error messages (audit API-8)', () => {
   it('uses toPublicError or publicErrorResponse instead of sending error.message to the client', async () => {
     const { readdir, readFile } = await import('node:fs/promises');
     const path = await import('node:path');
@@ -150,7 +150,29 @@ describe('code-space routes do not return raw error messages (audit API-8)', () 
         }
       }
     }
-    await walk(path.join(process.cwd(), 'app', 'api', 'code-space'));
+    await walk(path.join(process.cwd(), 'app', 'api'));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('every API route reads its body with a limit', () => {
+  it('never calls req.json(), which buffers a body of any size', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const path = await import('node:path');
+    const root = path.join(process.cwd(), 'app', 'api');
+    const offenders: string[] = [];
+    for (const entry of await readdir(root, { recursive: true })) {
+      if (!entry.endsWith('route.ts')) continue;
+      if (/\breq(?:uest)?\.(?:json|text|formData|arrayBuffer)\(\)/.test(await readFile(path.join(root, entry), 'utf8'))) offenders.push(entry);
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('an error a person reads keeps its words and loses paths and keys', () => {
+  it('redacts the server path', async () => {
+    const { clientMessage } = await import('@/lib/code-space/runtime/publicErrors');
+    expect(clientMessage(new Error("ENOENT: no such file, open '/Users/someone/app/.env'"))).toBe("ENOENT: no such file, open '<path>'");
+    expect(clientMessage('401 from https://host.example/var/v1: invalid key')).toContain('https://host.example/var/v1');
   });
 });

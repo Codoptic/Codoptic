@@ -1,3 +1,5 @@
+import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { z } from 'zod';
 import { RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
 import { validateWithRetry, resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
@@ -29,7 +31,9 @@ export function HEAD() {
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return new Response(JSON.stringify({ error: parsed.error.message }), { status: 400 });
@@ -91,7 +95,7 @@ export async function POST(req: Request) {
       send({ type: 'result', dsl: result.dsl });
       send({ type: 'done' });
     } catch (err) {
-      send({ type: 'error', stage: 'pipeline', message: err instanceof Error ? err.message : String(err) });
+      send({ type: 'error', stage: 'pipeline', message: clientMessage(err) });
       send({ type: 'done' });
     } finally {
       close();

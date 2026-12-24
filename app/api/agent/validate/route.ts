@@ -1,3 +1,5 @@
+import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
@@ -26,7 +28,9 @@ export function HEAD() {
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: parsed.error.message }, { status: 400 });
@@ -50,7 +54,7 @@ export async function POST(req: Request) {
     const result = await provider.validate(cfg.model);
     return NextResponse.json(result);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = clientMessage(err);
     return NextResponse.json({ ok: false, error: msg });
   }
 }

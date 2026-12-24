@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { TerminalRunner } from '@/lib/code-space/runtime/terminalRunner';
@@ -20,7 +21,9 @@ const terminalRunner = new TerminalRunner();
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });

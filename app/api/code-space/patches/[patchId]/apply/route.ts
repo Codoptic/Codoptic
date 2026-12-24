@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -11,7 +12,9 @@ const Body = z.object({ rootPath: z.string().min(1).optional() });
 
 export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ patchId: string }> }) {
   const params = await paramsPromise;
-  const parsed = Body.safeParse(await req.json().catch(() => ({})));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = Body.safeParse(read.value ?? {});
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   const store = getCodeSpaceStore();
   const data = await store.read();

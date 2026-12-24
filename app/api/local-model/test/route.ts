@@ -1,3 +1,5 @@
+import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
@@ -8,7 +10,9 @@ const BodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const result = BodySchema.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const result = BodySchema.safeParse(read.value);
   if (!result.success) {
     return Response.json({ ok: false, error: result.error.message }, { status: 400 });
   }
@@ -35,7 +39,7 @@ export async function POST(req: NextRequest) {
     const models = json.data?.map((m) => m.id) ?? [];
     return Response.json({ ok: true, models });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Connection failed';
+    const msg = clientMessage(err);
     return Response.json({ ok: false, error: msg });
   }
 }

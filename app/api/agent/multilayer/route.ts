@@ -1,3 +1,5 @@
+import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { z } from 'zod';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { runMultiLayerPipeline } from '@/lib/agent/planning/multilayer';
@@ -54,7 +56,9 @@ export function HEAD() {
 }
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return new Response(JSON.stringify({ error: parsed.error.message }), { status: 400 });
@@ -89,7 +93,7 @@ export async function POST(req: Request) {
     if (err instanceof RepoSourceError && err.code === 'PAT_REQUIRED') {
       return new Response(JSON.stringify({ error: err.message, code: err.code }), { status: 401 });
     }
-    return new Response(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }), { status: 400 });
+    return new Response(JSON.stringify({ error: clientMessage(err) }), { status: 400 });
   }
   const endpointCheck = resolveProviderEndpoint(cfg.provider, cfg.endpoint, cfg.apiKey);
   if (!endpointCheck.ok) {
@@ -116,7 +120,7 @@ export async function POST(req: Request) {
     send,
   )
     .catch((err) => {
-      send({ type: 'error', stage: 'pipeline', message: err instanceof Error ? err.message : String(err) });
+      send({ type: 'error', stage: 'pipeline', message: clientMessage(err) });
       send({ type: 'done' });
     })
     .finally(() => close());

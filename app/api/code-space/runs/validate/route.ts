@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextRequest } from 'next/server';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -14,7 +15,9 @@ export const runtime = 'nodejs';
  * or reverts the applied changes (decision: cancel), streaming the same SSE event protocol.
  */
 export async function POST(req: NextRequest) {
-  const body = ResumeValidationRequestSchema.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const body = ResumeValidationRequestSchema.safeParse(read.value);
   if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
 
   const guarded = guardPath(body.data.projectRoot);

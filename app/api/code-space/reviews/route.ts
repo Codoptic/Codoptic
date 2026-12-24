@@ -1,3 +1,4 @@
+import { refuseRepeatedSubmission } from '@/lib/code-space/runtime/idempotencyKeys';
 import { z } from 'zod';
 import { ReviewSourceSchema, startReview } from '@/lib/code-space/runtime/codeReview';
 import { ModelTargetSchema, checkTargets, saidPlainly } from '@/lib/code-space/runtime/modelTarget';
@@ -14,6 +15,8 @@ export async function POST(req: Request) {
   if (!read.ok) return read.response;
   const body = Body.safeParse(read.value);
   if (!body.success) return Response.json({ error: 'Say what to review: uncommitted changes, a branch, or a pull request number.' }, { status: 400 });
+  const repeated = refuseRepeatedSubmission(req);
+  if (repeated) return repeated;
   const { projectRoot, projectName, source, model } = body.data;
   const checked = checkTargets(projectRoot, [model]);
   if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });

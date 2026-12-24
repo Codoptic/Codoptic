@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
@@ -16,13 +17,10 @@ const BodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  let json: unknown;
-  try {
-    json = await req.json();
-  } catch {
-    return Response.json({ error: 'The request body is not valid JSON.' }, { status: 400 });
-  }
-  const result = BodySchema.safeParse(json);
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  if (read.value === null) return Response.json({ error: 'The request body is not valid JSON.' }, { status: 400 });
+  const result = BodySchema.safeParse(read.value);
   if (!result.success) {
     return Response.json({ error: result.error.message }, { status: 400 });
   }

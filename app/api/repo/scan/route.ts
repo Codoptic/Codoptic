@@ -1,3 +1,5 @@
+import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AGENT_FILE_ALLOWLIST } from '@/lib/agent/repo/repoScanner';
@@ -26,7 +28,9 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
-  const json = await req.json().catch(() => ({}));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid request body', details: parsed.error.issues }, { status: 400 });
@@ -79,7 +83,7 @@ export async function POST(req: Request) {
     if (err instanceof RepoSourceError && err.code === 'PAT_REQUIRED') {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 401 });
     }
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = clientMessage(err);
     return NextResponse.json({ error: msg }, { status: 400 });
   }
 }
