@@ -12,6 +12,8 @@ export interface ValidationRunResult extends TerminalRunResult {
   artifact?: AgentArtifact;
   /** The same command fails the same way without this run's changes (validationBaseline.ts). Reported, never repaired or blocking. */
   preExisting?: boolean;
+  /** What the command printed without this run's changes, when it failed then too, though not the same way. */
+  outputBefore?: string;
 }
 
 export interface ValidationRunCallbacks {

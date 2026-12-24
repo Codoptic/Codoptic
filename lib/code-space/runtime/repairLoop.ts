@@ -31,7 +31,7 @@ export interface RepairRunParams {
 }
 
 /** Why the repair loop stopped while something still failed, for the run record. */
-export type RepairStopReason = 'no-change' | 'returned-to-earlier-code' | 'repeated-failure' | 'attempt-ceiling' | 'budget' | 'cancelled';
+export type RepairStopReason = 'declined' | 'no-change' | 'returned-to-earlier-code' | 'repeated-failure' | 'attempt-ceiling' | 'budget' | 'cancelled';
 
 const MAX_FEEDBACK_OUTPUT = 4000;
 
@@ -107,8 +107,14 @@ export class RepairLoop {
         ...(idle ? ['Your last attempt changed no file, so the failure stands. Read the file named in it and change it.'] : []),
         this.buildFeedback(failures, attempts, attempts === 1 ? params.reviewerNote : undefined),
       ].join('\n\n');
-      await params.loop.continueWith(feedback, params.ctx, params.loopOptions);
+      const turn = await params.loop.continueWith(feedback, params.ctx, params.loopOptions);
       const after = codeState(params.ctx);
+      // Completing with success: false is the model's answer that this failure is not one its change can fix.
+      const declined = Boolean(turn?.completed && !turn.success);
+      if (declined && after === before) {
+        stopReason = 'declined';
+        break;
+      }
       if (after === before) {
         idle += 1;
         if (idle < 2 && attempts < maxAttempts) continue;
@@ -123,6 +129,10 @@ export class RepairLoop {
         await params.emitRuntime(result.status === 'failed' ? 'validation.failed' : 'validation.completed', { command: result.command, status: result.status, artifact: result.artifact, repairAttempt: attempts });
       }
       await params.emitRuntime('review.comment.created', { attempt: attempts, stillFailing: results.filter((result) => result.status === 'failed').map((result) => result.command) });
+      if (declined && this.shouldRepair(results)) {
+        stopReason = 'declined';
+        break;
+      }
       if (this.shouldRepair(results) && seenCode.has(after)) {
         stopReason = 'returned-to-earlier-code';
         break;
@@ -138,10 +148,13 @@ export class RepairLoop {
   private buildFeedback(failures: ValidationRunResult[], attempt: number, reviewerNote?: string): string {
     const blocks = failures.map((failure) => {
       const output = failure.output.length > MAX_FEEDBACK_OUTPUT ? `${failure.output.slice(0, MAX_FEEDBACK_OUTPUT)}\n…[truncated; read full output via read_artifact id=${failure.artifact?.artifactId ?? 'n/a'}]` : failure.output;
-      return [`Command: ${failure.command} → FAILED`, failure.artifact ? `artifactId: ${failure.artifact.artifactId}` : '', 'Output:', output].filter(Boolean).join('\n');
+      const before = failure.outputBefore?.trim()
+        ? `Without your changes this command failed too, though differently, so it was not passing before this task. It ended:\n${failure.outputBefore.trim().slice(-2_000)}`
+        : '';
+      return [`Command: ${failure.command} → FAILED`, failure.artifact ? `artifactId: ${failure.artifact.artifactId}` : '', 'Output:', output, before].filter(Boolean).join('\n');
     });
     return [
-      `Validation failed (repair attempt ${attempt}). Diagnose the root cause from the output below, edit the necessary files to fix it, and do not stop until validation passes or you are certain it cannot be fixed automatically.`,
+      `Validation failed (repair attempt ${attempt}). Find the cause in the output below and fix what your change broke. A failure that comes from this machine (a missing variable, service or tool) or from code the task did not ask you to change is not yours to fix: do not edit that code to get the check through. Call attempt_completion with success: false and say what is wrong.`,
       '',
       blocks.join('\n\n'),
       '',

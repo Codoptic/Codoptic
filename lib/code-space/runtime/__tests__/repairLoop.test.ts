@@ -141,4 +141,16 @@ describe('RepairLoop', () => {
     expect(calls[0]![0]).toContain('countSentences splits U.S.');
     expect(calls[1]![0]).not.toContain('countSentences splits U.S.');
   });
+
+  it('stops when the model completes with success: false and changes nothing: the failure is not its to fix', async () => {
+    const edits = editingCtx(['v1']);
+    const continueWith = vi.fn(async () => ({ completed: true, success: false }));
+    const params = makeParams({ ...edits, loop: { continueWith } as never, maxAttempts: 3, initialResults: [failingWith('Error: DATABASE_URL is not configured')] });
+
+    const result = await new RepairLoop().run(params);
+
+    expect(continueWith).toHaveBeenCalledTimes(1);
+    expect(result.stopReason).toBe('declined');
+    expect((continueWith.mock.calls[0] as unknown[])[0]).toMatch(/success: false/);
+  });
 });

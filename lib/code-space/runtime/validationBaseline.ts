@@ -156,7 +156,8 @@ export async function markPreExistingFailures(input: {
   }
   return input.results.map((result) => {
     const baseline = result.status === 'failed' ? cache.get(result.command) : undefined;
-    if (!baseline || !sameFailureAsBaseline(result, baseline)) return result;
+    if (!baseline) return result;
+    if (!sameFailureAsBaseline(result, baseline)) return baseline.status === 'failed' ? { ...result, outputBefore: baseline.output ?? '' } : result;
     return {
       ...result,
       status: 'skipped',
