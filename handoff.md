@@ -2,7 +2,7 @@
 
 _Written: 24 December 2026. Replaces the 23 December handoff (in git history). Focus: general continuation._
 
-**Start here:** `main` is tested and pushed at `4f717f4`. No branch or worktree is left to merge. The main open item is rebuild speed on one large module.
+**Start here:** `main` is tested and pushed at `1181e6e`. DeepSeek V4.1 Flash is no longer offered by FreeRouter (503), and Nemotron Super VL scored only 13 and 15 of 122 on the large module, so that benchmark needs a stronger model. Earlier state: No branch or worktree is left to merge. The main open item is rebuild speed on one large module.
 
 ## 1. Goal & Scope
 - Bring Codoptic to Claude-level quality on long autonomous software work, measured by the re-bench, and refine the whole platform.
@@ -28,6 +28,11 @@ _Written: 24 December 2026. Replaces the 23 December handoff (in git history). F
 - A git add with one bad path stages nothing.
 - Unverified: a page reload once lost the open project and session in Code Space.
 - FreeRouter has two keys; the DeepSeek free allowance can be spent mid-run (429), and the ladder then moves on.
+
+## 4b. Iteration 7 (24 December, evening)
+- Fixed: helpers' read-only shell could not run vitest or tsc (most commands in `cmp6-end`); scratch writes are limited to Vite config copies, caches, tsbuildinfo and `.eslintcache`; commands have their own budget; writer reports are framed, longer and keep their ending; an empty file is not "written"; a quote in the project path no longer breaks the sandbox.
+- Open, from haiku testers: every writer receives the whole spec (about 141k characters); the repair pass gives up after two text-only attempts (seen in `nem-c` with 27 minutes left); turn count (about 190 against Claude's 56) is the main cost.
+- Bench setup: prime the server's token (one request) before the first run, or it fails with 401.
 
 ## 5. Next Steps
 1. Rebuild speed: trace `scripts/agent-bench/results/re-cmp6-end-fretboard-guards-B.trace.jsonl`. Model turns are 79 to 99% of wall time, so cut turn count (repeated reads of the spec, waiting by polling) and stop it writing its own test files before the source is done.
