@@ -34,6 +34,11 @@ _Written: 24 December 2026. Replaces the 23 December handoff (in git history). F
 - Open, from haiku testers: every writer receives the whole spec (about 141k characters); the repair pass gives up after two text-only attempts (seen in `nem-c` with 27 minutes left); turn count (about 190 against Claude's 56) is the main cost.
 - Bench setup: prime the server's token (one request) before the first run, or it fails with 401.
 
+## 4c. Iteration 8 (24 December, night)
+- Fixed: a resumed run gets its own two send-backs (the repair pass no longer gives up after one reply); read_file is sized to the model (48k to 160k characters, shared by a turn's reads); writer requests open with the same system prompt, tools and documents (user chose this over sending sections).
+- None of iterations 7 and 8 is benchmarked: needs DeepSeek back on FreeRouter, then fretboard-guards three times.
+- Unverified: whether any provider behind FreeRouter actually caches the shared opening.
+
 ## 5. Next Steps
 1. Rebuild speed: trace `scripts/agent-bench/results/re-cmp6-end-fretboard-guards-B.trace.jsonl`. Model turns are 79 to 99% of wall time, so cut turn count (repeated reads of the spec, waiting by polling) and stop it writing its own test files before the source is done.
 2. Run `fretboard-guards` at least three times before claiming a change helped.
