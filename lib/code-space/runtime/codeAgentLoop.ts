@@ -547,6 +547,9 @@ export class CodeAgentLoop {
   /** Inject feedback (e.g. validation failures) and continue the live thread. */
   async continueWith(feedback: string, ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.messages.push({ role: 'user', harness: 'note', content: feedback });
+    // New work, so its own allowance of send-backs: the pass that ended the run may have used them all.
+    this.textOnlyTurnBacks = 0;
+    this.cutOffNotes = 0;
     return this.drive(ctx, opts);
   }
 

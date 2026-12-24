@@ -99,6 +99,28 @@ describe('a reply that calls no tool, when the run must finish through attempt_c
   });
 });
 
+// Re-bench nem-c: the main run ended after its two send-backs, the count stayed spent, and each repair pass then got a
+// single talk-only reply. The run gave up with 27 minutes left and the module half written.
+describe('a run sent back to work after it ended', () => {
+  it('gets its own two send-backs', async () => {
+    let call = 0;
+    mockedTurn.mockImplementation(async () => turn({ stopReason: 'end_turn', text: `Let me append the rest (${call++}).` }));
+    const ctx = {
+      root: tmpDir, runId: 'run-again', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
+      emit: (_event: AgentSSEEvent) => {}, emitRuntime: async () => {},
+      ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+      registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(), todoBoard: new TodoBoard('run-again'),
+    } as unknown as CodeAgentContext;
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: build a CLI');
+    const opts = { session: { id: 'openai' as const, model: 'test', apiKey: '' }, budget: new ToolBudget(10, 20), task: 'build a CLI', requireCompletionCall: true };
+    await loop.run(ctx, opts);
+    expect(call).toBe(3);
+    await loop.continueWith('Validation failed. Fix it.', ctx, opts);
+    expect(call).toBe(6);
+  });
+});
+
 describe('a reply that calls no tool, in a mode that answers in text', () => {
   it('ends the run with the reply as the answer', async () => {
     const { users, summary, calls } = await run([turn({ stopReason: 'end_turn', text: 'The repository holds only README.md.' })], false);
