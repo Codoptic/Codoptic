@@ -5,6 +5,7 @@
 // operator sets CODOPTIC_ALLOW_NON_LOOPBACK=1 on purpose.
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { copyMonaco } from './copy-monaco.mjs';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -40,6 +41,7 @@ function main() {
   const args = requestedHost(rest) === '127.0.0.1' && !rest.some((arg) => arg === '-H' || arg === '--hostname' || arg.startsWith('--hostname='))
     ? [mode, '-H', '127.0.0.1', ...rest]
     : [mode, ...rest];
+  copyMonaco();
   const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const child = spawn(command, ['next', ...args], { stdio: 'inherit' });
   child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

@@ -19,6 +19,9 @@ cache/
 # Plan threads hold transcripts and stay local. .agent/plans/ is not ignored: plans are committed with the repo (audit PL-4).
 .agent/plan-threads/
 
+# Copied from node_modules/monaco-editor by scripts/copy-monaco.mjs.
+public/monaco/
+
 playwright-report
 test-results
 tests/

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
+import '@/lib/util/monacoLoader';
 import type * as Monaco from 'monaco-editor';
 import { configureMonacoForCodeFiles } from '@/components/editor/monacoDefaults';
 import { registerDslLanguage } from '@/components/editor/dslLanguage';

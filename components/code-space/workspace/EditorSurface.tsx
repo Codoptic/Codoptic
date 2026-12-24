@@ -1,6 +1,7 @@
 'use client';
 
 import Editor, { type OnMount } from '@monaco-editor/react';
+import '@/lib/util/monacoLoader';
 import type { MutableRefObject } from 'react';
 import { Code2, File, Folder, Wand2 } from 'lucide-react';
 import { CodeSpaceMarkdownPreview } from '@/components/code-space/CodeSpaceMarkdownPreview';

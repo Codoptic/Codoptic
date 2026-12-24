@@ -15,7 +15,7 @@ vi.mock('@/components/editor/dslLanguage', () => ({
   registerDslLanguage: vi.fn(),
 }));
 
-vi.mock('@monaco-editor/react', () => ({
+vi.mock('@monaco-editor/react', () => ({ loader: { config: () => {} },
   default: function MockMonacoEditor({
     onMount,
     value,

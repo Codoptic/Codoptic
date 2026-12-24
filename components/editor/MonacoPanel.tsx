@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
+import '@/lib/util/monacoLoader';
 import type * as Monaco from 'monaco-editor';
 import { useDiagramStore } from '@/lib/state/store';
 import { readUiPreference, writeUiPreference, type PersistedEditorTab } from '@/lib/state/uiPreferences';
