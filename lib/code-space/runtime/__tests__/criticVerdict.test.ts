@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, factCheckShards, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, factCheckShards, verdictOf, criticShards } from '../cleanCritic';
 
 describe('verdictOf', () => {
   it('reads the recorded verdict', () => {
@@ -129,5 +129,16 @@ describe('the clean critic over a large change (re-bench sys8)', () => {
     expect(prompt).toMatch(/This is part 2 of 3 of the change/);
     expect(prompt).toMatch(/Files changed:\n- index\.js: \+1 -0\n- services\/a\.js: \+1 -0/);
     expect(prompt).toMatch(/Diff, part 2 of 3:\n\+x/);
+  });
+});
+
+describe('criticShards with build output', () => {
+  it('lists a minified bundle without spending a reviewer on it', () => {
+    const { manifest, shards } = criticShards([
+      { path: 'client/dist/app-x1.js', deleted: false, unifiedDiff: `+++ b/client/dist/app-x1.js\n+${'a=1;'.repeat(5_000)}` },
+      { path: 'src/a.ts', deleted: false, unifiedDiff: '+++ b/src/a.ts\n+export const a = 1;' },
+    ]);
+    expect(manifest[0]).toContain('(generated; not reviewed)');
+    expect(shards.flatMap((shard) => shard.files)).toEqual(['src/a.ts']);
   });
 });

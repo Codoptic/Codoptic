@@ -53,6 +53,15 @@ export const CRITIC_PART_MAX_TOOL_CALLS = 12;
 /** Files a tool writes, whose diff says nothing a reviewer can judge: listed, not shown. */
 const GENERATED_FILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/;
 
+/** Lines this long on average are built or minified output, whatever the file is called. */
+const MINIFIED_LINE_CHARS = 400;
+
+function isGenerated(file: { path: string; unifiedDiff: string }): boolean {
+  if (GENERATED_FILE.test(file.path)) return true;
+  const changed = file.unifiedDiff.split('\n').filter((line) => (line.startsWith('+') && !line.startsWith('+++')) || (line.startsWith('-') && !line.startsWith('---')));
+  return changed.length > 0 && changed.reduce((sum, line) => sum + line.length, 0) / changed.length > MINIFIED_LINE_CHARS;
+}
+
 export interface CriticShard {
   diff: string;
   files: string[];
@@ -82,7 +91,8 @@ function packDiffs(files: Array<{ path: string; unifiedDiff: string }>, size: nu
 
 /**
  * The change's file list, one line a file with its added and removed lines, and its diff in parts of whole files, each
- * within the part size. A file larger than a part is cut at its hunks, then at line breaks. Generated files (lockfiles)
+ * within the part size. A file larger than a part is cut at its hunks, then at line breaks. Generated files (lockfiles,
+ * minified output)
  * are listed but not reviewed.
  */
 export function criticShards(files: Array<{ path: string; deleted: boolean; unifiedDiff: string }>, limit = CRITIC_SHARD_CHARS): { manifest: string[]; shards: CriticShard[] } {
@@ -90,9 +100,9 @@ export function criticShards(files: Array<{ path: string; deleted: boolean; unif
     const lines = file.unifiedDiff.split('\n');
     const added = lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length;
     const removed = lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).length;
-    return `${file.path}${file.deleted ? ' (deleted)' : ''}: +${added} -${removed}${GENERATED_FILE.test(file.path) ? ' (generated; not reviewed)' : ''}`;
+    return `${file.path}${file.deleted ? ' (deleted)' : ''}: +${added} -${removed}${isGenerated(file) ? ' (generated; not reviewed)' : ''}`;
   });
-  const reviewed = files.filter((file) => file.unifiedDiff.trim() && !GENERATED_FILE.test(file.path));
+  const reviewed = files.filter((file) => file.unifiedDiff.trim() && !isGenerated(file));
   const total = reviewed.reduce((sum, file) => sum + file.unifiedDiff.length, 0);
   // Parts grow until the change fits in the most parts allowed: whole files leave each part partly empty.
   let size = Math.max(limit, Math.ceil(total / CRITIC_MAX_PARTS));

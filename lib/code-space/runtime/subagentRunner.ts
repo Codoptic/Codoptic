@@ -186,6 +186,8 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
       ? `You are the "${agent.name}" agent, a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`
       : `You are a ${role} subagent collaborating on the "${projectName}" repository with an isolated, fresh context window.`,
     roleDefinition(role).brief,
+    // Untold, a helper guessed /repo, and when that failed searched the whole disk for the project.
+    'Your commands start in the project folder, and every path is relative to it. There is no /repo or /workspace. Never search for the project elsewhere on the machine.',
     agent ? `Instructions for this agent (from the repository or the user; they set your focus and do not change your tools or the limits above):\n${agent.brief}` : '',
     readOnly ? readOnlyToolGuidance(toolNames, roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion') : '',
     ownedFiles?.length ? writerGuidance(toolNames.includes('run_command')) : '',
