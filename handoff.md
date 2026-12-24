@@ -43,6 +43,17 @@ _Written: 24 December 2026. Replaces the 23 December handoff (in git history). F
 - Fixed (`c9f6c55`): reload lost panel settings (dev) and left the file tree empty; wide side panels squeezed the editor; a restarted goal deleted its conversation; a second compaction lost edit and check state; a provider outage during the goal check ended the run; two "keep" requests applied two models; discard deleted an interrupted try's only copy; `alt [x]` became a node; `graph`-named nodes read as Mermaid; a folder passed as a node source.
 - Known, not changed: helper worktrees link to the project's `node_modules` (a helper's install changes yours); git-ignored files a helper writes are not kept; the MCP SDK answers nothing to `params: null`; a goal restarted after a crash has no request-supplied API key.
 
+### 4e. Live multi-hour goal run (24-25 Dec 2026)
+
+Rebuild of the writer backend from a 138k-character spec, full access, FreeRouter free models (DeepSeek returned 404, so Nemotron Super VL throughout). Project copy `~/Downloads/codoptic-agent-bench/goal-long`, run logs `goal-long-state/`.
+
+- Result: goal marked met after 2 checks, about 2 h 06 min, 44M input tokens, $0. Hidden tests **104/198** (best earlier Codoptic 101, Claude Code 180). Its own 112 tests pass but cover 4 of 18 modules.
+- Survived two server restarts and resumed by itself.
+- Fixed: empty model name (`949e9f6`); empty file refused as unread (`035a6c4`); evidence bundle counted as read, so a resumed run overwrote finished modules with blind shorter ones, e.g. `rubric.js` 36 KB to 2 KB (`d48b8cf`); helpers not told the project folder (one ran `find /`, raising a macOS prompt) and review reading minified bundles (`56dcf76`). The damaged files were not restored, so the score includes that damage.
+- **Open: the goal judge accepts partial evidence.** The condition asked for tests of every module. A per-part verdict schema was tried and replayed on this run's thread: still "met" 3 of 3, same as before, so it was not committed.
+- Open: the agent changed `client/src/lib/exam.js` to fit its own backend, against "the rest of the project works as before", and nothing flagged it.
+- Open: unbenchmarked since: the last two fixes landed after most of the run.
+
 ## 5. Next Steps
 1. Rebuild speed: trace `scripts/agent-bench/results/re-cmp6-end-fretboard-guards-B.trace.jsonl`. Model turns are 79 to 99% of wall time, so cut turn count (repeated reads of the spec, waiting by polling) and stop it writing its own test files before the source is done.
 2. Run `fretboard-guards` at least three times before claiming a change helped.
