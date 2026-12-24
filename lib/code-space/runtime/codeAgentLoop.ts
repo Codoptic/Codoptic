@@ -995,7 +995,7 @@ export class CodeAgentLoop {
     if (!carried && write.path && remark) {
       write.remarks = (write.remarks ?? 0) + 1;
       if (write.remarks < 2) {
-        notes.push(`Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting)}`);
+        notes.push(`Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting, started)}`);
         return;
       }
       ctx.longWrite = undefined;
@@ -1112,7 +1112,8 @@ export class CodeAgentLoop {
         await this.absorbLongWritePart({ ...turn, text: body }, ctx, notes, true);
         return;
       }
-      notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path), next!.replace)}`);
+      const nextHolds = ctx.ledger.get(next!.path)?.afterContent ?? ctx.proposedLedger.get(next!.path)?.afterContent ?? '';
+      notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path), next!.replace, nextHolds)}`);
       return;
     }
     if (!failure && finishedHere) ctx.unfinishedFiles?.delete(write.path);

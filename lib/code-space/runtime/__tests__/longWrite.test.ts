@@ -519,4 +519,26 @@ describe('a file written with create_files more: true', () => {
     expect(lasts[4]).toMatch(/^The first line of that reply is not a file path, so it is held \(\d+ characters\) and nothing is written yet\./);
     expect(lasts[5]).toBe('The held reply was dropped. Your tools are back.');
   });
+
+  it('shows where a file ends before asking for more of it, since no tool can look (re-bench cmp5: asked to add, the model talked instead)', async () => {
+    const seen: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\nconst lastThing = 2;\n', reason: 'a' }] } }] }),
+      turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'the rest', append: true, more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: '@@FILE_TEXT@@\nconst c = 3;\n@@END_OF_FILE@@' }),
+      turn({ toolCalls: [{ id: 'c3', name: 'attempt_completion', input: { summary: 'Done.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      seen.push(JSON.stringify((args[1] as unknown[]).at(-1)));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(seen[2]).toContain('already has 2 lines');
+    expect(seen[2]).toContain('const lastThing = 2;');
+    expect(ctx.ledger.get('a.js')?.afterContent ?? ctx.proposedLedger.get('a.js')?.afterContent).toBe('const a = 1;\nconst lastThing = 2;\nconst c = 3;\n');
+  });
 });

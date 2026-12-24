@@ -1036,7 +1036,8 @@ export async function createFiles(
   if (order.length && !ctx.longWrite) {
     const [first, ...rest] = order.map((file) => ({ path: file.path, reason: file.reason, ...(rewrites.has(file) ? { replace: true } : {}) }));
     ctx.longWrite = { ...first!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
-    notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path), first!.replace));
+    const holds = ctx.ledger.get(first!.path)?.afterContent ?? ctx.proposedLedger.get(first!.path)?.afterContent ?? '';
+    notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path), first!.replace, holds));
   }
   return notes.length ? { ...result, content: [notes.join('\n'), result.content].filter(Boolean).join('\n\n') } : result;
 }
@@ -1149,12 +1150,20 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
   };
 }
 
-export function longWriteStartNote(filePath: string, then: string[] = [], rewrite = false): string {
+/** Lines of a file's end shown to a reply that adds to it: the model has no tools then, and cannot look. */
+const END_SHOWN_LINES = 30;
+
+export function longWriteStartNote(filePath: string, then: string[] = [], rewrite = false, holds = ''): string {
+  const lines = holds.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const end = !rewrite && lines.length
+    ? `${filePath} already has ${lines.length} lines, and what you send now goes after them. Do not send them again. Its last lines are:\n${lines.slice(-END_SHOWN_LINES).join('\n')}\n\n`
+    : '';
   const next = then.length
     ? ` After that line, go straight on with the content of ${then.join(', then ')}, in that order, each ended by the same line; they may share a reply.`
     : '';
   const kept = rewrite ? ` ${filePath} keeps its present text until your first new text arrives, which replaces all of it, so send the whole file.` : '';
-  return `${filePath} continues in your next replies: write its content as plain text, with no tool call and no code fence around it. Put the line ${LONG_WRITE_START} directly before the first line of the file: only what follows that line goes into the file, so anything you want to work out or say comes before it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. A reply that carries on from an earlier one starts with the next line of the file. End the file with the line ${LONG_WRITE_END}.${next}${kept} No tools are offered until then.`;
+  return `${end}${filePath} continues in your next replies: write its content as plain text, with no tool call and no code fence around it. Put the line ${LONG_WRITE_START} directly before the first line of the file: only what follows that line goes into the file, so anything you want to work out or say comes before it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. A reply that carries on from an earlier one starts with the next line of the file. End the file with the line ${LONG_WRITE_END}.${next}${kept} No tools are offered until then.`;
 }
 
 export async function createDirectory(
