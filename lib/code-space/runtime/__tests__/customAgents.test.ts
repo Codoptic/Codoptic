@@ -145,3 +145,13 @@ describe('spawn_subagent with an agent', () => {
     expect(calls[0]?.tools.sort()).toEqual(['attempt_completion', 'read_file']);
   });
 });
+
+describe('a custom agent can name its model', () => {
+  it('carries it to the spawn request and refuses text that is not a model id', () => {
+    const parsed = parseAgentFile('---\ndescription: d\nmodel: nvidia/nemotron-3.5:free\n---\nbody');
+    expect(parsed).toMatchObject({ ok: true, model: 'nvidia/nemotron-3.5:free' });
+    expect(agentSpawnRequest({ name: 'a', origin: 'user', description: 'd', brief: 'b', path: 'p', model: 'x/y' }, 'task').model).toBe('x/y');
+    expect(parseAgentFile('---\ndescription: d\nmodel: two words\n---\nbody').ok).toBe(false);
+  });
+});
+

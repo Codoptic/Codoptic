@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
-import { Bot, Check, ChevronRight, Copy, Edit3, ExternalLink, FileCode2, Layers3, Loader2, Settings, Share2, Sparkles, Zap } from 'lucide-react';
+import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
+import { downloadTextFile } from '@/lib/export/download';
+import { Bot, Check, ChevronRight, Copy, Download, Edit3, ExternalLink, FileCode2, Layers3, Loader2, Settings, Share2, Sparkles, Zap } from 'lucide-react';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import { TokenUsageSpinbar } from './TokenUsageSpinbar';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -817,6 +819,17 @@ export function AgentPanel({
         ) : null}
         {/* The model's own name; the whole route is on hover. */}
         <span className="ml-auto min-w-0 truncate text-[13px] text-ink-400" title={providerSummary}>{providerSummary.split('/').pop()}</span>
+        {session?.messages.length ? (
+          <button
+            type="button"
+            onClick={() => downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(session.title), 'text/markdown;charset=utf-8')}
+            className="rounded p-1 text-ink-400 hover:bg-ink-850 hover:text-accent"
+            title="Export this conversation as a Markdown file"
+            aria-label="Export this conversation"
+          >
+            <Download size={14} />
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onOpenModelConfig}

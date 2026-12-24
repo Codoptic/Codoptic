@@ -19,6 +19,7 @@ const MAX_BRIEF_CHARS = 16_000;
 const MAX_TOOLS = 64;
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const DESCRIPTION_CHARS = 160;
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 
 export function userAgentsRoot(): string {
   return path.join(os.homedir(), '.codoptic', 'agents');
@@ -31,12 +32,14 @@ export interface CustomAgent {
   tools?: string[];
   disallowedTools?: string[];
   isolation?: 'worktree';
+  /** The model this helper runs on, on the run's own provider and key. */
+  model?: string;
   brief: string;
   path: string;
 }
 
 export type ParsedAgent =
-  | { ok: true; description: string; tools?: string[]; disallowedTools?: string[]; isolation?: 'worktree'; brief: string }
+  | { ok: true; description: string; tools?: string[]; disallowedTools?: string[]; isolation?: 'worktree'; model?: string; brief: string }
   | { ok: false; reason: string };
 
 function unquote(value: string): string {
@@ -60,6 +63,7 @@ export function parseAgentFile(text: string): ParsedAgent {
   let tools: string[] | undefined;
   let disallowedTools: string[] | undefined;
   let isolation: 'worktree' | undefined;
+  let model: string | undefined;
   for (const line of lines.slice(1, close)) {
     const match = /^([a-z][a-z-]*):\s*(.*)$/.exec(line);
     if (!match) continue;
@@ -76,13 +80,16 @@ export function parseAgentFile(text: string): ParsedAgent {
     } else if (key === 'isolation') {
       if (unquote(value) !== 'worktree') return { ok: false, reason: 'isolation must be "worktree" when it is given' };
       isolation = 'worktree';
+    } else if (key === 'model') {
+      model = unquote(value);
+      if (!MODEL_ID.test(model)) return { ok: false, reason: 'model must be a model id, such as provider/name:tag' };
     }
   }
   if (!description) return { ok: false, reason: 'frontmatter has no description' };
   const brief = lines.slice(close + 1).join('\n').trim();
   if (!brief) return { ok: false, reason: 'the agent has no instructions (the file body is empty)' };
   if (brief.length > MAX_BRIEF_CHARS) return { ok: false, reason: `the instructions are longer than ${MAX_BRIEF_CHARS} characters` };
-  return { ok: true, description, ...(tools ? { tools } : {}), ...(disallowedTools ? { disallowedTools } : {}), ...(isolation ? { isolation } : {}), brief };
+  return { ok: true, description, ...(tools ? { tools } : {}), ...(disallowedTools ? { disallowedTools } : {}), ...(isolation ? { isolation } : {}), ...(model ? { model } : {}), brief };
 }
 
 export async function scanProjectAgents(projectRoot: string): Promise<{ files: ProjectCommandFile[]; findings: string[] }> {
@@ -103,6 +110,7 @@ function toAgent(file: ProjectCommandFile, origin: 'project' | 'user'): CustomAg
     ...(parsed.tools ? { tools: parsed.tools } : {}),
     ...(parsed.disallowedTools ? { disallowedTools: parsed.disallowedTools } : {}),
     ...(parsed.isolation ? { isolation: parsed.isolation } : {}),
+    ...(parsed.model ? { model: parsed.model } : {}),
     brief: parsed.brief,
     path: file.path,
   };
@@ -146,6 +154,7 @@ export function agentSpawnRequest(agent: CustomAgent, task: string): SubagentSpa
     ...(agent.tools ? { allowedTools: agent.tools } : {}),
     ...(agent.disallowedTools ? { disallowedTools: agent.disallowedTools } : {}),
     ...(writes ? { isolation: 'worktree' as const } : {}),
+    ...(agent.model ? { model: agent.model } : {}),
     brief: agent.brief,
     agentName: agent.name,
   };

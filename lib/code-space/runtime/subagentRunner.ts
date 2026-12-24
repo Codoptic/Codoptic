@@ -78,6 +78,8 @@ export interface SubagentSpawnRequest {
   /** A custom agent's instructions and name: added to the role's own brief, never replacing its limits. */
   brief?: string;
   agentName?: string;
+  /** The model a custom agent names; otherwise the role's lane chooses. */
+  model?: string;
   /** The folder the helper works in: its worktree for an implementer. Defaults to the parent's root. */
   root?: string;
   /** A fact-checker's verdict needs this many checks with a quoted source line found in the cited file. */
@@ -386,7 +388,7 @@ export class SubagentRunner {
       // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
       // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
       // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
-      model: modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
+      model: request.model ?? modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
     };
     // The child's edits are on disk whether or not its run finishes, so they are merged in a finally (audit F6).
     let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
