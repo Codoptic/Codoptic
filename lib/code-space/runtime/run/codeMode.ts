@@ -292,7 +292,9 @@ async function runCode(
     proposedFiles: new Set<string>(),
     proposedLedger: new Map(),
     editFailures: new Map(),
-    readFiles: new Set(context.files.map((file) => file.path)),
+    // Nothing is read yet. The first message only outlines a few evidence files, and counting the whole bundle as read let a
+    // resumed run replace finished files with shorter ones it wrote blind.
+    readFiles: new Set<string>(),
     artifacts: new Map(),
     checkpoints: [],
     memoryUpdateProposals: [],

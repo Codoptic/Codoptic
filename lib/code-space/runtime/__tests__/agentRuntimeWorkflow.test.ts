@@ -152,6 +152,27 @@ describe('AgentRuntime workflow contracts', () => {
     expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toContain('answer = 2');
   });
 
+  it('code mode does not let a run replace a file it has only been shown in outline', async () => {
+    tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-unread-'));
+    const before = 'export function answer() {\n  return 42;\n}\n';
+    await writeFile(path.join(tmpDir, 'src.ts'), before, 'utf8');
+    process.env.OPENAI_API_KEY = 'test-key';
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'create_files', input: { files: [{ path: 'src.ts', content: 'export {};\n', reason: 'Rewrite.' }] } }] }))
+      .mockResolvedValue(turn({ toolCalls: [{ id: 't2', name: 'attempt_completion', input: { success: false, completedOriginalRequest: false, summary: 'Stopped.' } }] }));
+    const events: AgentSSEEvent[] = [];
+
+    await new AgentRuntime().run(
+      { sessionId: 'session-unread', projectRoot: tmpDir, projectName: 'demo', messages: [{ role: 'user', content: 'Tidy src.ts' }], mode: 'code', model: 'test', providerId: 'openai', apiKey: '', openTabs: [], toolBudget: 10, autonomy: 'auto_safe_tools', attachments: [] },
+      (event) => {
+        events.push(event);
+      },
+    );
+
+    expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe(before);
+    expect(JSON.stringify(mockedTurn.mock.calls)).toContain('has not read it');
+  });
+
   it('code mode continues one conversation per session, and drops it after a rewind', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-thread-'));
     await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ scripts: {} }), 'utf8');
