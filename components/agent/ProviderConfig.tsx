@@ -159,7 +159,7 @@ export function ProviderConfig() {
     <div className="space-y-3 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
       <div className="text-[13px] text-ink-400">AI Provider</div>
 
-      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="AI Provider">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(11rem,100%),1fr))] gap-2" role="radiogroup" aria-label="AI Provider">
         {PROVIDERS.map((p) => (
           <label
             key={p.id}
@@ -178,9 +178,9 @@ export function ProviderConfig() {
               onChange={() => onProviderChange(p.id)}
               className="accent-accent"
             />
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <div className="text-ink-100">{p.label}</div>
-              <div className="text-[13px] text-ink-400">{p.envVar}</div>
+              <div className="break-all text-[13px] text-ink-400">{p.envVar}</div>
             </div>
           </label>
         ))}
@@ -190,6 +190,7 @@ export function ProviderConfig() {
         <div>
           <div className="mb-1 text-[13px] text-ink-400">Model</div>
           <select
+            aria-label="Model"
             value={provider.model}
             onChange={(e) => setProvider({ model: e.target.value })}
             className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5"
@@ -211,6 +212,7 @@ export function ProviderConfig() {
           <div>
           <div className="mb-1 text-[13px] text-ink-400">Endpoint</div>
           <input
+            aria-label="Endpoint"
             value={provider.endpoint ?? ''}
             onChange={(e) => setProvider({ endpoint: e.target.value })}
             placeholder={endpointPlaceholder}
@@ -228,6 +230,7 @@ export function ProviderConfig() {
               : 'Model name'}
           </div>
           <input
+            aria-label="Model name"
             value={provider.customModel ?? provider.model}
             onChange={(e) => setProvider({ customModel: e.target.value, model: e.target.value })}
             placeholder={customModelPlaceholder}
@@ -337,6 +340,7 @@ export function ProviderConfig() {
         </div>
         <input
           type="password"
+          aria-label="API key (optional)"
           value={provider.apiKey}
           onChange={(e) => setProvider({ apiKey: e.target.value })}
           placeholder="sk-…"

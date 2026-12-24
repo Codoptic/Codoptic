@@ -9,7 +9,7 @@ export function FocusPromptBox() {
     <div className="space-y-2 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
       <div className="text-[13px] text-ink-400">Focus (optional)</div>
       <textarea
-        value={focus}
+        aria-label="Focus (optional)" value={focus}
         onChange={(e) => setFocus(e.target.value)}
         placeholder="e.g. focus on the authentication flow; show database relationships; simplify to top 30 components"
         rows={3}

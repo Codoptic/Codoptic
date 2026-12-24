@@ -558,7 +558,7 @@ export function CustomPromptPanel() {
           {step === 'prompt' && (
             <>
               <textarea
-                value={prompt}
+                aria-label="Describe what to build" value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder={
                   'e.g. "An onboarding workflow for new hires at a 50-person SaaS company, covering ' +
@@ -657,7 +657,7 @@ export function CustomPromptPanel() {
                         Other — answer in your own words
                       </label>
                       <input
-                        value={ans.custom}
+                        aria-label="Custom answer" value={ans.custom}
                         onChange={(e) => setCustomText(q.id, e.target.value)}
                         placeholder="Type a custom answer (optional)…"
                         className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs"

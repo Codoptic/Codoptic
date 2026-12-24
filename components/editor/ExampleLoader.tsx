@@ -130,7 +130,7 @@ export function ExampleLoader() {
               {isEditing ? (
                 <input
                   autoFocus
-                  value={editingName}
+                  aria-label="Name" value={editingName}
                   onChange={(e) => setEditingName(e.target.value)}
                   onBlur={commitRename}
                   onKeyDown={(e) => {

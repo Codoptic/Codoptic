@@ -94,7 +94,7 @@ export function registerDslLanguage(monaco: Monaco) {
     base: 'vs-dark',
     inherit: true,
     rules: [
-      { token: 'comment', foreground: '6b7280', fontStyle: 'italic' },
+      { token: 'comment', foreground: '8b93a7', fontStyle: 'italic' },
       { token: 'identifier', foreground: 'c1c7d3' },
       { token: 'operator', foreground: '7c9cff', fontStyle: 'bold' },
       { token: 'attribute.name', foreground: 'ffb37c' },
@@ -106,7 +106,7 @@ export function registerDslLanguage(monaco: Monaco) {
       'editor.background': '#11131c',
       'editor.foreground': '#c1c7d3',
       'editor.lineHighlightBackground': '#0f1218',
-      'editorLineNumber.foreground': '#3c4658',
+      'editorLineNumber.foreground': '#7c879e',
     },
   });
 
@@ -126,7 +126,7 @@ export function registerDslLanguage(monaco: Monaco) {
       'editor.background': '#ffffff',
       'editor.foreground': '#1f2937',
       'editor.lineHighlightBackground': '#eef3fb',
-      'editorLineNumber.foreground': '#94a3b8',
+      'editorLineNumber.foreground': '#64748b',
     },
   });
 }

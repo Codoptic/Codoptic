@@ -9,7 +9,7 @@ import type {
   ToolStopReason,
   ValidationResult,
 } from './types';
-import { isProgressEvent } from './types';
+import { isProgressEvent, type ChatMessage } from './types';
 import { resolveMaxTokens } from './maxTokens';
 import {
   buildOpenAIToolMessages,
@@ -53,7 +53,7 @@ export interface CompatProviderOptions {
    * Models to try, in order, for a requested model. A model that every key answers 404 for (not served, or not
    * entitled on any of the configured accounts) moves the call to the next one. Default: the requested model only.
    */
-  modelLadder?: (model: string) => string[];
+  modelLadder?: (model: string, pictures: boolean) => string[];
   /**
    * Each key is a separate account with its own model entitlements (NVIDIA NIM), so a 404 for a model on one key
    * says nothing about the next: rotate, and skip that (key, model) pair for a while. Off for gateways such as
@@ -130,8 +130,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   /** The ladder for `model`, deduplicated, in the ladder's order; the requested model is kept (last, if the ladder leaves it out). */
-  protected modelsFor(model: string): string[] {
-    const ladder = this.options.modelLadder?.(model) ?? [model];
+  protected modelsFor(model: string, messages: ChatMessage[] = []): string[] {
+    const pictures = messages.some((message) => message.toolResults?.some((result) => result.images?.length));
+    const ladder = this.options.modelLadder?.(model, pictures) ?? [model];
     return Array.from(new Set([...ladder, model].map((m) => m.trim()).filter(Boolean)));
   }
 
@@ -170,8 +171,8 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   /** Run `fn` per model on the ladder until one is not refused. */
-  private async onLadder<T>(model: string, fn: (model: string, last: boolean) => Promise<T>): Promise<T> {
-    const models = this.modelsFor(model);
+  private async onLadder<T>(model: string, fn: (model: string, last: boolean) => Promise<T>, messages?: ChatMessage[]): Promise<T> {
+    const models = this.modelsFor(model, messages);
     let lastError: unknown;
     for (const [i, candidate] of models.entries()) {
       if (i < models.length - 1 && this.knownUnservable(candidate)) continue;
@@ -222,11 +223,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
     return this.onLadder(params.model, async (model, last) =>
       parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last)) as Parameters<typeof parseOpenAIToolResponse>[0]),
-    );
+    params.messages);
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
-    const models = this.modelsFor(params.model);
+    const models = this.modelsFor(params.model, params.messages);
     for (const [i, model] of models.entries()) {
       // A rung already refused on every key is passed over without a call or a status line: it was reported once, when
       // it failed (re-bench sys7: one 'cannot serve' line per turn for the whole run).

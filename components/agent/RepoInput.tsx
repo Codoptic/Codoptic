@@ -418,7 +418,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
           <div>
             <div className="mb-1 text-[13px] text-ink-400">Repository URL</div>
           <input
-            value={repoUrl}
+            aria-label="GitHub repository URL" value={repoUrl}
             onChange={(e) => {
               const value = e.target.value;
               setRepoUrl(value);
@@ -440,7 +440,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             <input
               type="password"
               autoComplete="off"
-              value={pat}
+              aria-label="GitHub access token (optional)" value={pat}
             onChange={(e) => {
               const value = e.target.value;
               setPat(value);
@@ -468,7 +468,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
         </div>
         <div className="flex gap-2">
           <input
-            value={path}
+            aria-label="Local folder path" value={path}
             onChange={(e) => onPathChange(e.target.value)}
             readOnly={sourceType === 'github'}
             placeholder={sourceType === 'github' ? 'Will populate after clone completes' : '/Users/you/projects/your-repo'}

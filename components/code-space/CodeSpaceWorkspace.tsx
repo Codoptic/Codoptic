@@ -637,7 +637,7 @@ export function CodeSpaceWorkspace() {
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {showLeft && (
         <ExplorerSidebar
-          leftWidth={narrow ? viewportWidth : leftWidth}
+          leftWidth={narrow ? '100%' : leftWidth}
           projects={projects}
           activeProject={activeProject}
           activeProjectId={activeProjectId}
@@ -731,7 +731,7 @@ export function CodeSpaceWorkspace() {
       </section>
 
       {showRight && (
-        <aside className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900" style={{ width: narrow ? viewportWidth : rightWidth }}>
+        <aside className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900" style={{ width: narrow ? '100%' : rightWidth }}>
           <AgentPanel
             session={activeSession}
             pendingApprovals={agentRun.pendingApprovals}

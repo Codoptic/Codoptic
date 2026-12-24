@@ -28,7 +28,9 @@ describe('modelAcceptsImages', () => {
     expect(modelAcceptsImages('freerouter', 'fr-vision')).toBe(true);
   });
   it('does not guess for text models, gateway aliases or an unknown model', () => {
-    expect(modelAcceptsImages('freerouter', 'fr-code')).toBe(false);
+    expect(modelAcceptsImages('freerouter', 'fr-fast')).toBe(false);
+    // A text alias sends pictures to Super VL (freeRouterModelLadder).
+    expect(modelAcceptsImages('freerouter', 'fr-code')).toBe(true);
     expect(modelAcceptsImages('nvidia', 'nvidia/nemotron-3-ultra-550b-a55b')).toBe(false);
     expect(modelAcceptsImages('deepseek', 'deepseek-chat')).toBe(false);
     expect(modelAcceptsImages('openai', 'o1-mini')).toBe(false);
@@ -98,7 +100,7 @@ describe('a fallback to a model that cannot take images', () => {
     const received = vi.fn(async (_params: { messages: ChatMessage[] }) => ({ text: 'ok', toolCalls: [], stopReason: 'end_turn' as const }));
     const chain = new FallbackProvider(
       { provider: stub('nvidia', { chatWithTools: async () => Promise.reject(down) }), mapModel: (m) => m },
-      { provider: stub('freerouter', { chatWithTools: received }), mapModel: () => 'fr-code' },
+      { provider: stub('freerouter', { chatWithTools: received }), mapModel: () => 'fr-fast' },
     );
     await chain.chatWithTools({ model: 'meta/llama-3.2-90b-vision-instruct', messages: history(), tools: [] });
     const sent = received.mock.calls[0]![0].messages;

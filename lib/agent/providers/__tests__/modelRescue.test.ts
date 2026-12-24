@@ -133,12 +133,12 @@ describe('FallbackProvider rescue model', () => {
 
 describe('default and rescue models', () => {
   it('defaults FreeRouter to a model that takes tools and images, listed first', () => {
-    expect(PROVIDER_DEFAULTS.freerouter).toBe('nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b');
+    expect(PROVIDER_DEFAULTS.freerouter).toBe('fr-code');
     expect(FREE_ROUTER_MODELS[0]).toBe(PROVIDER_DEFAULTS.freerouter);
     expect(new Set(FREE_ROUTER_MODELS).size).toBe(FREE_ROUTER_MODELS.length);
     expect(modelAcceptsImages('freerouter', PROVIDER_DEFAULTS.freerouter, {})).toBe(true);
     expect(modelAcceptsImages('nvidia', PROVIDER_DEFAULTS.nvidia, {})).toBe(true);
-    expect(freeRouterToNimModel(PROVIDER_DEFAULTS.freerouter, {})).toBe(PROVIDER_DEFAULTS.nvidia);
+    // The alias falls back to NIM's own ladder, which starts at Ultra and moves on when an account cannot call it. expect(freeRouterToNimModel(PROVIDER_DEFAULTS.freerouter, {})).toBe('nvidia/nemotron-3-ultra-550b-a55b');
   });
 
   it('still lets FREE_ROUTER_MODEL choose the default on the server', () => {

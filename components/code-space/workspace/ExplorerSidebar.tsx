@@ -6,7 +6,7 @@ import { isCodeSpaceHiddenPath, type CodeSpaceEditorTab, type CodeSpaceProject, 
 import { fileIcon } from './fileIcon';
 
 export interface ExplorerSidebarProps {
-  leftWidth: number;
+  leftWidth: number | string;
   projects: CodeSpaceProject[];
   activeProject: CodeSpaceProject | null;
   activeProjectId: string | null;
@@ -149,16 +149,16 @@ export function ExplorerSidebar(props: ExplorerSidebarProps) {
           </div>
         </div>
         <div className="space-y-3 border-b border-ink-700 p-3">
-          <input value={projectSearch} onChange={(e) => setProjectSearch(e.target.value)} placeholder="Search in project" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 text-[13px] outline-none focus:border-accent/70" />
+          <input aria-label="Search in project" value={projectSearch} onChange={(e) => setProjectSearch(e.target.value)} placeholder="Search in project" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 text-[13px] outline-none focus:border-accent/70" />
           <div className="space-y-3">
             <div className="space-y-1 text-[13px] text-ink-400">
               <div className="">Enter path manually</div>
-              <input value={localPath} onChange={(e) => setLocalPath(e.target.value)} placeholder="/path/to/repo" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px]" />
+              <input aria-label="Local folder path" value={localPath} onChange={(e) => setLocalPath(e.target.value)} placeholder="/path/to/repo" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px]" />
               <button type="button" onClick={() => void handleManualOpen()} className="w-full rounded border border-ink-700 bg-ink-800 px-2 py-1.5 text-[13px] hover:bg-ink-800">Open Path</button>
             </div>
             <div className="space-y-1 text-[13px] text-ink-400">
               <div className="">Clone GitHub</div>
-              <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/org/repo" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px]" />
+              <input aria-label="GitHub repository URL" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/org/repo" className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px]" />
               <button type="button" onClick={() => void cloneGithubProject()} className="w-full rounded border border-accent/40 bg-accent/15 px-2 py-1.5 text-[13px] font-semibold text-accent hover:bg-accent/25">Clone GitHub</button>
             </div>
           </div>

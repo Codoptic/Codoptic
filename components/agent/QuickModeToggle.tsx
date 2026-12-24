@@ -13,7 +13,7 @@ export function QuickModeToggle() {
         <button
           type="button"
           role="switch"
-          aria-checked={quickMode}
+          aria-label="Quick Mode" aria-checked={quickMode}
           onClick={() => setQuickMode(!quickMode)}
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
             quickMode ? 'border-accent/70 bg-accent/40' : 'border-ink-600 bg-ink-800'

@@ -82,7 +82,7 @@ describe('pictures in the thread', () => {
   });
 
   it('a model that cannot take images gets descriptions only', async () => {
-    await run({ id: 'freerouter', model: 'fr-code' });
+    await run({ id: 'freerouter', model: 'fr-fast' });
     expect(imagesIn(seen[5]!)).toBe(0);
     expect(seen[1]!.flatMap((m) => m.toolResults ?? [])[0]!.content).toMatch(/s1\.png is a PNG image, 21 x 20 pixels/);
   });

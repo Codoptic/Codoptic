@@ -115,6 +115,12 @@ button {
   font-family: inherit;
 }
 
+/* No control is smaller than 24px to hit. A switch keeps its own track size. */
+:where(button:not([role='switch'])) {
+  min-height: 24px;
+  min-width: 24px;
+}
+
 input,
 select,
 textarea {

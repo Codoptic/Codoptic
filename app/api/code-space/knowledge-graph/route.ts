@@ -21,13 +21,13 @@ const BuildSchema = z.object({
     .optional(),
 });
 
-/** GET /api/code-space/knowledge-graph?root=<abs> — cached graph metadata (or 404 when absent). */
+/** GET /api/code-space/knowledge-graph?root=<abs> — cached graph metadata ({ exists: false } when none is built: not an error). */
 export async function GET(req: NextRequest) {
   const root = req.nextUrl.searchParams.get('root') ?? '';
   const guarded = guardPath(root);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
   const metadata = await knowledgeGraphMetadata(guarded.resolved);
-  if (!metadata) return Response.json({ exists: false }, { status: 404 });
+  if (!metadata) return Response.json({ exists: false });
   return Response.json({ exists: true, metadata });
 }
 

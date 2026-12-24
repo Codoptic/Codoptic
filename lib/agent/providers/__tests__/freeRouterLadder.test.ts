@@ -180,3 +180,11 @@ describe('thinking off for a reply that only carries content', () => {
     expect(bodies.map((body) => [body.model, body.reasoning_effort])).toEqual([[FREE_ROUTER_PREFERRED_MODEL, undefined], [FREE_ROUTER_STEADY_MODEL, 'minimal']]);
   });
 });
+
+describe('pictures go to a model that reads them', () => {
+  it('skips the preferred text model when a request carries a screenshot', () => {
+    expect(freeRouterModelLadder('fr-code', {}, true)).toEqual([FREE_ROUTER_STEADY_MODEL, 'fr-code']);
+    expect(freeRouterModelLadder('fr-code', { FREE_ROUTER_MODEL_LADDER: 'a' }, true)).toEqual([FREE_ROUTER_STEADY_MODEL, 'fr-code']);
+  });
+});
+

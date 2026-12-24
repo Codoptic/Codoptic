@@ -388,7 +388,7 @@ export function FixPanel({ onFixApplied }: Props) {
           {step === 'prompt' && (
             <div className="space-y-2">
               <textarea
-                value={changeDescription}
+                aria-label="Describe the change" value={changeDescription}
                 onChange={(e) => setChangeDescription(e.target.value)}
                 placeholder={'e.g. "Add a Redis cache layer between the API Gateway and the Database group, using teal color and dashed edges."'}
                 rows={5}
@@ -487,7 +487,7 @@ export function FixPanel({ onFixApplied }: Props) {
                         Other — your own words
                       </label>
                       <input
-                        value={ans.custom}
+                        aria-label="Custom answer" value={ans.custom}
                         onChange={(e) => setCustomText(q.id, e.target.value)}
                         placeholder="Type a custom answer…"
                         className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-[13px]"

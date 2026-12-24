@@ -138,7 +138,7 @@ export function MonacoPanel() {
             onMount={onMount}
             options={{
               minimap: { enabled: false },
-              fontSize: 12.5,
+              fontSize: 13,
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
               wordWrap: 'on',
               renderWhitespace: 'selection',
@@ -156,7 +156,7 @@ export function MonacoPanel() {
             options={{
               readOnly: true,
               minimap: { enabled: false },
-              fontSize: 11.5,
+              fontSize: 13,
               wordWrap: 'on',
             }}
           />

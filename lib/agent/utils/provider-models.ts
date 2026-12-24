@@ -8,10 +8,11 @@ export const FREE_ROUTER_MODELS = [
   // Measured 20 Dec 2026 (tool turn, two runs each): Nemotron 3.5 Super VL 4.2-4.6 s and gpt-oss-120b
   // 4.0-4.2 s, both correct on tool calls; the fr-code alias 10.6-26.7 s. Nemotron 3 Ultra, the default
   // until then, is refused by the gateway (400 upstream_request_rejected) and by direct NIM (DEGRADED).
-  // The first entry is the default; it takes images, so screenshots and PDFs reach the model.
+  // The first entry is the default. It tries DeepSeek V4.1 Flash first and Super VL next (freeRouterModelLadder),
+  // and sends screenshots to Super VL, which reads them.
+  'fr-code',
   'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
   'groq/openai/gpt-oss-120b',
-  'fr-code',
   'fr-quality',
   'fr-auto',
   'fr-fast',
@@ -49,7 +50,7 @@ export const NVIDIA_MODELS = [
 ] as const;
 
 export const PROVIDER_DEFAULTS: Record<ProviderId, string> = {
-  freerouter: 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
+  freerouter: 'fr-code',
   openai: 'gpt-5.5',
   anthropic: 'opus-4.7',
   gemini: 'gemini-2.5-flash',

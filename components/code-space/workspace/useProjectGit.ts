@@ -50,7 +50,7 @@ export function useProjectGit(params: {
     const projectId = activeProject.id;
     void requestInProject(projectId, `/api/code-space/knowledge-graph?root=${encodeURIComponent(root)}`)
       .then(async (res) => {
-        if (cancelled || res.status === 404) return;
+        if (cancelled) return;
         const data = (await res.json()) as {
           exists?: boolean;
           metadata?: { nodeCount: number; edgeCount: number; generatedAt: number };

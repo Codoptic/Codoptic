@@ -213,7 +213,7 @@ export function FolderBrowserDialog({
             <ChevronLeft size={14} />
           </button>
           <input
-            value={folderBrowserManualPath}
+            aria-label="Folder path" value={folderBrowserManualPath}
             onChange={(event) => setFolderBrowserManualPath(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {

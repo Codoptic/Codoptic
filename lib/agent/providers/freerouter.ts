@@ -22,9 +22,13 @@ export const FREE_ROUTER_PREFERRED_MODEL = 'tokenharbor/deepseek-v4.1-flash:free
 export const FREE_ROUTER_STEADY_MODEL = 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
 const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
 
-/** The models to try for `model`, in order. FREE_ROUTER_MODEL_LADDER (comma-separated) replaces the preferred rungs. */
-export function freeRouterModelLadder(model: string, env: Record<string, string | undefined> = process.env): string[] {
+/**
+ * The models to try for `model`, in order. FREE_ROUTER_MODEL_LADDER (comma-separated) replaces the preferred rungs.
+ * A request that carries pictures goes to the steady rung, which reads them; the preferred model does not.
+ */
+export function freeRouterModelLadder(model: string, env: Record<string, string | undefined> = process.env, pictures = false): string[] {
   if (!TEXT_ALIASES.has(model)) return [model];
+  if (pictures) return [FREE_ROUTER_STEADY_MODEL, model];
   const configured = env.FREE_ROUTER_MODEL_LADDER?.split(',').map((m) => m.trim()).filter(Boolean);
   return [...(configured?.length ? configured : [FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL]), model];
 }
@@ -55,7 +59,7 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       // create_files took 112 s (measured 2026-12-22), so a long write waits up to 8 minutes while keepalives flow.
       streamKeepaliveTimeoutMs: 480_000,
       minOutputTokens: 1024,
-      modelLadder: (model) => freeRouterModelLadder(model),
+      modelLadder: (model, pictures) => freeRouterModelLadder(model, process.env, pictures),
       rungFailover: true,
     });
   }
