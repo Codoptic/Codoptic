@@ -21,6 +21,7 @@ import {
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
 import { beginWrite } from '../toolDeadline';
 import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
+import { findOmittedCodeLine } from '@/lib/code-space/agent/omittedCode';
 import { lspNoteForEdit } from '../lsp/postEdit';
 import { formatForProject, lintNoteForEdit } from '../projectTooling';
 import path from 'node:path';
@@ -418,6 +419,19 @@ export async function editFile(
       preview.afterContent = outcome.content;
       preview.unifiedDiff = unifiedDiff(normalizeContextPath(preview.path), preview.beforeContent, outcome.content);
       formatNotes.push(`Formatted ${normalizeContextPath(preview.path)} with ${outcome.formatter} (the project's own formatter; the file was already formatted, so only your change was reshaped).`);
+    }
+  }
+
+  // A placeholder that stands for code the model left out (// ... rest unchanged) is refused before anything is written: it
+  // parses, so the syntax check below would pass it, and the code it stands for would be gone from disk.
+  for (const preview of grouped.previews) {
+    const omitted = findOmittedCodeLine(normalizeContextPath(preview.path), preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent);
+    if (omitted) {
+      return {
+        content: `edit_file refused: line ${omitted.line} of ${normalizeContextPath(preview.path)} is a placeholder for code that is not in the change (${omitted.text}). Nothing was written. Write out the lines it stands for in that place, then send the change again.`,
+        isError: true,
+        recoverable: true,
+      };
     }
   }
 
