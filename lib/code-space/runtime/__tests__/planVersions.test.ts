@@ -94,7 +94,15 @@ describe('planSteps', () => {
     ]);
   });
 
-  it('has no steps when the plan has no ### headings, so a comment covers the whole plan', () => {
+  it('lists the numbered milestones of a plan that has no ### headings', () => {
+    const plan = ['## Summary', '1. not a step', '## Implementation Milestones', '1. `src/a.js`: add the lookup', '   1. nested detail', '2) Run the tests', `3. ${'long '.repeat(60)}`, '## Validation Plan', '1. npm test'].join('\n');
+    const steps = planSteps(plan);
+    expect(steps.map((step) => step.title).slice(0, 2)).toEqual(['src/a.js: add the lookup', 'Run the tests']);
+    expect(steps).toHaveLength(3);
+    expect(steps[2]!.title.length).toBeLessThanOrEqual(120);
+  });
+
+  it('has no steps when the plan has neither, so a comment covers the whole plan', () => {
     expect(planSteps('## Approach\nOne paragraph.')).toEqual([]);
   });
 });

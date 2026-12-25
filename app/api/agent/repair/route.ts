@@ -7,6 +7,7 @@ import { tryRepair } from '@/lib/agent/planning/repair';
 import { makeSseStream } from '@/lib/util/stream';
 import { methodNotAllowedResponse } from '@/lib/util/http';
 import { validateRenderableDsl } from '@/lib/agent/planning/pipeline';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,7 @@ export async function POST(req: Request) {
   const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
-    return new Response(JSON.stringify({ error: parsed.error.message }), { status: 400 });
+    return new Response(JSON.stringify({ error: requestProblem(parsed.error) }), { status: 400 });
   }
 
   const cfg = parsed.data;

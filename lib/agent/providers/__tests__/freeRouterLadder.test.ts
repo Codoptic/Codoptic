@@ -183,8 +183,11 @@ describe('thinking off for a reply that only carries content', () => {
 
 describe('pictures go to a model that reads them', () => {
   it('skips the preferred text model when a request carries a screenshot', () => {
-    expect(freeRouterModelLadder('fr-code', {}, true)).toEqual([FREE_ROUTER_STEADY_MODEL, 'fr-code']);
-    expect(freeRouterModelLadder('fr-code', { FREE_ROUTER_MODEL_LADDER: 'a' }, true)).toEqual([FREE_ROUTER_STEADY_MODEL, 'fr-code']);
+    expect(freeRouterModelLadder('fr-code', {}, true)).toEqual(['fr-vision', 'fr-code']);
+    // Chosen by name, the steady model still cannot be sent pictures: the gateway answers 400 (QA C, F2).
+    expect(freeRouterModelLadder(FREE_ROUTER_STEADY_MODEL, {}, true)).toEqual(['fr-vision', FREE_ROUTER_STEADY_MODEL]);
+    expect(freeRouterModelLadder(FREE_ROUTER_STEADY_MODEL, {})).toEqual([FREE_ROUTER_STEADY_MODEL]);
+    expect(freeRouterModelLadder('fr-code', { FREE_ROUTER_MODEL_LADDER: 'a' }, true)).toEqual(['fr-vision', 'fr-code']);
   });
 });
 

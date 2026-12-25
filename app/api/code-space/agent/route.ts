@@ -20,6 +20,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { redactOutgoing } from '@/lib/code-space/runtime/redactOutgoing';
 import { appendDiagramsToMessages, splitAttachments } from '@/lib/code-space/mentions/diagramMentions';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export { buildPlanImplementationPrompt, extractBuildPlanPath };
 
@@ -89,7 +90,7 @@ export async function POST(req: NextRequest) {
   const read = await readJsonBody(req, BODY_LIMITS.agentRun);
   if (!read.ok) return read.response;
   const body = BodySchema.safeParse(read.value);
-  if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
+  if (!body.success) return Response.json({ error: requestProblem(body.error) }, { status: 400 });
 
   const guarded = guardPath(body.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { RemoteProviderIdSchema } from '@/lib/agent/providers/schema';
 import { makeProvider, resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { methodNotAllowedResponse } from '@/lib/util/http';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
   const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ ok: false, error: parsed.error.message }, { status: 400 });
+    return NextResponse.json({ ok: false, error: requestProblem(parsed.error) }, { status: 400 });
   }
   const cfg = parsed.data;
   const apiKey = resolveProviderApiKey(cfg.provider, cfg.apiKey);

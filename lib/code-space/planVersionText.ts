@@ -62,15 +62,22 @@ export function diffPlanMarkdown(previous: string, next: string): PlanVersionCha
   return { added, removed, sectionsChanged: [...sectionsChanged] };
 }
 
+const MAX_STEP_TITLE = 120;
+
 /**
- * The steps a person can comment on: each `###` heading of the plan (the milestones and the file-level blocks use them).
- * A plan with no such heading has no steps, and the comment then covers the whole plan.
+ * The steps a person can comment on: each `###` heading of the plan, or, in a plan that numbers its milestones instead (what
+ * the models write in practice), each top-level item of that list. With neither, the comment covers the whole plan.
  */
 export function planSteps(markdown: string): Array<{ index: number; title: string }> {
-  const steps: Array<{ index: number; title: string }> = [];
-  for (const line of markdown.split(/\r?\n/)) {
-    const heading = /^###\s+(.+?)\s*$/.exec(line);
-    if (heading) steps.push({ index: steps.length, title: heading[1]!.replace(/[`*_]/g, '') });
-  }
-  return steps;
+  const lines = markdown.split(/\r?\n/);
+  const headings = lines.flatMap((line) => /^###\s+(.+?)\s*$/.exec(line)?.[1] ?? []);
+  const start = lines.findIndex((line) => /^##\s+Implementation Milestones\s*$/i.test(line));
+  const end = start < 0 ? -1 : lines.findIndex((line, index) => index > start && /^##\s/.test(line));
+  const milestones = start < 0 ? [] : lines.slice(start + 1, end < 0 ? undefined : end);
+  const titles = headings.length ? headings : milestones.flatMap((line) => /^\d+[.)]\s+(.+?)\s*$/.exec(line)?.[1] ?? []);
+  return titles.map((title, index) => ({ index, title: shortTitle(title.replace(/[`*_]/g, '')) }));
+}
+
+function shortTitle(title: string): string {
+  return title.length > MAX_STEP_TITLE ? `${title.slice(0, MAX_STEP_TITLE - 1).trimEnd()}…` : title;
 }

@@ -8,6 +8,7 @@ import {
   sniffPictureType,
   withoutUserPictures,
 } from '../pictures';
+import { requestProblem } from '@/lib/security/requestProblem';
 import { AgentRuntimeRequestSchema } from '../../runtime/run/schemas';
 
 const b64 = (bytes: Buffer) => bytes.toString('base64');
@@ -33,6 +34,13 @@ describe('sniffPictureType', () => {
 });
 
 describe('PictureUploadSchema', () => {
+  it('says a picture is too large, or that there are too many, in words', () => {
+    const large = PicturesSchema.safeParse([{ data: 'A'.repeat(4 * Math.ceil((PICTURE_MAX_BYTES + 600_000) / 3)) }]);
+    expect(large.success ? '' : requestProblem(large.error)).toBe('A picture is too large after shrinking. Use a smaller picture.');
+    const many = PicturesSchema.safeParse(Array.from({ length: 6 }, () => ({ data: PNG })));
+    expect(many.success ? '' : requestProblem(many.error)).toBe('Attach at most 5 pictures to one message.');
+  });
+
   it('takes the type from the bytes, not from the claimed type', () => {
     const parsed = PictureUploadSchema.safeParse({ name: 'shot.jpg', mediaType: 'image/jpeg', data: PNG });
     expect(parsed.success).toBe(true);

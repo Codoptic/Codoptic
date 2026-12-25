@@ -5,7 +5,8 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
 import { encodeSideEvent, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { getLiveRunThread } from '@/lib/code-space/runtime/liveRunThreads';
-import { RunManager } from '@/lib/code-space/runtime/runManager';
+import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
+import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
 import { loadSessionThread } from '@/lib/code-space/runtime/sessionThreadStore';
 import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
 import { describeProviderFailure } from '@/lib/code-space/runtime/providerFailureText';
@@ -76,7 +77,8 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     }
     const guarded = guardPath(body.projectRoot);
     if (!guarded.ok) return NextResponse.json({ error: guarded.reason }, { status: 400 });
-    const run = await new RunManager().getRun(runId).catch(() => null);
+    const active = new Set(listActiveRuns().map((item) => item.runId));
+    const run = await readRunRecord(runId, (id) => active.has(id));
     if (!run || run.sessionId !== body.sessionId) {
       return NextResponse.json({ error: 'That run is not known for this conversation.' }, { status: 404 });
     }

@@ -336,7 +336,7 @@ export class AgentRuntime implements RuntimeHost {
         emitRuntime,
         'load_project_rules',
         { buildPlanPath },
-        async () => this.instructions.loadProjectInstructions(root, buildPlanPath),
+        async () => this.instructions.loadProjectInstructions(root),
       );
       if (loadedInstructions.length && !loadedInstructions.some((item) => item.trusted === true)) {
         // Untrusted repository files are shown to the model as data. The user is asked, without holding the run (audit SK-1).

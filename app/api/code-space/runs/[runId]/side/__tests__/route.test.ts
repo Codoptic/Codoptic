@@ -2,35 +2,33 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLiveTurnForTests, type ChatMessage, type ChatWithToolsStreamEvent } from '@/lib/agent/providers';
+import { RunRecorder } from '@/lib/code-space/runtime/runIndex';
 import { registerLiveRunThread, unregisterLiveRunThread } from '@/lib/code-space/runtime/liveRunThreads';
 import { loadSessionThread, saveSessionThread } from '@/lib/code-space/runtime/sessionThreadStore';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { SIDE_MAX_IN_FLIGHT_PER_RUN } from '@/lib/code-space/runtime/sideQuestion';
 import { POST } from '../route';
 
-// The run store is not needed: the route asks it only for runs that have ended, and the test answers for one saved run.
-vi.mock('@/lib/code-space/runtime/runManager', () => ({
-  RunManager: class {
-    async getRun(runId: string) {
-      return runId === 'run:saved' ? { id: runId, sessionId: 'session-saved' } : null;
-    }
-  },
-}));
-
 let dir = '';
 let root = '';
-beforeEach(() => {
+const savedState = process.env.CODOPTIC_STATE_DIR;
+beforeEach(async () => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'side-route-threads-'));
   // The path guard refuses system temp folders (/var on macOS), so the project folder sits under the repo's cache folder.
   mkdirSync(path.join(process.cwd(), '.codoptic-cache'), { recursive: true });
   root = mkdtempSync(path.join(process.cwd(), '.codoptic-cache', 'side-route-root-'));
   process.env.CODE_SPACE_SESSION_THREAD_DIR = dir;
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  // A run that has ended, as the runtime records it. The route once looked in a store no run is written to (QA C, F1).
+  await new RunRecorder({ runId: 'run:saved', sessionId: 'session-saved', projectRoot: root, projectName: 'p', mode: 'code', request: 'Fix the login bug' }).close(false);
 });
 afterEach(() => {
   setLiveTurnForTests(null);
   unregisterLiveRunThread('run:live');
+  if (savedState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = savedState;
   rmSync(dir, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 });

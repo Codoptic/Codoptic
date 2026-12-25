@@ -20,15 +20,20 @@ export const FREE_ROUTER_PREFERRED_MODEL = 'tokenharbor/deepseek-v4.1-flash:free
  * prompt held 1,000 or 100,000 tokens (23 Dec 2026). It carries the run while TokenHarbor's allowance is spent.
  */
 export const FREE_ROUTER_STEADY_MODEL = 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
+/**
+ * The alias for requests that carry pictures. The gateway lists the steady model as unable to take them and answers 400
+ * (25 Dec 2026), whatever its name says, while this alias read a test picture and called a tool about it.
+ */
+export const FREE_ROUTER_PICTURE_MODEL = 'fr-vision';
 const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
 
 /**
  * The models to try for `model`, in order. FREE_ROUTER_MODEL_LADDER (comma-separated) replaces the preferred rungs.
- * A request that carries pictures goes to the steady rung, which reads them; the preferred model does not.
+ * A request that carries pictures goes to the picture alias first: neither the preferred nor the steady model takes them here.
  */
 export function freeRouterModelLadder(model: string, env: Record<string, string | undefined> = process.env, pictures = false): string[] {
+  if (pictures && (TEXT_ALIASES.has(model) || model === FREE_ROUTER_STEADY_MODEL)) return [FREE_ROUTER_PICTURE_MODEL, model];
   if (!TEXT_ALIASES.has(model)) return [model];
-  if (pictures) return [FREE_ROUTER_STEADY_MODEL, model];
   const configured = env.FREE_ROUTER_MODEL_LADDER?.split(',').map((m) => m.trim()).filter(Boolean);
   return [...(configured?.length ? configured : [FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL]), model];
 }

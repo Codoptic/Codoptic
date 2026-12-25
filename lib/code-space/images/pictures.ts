@@ -26,12 +26,14 @@ export function sniffPictureType(bytes: Uint8Array): PictureMediaType | null {
 /** Strict base64: no data-URL prefix, no whitespace, whole groups of four. */
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+const PICTURE_TOO_LARGE = 'A picture is too large after shrinking. Use a smaller picture.';
+
 /** One picture as the browser sends it. The claimed type is read but never trusted: the server sniffs the bytes. */
 export const PictureUploadSchema = z
   .object({
     name: z.string().max(160).optional(),
     mediaType: z.string().max(60).optional(),
-    data: z.string().min(1).max(PICTURE_MAX_BASE64_CHARS),
+    data: z.string().min(1).max(PICTURE_MAX_BASE64_CHARS, PICTURE_TOO_LARGE),
   })
   .transform((value, ctx): ToolImage => {
     if (value.data.length % 4 !== 0 || !BASE64.test(value.data)) {
@@ -40,7 +42,7 @@ export const PictureUploadSchema = z
     }
     const bytes = Buffer.from(value.data, 'base64');
     if (bytes.length > PICTURE_MAX_BYTES) {
-      ctx.addIssue({ code: 'custom', message: 'A picture is too large after shrinking. Use a smaller picture.', input: value.name });
+      ctx.addIssue({ code: 'custom', message: PICTURE_TOO_LARGE, input: value.name });
       return z.NEVER;
     }
     const mediaType = sniffPictureType(bytes);
@@ -51,7 +53,7 @@ export const PictureUploadSchema = z
     return { mediaType, data: value.data };
   });
 
-export const PicturesSchema = z.array(PictureUploadSchema).max(PICTURE_MAX_COUNT);
+export const PicturesSchema = z.array(PictureUploadSchema).max(PICTURE_MAX_COUNT, `Attach at most ${PICTURE_MAX_COUNT} pictures to one message.`);
 
 /** The note that replaces pictures kept out of a saved or compacted thread, so the text still says they were there. */
 export function pictureOmittedNote(count: number): string {

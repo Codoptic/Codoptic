@@ -5,6 +5,7 @@ import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApprova
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { getEventStore } from '@/lib/code-space/runtime';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -18,7 +19,7 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
   const parsed = Body.safeParse(read.value);
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: requestProblem(parsed.error) }, { status: 400 });
   // Steering a run that is not live used to return 200 and park the text in memory forever, so the UI
   // believed the agent had heard it. Only an active run can be steered.
   const live = getRunAbortSignal(params.runId);

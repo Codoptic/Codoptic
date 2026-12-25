@@ -9,6 +9,7 @@ import {
   knowledgeGraphMetadata,
   knowledgeGraphPaths,
 } from '@/lib/code-space/runtime/knowledgeGraph';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -36,7 +37,7 @@ export async function POST(req: NextRequest) {
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
   const parsed = BuildSchema.safeParse(read.value);
-  if (!parsed.success) return Response.json({ error: parsed.error.message }, { status: 400 });
+  if (!parsed.success) return Response.json({ error: requestProblem(parsed.error) }, { status: 400 });
   const guarded = guardPath(parsed.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
 

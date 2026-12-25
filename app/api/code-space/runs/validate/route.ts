@@ -6,6 +6,7 @@ import { AgentRuntime, ResumeValidationRequestSchema } from '@/lib/code-space/ru
 import { encodeSseEvent } from '@/lib/code-space/runtime/events';
 import { guardPath } from '@/lib/security/pathGuard';
 import { createSafeSseWriter } from '@/lib/code-space/runtime/safeSseWriter';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
   const body = ResumeValidationRequestSchema.safeParse(read.value);
-  if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
+  if (!body.success) return Response.json({ error: requestProblem(body.error) }, { status: 400 });
 
   const guarded = guardPath(body.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });

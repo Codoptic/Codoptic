@@ -27,12 +27,12 @@ export interface LoadedInstruction {
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', 'INSTRUCTIONS.md', 'PROJECT_RULES.md', '.cursor/rules', 'AGENTS.override.md'];
 
 export class InstructionLoader {
-  async loadProjectInstructions(root: string, explicitPlanPath?: string | null): Promise<LoadedInstruction[]> {
+  /**
+   * The repository's own rule files. A plan being built is not one of them: it is the person's request, reaches the model as
+   * evidence, and counting it here changed the trust hash, so every plan build in a trusted project ran as untrusted.
+   */
+  async loadProjectInstructions(root: string): Promise<LoadedInstruction[]> {
     const loaded: LoadedInstruction[] = [];
-    if (explicitPlanPath) {
-      const content = await safeReadTextFile(root, explicitPlanPath);
-      if (content) loaded.push(toInstruction(explicitPlanPath, 2, content));
-    }
     for (const [index, file] of INSTRUCTION_FILES.entries()) {
       const content = await safeReadTextFile(root, file);
       if (content) loaded.push(toInstruction(file, 3 + index, content));

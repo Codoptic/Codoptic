@@ -11,6 +11,7 @@ import { defaultRepoPath } from '@/lib/security/pathGuard';
 import { resolveProviderApiKey, providerKeyHint, resolveProviderEndpoint } from '@/lib/agent/providers';
 import { RepoSourceError, resolveRepoSource, type ResolvedRepoSource } from '@/lib/agent/repo/repoSource';
 import { optionalUrl } from '@/lib/agent/planning/requestValidation';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
   const json = read.value ?? {};
   const parsed = Body.safeParse(json);
   if (!parsed.success) {
-    return new Response(JSON.stringify({ error: parsed.error.message }), { status: 400 });
+    return new Response(JSON.stringify({ error: requestProblem(parsed.error) }), { status: 400 });
   }
 
   const cfg = parsed.data;

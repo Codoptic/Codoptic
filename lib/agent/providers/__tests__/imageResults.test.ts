@@ -29,7 +29,7 @@ describe('modelAcceptsImages', () => {
   });
   it('does not guess for text models, gateway aliases or an unknown model', () => {
     expect(modelAcceptsImages('freerouter', 'fr-fast')).toBe(false);
-    // A text alias sends pictures to Super VL (freeRouterModelLadder).
+    // A text alias sends pictures to fr-vision (freeRouterModelLadder).
     expect(modelAcceptsImages('freerouter', 'fr-code')).toBe(true);
     expect(modelAcceptsImages('nvidia', 'nvidia/nemotron-3-ultra-550b-a55b')).toBe(false);
     expect(modelAcceptsImages('deepseek', 'deepseek-chat')).toBe(false);

@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { latestRewind, restoreRewindFiles } from '@/lib/code-space/runtime/rewindStore';
 import { guardPath } from '@/lib/security/pathGuard';
 import { z } from 'zod';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +14,7 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
   const parsed = Body.safeParse(read.value);
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: requestProblem(parsed.error) }, { status: 400 });
   const guarded = guardPath(parsed.data.projectRoot);
   if (!guarded.ok) return NextResponse.json({ error: guarded.reason }, { status: 400 });
   const snapshot = latestRewind(params.runId);
