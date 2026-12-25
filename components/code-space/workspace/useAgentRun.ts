@@ -597,6 +597,10 @@ export function useAgentRun(params: UseAgentRunParams) {
       for (const { session, run } of found) {
         reattachAttemptedRef.current.delete(session.id);
         patchSession(session.id, (current) => (latestRunId(current) === run.fromRunId ? withAwayRun(current, run) : current));
+        if (run.decision && paramsRef.current.activeSessionId === session.id) {
+          paramsRef.current.setDiffConfirmation(null);
+          if (run.decision === 'cancel') paramsRef.current.setPendingDiffs([]);
+        }
       }
       if (found.length) reattachInFlightSessions();
     };

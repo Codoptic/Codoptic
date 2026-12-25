@@ -19,8 +19,8 @@ const MAX_OPEN = 200;
 const codesFile = () => path.join(alertsFolder(), 'replies.json');
 
 export interface ReplyTarget {
-  /** run: a live run. question: a run that ended on a question. followUp: a finished run its conversation can go on from. */
-  kind: 'run' | 'question' | 'followUp' | 'test';
+  /** run: a live run. question: a run that ended on a question. followUp: a finished run its conversation can go on from. review: proposed changes to keep or drop. */
+  kind: 'run' | 'question' | 'followUp' | 'review' | 'test';
   runId: string;
   /** Set for a question and a follow-up: the conversation they belong to. */
   sessionId?: string;
@@ -55,7 +55,7 @@ function dropExpired(now: number): void {
 }
 
 const kept = processShared('alerts.keptCodes', () => ({ written: '[]', saving: Promise.resolve() }));
-const outlivesRestart = (target: ReplyTarget) => target.kind === 'question' || target.kind === 'followUp';
+const outlivesRestart = (target: ReplyTarget) => target.kind === 'question' || target.kind === 'followUp' || target.kind === 'review';
 
 /** Writes the codes that outlive a restart, when they have changed. The file sits with the alert secrets, which the agent may not read. */
 function keep(): void {
@@ -74,7 +74,7 @@ function keep(): void {
 /** Resolves when every change so far is on disk. */
 export const replyCodesSaved = (): Promise<void> => kept.saving;
 
-const KeptSchema = z.array(z.tuple([z.string(), z.object({ kind: z.enum(['question', 'followUp']), runId: z.string(), sessionId: z.string().optional(), questionId: z.string().optional(), waiting: z.boolean().optional(), expiresAt: z.number() })]));
+const KeptSchema = z.array(z.tuple([z.string(), z.object({ kind: z.enum(['question', 'followUp', 'review']), runId: z.string(), sessionId: z.string().optional(), questionId: z.string().optional(), waiting: z.boolean().optional(), expiresAt: z.number() })]));
 
 /**
  * At start: takes back the codes the last process left. Returns how many can still be answered, and when they last changed: an
@@ -94,13 +94,29 @@ export async function restoreReplyCodes(now = Date.now()): Promise<{ count: numb
   return { count: open.size, changedAt };
 }
 
-/** What words sent without a code answer: the only thing waiting, else the newest alert when nothing waits. Null when unclear. */
-export function soleReplyCode(now = Date.now()): string | null {
+/**
+ * What words sent without a code could answer, newest first: what is waiting, or, when nothing is, the newest message of
+ * each conversation. Only a single one may be taken as meant. The newest of several used to be, and a follow-up for one
+ * project went to a run in another (QA2, tester 2).
+ */
+export function replyCandidates(now = Date.now()): string[] {
   dropExpired(now);
-  const all = [...open].filter(([, target]) => target.kind !== 'test');
+  const all = [...open].filter(([, target]) => target.kind !== 'test').reverse();
   const waiting = all.filter(([, target]) => target.waiting);
-  if (waiting.length) return waiting.length === 1 ? waiting[0]![0] : null;
-  return all.at(-1)?.[0] ?? null;
+  if (waiting.length) return waiting.map(([code]) => code);
+  const seen = new Set<string>();
+  return all.flatMap(([code, target]) => {
+    const conversation = target.sessionId ?? target.runId;
+    if (seen.has(conversation)) return [];
+    seen.add(conversation);
+    return [code];
+  });
+}
+
+/** The one thing words without a code can mean. Null when there is none, or more than one. */
+export function soleReplyCode(now = Date.now()): string | null {
+  const found = replyCandidates(now);
+  return found.length === 1 ? found[0]! : null;
 }
 
 /** Closes every code of a run: it moved on, or the person answered at the desk. */

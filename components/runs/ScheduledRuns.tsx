@@ -375,7 +375,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
         </Field>
       )}
       {error && <p id={errorId} role="alert" className="text-[13px] text-danger">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="sticky -bottom-4 -mx-5 -mb-4 flex flex-wrap justify-end gap-2 border-t border-ink-800 bg-ink-900 px-5 py-3">
         <Button tone="go" filled type="submit" disabled={busy}>{busy ? 'Saving…' : schedule ? 'Save changes' : 'Save schedule'}</Button>
         <Button onClick={onCancel}>Cancel</Button>
       </div>

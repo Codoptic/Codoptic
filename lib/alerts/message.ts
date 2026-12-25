@@ -42,6 +42,13 @@ const EMAIL_DETAIL_CHARS = 6_000;
 /** ntfy shows at most three buttons. */
 const NTFY_BUTTONS = 3;
 
+const titleOf = ({ headline, project }: Pick<AlertMessage, 'headline' | 'project'>) => (/[?!.]$/.test(headline) ? `${headline} (${project})` : `${headline}: ${project}`);
+
+/** One line that says which request this is about. */
+export const brief = (text: string, most = 90) => {
+  const line = text.trim().split('\n')[0]!;
+  return line.length > most ? `${line.slice(0, most).replace(/\s+\S*$/, '')}…` : line;
+};
 const clip = (text: string, most: number) => (text.length > most ? `${text.slice(0, most)}\n(${text.length - most} more characters are not shown. Read all of it in Codoptic before you approve.)` : text);
 
 function clipBytes(text: string, most: number): string {
@@ -66,7 +73,7 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
   // Numbered when the buttons cannot say it all: a cut label, a description, or more answers than buttons.
   const list = message.choices.some((choice) => /^\d+$/.test(choice.say)) ? message.choices.map((choice) => `${choice.say}. ${choice.label}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${choice.description}` : ''}`) : [];
   const text = [
-    message.body,
+    message.body ?? message.task,
     message.detail && clip(message.detail, NTFY_DETAIL_CHARS),
     list.join('\n'),
     reply && message.ownWords && `${message.ownWords} Tap this message to write.`,
@@ -74,8 +81,9 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
     !reply && message.urgent && 'Answer in Codoptic on your Mac.',
   ].filter(Boolean).join('\n\n');
   return {
-    title: redactSecretText(`${message.headline}: ${message.project}`).slice(0, 120),
-    message: clipBytes(redactSecretText(`${message.task}\n\n${text}`.trim()), NTFY_BYTES),
+    title: redactSecretText(titleOf(message)).slice(0, 120),
+    // What is asked comes first. The request it belongs to, often long, is only there to place it.
+    message: clipBytes(redactSecretText([text, message.body ? `About: ${brief(message.task)}` : ''].filter(Boolean).join('\n\n')), NTFY_BYTES),
     priority: message.urgent ? 4 : 3,
     tags: [message.urgent ? 'raised_hand' : 'white_check_mark'],
     ...(reply
@@ -99,7 +107,7 @@ export interface MailMessage {
 /** The email, as plain words and as a page. Each answer is a link that opens a reply with it already written. */
 export function mailMessage(message: AlertMessage, reply?: { code: string; address: string }): MailMessage {
   const clean = (text: string) => redactSecretText(text);
-  const title = clean(`${message.headline}: ${message.project}`);
+  const title = clean(titleOf(message));
   const subject = reply ? `${title} [Codoptic ${reply.code}]` : title;
   const detail = message.detail ? clean(clip(message.detail, EMAIL_DETAIL_CHARS)) : '';
   const body = message.body ? clean(message.body) : '';
@@ -107,7 +115,7 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
 
   const text = [
     clean(message.headline),
-    `${clean(message.project)}: ${clean(message.task)}`,
+    `${clean(message.project)}: ${clean(brief(message.task, 140))}`,
     body,
     detail,
     reply && message.choices.map((choice) => `  ${choice.say}${choice.say.toLowerCase() === choice.label.toLowerCase() ? '' : `  ${clean(choice.label)}`}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${clean(choice.description)}` : ''}`).join('\n'),
@@ -129,6 +137,6 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
         .join('')
     : '';
   const small = 'margin:16px 0 0;font-size:14px;line-height:20px;color:#5b6270';
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escape(clean(message.project))}: ${escape(clean(message.task))}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escape(clean(message.headline))}</h1>${body ? `<p style="margin:12px 0 0;font-size:16px;line-height:24px">${paragraphs(body)}</p>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escape(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escape(answerNote)}</p>` : ''}${message.otherwise ? `<p style="${small}">${escape(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escape(clean(message.project))}: ${escape(clean(brief(message.task, 140)))}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escape(clean(message.headline))}</h1>${body ? `<p style="margin:12px 0 0;font-size:16px;line-height:24px">${paragraphs(body)}</p>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escape(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escape(answerNote)}</p>` : ''}${message.otherwise ? `<p style="${small}">${escape(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;
   return { subject, text, html };
 }

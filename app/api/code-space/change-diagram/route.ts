@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 import {
@@ -60,7 +61,7 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: 'The project path does not exist.' }, { status: 400 });
   }
 
-  const changes: ChangedFile[] = [];
+  let changes: ChangedFile[] = [];
   for (const change of parsed.data.changes) {
     const filePath = normalizeContextPath(change.path);
     if (!isPathInside(root, filePath)) {
@@ -82,6 +83,11 @@ export async function POST(req: Request): Promise<Response> {
       if (content === null || content.length > MAX_TEXT_FILE_BYTES) continue;
       afterFiles.set(filePath, content);
     }
+    // Still there but not readable as text (a link, a very large file): it was not removed, so it is left out.
+    const unreadable = await Promise.all(
+      changes.map((change) => !change.deleted && isDiagramCodeFile(change.path) && !afterFiles.has(change.path) && fs.lstat(path.join(root, change.path)).then(() => true, () => false)),
+    );
+    changes = changes.filter((_, index) => !unreadable[index]);
     return NextResponse.json(buildChangeGraph({ changes, afterFiles }));
   } catch (error) {
     return publicErrorResponse(error, 'The change diagram could not be built.');

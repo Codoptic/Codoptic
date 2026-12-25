@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -41,6 +41,14 @@ describe('POST /api/code-space/change-diagram', () => {
   it('answers empty when only non-code files changed', async () => {
     const response = await POST(request({ rootPath: root, changes: [{ path: 'README.md', beforeContent: 'x' }] }));
     expect(await response.json()).toMatchObject({ status: 'empty' });
+  });
+
+  it('does not call a file removed when it is still there but cannot be read', async () => {
+    symlinkSync(os.tmpdir(), path.join(root, 'src', 'link.ts'));
+    const response = await POST(request({ rootPath: root, changes: [{ path: 'src/a.ts', beforeContent: '' }, { path: 'src/link.ts', beforeContent: 'x' }] }));
+    const text = JSON.stringify(await response.json());
+    expect(text).toContain('src/a.ts');
+    expect(text).not.toContain('link.ts');
   });
 
   it('leaves secret files out of the picture without an error', async () => {

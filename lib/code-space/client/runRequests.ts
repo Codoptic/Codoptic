@@ -150,6 +150,8 @@ export interface AwayRun {
   text: string;
   startedAt: number;
   restarted?: boolean;
+  decision?: 'confirm' | 'cancel';
+  sequence?: number;
 }
 
 /** Runs started from a phone or by email, or by a server that came back. Empty when the server cannot be reached: the page asks again later. */

@@ -133,9 +133,12 @@ export interface AwayRun {
   startedAt: number;
   /** The server started it again after a stop: nobody said anything, so the text is shown as a notice. */
   restarted?: boolean;
+  /** The proposed changes of this very run were kept or dropped. Its new events come after `sequence`. */
+  decision?: 'confirm' | 'cancel';
+  sequence?: number;
 }
 
-const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number(), restarted: z.boolean().optional() }));
+const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number(), restarted: z.boolean().optional(), decision: z.enum(['confirm', 'cancel']).optional(), sequence: z.number().optional() }));
 const AWAY_KEPT = 100;
 const awayFile = () => path.join(folder(), '_away.json');
 

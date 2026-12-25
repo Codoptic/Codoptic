@@ -24,6 +24,7 @@ export function buildPlanImplementationPrompt(filePath: string): string {
     `Build from the approved plan at ${filePath}.`,
     '',
     'Read that plan artifact first and treat it as the source of truth for the implementation goal.',
+    'Build only this plan. Other files in the plans folder and earlier requests in this conversation are separate work: leave them alone, even when they look unfinished.',
     'If the plan contains a "New Implementations" section, create that manifest first with create_files/create_directory before modifying existing files.',
     'Before proposing edits, gather the target files plus related imports, tests, docs, configs, and runtime surfaces so the patch is grounded in current workspace evidence.',
     'Use Code mode to create concrete reviewable file changes through the patch pipeline instead of returning only an advisory summary. For scratch-project plans, create real project files in coherent batches, then validate the runnable path.',

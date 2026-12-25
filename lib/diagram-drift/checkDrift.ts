@@ -88,6 +88,17 @@ function nearestHoldingLine(lines: string[], name: string, wanted: number): numb
   return loose.length === 1 ? loose[0]! : null;
 }
 
+/** Where the line the box pointed at is now, when it only moved: the same text, nearest to where it was. */
+function nearestSameLine(lines: string[], drawn: string | null, wanted: number): number | null {
+  // A bracket or a blank says nothing about which line it was.
+  if (!drawn || drawn.replace(/[^\p{L}\p{N}]+/gu, '').length < 6) return null;
+  let best: number | null = null;
+  lines.forEach((text, index) => {
+    if (text.trim() === drawn && (best === null || Math.abs(index + 1 - wanted) < Math.abs(best - wanted))) best = index + 1;
+  });
+  return best;
+}
+
 function distinctLines(text: string): Set<string> {
   return new Set(text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0));
 }
@@ -163,6 +174,15 @@ export async function checkDrift(input: CheckDriftInput): Promise<DriftReport> {
     updates: [],
   };
   const covered = new Set<string>();
+  const drawnFiles = new Map<string, string[] | null>();
+  const lineWhenDrawn = async (file: string, line: number): Promise<string | null> => {
+    if (!oldTree?.has(file)) return null;
+    if (!drawnFiles.has(file)) {
+      const text = await runGitText(root, ['show', `${recordedCommit}:${git.prefix}${file}`]).catch(() => null);
+      drawnFiles.set(file, text === null ? null : text.split(/\r?\n/).map((item) => item.trim()));
+    }
+    return drawnFiles.get(file)?.[line - 1] || null;
+  };
 
   for (const node of sourced) {
     const original = node.source!;
@@ -234,9 +254,13 @@ export async function checkDrift(input: CheckDriftInput): Promise<DriftReport> {
       const text = await readProjectText(root, current);
       if (text !== null) {
         const lines = text.split(/\r?\n/);
-        const holds = ref.line <= lines.length && lineHoldsSymbol(lines[ref.line - 1]!, node.name);
+        const now = lines[ref.line - 1]?.trim();
+        // What the line said when the diagram was drawn. A box is often named in words the code does not use, so a line
+        // without the name is only drift when the line itself changed.
+        const drawn = await lineWhenDrawn(normalizeContextPath(ref.path), ref.line);
+        const holds = now !== undefined && (now === drawn || lineHoldsSymbol(now, node.name));
         if (!holds) {
-          const suggested = nearestHoldingLine(lines, node.name, ref.line);
+          const suggested = nearestSameLine(lines, drawn, ref.line) ?? nearestHoldingLine(lines, node.name, ref.line);
           report.lines.push({ ...entry, path: current, symbol: node.name, suggestedLine: suggested });
           issue = true;
           if (suggested !== null) finalLine = suggested;

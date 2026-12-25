@@ -406,6 +406,8 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
         acceptedAt: appliedAt,
       };
       deps.setAgentChangesets((current) => [...current.filter((item) => item.filePath !== event.filePath), entry]);
+      // Written now, so it no longer waits for a decision.
+      deps.setPendingDiffs((current) => current.filter((item) => item.filePath !== event.filePath));
       deps.patchSession(deps.sessionId, (current) => ({
         ...current,
         filesChanged: Array.from(new Set([...current.filesChanged, event.filePath])),

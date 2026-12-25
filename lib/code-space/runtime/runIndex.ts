@@ -79,6 +79,9 @@ const words = (value: unknown): string | undefined => (typeof value === 'string'
 /** The record's state after one event, from the event's type and typed fields. */
 function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: Record<string, unknown>): Pick<RunIndexRecord, 'state' | 'note'> {
   switch (type) {
+    case 'run.created':
+      // Also a run that waited for a decision on its changes and goes on.
+      return { state: 'working', note: undefined };
     case 'tool.approval.required':
       // An edit proposed in Confirm mode holds nothing up: the run goes on, and says so itself when its changes are ready.
       if (typeof payload.toolCallId !== 'string') return { state: record.state, note: record.note };
@@ -99,6 +102,7 @@ function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: R
       return payload.phase === 'awaiting_clarification' ? { state: 'waiting', note: 'It has a question for you.' } : { state: record.state, note: record.note };
     case 'run.completed': {
       if (payload.phase === 'awaiting_clarification') return { state: 'waiting', note: 'It has a question for you.' };
+      if (payload.status === 'cancelled') return { state: 'stopped', note: undefined };
       if (payload.status === 'awaiting_review') return { state: 'waiting', note: 'Its changes are ready for you to review.' };
       return { state: 'done', note: payload.status === 'verified' ? undefined : words(payload.summary) };
     }
@@ -128,6 +132,13 @@ export class RunRecorder {
       request: request.slice(0, REQUEST_CHARS),
       state: 'working', startedAt: now, updatedAt: now, tokens: 0, turns: 0, pid: process.pid,
     };
+  }
+
+  /** For a run that waited for the person to decide on its changes and now goes on under the same id. */
+  static reopen(record: RunIndexRecord): RunRecorder {
+    const recorder = new RunRecorder({ ...record, request: record.request ?? record.title });
+    Object.assign(recorder.record, record, { endedAt: undefined, pid: process.pid });
+    return recorder;
   }
 
   event(event: AgentEvent): void {

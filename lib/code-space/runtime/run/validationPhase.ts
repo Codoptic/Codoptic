@@ -637,6 +637,8 @@ export async function resumeValidation(
   if (!kept.ok) {
     // The record stays, so the person can still decide; the page keeps its card on this status.
     await streamAnswer(kept.reason, emit, emitRuntime);
+    const diff = await buildAggregatedDiff(root, record.files);
+    emit({ type: 'diff_confirmation_required', runId, sessionId: record.sessionId, awaitingConfirmation: true, filesChanged: record.files.map((file) => file.path), files: diff.files, unifiedDiff: diff.unifiedDiff, isGit: diff.isGit, summary: kept.reason });
     await emitRuntime('run.completed', { status: 'awaiting_review', phase: 'awaiting_diff_confirmation', filesChanged: record.files.map((file) => file.path) });
     return;
   }

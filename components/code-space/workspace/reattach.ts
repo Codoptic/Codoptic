@@ -74,13 +74,28 @@ export function selectAwayRuns(sessions: CodeSpaceAgentSession[], away: AwayRun[
   return sessions.flatMap((session) => {
     if (session.archived || isInFlightSession(session)) return [];
     const latest = latestRunId(session);
-    const run = away.find((item) => item.sessionId === session.id && item.fromRunId === latest);
+    const followed = session.runCursor?.runId === latest ? session.runCursor.sequence : 0;
+    const run = away.find((item) => item.sessionId === session.id && item.fromRunId === latest && (!item.decision || (session.diffConfirmation?.runId === latest && (item.sequence ?? 0) > followed)));
     return run ? [{ session, run }] : [];
   });
 }
 
 /** The conversation with what the person sent from away added, following the run it started. */
 export function withAwayRun(session: CodeSpaceAgentSession, run: AwayRun): CodeSpaceAgentSession {
+  if (run.decision) {
+    // The same run goes on. Kept files leave the waiting list one by one, as the server says they are written.
+    return {
+      ...session,
+      status: 'checking',
+      messages: [...session.messages, { id: `away-${run.runId}-${run.sequence}`, role: 'system', content: run.text, createdAt: run.startedAt, metadata: { notice: true } }],
+      diffConfirmation: undefined,
+      ...(run.decision === 'cancel' ? { pendingPanelDiffs: [] } : {}),
+      connectionLost: undefined,
+      followRunId: run.runId,
+      runCursor: { runId: run.runId, sequence: run.sequence ?? 0 },
+      updatedAt: Date.now(),
+    };
+  }
   if (run.restarted) {
     // The same work goes on: what it has shown so far stays, and the notices that it stopped are no longer true.
     const asked = session.messages.findLastIndex((message) => message.role === 'user');

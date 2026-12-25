@@ -18,7 +18,9 @@ import { askedFor } from '@/lib/code-space/clarificationAnswers';
 import { PageEventLog } from './pageEvents';
 import { storesUnchanged } from './eventStore';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
-import { RunRecorder } from './runIndex';
+import { loadPendingValidation } from './pendingValidation';
+import { PublicError } from './publicErrors';
+import { readRunRecord, RunRecorder } from './runIndex';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
 import { normalizeRuntimeScaleProfile } from './scaleProfile';
@@ -164,15 +166,37 @@ export class AgentRuntime implements RuntimeHost {
   ): Promise<void> {
     // Validation and repair take minutes. The run is registered for that time so Stop and steer reach it; they answered 404 "not
     // active" because only the first phase of a run was registered.
+    const pending = await loadPendingValidation(request.runId).catch(() => null);
+    const known = pending ? await readRunRecord(request.runId, () => true) : null;
+    // Its record goes on too: without this the board kept saying the run was waiting for a decision already made.
+    const recorder = known ? RunRecorder.reopen(known) : null;
+    if (pending) {
+      try {
+        acquireWorkspaceLock(pending.projectRoot, request.runId);
+      } catch {
+        throw new PublicError('Another run is working in this project. Wait for it to finish, then decide on these changes.', 409);
+      }
+    }
     const abort = registerRunAbort(request.runId);
     let sessionId = '';
+    // Kept in the run's log, so a page that follows a decision made on a phone sees what came of it.
+    const pageLog = new PageEventLog((event) => {
+      if (!pending) return;
+      void this.events.append(createAgentEvent({ type: 'page.event', projectId: request.projectName, sessionId: pending.sessionId, runId: request.runId, payload: event })).catch(() => undefined);
+    }, storesUnchanged);
     const tap: AgentRuntimeEmit = async (event) => {
-      if (event.type === 'structured_event' && !sessionId) sessionId = event.event.sessionId ?? '';
+      if (event.type === 'structured_event') {
+        sessionId ||= event.event.sessionId ?? '';
+        if (event.event.type !== 'message.assistant.delta') pageLog.flush();
+        recorder?.event(event.event);
+      } else pageLog.note(event);
       return emit(event);
     };
     try {
       return await resumeValidation(this, request, tap, composeAbortSignals(signal, abort.signal));
     } finally {
+      if (pending) releaseWorkspaceLock(pending.projectRoot, request.runId);
+      await recorder?.close(abort.signal.aborted);
       if (getRunAbortSignal(request.runId) === abort.signal) clearRunAbort(request.runId);
       // A message typed during validation that the repair loop never read is reported, not dropped: the run ends and the queue is cleared.
       const undelivered = takeUndeliveredSteer(request.runId);

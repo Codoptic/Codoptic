@@ -1,4 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { countChanges, unifiedDiff } from '@/lib/code-space/lineDiff';
+import { loadPendingValidation } from '@/lib/code-space/runtime/pendingValidation';
+import { settleReview } from '@/lib/code-space/runtime/settleReview';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { getParkedToolCall, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
@@ -8,12 +11,12 @@ import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { redactSecretText, redactSecretsDeep } from '@/lib/security/secrets';
 import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
-import { readClarificationAnswer } from '@/lib/code-space/clarificationAnswers';
+import { questionLabels, readClarificationAnswer } from '@/lib/code-space/clarificationAnswers';
 import { notifyMac, sendEmail, sendNtfy } from './channels';
-import { mailMessage, ntfyMessage, questionMessage, type AlertMessage } from './message';
+import { brief, mailMessage, ntfyMessage, questionMessage, type AlertMessage } from './message';
 import { NtfyReplies } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
-import { dropReplyCodes, openReplyCode, openReplyCodes, peekReplyCode, readAction, restoreReplyCodes, soleReplyCode, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
+import { dropReplyCodes, openReplyCode, peekReplyCode, readAction, replyCandidates, restoreReplyCodes, soleReplyCode, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
 import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
@@ -44,9 +47,11 @@ interface State {
   latest: Map<string, RunIndexRecord['state']>;
   watcher: ReplyWatcher | null;
   phone: NtfyReplies | null;
+  /** Words sent without saying what they answer, kept until the person picks (askWhich). */
+  held: Map<string, { text: string; until: number }>;
   lastProblem: string | null;
 }
-const state = processShared<State>('alerts.state', () => ({ started: false, tabs: new Set(), timers: new Map(), latest: new Map(), watcher: null, phone: null, lastProblem: null }));
+const state = processShared<State>('alerts.state', () => ({ started: false, tabs: new Set(), timers: new Map(), latest: new Map(), watcher: null, phone: null, held: new Map(), lastProblem: null }));
 
 /** Open pages listen here (app/api/alerts/stream). Returns the function that stops listening. */
 export function addAlertTab(tab: Tab): () => void {
@@ -107,7 +112,7 @@ async function onSignal(signal: RunSignal): Promise<void> {
 
 /** Answered at the desk, or the run ended: codes for its requests stop working. */
 async function settleAlerts(runId: string): Promise<void> {
-  dropReplyCodes((target) => target.runId === runId && target.kind === 'run' && target.toolCallId !== undefined && getParkedToolCall(target.toolCallId) === undefined);
+  dropReplyCodes((target) => target.runId === runId && (target.kind === 'review' || (target.kind === 'run' && target.toolCallId !== undefined && getParkedToolCall(target.toolCallId) === undefined)));
 }
 
 /** One timer per thing to say: a run that flickers between two states says it once. */
@@ -176,6 +181,29 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
     return {
       message: { ...base, headline: 'The model is not answering', body: run.note, choices: [{ label: 'Stop the run', say: 'STOP', tone: 'stop' }], ownWords: 'Codoptic keeps trying. Any other words go to the agent as an instruction.', urgent: false },
       target: live ? { kind: 'run', runId: run.runId } : null,
+    };
+  }
+  const review = saved && run.state === 'waiting' ? await loadPendingValidation(run.runId).catch(() => null) : null;
+  if (review) {
+    const files = review.files.map((file) => {
+      const { additions, deletions } = countChanges(unifiedDiff(file.path, file.beforeContent, file.afterContent));
+      return `${file.path} +${additions} -${deletions}`;
+    });
+    const listed = files.length > 8 ? [...files.slice(0, 7), `and ${files.length - 7} more`] : files;
+    return {
+      message: {
+        ...base,
+        headline: 'Keep these changes?',
+        body: [listed.join('\n'), run.answer && brief(run.answer, 220)].filter(Boolean).join('\n\n'),
+        choices: [
+          { label: 'Keep and check', say: 'KEEP', tone: 'go' },
+          { label: 'Drop them', say: 'UNDO', tone: 'stop' },
+        ],
+        ownWords: 'Or write what to change.',
+        otherwise: 'Nothing is lost if you wait.',
+        urgent: true,
+      },
+      target: { kind: 'review', runId: run.runId, sessionId: run.sessionId, waiting: true },
     };
   }
   const plan = run.state === 'done' && saved?.planPath !== undefined;
@@ -253,22 +281,54 @@ export function phone(): NtfyReplies {
     },
     onReply: async ({ code: named, text }) => {
       const code = named ?? soleReplyCode();
-      if (!code) return tellPhone(named === null && openReplyCodes().length ? 'Nothing was changed. More than one thing is waiting, so use the buttons, or tap the message you want to answer in Codoptic.' : 'Nothing is waiting for that answer.');
+      if (!code) return askWhich(text);
       const target = peekReplyCode(code);
-      const answer = await applyReply({ code, text }).catch((error: unknown) => {
+      const answer = await applyReply({ code, text: heldWords(text) }).catch((error: unknown) => {
         report(error);
         return 'Your answer arrived but could not be applied. Open Codoptic to answer.';
       });
-      await tellPhone(answer ?? 'That was already answered.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined);
+      // Empty: the next question is on its way, and that says it.
+      if (answer === '') return;
+      const run = target && target.kind !== 'test' ? await readRunRecord(target.runId, () => true) : null;
+      await tellPhone(answer ?? 'That was already answered, or its time ran out.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined, run ? `${run.projectName}: ${brief(run.title)}` : undefined);
     },
   }));
 }
 
-/** Says what an answer did. With a sequence it takes the place of the notification that asked. */
-async function tellPhone(text: string, sequence?: string): Promise<void> {
+const HELD_MS = 60 * 60_000;
+const HELD = /^WORDS-([0-9A-F]{8})$/;
+
+/** The words a button stands for, when it was offered by askWhich. */
+function heldWords(text: string): string {
+  const id = HELD.exec(text)?.[1];
+  return (id && state.held.get(id)?.text) || text;
+}
+
+/** Words that could be meant for more than one conversation: the person picks, and nothing has to be written twice. */
+async function askWhich(text: string): Promise<void> {
+  const codes = replyCandidates().slice(0, 3);
+  if (!codes.length || !text.trim()) return tellPhone('Nothing is waiting for that answer.');
+  const now = Date.now();
+  for (const [id, words] of state.held) if (words.until < now) state.held.delete(id);
+  const id = randomBytes(4).toString('hex').toUpperCase();
+  state.held.set(id, { text, until: now + HELD_MS });
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const runs = await Promise.all(codes.map((code) => readRunRecord(peekReplyCode(code)?.runId ?? '', () => true)));
+  const choices = codes.map((code, index) => ({ code, label: runs[index]?.projectName ?? `Conversation ${index + 1}`, about: brief(runs[index]?.title ?? 'No title', 70) }));
+  await sendNtfy(settings, secrets, {
+    title: 'Who is this for?',
+    message: redactSecretText([`“${brief(text, 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label}: ${choice.about}`).join('\n'), 'Nothing has been sent yet.'].join('\n\n')),
+    priority: 4,
+    tags: ['raised_hand'],
+    actions: choices.map((choice, index) => ({ action: 'http' as const, label: `${index + 1}. ${redactSecretText(choice.label)}`.slice(0, 40), url: replyUrl(settings, secrets), method: 'POST' as const, body: `${choice.code} WORDS-${id}`, clear: true as const })),
+  }).catch(report);
+}
+
+/** Says what an answer did, and in which project. With a sequence it takes the place of the notification that asked. */
+async function tellPhone(text: string, sequence?: string, about?: string): Promise<void> {
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
   const [title, ...rest] = text.split(/(?<=\.)\s/);
-  await sendNtfy(settings, secrets, { title: title!.replace(/\.$/, ''), message: rest.join(' ') || 'Codoptic', priority: 2, tags: [] }, sequence).catch(report);
+  await sendNtfy(settings, secrets, { title: title!.replace(/\.$/, ''), message: redactSecretText([rest.join(' '), about].filter(Boolean).join('\n\n')) || 'Codoptic', priority: 2, tags: [] }, sequence).catch(report);
 }
 
 export function watcher(): ReplyWatcher {
@@ -298,8 +358,14 @@ async function confirm(text: string): Promise<void> {
 export async function applyReply(reply: Reply): Promise<string | null> {
   const target = peekReplyCode(reply.code);
   if (!target) return null;
+  // Characters that turn the direction of text around would show other words than were sent.
+  if (reply.text) reply = { ...reply, text: reply.text.replace(/[\u202A-\u202E\u2066-\u2069]/g, '') };
   if (reply.text === null) return 'A reply was ignored. The mail server could not confirm it came from you, so nothing was changed. Answer in Codoptic instead.';
-  if (target.kind === 'question' || target.kind === 'followUp') return continueFrom(reply.code, target, reply.text);
+  if (target.kind === 'review' && reply.text !== null) {
+    const decision = /^(keep( and check)?|yes|approve)[.!]?$/i.test(reply.text.trim()) ? 'confirm' : /^(undo|drop|no|decline)[.!]?$/i.test(reply.text.trim()) ? 'cancel' : null;
+    if (decision) return takeReplyCode(reply.code) ? settleReview(target.sessionId ?? '', target.runId, decision) : null;
+  }
+  if (target.kind === 'question' || target.kind === 'followUp' || target.kind === 'review') return continueFrom(reply.code, target, reply.text);
   const action = readAction(reply.text);
   if (action.type === 'empty') return 'Your reply had no text above the quoted alert, so nothing was changed. Reply to the alert again, or answer in Codoptic.';
   if (action.type === 'unclear') return 'Nothing was changed. Your reply starts with an answer and says more under it, so it is not clear what you want. Reply to the alert again with only APPROVE, DECLINE or STOP, or with only the instruction.';
@@ -320,19 +386,24 @@ async function continueFrom(code: string, target: ReplyTarget, said: string): Pr
   }
   if (readAction(text).type === 'stop') {
     takeReplyCode(code);
+    if (target.kind === 'review') return 'The changes are still waiting for you in Codoptic. Nothing was written.';
     return target.kind === 'question' ? 'The run stays paused. Answer its question in Codoptic when you want it to go on.' : 'The run had already ended, so there was nothing to stop.';
   }
   if (target.kind === 'question') {
     const question = saved.questions.find((item) => item.id === target.questionId);
     const answer = question && readClarificationAnswer(question, text);
-    if (!question || !answer) return question?.allowMultiple ? 'That is not one of the numbers. Reply again with the numbers you want, or write your own answer.' : 'That is not one of the numbers. Reply again with one number, or write your own answer.';
+    if (!question) return 'That question was already answered.';
+    if (!answer) {
+      const most = questionLabels(question).length;
+      return question.allowMultiple ? `The answers are numbered 1 to ${most}. Send the numbers you want, or answer in words.` : `The answers are numbered 1 to ${most}. Send one number, or answer in words.`;
+    }
     if (!takeReplyCode(code)) return null;
     const next = await answerQuestion(sessionId, target.runId, question.id, answer);
     if (!next) return 'That question was already answered.';
     if (nextQuestion(next)) {
       const run = await readRunRecord(target.runId, () => false);
       if (run) await sendAway({ event: 'needsYou', run });
-      return null;
+      return '';
     }
     const result = await continueSession(sessionId, target.runId);
     return result.ok ? 'Answer received. The agent is carrying on.' : `Your answer is saved, but the run did not start. ${result.message}`;

@@ -98,6 +98,15 @@ describe('checkDrift in a git repository', () => {
     expect(report.updates).toEqual([{ nodeName: 'Session', kind: 'set-source', source: 'src/session.ts:4' }]);
   });
 
+  it('does not report a line that never held the name while it is unchanged, and follows it when it moves', async () => {
+    const zones = "export function zoneFor(postcode) {\n  return 'metro';\n}\n";
+    const { root, commit } = track(makeRepo({ 'src/zones.js': zones }));
+    const dsl = '"Delivery areas" [source: "src/zones.js:1"]';
+    expect(await checkDrift({ root, commit, dsl })).toMatchObject({ unchanged: 1, lines: [], updates: [] });
+    writeFiles(root, { 'src/zones.js': `// Postcodes\n\n${zones}` });
+    expect(await checkDrift({ root, commit, dsl })).toMatchObject({ unchanged: 0, lines: [{ suggestedLine: 3 }] });
+  });
+
   it('lists code files in the diagram folders that no node covers, and prepares a request without sending it', async () => {
     const { root, commit } = track(makeRepo({ 'src/session.ts': SESSION, 'src/token.ts': 'export const t = 1;\n', 'src/session.test.ts': 'test\n' }));
     const report = await checkDrift({ root, commit, dsl: 'Session [source: "src/session.ts:2"]' });

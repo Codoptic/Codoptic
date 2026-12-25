@@ -10,11 +10,17 @@ vi.mock('../channels', () => ({
   notifyMac: async (title: string) => void sent.mac.push(title),
 }));
 const started = vi.hoisted(() => [] as Array<{ sessionId: string; apiKey: string; messages: Array<{ role: string; content: string }> }>);
+const settled = vi.hoisted(() => [] as string[]);
 vi.mock('@/lib/code-space/runtime/agentRuntime', () => ({
   AgentRuntime: class {
     async run(request: (typeof started)[number], emit: (event: unknown) => void) {
       started.push(request);
       emit({ type: 'structured_event', event: { type: 'run.created', runId: 'next' } });
+    }
+    async resumeValidation(request: { decision: string }, emit: (event: unknown) => void) {
+      settled.push(request.decision);
+      emit({ type: 'structured_event', event: { type: 'run.created', runId: 'r9', sequence: 7 } });
+      emit(request.decision === 'confirm' ? { type: 'file_applied' } : { type: 'text_delta', delta: 'Dropped the proposed changes.' });
     }
   },
 }));
@@ -22,6 +28,7 @@ vi.mock('../mailbox', () => ({ ReplyWatcher: class { problem = null; wake = asyn
 
 import { getParkedToolCall, parkToolCall, resetPendingApprovals, waitForApproval } from '@/lib/code-space/runtime/pendingToolApproval';
 import { clearRunAbort, registerRunAbort } from '@/lib/code-space/runtime/runAbortRegistry';
+import { savePendingValidation } from '@/lib/code-space/runtime/pendingValidation';
 import { RunRecorder, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { sendRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { clearSteerQueue, peekSteerQueue } from '@/lib/code-space/runtime/steerQueue';
@@ -124,7 +131,7 @@ describe('what is worth an alert', () => {
     const { message, target } = await composeAlert({ event: 'needsYou', run: run({ state: 'waiting' }), call });
     expect(target).toMatchObject({ kind: 'run', toolCallId: 'c1' });
     const mail = mailMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', address: 'box@example.com' });
-    expect(mail.subject).toBe('May the agent do this?: demo [Codoptic AAAA-BBBB-CCCC-DDDD]');
+    expect(mail.subject).toBe('May the agent do this? (demo) [Codoptic AAAA-BBBB-CCCC-DDDD]');
     const phone = ntfyMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', url: 'https://ntfy.test/r' });
     for (const text of [mail.text, mail.html, phone.message]) {
       expect(text).toContain('https://x.test');
@@ -175,13 +182,13 @@ describe('sending', () => {
     expect(sent.ntfy[0]).toMatchObject({ title: 'Question 1 of 2: demo' });
     expect(sent.ntfy[0]!.message).toContain('1. SQLite (suggested)');
     const first = openReplyCodes()[0]!;
-    expect(await applyReply({ code: first, text: '7' })).toMatch(/not one of the numbers/);
+    expect(await applyReply({ code: first, text: '7' })).toMatch(/numbered 1 to 2/);
     expect(openReplyCodes()).toEqual([first]);
     // Which question comes next is read from the run's own record.
     const recorder = new RunRecorder({ runId: 'r1', sessionId: 's', projectRoot: '/p', projectName: 'demo', mode: 'code', request: 'Build it' });
     recorder.record.state = 'waiting';
     await recorder.close(false);
-    expect(await applyReply({ code: first, text: '2' })).toBeNull();
+    expect(await applyReply({ code: first, text: '2' })).toBe('');
     await vi.waitFor(() => expect(sent.ntfy.at(-1)).toMatchObject({ title: 'Question 2 of 2: demo' }));
     expect(started).toHaveLength(0);
     expect(await applyReply({ code: openReplyCodes()[0]!, text: 'Something green' })).toMatch(/carrying on/);
@@ -324,4 +331,43 @@ describe('settings', () => {
     expect(AlertSettingsSchema.safeParse({ email: { to: 'a@b.test\nBcc: x@y.test' } }).success).toBe(false);
     expect((await readAlertSettings()).email.enabled).toBe(false);
   });
+});
+
+describe('proposed changes', () => {
+  const waiting = run({ runId: 'r9', sessionId: 's9', state: 'waiting', projectName: 'shop', answer: 'Adds a floor.' });
+  const propose = async () => {
+    vi.stubEnv('CODE_SPACE_PENDING_VALIDATION_PATH', path.join(dir, 'pending.json'));
+    settled.length = 0;
+    await saveContinuation('r9', AgentRuntimeRequestSchema.parse({ sessionId: 's9', projectRoot: dir, projectName: 'shop', messages: [{ role: 'user', content: 'Add a floor' }], mode: 'code' }));
+    await savePendingValidation({ runId: 'r9', sessionId: 's9', projectRoot: dir, projectName: 'shop', prompt: '', instructionPaths: [], isGit: false, unifiedDiff: '', createdAt: 1, proposed: true, files: [{ path: 'q.js', beforeContent: 'a\n', afterContent: 'b\nc\n', deleted: false, existedBefore: true }] });
+    const { message, target } = await composeAlert({ event: 'needsYou', run: waiting });
+    return { message, code: openReplyCode(target!) };
+  };
+
+  it('are named with their size, and kept or dropped from away', async () => {
+    const { message, code } = await propose();
+    expect(message.body).toContain('q.js +2 -1');
+    expect(message.choices.map((choice) => choice.say)).toEqual(['KEEP', 'UNDO']);
+    expect(await applyReply({ code, text: 'KEEP' })).toMatch(/written/);
+    expect(await applyReply({ code, text: 'KEEP' })).toBeNull();
+    const again = await propose();
+    expect(await applyReply({ code: again.code, text: 'decline' })).toBe('Dropped the proposed changes.');
+    expect(settled).toEqual(['cancel']);
+    await vi.waitFor(async () => expect((await listAwayRuns()).map((item) => [item.runId, item.decision, item.sequence])).toEqual([['r9', 'confirm', 7], ['r9', 'cancel', 7]]));
+  });
+
+  it('take words of the person’s own as the next message, not as a decision', async () => {
+    const { code } = await propose();
+    expect(await applyReply({ code, text: 'Decline because the floor is too high' })).toMatch(/started on it/);
+    expect(settled).toEqual([]);
+    expect(started.at(-1)!.messages.at(-1)!.content).toBe('Decline because the floor is too high');
+  });
+});
+
+it('asks who words without a code are for when they fit two conversations, and never picks the newest', async () => {
+  openReplyCode({ kind: 'followUp', runId: 'a1', sessionId: 'a' });
+  const newest = openReplyCode({ kind: 'followUp', runId: 'a2', sessionId: 'a' });
+  expect(soleReplyCode()).toBe(newest);
+  openReplyCode({ kind: 'followUp', runId: 'b1', sessionId: 'b' });
+  expect(soleReplyCode()).toBeNull();
 });
