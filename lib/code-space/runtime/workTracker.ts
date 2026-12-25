@@ -198,15 +198,16 @@ export class WorkTracker {
     const requirement = s.contract.requirements.find((item) => item.id === id);
     if (!requirement) return { ok: false, error: `No requirement ${id || '(no id)'}. The ids are: ${s.contract.requirements.map((item) => item.id).join(', ') || 'none yet'}.` };
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
-    if (input.status === 'not_applicable') {
-      if (!reason) return { ok: false, error: `${id} needs a reason to be marked not_applicable: say why it does not apply to this change.` };
-      requirement.status = 'not_applicable';
+    if (input.status === 'not_applicable' || input.status === 'unchecked') {
+      const unchecked = input.status === 'unchecked';
+      if (!reason) return { ok: false, error: `${id} needs a reason to be marked ${input.status}: say why ${unchecked ? 'it could not be checked in this run' : 'it does not apply to this change'}.` };
+      requirement.status = input.status;
       requirement.reason = reason;
       requirement.evidence = [];
       this.touch();
-      return { ok: true, message: `${id} marked not applicable: ${reason}` };
+      return { ok: true, message: unchecked ? `${id} marked not checked: ${reason}. The person is told it still needs checking.` : `${id} marked not applicable: ${reason}` };
     }
-    if (input.status !== 'met') return { ok: false, error: `${id}: status must be met or not_applicable.` };
+    if (input.status !== 'met') return { ok: false, error: `${id}: status must be met, unchecked or not_applicable.` };
 
     const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string').map(normalizePath) : [];
     const cutoff = this.cutoffFor(files);
@@ -294,12 +295,13 @@ export class WorkTracker {
     if (!problems.length || this.state.completionHolds >= MAX_COMPLETION_HOLDS) return null;
     this.state.completionHolds += 1;
     this.save();
-    return `Cannot complete yet. These are still open:\n${problems.map((problem) => `- ${problem}`).join('\n')}\nFor each requirement, run the check that proves it, then call mark_requirement with that evidence, or with status not_applicable and a reason. Then call attempt_completion again. After ${MAX_COMPLETION_HOLDS} holds the run finishes as needs review and lists what is still open.`;
+    return `Cannot complete yet. These are still open:\n${problems.map((problem) => `- ${problem}`).join('\n')}\nFor each requirement, run the check that proves it, then call mark_requirement with that evidence, or with status unchecked (it applies, but this run cannot check it) or not_applicable, and a reason. Then call attempt_completion again. After ${MAX_COMPLETION_HOLDS} holds the run finishes as needs review and lists what is still open.`;
   }
 
   /** What the run finishes with open: shown to the person as blockers, so the verdict is needs_review. */
   blockers(): string[] {
-    return this.problems().map((problem) => `Still open at completion: ${problem}`);
+    const unchecked = this.state.contract.requirements.filter((item) => item.status === 'unchecked').map((item) => `Not checked: ${item.text}${item.reason ? ` (${item.reason})` : ''}`);
+    return [...this.problems().map((problem) => `Still open at completion: ${problem}`), ...unchecked];
   }
 
   /** Text added to the completion summary, so the person sees why a bug was not reproduced first. */

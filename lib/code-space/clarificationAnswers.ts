@@ -1,4 +1,5 @@
 import type { CodeSpaceClarifyingQuestion } from './core';
+import { extractBuildPlanPath } from './planBuild';
 
 const HEADING = 'Plan clarification answers:';
 
@@ -8,10 +9,10 @@ export function formatClarificationAnswers(questions: CodeSpaceClarifyingQuestio
   return [HEADING, '', ...lines].join('\n');
 }
 
-/** What the person wants done: their latest message, looking past ones that only answer the agent's questions. */
+/** What the person wants done: their latest message, looking past ones that only answer the agent's questions or say to build its plan. */
 export function askedFor(messages: ReadonlyArray<{ role: string; content: string }>): string {
   const said = messages.filter((message) => message.role === 'user').map((message) => message.content);
-  return said.findLast((text) => !text.startsWith(HEADING)) ?? said.at(-1) ?? '';
+  return said.findLast((text) => !text.startsWith(HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
 }
 
 /** The same message as a person reads it: each question, then what they chose. Any other text is returned as it is. */

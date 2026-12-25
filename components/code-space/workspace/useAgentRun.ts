@@ -523,7 +523,7 @@ export function useAgentRun(params: UseAgentRunParams) {
       setReattachedSessionIds((current) => (current.includes(session.id) ? current : [...current, session.id]));
 
       const project = p.getProject(session.projectId);
-      const deps = buildEventDeps({ sessionId: session.id, buildPlanPath: null, project, lifecycle, reattached: true });
+      const deps = buildEventDeps({ sessionId: session.id, buildPlanPath: extractBuildPlanPath(session.messages.findLast((message) => message.role === 'user' && !message.metadata?.steered)?.content ?? ''), project, lifecycle, reattached: true });
       const state = createRunEventState(deps);
       void executeRunStream({
         lifecycle,

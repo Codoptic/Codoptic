@@ -143,7 +143,8 @@ export interface PlanRequirement {
   text: string;
   /** From the plan's Acceptance section, or declared by the model with declare_work when the plan has none. */
   source: 'plan_acceptance' | 'declared';
-  status: 'open' | 'met' | 'not_applicable';
+  /** unchecked: it applies, and this run had no way to check it. Shown as such, never as done. */
+  status: 'open' | 'met' | 'unchecked' | 'not_applicable';
   /** Why it is not applicable, in words for the person. */
   reason?: string;
   evidence: RequirementEvidence[];

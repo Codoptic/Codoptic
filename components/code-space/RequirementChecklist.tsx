@@ -1,12 +1,13 @@
 'use client';
 
-import { Circle, CircleCheck, CircleMinus, ListChecks, type LucideIcon } from 'lucide-react';
+import { Circle, CircleCheck, CircleHelp, CircleMinus, ListChecks, type LucideIcon } from 'lucide-react';
 import type { ImplementationContract, PlanRequirement } from '@/lib/code-space/core';
 import { RunFold } from './RunFold';
 
 const STATUS: Record<PlanRequirement['status'], { word: string; icon: LucideIcon; tone: string }> = {
   open: { word: 'Not shown yet', icon: Circle, tone: 'text-ink-400' },
   met: { word: 'Shown to work', icon: CircleCheck, tone: 'text-accent-cool' },
+  unchecked: { word: 'Not checked', icon: CircleHelp, tone: 'text-warn' },
   not_applicable: { word: 'Does not apply', icon: CircleMinus, tone: 'text-ink-400' },
 };
 
@@ -15,10 +16,13 @@ export function RequirementChecklist({ contract }: { contract?: ImplementationCo
   // Conversations saved before requirements were tracked have none of these states, and nothing true can be said about them.
   const requirements = (contract?.requirements ?? []).filter((item) => item.status in STATUS);
   if (!requirements.length) return null;
-  const done = requirements.filter((item) => item.status !== 'open').length;
-  const next = requirements.find((item) => item.status === 'open');
+  const applies = requirements.filter((item) => item.status !== 'not_applicable');
+  const met = applies.filter((item) => item.status === 'met').length;
+  const next = applies.find((item) => item.status === 'open');
+  const unchecked = applies.filter((item) => item.status === 'unchecked').length;
+  const note = next ? `Next: ${next.text}` : unchecked ? `${unchecked} not checked in this run` : applies.length ? 'All shown to work' : 'None apply to this change';
   return (
-    <RunFold icon={ListChecks} tone={next ? 'text-accent' : 'text-accent-cool'} title={`${done} of ${requirements.length} requirements`} note={next ? `Next: ${next.text}` : 'All shown to work'}>
+    <RunFold icon={ListChecks} tone={next ? 'text-accent' : unchecked ? 'text-warn' : 'text-accent-cool'} title={applies.length ? `${met} of ${applies.length} requirements shown to work` : 'Requirements'} note={met === applies.length && applies.length ? undefined : note}>
       <ul>
         {requirements.map((item) => {
           const { word, icon: Icon, tone } = STATUS[item.status];

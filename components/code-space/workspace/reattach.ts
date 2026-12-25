@@ -1,3 +1,4 @@
+import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import type { AwayRun } from '@/lib/code-space/client/runRequests';
 import type { CodeSpaceAgentSession } from '@/lib/code-space/core';
 import { IN_FLIGHT_SESSION_STATUSES } from './agentEvents';
@@ -90,6 +91,7 @@ export function withAwayRun(session: CodeSpaceAgentSession, run: AwayRun): CodeS
     runFeed: [],
     coverageLedger: undefined,
     runInfo: undefined,
+    planMarkdown: session.planMarkdown && extractBuildPlanPath(run.text) === session.planMarkdown.filePath ? { ...session.planMarkdown, buildStatus: 'running' } : session.planMarkdown,
     connectionLost: undefined,
     runtimePhase: undefined,
     followRunId: run.runId,
