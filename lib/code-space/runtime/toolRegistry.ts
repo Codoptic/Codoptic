@@ -418,7 +418,22 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'job_output',
       description: 'Read new output from a background job started with run_command background:true, and whether it is still running.',
-      inputSchema: objectSchema({ jobId: { type: 'string' }, filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' } }, ['jobId']),
+      inputSchema: objectSchema({
+        jobId: { type: 'string' },
+        filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' },
+        wait: { type: 'boolean', description: 'Wait for new output or for the job to end, up to timeoutMs, before reading.' },
+        timeoutMs: { type: 'number', description: 'With wait: how long to wait. Default 60000, max 600000.' },
+      }, ['jobId']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      timeoutMs: 610_000,
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'job_list',
+      description: 'List the background jobs this run started, with whether each is running or how it ended.',
+      inputSchema: objectSchema({}, []),
       riskLevel: 'safe',
       permission: 'auto',
       timeoutMs: 10_000,

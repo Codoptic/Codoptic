@@ -45,6 +45,7 @@ import { createDirectory, createFiles, editFile, mayHandToWriters, restoreCheckp
 import {
   runCommand,
   jobOutput,
+  jobList,
   jobKill,
   terminalClose,
   terminalRead,
@@ -144,7 +145,7 @@ export function unknownToolMessage(name: string, known: readonly string[] = []):
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools', 'run_script']);
+const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'job_list', 'load_tools', 'run_script']);
 
 const MAX_PATHS_PER_READ = 8;
 const MIN_SHARED_READ = 16_000;
@@ -355,6 +356,8 @@ export class ToolExecutor implements ToolHost {
           return await createDirectory(this, call, ctx);
         case 'job_output':
           return await jobOutput(this, call, ctx);
+        case 'job_list':
+          return await jobList(this, call, ctx);
         case 'job_kill':
           return await jobKill(this, call, ctx);
         case 'run_command':

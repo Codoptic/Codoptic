@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
 import { processShared } from '@/lib/processShared';
+import { EventEmitter } from 'node:events';
 
 export interface BackgroundJob {
   jobId: string;
@@ -13,6 +14,8 @@ export interface BackgroundJob {
   /** The server process that started the job. Several servers can share one state folder. */
   serverPid?: number;
   command: string;
+  /** The run that started the job; a job is listed and stopped by its own run only. */
+  runId?: string;
   startedAt: number;
   output: string;
   /** Characters ever appended; output keeps only the tail, so readers track position against this. */
@@ -24,6 +27,9 @@ export interface BackgroundJob {
 }
 
 const jobs = processShared('backgroundJobs.jobs', () => new Map<string, BackgroundJob>());
+/** Fires with a job's id when its output grows or it finishes, so a reader can wait instead of polling. */
+const jobEvents = new EventEmitter();
+jobEvents.setMaxListeners(0);
 
 /** Finished jobs are kept this long (and at most this many), so a long session does not hold every job's output forever. */
 const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;
@@ -150,11 +156,12 @@ export function resetBackgroundJobs(): void {
   jobs.clear();
 }
 
-export function startBackgroundJob(command: string, pid?: number): BackgroundJob {
+export function startBackgroundJob(command: string, pid?: number, runId?: string): BackgroundJob {
   const job: BackgroundJob = {
     jobId: `job:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
     pid,
     command,
+    runId,
     serverPid: process.pid,
     startedAt: Date.now(),
     output: '',
@@ -171,6 +178,7 @@ export function appendJobOutput(jobId: string, chunk: string): BackgroundJob | u
   if (!job) return undefined;
   job.totalChars = (job.totalChars ?? job.output.length) + chunk.length;
   job.output = `${job.output}${chunk}`.slice(-64_000);
+  jobEvents.emit(jobId);
   return job;
 }
 
@@ -180,6 +188,7 @@ export function completeJob(jobId: string): BackgroundJob | undefined {
   job.done = true;
   job.finishedAt = Date.now();
   persistJobs();
+  jobEvents.emit(jobId);
   return job;
 }
 
@@ -190,4 +199,38 @@ export function matchNotifyPattern(output: string, pattern?: string): boolean {
 
 export function getBackgroundJob(jobId: string): BackgroundJob | undefined {
   return jobs.get(jobId);
+}
+
+/** The jobs one run started, newest first. */
+export function backgroundJobsOfRun(runId: string): BackgroundJob[] {
+  return [...jobs.values()].filter((job) => job.runId === runId).sort((a, b) => b.startedAt - a.startedAt);
+}
+
+/**
+ * Resolves when the job gets output past `sinceChars`, finishes, or `timeoutMs` passes, whichever is first. A job that
+ * already has such output (or is done) resolves at once, so no output is missed between two reads.
+ */
+export function waitForJob(jobId: string, sinceChars: number, timeoutMs: number, signal?: AbortSignal): Promise<'output' | 'done' | 'timeout' | 'stopped'> {
+  const job = jobs.get(jobId);
+  if (!job) return Promise.resolve('done');
+  if (job.done) return Promise.resolve('done');
+  if ((job.totalChars ?? job.output.length) > sinceChars) return Promise.resolve('output');
+  if (signal?.aborted) return Promise.resolve('stopped');
+  return new Promise((resolve) => {
+    const settle = (outcome: 'output' | 'done' | 'timeout' | 'stopped') => {
+      clearTimeout(timer);
+      jobEvents.off(jobId, onEvent);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(outcome);
+    };
+    const onEvent = () => {
+      const current = jobs.get(jobId);
+      if (!current || current.done) settle('done');
+      else if ((current.totalChars ?? current.output.length) > sinceChars) settle('output');
+    };
+    const onAbort = () => settle('stopped');
+    const timer = setTimeout(() => settle('timeout'), timeoutMs);
+    jobEvents.on(jobId, onEvent);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }

@@ -11,6 +11,8 @@ export interface TerminalRunResult {
   status: 'passed' | 'failed' | 'skipped';
   output: string;
   durationMs: number;
+  /** Set only when the command was handed over at its time limit (detachOnTimeout). Its status is not final: its end comes to onFinish. */
+  detached?: true;
   /** Process exit code when it ran to completion; null when killed by a signal or never started. */
   exitCode?: number | null;
   timedOut?: boolean;
@@ -81,7 +83,21 @@ export class TerminalRunner {
     root: string,
     onChunk?: (chunk: TerminalChunk) => void | Promise<void>,
     signal?: AbortSignal,
-    options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; tempDir?: string; onSpawn?: (pid: number) => void } = {},
+    options: {
+      allowRisky?: boolean;
+      sandbox?: boolean;
+      protectProject?: boolean;
+      readOnlyProject?: boolean;
+      offline?: boolean;
+      tempDir?: string;
+      onSpawn?: (pid: number) => void;
+      /**
+       * At its time limit the command is not killed: the call returns with status 'running' and the process keeps going
+       * under the same sandbox and approval, and onDetach receives its output so far. Its later output goes to whatever
+       * the caller routes, and onFinish gets the final result. The process still ends at maxTotalMs from its start.
+       */
+      detachOnTimeout?: { maxTotalMs: number; onDetach: (outputSoFar: string) => void; onFinish: (result: TerminalRunResult) => void };
+    } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
     const displayCommand = command.display ?? formatCommand(command);
@@ -126,6 +142,7 @@ export class TerminalRunner {
     const maxBuffer = 1024 * 1024 * 12;
     let collectedBytes = 0;
     let timedOut = false;
+    let detached = false;
 
     const appendOutput = async (stream: 'stdout' | 'stderr', value: Buffer | string) => {
       const text = redactTerminalOutput(String(value));
@@ -157,13 +174,32 @@ export class TerminalRunner {
         escalation.unref?.();
       };
 
-      const timeout = setTimeout(() => {
+      const kill = () => {
         timedOut = true;
         terminate();
+      };
+      let limit: NodeJS.Timeout | undefined = setTimeout(() => {
+        const detach = options.detachOnTimeout;
+        if (!detach) return kill();
+        // Still running at the limit: hand it over, and keep the process alive until its own maximum.
+        detached = true;
+        const outputSoFar = redactTerminalOutput(stripAnsi(outputParts.join('')).trim());
+        detach.onDetach(outputSoFar);
+        resolve({ command: displayCommand, status: 'skipped', output: outputSoFar, durationMs: Date.now() - startedAt, detached: true });
+        limit = setTimeout(kill, Math.max(0, detach.maxTotalMs - (Date.now() - startedAt)));
+        limit.unref?.();
       }, timeoutMs);
+      const clearLimit = () => {
+        if (limit) clearTimeout(limit);
+      };
 
       const abort = () => {
         terminate();
+      };
+      // A result for a call that already returned goes to the job, not to resolve.
+      const deliver = (result: TerminalRunResult) => {
+        if (detached && options.detachOnTimeout) options.detachOnTimeout.onFinish(result);
+        else resolve(result);
       };
       signal?.addEventListener('abort', abort, { once: true });
 
@@ -191,7 +227,7 @@ export class TerminalRunner {
       const finish = (code: number | null, orphaned: boolean) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timeout);
+        clearLimit();
         if (orphanTimer) clearTimeout(orphanTimer);
         // The SIGKILL escalation stays armed after the shell exits: a descendant in the same group that ignores
         // SIGTERM would otherwise survive (audit TM-13). killTree on an empty group is a no-op.
@@ -211,7 +247,7 @@ export class TerminalRunner {
         const output = redactTerminalOutput(
           `${body}${timeoutMessage}${cancelledMessage}${orphanMessage}${clippedMessage}`.trim() || (signal?.aborted ? 'Command cancelled (the run was stopped).' : command.reason),
         );
-        resolve({
+        deliver({
           command: displayCommand,
           status: signal?.aborted ? 'skipped' : code === 0 && !timedOut ? 'passed' : 'failed',
           output,
@@ -232,11 +268,11 @@ export class TerminalRunner {
       child.on('error', (error) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timeout);
+        clearLimit();
         if (escalation) clearTimeout(escalation);
         signal?.removeEventListener('abort', abort);
         const output = redactTerminalOutput([...outputParts, error.message].filter(Boolean).join('\n').trim() || command.reason);
-        resolve({
+        deliver({
           command: displayCommand,
           status: signal?.aborted ? 'skipped' : 'failed',
           output,

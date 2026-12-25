@@ -343,7 +343,21 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'job_output',
     description: 'Read new output from a background job started with run_command background:true, and whether it is still running.',
-    inputSchema: { type: 'object', properties: { jobId: { type: 'string' }, filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' } }, required: ['jobId'] },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        jobId: { type: 'string' },
+        filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' },
+        wait: { type: 'boolean', description: 'Wait for new output or for the job to end, up to timeoutMs, before reading. Use it instead of reading again and again.' },
+        timeoutMs: { type: 'number', description: 'With wait: how long to wait. Default 60000, max 600000.' },
+      },
+      required: ['jobId'],
+    },
+  },
+  {
+    name: 'job_list',
+    description: 'List the background jobs this run started, with whether each is running or how it ended. A command that ran past its time limit is listed here too.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'job_kill',
@@ -745,6 +759,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'create_files',
   'run_command',
   'job_output',
+  'job_list',
   'job_kill',
   'run_validation_matrix',
   'todo_write',
