@@ -20,7 +20,10 @@ export function pickNextApprovalId(approvals: PendingToolApproval[], resolvedId:
   return approvals[index + 1]?.toolCallId ?? approvals[index - 1]?.toolCallId ?? null;
 }
 
-async function sendDecision(toolCallId: string, decision: Decision, signal?: AbortSignal): Promise<void> {
+/** Longest reason a person can give for a rejection; the agent reads it word for word. */
+const REJECTION_REASON_MAX = 500;
+
+async function sendDecision(toolCallId: string, decision: Decision, signal?: AbortSignal, reason?: string): Promise<void> {
   const id = encodeURIComponent(toolCallId);
   const res =
     decision === 'reject'
@@ -28,7 +31,8 @@ async function sendDecision(toolCallId: string, decision: Decision, signal?: Abo
           signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reason: 'Rejected in Code Space' }),
+          // Only what the person typed: a rejection without a reason says nothing to the agent beyond that it was declined.
+          body: JSON.stringify(reason?.trim() ? { reason: reason.trim() } : {}),
         })
       : await fetchWithTimeout(`/api/code-space/tool-calls/${id}/approve`, {
           signal,
@@ -54,6 +58,8 @@ async function sendDecision(toolCallId: string, decision: Decision, signal?: Abo
 export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The reason a person has started typing for each card's rejection, by tool call. */
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   const pendingFocusRef = useRef<{ resolvedId: string; nextId: string | null } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -81,7 +87,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
 
   if (!approvals.length) return null;
 
-  const decide = async (toolCallId: string, decision: Decision) => {
+  const decide = async (toolCallId: string, decision: Decision, reason?: string) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     armedRef.current = false;
@@ -90,7 +96,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      await sendDecision(toolCallId, decision, controller.signal);
+      await sendDecision(toolCallId, decision, controller.signal, reason);
       pendingFocusRef.current = { resolvedId: toolCallId, nextId: pickNextApprovalId(approvals, toolCallId) };
       onResolved(toolCallId);
     } catch (err) {
@@ -139,7 +145,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 event.preventDefault();
                 // A repeat from a held key, or a press before the last decision's key was released, does nothing.
                 if (event.repeat || !armedRef.current || inFlightRef.current) return;
-                void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject');
+                void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject', reasons[item.toolCallId]);
               }}
               className="flex flex-col gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
@@ -213,10 +219,19 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                     Always allow in this project
                   </button>
                 ) : null}
+                <input
+                  type="text"
+                  value={reasons[item.toolCallId] ?? ''}
+                  onChange={(event) => setReasons((current) => ({ ...current, [item.toolCallId]: event.target.value.slice(0, REJECTION_REASON_MAX) }))}
+                  disabled={disabled}
+                  aria-label={`Why you are rejecting ${item.tool} (optional)`}
+                  placeholder="Why not? Optional: the agent reads it"
+                  className="min-w-[12rem] flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-[13px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+                />
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => void decide(item.toolCallId, 'reject')}
+                  onClick={() => void decide(item.toolCallId, 'reject', reasons[item.toolCallId])}
                   className="rounded border border-ink-700 px-2.5 py-1 text-xs text-danger hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                 >
                   Reject

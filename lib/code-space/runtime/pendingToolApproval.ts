@@ -265,6 +265,20 @@ export function waitForApproval(
  * Deliver a human decision. Returns true when a waiting call resumed now, or when the call is
  * parked and the decision was buffered for the waiter that is about to register.
  */
+/** Why a person rejected a call, as they wrote it; the refused tool result carries it to the model. */
+const rejectionReasons = new Map<string, string>();
+
+export function recordRejectionReason(toolCallId: string, reason: string): void {
+  rejectionReasons.set(toolCallId, reason);
+}
+
+/** Takes the reason once: it is given to the model with the refusal, then forgotten. */
+export function takeRejectionReason(toolCallId: string): string | undefined {
+  const reason = rejectionReasons.get(toolCallId);
+  rejectionReasons.delete(toolCallId);
+  return reason;
+}
+
 export function resolveApproval(toolCallId: string, decision: ApprovalDecision): boolean {
   const waiter = waiters.get(toolCallId);
   if (waiter) {
@@ -287,4 +301,5 @@ export function resetPendingApprovals(): void {
   waiters.clear();
   sessionApprovals.clear();
   claimed.clear();
+  rejectionReasons.clear();
 }

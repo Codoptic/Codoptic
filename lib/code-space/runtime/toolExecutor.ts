@@ -516,7 +516,7 @@ export class ToolExecutor implements ToolHost {
     name: string,
     reason: string,
   ): Promise<ToolExecutionResult | null> {
-    const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, waitForApproval } =
+    const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
     if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
@@ -572,8 +572,14 @@ export class ToolExecutor implements ToolHost {
         recoverable: true,
       };
     }
-    if (verdict !== 'approved')
-      return { refused: 'rejected', content: `User rejected ${name}.`, isError: true, recoverable: true };
+    if (verdict !== 'approved') {
+      // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
+      const reason = takeRejectionReason(call.id);
+      const content = reason
+        ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, change approach, or ask before trying it again.`
+        : `User rejected ${name}. This is their decision, not a tool failure: change approach or ask before trying it again.`;
+      return { refused: 'rejected', content, isError: true, recoverable: true };
+    }
     // Stopped between the answer and the run: the tool does not start (QA P-2).
     if (ctx.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     return null;
