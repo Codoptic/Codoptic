@@ -178,6 +178,11 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   </details>
                 ))}
                 <p className="mt-1 text-[13px] text-ink-400">{item.reason}</p>
+                {item.expiresAt ? (
+                  <p className="mt-1 text-[13px] text-warn">
+                    Declined automatically at {new Date(item.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} if you have not answered. The run then carries on without it.
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
                 <button

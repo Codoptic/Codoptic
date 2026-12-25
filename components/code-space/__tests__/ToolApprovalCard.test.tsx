@@ -196,3 +196,10 @@ describe('ToolApprovalCard shows what will run (audit API-H2)', () => {
     await act(async () => finish({ ok: true, json: async () => ({}) }));
   });
 });
+
+describe('when the request declines itself', () => {
+  it('says so only when there is a time limit', () => {
+    mount([{ ...approval('a'), expiresAt: Date.now() + 600_000 }, approval('b')], () => {});
+    expect(container!.textContent!.match(/Declined automatically at/g)).toHaveLength(1);
+  });
+});

@@ -1,5 +1,4 @@
 export * from './checkpointManager';
-export * from './contextEngine';
 export * from './contextGraphEngine';
 export * from './contextLedger';
 export * from './contextLedgerStore';
@@ -34,7 +33,6 @@ export * from './subagentGovernor';
 export * from './terminalPolicy';
 export * from './terminalRunner';
 export * from './toolRegistry';
-export * from './validationManager';
 export * from './validationRunner';
 export * from './workGraphStore';
 export * from './workGraphPolicy';
