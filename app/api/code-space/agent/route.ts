@@ -18,11 +18,13 @@ import { buildPlanImplementationPrompt, extractBuildPlanPath } from '@/lib/code-
 import { createSafeSseWriter, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from '@/lib/code-space/runtime/safeSseWriter';
 import { redactSecretText } from '@/lib/security/secrets';
 import { redactOutgoing } from '@/lib/code-space/runtime/redactOutgoing';
+import { appendDiagramsToMessages, splitAttachments } from '@/lib/code-space/mentions/diagramMentions';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export { buildPlanImplementationPrompt, extractBuildPlanPath };
 
 export const runtime = 'nodejs';
+
 
 const BodySchema = AgentRuntimeRequestSchema.extend({
   enableThinking: z.boolean().optional(),
@@ -121,7 +123,15 @@ export async function POST(req: NextRequest) {
   const autonomy = clampAutonomy(body.data.autonomy);
   const scale = clampScaleProfile(body.data.scaleProfile);
   const clampNote = autonomy.clamped || scale.clamped ? `This server limits autonomy to "${autonomy.ceiling}", so the requested level was lowered.` : null;
-  const runRequest = { ...body.data, autonomy: autonomy.value, scaleProfile: scale.value };
+  // Diagram attachments travel in the prompt as data; file and folder paths go to the context engine.
+  const split = splitAttachments(body.data.attachments);
+  const runRequest = {
+    ...body.data,
+    messages: appendDiagramsToMessages(body.data.messages, split.diagrams),
+    attachments: split.paths,
+    autonomy: autonomy.value,
+    scaleProfile: scale.value,
+  };
 
   const agentRuntime = new AgentRuntime();
   const stream = new ReadableStream<Uint8Array>({

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { DIAGRAM_ATTACHMENT_MAX_CHARS } from '@/lib/code-space/mentions/diagramMentions';
 
 /** Upper bound on one run's tool calls (audit API-6): a larger budget is refused, not clamped. */
 export const MAX_TOOL_BUDGET = 200;
@@ -25,11 +26,19 @@ export const RuntimeMessageSchema = z.object({
   content: z.string(),
 });
 
-export const RuntimeAttachmentSchema = z.object({
-  kind: z.enum(['file', 'folder']),
-  relativePath: z.string().min(1),
-  displayName: z.string().min(1).optional(),
-});
+/** A file or folder the user mentioned, or a saved diagram's DSL text (marked as data in the prompt). */
+export const RuntimeAttachmentSchema = z.union([
+  z.object({
+    kind: z.enum(['file', 'folder']),
+    relativePath: z.string().min(1),
+    displayName: z.string().min(1).optional(),
+  }),
+  z.object({
+    kind: z.literal('diagram'),
+    displayName: z.string().min(1).max(120),
+    dsl: z.string().min(1).max(DIAGRAM_ATTACHMENT_MAX_CHARS),
+  }),
+]);
 
 export const AgentRuntimeRequestSchema = z.object({
   sessionId: z.string(),

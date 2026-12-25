@@ -26,6 +26,8 @@ import type { FileMentionIndex } from '@/lib/code-space/mentions/index';
 import { queryMentionSuggestions } from '@/lib/code-space/mentions/query';
 import type { MentionSuggestion, SelectedMention } from '@/lib/code-space/mentions/types';
 import type { MentionIndexStatus } from '@/lib/code-space/mentions/useMentionIndex';
+import { diagramsForProject, suggestSavedDiagrams } from '@/lib/code-space/mentions/diagramMentions';
+import { readSavedDiagramRefs } from '@/lib/code-space/mentions/savedDiagrams';
 import { MentionSuggestor } from './mentions/MentionSuggestor';
 import {
   createMentionChipNode,
@@ -51,6 +53,8 @@ export interface FileMentionInputProps {
   openFiles?: ReadonlyArray<string>;
   recentFiles?: ReadonlyArray<string>;
   currentEditorFilePath?: string;
+  /** The project's root. Its saved diagrams are offered in the `@` list. */
+  projectRoot?: string;
   disabled?: boolean;
   placeholder?: string;
 }
@@ -65,7 +69,7 @@ function readMentionDisplayName(el: HTMLElement, fallback: string): string {
 }
 
 function serializeMentionChip(el: HTMLElement): string {
-  const type = (el.getAttribute('data-mention-type') as 'file' | 'folder') ?? 'file';
+  const type = (el.getAttribute('data-mention-type') as SelectedMention['type']) ?? 'file';
   const relativePath = el.getAttribute('data-mention-path') ?? '';
   const basename = el.getAttribute('data-mention-name') ?? el.textContent ?? '';
   const displayName = readMentionDisplayName(el, type === 'folder' ? `${basename}/` : basename);
@@ -94,7 +98,7 @@ function serializeNode(node: Node, mentions: SelectedMention[] | null = null): s
   const el = node as HTMLElement;
   if (el.getAttribute && el.getAttribute('data-mention-chip') === 'true') {
     if (mentions) {
-      const type = (el.getAttribute('data-mention-type') as 'file' | 'folder') ?? 'file';
+      const type = (el.getAttribute('data-mention-type') as SelectedMention['type']) ?? 'file';
       const relativePath = el.getAttribute('data-mention-path') ?? '';
       const basename = el.getAttribute('data-mention-name') ?? el.textContent ?? '';
       const displayName = readMentionDisplayName(el, type === 'folder' ? `${basename}/` : basename);
@@ -197,6 +201,7 @@ export function FileMentionInput({
   openFiles,
   recentFiles,
   currentEditorFilePath,
+  projectRoot,
   disabled = false,
   placeholder = 'Describe a task...',
 }: FileMentionInputProps) {
@@ -238,14 +243,16 @@ export function FileMentionInput({
       return;
     }
     setActiveToken(detected);
-    const next = queryMentionSuggestions(mentionIndex, {
+    // Saved diagrams of this project get a few slots; files keep the rest.
+    const diagrams = projectRoot ? suggestSavedDiagrams(diagramsForProject(readSavedDiagramRefs(), projectRoot), detected.rawToken) : [];
+    const files = queryMentionSuggestions(mentionIndex, {
       rawToken: detected.rawToken,
       openFiles: openFilesMemo,
       recentFiles: recentFilesMemo,
       currentEditorFilePath,
-      maxResults: MAX_SUGGESTIONS,
+      maxResults: MAX_SUGGESTIONS - diagrams.length,
     });
-    setSuggestions(next);
+    setSuggestions([...files, ...diagrams]);
     setActiveIndex(0);
     // Caret position for the popover anchor.
     try {
@@ -255,7 +262,7 @@ export function FileMentionInput({
       setAnchorRect(null);
     }
     if (containerRef.current) setContainerRect(containerRef.current.getBoundingClientRect());
-  }, [mentionIndex, openFilesMemo, recentFilesMemo, currentEditorFilePath]);
+  }, [mentionIndex, openFilesMemo, recentFilesMemo, currentEditorFilePath, projectRoot]);
 
   // External resets: clear the DOM only when the parent transitions `value` from non-empty back
   // to '' (the post-submit clear pattern). A render where `value` stays '' should NOT clear

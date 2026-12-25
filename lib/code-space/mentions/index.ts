@@ -38,7 +38,8 @@ export function normalizeMentionPath(input: string): string | null {
 }
 
 function makeEntry(
-  type: MentionEntryType,
+  // Index entries are only files and folders; saved diagrams are offered separately (diagramMentions.ts).
+  type: Exclude<MentionEntryType, 'diagram'>,
   relativePath: string,
   size?: number,
   mtime?: number,
