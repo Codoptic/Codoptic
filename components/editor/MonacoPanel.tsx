@@ -4,6 +4,8 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import '@/lib/util/monacoLoader';
 import type * as Monaco from 'monaco-editor';
+import { AlertTriangle, Braces, Code2, WandSparkles } from 'lucide-react';
+import { Segmented } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { readUiPreference, writeUiPreference, type PersistedEditorTab } from '@/lib/state/uiPreferences';
 import { registerDslLanguage } from './dslLanguage';
@@ -104,22 +106,21 @@ export function MonacoPanel() {
   }, [diagnostics]);
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center border-b border-ink-700 bg-ink-850 text-xs">
-        {(['dsl', 'ir', 'diagnostics', 'fix'] as Tab[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => selectTab(t)}
-            className={`px-3 py-2 transition-colors ${
-              tab === t ? 'border-b-2 border-accent text-ink-100' : 'text-ink-400 hover:text-ink-200'
-            }`}
-          >
-            {t === 'dsl' ? 'DSL' : t === 'ir' ? 'JSON IR' : t === 'diagnostics' ? 'Diagnostics' : 'Fix'}
-            {t === 'diagnostics' && diagnostics.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-coral/20 px-1.5 text-coral text-[13px]">{diagnostics.length}</span>
-            )}
-          </button>
-        ))}
+    <div className="flex h-full min-w-0 flex-col">
+      <div className="shrink-0 border-b border-ink-700 bg-ink-850 p-2">
+        <Segmented
+          as="tabs"
+          label="Code views"
+          value={tab}
+          onChange={selectTab}
+          className="overflow-x-auto"
+          options={[
+            { id: 'dsl', label: 'Code', icon: Code2 },
+            { id: 'ir', label: 'JSON IR', icon: Braces },
+            { id: 'diagnostics', label: 'Problems', icon: AlertTriangle, count: diagnostics.length },
+            { id: 'fix', label: 'Fix', icon: WandSparkles },
+          ]}
+        />
       </div>
       <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
         {tab === 'dsl' && (
@@ -163,15 +164,15 @@ export function MonacoPanel() {
           />
         )}
         {tab === 'diagnostics' && (
-          <div className="h-full overflow-y-auto bg-ink-950 p-3 font-mono text-xs">
+          <div className="h-full overflow-y-auto bg-ink-950 p-3 text-[13px]">
             {diagnostics.length === 0 ? (
-              <div className="text-ink-500">No diagnostics.</div>
+              <div className="text-ink-400">No problems. The code has no errors or warnings. Problems show here with their line numbers as you type.</div>
             ) : (
               <ul className="space-y-1.5">
                 {diagnostics.map((d, i) => (
                   <li
                     key={i}
-                    className={`flex items-start gap-2 rounded border px-2 py-1.5 ${
+                    className={`flex items-start gap-2 rounded-md border px-2.5 py-2 ${
                       d.severity === 'error'
                         ? 'border-danger/40 bg-danger/10 text-danger'
                         : d.severity === 'warning'
@@ -179,9 +180,9 @@ export function MonacoPanel() {
                           : 'border-accent/40 bg-accent/10 text-accent'
                     }`}
                   >
-                    <span className="font-semibold text-[13px]">{d.severity}</span>
-                    <span className="text-ink-400">L{d.line}:{d.column}</span>
-                    <span className="flex-1">{d.message}</span>
+                    <span className="shrink-0 font-semibold capitalize">{d.severity}</span>
+                    <span className="shrink-0 tabular-nums text-ink-400">Line {d.line}, column {d.column}</span>
+                    <span className="min-w-0 flex-1 break-words text-ink-100">{d.message}</span>
                   </li>
                 ))}
               </ul>

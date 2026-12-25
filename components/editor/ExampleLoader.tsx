@@ -1,26 +1,29 @@
 'use client';
 
 import { useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { IconButton } from '@/components/ui';
 import flowExample from '../../examples/flow.txt';
 import tinyExample from '../../examples/tiny-flow.txt';
 import sequenceExample from '../../examples/sequence.txt';
 import umlExample from '../../examples/uml.txt';
 
-interface DefaultProject {
+export interface DefaultProject {
   id: string;
   label: string;
   dsl: string;
 }
 
-const DEFAULT_PROJECTS: DefaultProject[] = [
+export const DEFAULT_PROJECTS: DefaultProject[] = [
   { id: 'default:saas', label: 'SaaS', dsl: flowExample as unknown as string },
   { id: 'default:flow', label: 'Flow', dsl: tinyExample as unknown as string },
   { id: 'default:sequence', label: 'Sequence', dsl: sequenceExample as unknown as string },
   { id: 'default:uml', label: 'UML', dsl: umlExample as unknown as string },
 ];
 
+/** Saved projects, the new-project button and the built-in examples, in one row that scrolls sideways when it is full. */
 export function ExampleLoader() {
   const activeProjectId = useDiagramStore((s) => s.activeProjectId);
   const generatedProjects = useDiagramStore((s) => s.generatedProjects);
@@ -52,19 +55,8 @@ export function ExampleLoader() {
     setEditingId(null);
   };
 
-  const handleDragStart = (e: React.DragEvent, id: string) => {
-    setDraggingId(id);
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleDragOver = (e: React.DragEvent, id: string) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (id !== draggingId) setDragOverId(id);
-  };
-
-  const handleDrop = (e: React.DragEvent, targetId: string) => {
-    e.preventDefault();
+  // Mouse users can drag a project to reorder it. Touch has no drag, so there the order stays as saved.
+  const handleDrop = (targetId: string) => {
     if (!draggingId || draggingId === targetId) {
       setDraggingId(null);
       setDragOverId(null);
@@ -82,115 +74,106 @@ export function ExampleLoader() {
     setDragOverId(null);
   };
 
-  const handleDragEnd = () => {
-    setDraggingId(null);
-    setDragOverId(null);
-  };
-
-  const handleAddProject = () => {
-    void addGeneratedProject('project1', dslText);
-  };
-
   const pendingDeleteProject = generatedProjects.find((p) => p.id === pendingDeleteId);
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-      <span className="mr-1 flex shrink-0 items-center gap-1.5 text-[13px] text-ink-400">
-        <span>Projects</span>
-        <button
-          type="button"
-          title="Add project"
-          aria-label="Add project"
-          onClick={handleAddProject}
-          className="inline-flex h-5 w-5 items-center justify-center rounded border border-ink-700 bg-ink-900 text-ink-300 transition-colors hover:border-accent/50 hover:bg-ink-800 hover:text-ink-100"
-        >
-          +
-        </button>
-      </span>
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-        {generatedProjects.map((proj) => {
-          const isActive = activeProjectId === proj.id;
-          const isDragging = draggingId === proj.id;
-          const isDragOver = dragOverId === proj.id;
-          const isEditing = editingId === proj.id;
-          return (
-            <span
-              key={proj.id}
-              draggable={!isEditing}
-              onDragStart={(e) => handleDragStart(e, proj.id)}
-              onDragOver={(e) => handleDragOver(e, proj.id)}
-              onDrop={(e) => handleDrop(e, proj.id)}
-              onDragEnd={handleDragEnd}
-              className={`surface-transition group flex shrink-0 cursor-grab items-center gap-0.5 rounded-md border text-[13px] hover:-translate-y-0.5 ${
-                isActive
-                  ? 'border-accent/60 bg-accent/10'
-                  : 'border-ink-700 bg-ink-900 hover:border-accent/50'
-              } ${isDragging ? 'opacity-40' : ''} ${isDragOver ? 'ring-1 ring-accent/60' : ''}`}
-            >
-              {isEditing ? (
-                <input
-                  autoFocus
-                  aria-label="Name" value={editingName}
-                  onChange={(e) => setEditingName(e.target.value)}
-                  onBlur={commitRename}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitRename();
-                    if (e.key === 'Escape') setEditingId(null);
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-24 min-w-0 bg-transparent px-2.5 py-1.5 text-[13px] text-ink-100 outline-none"
-                />
-              ) : (
-                <button
-                  onClick={() => loadProject(proj)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    setEditingId(proj.id);
-                    setEditingName(proj.name);
-                  }}
-                  className={`cursor-grab px-2.5 py-1.5 ${isActive ? 'text-ink-100' : 'text-ink-200 hover:text-ink-100'}`}
-                  type="button"
-                >
-                  {proj.name}
-                </button>
-              )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPendingDeleteId(proj.id);
+    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1" role="group" aria-label="Projects and examples">
+      <IconButton
+        icon={Plus}
+        label="New project from the code"
+        tip="Save this code as a project"
+        tone="go"
+        size="sm"
+        onClick={() => void addGeneratedProject('project1', dslText)}
+      />
+      {generatedProjects.length === 0 && (
+        <span className="shrink-0 px-1 text-[13px] text-ink-400">Save the code as a project with +</span>
+      )}
+      {generatedProjects.map((proj) => {
+        const isActive = activeProjectId === proj.id;
+        const isEditing = editingId === proj.id;
+        return (
+          <div
+            key={proj.id}
+            draggable={!isEditing}
+            onDragStart={(e) => {
+              setDraggingId(proj.id);
+              e.dataTransfer.effectAllowed = 'move';
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (proj.id !== draggingId) setDragOverId(proj.id);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleDrop(proj.id);
+            }}
+            onDragEnd={() => {
+              setDraggingId(null);
+              setDragOverId(null);
+            }}
+            className={`surface-transition flex shrink-0 items-center rounded-md border text-[13px] ${
+              isActive ? 'border-accent/60 bg-accent/10' : 'border-ink-700 bg-ink-900'
+            } ${draggingId === proj.id ? 'opacity-40' : ''} ${dragOverId === proj.id ? 'ring-1 ring-accent/60' : ''}`}
+          >
+            {isEditing ? (
+              <input
+                autoFocus
+                aria-label="Project name"
+                value={editingName}
+                onChange={(e) => setEditingName(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitRename();
+                  if (e.key === 'Escape') setEditingId(null);
                 }}
-                className="mr-1 flex h-4 w-4 items-center justify-center rounded-sm text-ink-500 opacity-0 transition-opacity hover:bg-ink-700 hover:text-danger group-hover:opacity-100"
+                className="ui-target w-28 min-w-0 bg-transparent px-2.5 py-1.5 text-[13px] text-ink-100 outline-none"
+              />
+            ) : (
+              <button
                 type="button"
-                title="Remove project"
+                aria-pressed={isActive}
+                onClick={() => loadProject(proj)}
+                className={`ui-target min-w-0 truncate px-2.5 py-1.5 ${isActive ? 'text-ink-100' : 'text-ink-200 hover:text-ink-100'}`}
               >
-                ×
+                {proj.name}
               </button>
-            </span>
-          );
-        })}
+            )}
+            <IconButton
+              icon={Pencil}
+              label={`Rename ${proj.name}`}
+              size="sm"
+              onClick={() => {
+                setEditingId(proj.id);
+                setEditingName(proj.name);
+              }}
+            />
+            <IconButton icon={Trash2} label={`Delete ${proj.name}`} tone="stop" size="sm" onClick={() => setPendingDeleteId(proj.id)} />
+          </div>
+        );
+      })}
 
-        {generatedProjects.length > 0 && (
-          <span className="shrink-0 text-ink-700">|</span>
-        )}
+      {generatedProjects.length > 0 && <span aria-hidden className="h-5 w-px shrink-0 bg-ink-700" />}
 
-        {DEFAULT_PROJECTS.map((proj) => {
-          const isActive = activeProjectId === proj.id;
-          return (
-            <button
-              key={proj.id}
-              onClick={() => loadProject({ id: proj.id, dsl: proj.dsl })}
-              className={`surface-transition shrink-0 rounded-md border px-2.5 py-1.5 text-[13px] hover:-translate-y-0.5 ${
-                isActive
-                  ? 'border-accent/60 bg-accent/10 text-ink-100'
-                  : 'border-ink-700 bg-ink-900 text-ink-200 hover:border-accent/50 hover:text-ink-100'
-              }`}
-              type="button"
-            >
-              {proj.label}
-            </button>
-          );
-        })}
-      </div>
+      {DEFAULT_PROJECTS.map((proj) => {
+        const isActive = activeProjectId === proj.id;
+        return (
+          <button
+            key={proj.id}
+            type="button"
+            aria-pressed={isActive}
+            onClick={() => loadProject({ id: proj.id, dsl: proj.dsl })}
+            className={`surface-transition ui-target shrink-0 rounded-md border px-2.5 py-1.5 text-[13px] ${
+              isActive
+                ? 'border-accent/60 bg-accent/10 text-ink-100'
+                : 'border-ink-700 bg-ink-900 text-ink-200 hover:border-accent/50 hover:text-ink-100'
+            }`}
+          >
+            {proj.label}
+          </button>
+        );
+      })}
 
       <ConfirmDialog
         open={pendingDeleteId !== null}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -9,25 +9,19 @@ import type { LucideIcon } from 'lucide-react';
 import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
-import { TopBar } from '@/components/shell/TopBar';
 import { RunBoard } from '@/components/runs/RunBoard';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
-import { MonacoPanel } from '@/components/editor/MonacoPanel';
-import { ExampleLoader } from '@/components/editor/ExampleLoader';
-import { DiagramCanvas, type DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
-import { InspectorWorkspacePanel } from '@/components/inspector/InspectorWorkspacePanel';
+import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
+import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
 import { AgentPanel } from '@/components/agent/AgentPanel';
 import { CustomPromptPanel } from '@/components/agent/CustomPromptPanel';
 import { MultiLayerPanel } from '@/components/multilayer/MultiLayerPanel';
-import { LayerNavigator } from '@/components/multilayer/LayerNavigator';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
 import { CodeSpaceWorkspaceEnhancements } from '@/components/code-space/CodeSpaceWorkspaceEnhancements';
 import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
 import { recoverCompletedGeneration } from '@/lib/state/generationRuntime';
 import { hydrateProjectsFromCatalog } from '@/lib/state/projectStorage';
-import { readUiPreferences, writeUiPreference } from '@/lib/state/uiPreferences';
-import { copyPngToClipboard, downloadPng } from '@/lib/export/png';
-import { downloadSvg } from '@/lib/export/svg';
+import { readUiPreferences } from '@/lib/state/uiPreferences';
 import { printSvgDiagram } from '@/lib/export/print';
 import logo from '@/public/logo.png';
 import flowExample from '../examples/flow.txt';
@@ -117,19 +111,12 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
   const applyDraft = useDiagramStore((s) => s.applyDraft);
   const canvasRef = useRef<DiagramCanvasHandle>(null);
   const [draftHydrated, setDraftHydrated] = useState(false);
-  const [isEditorVisible, setIsEditorVisible] = useState(true);
-  const [isInspectorVisible, setIsInspectorVisible] = useState(true);
-  const [isCompactShell, setIsCompactShell] = useState(false);
-  const [compactFocus, setCompactFocus] = useState<'editor' | 'workspace'>('editor');
 
   useEffect(() => {
     // Root Cause vs Logic: /diagram remount used to re-read localStorage over a
     // just-committed project. Skip that clobber when the store already holds it.
     if (!storeHasFreshProject()) hydrateUiPreferences();
     if (routeMode) setMode(routeMode);
-    const preferences = readUiPreferences();
-    if (typeof preferences.isEditorVisible === 'boolean') setIsEditorVisible(preferences.isEditorVisible);
-    if (typeof preferences.isInspectorVisible === 'boolean') setIsInspectorVisible(preferences.isInspectorVisible);
   }, [hydrateUiPreferences, routeMode, setMode]);
 
   const onHardSave = useCallback(() => {
@@ -265,101 +252,10 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
   }, [draftHydrated, setDsl]);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia('(max-width: 1535px)');
-    const update = () => setIsCompactShell(mediaQuery.matches);
-    update();
-    mediaQuery.addEventListener('change', update);
-    return () => mediaQuery.removeEventListener('change', update);
-  }, []);
-
-  useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  const onExportPng = useCallback(async () => {
-    const svg = canvasRef.current?.getSvg();
-    if (!svg) return;
-    await downloadPng(svg, 'diagram.png', { scale: 2, includeBackground: true });
-  }, []);
-
-  const onExportSvg = useCallback(() => {
-    const svg = canvasRef.current?.getSvg();
-    if (!svg) return;
-    downloadSvg(svg, 'diagram.svg', { includeBackground: true });
-  }, []);
-
-  const onCopyPng = useCallback(async () => {
-    const svg = canvasRef.current?.getSvg();
-    if (!svg) throw new Error('The diagram is not ready yet.');
-    await copyPngToClipboard(svg, { scale: 2, includeBackground: true });
-  }, []);
-
-  const onResetLayout = useCallback(() => {
-    clearOverrides();
-    setTimeout(() => canvasRef.current?.fitView(), 50);
-  }, [clearOverrides]);
-
-  const onFitView = useCallback(() => {
-    canvasRef.current?.fitView();
-  }, []);
-
-  const onToggleEditor = useCallback(() => {
-    if (isCompactShell) {
-      if (isEditorVisible && isInspectorVisible && compactFocus === 'editor') {
-        setIsEditorVisible(false);
-        writeUiPreference('isEditorVisible', false);
-        return;
-      }
-      setIsEditorVisible(true);
-      writeUiPreference('isEditorVisible', true);
-      setCompactFocus('editor');
-      return;
-    }
-    setIsEditorVisible((value) => {
-      const next = !value;
-      writeUiPreference('isEditorVisible', next);
-      return next;
-    });
-  }, [compactFocus, isCompactShell, isEditorVisible, isInspectorVisible]);
-
-  const onToggleInspector = useCallback(() => {
-    if (isCompactShell) {
-      if (isEditorVisible && isInspectorVisible && compactFocus === 'workspace') {
-        setIsInspectorVisible(false);
-        writeUiPreference('isInspectorVisible', false);
-        return;
-      }
-      setIsInspectorVisible(true);
-      writeUiPreference('isInspectorVisible', true);
-      setCompactFocus('workspace');
-      return;
-    }
-    setIsInspectorVisible((value) => {
-      const next = !value;
-      writeUiPreference('isInspectorVisible', next);
-      return next;
-    });
-  }, [compactFocus, isCompactShell, isEditorVisible, isInspectorVisible]);
-
-  const showEditorPanel =
-    isEditorVisible && (!isCompactShell || !isInspectorVisible || compactFocus === 'editor');
-  const showInspectorPanel =
-    isInspectorVisible && (!isCompactShell || !isEditorVisible || compactFocus === 'workspace');
-
-  // Motivation vs Logic: once the viewport drops under the shared side-panel breakpoint, the shell keeps only one ancillary pane visible so the canvas stays dominant instead of squeezing three regions into unreadable slivers.
-  const editorGridColumns = useMemo(
-    () =>
-      [
-        showEditorPanel ? 'minmax(320px, 420px)' : null,
-        'minmax(0, 1fr)',
-        showInspectorPanel ? 'minmax(340px, 460px)' : null,
-      ]
-        .filter(Boolean)
-        .join(' '),
-    [showEditorPanel, showInspectorPanel],
-  );
-
-  // The palette reads this source when it opens, so the actions always match the page as it is then.
+  // The palette reads this source when it opens. Diagram actions come from the diagram workspace, which owns the panels.
   useRegisterPaletteCommands(() =>
     shellPaletteCommands({
       mode,
@@ -370,20 +266,7 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
         if (pathname !== href) router.push(href);
       },
       toggleTheme: () => setTheme(theme === 'light' ? 'dark' : 'light'),
-      editor:
-        mode === 'editor'
-          ? {
-              isEditorVisible: showEditorPanel,
-              isInspectorVisible: showInspectorPanel,
-              onToggleEditor,
-              onToggleInspector,
-              onFitView,
-              onResetLayout,
-              onExportPng: () => void onExportPng(),
-              onExportSvg,
-              onCopyPng: () => void onCopyPng(),
-            }
-          : null,
+      editor: null,
     }),
   );
 
@@ -392,42 +275,8 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
     <div data-theme={theme} className="flex h-dvh flex-col-reverse overflow-hidden bg-ink-950 text-ink-100 md:flex-row">
       <ModeToggle />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {mode === 'editor' && <TopBar
-        onExportPng={onExportPng}
-        onExportSvg={onExportSvg}
-        onCopyPng={onCopyPng}
-        onResetLayout={onResetLayout}
-        onFitView={onFitView}
-        isEditorVisible={showEditorPanel}
-        isInspectorVisible={showInspectorPanel}
-        onToggleEditor={onToggleEditor}
-        onToggleInspector={onToggleInspector}
-      />}
-
       {mode === 'editor' ? (
-        <main className="grid min-h-0 flex-1 bg-ink-850" style={{ gridTemplateColumns: editorGridColumns, gridTemplateRows: 'minmax(0, 1fr)' }}>
-          {showEditorPanel && (
-            <section className="flex min-w-0 min-h-0 overflow-hidden flex-col border-r border-accent/15 bg-ink-900">
-              <div className="flex min-h-12 items-center justify-between border-b border-accent/15 bg-ink-950/78 px-3">
-                <ExampleLoader />
-              </div>
-              <div className="flex-1 min-h-0">
-                <MonacoPanel />
-              </div>
-            </section>
-          )}
-          <section className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-            <LayerNavigator />
-            <div className="relative min-h-0 flex-1">
-              <DiagramCanvas ref={canvasRef} />
-            </div>
-          </section>
-          {showInspectorPanel && (
-            <aside className="min-w-0 border-l border-accent/15 bg-ink-900">
-              <InspectorWorkspacePanel diagramRef={canvasRef} />
-            </aside>
-          )}
-        </main>
+        <DiagramWorkspace canvasRef={canvasRef} />
       ) : mode === 'multi-layer' ? (
         // Root Cause vs Logic: Multi Layer was reachable from the toggle but fell through to AgentPanel, so the dedicated pipeline UI never mounted. Keep it as an explicit shell branch while editor remains the rendering destination for generated layers.
         <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">

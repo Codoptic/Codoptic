@@ -40,6 +40,9 @@ export interface UiPreferences {
   instructionMode?: boolean;
   isInspectorPropertiesVisible?: boolean;
   isInstructionVisible?: boolean;
+  /** Width in px of the diagram page's code and details panels, kept across visits. */
+  editorPanelWidth?: number;
+  inspectorPanelWidth?: number;
 }
 
 const MODES = new Set<PersistedMode>(['editor', 'code-space', 'agent', 'multi-layer', 'custom-prompt', 'runs', 'settings']);
@@ -97,6 +100,8 @@ function sanitizePreferences(value: unknown): UiPreferences {
     preferences.isInspectorPropertiesVisible = value.isInspectorPropertiesVisible;
   }
   if (typeof value.isInstructionVisible === 'boolean') preferences.isInstructionVisible = value.isInstructionVisible;
+  if (typeof value.editorPanelWidth === 'number' && Number.isFinite(value.editorPanelWidth)) preferences.editorPanelWidth = value.editorPanelWidth;
+  if (typeof value.inspectorPanelWidth === 'number' && Number.isFinite(value.inspectorPanelWidth)) preferences.inspectorPanelWidth = value.inspectorPanelWidth;
   if (typeof value.editorTab === 'string' && EDITOR_TABS.has(value.editorTab as PersistedEditorTab)) {
     preferences.editorTab = value.editorTab as PersistedEditorTab;
   }
