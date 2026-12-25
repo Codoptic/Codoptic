@@ -97,9 +97,14 @@ describe('buildChangeGraph', () => {
     expect(result.edges.every((e) => result.nodes.some((n) => n.path === e.to))).toBe(true);
   });
 
+  it('draws nothing for a file that was changed and then put back', () => {
+    const content = "export const a = 1;\n";
+    expect(buildChangeGraph({ changes: [{ path: 'src/a.ts', beforeContent: content }], afterFiles: files({ 'src/a.ts': content }) }).status).toBe('empty');
+  });
+
   it('groups files by folder and colours changed files, with a word as well as a colour', () => {
     const result = buildChangeGraph({
-      changes: [{ path: 'lib/auth/session.ts', beforeContent: 'export {};\n' }],
+      changes: [{ path: 'lib/auth/session.ts', beforeContent: 'export const ttl = 1;\n' }],
       afterFiles: files({ 'lib/auth/session.ts': 'export {};\n' }),
     });
     if (result.status !== 'ok') throw new Error('expected ok');

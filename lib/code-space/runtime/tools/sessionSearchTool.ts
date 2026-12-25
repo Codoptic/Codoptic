@@ -1,5 +1,6 @@
 import { type ToolCall } from '@/lib/agent/providers';
 import { getCodeSpaceStore } from '../serverStore';
+import { listRunRecords } from '../runIndex';
 import { queryTerms, searchProjectHistory, MAX_QUERY_CHARS } from '../learning/sessionSearch';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import type { ToolHost } from './host';
@@ -16,8 +17,8 @@ export async function searchSessionsTool(host: ToolHost, call: ToolCall, ctx: Co
     };
   }
   const limit = typeof call.input.limit === 'number' ? call.input.limit : undefined;
-  const data = await getCodeSpaceStore().read();
-  const hits = searchProjectHistory(data, { projectId: ctx.projectId, excludeRunId: ctx.runId, query, limit });
+  const [runs, { contextLedgerEntries }] = await Promise.all([listRunRecords(() => true, Number.POSITIVE_INFINITY), getCodeSpaceStore().read()]);
+  const hits = searchProjectHistory({ runs, contextLedgerEntries }, { projectRoot: ctx.root, excludeRunId: ctx.runId, query, limit });
   if (!hits.length) return { content: `No earlier run of this project matches "${query}".` };
   const lines = hits.map((hit) => {
     const when = new Date(hit.createdAt).toISOString().slice(0, 10);

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { RunRecorder } from '../runIndex';
 import { getCodeSpaceStore } from '../serverStore';
 import { searchSessionsTool } from '../tools/sessionSearchTool';
 import type { CodeAgentContext } from '../tools/context';
@@ -11,25 +12,32 @@ import type { CodeAgentContext } from '../tools/context';
 
 let dir: string;
 const before = process.env.CODE_SPACE_SERVER_STORE_PATH;
+const stateBefore = process.env.CODOPTIC_STATE_DIR;
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'session-tool-'));
   process.env.CODE_SPACE_SERVER_STORE_PATH = path.join(dir, 'server-store.json');
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
 });
 
 afterEach(async () => {
   if (before === undefined) delete process.env.CODE_SPACE_SERVER_STORE_PATH;
   else process.env.CODE_SPACE_SERVER_STORE_PATH = before;
+  if (stateBefore === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = stateBefore;
   await rm(dir, { recursive: true, force: true });
 });
 
-const ctx = { projectId: 'proj_a', runId: 'run_now', sessionId: 'session_now' } as unknown as CodeAgentContext;
+const ctx = { root: '/projects/a', projectId: 'proj_a', runId: 'run_now', sessionId: 'session_now' } as unknown as CodeAgentContext;
 const host = {} as never;
 
 async function seed() {
+  // As the runtime records a run. The tool once read a store that no run is written to, and never found anything (QA D, F2).
+  const old = new RunRecorder({ runId: 'run_old', sessionId: 'session_old', projectRoot: '/projects/a', projectName: 'a', mode: 'code', request: 'Tidy up\n\nMigrate the users table to add a role column' });
+  old.record.startedAt = Date.UTC(2026, 10, 3);
+  await old.close(false);
   const store = getCodeSpaceStore();
   await store.update((data) => {
-    data.runs.push({ id: 'run_old', sessionId: 'session_old', projectId: 'proj_a', status: 'completed', mode: 'code', autonomy: 'approval_required', prompt: 'Migrate the users table to add a role column', createdAt: Date.UTC(2026, 10, 3), updatedAt: 1 } as never);
     data.contextLedgerEntries.push({ id: 'e1', runId: 'run_old', kind: 'decision', summary: 'The role column defaults to viewer', createdAt: 1 } as never);
   });
 }

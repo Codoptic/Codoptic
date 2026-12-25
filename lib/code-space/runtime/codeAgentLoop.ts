@@ -1711,9 +1711,14 @@ export class CodeAgentLoop {
         this.evidence.noteValidationPassed();
         // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run
         // validation covers run_validation_matrix, and a script run by path is not a check.
-        if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) (ctx.passedChecks ??= []).push(result.command);
+        if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) {
+          (ctx.passedChecks ??= []).push(result.command);
+          const failure = ctx.failedChecks?.get(result.command);
+          if (failure !== undefined) (ctx.recoveredChecks ??= new Map()).set(result.command, failure);
+        }
       }
     }
+    if (!repeatBlocked && result.isError && result.command && call.name !== 'run_validation_matrix' && isRecognisedCheckCommand(result.command)) (ctx.failedChecks ??= new Map()).set(result.command, result.content.slice(-2_000));
     // A blocked call did not run: recording its message would reset the streak it is blocking.
     const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
     if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };

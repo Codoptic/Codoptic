@@ -12,7 +12,6 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { loadMission, missionFile, updateMission } from '../missionStore';
 import { SpendMeter } from '../spendMeter';
-import { JsonCodeSpaceStore, markInterruptedRuns } from '../serverStore';
 
 // Long-horizon audit, group A leftovers: the mission's spend and wall-clock are recorded and enforced across messages
 // (a second message does not reset them), and a run marked failed at boot resumes from the mission record.
@@ -184,14 +183,7 @@ describe('the whole-mission token ceiling counts for every provider (search F8)'
 });
 
 describe('resume after the server restarted', () => {
-  it('a run marked failed at boot is continued by the next message from the mission record', async () => {
-    const store = new JsonCodeSpaceStore(path.join(stateDir, 'store.json'));
-    await store.update((data) => {
-      data.runs.push({ id: 'old', sessionId: 'sess-d', projectId: 'p', status: 'running', mode: 'code', autonomy: 'approval_required', prompt: 'x', createdAt: 10, updatedAt: 10 } as never);
-    });
-    expect(await markInterruptedRuns(store, 1_000)).toBe(1);
-    expect((await store.read()).runs[0]?.status).toBe('failed');
-
+  it('a run the restart cut off is continued by the next message from the mission record', async () => {
     await updateMission(tmpDir, 'sess-d', (mission) => {
       mission.goal = 'GOAL-MARK-4 migrate the parser';
       mission.decisions.push('DECISION-MARK-8 keep the old tokenizer');

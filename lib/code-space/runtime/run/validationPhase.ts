@@ -483,7 +483,10 @@ export async function runValidationPhase(
   emit({ type: 'agent_done', summary: answer, filesChanged });
   // The learning step runs after the result is reported, in the background: it never delays the run or fails it, and an empty
   // answer stores nothing. Its proposals wait for a person (learning/learningDecisions.ts).
-  const failedThenPassed = failedBeforeRepair && validationRuns.some((run) => run.status === 'passed') && validationRuns.every((run) => run.status !== 'failed');
+  const recovered = Array.from(ctx.recoveredChecks ?? []);
+  const endedClean = validationRuns.every((run) => run.status !== 'failed');
+  // Most failures are met and fixed inside the run, by the checks the agent runs itself; the end-of-run validation then passes first time.
+  const failedThenPassed = endedClean && (recovered.length > 0 || (failedBeforeRepair && validationRuns.some((run) => run.status === 'passed')));
   const learningSignals = { filesChanged: filesChanged.length, corrections, failedThenPassed };
   if (didRealWork(learningSignals) && loopOptions.session) {
     void proposeRunLearning({
@@ -494,7 +497,10 @@ export async function runValidationPhase(
         request: prompt,
         answer,
         files: filesChanged,
-        checks: validationRuns.map((run) => ({ command: run.command, status: run.status, output: run.status === 'failed' ? run.output : undefined })),
+        checks: [
+          ...recovered.map(([command, output]) => ({ command, status: 'failed', output })),
+          ...validationRuns.map((run) => ({ command: run.command, status: run.status, output: run.status === 'failed' ? run.output : undefined })),
+        ],
         decisions: ctx.contextLedger?.list('decision').map((entry) => entry.summary) ?? [],
         corrections,
         failedThenPassed,

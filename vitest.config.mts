@@ -9,6 +9,8 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
+    // The page address relative requests go to. The default, localhost:3000, is where a person's own dev server may be listening.
+    environmentOptions: { happyDOM: { url: 'http://codoptic-tests.invalid/' } },
     include: ['lib/**/*.test.ts', 'scripts/**/*.test.ts', 'app/**/*.test.ts', 'components/**/*.test.tsx', 'tests/**/*.spec.ts'],
     exclude: ['tests/e2e/**', 'node_modules/**', '.next/**'],
     globals: false,

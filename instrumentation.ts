@@ -5,15 +5,12 @@
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
-  const { getCodeSpaceStore, markInterruptedRuns } = await import('@/lib/code-space/runtime/serverStore');
-  // Which runs the records already show as ended, read before the records are changed. A run whose record says it finished may not have
-  // written its last event yet (a Stop that raced the restart), so its log is left alone.
-  const before = await getCodeSpaceStore().read();
-  const ended = new Set(before.runs.filter((run) => run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled').map((run) => run.id));
+  // Runs that recorded their own ending may not have written their last event yet (a Stop that raced the restart), so their logs are left alone.
+  const { endedByItself, listRunRecords } = await import('@/lib/code-space/runtime/runIndex');
+  const ended = new Set((await listRunRecords(() => false, Number.POSITIVE_INFINITY)).filter(endedByItself).map((run) => run.runId));
   const startedBefore = Date.now();
-  const { INTERRUPTED_RUN_MESSAGE } = await import('@/lib/code-space/runtime/serverStore');
-  await markInterruptedRuns(getCodeSpaceStore());
-  // The event logs too, so a client that polls a log sees the run end, including runs the records no longer list (QA pass 3 X10).
+  // The event logs, so a client that polls a log sees the run end, including runs the records no longer list (QA pass 3 X10).
+  const { INTERRUPTED_RUN_MESSAGE } = await import('@/lib/code-space/runtime/runIndex');
   const { getEventStore } = await import('@/lib/code-space/runtime');
   await getEventStore().endUnfinishedRuns({ startedBefore, message: INTERRUPTED_RUN_MESSAGE, isFinished: (runId) => ended.has(runId) });
   // Approvals and job records the previous process left behind: restored for the record, never re-attached (audit E1, E2).

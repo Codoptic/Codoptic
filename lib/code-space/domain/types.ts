@@ -51,22 +51,6 @@ export interface SessionRecord {
   updatedAt: number;
 }
 
-export interface RunRecord {
-  id: string;
-  sessionId: string;
-  projectId: string;
-  status: RunStatus;
-  mode: AgentMode;
-  autonomy: AutonomyLevel;
-  model?: string;
-  prompt: string;
-  startedAt?: number;
-  completedAt?: number;
-  error?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export interface MessageRecord {
   id: string;
   sessionId: string;

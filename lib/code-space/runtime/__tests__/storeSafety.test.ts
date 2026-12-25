@@ -8,7 +8,7 @@ import { JsonlEventStore } from '../eventStore';
 // Long-horizon audit, group B (F3, F4, F5): one failed write must not block the next one; a torn event line
 // must not swallow the next event; a corrupt store file must fall back to the last good generation.
 
-type Run = CodeSpaceServerData['runs'][number];
+type Todo = CodeSpaceServerData['todos'][number];
 
 let dir: string;
 
@@ -20,29 +20,29 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function run(id: string): Run {
-  return { id, sessionId: 's', projectId: 'p', status: 'queued', mode: 'code', autonomy: 'approval_required', prompt: 'x', createdAt: 1, updatedAt: 1 } as unknown as Run;
+function todo(id: string): Todo {
+  return { id, sessionId: 's', content: 'x', status: 'pending', createdAt: 1, updatedAt: 1 } as unknown as Todo;
 }
 
 describe('server store', () => {
   it('a failed mutator rejects its own update and does not block the next one (F3)', async () => {
     const store = new JsonCodeSpaceStore(path.join(dir, 'store.json'));
     await expect(store.update(() => { throw new Error('mutator failed'); })).rejects.toThrow('mutator failed');
-    await store.update((data) => { data.runs.push(run('after-failure')); });
-    const runs = (await store.read()).runs;
-    expect(runs.map((item) => item.id)).toEqual(['after-failure']);
+    await store.update((data) => { data.todos.push(todo('after-failure')); });
+    const todos = (await store.read()).todos;
+    expect(todos.map((item) => item.id)).toEqual(['after-failure']);
   });
 
   it('falls back to the last good generation when the store file is corrupt, and keeps the bad bytes (F5)', async () => {
     const file = path.join(dir, 'store.json');
     const store = new JsonCodeSpaceStore(file);
-    await store.update((data) => { data.runs.push(run('good-1')); });
-    await store.update((data) => { data.runs.push(run('good-2')); });
-    await writeFile(file, '{"runs": [{"id": "tor', 'utf8');
+    await store.update((data) => { data.todos.push(todo('good-1')); });
+    await store.update((data) => { data.todos.push(todo('good-2')); });
+    await writeFile(file, '{"todos": [{"id": "tor', 'utf8');
     const recovered = await store.read();
-    expect(recovered.runs.map((item) => item.id)).toEqual(['good-1']);
-    await store.update((data) => { data.runs.push(run('after-recovery')); });
-    expect((await store.read()).runs.map((item) => item.id)).toEqual(['good-1', 'after-recovery']);
+    expect(recovered.todos.map((item) => item.id)).toEqual(['good-1']);
+    await store.update((data) => { data.todos.push(todo('after-recovery')); });
+    expect((await store.read()).todos.map((item) => item.id)).toEqual(['good-1', 'after-recovery']);
     const names = await readdir(dir);
     expect(names.some((name) => name.startsWith('store.json.corrupt-'))).toBe(true);
   });
@@ -56,9 +56,9 @@ describe('server store', () => {
 
   it('a fresh store never shares arrays with another store in the same process', async () => {
     const first = new JsonCodeSpaceStore(path.join(dir, 'a.json'));
-    await first.update((data) => { data.runs.push(run('only-in-a')); });
+    await first.update((data) => { data.todos.push(todo('only-in-a')); });
     const second = new JsonCodeSpaceStore(path.join(dir, 'b.json'));
-    expect((await second.read()).runs).toEqual([]);
+    expect((await second.read()).todos).toEqual([]);
   });
 });
 

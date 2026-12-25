@@ -91,6 +91,8 @@ export function buildChangeGraph({ changes, afterFiles }: BuildChangeGraphInput)
     const filePath = normalizeContextPath(change.path);
     if (!isDiagramCodeFile(filePath)) continue;
     const inAfter = afterFiles.has(filePath) && !change.deleted;
+    // Changed and then put back: the run left it as it was.
+    if (inAfter && afterFiles.get(filePath) === change.beforeContent) continue;
     if (!inAfter) {
       // Never existed before either: nothing to draw for it.
       if (change.beforeContent === '') continue;

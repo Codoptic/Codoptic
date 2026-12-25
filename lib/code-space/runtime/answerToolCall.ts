@@ -57,7 +57,7 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
       if (answer.scope === 'always') {
         // The rule comes from the server's own record of the call, never from the request, and only when an allow rule
         // would lift this approval (it is set at park time).
-        const root = projectRootForRun(data, runId);
+        const root = await projectRootForRun(runId);
         if (!parked.suggestedRule || !root) {
           releaseApprovalDecision(toolCallId);
           return { status: 400, body: { error: 'Always allow is not available for this action. Approve it once instead.' } };
@@ -67,14 +67,17 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
       if (answer.scope !== 'once') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
       if (parked.name === 'propose_memory_update') {
         // The memory root comes from the server's project record, never from the call's input (audit H2).
-        const root = projectRootForRun(data, runId) ?? '';
-        if (root) {
-          await applyMemoryProposal(root, {
-            path: String(parked.input.path ?? ''),
-            content: String(parked.input.content ?? ''),
-            reason: String(parked.input.reason ?? 'approved memory proposal'),
-          });
+        const root = await projectRootForRun(runId);
+        // Said out loud: this once answered "approved" and saved nothing.
+        if (!root) {
+          releaseApprovalDecision(toolCallId);
+          return { status: 409, body: { error: 'The project of this run is not known, so the memory was not saved.' } };
         }
+        await applyMemoryProposal(root, {
+          path: String(parked.input.path ?? ''),
+          content: String(parked.input.content ?? ''),
+          reason: String(parked.input.reason ?? 'approved memory proposal'),
+        });
       }
     }
     const resumed = resolveApproval(toolCallId, 'approved');

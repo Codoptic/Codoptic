@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
+import { RunRecorder } from '@/lib/code-space/runtime/runIndex';
 import { getEventStore } from '@/lib/code-space/runtime/eventStore';
 import { abortRun, clearRunAbort, registerRunAbort } from '@/lib/code-space/runtime/runAbortRegistry';
 import { GET } from '../route';
@@ -11,28 +11,27 @@ import { GET } from '../route';
 // "the server restarted". The failure event is written only for a run the store still shows as running or queued.
 
 let dir: string;
-const envBefore = { events: process.env.CODE_SPACE_EVENT_STORE_DIR, store: process.env.CODE_SPACE_SERVER_STORE_PATH };
+const envBefore = { events: process.env.CODE_SPACE_EVENT_STORE_DIR, state: process.env.CODOPTIC_STATE_DIR };
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'stream-route-'));
   process.env.CODE_SPACE_EVENT_STORE_DIR = path.join(dir, 'events');
-  process.env.CODE_SPACE_SERVER_STORE_PATH = path.join(dir, 'store.json');
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
 });
 
 afterEach(async () => {
   if (envBefore.events === undefined) delete process.env.CODE_SPACE_EVENT_STORE_DIR;
   else process.env.CODE_SPACE_EVENT_STORE_DIR = envBefore.events;
-  if (envBefore.store === undefined) delete process.env.CODE_SPACE_SERVER_STORE_PATH;
-  else process.env.CODE_SPACE_SERVER_STORE_PATH = envBefore.store;
+  if (envBefore.state === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = envBefore.state;
   await rm(dir, { recursive: true, force: true });
 });
 
 async function openRun(runId: string, status: string): Promise<void> {
   await getEventStore().emit({ type: 'run.created', projectId: 'p', sessionId: 's', runId, payload: {} });
   await getEventStore().emit({ type: 'run.started', projectId: 'p', sessionId: 's', runId, payload: {} });
-  await getCodeSpaceStore().upsert('runs', {
-    id: runId, sessionId: 's', projectId: 'p', status, mode: 'code', autonomy: 'approval_required', prompt: 'x', createdAt: 1, updatedAt: 1,
-  } as never);
+  const run = new RunRecorder({ runId, sessionId: 's', projectRoot: '/p', projectName: 'p', mode: 'code', request: 'x' });
+  if (status === 'cancelled') await run.close(true);
 }
 
 async function callRoute(runId: string): Promise<void> {

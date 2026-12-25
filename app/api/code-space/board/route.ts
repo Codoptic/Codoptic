@@ -13,7 +13,7 @@ export async function GET() {
   const live = new Set(listActiveRuns().map((run) => run.runId));
   const [runs, comparisons, reviews] = await Promise.all([listRunRecords((id) => live.has(id)), listComparisons(), listReviews()]);
   return Response.json({
-    runs: runs.map(({ pid: _pid, version: _version, ...run }) => ({
+    runs: runs.map(({ pid: _pid, version: _version, request: _request, ...run }) => ({
       ...run,
       live: live.has(run.runId),
       approvals: live.has(run.runId)

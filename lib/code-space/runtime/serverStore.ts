@@ -9,7 +9,6 @@ import type {
   PatchRecord,
   ProjectRecord,
   ReviewCommentRecord,
-  RunRecord,
   ScheduledWorkRecordType,
   SessionRecord,
   SubagentDeliverableRecordType,
@@ -22,7 +21,6 @@ import { writeFileAtomic } from './atomicWrite';
 export interface CodeSpaceServerData {
   projects: ProjectRecord[];
   sessions: SessionRecord[];
-  runs: RunRecord[];
   messages: MessageRecord[];
   toolCalls: ToolCallRecord[];
   patches: PatchRecord[];
@@ -45,7 +43,6 @@ function emptyData(): CodeSpaceServerData {
 const EMPTY_DATA: CodeSpaceServerData = {
   projects: [],
   sessions: [],
-  runs: [],
   messages: [],
   toolCalls: [],
   patches: [],
@@ -170,31 +167,6 @@ export class JsonCodeSpaceStore {
       else list.push(item);
     });
   }
-}
-
-const PROCESS_STARTED_AT = Date.now();
-export const INTERRUPTED_RUN_MESSAGE = 'Interrupted: the server stopped before this run finished. Its conversation is saved; send a message to continue from it.';
-
-/**
- * A run that was still running or queued when the server stopped can never finish: its worker is gone. Mark it
- * failed with the reason, so the UI does not show it running forever. Only runs created before this process
- * started are touched; a run this process started is always newer than its start time.
- */
-export async function markInterruptedRuns(store: JsonCodeSpaceStore, startedBefore = PROCESS_STARTED_AT): Promise<number> {
-  let count = 0;
-  await store.update((data) => {
-    const now = Date.now();
-    for (const run of data.runs) {
-      if (run.status !== 'running' && run.status !== 'queued') continue;
-      if (run.createdAt >= startedBefore) continue;
-      run.status = 'failed';
-      run.error = INTERRUPTED_RUN_MESSAGE;
-      run.completedAt = now;
-      run.updatedAt = now;
-      count += 1;
-    }
-  });
-  return count;
 }
 
 const globalStore = globalThis as typeof globalThis & { __codeSpaceServerStore?: JsonCodeSpaceStore };

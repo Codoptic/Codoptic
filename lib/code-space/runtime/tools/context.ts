@@ -120,6 +120,9 @@ export interface CodeAgentContext {
   ledger: Map<string, LedgerEntry>;
   /** Validation commands the agent ran itself with run_command that passed (audit GM-2). Counted by the verdict. */
   passedChecks?: string[];
+  /** The agent's own checks that failed, with the end of their output, and those that failed and later passed: what learning looks at. */
+  failedChecks?: Map<string, string>;
+  recoveredChecks?: Map<string, string>;
   /** How long an approval waits for the person. Set for goal runs, which nobody may be watching; otherwise it waits for an answer. */
   approvalTimeoutMs?: number;
   /** Why the agent left an open item (a module without a test, a file outside the task) as it is, by path. */

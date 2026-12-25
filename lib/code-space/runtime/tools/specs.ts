@@ -715,6 +715,7 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
     'git_diff',
     'read_memory',
     'list_memories',
+    'search_sessions',
     'read_skill',
     'todo_write',
     'todo_update',

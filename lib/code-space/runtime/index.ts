@@ -24,7 +24,6 @@ export * from './patchReview';
 export * from './patchStore';
 export * from './repairLoop';
 export * from './repairStateMachine';
-export * from './runManager';
 export * from './runState';
 export * from './serverStore';
 export * from './sessionManager';

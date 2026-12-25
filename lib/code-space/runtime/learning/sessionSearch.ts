@@ -1,4 +1,5 @@
-import type { ContextLedgerRecord, RunRecord } from '@/lib/code-space/domain/types';
+import type { ContextLedgerRecord } from '@/lib/code-space/domain/types';
+import type { RunIndexRecord } from '../runIndex';
 import { redactSecretText } from '@/lib/security/secrets';
 
 /**
@@ -24,7 +25,7 @@ export interface HistoryHit {
 }
 
 export interface HistoryData {
-  runs: RunRecord[];
+  runs: Array<Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'title' | 'request' | 'startedAt'>>;
   contextLedgerEntries: ContextLedgerRecord[];
 }
 
@@ -35,16 +36,16 @@ export function queryTerms(query: string): string[] {
 
 export function searchProjectHistory(
   data: HistoryData,
-  input: { projectId: string; excludeRunId?: string; query: string; limit?: number },
+  input: { projectRoot: string; excludeRunId?: string; query: string; limit?: number },
 ): HistoryHit[] {
   const terms = queryTerms(input.query);
   if (!terms.length) return [];
   const limit = Math.min(MAX_HITS, Math.max(1, Math.floor(input.limit ?? 8)));
-  const runs = new Map(data.runs.filter((run) => run.projectId === input.projectId && run.id !== input.excludeRunId).map((run) => [run.id, run]));
+  const runs = new Map(data.runs.filter((run) => run.projectRoot === input.projectRoot && run.runId !== input.excludeRunId).map((run) => [run.runId, run]));
 
-  const documents: Array<{ run: RunRecord; source: HistoryHit['source']; text: string }> = [];
+  const documents: Array<{ run: HistoryData['runs'][number]; source: HistoryHit['source']; text: string }> = [];
   // Secrets are removed before matching, so an excerpt cut at its edge cannot leave half a key behind.
-  for (const run of runs.values()) documents.push({ run, source: 'request', text: redactSecretText(run.prompt ?? '') });
+  for (const run of runs.values()) documents.push({ run, source: 'request', text: redactSecretText(run.request ?? run.title) });
   for (const entry of data.contextLedgerEntries) {
     const run = runs.get(entry.runId);
     if (!run || !LEDGER_KINDS.has(entry.kind)) continue;
@@ -58,9 +59,9 @@ export function searchProjectHistory(
     const found = terms.filter((term) => lower.includes(term));
     if (found.length < needed) continue;
     hits.push({
-      runId: doc.run.id,
+      runId: doc.run.runId,
       sessionId: doc.run.sessionId,
-      createdAt: doc.run.createdAt,
+      createdAt: doc.run.startedAt,
       source: doc.source,
       excerpt: excerptAround(doc.text, lower, found[0] ?? terms[0] ?? ''),
       score: found.length,

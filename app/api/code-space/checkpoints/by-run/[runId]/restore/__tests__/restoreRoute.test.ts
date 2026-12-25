@@ -35,8 +35,7 @@ afterEach(async () => {
   await rm(project, { recursive: true, force: true });
 });
 
-const addRun = (id: string, status: string) =>
-  getCodeSpaceStore().upsert('runs', { id, sessionId: 's', projectId: 'p1', status, mode: 'code', autonomy: 'approval_required', prompt: 'x', createdAt: 1, updatedAt: 1 } as never);
+const addRun = (runId: string) => getEventStore().emit({ type: 'run.created', projectId: 'p1', sessionId: 's', runId, payload: {} });
 const call = (runId: string) => ({ params: Promise.resolve({ runId }) });
 const post = (runId: string) => POST(new Request(`http://localhost/api/code-space/checkpoints/by-run/${runId}/restore`, { method: 'POST' }), call(runId));
 const get = (runId: string) => GET(new Request(`http://localhost/api/code-space/checkpoints/by-run/${runId}/restore`), call(runId));
@@ -45,7 +44,7 @@ describe('restore by run', () => {
   it('previews, then restores the tree from before the prompt, including files the shell made and deleted', async () => {
     await writeFile(path.join(project, 'keep.txt'), 'original');
     await writeFile(path.join(project, 'doomed.txt'), 'still here');
-    await addRun('run-1', 'completed');
+    await addRun('run-1');
     expect((await captureSnapshot(project, { runId: 'run-1', label: 'prompt' })).ok).toBe(true);
     await writeFile(path.join(project, 'keep.txt'), 'edited');
     await rm(path.join(project, 'doomed.txt'));
@@ -116,32 +115,8 @@ describe('restore by run', () => {
     }
   });
 
-  it('refuses while another run is changing the same project', async () => {
-    await writeFile(path.join(project, 'a.txt'), 'a');
-    await addRun('run-1', 'completed');
-    await addRun('run-2', 'running');
-    await captureSnapshot(project, { runId: 'run-1', label: 'prompt' });
-    await writeFile(path.join(project, 'a.txt'), 'changed by run 2');
-    const response = await post('run-1');
-    expect(response.status).toBe(409);
-    expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('changed by run 2');
-  });
-
-  it('also refuses while another run on the project is paused or blocked, because it can resume mid-restore (QA SNAP-6)', async () => {
-    for (const status of ['paused', 'blocked']) {
-      await writeFile(path.join(project, 'a.txt'), 'a');
-      await addRun(`run-1-${status}`, 'completed');
-      await addRun(`run-2-${status}`, status);
-      await captureSnapshot(project, { runId: `run-1-${status}`, label: 'prompt' });
-      await writeFile(path.join(project, 'a.txt'), `changed while ${status}`);
-      expect((await post(`run-1-${status}`)).status, status).toBe(409);
-      expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe(`changed while ${status}`);
-      await getCodeSpaceStore().upsert('runs', { id: `run-2-${status}`, sessionId: 's', projectId: 'p1', status: 'cancelled', mode: 'code', autonomy: 'approval_required', prompt: 'x', createdAt: 1, updatedAt: 2 } as never);
-    }
-  });
-
   it('falls back to the file checkpoint path when the run has no snapshot', async () => {
-    await addRun('run-3', 'completed');
+    await addRun('run-3');
     expect((await (await get('run-3')).json()).available).toBe(false);
     const response = await post('run-3');
     expect(response.status).toBe(404);
@@ -171,8 +146,8 @@ describe('restore by run', () => {
 describe('a restore holds the workspace lock (QA2-7)', () => {
   it('refuses a second restore, or a run, that starts while the files are being put back, and frees the lock afterwards', async () => {
     await writeFile(path.join(project, 'keep.txt'), 'original');
-    await addRun('run-1', 'completed');
-    await addRun('run-2', 'completed'); // the server store is a process singleton: clear what an earlier test left running
+    await addRun('run-1');
+    await addRun('run-2'); // the server store is a process singleton: clear what an earlier test left running
     expect((await captureSnapshot(project, { runId: 'run-1', label: 'prompt' })).ok).toBe(true);
     await writeFile(path.join(project, 'keep.txt'), 'edited');
     const [first, second] = await Promise.all([post('run-1'), post('run-1')]);

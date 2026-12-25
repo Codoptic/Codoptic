@@ -29,8 +29,8 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
     const snapshot = await snapshotForRun(snapshotProject.rootPath, runId);
     if (snapshot) {
       const owner = workspaceLockOwner(snapshotProject.rootPath);
-      // A paused or blocked run can resume while the files are being put back, so it counts as busy too (QA SNAP-6).
-      const busy = (owner !== undefined && owner !== runId) || data.runs.some((entry) => entry.projectId === snapshotProject.id && entry.id !== runId && (entry.status === 'running' || entry.status === 'queued' || entry.status === 'paused' || entry.status === 'blocked'));
+      // A run holds this lock for as long as it can still act, waiting for a person included, so it alone says who is busy.
+      const busy = owner !== undefined && owner !== runId;
       if (busy) return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
       // Hold the project while the files are put back: a run that starts now is refused by the same lock a run takes, and a
       // second restore sees it too (QA2-7). Checking and taking it happen with no await between them.

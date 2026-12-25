@@ -1,7 +1,9 @@
 import { getEventStore } from '@/lib/code-space/runtime';
-import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
+import { } from '@/lib/code-space/runtime/serverStore';
 import { getRunAbortSignal, isRunWindingDown } from '@/lib/code-space/runtime/runAbortRegistry';
 import { attachClient } from '@/lib/code-space/runtime/runClients';
+
+import { endedByItself, readRunRecord } from '@/lib/code-space/runtime/runIndex';
 
 export const runtime = 'nodejs';
 
@@ -24,8 +26,8 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
   if (!isLive && !isRunWindingDown(params.runId) && last && !TERMINAL.has(last.type)) {
     // A run the store already shows as finished or cancelled may not have written its last event yet (a Stop race).
     // That is not a restart, so it gets no ending from here (audit F15).
-    const record = (await getCodeSpaceStore().read()).runs.find((run) => run.id === params.runId);
-    const finished = record?.status === 'completed' || record?.status === 'failed' || record?.status === 'cancelled';
+    const record = await readRunRecord(params.runId, () => false);
+    const finished = Boolean(record && endedByItself(record));
     if (!finished) {
       await store.emit({
         type: 'run.failed',

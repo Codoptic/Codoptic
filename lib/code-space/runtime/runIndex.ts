@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { RunInfo } from '../runInfo';
 import { reduceRunInfo } from '../runInfo';
+import { redactSecretText } from '@/lib/security/secrets';
 import { writeFileAtomic } from './atomicWrite';
 import type { AgentEvent } from './events';
 import { ownerIsAlive } from './recordStore';
@@ -23,6 +24,8 @@ import { sendRunSignal } from './runSignals';
 export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted';
 
 const ENDED: ReadonlySet<RunState> = new Set(['done', 'failed', 'stopped', 'interrupted']);
+/** The run wrote its own ending (or a person stopped it), as opposed to a server that went away under it. */
+export const endedByItself = (run: { state: RunState; note?: string }): boolean => hasEnded(run.state) && run.state !== 'interrupted';
 export const hasEnded = (state: RunState): boolean => ENDED.has(state);
 
 const RecordSchema = z.object({
@@ -32,6 +35,8 @@ const RecordSchema = z.object({
   projectRoot: z.string(),
   projectName: z.string(),
   title: z.string(),
+  /** What it was asked, for search_sessions. Secrets are removed and it is cut; absent in a record written before this existed. */
+  request: z.string().optional(),
   mode: z.string(),
   state: z.enum(['working', 'waiting', 'queued', 'blocked', 'done', 'failed', 'stopped', 'interrupted']),
   /** What it is waiting for, why it is blocked, or how it ended, in words for the person. */
@@ -51,9 +56,12 @@ const RecordSchema = z.object({
 
 export type RunIndexRecord = z.infer<typeof RecordSchema>;
 
+export const INTERRUPTED_RUN_MESSAGE = 'Interrupted: the server stopped before this run finished. Its conversation is saved; send a message to continue from it.';
+
 const RECORDS_KEPT = 300;
 const FLUSH_MS = 10_000;
 const TITLE_CHARS = 160;
+const REQUEST_CHARS = 4_000;
 /** A wait for the provider shorter than this is an ordinary retry, not worth showing as blocked. */
 const BLOCKED_FROM_MS = 30_000;
 
@@ -106,11 +114,13 @@ export class RunRecorder {
   readonly record: RunIndexRecord;
 
   constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string }) {
-    const { request, ...known } = start;
+    const { request: asked, ...known } = start;
+    const request = redactSecretText(asked);
     const now = Date.now();
     this.record = {
       version: 1, ...known,
       title: (request.trim().split('\n').find((line) => line.trim()) ?? 'Untitled run').trim().slice(0, TITLE_CHARS),
+      request: request.slice(0, REQUEST_CHARS),
       state: 'working', startedAt: now, updatedAt: now, tokens: 0, turns: 0, pid: process.pid,
     };
   }
