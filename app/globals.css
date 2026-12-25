@@ -107,6 +107,12 @@ body {
   box-sizing: border-box;
 }
 
+/* A scrolling area holds its own absolutely placed children. Without this a screen-reader-only label inside one is placed
+   against the page, and makes the whole page scroll. Zero specificity, so absolute, fixed and sticky still win. */
+:where([class*='overflow-auto'], [class*='overflow-y-auto'], [class*='overflow-x-auto']) {
+  position: relative;
+}
+
 ::selection {
   background: rgb(var(--accent) / 0.35);
 }

@@ -16,12 +16,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-async function renderNotice(variant?: 'limit' | 'always') {
+async function renderNotice(variant?: 'limit' | 'always', ownRunShown?: boolean) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root?.render(<ActiveRunsNotice variant={variant} />);
+    root?.render(<ActiveRunsNotice variant={variant} ownRunShown={ownRunShown} />);
   });
   return container;
 }
@@ -272,5 +272,13 @@ describe('ActiveRunsNotice variant "always"', () => {
 
     await advance(30_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a second run when the panel already shows its own', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ runs: [ALPHA] })));
+    expect((await renderNotice('always', true)).textContent).toBe('');
+    act(() => root?.unmount());
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ runs: [ALPHA, BETA] })));
+    expect((await renderNotice('always', true)).textContent).toContain('Active runs (2)');
   });
 });

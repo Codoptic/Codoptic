@@ -18,8 +18,9 @@ function minutesSince(startedAt: number, now: number): string {
  * Lists the runs holding the server's run slots and lets the person stop any of them.
  * 'limit' (default) is shown when the server refused a run because every slot was taken.
  * 'always' is a collapsible "Active runs (N)" summary, hidden when N is 0, polled every 10 s while the tab is visible.
+ * With `ownRunShown` this panel already shows its own run and its Stop button, so the summary waits for a second run.
  */
-export function ActiveRunsNotice({ variant = 'limit' }: { variant?: ActiveRunsVariant }) {
+export function ActiveRunsNotice({ variant = 'limit', ownRunShown = false }: { variant?: ActiveRunsVariant; ownRunShown?: boolean }) {
   const [runs, setRuns] = useState<ActiveRunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
@@ -104,7 +105,7 @@ export function ActiveRunsNotice({ variant = 'limit' }: { variant?: ActiveRunsVa
   ) : null;
 
   if (variant === 'always') {
-    if (count === 0 && !error) return null;
+    if (count <= (ownRunShown ? 1 : 0) && !error) return null;
     return (
       <div role="region" aria-label="Active runs" className="flex flex-col gap-1 border-t border-ink-700 bg-ink-900 px-3 py-1.5 font-sans text-[13px] font-medium leading-5 text-ink-400">
         {count > 0 ? (

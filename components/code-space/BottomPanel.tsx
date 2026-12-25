@@ -348,8 +348,9 @@ export function BottomPanel({
 
   return (
     <div className="h-52 border-t border-ink-700 bg-ink-900">
-      <div className="flex h-9 items-center justify-between border-b border-ink-700 px-3">
-        <div className="flex items-center gap-1.5">
+      {/* Scrolls sideways when the editor column is narrow, so the buttons never spill over the agent panel. */}
+      <div className="flex h-9 items-center justify-between gap-3 overflow-x-auto overflow-y-hidden border-b border-ink-700 px-3 [scrollbar-width:none]">
+        <div className="flex shrink-0 items-center gap-1.5">
           {Object.entries(TAB_META).map(([id, { label, icon: Icon }]) => {
             const tabId = id as CodeSpaceBottomTab;
             const count =
@@ -385,7 +386,7 @@ export function BottomPanel({
             );
           })}
         </div>
-        <div className="flex items-center gap-1.5 text-[13px] text-ink-400">
+        <div className="flex shrink-0 items-center gap-1.5 text-[13px] text-ink-400">
           <span className="rounded-full border border-ink-700 px-2 py-0.5 text-[13px]">{activeSession?.status ?? 'idle'}</span>
           <button
             type="button"

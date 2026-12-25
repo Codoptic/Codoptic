@@ -44,7 +44,7 @@ export function PictureTray({ items, error, busy, disabled = false, onAdd, onRem
           }}
         />
         <span className="text-[12px] text-ink-400" aria-live="polite">
-          {busy ? 'Preparing pictures…' : `${items.length} of ${PICTURE_MAX_COUNT} pictures`}
+          {busy ? 'Preparing pictures…' : items.length ? `${items.length} of ${PICTURE_MAX_COUNT} pictures` : ''}
         </span>
       </div>
       {items.length ? (
@@ -64,9 +64,11 @@ export function PictureTray({ items, error, busy, disabled = false, onAdd, onRem
           ))}
         </ul>
       ) : null}
-      <p className="text-[12px] leading-4 text-ink-400">
-        Pictures are sent to the model provider with this prompt. Only a model that can see pictures receives them.
-      </p>
+      {items.length ? (
+        <p className="text-[12px] leading-4 text-ink-400">
+          Pictures are sent to the model provider with this prompt. Only a model that can see pictures receives them.
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="text-[12px] leading-4 text-danger">
           {error}

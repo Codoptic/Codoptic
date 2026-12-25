@@ -1051,8 +1051,9 @@ export function AgentPanel({
         <QueuedMessages messages={session?.queuedMessages ?? []} onEdit={onEditQueued} onRemove={onRemoveQueued} />
       ) : null}
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
-      <ActiveRunsNotice variant="always" />
-      <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>
+      <ActiveRunsNotice variant="always" ownRunShown={isRunning} />
+      {/* Out of the way while a run goes, so the conversation keeps the height; approvals have their own card. */}
+      {isRunning ? null : <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>}
       {reviewNotice && (
         <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] text-ink-200">
           <span className="min-w-0 flex-1">{reviewNotice.text}</span>
