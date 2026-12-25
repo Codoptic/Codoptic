@@ -21,6 +21,7 @@ import {
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
 import { beginWrite } from '../toolDeadline';
 import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
+import { findOmittedCodeLine } from '@/lib/code-space/agent/omittedCode';
 import { lspNoteForEdit } from '../lsp/postEdit';
 import { formatForProject, lintNoteForEdit } from '../projectTooling';
 import path from 'node:path';
@@ -423,12 +424,27 @@ export async function editFile(
   // The project's own formatter reshapes what the model wrote, only in a file that was already formatted (so a small
   // edit never reformats the file). Done before the syntax check and the write, so the checks see what lands on disk.
   const formatNotes: string[] = [];
+  // A SEARCH that matched only nearly is applied, and the result says where and how it differed.
+  for (const preview of grouped.previews) formatNotes.push(...(preview.notes ?? []));
   for (const preview of grouped.previews) {
     const outcome = await formatForProject(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent);
     if (outcome.formatter && outcome.content !== preview.afterContent) {
       preview.afterContent = outcome.content;
       preview.unifiedDiff = unifiedDiff(normalizeContextPath(preview.path), preview.beforeContent, outcome.content);
       formatNotes.push(`Formatted ${normalizeContextPath(preview.path)} with ${outcome.formatter} (the project's own formatter; the file was already formatted, so only your change was reshaped).`);
+    }
+  }
+
+  // A placeholder that stands for code the model left out (// ... rest unchanged) is refused before anything is written: it
+  // parses, so the syntax check below would pass it, and the code it stands for would be gone from disk.
+  for (const preview of grouped.previews) {
+    const omitted = findOmittedCodeLine(normalizeContextPath(preview.path), preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent);
+    if (omitted) {
+      return {
+        content: `edit_file refused: line ${omitted.line} of ${normalizeContextPath(preview.path)} is a placeholder for code that is not in the change (${omitted.text}). Nothing was written. Write out the lines it stands for in that place, then send the change again.`,
+        isError: true,
+        recoverable: true,
+      };
     }
   }
 

@@ -66,7 +66,7 @@ describe('wiping old tool results down to a target (re-bench sys10)', () => {
     // Each read is about 10k tokens and the thread about 100k: five are wiped to fall under 60k; the five newest stay whole.
     expect(kept).toEqual([false, false, false, false, false, true, true, true, true, true]);
     expect(estimateThreadTokens(wiped)).toBeLessThanOrEqual(60_000);
-    expect(wiped[2]!.toolResults![0]!.content).toMatch(/re-fetch via read_file services\/f0\.js again\]$/);
+    expect(wiped[2]!.toolResults![0]!.content).toMatch(/Get it back exactly with read_file \{"path":"services\/f0\.js"\}\.\]$/);
   });
 
   it('wipes an earlier copy of the same read before anything older', async () => {

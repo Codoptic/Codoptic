@@ -125,6 +125,11 @@ export interface ChatWithToolsParams {
    * For replies that only carry content already decided (a file continued as plain text).
    */
   thinking?: 'off';
+  /**
+   * A key that is the same on every request of one session, so a provider's prompt cache can reuse the shared prefix. Sent
+   * only to providers known to accept it (see OpenAICompatibleProvider.acceptsPromptCacheKey).
+   */
+  promptCacheKey?: string;
 }
 
 export interface ChatParams {

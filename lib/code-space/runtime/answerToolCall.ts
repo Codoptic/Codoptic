@@ -2,7 +2,7 @@ import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
 import { projectRootForRun } from './approvalRoots';
 import { answerMcpServerApproval, isMcpApprovalPrompt } from './mcp/approvalPrompt';
 import { applyMemoryProposal } from './memoryManager';
-import { approveForSession, claimApprovalDecision, getParkedToolCall, releaseApprovalDecision, resolveApproval, sessionApprovalKey } from './pendingToolApproval';
+import { approveForSession, claimApprovalDecision, getParkedToolCall, recordRejectionReason, releaseApprovalDecision, resolveApproval, sessionApprovalKey } from './pendingToolApproval';
 import { addAllowRule } from './permissionRules';
 import { answerWorkspaceTrust, isTrustPrompt } from './trustPrompt';
 
@@ -47,6 +47,8 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
     if (answer.decision === 'rejected') {
       const updated = toolCall ? { ...toolCall, approvalStatus: 'rejected' as const, error: answer.reason, updatedAt: Date.now() } : null;
       if (updated) await store.upsert('toolCalls', updated);
+      // The reason is handed to the waiting call before it resumes, so the model reads it with the refusal.
+      if (answer.reason?.trim()) recordRejectionReason(toolCallId, answer.reason);
       const resumed = resolveApproval(toolCallId, 'rejected');
       await getEventStore().emit({ type: 'tool.rejected', runId, payload: { toolCallId, reason: answer.reason, resumed } });
       return { status: 200, body: { toolCall: updated, toolCallId, resumed } };

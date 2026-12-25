@@ -115,6 +115,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
   protected readonly baseUrl: string;
   protected readonly pool: KeyPool;
   protected readonly options: CompatProviderOptions;
+  /**
+   * Whether this upstream takes prompt_cache_key. Other upstreams can reject a field they do not know, so the key is not
+   * sent to them at all (the same request fails in one place and not in another otherwise).
+   */
+  protected readonly acceptsPromptCacheKey: boolean = false;
 
   constructor(cfg: ProviderConfig, defaultBase: string, optsOrEnvBase?: string | CompatProviderOptions) {
     this.options = typeof optsOrEnvBase === 'string' ? { envBase: optsOrEnvBase } : optsOrEnvBase ?? {};
@@ -391,6 +396,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
       body.tool_choice =
         params.toolChoice === 'required' ? 'required' : params.toolChoice === 'none' ? 'none' : 'auto';
     }
+    if (params.promptCacheKey && this.acceptsPromptCacheKey) body.prompt_cache_key = params.promptCacheKey;
     return body;
   }
 

@@ -51,6 +51,8 @@ export function freeRouterModelLadder(model: string, env: Record<string, string 
  */
 export class FreeRouterProvider extends OpenAICompatibleProvider {
   id = 'freerouter' as const;
+  // Its body allowlist (adaptBody) keeps prompt_cache_key, so the gateway takes it.
+  protected override readonly acceptsPromptCacheKey = true;
 
   constructor(cfg: ProviderConfig) {
     super(cfg, FREE_ROUTER_DEFAULT_BASE_URL, {

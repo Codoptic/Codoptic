@@ -94,6 +94,31 @@ describe('ToolApprovalCard keyboard and focus', () => {
     expect(document.activeElement).toBe(document.querySelector('[data-testid="composer"]'));
   });
 
+  it('sends the reason the person typed with a rejection, word for word, and nothing when they typed none', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    mount([approval('a'), approval('b')], () => undefined);
+
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Why you are rejecting run_command (optional)"]')!;
+    const typeInto = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      act(() => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    typeInto(field, '  Keep the old helper; do not rename it.  ');
+    const rejectA = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Reject')!;
+    act(() => rejectA.click());
+    await flush();
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).toEqual({ reason: 'Keep the old helper; do not rename it.' });
+
+    const rejectB = Array.from(document.querySelectorAll('button')).filter((b) => b.textContent === 'Reject')[1]!;
+    act(() => rejectB.click());
+    await flush();
+    expect(JSON.parse(String(fetchMock.mock.calls[1]![1].body))).toEqual({});
+  });
+
   it('does not hijack Enter pressed on an inner button', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
     vi.stubGlobal('fetch', fetchMock);

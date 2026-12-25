@@ -20,6 +20,8 @@ export interface EditBlockPreview {
   unifiedDiff: string;
   beforeHash: string;
   afterHash: string;
+  /** What was applied differently from the SEARCH text the model sent (a near match), for the tool result. */
+  notes?: string[];
 }
 
 export interface EditBlockDiagnostic {
@@ -250,6 +252,76 @@ export function lineSimilarity(a: string[], b: string[]): number {
   return (2 * previous[b.length]!) / (a.length + b.length);
 }
 
+/** A window of the file that is nearly the SEARCH text: a typo, or one word off in a line. */
+export interface NearMatch {
+  slice: string;
+  startLine: number;
+  ratio: number;
+  /** Up to three lines where the file and SEARCH differ, quoted for the model. */
+  differences: string[];
+}
+
+// Very high on average and on every line: one good line cannot carry a renamed one (a changed name is a different edit).
+const NEAR_MIN_RATIO = 0.92;
+const NEAR_MIN_LINE = 0.85;
+const NEAR_RUNNER_UP = 0.75;
+const NEAR_MAX_LINE_CHARS = 160;
+
+/** Edit distance between two lines, as a share of the longer one (1 is equal). Long lines count as no match. */
+export function charSimilarity(a: string, b: string): number {
+  if (a === b) return 1;
+  const longest = Math.max(a.length, b.length);
+  if (!longest) return 1;
+  if (longest > NEAR_MAX_LINE_CHARS) return 0;
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  return 1 - previous[b.length]! / longest;
+}
+
+/**
+ * The one place in the file that is nearly the SEARCH text, when no exact or loose match exists. It applies only when
+ * that place is very close on every line, and no other place is close: a near match between two similar blocks is
+ * refused rather than guessed.
+ */
+export function findNearMatch(haystack: string, needle: string): NearMatch | null {
+  const needleLines = needle.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  const lines = haystack.split('\n');
+  // Too little text to tell a near match from a coincidence (a lone brace).
+  if (needleLines.join('').replace(/\s+/g, '').length < 12) return null;
+  if (needleLines.length > 40 || lines.length * needleLines.length > 20_000) return null;
+  const count = needleLines.length;
+  const scored: Array<{ start: number; ratio: number; weakest: number }> = [];
+  for (let start = 0; start + count <= lines.length; start += 1) {
+    let total = 0;
+    let weakest = 1;
+    for (let i = 0; i < count; i += 1) {
+      const score = charSimilarity(needleLines[i]!.replace(/[ \t\r]+$/, ''), lines[start + i]!.replace(/[ \t\r]+$/, ''));
+      total += score;
+      weakest = Math.min(weakest, score);
+    }
+    const ratio = total / count;
+    if (ratio >= NEAR_RUNNER_UP - 0.2) scored.push({ start, ratio, weakest });
+  }
+  const best = scored.reduce<(typeof scored)[number] | undefined>((top, item) => (!top || item.ratio > top.ratio ? item : top), undefined);
+  if (!best || best.ratio < NEAR_MIN_RATIO || best.weakest < NEAR_MIN_LINE) return null;
+  // Another place that overlaps the best window is the same place, not a rival.
+  const rival = scored.filter((item) => Math.abs(item.start - best.start) >= count).reduce((top, item) => Math.max(top, item.ratio), 0);
+  if (rival >= NEAR_RUNNER_UP) return null;
+  const window = lines.slice(best.start, best.start + count).map((line) => line.replace(/\r$/, ''));
+  const differences: string[] = [];
+  for (let i = 0; i < count && differences.length < 3; i += 1) {
+    if (window[i]!.replace(/[ \t]+$/, '') === needleLines[i]!.replace(/[ \t\r]+$/, '')) continue;
+    differences.push(`file line ${best.start + i + 1} has ${JSON.stringify(window[i]!.trim())}, SEARCH has ${JSON.stringify(needleLines[i]!.trim())}`);
+  }
+  return { slice: window.join('\n').replace(/\r$/, ''), startLine: best.start + 1, ratio: best.ratio, differences };
+}
+
 export interface SimilarSpan {
   startLine: number;
   endLine: number;
@@ -477,6 +549,7 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
   let nextContent = beforeContent;
   let exists = options.fileExists ?? true;
   const diagnostics: EditBlockDiagnostic[] = [];
+  const nearNotes: string[] = [];
 
   for (const given of edits) {
     const edit = { ...given, replace: escapeControlChars(given.replace, normalizedPath) };
@@ -544,6 +617,19 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
       if (raw !== edit.search && countOccurrences(nextContent, raw) > 0) {
         search = raw;
         occurrences = countOccurrences(nextContent, search);
+      }
+    }
+    // Last, after the exact and loose matches: a SEARCH one or two characters off in a single place still applies, and the
+    // result says what differed. Anything less certain stays a failed match.
+    if (occurrences === 0) {
+      const near = findNearMatch(nextContent, edit.search);
+      if (near) {
+        search = near.slice;
+        occurrences = countOccurrences(nextContent, search);
+        if (occurrences === 1) {
+          const lastLine = near.startLine + search.split('\n').length - 1;
+          nearNotes.push(`SEARCH was not an exact match. It was applied to file lines ${near.startLine}-${lastLine} (${Math.round(near.ratio * 100)}% similar): ${near.differences.join('; ') || 'only line endings or spacing differed'}. Read those lines to check the edit went where you meant.`);
+        }
       }
     }
     // Keep the file's own line endings.
@@ -615,6 +701,7 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
         unifiedDiff: unifiedDiff(normalizedPath, beforeContent, nextContent),
         beforeHash: hashContent(beforeContent),
         afterHash: hashContent(nextContent),
+        ...(nearNotes.length ? { notes: nearNotes } : {}),
       },
     ],
   };

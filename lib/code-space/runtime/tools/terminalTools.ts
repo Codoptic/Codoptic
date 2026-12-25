@@ -7,6 +7,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
+import { waitForJob, backgroundJobsOfRun, type BackgroundJob } from '../backgroundJobs';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
@@ -291,7 +292,7 @@ export async function runCommand(
   };
 
   if (background) {
-    const job = startBackgroundJob(line);
+    const job = startBackgroundJob(line, undefined, ctx.runId);
     const controller = new AbortController();
     // The owning run is recorded: a job_kill from another run must not stop this job (audit TL-5).
     jobControllers.set(job.jobId, { runId: ctx.runId, controller });
@@ -312,14 +313,7 @@ export async function runCommand(
         controller.signal,
         { allowRisky: true, onSpawn: (pid) => recordJobProcess(job.jobId, pid) },
       )
-      .then((result) => {
-        jobResults.set(job.jobId, result);
-        completeJob(job.jobId);
-        // The model is told at its next turn, so it need not ask again and again whether the job is done.
-        (ctx.finishedJobs ??= []).push({ jobId: job.jobId, command: line, exitCode: result.exitCode ?? null });
-        jobControllers.delete(job.jobId);
-        ctx.signal?.removeEventListener('abort', stop);
-      });
+      .then((result) => finishJob(job.jobId, line, ctx, result, stop));
     return {
       content: `Started background job ${job.jobId}: ${line}\nRead its output with job_output {"jobId":"${job.jobId}"}; stop it with job_kill. It stops when this run ends.`,
     };
@@ -348,11 +342,51 @@ export async function runCommand(
   });
   // Files the command writes join the change record (review, checkpoint, baseline) as an edit_file write does.
   const shellSnapshot = ctx.autonomy === 'suggest_only' ? null : await snapshotBeforeShell(ctx);
+  // At its time limit a command that is still running is not killed: it moves to a background job, which is the same
+  // process under the same sandbox and approval (see detachOnTimeout). Its output from then on goes to that job.
+  const stopCommand = new AbortController();
+  const stopOnRunAbort = () => stopCommand.abort();
+  ctx.signal?.addEventListener('abort', stopOnRunAbort, { once: true });
+  let detachedJob: BackgroundJob | undefined;
   let ran;
   try {
-    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, ...(offline ? { offline } : {}), protectProject: ctx.autonomy !== 'full_access_local', ...(tempDir ? { tempDir } : {}) });
+    ran = await ctx.terminal.runStreaming(
+      tracked,
+      ctx.root,
+      (piece) => {
+        if (detachedJob) appendJobOutput(detachedJob.jobId, piece.chunk);
+        else live.push(piece.stream, piece.chunk);
+      },
+      stopCommand.signal,
+      {
+        allowRisky: true,
+        sandbox: escalate ? false : undefined,
+        ...(offline ? { offline } : {}),
+        protectProject: ctx.autonomy !== 'full_access_local',
+        ...(tempDir ? { tempDir } : {}),
+        detachOnTimeout: {
+          maxTotalMs: BACKGROUND_MAX_TIMEOUT_MS,
+          onDetach: (outputSoFar) => {
+            const job = startBackgroundJob(line, undefined, ctx.runId);
+            detachedJob = job;
+            if (outputSoFar) appendJobOutput(job.jobId, outputSoFar);
+            jobControllers.set(job.jobId, { runId: ctx.runId, controller: stopCommand });
+          },
+          onFinish: (result) => {
+            if (detachedJob) finishJob(detachedJob.jobId, line, ctx, result, stopOnRunAbort);
+          },
+        },
+      },
+    );
   } finally {
     live.finish();
+    // A detached job keeps its stop with the run until it ends (finishJob releases it), as a background job does.
+    if (!detachedJob) ctx.signal?.removeEventListener('abort', stopOnRunAbort);
+  }
+  if (ran.detached && detachedJob) {
+    return {
+      content: `${line}\nStill running after ${formatSeconds(timeoutMs)}, so it moved to background job ${detachedJob.jobId} and was not stopped. Read its output with job_output {"jobId":"${detachedJob.jobId}","wait":true} (waits for new output or the end), list jobs with job_list, stop it with job_kill.`,
+    };
   }
   const { changed: shellChanged, restored: shellRestored } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [] };
   const { output: cleaned, cwd: endCwd, stages } = takeCwdMarker(ran.output, marker);
@@ -409,6 +443,16 @@ export async function runCommand(
   };
 }
 
+/** Records a background job's end: its result, a note for the next turn, and its control released. */
+function finishJob(jobId: string, line: string, ctx: CodeAgentContext, result: TerminalRunResult, stop?: () => void): void {
+  jobResults.set(jobId, result);
+  completeJob(jobId);
+  // The model is told at its next turn, so it need not ask again and again whether the job is done.
+  (ctx.finishedJobs ??= []).push({ jobId, command: line, exitCode: result.exitCode ?? null });
+  jobControllers.delete(jobId);
+  if (stop) ctx.signal?.removeEventListener('abort', stop);
+}
+
 /** 128 + SIGPIPE: a stage stopped because a later one (head) closed the pipe early, which is not a failure. */
 const SIGPIPE_STATUS = 141;
 
@@ -461,11 +505,30 @@ export function stopRunJobs(runId: string): number {
 const jobResults = new Map<string, TerminalRunResult>();
 const jobReadOffsets = new Map<string, number>();
 
-/** New output from a background job since the last read, plus whether it is still running. */
+/** Longest a job_output call waits for new output, when wait is set. */
+const MAX_JOB_WAIT_MS = 600_000;
+const DEFAULT_JOB_WAIT_MS = 60_000;
+
+/** A job's state for the model: what it is doing, or how it ended. */
+function jobState(job: BackgroundJob): string {
+  if (!job.done) return 'running';
+  if (job.lost) return 'lost (the server restarted before it finished)';
+  const result = jobResults.get(job.jobId);
+  return `finished (${result?.timedOut ? 'timed out' : `exit code ${result?.exitCode ?? 'unknown'}`})`;
+}
+
+/** New output from a background job since the last read, plus whether it is still running. With wait:true, first waits up to timeoutMs for new output or the end. */
 export async function jobOutput(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const jobId = str(call.input.jobId) || str(call.input.id);
-  const job = getBackgroundJob(jobId);
+  let job = getBackgroundJob(jobId);
   if (!job) return { content: `No background job "${jobId}". Jobs started with run_command background:true return their id.`, isError: true, recoverable: true };
+  let waited = '';
+  if (call.input.wait === true) {
+    const timeoutMs = Math.min(MAX_JOB_WAIT_MS, typeof call.input.timeoutMs === 'number' && call.input.timeoutMs > 0 ? call.input.timeoutMs : DEFAULT_JOB_WAIT_MS);
+    const outcome = await waitForJob(jobId, jobReadOffsets.get(jobId) ?? 0, timeoutMs, ctx.signal);
+    if (outcome === 'timeout') waited = `[waited ${formatSeconds(timeoutMs)}: no new output and the job is still running]\n`;
+    job = getBackgroundJob(jobId) ?? job;
+  }
   const total = job.totalChars ?? job.output.length;
   const offset = jobReadOffsets.get(jobId) ?? 0;
   const unread = total - offset;
@@ -483,10 +546,15 @@ export async function jobOutput(_host: ToolHost, call: ToolCall, ctx: CodeAgentC
     }
   }
   if (job.done && ctx.finishedJobs) ctx.finishedJobs = ctx.finishedJobs.filter((item) => item.jobId !== jobId);
-  const result = jobResults.get(jobId);
   // A job the server lost on restart has no exit code; saying so keeps the agent from reading it as a result (audit E2).
-  const state = !job.done ? 'running' : job.lost ? 'lost (the server restarted before it finished)' : `finished (${result?.timedOut ? 'timed out' : `exit code ${result?.exitCode ?? 'unknown'}`})`;
-  return { content: `Job ${jobId} ${state}: ${job.command}\n${clipHeadTail(text, MAX_TOOL_OUTPUT, jobId) || '(no new output)'}` };
+  return { content: `Job ${jobId} ${jobState(job)}: ${job.command}\n${waited}${clipHeadTail(text, MAX_TOOL_OUTPUT, jobId) || '(no new output)'}` };
+}
+
+/** The jobs this run started, with their state, so a job id lost from the thread can be found again. */
+export async function jobList(_host: ToolHost, _call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const jobs = backgroundJobsOfRun(ctx.runId).slice(0, 50);
+  if (!jobs.length) return { content: 'This run has no background jobs. Start one with run_command background:true, or let a long command move to the background at its time limit.' };
+  return { content: jobs.map((job) => `${job.jobId}  ${jobState(job)}  ${job.command.slice(0, 160)}`).join('\n') };
 }
 
 export async function jobKill(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {

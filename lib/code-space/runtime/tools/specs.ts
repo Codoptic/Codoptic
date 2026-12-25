@@ -113,12 +113,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'lsp',
     description:
-      'Ask the language server about a symbol: its definition, every reference, its type and documentation (hover), or the symbols in a file. Positions are 1-based; put the cursor on the symbol name (read_file shows line numbers). Works for TypeScript, JavaScript, Python, Go and Rust where a server is available.',
+      'Ask the language server about a symbol: its definition, every reference, its type and documentation (hover), or the symbols in a file. Give the symbol name and the file, and the position is found for you; or give line and column (1-based, on the symbol name). Works for TypeScript, JavaScript, Python, Go and Rust where a server is available.',
     inputSchema: {
       type: 'object',
       properties: {
         operation: { type: 'string', enum: ['definition', 'references', 'hover', 'symbols'] },
         path: { type: 'string' },
+        symbol: { type: 'string', description: 'The name to look up in path; used when line is not given.' },
         line: { type: 'number' },
         column: { type: 'number' },
       },
@@ -343,7 +344,21 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'job_output',
     description: 'Read new output from a background job started with run_command background:true, and whether it is still running.',
-    inputSchema: { type: 'object', properties: { jobId: { type: 'string' }, filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' } }, required: ['jobId'] },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        jobId: { type: 'string' },
+        filter: { type: 'string', description: 'Optional regex; only matching lines are returned.' },
+        wait: { type: 'boolean', description: 'Wait for new output or for the job to end, up to timeoutMs, before reading. Use it instead of reading again and again.' },
+        timeoutMs: { type: 'number', description: 'With wait: how long to wait. Default 60000, max 600000.' },
+      },
+      required: ['jobId'],
+    },
+  },
+  {
+    name: 'job_list',
+    description: 'List the background jobs this run started, with whether each is running or how it ended. A command that ran past its time limit is listed here too.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'job_kill',
@@ -815,6 +830,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'create_files',
   'run_command',
   'job_output',
+  'job_list',
   'job_kill',
   'run_validation_matrix',
   'todo_write',
@@ -884,12 +900,16 @@ const ALL_CODE_SPECS = (): ToolSpec[] => [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL
 
 /** The specs a Code-mode turn offers: the core set plus any tools loaded so far, in a stable order. */
 export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set(), mcp: ToolSpec[] = []): ToolSpec[] {
-  const wanted = new Set([...CODE_CORE_TOOL_NAMES, ...loaded]);
+  // The offered list is part of the cached prompt prefix. The core tools keep their fixed order, and a tool loaded later
+  // is appended after those already offered, in the order it was loaded, so a load never moves a tool the model has seen.
+  const all = ALL_CODE_SPECS();
+  const core = all.filter((spec) => CODE_CORE_TOOL_NAMES.includes(spec.name));
+  const byName = new Map(all.map((spec) => [spec.name, spec]));
+  const added = [...loaded].filter((name) => !CODE_CORE_TOOL_NAMES.includes(name)).flatMap((name) => byName.get(name) ?? []);
   // MCP tools are offered only once loaded: a deferred server tool is listed by name and loaded with load_tools.
-  // MCP specs come in by name. The server's own listing order is not stable, and the offered list is part of the
-  // cached prompt prefix (audit H2).
+  // MCP specs come in by name. The server's own listing order is not stable (audit H2), so they are sorted.
   const loadedMcp = mcp.filter((spec) => loaded.has(spec.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return [...ALL_CODE_SPECS().filter((spec) => wanted.has(spec.name)), ...loadedMcp];
+  return [...core, ...added, ...loadedMcp];
 }
 
 /** True when `name` is a Code-mode tool that load_tools can add. */

@@ -38,7 +38,7 @@ import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
 import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
-import { readOutputCap } from './tools/readTools';
+import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
@@ -56,6 +56,7 @@ import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
+import { unifiedDiff } from '@/lib/code-space/lineDiff';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -86,6 +87,7 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'grep_artifact',
   'semantic_search',
   'job_output',
+  'job_list',
   'load_tools',
 ]);
 const MAX_PARALLEL_READS = 8;
@@ -95,8 +97,6 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
   const files = await listRepositoryFiles(ctx.root).catch(() => [] as string[]);
   return findOpenProof({ root: ctx.root, task, ledger: ctx.ledger, files }).catch(() => []);
 }
-/** A shorter re-read costs less than a pointer to it. */
-const MIN_REPEATED_READ = 1_500;
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
 const NOT_IN_SCRIPTS = new Set(['run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
@@ -231,6 +231,8 @@ export class CodeAgentLoop {
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
   private proofTurnBacks = 0;
   private readonly repeatedReadsNoted = new Set<string>();
+  /** The text last returned for each read (by call identity), so a re-read can be a pointer or a diff. */
+  private readonly lastReadText = new Map<string, string>();
   private overBudgetTurns = 0;
   /** Model turns retried in a row after a transient failure (rate limit, upstream error, stall); reset by a good turn. */
   private transientTurnRetries = 0;
@@ -1248,6 +1250,8 @@ export class CodeAgentLoop {
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
+          // One key for the whole session: its requests share a prefix, which a provider's prompt cache can reuse.
+          promptCacheKey: ctx.sessionId,
           maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
           maxStatedWaitMs: opts.unattendedWaitMs,
           // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
@@ -1359,6 +1363,9 @@ export class CodeAgentLoop {
     // Independent reads in one turn run concurrently (OpenCode/Claude Code batch them); their results
     // are still consumed, emitted and recorded one by one in call order below.
     const prefetched = truncated || opts.signal?.aborted ? new Map<string, Promise<ToolExecutionResult>>() : this.prefetchReads(turn, ctx, tools);
+    // Read-only calls already answered in this reply, by identity -> id of the call whose result is above. Cleared by any
+    // other call, which may change what a read would return.
+    const batchReads = new Map<string, string>();
 
     try {
       const duplicateIds = duplicateToolCallIds(turn.toolCalls);
@@ -1570,8 +1577,19 @@ export class CodeAgentLoop {
           continue;
         }
 
+        const identity = callIdentity(call);
+        const readOnly = PARALLEL_SAFE_TOOLS.has(call.name);
+        const answeredAbove = readOnly ? batchReads.get(identity) : undefined;
+        if (answeredAbove !== undefined) {
+          const content = `Same call as ${answeredAbove} earlier in this reply, with the same result: it is above. Use that result; this call was not run again.`;
+          await ctx.emit({ type: 'tool_result', toolCallId: call.id, tool: call.name, output: content, durationMs: 0 });
+          toolResults.push({ toolCallId: call.id, content });
+          continue;
+        }
         const done = await this.runOneCall(call, ctx, opts, prefetched, salvage);
         const result = done.result;
+        if (!readOnly) batchReads.clear();
+        else if (!result.isError) batchReads.set(identity, call.id);
         if (done.stuck && !completion) {
           completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
         }
@@ -1604,17 +1622,29 @@ export class CodeAgentLoop {
   }
 
   /**
-   * A file read again with nothing changed, while the first reading is still in the thread, comes back as a pointer to it
-   * (traces cmp5 and cmp6: 25 and 15 such reads in one build). The thread itself is searched, so a reading that compaction
-   * dropped, or a file that changed, is always given in full; so is the same read asked for once more after a pointer.
+   * A file read again while its earlier text is still in the thread comes back as a pointer when nothing changed (at any
+   * size), and as a diff of what changed otherwise. A read whose earlier text compaction dropped, or a diff that is no
+   * shorter than the file, is given in full. A second request for a pointer gets the full text.
    */
   private withoutRepeatedRead(call: ToolCall, content: string): string {
     const key = callIdentity({ ...call, id: '' });
-    if (content.length < MIN_REPEATED_READ || this.repeatedReadsNoted.delete(key)) return content;
-    const shown = this.messages.some((message) => message.toolResults?.some((item) => item.content.startsWith(content)));
-    if (!shown) return content;
-    this.repeatedReadsNoted.add(key);
-    return `Unchanged since you read it: ${pathsOfCall('read_file', call.input).join(', ')} is the same, and those lines are already above in this conversation. Use them. If you cannot find them, make this same call again and the text comes back in full.`;
+    const before = this.lastReadText.get(key);
+    this.lastReadText.set(key, content);
+    if (before === undefined || before === '' || !this.inThread(before)) return content;
+    if (this.repeatedReadsNoted.delete(key)) return content;
+    const paths = pathsOfCall('read_file', call.input).join(', ');
+    if (before === content) {
+      this.repeatedReadsNoted.add(key);
+      return `Unchanged since you read it: ${paths} is the same, and those lines are already above in this conversation. Use them. If you cannot find them, make this same call again and the text comes back in full.`;
+    }
+    const diff = unifiedDiff(paths, before, content);
+    if (diff.length >= content.length) return content;
+    return `Changed since you read it: ${paths}. Only the changed lines are shown below as a diff against your earlier read. Apply that to the earlier text; call this read again for the full text.\n${diff}`;
+  }
+
+  /** Whether this text is still in the thread, in full at the start of a tool result. */
+  private inThread(text: string): boolean {
+    return this.messages.some((message) => message.toolResults?.some((item) => item.content.startsWith(text)) ?? false);
   }
 
   /** run_script: the model's script makes its tool calls here, each through runOneCall. */
@@ -1825,6 +1855,8 @@ export class CodeAgentLoop {
     const repeated = duplicateToolCallIds(turn.toolCalls);
     for (const rawCall of [...reads, ...helpers].filter((call) => !repeated.has(call.id))) {
       const call = prepareToolCall(rawCall, tools, ctx.root);
+      // A second identical call runs nothing: the batch answers it from the first (see executeToolCalls).
+      if (started.has(callIdentity(call))) continue;
       const promise = this.executor.execute(call, ctx);
       promise.catch(() => undefined); // the loop awaits it and handles the error; never leave it unhandled
       started.set(callIdentity(call), promise);
@@ -2229,6 +2261,14 @@ export async function buildCodeSeedMessage(
     mentionedSkeletons: mentioned,
     memoryTree: memoryContext ? formatMemoryContext(memoryContext) : undefined,
   });
+  // A repository too big to list gets a ranked outline in the first message, so the first turns are not spent exploring.
+  // Its size is a small share of the window, and it sits in the stable prefix of the thread.
+  let rankedMap = '';
+  if (repositoryFiles.length > budget.maxIndexEntries) {
+    const mapTokens = Math.min(1_500, Math.max(300, Math.floor(contextWindowForModel(model) * 0.02)));
+    const text = await rankedRepositoryMap(root, repositoryFiles, mapTokens).catch(() => '');
+    if (text) rankedMap = `Repository map, ranked by how much other code uses each symbol. The file list above is cut to ${budget.maxIndexEntries} of ${repositoryFiles.length} files; call repo_map with a path to see more:\n${text}`;
+  }
   const validation =
     autonomy === 'suggest_only'
       ? '- Confirm mode: do not run validation commands in this run. Propose edits with edit_file; validation runs after the user accepts patches.'
@@ -2242,6 +2282,8 @@ export async function buildCodeSeedMessage(
 
   return [
     jit,
+    rankedMap ? '' : undefined,
+    rankedMap || undefined,
     '',
     autonomyGuidance,
     autonomyGuidance ? '' : undefined,

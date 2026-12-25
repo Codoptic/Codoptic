@@ -45,6 +45,7 @@ import { createDirectory, createFiles, editFile, mayHandToWriters, restoreCheckp
 import {
   runCommand,
   jobOutput,
+  jobList,
   jobKill,
   terminalClose,
   terminalRead,
@@ -148,7 +149,7 @@ export function unknownToolMessage(name: string, known: readonly string[] = []):
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools', 'run_script']);
+const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'job_list', 'load_tools', 'run_script']);
 
 const MAX_PATHS_PER_READ = 8;
 const MIN_SHARED_READ = 16_000;
@@ -359,6 +360,8 @@ export class ToolExecutor implements ToolHost {
           return await createDirectory(this, call, ctx);
         case 'job_output':
           return await jobOutput(this, call, ctx);
+        case 'job_list':
+          return await jobList(this, call, ctx);
         case 'job_kill':
           return await jobKill(this, call, ctx);
         case 'run_command':
@@ -527,7 +530,7 @@ export class ToolExecutor implements ToolHost {
     name: string,
     reason: string,
   ): Promise<ToolExecutionResult | null> {
-    const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, waitForApproval } =
+    const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
     if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
@@ -583,8 +586,14 @@ export class ToolExecutor implements ToolHost {
         recoverable: true,
       };
     }
-    if (verdict !== 'approved')
-      return { refused: 'rejected', content: `User rejected ${name}.`, isError: true, recoverable: true };
+    if (verdict !== 'approved') {
+      // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
+      const reason = takeRejectionReason(call.id);
+      const content = reason
+        ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, change approach, or ask before trying it again.`
+        : `User rejected ${name}. This is their decision, not a tool failure: change approach or ask before trying it again.`;
+      return { refused: 'rejected', content, isError: true, recoverable: true };
+    }
     // Stopped between the answer and the run: the tool does not start (QA P-2).
     if (ctx.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     return null;

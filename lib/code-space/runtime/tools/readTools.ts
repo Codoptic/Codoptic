@@ -790,6 +790,17 @@ export function hasNestedQuantifier(pattern: string): boolean {
   return /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/.test(pattern);
 }
 
+/**
+ * A ranked outline of the most used symbols in a repository, for the first message of a run whose file list is cut
+ * short. Empty when no source file can be indexed.
+ */
+export async function rankedRepositoryMap(root: string, files: string[], budgetTokens: number, timeBudgetMs = 4_000): Promise<string> {
+  if (!(await symbolParsingAvailable())) return '';
+  const snapshot = await refreshIndex(root, files, { timeBudgetMs });
+  if (!snapshot.indexed) return '';
+  return renderRepoMap(snapshot.tags, { budgetTokens, focus: [] }).text;
+}
+
 export async function repoMap(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const files = await listRepositoryFiles(ctx.root);
   const topDirs = new Map<string, number>();
@@ -832,7 +843,10 @@ export async function repoMap(host: ToolHost, call: ToolCall, ctx: CodeAgentCont
 async function symbolSection(call: ToolCall, ctx: CodeAgentContext, files: string[]): Promise<string> {
   try {
     if (!(await symbolParsingAvailable())) return 'Symbols: the symbol index is not available in this install.';
-    const focus = Array.isArray(call.input.focus) ? call.input.focus.filter((item): item is string => typeof item === 'string').slice(0, 20) : [];
+    // Named focus first; then the files this run has read or changed, so the map is about the work so far without asking.
+    const named = Array.isArray(call.input.focus) ? call.input.focus.filter((item): item is string => typeof item === 'string') : [];
+    const worked = [...ctx.readFiles, ...ctx.ledger.keys()].slice(-12);
+    const focus = [...new Set([...named, ...worked])].slice(0, 20);
     const requested = Number(call.input.budget);
     const budgetTokens = Number.isFinite(requested) ? Math.min(8_000, Math.max(200, Math.floor(requested))) : 1_500;
     const pathPrefix = typeof call.input.path === 'string' ? call.input.path : '';
