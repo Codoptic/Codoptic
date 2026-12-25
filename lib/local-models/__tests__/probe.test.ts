@@ -320,3 +320,16 @@ describe('detectServers', () => {
     expect(await detectServers()).toEqual([]);
   });
 });
+
+describe('probe limits', () => {
+  it('asks a silent address once, not once per runtime route', async () => {
+    const fetchMock = fakeNetwork({});
+    expect(await inspectServer('http://127.0.0.1:9999/v1')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a reply far larger than any model list', async () => {
+    fakeNetwork({ 'http://127.0.0.1:9999': { routes: { '/v1/models': { body: { data: [{ id: 'x'.repeat(6_000_000) }] } } } } });
+    expect(await inspectServer('http://127.0.0.1:9999/v1')).toBeNull();
+  });
+});

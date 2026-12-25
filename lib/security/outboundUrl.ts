@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import net from 'node:net';
 
 /**
@@ -24,6 +25,31 @@ export function checkOutboundModelUrl(raw: string): { ok: true; url: URL } | { o
     return { ok: false, error: 'Link-local and cloud metadata addresses are not allowed.' };
   }
   return { ok: true, url };
+}
+
+const DNS_TIMEOUT_MS = 2_000;
+
+/**
+ * The same check, then where the name actually leads: a public name can point at the metadata address (nip.io does it
+ * on purpose). A name that does not resolve is let through, as the request itself fails. The name is resolved again
+ * when the request is made, so a server that changes its answer between the two is not stopped by this.
+ */
+export async function checkOutboundModelTarget(raw: string): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
+  const checked = checkOutboundModelUrl(raw);
+  if (!checked.ok) return checked;
+  const host = checked.url.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) return checked;
+  let timer: NodeJS.Timeout | undefined;
+  const addresses = await Promise.race([
+    lookup(host, { all: true }).catch(() => []),
+    new Promise<[]>((resolve) => {
+      timer = setTimeout(resolve, DNS_TIMEOUT_MS, []);
+    }),
+  ]);
+  clearTimeout(timer);
+  return addresses.some(({ address }) => isLinkLocalOrMetadataHost(address.toLowerCase()))
+    ? { ok: false, error: 'This name resolves to a link-local or cloud metadata address, which is not allowed.' }
+    : checked;
 }
 
 function isLinkLocalOrMetadataHost(host: string): boolean {

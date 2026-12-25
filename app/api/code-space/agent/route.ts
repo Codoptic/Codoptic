@@ -6,7 +6,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { runTimeMs } from '@/lib/code-space/runtime/runTimeLimit';
 import { AgentRuntime, AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
-import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { ContextGraphEngine, type ContextGraphResult } from '@/lib/code-space/runtime/contextGraphEngine';
 import { PlanningEngine } from '@/lib/code-space/runtime/planningEngine';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
   // The run sends the API key to this endpoint, so it must be a plain http(s) model host: a link-local or
   // cloud-metadata address is refused, as for browser previews (audit API-5). Loopback stays allowed for local models.
   if (body.data.endpoint) {
-    const endpoint = checkOutboundModelUrl(body.data.endpoint);
+    const endpoint = await checkOutboundModelTarget(body.data.endpoint);
     if (!endpoint.ok) return Response.json({ error: `Model endpoint refused: ${endpoint.error}` }, { status: 400 });
   }
 

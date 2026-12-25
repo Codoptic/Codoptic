@@ -1,6 +1,7 @@
 import { type AgentEventType } from '../events';
 import { resolveProviderEndpoint, resolveProviderApiKey, isLoopbackUrl } from '@/lib/agent/providers/credentials';
 import { prepareLocalModel } from '@/lib/local-models/prepare';
+import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { loadWorkspaceEnv, POOL_PREFIXES, collectPoolKeys } from '@/lib/agent/providers/keyPool';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -74,6 +75,11 @@ export async function resolveProviderCredentials(
   const endpointCheck = resolveProviderEndpoint(providerId, request.endpoint, request.apiKey);
   if (!endpointCheck.ok) throw new Error(endpointCheck.error);
   const endpoint = endpointCheck.endpoint;
+  // A typed or configured name is also checked for where it leads, before any key is sent there.
+  if (endpoint) {
+    const target = await checkOutboundModelTarget(endpoint);
+    if (!target.ok) throw new Error(target.error);
+  }
   // The loop sizes its first prompt by the model's window, so a local server is asked for it before the run starts.
   if (providerId === 'local' && request.model) {
     await prepareLocalModel({ baseUrl: endpoint, model: request.model, apiKey: request.apiKey || undefined, contextWindow: request.localContextWindow }).catch(() => undefined);

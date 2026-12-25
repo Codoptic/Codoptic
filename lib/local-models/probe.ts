@@ -4,10 +4,15 @@
  *
  * Every answer is read by its shape, never its status: LM Studio answers 200 with an error body on routes it lacks.
  */
+import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { RUNTIMES, openAiBaseUrl, runtimeInfo, serverRoot, type DetectedRuntime, type LocalModel, type RuntimeId } from './runtimes';
 
 const PROBE_TIMEOUT_MS = 2_000;
 const MODEL_TIMEOUT_MS = 8_000;
+/** The first question to an address: longer than the rest, as silence here ends the whole look. */
+const REACH_TIMEOUT_MS = 4_000;
+/** Far above any real model list; a server that sends more is not one. */
+const MAX_REPLY_BYTES = 5_000_000;
 /** `/api/show` is one request per model; a long library is described for this many and listed for the rest. */
 const MAX_DESCRIBED_MODELS = 40;
 
@@ -26,8 +31,31 @@ export class LocalAuthError extends Error {
   }
 }
 
-async function getJson(url: string, opts: ProbeOptions & { body?: Json; timeoutMs?: number } = {}): Promise<Json | null> {
+async function readCapped(res: Response): Promise<unknown> {
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_REPLY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+async function getJson(
+  url: string,
+  opts: ProbeOptions & { body?: Json; timeoutMs?: number; onUnreachable?: () => void } = {},
+): Promise<Json | null> {
+  if (!(await checkOutboundModelTarget(url)).ok) return null;
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? PROBE_TIMEOUT_MS);
+  let answered = false;
   try {
     const res = await fetch(url, {
       method: opts.body ? 'POST' : 'GET',
@@ -40,12 +68,14 @@ async function getJson(url: string, opts: ProbeOptions & { body?: Json; timeoutM
       },
       ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
     });
+    answered = true;
     if (res.status === 401 || res.status === 403) throw new LocalAuthError();
     if (!res.ok) return null;
-    const json = (await res.json()) as unknown;
+    const json = await readCapped(res);
     return json && typeof json === 'object' ? (json as Json) : null;
   } catch (error) {
     if (error instanceof LocalAuthError) throw error;
+    if (!answered) opts.onUnreachable?.();
     return null;
   }
 }
@@ -198,7 +228,10 @@ export async function inspectServer(rawBaseUrl: string, opts: ProbeOptions = {})
     ...(version ? { version } : {}),
   });
 
-  const props = await getJson(`${root}/props`, opts);
+  let silent = false;
+  const props = await getJson(`${root}/props`, { ...opts, timeoutMs: REACH_TIMEOUT_MS, onUnreachable: () => (silent = true) });
+  // Nothing answered at all: asking the other routes would only wait out each of their timeouts in turn (28 s, live).
+  if (silent) return null;
   if (props?.default_generation_settings) {
     const context = num(obj(props.default_generation_settings).n_ctx);
     const vision = obj(props.modalities).vision === true;

@@ -1,4 +1,4 @@
-import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { isOwnServerUrl, ownServerBrowserArgs } from '@/lib/security/ownServer';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -111,7 +111,7 @@ export class BrowserController {
     // file: or a cloud-metadata address. data:, blob: and about: carry no network or disk access.
     await page.route('**/*', async (route) => {
       const target = route.request().url();
-      if (/^(data|blob|about):/i.test(target) || (checkOutboundModelUrl(target).ok && !isOwnServerUrl(target))) return route.continue();
+      if (/^(data|blob|about):/i.test(target) || (!isOwnServerUrl(target) && (await checkOutboundModelTarget(target)).ok)) return route.continue();
       session.networkErrors.push(`BLOCKED ${target}`);
       return route.abort('blockedbyclient');
     });

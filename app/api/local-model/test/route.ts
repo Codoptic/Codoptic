@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { LocalAuthError, inspectServer } from '@/lib/local-models/probe';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
-import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
   if (!body.success) return Response.json({ ok: false, error: requestProblem(body.error) }, { status: 400 });
 
   const { baseUrl, apiKey } = body.data;
-  const checked = checkOutboundModelUrl(baseUrl);
+  const checked = await checkOutboundModelTarget(baseUrl);
   if (!checked.ok) return Response.json({ ok: false, error: checked.error }, { status: 400 });
 
   try {
