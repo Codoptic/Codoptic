@@ -1,10 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { Layers3, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { IconButton } from '@/components/ui';
 
+/** The layers of a multi-layer diagram. Each layer is a button; its remove control is always visible, not only on hover. */
 export function LayerNavigator() {
   const ml = useDiagramStore((s) => s.multiLayer);
   const active = useDiagramStore((s) => s.activeLayer);
@@ -24,8 +26,6 @@ export function LayerNavigator() {
     setDsl(dsl);
   };
 
-  const requestDelete = (name: string) => setPendingDelete(name);
-
   const confirmDelete = () => {
     if (!pendingDelete) return;
     const wasActive = active === pendingDelete;
@@ -35,63 +35,37 @@ export function LayerNavigator() {
     setPendingDelete(null);
   };
 
+  const chip = (name: string, isActive: boolean) =>
+    `ui-target shrink-0 rounded-md px-2.5 py-1.5 text-[13px] transition-colors ${
+      isActive ? 'bg-accent/15 text-ink-100' : 'text-ink-300 hover:bg-ink-800 hover:text-ink-100'
+    }`;
+
   return (
     <>
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-accent/15 bg-ink-900 px-3 py-2">
-        <span className="mr-2 shrink-0 text-[13px] text-ink-400">
-          Layers
-        </span>
+      <nav aria-label="Layers" className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-ink-700 bg-ink-900 px-2 py-1.5">
+        <Layers3 size={16} aria-hidden className="ml-1 mr-0.5 shrink-0 text-ink-400" />
+        <span className="mr-1 shrink-0 text-[13px] text-ink-400">Layers</span>
 
-        {/* Overview tab — never deletable */}
-        <button
-          onClick={() => select('overview', ml.overview.dsl)}
-          className={`shrink-0 rounded-md border px-2.5 py-1 text-[13px] transition-colors ${
-            active === 'overview'
-              ? 'border-accent/60 bg-accent/15 text-ink-100'
-              : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
-          }`}
-        >
+        {/* Overview is the whole system, and cannot be removed. */}
+        <button type="button" aria-current={active === 'overview' ? 'true' : undefined} onClick={() => select('overview', ml.overview.dsl)} className={chip('overview', active === 'overview')}>
           Overview
         </button>
 
-        {/* Per-layer tabs with delete button */}
         {ml.layers.map((l) => {
           const isActive = active === l.name;
           return (
-            <span key={l.name} className="group flex shrink-0 items-stretch">
-              {/* Layer name — click to select */}
-              <button
-                onClick={() => select(l.name, l.dsl)}
-                title={l.description}
-                className={`rounded-l-md border-b border-l border-t px-2.5 py-1 text-[13px] transition-colors ${
-                  isActive
-                    ? 'border-accent/60 bg-accent/15 text-ink-100'
-                    : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
-                }`}
-              >
+            <span
+              key={l.name}
+              className={`flex shrink-0 items-center rounded-md border ${isActive ? 'border-accent/50 bg-accent/10' : 'border-ink-700 bg-ink-900'}`}
+            >
+              <button type="button" title={l.description} aria-current={isActive ? 'true' : undefined} onClick={() => select(l.name, l.dsl)} className={`${chip(l.name, isActive)} rounded-r-none`}>
                 {l.name}
               </button>
-
-              {/* Delete button — visible on hover */}
-              <button
-                type="button"
-                title="Remove layer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  requestDelete(l.name);
-                }}
-                className={`flex items-center rounded-r-md border-b border-r border-t px-1 opacity-0 transition-opacity group-hover:opacity-100 ${
-                  isActive
-                    ? 'border-accent/60 bg-accent/15 text-ink-400 hover:bg-danger/20 hover:text-danger'
-                    : 'border-ink-700 bg-ink-800 text-ink-500 hover:bg-danger/20 hover:text-danger'
-                }`}
-              >
-                <X size={9} />
-              </button>
+              <IconButton icon={Trash2} label={`Remove layer ${l.name}`} tone="stop" size="sm" onClick={() => setPendingDelete(l.name)} />
             </span>
           );
         })}
-      </div>
+      </nav>
 
       <ConfirmDialog
         open={pendingDelete !== null}

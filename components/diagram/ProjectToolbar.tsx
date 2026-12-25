@@ -1,58 +1,53 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Clipboard, FolderOpen, GitBranch, Save, FileJson } from 'lucide-react';
+import { Clipboard, Download, FileJson, FileCode2, FolderOpen, GitBranch, Image as ImageIcon, Save, ScanSearch, RotateCcw, X, Files } from 'lucide-react';
+import { IconButton, Menu, type MenuItem } from '@/components/ui';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { ProjectDialog } from './ProjectDialog';
 import { VersionsDialog } from './VersionsDialog';
 import { downloadProject, saveProject } from '@/lib/state/persistence';
 import { buildProjectFile } from '@/lib/state/projectSnapshot';
 
-const NAME_KEY = 'codoptic:project-name';
-const DEFAULT_NAME = 'Untitled diagram';
-
 type Tone = 'info' | 'error';
 
-interface ProjectToolbarProps {
-  /** Copies the rendered diagram as a PNG. The page owns the canvas, so it supplies this. */
+export interface ProjectToolbarProps {
+  projectName: string;
+  onProjectNameChange: (name: string) => void;
+  /** Copies the rendered diagram as a PNG. The canvas owns the SVG, so the workspace supplies these. */
   onCopyPng: () => Promise<void>;
+  onExportPng: () => void;
+  onExportSvg: () => void;
+  /** Opens the full export dialog: diagram formats, code and instructions. */
+  onOpenExport: () => void;
+  onResetLayout: () => void;
+  /** Reveals the "Check against code" section of the inspector. */
+  onCheckAgainstCode: () => void;
 }
-
-function readStoredName(): string {
-  if (typeof window === 'undefined') return DEFAULT_NAME;
-  try {
-    return window.sessionStorage.getItem(NAME_KEY)?.trim() || DEFAULT_NAME;
-  } catch {
-    return DEFAULT_NAME;
-  }
-}
-
-const buttonBase =
-  'surface-transition inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
-const buttonQuiet = `${buttonBase} border-accent/15 bg-ink-850 text-ink-200 hover:-translate-y-0.5 hover:border-accent/45`;
 
 /**
- * The project actions beside the export buttons: Projects, Versions, Save, JSON and Copy PNG, with one status line.
+ * The project actions for the diagram toolbar: one Save icon, an Export menu and a Project menu. The status of the last action
+ * shows as a toast, which a person can dismiss; an error stays until they do, or until the next action replaces it.
  */
-export function ProjectToolbar({ onCopyPng }: ProjectToolbarProps) {
-  // Read once on mount. The server renders the default name, and the name is shown only inside the dialogs.
-  const [projectName, setProjectName] = useState(readStoredName);
+export function ProjectToolbar({
+  projectName,
+  onProjectNameChange,
+  onCopyPng,
+  onExportPng,
+  onExportSvg,
+  onOpenExport,
+  onResetLayout,
+  onCheckAgainstCode,
+}: ProjectToolbarProps) {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const [status, setStatus] = useState<{ text: string; tone: Tone } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const changeName = useCallback((name: string) => {
-    setProjectName(name);
-    try {
-      window.sessionStorage.setItem(NAME_KEY, name);
-    } catch {
-      // Session storage can be blocked; the name then resets on reload, which is harmless.
-    }
-  }, []);
-
   const report = useCallback((text: string, tone: Tone) => setStatus({ text, tone }), []);
 
-  // The notice floats over the canvas, so a success clears itself. An error stays until the next action.
+  // A success clears itself after a few seconds. An error waits for the reader.
   useEffect(() => {
     if (status?.tone !== 'info') return;
     const timer = window.setTimeout(() => setStatus(null), 5000);
@@ -95,47 +90,68 @@ export function ProjectToolbar({ onCopyPng }: ProjectToolbarProps) {
     }
   };
 
+  const exportItems: MenuItem[] = [
+    { id: 'png', label: 'PNG picture', hint: 'For slides and documents', icon: ImageIcon, onSelect: onExportPng },
+    { id: 'svg', label: 'SVG drawing', hint: 'Vector, scales without blur', icon: FileCode2, onSelect: onExportSvg },
+    { id: 'copy', label: 'Copy as PNG', hint: 'Paste into another app', icon: Clipboard, onSelect: () => void copyPng() },
+    { id: 'json', label: 'Project file (JSON)', hint: 'Restore it with Projects', icon: FileJson, onSelect: exportJson },
+    { id: 'more', label: 'Code, instructions and more…', hint: 'Choose formats and layers', icon: Files, separated: true, onSelect: onOpenExport },
+  ];
+
+  const projectItems: MenuItem[] = [
+    { id: 'projects', label: 'Open or import a project…', hint: 'Saved projects, DSL, Mermaid files', icon: FolderOpen, onSelect: () => setProjectsOpen(true) },
+    { id: 'versions', label: 'Version history', hint: 'Compare or restore earlier saves', icon: GitBranch, onSelect: () => setVersionsOpen(true) },
+    { id: 'drift', label: 'Check against code', hint: 'Find where the diagram has drifted', icon: ScanSearch, onSelect: onCheckAgainstCode },
+    { id: 'reset', label: 'Reset node positions', hint: 'Clears every position you dragged', icon: RotateCcw, tone: 'warn', separated: true, onSelect: () => setResetOpen(true) },
+  ];
+
   return (
-    <div className="relative flex flex-wrap items-center gap-2" aria-label="Project actions" role="toolbar">
-      <button type="button" className={buttonQuiet} onClick={() => setProjectsOpen(true)} aria-haspopup="dialog">
-        <FolderOpen size={15} aria-hidden="true" />
-        Projects
-      </button>
-      <button type="button" className={buttonQuiet} onClick={() => setVersionsOpen(true)} aria-haspopup="dialog">
-        <GitBranch size={15} aria-hidden="true" />
-        Versions
-      </button>
-      <button type="button" className={buttonQuiet} onClick={save} disabled={busy}>
-        <Save size={15} aria-hidden="true" />
-        Save
-      </button>
-      <button type="button" className={buttonQuiet} onClick={exportJson}>
-        <FileJson size={15} aria-hidden="true" />
-        JSON
-      </button>
-      <button type="button" className={buttonQuiet} onClick={copyPng} disabled={busy}>
-        <Clipboard size={15} aria-hidden="true" />
-        Copy PNG
-      </button>
+    <div role="toolbar" aria-label="Project actions" className="flex shrink-0 items-center gap-1">
+      <IconButton icon={Save} label="Save project" shortcut="Ctrl+S" tone="good" busy={busy} onClick={() => void save()} />
+      <Menu
+        label="Export"
+        items={exportItems}
+        width={260}
+        trigger={(props) => <IconButton icon={Download} label="Export" tone="go" {...props} />}
+      />
+      <Menu
+        label="Project"
+        items={projectItems}
+        width={280}
+        trigger={(props) => <IconButton icon={FolderOpen} label="Project actions" tone="plain" {...props} />}
+      />
+
       <p
         role="status"
         aria-live="polite"
-        title={status?.text}
-        className={`absolute right-0 top-full z-30 mt-3 max-w-[360px] truncate rounded-lg border border-accent/15 bg-ink-900 px-3 py-1.5 text-[13px] ${
+        className={`fixed bottom-4 left-1/2 z-40 flex max-w-[min(480px,calc(100vw-32px))] -translate-x-1/2 items-start gap-2 rounded-lg border border-ink-700 bg-ink-800 py-2 pl-3 pr-1.5 text-[13px] leading-5 shadow-xl ${
           status ? '' : 'sr-only'
-        } ${status?.tone === 'error' ? 'text-accent-warm' : 'text-ink-300'}`}
+        } ${status?.tone === 'error' ? 'text-danger' : 'text-ink-200'}`}
       >
-        {status?.text ?? ''}
+        <span className="min-w-0 flex-1 break-words">{status?.text ?? ''}</span>
+        {status && <IconButton icon={X} label="Dismiss message" size="sm" onClick={() => setStatus(null)} />}
       </p>
 
       <ProjectDialog
         open={projectsOpen}
         onClose={() => setProjectsOpen(false)}
         projectName={projectName}
-        onProjectNameChange={changeName}
+        onProjectNameChange={onProjectNameChange}
         onStatus={report}
       />
       <VersionsDialog open={versionsOpen} onClose={() => setVersionsOpen(false)} projectName={projectName} onStatus={report} />
+      <ConfirmDialog
+        open={resetOpen}
+        title="Reset node positions"
+        message="Every node and group goes back to the automatic layout. Positions you dragged are cleared. The diagram itself is not changed."
+        confirmLabel="Reset positions"
+        onConfirm={() => {
+          setResetOpen(false);
+          onResetLayout();
+          report('Positions reset to the automatic layout.', 'info');
+        }}
+        onCancel={() => setResetOpen(false)}
+      />
     </div>
   );
 }

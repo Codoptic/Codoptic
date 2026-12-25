@@ -2,10 +2,11 @@
 
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenText, Download, FileCode2, ImageIcon, Layers3, X } from 'lucide-react';
+import { BookOpenText, Download, FileCode2, ImageIcon, Layers3 } from 'lucide-react';
 import type { RefObject } from 'react';
 import { type DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
+import { Button, Dialog } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { serializeSvg } from '@/lib/export/svg';
 import { svgMarkupToPngBlob } from '@/lib/export/png';
@@ -230,31 +231,26 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
   if (!open) return null;
 
   return createPortal(
-    <div
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/70 px-4 py-6 backdrop-blur-sm"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      role="dialog"
-    >
-      <div className="flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-ink-700 bg-ink-850 px-4 py-3">
-          <div>
-            <div className="text-[13px] text-ink-400">Export</div>
-            <div className="text-sm text-ink-200">Choose the artifacts to download</div>
-          </div>
-          <button
-            className="surface-transition inline-flex h-8 w-8 items-center justify-center rounded-md border border-ink-700 bg-ink-900 text-ink-300 hover:border-accent/50 hover:text-ink-100"
-            onClick={onClose}
-            type="button"
-            aria-label="Close export dialog"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="space-y-4 p-4">
+    <>
+      <Dialog
+        title="Export"
+        description="Choose the artifacts to download"
+        onClose={onClose}
+        width={672}
+        actions={
+          <>
+            <span className="mr-auto text-xs text-ink-400">
+              {selectedCount} file{selectedCount === 1 ? '' : 's'} selected
+              {selectedCount > 1 ? ' · zip bundle' : ''}
+            </span>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button tone="go" filled icon={Download} busy={isExporting} onClick={exportSelected}>
+              {isExporting ? 'Exporting…' : 'Export'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
           {hasMultiLayer && (
             <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
               <div className="mb-3 flex items-center gap-2 text-[13px] text-ink-400">
@@ -381,32 +377,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
 
           {error && <div className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div>}
         </div>
-
-        <div className="flex items-center justify-between border-t border-ink-700 bg-ink-850 px-4 py-3">
-          <div className="text-xs text-ink-400">
-            {selectedCount} file{selectedCount === 1 ? '' : 's'} selected
-            {selectedCount > 1 ? ' • zip bundle' : ''}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              className="surface-transition inline-flex h-9 items-center gap-2 rounded-md border border-ink-700 bg-ink-900 px-3 text-sm text-ink-200 hover:border-accent/50 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-50"
-              onClick={onClose}
-              type="button"
-            >
-              Cancel
-            </button>
-            <button
-              className="surface-transition inline-flex h-9 items-center gap-2 rounded-md border border-accent/50 bg-accent/15 px-3 text-sm font-medium text-accent hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={isExporting}
-              onClick={exportSelected}
-              type="button"
-            >
-              <Download size={15} />
-              {isExporting ? 'Exporting…' : 'Export'}
-            </button>
-          </div>
-        </div>
-
+      </Dialog>
         {hasInstructionContent && (
           <div aria-hidden className="pointer-events-none fixed left-[-10000px] top-0 w-[720px]">
             <article ref={instructionPreviewRef} className="rounded-xl border border-ink-700 bg-ink-900 px-5 py-4 text-sm shadow-inner">
@@ -414,8 +385,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
             </article>
           </div>
         )}
-      </div>
-    </div>,
+    </>,
     document.body,
   );
 }

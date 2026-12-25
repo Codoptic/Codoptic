@@ -5,11 +5,16 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { beginHistoryGesture, endHistoryGesture, flushDraftSave, useDiagramStore } from '@/lib/state/store';
+import { useStore } from 'zustand';
+import { Undo2, Redo2, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { IconButton } from '@/components/ui';
+import { FIT_PAD, MAX_SCALE, MIN_SCALE, fitViewport, keepCentre, unionBox, zoomAbout, type Box } from './canvasView';
+import { beginHistoryGesture, endHistoryGesture, flushDraftSave, stepHistory, useDiagramStore } from '@/lib/state/store';
 import { compile } from '@/lib/dsl/compiler';
 import { runLayout } from '@/lib/layout/strategies';
 import { buildScene, type SceneResult } from '@/lib/render/svgScene';
@@ -50,11 +55,9 @@ interface DragState {
   multiItems?: MultiDragItem[];
 }
 
-const PAD = 32;
-/** Text is legible from about here; a diagram too big to fit at this size opens at its top instead of as a smudge. */
-const READABLE_SCALE = 0.45;
-const MIN_SCALE = 0.02;
+const PAD = FIT_PAD;
 const ERROR_BANNER_DELAY_MS = 1_200;
+const ZOOM_STEP = 1.25;
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
@@ -94,7 +97,15 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   const wrapperRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
+  /** Measured box of what the scene draws (after overrides, with routed edges). Null until the first measure. */
+  const [drawn, setDrawn] = useState<Box | null>(null);
   const drag = useRef<DragState | null>(null);
+  // Every pointer on the canvas, so two fingers can pinch. `pinch` holds the start of a pinch: the spread, the zoom and the
+  // scene point under the fingers' midpoint, which stays under the midpoint as the fingers move.
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ spread: number; scale: number; anchor: { x: number; y: number } } | null>(null);
+  const undoCount = useStore(useDiagramStore.temporal, (s) => s.pastStates.length);
+  const redoCount = useStore(useDiagramStore.temporal, (s) => s.futureStates.length);
   const [isLayingOut, setIsLayingOut] = useState(false);
   // Elapsed-time counter shown in the "Computing layout…" spinner.
   // Increments every 500 ms while layout is running so the user knows progress.
@@ -332,32 +343,67 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     );
   }, [overrides, selection, multiSelectedIds, diagram, theme, preRoutedEdges, isRoutingComplete]);
 
-  /** Shows the whole diagram, or with `readable` its top part when the whole of it would be too small to read. */
-  const fitView = useCallback((readable = false) => {
-    if (!scene || !wrapperRef.current) return;
+  // The picture's frame: the scene box grown to what the browser actually drew. Measured after each scene commit, so a
+  // dragged node or a bent edge is inside the fit, the export and the viewBox alike.
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!scene || !svg || typeof svg.getBBox !== 'function') {
+      setDrawn(null);
+      return;
+    }
+    const measured = svg.getBBox();
+    setDrawn(measured.width > 0 && measured.height > 0 ? { x: measured.x, y: measured.y, width: measured.width, height: measured.height } : null);
+  }, [scene]);
+  const frame = useMemo(() => (scene ? unionBox(scene.bbox, drawn) : null), [scene, drawn]);
+
+  /** Shows the whole picture at the largest size that fits, with a margin. A picture that is too large to fit still shows whole, at its floor size. */
+  const fitView = useCallback(() => {
+    if (!frame || !wrapperRef.current) return;
     const w = wrapperRef.current.clientWidth;
     const h = wrapperRef.current.clientHeight;
     if (w === 0 || h === 0) return;
-    const { bbox } = scene;
-    const fit = Math.min(1.5, Math.min(w / (bbox.width + PAD * 2), h / (bbox.height + PAD * 2)) * 0.92);
-    const scale = Math.max(readable ? READABLE_SCALE : MIN_SCALE, fit);
-    const cropped = scale > fit;
-    setViewport({
-      // Too big to show whole at a readable size: start at its beginning, on both axes, rather than cutting both ends.
-      x: cropped && bbox.width * scale > w ? PAD - bbox.x * scale : w / 2 - (bbox.x + bbox.width / 2) * scale,
-      y: cropped && bbox.height * scale > h ? PAD - bbox.y * scale : h / 2 - (bbox.y + bbox.height / 2) * scale,
-      scale,
-    });
-  }, [scene]);
+    setViewport(fitViewport(frame, { w, h }));
+  }, [frame]);
+  const fitRef = useRef(fitView);
+  useEffect(() => {
+    fitRef.current = fitView;
+  });
 
   // Opening a document frames it. After that the view is the reader's: once they pan or zoom, an edit leaves it alone.
   const documentKey = useDiagramStore((s) => `${s.activeProjectId ?? ''}\u0000${s.activeLayer}`);
   const viewMoved = useRef(false);
   useEffect(() => { viewMoved.current = false; }, [documentKey]);
+  // A new layout frames again, once the measure has landed. Dragging a node does not change the layout, so it does not refit.
   useEffect(() => {
-    if (scene && !viewMoved.current) fitView(true);
+    if (!scene) return;
+    const frameId = requestAnimationFrame(() => {
+      if (!viewMoved.current) fitRef.current();
+    });
+    return () => cancelAnimationFrame(frameId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentKey, scene?.bbox.x, scene?.bbox.y, scene?.bbox.width, scene?.bbox.height]);
+
+  // A panel opening or closing, or a window resize, changes the canvas size. Until the reader has moved the view, refit;
+  // after that keep the same part of the picture in the middle, at the zoom they chose.
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let size = { w: el.clientWidth, h: el.clientHeight };
+    const observer = new ResizeObserver(() => {
+      const prev = size;
+      const next = { w: el.clientWidth, h: el.clientHeight };
+      size = next;
+      if (next.w === prev.w && next.h === prev.h) return;
+      if (next.w === 0 || next.h === 0) return;
+      if (!viewMoved.current || prev.w === 0 || prev.h === 0) {
+        fitRef.current();
+        return;
+      }
+      setViewport((v) => keepCentre(v, prev, next));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useImperativeHandle(
     ref,
@@ -371,20 +417,46 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     [fitView],
   );
 
+  /** Zooms about a point on the canvas (its centre by default). Any zoom is the reader's choice, so the view stays theirs after it. */
+  const zoomTo = useCallback((nextScale: (scale: number) => number, anchor?: { x: number; y: number }) => {
+    if (!wrapperRef.current) return;
+    viewMoved.current = true;
+    const cx = anchor?.x ?? wrapperRef.current.clientWidth / 2;
+    const cy = anchor?.y ?? wrapperRef.current.clientHeight / 2;
+    setViewport((v) => zoomAbout(v, nextScale(v.scale), { x: cx, y: cy }));
+  }, []);
+
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (!wrapperRef.current) return;
     const rect = wrapperRef.current.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-    viewMoved.current = true;
     const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
-    setViewport((v) => {
-      const nextScale = Math.max(MIN_SCALE, Math.min(5, v.scale * factor));
-      const k = nextScale / v.scale;
-      return { x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k, scale: nextScale };
-    });
+    zoomTo((scale) => scale * factor, { x: e.clientX - rect.left, y: e.clientY - rect.top });
   };
+
+  /** Two fingers: the midpoint stays under the same scene point while the spread changes the zoom. */
+  function pinchGeometry(): { mid: { x: number; y: number }; spread: number } | null {
+    const points = [...pointers.current.values()];
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (points.length < 2 || !rect) return null;
+    const [a, b] = points as [{ x: number; y: number }, { x: number; y: number }];
+    return {
+      mid: { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top },
+      spread: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    };
+  }
+
+  function startPinch(): void {
+    const geometry = pinchGeometry();
+    if (!geometry) return;
+    drag.current = null;
+    viewMoved.current = true;
+    pinch.current = {
+      spread: geometry.spread,
+      scale: viewport.scale,
+      anchor: { x: (geometry.mid.x - viewport.x) / viewport.scale, y: (geometry.mid.y - viewport.y) / viewport.scale },
+    };
+  }
 
   function findRectFor(id: string, kind: 'node' | 'group') {
     const result = layoutRef.current;
@@ -547,6 +619,14 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!wrapperRef.current) return;
+    // The control bar is a button row on the canvas. Capturing the pointer here would turn its click into a canvas click.
+    if ((e.target as Element).closest('[data-canvas-control]')) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size === 2) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      startPinch();
+      return;
+    }
     beginHistoryGesture();
     // Do NOT capture the pointer while layout is running. Capturing here would
     // redirect all subsequent pointer events (including clicks on nav links
@@ -683,6 +763,15 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = pinch.current;
+    if (p && pointers.current.size >= 2) {
+      const geometry = pinchGeometry();
+      if (!geometry) return;
+      const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, p.scale * (geometry.spread / p.spread)));
+      setViewport({ x: geometry.mid.x - p.anchor.x * scale, y: geometry.mid.y - p.anchor.y * scale, scale });
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     const dx = e.clientX - d.start.x;
@@ -747,7 +836,9 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2) pinch.current = null;
     endHistoryGesture();
     if (drag.current) {
       // Root Cause vs Logic: drag movement streams a burst of override updates,
@@ -784,19 +875,19 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
           </div>
         </div>
       )}
-      {scene ? (
+      {scene && frame ? (
         /* Root Cause vs Logic: the SVG used to contribute its full intrinsic width to the CSS grid, so fitView centered against a thousands-pixel wrapper and pushed the diagram out of view. Keeping it absolutely positioned makes the viewport size authoritative while preserving the full viewBox for export. */
         <svg
           ref={svgRef}
           xmlns="http://www.w3.org/2000/svg"
           data-diagram-theme={theme}
           className="absolute left-0 top-0 max-w-none overflow-visible"
-          width={scene.bbox.width + PAD * 2}
-          height={scene.bbox.height + PAD * 2}
-          viewBox={`${scene.bbox.x - PAD} ${scene.bbox.y - PAD} ${scene.bbox.width + PAD * 2} ${scene.bbox.height + PAD * 2}`}
+          width={frame.width + PAD * 2}
+          height={frame.height + PAD * 2}
+          viewBox={`${frame.x - PAD} ${frame.y - PAD} ${frame.width + PAD * 2} ${frame.height + PAD * 2}`}
           style={{
-            // The picture's own corner is not the scene's origin; without this offset the view was centred on the wrong point.
-            transform: `translate(${viewport.x + (scene.bbox.x - PAD) * viewport.scale}px, ${viewport.y + (scene.bbox.y - PAD) * viewport.scale}px) scale(${viewport.scale})`,
+            // The picture's own corner is not the scene's origin: a scene point p is drawn at viewport.x + scale * p.
+            transform: `translate(${viewport.x + (frame.x - PAD) * viewport.scale}px, ${viewport.y + (frame.y - PAD) * viewport.scale}px) scale(${viewport.scale})`,
             transformOrigin: '0 0',
           }}
         >
@@ -804,12 +895,34 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
           {scene.layers}
         </svg>
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-sm text-ink-400">
-          No diagram
+        <div className="flex h-full w-full items-center justify-center p-6 text-center text-sm leading-6 text-ink-400">
+          {renderErrors.length > 0
+            ? 'Nothing could be drawn. Fix the error shown above, or use Undo to go back to the last version that drew.'
+            : 'Nothing to draw yet. Write a diagram in the code panel, or open an example from the bar above.'}
         </div>
       )}
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-ink-900/80 px-2 py-1 text-[13px] text-ink-400">
-        {Math.round(viewport.scale * 100)}%
+      <div
+        data-canvas-control
+        role="toolbar"
+        aria-label="Canvas controls"
+        className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900/95 p-1 text-ink-200 shadow-lg backdrop-blur-sm"
+      >
+        <IconButton icon={Undo2} label="Undo" shortcut="Ctrl+Z" size="sm" disabled={undoCount === 0} onClick={() => stepHistory('undo')} />
+        <IconButton icon={Redo2} label="Redo" shortcut="Ctrl+Shift+Z" size="sm" disabled={redoCount === 0} onClick={() => stepHistory('redo')} />
+        <span aria-hidden className="mx-0.5 h-5 w-px bg-ink-700" />
+        <IconButton icon={ZoomOut} label="Zoom out" tip="Zoom out" size="sm" onClick={() => zoomTo((scale) => scale / ZOOM_STEP)} />
+        <button
+          type="button"
+          onClick={() => zoomTo(() => 1)}
+          title="Reset zoom to 100%"
+          aria-label={`Zoom ${Math.round(viewport.scale * 100)}%, reset to 100%`}
+          className="ui-target h-8 min-w-[3.25rem] rounded-md px-2 text-[13px] tabular-nums text-ink-200 hover:bg-ink-800"
+        >
+          {Math.round(viewport.scale * 100)}%
+        </button>
+        <IconButton icon={ZoomIn} label="Zoom in" tip="Zoom in" size="sm" onClick={() => zoomTo((scale) => scale * ZOOM_STEP)} />
+        <span aria-hidden className="mx-0.5 h-5 w-px bg-ink-700" />
+        <IconButton icon={Maximize2} label="Fit diagram" tip="Fit whole diagram" size="sm" tone="go" onClick={() => { viewMoved.current = false; fitView(); }} />
       </div>
     </div>
   );

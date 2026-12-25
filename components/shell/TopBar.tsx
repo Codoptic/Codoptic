@@ -1,117 +1,108 @@
 'use client';
 
-import {
-  Download,
-  FileCode2,
-  Maximize2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-  RotateCcw,
-} from 'lucide-react';
-import { ProjectToolbar } from '@/components/diagram/ProjectToolbar';
-import { useDiagramStore } from '@/lib/state/store';
+import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { FilePlus, FileText, Layers3, PanelLeft, PanelRight, Plus, Sparkles, Bot } from 'lucide-react';
+import { ProjectToolbar, type ProjectToolbarProps } from '@/components/diagram/ProjectToolbar';
+import { DEFAULT_PROJECTS } from '@/components/editor/ExampleLoader';
+import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
+import { MODE_ROUTES } from '@/components/shell/ModeToggle';
+import { useDiagramStore, type Mode } from '@/lib/state/store';
 
-interface TopBarProps {
-  onExportPng: () => void;
-  onExportSvg: () => void;
-  onCopyPng: () => Promise<void>;
-  onResetLayout: () => void;
-  onFitView: () => void;
-  isEditorVisible: boolean;
-  isInspectorVisible: boolean;
-  onToggleEditor: () => void;
+const DEFAULT_NAME = 'Untitled diagram';
+
+export interface TopBarProps extends Pick<
+  ProjectToolbarProps,
+  'onCopyPng' | 'onExportPng' | 'onExportSvg' | 'onOpenExport' | 'onResetLayout' | 'onCheckAgainstCode'
+> {
+  /** Panel switches. Hidden on a phone, where the page shows one panel at a time. */
+  showPanelSwitches: boolean;
+  isCodeOpen: boolean;
+  isInspectorOpen: boolean;
+  onToggleCode: () => void;
   onToggleInspector: () => void;
 }
 
-export function TopBar({
-  onExportPng,
-  onExportSvg,
-  onCopyPng,
-  onResetLayout,
-  onFitView,
-  isEditorVisible,
-  isInspectorVisible,
-  onToggleEditor,
-  onToggleInspector,
-}: TopBarProps) {
-  const mode = useDiagramStore((s) => s.mode);
+/**
+ * The diagram toolbar: one row that never wraps. The name and New on the left; panel switches and the project actions on the
+ * right. Undo, redo, fit and zoom sit on the canvas itself.
+ */
+export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggleCode, onToggleInspector, ...actions }: TopBarProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const setMode = useDiagramStore((s) => s.setMode);
+  const addGeneratedProject = useDiagramStore((s) => s.addGeneratedProject);
+  const openProject = useDiagramStore((s) => s.openProject);
+  const [projectName, setProjectName] = useState(readStoredName);
+
+  const changeName = (name: string) => {
+    setProjectName(name);
+    try {
+      window.sessionStorage.setItem(NAME_KEY, name);
+    } catch {
+      // Session storage can be blocked; the name then resets on reload, which is harmless.
+    }
+  };
+
+  const go = (mode: Mode) => {
+    setMode(mode);
+    const href = MODE_ROUTES[mode];
+    if (pathname !== href) router.push(href);
+  };
+
+  const newItems: MenuItem[] = [
+    { id: 'blank', label: 'Blank diagram', hint: 'Start with an empty canvas', icon: FilePlus, onSelect: () => void addGeneratedProject('Blank diagram', '') },
+    ...DEFAULT_PROJECTS.map((project) => ({
+      id: `example:${project.id}`,
+      label: `Example: ${project.label}`,
+      hint: 'Replaces the diagram in the code panel',
+      icon: FileText,
+      separated: project === DEFAULT_PROJECTS[0],
+      onSelect: () => openProject({ id: project.id, dsl: project.dsl }),
+    })),
+    { id: 'repo', label: 'From a repository', hint: 'One diagram of a codebase', icon: Bot, separated: true, onSelect: () => go('agent') },
+    { id: 'layers', label: 'Layers from a repository', hint: 'Linked diagrams of a codebase', icon: Layers3, onSelect: () => go('multi-layer') },
+    { id: 'idea', label: 'From an idea', hint: 'Describe it and get a diagram', icon: Sparkles, onSelect: () => go('custom-prompt') },
+  ];
 
   return (
-    <header className="z-20 flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-b border-ink-700 bg-ink-900 px-4 py-2">
-      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
-        {mode === 'editor' && (
-          <>
-            <button
-              onClick={onFitView}
-              className="surface-transition inline-flex h-9 w-9 items-center justify-center rounded-md border border-accent/15 bg-ink-850 text-ink-300 hover:border-accent/45 hover:text-ink-100"
-              type="button"
-              title="Fit view"
-              aria-label="Fit view"
-            >
-              <Maximize2 size={16} />
-            </button>
-            <button
-              onClick={onResetLayout}
-              className="surface-transition inline-flex h-9 w-9 items-center justify-center rounded-md border border-accent/15 bg-ink-850 text-ink-300 hover:border-accent/45 hover:text-ink-100"
-              type="button"
-              title="Reset layout"
-              aria-label="Reset layout"
-            >
-              <RotateCcw size={16} />
-            </button>
-            <span className="mx-1 h-8 w-px bg-accent/15" />
-            <button
-              onClick={onToggleEditor}
-              className={`surface-transition inline-flex h-9 w-9 items-center justify-center rounded-md border ${
-                isEditorVisible
-                  ? 'border-accent/45 bg-accent/15 text-accent'
-                  : 'border-accent/15 bg-ink-850 text-ink-300 hover:border-accent/45 hover:text-ink-100'
-              }`}
-              type="button"
-              title={isEditorVisible ? 'Hide code editor' : 'Show code editor'}
-              aria-label={isEditorVisible ? 'Hide code editor' : 'Show code editor'}
-              aria-pressed={isEditorVisible}
-            >
-              {isEditorVisible ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-            </button>
-            <button
-              onClick={onToggleInspector}
-              className={`surface-transition inline-flex h-9 w-9 items-center justify-center rounded-md border ${
-                isInspectorVisible
-                  ? 'border-accent/45 bg-accent/15 text-accent'
-                  : 'border-accent/15 bg-ink-850 text-ink-300 hover:border-accent/45 hover:text-ink-100'
-              }`}
-              type="button"
-              title={isInspectorVisible ? 'Hide inspector' : 'Show inspector'}
-              aria-label={isInspectorVisible ? 'Hide properties inspector' : 'Show properties inspector'}
-              aria-pressed={isInspectorVisible}
-            >
-              {isInspectorVisible ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-            </button>
-            <span className="mx-1 h-8 w-px bg-accent/15" />
-            <button
-              onClick={onExportSvg}
-              className="surface-transition inline-flex h-9 items-center gap-2 rounded-md border border-accent/15 bg-ink-850 px-3 text-ink-200 hover:border-accent/45"
-              type="button"
-            >
-              <FileCode2 size={15} />
-              SVG
-            </button>
-            <button
-              onClick={onExportPng}
-              className="surface-transition inline-flex h-9 items-center gap-2 rounded-md border border-accent/45 bg-accent/15 px-3 font-medium text-accent hover:bg-accent/20"
-              type="button"
-            >
-              <Download size={15} />
-              PNG
-            </button>
-            <span className="mx-1 h-8 w-px bg-accent/15" />
-            <ProjectToolbar onCopyPng={onCopyPng} />
-          </>
+    <header className="z-20 flex h-12 shrink-0 flex-nowrap items-center gap-2 border-b border-ink-700 bg-ink-900 px-3">
+      <Menu
+        label="New diagram"
+        items={newItems}
+        align="start"
+        width={300}
+        trigger={(props) => (
+          <Button icon={Plus} tone="go" filled={false} aria-label="New diagram" className="shrink-0 px-2.5" {...props}>
+            New
+          </Button>
         )}
-      </div>
+      />
+      <input
+        aria-label="Diagram name"
+        value={projectName}
+        onChange={(event) => changeName(event.target.value)}
+        onBlur={() => projectName.trim() === '' && changeName(DEFAULT_NAME)}
+        className="ui-target min-w-16 flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-semibold text-ink-100 hover:border-ink-700 focus:border-accent"
+      />
+      {showPanelSwitches && (
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton icon={PanelLeft} label={isCodeOpen ? 'Hide code panel' : 'Show code panel'} pressed={isCodeOpen} onClick={onToggleCode} />
+          <IconButton icon={PanelRight} label={isInspectorOpen ? 'Hide details panel' : 'Show details panel'} pressed={isInspectorOpen} onClick={onToggleInspector} />
+        </div>
+      )}
+      <ProjectToolbar projectName={projectName} onProjectNameChange={changeName} {...actions} />
     </header>
   );
+}
+
+const NAME_KEY = 'codoptic:project-name';
+
+function readStoredName(): string {
+  if (typeof window === 'undefined') return DEFAULT_NAME;
+  try {
+    return window.sessionStorage.getItem(NAME_KEY)?.trim() || DEFAULT_NAME;
+  } catch {
+    return DEFAULT_NAME;
+  }
 }

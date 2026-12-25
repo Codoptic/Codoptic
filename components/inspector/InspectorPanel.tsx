@@ -12,11 +12,9 @@ export function InspectorPanel() {
 
   if (!selection.id || !diagram) {
     return (
-      <div className="flex h-full flex-col">
-        <PanelHeader />
-        <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-ink-400">
-          No selection
-        </div>
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-[13px] leading-6 text-ink-400">
+        <p className="font-medium text-ink-200">Nothing selected</p>
+        <p>Click a box, a group or a line on the canvas to see its properties here. Click empty space to clear.</p>
       </div>
     );
   }
@@ -38,21 +36,5 @@ export function InspectorPanel() {
 }
 
 function InspectorShell({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex h-full flex-col">
-      <PanelHeader />
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-    </div>
-  );
-}
-
-function PanelHeader() {
-  return (
-    <div className="flex h-12 items-center border-b border-ink-700 bg-ink-850 px-4">
-      <div>
-        <div className="text-[13px] text-ink-400">Inspector</div>
-        <div className="text-xs text-ink-300">Properties</div>
-      </div>
-    </div>
-  );
+  return <div className="h-full overflow-y-auto">{children}</div>;
 }

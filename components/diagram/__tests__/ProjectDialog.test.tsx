@@ -156,24 +156,50 @@ describe('VersionsDialog', () => {
 });
 
 describe('ProjectToolbar', () => {
-  it('offers the project actions as real buttons', async () => {
-    await mount(<ProjectToolbar onCopyPng={async () => undefined} />);
-    for (const label of ['Projects', 'Versions', 'Save', 'JSON', 'Copy PNG']) {
-      expect(buttonWithText(label), label).toBeTruthy();
-    }
+  const toolbarProps = {
+    projectName: 'Shop',
+    onProjectNameChange: () => undefined,
+    onCopyPng: async () => undefined,
+    onExportPng: () => undefined,
+    onExportSvg: () => undefined,
+    onOpenExport: () => undefined,
+    onResetLayout: () => undefined,
+    onCheckAgainstCode: () => undefined,
+  };
+
+  /** Menus render in a portal on the body, so they are found there rather than in the test container. */
+  function menuItem(text: string): HTMLButtonElement | undefined {
+    return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent?.includes(text));
+  }
+
+  it('offers Save as an icon, and the export and project actions in menus', async () => {
+    await mount(<ProjectToolbar {...toolbarProps} />);
+    expect(container.querySelector('button[aria-label="Save project"]')).toBeTruthy();
     expect(container.querySelector('[role="status"]')).toBeTruthy();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Export"]')?.click();
+    });
+    await settle();
+    for (const label of ['PNG picture', 'SVG drawing', 'Copy as PNG', 'Project file (JSON)']) {
+      expect(menuItem(label), label).toBeTruthy();
+    }
   });
 
   it('reports a failed PNG copy in the status line', async () => {
     await mount(
       <ProjectToolbar
+        {...toolbarProps}
         onCopyPng={async () => {
           throw new Error('Clipboard blocked.');
         }}
       />,
     );
     await act(async () => {
-      buttonWithText('Copy PNG')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Export"]')?.click();
+    });
+    await settle();
+    await act(async () => {
+      menuItem('Copy as PNG')?.click();
     });
     await settle();
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Clipboard blocked.');

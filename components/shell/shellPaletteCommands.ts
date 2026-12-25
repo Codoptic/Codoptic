@@ -42,16 +42,19 @@ export function shellPaletteCommands(input: {
     run: input.toggleTheme,
   });
   const editor = input.editor;
-  if (input.mode === 'editor' && editor) {
-    commands.push(
-      { id: 'diagram:toggle-editor', title: editor.isEditorVisible ? 'Hide the code editor' : 'Show the code editor', group: 'Diagram', keywords: ['dsl', 'text', 'panel'], run: editor.onToggleEditor },
-      { id: 'diagram:toggle-inspector', title: editor.isInspectorVisible ? 'Hide the inspector' : 'Show the inspector', group: 'Diagram', keywords: ['node', 'properties', 'panel'], run: editor.onToggleInspector },
-      { id: 'diagram:fit-view', title: 'Fit the diagram to the window', group: 'Diagram', keywords: ['zoom', 'view', 'center'], run: editor.onFitView },
-      { id: 'diagram:reset-layout', title: 'Reset the diagram layout', group: 'Diagram', keywords: ['layout', 'positions', 'reset', 'auto'], run: editor.onResetLayout },
-      { id: 'diagram:export-png', title: 'Download the diagram as PNG', group: 'Diagram', keywords: ['export', 'image', 'save', 'picture'], run: editor.onExportPng },
-      { id: 'diagram:export-svg', title: 'Download the diagram as SVG', group: 'Diagram', keywords: ['export', 'vector', 'save'], run: editor.onExportSvg },
-      { id: 'diagram:copy-png', title: 'Copy the diagram as PNG', group: 'Diagram', keywords: ['clipboard', 'image', 'picture'], run: editor.onCopyPng },
-    );
-  }
+  if (input.mode === 'editor' && editor) commands.push(...diagramPaletteCommands(editor));
   return commands;
+}
+
+/** The diagram page's actions. The diagram workspace registers these itself, since it owns the panels and the canvas. */
+export function diagramPaletteCommands(editor: EditorPaletteActions): PaletteCommand[] {
+  return [
+    { id: 'diagram:toggle-editor', title: editor.isEditorVisible ? 'Hide the code editor' : 'Show the code editor', group: 'Diagram', keywords: ['dsl', 'text', 'panel'], run: editor.onToggleEditor },
+    { id: 'diagram:toggle-inspector', title: editor.isInspectorVisible ? 'Hide the inspector' : 'Show the inspector', group: 'Diagram', keywords: ['node', 'properties', 'panel'], run: editor.onToggleInspector },
+    { id: 'diagram:fit-view', title: 'Fit the diagram to the window', group: 'Diagram', keywords: ['zoom', 'view', 'center'], run: editor.onFitView },
+    { id: 'diagram:reset-layout', title: 'Reset the diagram layout', group: 'Diagram', keywords: ['layout', 'positions', 'reset', 'auto'], run: editor.onResetLayout },
+    { id: 'diagram:export-png', title: 'Download the diagram as PNG', group: 'Diagram', keywords: ['export', 'image', 'save', 'picture'], run: editor.onExportPng },
+    { id: 'diagram:export-svg', title: 'Download the diagram as SVG', group: 'Diagram', keywords: ['export', 'vector', 'save'], run: editor.onExportSvg },
+    { id: 'diagram:copy-png', title: 'Copy the diagram as PNG', group: 'Diagram', keywords: ['clipboard', 'image', 'picture'], run: editor.onCopyPng },
+  ];
 }
