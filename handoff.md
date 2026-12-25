@@ -17,7 +17,7 @@ _Written: 25 December 2026. Replaces the 24 December handoff (in git history). F
 
 ## 3. Key Decisions
 - An email reply may approve anything, critical commands included (user's choice). Only the newest mail stamp proves the sender.
-- Code on the command line (`node -e`) runs unasked in the sandbox with the network off. Approving it used to run it outside the sandbox. A secret file it names still asks. `lib/code-space/runtime/shell/policy.ts` (`offlineInstead`). **Awaiting the user's yes or no:** it loosens an approval, which this round's contract put out of scope. To undo it, revert `b99f4da` but keep its fix to `secretReads.ts`.
+- Code on the command line (`node -e`) runs unasked in the sandbox with the network off. Approving it used to run it outside the sandbox. A secret file it names still asks. `lib/code-space/runtime/shell/policy.ts` (`offlineInstead`). The user confirmed this on 25 December 2026.
 - Pictures are described once by `fr-vision` and go on as text, so the strong model keeps the run. `lib/agent/providers/picturesAsText.ts`.
 - A model that can think out of sight is cut off after 120 s of silence and asked again with thinking off. `silentThinkingMs` in `openaiCompatibleProvider.ts`.
 - Run records live in the run index (`runIndex.ts`). The server store's `runs` list was never written to and is gone; several features had read it and failed quietly. Projects opened in the app live in the browser (`lib/code-space/persistence.ts`), not the server's project list.
