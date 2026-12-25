@@ -32,9 +32,9 @@ export function getApprovalNonce(): string {
 /** Routes that decide a parked tool call. Any future trust or enablement decision goes here too. */
 // The permission rules decide what runs without asking, so changing them is an approval decision too.
 // Schedules too: one is saved with the access it runs with, and starts with nobody watching.
-// Connecting a browser gives the agent the person's signed-in pages.
+// Connecting a browser or turning Mac apps on gives the agent what the person is signed in to.
 // Alert settings too: whoever sets the alert address can approve by email.
-const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?)|alerts\/(settings|test)|browsers)$/;
+const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?)|alerts\/(settings|test)|browsers|mac-control)$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);

@@ -78,6 +78,7 @@ import {
   waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
+import { computer } from './tools/computerTool';
 import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
 import { createPullRequest, gitCommit } from './tools/vcsTools';
@@ -398,6 +399,8 @@ export class ToolExecutor implements ToolHost {
           return await browserEval(this, call, ctx);
         case 'browser_console':
           return await browserConsole(this, call, ctx);
+        case 'computer':
+          return await computer(this, call, ctx);
         case 'user_browser':
           return await userBrowser(this, call, ctx);
         case 'browser_close':

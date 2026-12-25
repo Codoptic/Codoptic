@@ -123,7 +123,8 @@ chrome.debugger.onDetach.addListener(async ({ tabId }, reason) => {
 });
 chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
   if (method !== 'Page.javascriptDialogOpening') return;
-  const accept = params.type === 'alert' || params.type === 'beforeunload';
+  // Leaving a page with unsaved work is the person's decision too.
+  const accept = params.type === 'alert';
   dialogs.set(tabId, `${params.type}: ${String(params.message).slice(0, 300)}${accept ? '' : ' (answered Cancel)'}`);
   // "Are you sure?" is a decision for the person, so it is answered no and reported.
   chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept }).catch(() => undefined);
@@ -160,11 +161,15 @@ const methods = {
     if (!frame?.result) throw fail('failed', 'The page did not answer.');
     return frame.result;
   },
-  async pointer({ tabId, x, y }) {
+  async pointer({ tabId, ref, x, y }) {
     await mine(tabId);
     await attach(tabId);
-    const at = { x, y, button: 'left', clickCount: 1 };
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    // A page sees the pointer arrive and can put something else there, so it is looked at again right before the press.
+    const now = await methods.page({ tabId, name: 'locate', ref });
+    if (now.error) return { error: now.error };
+    if (now.covered) return { error: 'covered' };
+    const at = { x: now.x, y: now.y, button: 'left', clickCount: 1 };
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
     return { ok: true };
@@ -199,10 +204,21 @@ const methods = {
     return { ...(tab ? brief(tab) : { closed: true }), dialog };
   },
   async close({ tabId }) {
-    const tab = (await ours()).find((t) => t.id === tabId);
-    if (!tab) throw fail('noTab', 'That tab is not in the Codoptic group.');
-    await release(tabId);
-    await chrome.tabs.remove(tabId);
+    if (!(await ours()).some((t) => t.id === tabId)) throw fail('noTab', 'That tab is not in the Codoptic group.');
+    dialogs.delete(tabId);
+    // A page with unsaved work asks first. It is told to stay, and the browser then never says whether the tab closed.
+    const left = (async () => {
+      for (let i = 0; i < 25; i += 1) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (dialogs.has(tabId)) break;
+      }
+      return 'left';
+    })();
+    if ((await Promise.race([chrome.tabs.remove(tabId).catch(() => 'closed'), left])) === 'left' && await chrome.tabs.get(tabId).catch(() => null)) {
+      dialogs.delete(tabId);
+      throw fail('unsaved', 'That page has unsaved work, so its tab was left open for the person.');
+    }
+    attached.delete(tabId);
     return { ok: true };
   },
   /** The run is over: hand every tab back, so the browser's bar goes away. */

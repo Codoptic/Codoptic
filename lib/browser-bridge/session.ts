@@ -50,6 +50,8 @@ export const siteOf = (url: string) => {
 export interface PageView {
   tab: TabBrief;
   lines: string[];
+  /** The page says it is still loading something. */
+  busy: boolean;
 }
 
 /** The page as lines. A control in a frame gets the frame's number in front of its reference. */
@@ -61,12 +63,16 @@ export async function readPage(driver: BrowserDriver, tabId: number, signal?: Ab
   assertAllowed(top.url);
   const lines: string[] = [];
   for (const frame of frames) {
-    if (!frame.lines?.length) continue;
+    // Adverts and trackers sit in frames of other sites, mostly with nothing to use, so those get little room.
+    const other = siteOf(frame.url) !== siteOf(top.url);
+    if (!frame.lines?.length || (other && !frame.lines.some((line) => line.startsWith('[')))) continue;
     if (frame !== top) lines.push(`Frame from ${siteOf(frame.url)}:`);
-    for (const line of frame.lines) lines.push(frame === top ? line : line.replace(/^\[(e\d+)\]/, `[f${frame.frameId}$1]`));
-    if (frame.cut) lines.push('(the rest of this page is too long to read)');
+    const shown = other ? frame.lines.slice(0, 120) : frame.lines;
+    if (shown.length < frame.lines.length) frame.cut = true;
+    for (const line of shown) lines.push(frame === top ? line : line.replace(/^\[(e\d+)\]/, `[f${frame.frameId}$1]`));
+    if (frame.cut) lines.push('(the rest is too long to read here)');
   }
-  return { tab: { tabId, url: top.url, title: top.title }, lines };
+  return { tab: { tabId, url: top.url, title: top.title }, lines, busy: frames.some((frame) => frame.busy) };
 }
 
 /** Reads until two readings agree, so a result is what the page settled on. A page that never rests is read as it is. */
@@ -79,7 +85,7 @@ export async function readSettled(driver: BrowserDriver, tabId: number, signal?:
       if (Date.now() < until && error.code === 'failed') return null;
       throw error;
     });
-    if (view && ((last && view.tab.url === last.tab.url && view.lines.join('\n') === last.lines.join('\n')) || Date.now() >= until)) return view;
+    if (view && ((!view.busy && last && view.tab.url === last.tab.url && view.lines.join('\n') === last.lines.join('\n')) || Date.now() >= until)) return view;
     last = view;
     await new Promise((resolve) => setTimeout(resolve, 350));
   }
@@ -89,6 +95,8 @@ const REASONS: Record<string, string> = {
   gone: 'That control is no longer on the page. Read the page again and use a new reference.',
   hidden: 'That control is hidden now. Something has to be opened first.',
   secret: 'That field is for a password, code or card. Only the person may fill it in: ask them to, then go on.',
+  covered: 'Something else moved in front of it, so nothing was clicked. Read the page again.',
+  noFocus: 'That does not take text itself. Click it first, then read the page and type into the field that has focus.',
   notDropdown: 'That is not a dropdown. Click it, then read the page to see its choices.',
 };
 

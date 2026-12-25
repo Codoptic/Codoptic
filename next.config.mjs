@@ -10,6 +10,10 @@ const nextConfig = {
   experimental: {
     serverActions: { bodySizeLimit: '32mb' },
   },
+  // No other site may show Codoptic inside its own page: approvals are given here, and a hidden frame could catch a click.
+  async headers() {
+    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }] }];
+  },
   turbopack: {
     rules: {
       // DSL examples and fixtures are imported as strings.

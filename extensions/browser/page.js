@@ -27,9 +27,10 @@ globalThis.__codopticPage ??= (() => {
   const secret = (el) => {
     if (!el || !/^(input|textarea)$/i.test(el.tagName)) return false;
     const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
-    if (el.type === 'password' || /(^|\s)(cc-|one-time-code|current-password|new-password)/.test(auto)) return true;
-    const words = `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') || ''} ${[...(el.labels || [])].map((l) => l.textContent).join(' ')}`.toLowerCase();
-    return /pass(word|code|phrase)|card.?(number|no\b)|\bcvv\b|\bcvc\b|security.?code|\biban\b|routing.?number|\bssn\b|one.?time.?(code|pass)|\botp\b|\bpin\b/.test(words);
+    // Text drawn as dots is a password whatever the page calls the field.
+    if (el.type === 'password' || !/^(none)?$/.test(getComputedStyle(el).webkitTextSecurity ?? '') || /(^|\s)(cc-|one-time-code|current-password|new-password)/.test(auto)) return true;
+    const words = `${el.name} ${el.id} ${el.placeholder ?? ''} ${el.getAttribute('aria-label') || ''} ${[...(el.labels || [])].map((l) => l.textContent).join(' ')}`.toLowerCase();
+    return /pass(wd|word|code|phrase)|\bpwd\b|\bpsw|kennwort|passwort|mot de passe|contrase(ñ|n)a|senha|wachtwoord|密码|密碼|パスワード|비밀번호|mật khẩu|card.?(number|no\b)|\bcvv|\bcvc|(security|verification|authenticat\w+|2fa|mfa|login|sms|recovery|backup).?codes?\b|\b2fa\b|\btotp\b|secret.?(key|phrase)|seed.?phrase|private.?key|api.?key|\btoken\b|\biban\b|routing.?number|\bssn\b|one.?time.?(code|pass)|\botp\b|\bpin\b/.test(words);
   };
 
   const ROLES = /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|combobox|textbox|searchbox|slider|spinbutton|treeitem)$/;
@@ -43,7 +44,9 @@ globalThis.__codopticPage ??= (() => {
     if (tag === 'textarea') return 'textbox';
     if (tag === 'input') return { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', image: 'button', range: 'slider', file: 'file picker', hidden: '' }[el.type] ?? 'textbox';
     if (el.isContentEditable && !el.parentElement?.isContentEditable) return 'textbox';
-    if (el.hasAttribute('onclick') || (el.hasAttribute('tabindex') && el.tabIndex >= 0)) return 'button';
+    if (el.hasAttribute('onclick')) return 'button';
+    // Focusable and small is a home-made button. Focusable and large, or with controls inside, is a panel that scrolls.
+    if (el.hasAttribute('tabindex') && el.tabIndex >= 0 && el.textContent.length < 120 && !el.querySelector('a[href],button,input,select,textarea,[tabindex]')) return 'button';
     // A plain element styled as clickable: only the outermost one counts.
     if (getComputedStyle(el).cursor === 'pointer' && (!el.parentElement || getComputedStyle(el.parentElement).cursor !== 'pointer') && clean(el.textContent) && el.textContent.length < 200) return 'button';
     return '';
@@ -53,21 +56,37 @@ globalThis.__codopticPage ??= (() => {
     const labels = el.labels?.length ? [...el.labels].map((l) => l.textContent).join(' ') : '';
     const own = /^(input|select|textarea)$/i.test(el.tagName) ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : el.isContentEditable ? '' : el.innerText || el.textContent;
     const picture = el.querySelector?.('img[alt],svg title')?.getAttribute?.('alt') || el.querySelector?.('svg title')?.textContent;
-    return clean(by || el.getAttribute('aria-label') || labels || own || picture || el.placeholder || el.title || el.alt || el.name || '');
+    return clean(by || el.getAttribute('aria-label') || labels || own || picture || el.placeholder || el.title || el.alt || el.name || iconOf(el));
+  };
+  /** An icon with no words is known by the name of its drawing, such as "trash". */
+  const iconOf = (el) => {
+    const use = el.querySelector?.('svg use');
+    const of = (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1] || /(?:^|\s)(?:lucide|icon|fa|bi|mdi)-([a-z][a-z-]+)/.exec(`${el.className?.baseVal ?? el.className ?? ''} ${[...(el.querySelectorAll?.('svg,i') ?? [])].map((i) => i.getAttribute('class')).join(' ')}`)?.[1];
+    return of ? `${of.replace(/^(icon|i)-/, '')} icon` : '';
+  };
+  /** What the control belongs to: its row, card or section. The person is asked about "Delete" in "Invoice 1042". */
+  const nearOf = (el) => {
+    const box = el.closest('tr,li,[role=row],[role=listitem],article,dialog,[role=dialog],fieldset,section,form');
+    if (!box) return '';
+    const head = box.querySelector('h1,h2,h3,h4,h5,h6,legend,th');
+    const text = clean(/^(tr|li)$/i.test(box.tagName) || !head ? box.innerText : head.innerText, 90);
+    return text === nameOf(el) ? '' : text;
   };
   const describe = (el, role) => {
     let line = `[${refOf(el)}] ${role} "${nameOf(el)}"`;
     if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton' || role === 'slider') {
       const value = 'value' in el ? el.value : el.isContentEditable ? el.innerText : '';
-      line += secret(el) ? ' (private: only the person fills this in)' : value ? ` = "${clean(value)}"` : ' (empty)';
+      line += secret(el) ? ' (private: only the person fills this in)' : value ? ` = "${clean(value, 2_000)}"${value.length > 2_000 ? ` (${value.length} characters)` : ''}` : ' (empty)';
     }
-    if (role === 'dropdown') line += ` = "${clean(el.selectedOptions[0]?.textContent)}" of: ${clean([...el.options].map((o) => clean(o.textContent, 40)).join(' | '), 400)}`;
+    if (role === 'dropdown') line += ` = "${clean(el.selectedOptions[0]?.textContent)}" of: ${clean([...el.options].map((o) => clean(o.textContent, 40)).join(' | '), 1_500)}`;
     if (el.checked || el.getAttribute('aria-checked') === 'true') line += ' (on)';
     if (el.getAttribute('aria-expanded')) line += el.getAttribute('aria-expanded') === 'true' ? ' (open)' : ' (closed)';
     if (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current')) line += ' (current)';
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
     if (el.getAttribute('aria-invalid') === 'true' || (el.matches?.(':user-invalid'))) line += ` (invalid${el.validationMessage ? `: ${clean(el.validationMessage)}` : ''})`;
     if (role === 'link') {
+      if (el.target === '_blank') line += ' (opens a new tab)';
+      if (el.hasAttribute('download')) line += ' (downloads a file)';
       const to = el.href || '';
       if (/^https?:/.test(to)) line += ` -> ${clean(to.startsWith(location.origin) ? to.slice(location.origin.length) || '/' : to, 120)}`;
     }
@@ -149,7 +168,8 @@ globalThis.__codopticPage ??= (() => {
     };
     if (document.body) walk(document.body);
     flush();
-    return { lines, cut: size >= MAX_TEXT };
+    const busy = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]')].some(visible);
+    return { lines, cut: size >= MAX_TEXT, busy };
   }
 
   const find = (ref) => {
@@ -170,7 +190,7 @@ globalThis.__codopticPage ??= (() => {
     let hit = document.elementFromPoint(x, y);
     while (hit?.shadowRoot && hit.shadowRoot.elementFromPoint(x, y) && hit.shadowRoot.elementFromPoint(x, y) !== hit) hit = hit.shadowRoot.elementFromPoint(x, y);
     const within = (outer, inner) => { for (let n = inner; n; n = n.parentNode ?? n.host) if (n === outer) return true; return false; };
-    const covered = hit && !within(target, hit) && !within(hit, target) ? clean(nameOf(hit) || hit.tagName.toLowerCase(), 60) : null;
+    let covered = hit && !within(target, hit) && !within(hit, target) ? clean(nameOf(hit) || hit.tagName.toLowerCase(), 60) : null;
     // Where this frame sits in the window. A frame of another site cannot tell.
     let known = true;
     for (let w = window; w !== w.top; ) {
@@ -181,8 +201,11 @@ globalThis.__codopticPage ??= (() => {
       x += at.left + frame.clientLeft;
       y += at.top + frame.clientTop;
       w = w.parent;
+      // Something of the outer page can lie over the frame too.
+      const over = w.document.elementFromPoint(x, y);
+      if (over && !within(over, frame) && !over.shadowRoot) covered ??= clean(nameOf(over) || over.tagName.toLowerCase(), 60);
     }
-    return { role: roleOf(el), name: nameOf(el), secret: secret(el), disabled: Boolean(el.disabled), file: el.type === 'file', covered, x, y, placed: known };
+    return { role: roleOf(el), name: nameOf(el), secret: secret(el), disabled: Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true', near: nearOf(el), dropdown: el.tagName === 'SELECT', file: el.type === 'file', covered, x, y, placed: known };
   }
 
   const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
@@ -192,12 +215,18 @@ globalThis.__codopticPage ??= (() => {
     el.focus();
     if (typeof el.select === 'function') el.select();
     else if (el.isContentEditable) getSelection().selectAllChildren(el);
-    return { ok: el.getRootNode().activeElement === el || document.activeElement === el };
+    // What is typed goes to whatever has focus, so it has to be this field, or the part inside it that takes text.
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    if (secret(at)) return { error: 'secret' };
+    for (let n = at; n; n = n.parentNode ?? n.host) if (n === el) return { ok: true };
+    return { error: 'noFocus' };
   }
   function setText(ref, text) {
     const el = find(ref);
     if (!el || secret(el)) return { error: el ? 'secret' : 'gone' };
-    focus(ref);
+    const at = focus(ref);
+    if (at.error) return at;
     if (el.isContentEditable) document.execCommand('insertText', false, text);
     else {
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -222,6 +251,14 @@ globalThis.__codopticPage ??= (() => {
   function click(ref) {
     const el = find(ref);
     if (!el) return { error: 'gone' };
+    // Many menus open on the press, not on the click that follows it.
+    const box = el.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, button: 0 };
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...at, buttons: 1, isPrimary: true, pointerType: 'mouse' }));
+    el.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1, detail: 1 }));
+    el.focus?.();
+    el.dispatchEvent(new PointerEvent('pointerup', { ...at, isPrimary: true, pointerType: 'mouse' }));
+    el.dispatchEvent(new MouseEvent('mouseup', { ...at, detail: 1 }));
     el.click();
     return { ok: true };
   }
@@ -244,8 +281,14 @@ globalThis.__codopticPage ??= (() => {
     const at = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     let el = at;
     while (el && !(el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
-    (el ?? document.scrollingElement).scrollBy({ top: dy, behavior: 'instant' });
-    return { ok: true };
+    // The part in the middle may be at its end already; then the page itself is moved.
+    for (const box of [el, document.scrollingElement]) {
+      if (!box) continue;
+      const from = box.scrollTop;
+      box.scrollBy({ top: dy, behavior: 'instant' });
+      if (box.scrollTop !== from) return { ok: true, moved: Math.round(box.scrollTop - from), atEnd: box.scrollTop + box.clientHeight >= box.scrollHeight - 2 };
+    }
+    return { ok: true, moved: 0 };
   }
 
   const commands = { read, locate, focus, setText, choose, click, press, focused, scroll };

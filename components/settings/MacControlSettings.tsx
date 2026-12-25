@@ -1,0 +1,83 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Check, ShieldCheck } from 'lucide-react';
+import { Button, Switch } from '@/components/ui';
+import type { MacControlView } from '@/lib/mac-control/helper';
+
+const PERMISSIONS = [
+  { what: 'accessibility', name: 'Accessibility', why: 'To read windows as text, press buttons and type.', needed: true },
+  { what: 'screen', name: 'Screen & System Audio Recording', why: 'Only for pictures of windows. Reading them as text works without it.', needed: false },
+] as const;
+
+export function MacControlSettings() {
+  const [view, setView] = useState<MacControlView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const response = await fetch('/api/mac-control').catch(() => null);
+    if (response?.ok) setView((await response.json()) as MacControlView);
+  }, []);
+  useEffect(() => void load(), [load]);
+  // The person answers in System Settings, so the page looks again while something is missing.
+  const waiting = Boolean(view?.running && (!view.accessibility || !view.screen));
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 2_000);
+    return () => clearInterval(timer);
+  }, [waiting, load]);
+
+  const send = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setError(null);
+    const response = await fetch('/api/mac-control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    const answer = (await response?.json().catch(() => null)) as (MacControlView & { error?: string }) | null;
+    if (response?.ok && answer) setView(answer);
+    else setError(answer?.error ?? 'Codoptic did not answer. Try again.');
+    setBusy(false);
+  };
+
+  if (!view) return <p className="text-sm text-ink-400">Checking…</p>;
+  if (!view.supported) return <p className="text-sm text-ink-300">This works on a Mac only.</p>;
+  return (
+    <div className="space-y-6">
+      <Switch
+        label="Let the agent use apps on this Mac"
+        hint={busy && !view.on ? 'Setting up a small helper app. This takes a few seconds the first time.' : 'It asks you once for each app in a conversation: to look at it, or to use it.'}
+        checked={view.on || (busy && !view.on)}
+        disabled={busy}
+        onChange={(next) => void send({ do: next ? 'on' : 'off' })}
+      />
+      {error && <p role="alert" className="text-[13px] leading-5 text-danger">{error}</p>}
+      {view.on && (
+        <>
+          {!view.running && <p className="text-[13px] leading-5 text-ink-300">The helper starts by itself when the agent needs it. <button type="button" className="ui-target text-accent underline underline-offset-2" onClick={() => void send({ do: 'on' })}>Start it now</button> to see its permissions.</p>}
+          {view.running && (
+            <ul className="divide-y divide-ink-700 border-y border-ink-700">
+              {PERMISSIONS.map((item) => (
+                <li key={item.what} className="flex flex-wrap items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="text-sm font-medium text-ink-100">{item.name}</p>
+                    <p className="text-[13px] leading-5 text-ink-400">{item.why}</p>
+                  </div>
+                  {view[item.what] ? (
+                    <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><Check size={16} aria-hidden />Allowed</span>
+                  ) : (
+                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} onClick={() => void send({ do: 'allow', what: item.what })}>Allow in macOS</Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {waiting && <p className="text-[13px] leading-5 text-ink-400">In the list macOS opens, turn on <strong className="text-ink-200">Codoptic Helper</strong>. macOS may ask to reopen it.</p>}
+        </>
+      )}
+      <ul className="list-disc space-y-1 pl-5 text-[13px] leading-5 text-ink-300">
+        <li>Press <strong>Esc twice</strong>, or use the arrow icon in the menu bar, to stop it at once. It then has to ask again.</li>
+        <li>It waits while you are using the mouse or keyboard.</li>
+        <li>It can never use password managers, banking and wallet apps, terminals, code editors or System Settings. For browsers, see Browsers.</li>
+        <li>What it sees in an app goes to your model provider.</li>
+      </ul>
+    </div>
+  );
+}

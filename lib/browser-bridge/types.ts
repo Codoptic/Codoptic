@@ -13,6 +13,7 @@ export interface FrameRead {
   frameId: number;
   lines: string[];
   cut: boolean;
+  busy?: boolean;
   url: string;
   title: string;
   error?: string;
@@ -23,6 +24,9 @@ export interface Located {
   name: string;
   secret: boolean;
   disabled: boolean;
+  /** The row, card or section it belongs to. */
+  near?: string;
+  dropdown?: boolean;
   file: boolean;
   covered: string | null;
   x: number;

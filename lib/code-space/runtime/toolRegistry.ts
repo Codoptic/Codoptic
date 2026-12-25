@@ -658,6 +658,21 @@ export function createDefaultToolRegistry(): ToolRegistry {
       observationCompression: 'none',
     }),
   );
+  registry.register(
+    baseTool({
+      name: 'computer',
+      description: 'Look at and use other apps on this Mac, each allowed by the person.',
+      inputSchema: objectSchema({
+        action: { type: 'string' }, app: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' }, replace: { type: 'boolean' }, key: { type: 'string' }, path: { type: 'string' },
+        amount: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' }, twice: { type: 'boolean' }, query: { type: 'string' }, offset: { type: 'number' },
+      }, ['action']),
+      riskLevel: 'high',
+      // The handler asks once for each app and conversation, whatever the level.
+      permission: 'auto',
+      timeoutMs: 120_000,
+      observationCompression: 'none',
+    }),
+  );
   for (const name of ['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide']) {
     registry.register(
       baseTool({
