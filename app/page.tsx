@@ -10,12 +10,10 @@ import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { RunBoard } from '@/components/runs/RunBoard';
-import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
-import { AgentPanel } from '@/components/agent/AgentPanel';
-import { CustomPromptPanel } from '@/components/agent/CustomPromptPanel';
-import { MultiLayerPanel } from '@/components/multilayer/MultiLayerPanel';
+import { GeneratePage } from '@/components/agent/GeneratePage';
+import { SettingsPage } from '@/components/settings/SettingsPage';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
 import { CodeSpaceWorkspaceEnhancements } from '@/components/code-space/CodeSpaceWorkspaceEnhancements';
 import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
@@ -280,7 +278,7 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
       ) : mode === 'multi-layer' ? (
         // Root Cause vs Logic: Multi Layer was reachable from the toggle but fell through to AgentPanel, so the dedicated pipeline UI never mounted. Keep it as an explicit shell branch while editor remains the rendering destination for generated layers.
         <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
-          <MultiLayerPanel />
+          <GeneratePage kind="multi-layer" />
         </main>
       ) : mode === 'code-space' ? (
         // Motivation vs Logic: Code Space is a unifying IDE surface that reuses repo, editor, custom-app, and multilayer services, so it lives as a first-class shell mode without changing the existing page contracts.
@@ -294,15 +292,15 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
         </main>
       ) : mode === 'settings' ? (
         <main className="flex-1 min-h-0 overflow-hidden">
-          <AlertSettingsPage />
+          <SettingsPage />
         </main>
       ) : mode === 'custom-prompt' ? (
         <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
-          <CustomPromptPanel />
+          <GeneratePage kind="custom-prompt" />
         </main>
       ) : (
         <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
-          <AgentPanel />
+          <GeneratePage kind="agent" />
         </main>
       )}
       </div>

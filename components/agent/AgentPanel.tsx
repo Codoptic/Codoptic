@@ -1,8 +1,11 @@
 'use client';
 
-import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
+import { providerRunFields } from '@/components/settings/providerCatalog';
+import { ModelRow } from '@/components/settings/ModelRow';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Sparkles } from 'lucide-react';
+import { Button } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { DIAGRAM_AGENT_STAGES } from '@/lib/agent/diagram/stages';
 import {
@@ -13,7 +16,6 @@ import {
   patchGenerationRun,
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
-import { ProviderConfig } from './ProviderConfig';
 import { RepoInput } from './RepoInput';
 import type { RepoSourceConfig } from '@/lib/agent/repo/repoTypes';
 import { DiagramTypePicker } from './DiagramTypePicker';
@@ -72,13 +74,7 @@ export function AgentPanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider: provider.provider,
-          model:
-            providerUsesCustomModel(provider.provider)
-              ? provider.customModel ?? ''
-              : provider.model,
-          apiKey: provider.apiKey || undefined,
-          endpoint: provider.endpoint || undefined,
+          ...providerRunFields(provider),
           rootPath,
           kind,
           focus,
@@ -169,10 +165,10 @@ export function AgentPanel() {
     agentRunning ||
     Boolean(singleRun && (singleRun.status === 'running' || singleRun.terminalState));
 
+  const modelFlags = [quickMode && 'Quick Mode', maxMode && 'MAX', instructionMode && 'Document Mode'].filter(Boolean);
   return (
     <>
-      <div className="grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-2">
-        <ProviderConfig />
+      <div className="space-y-4">
         <RepoInput
           maxMode={maxMode}
           onMaxModeChange={setMaxMode}
@@ -191,42 +187,43 @@ export function AgentPanel() {
             setScan({ resolved: result.resolved, fileCount: result.fileCount });
           }}
         />
-        <DiagramTypePicker />
-        <FocusPromptBox />
-        <QuickModeToggle />
-        <div className="col-span-full flex items-center justify-between gap-2 rounded-xl border border-accent/15 bg-ink-850 p-4">
-          <div className="text-xs text-ink-400">
+
+        <details className="group rounded-xl border border-accent/15 bg-ink-850 p-4">
+          <summary className="ui-target flex min-h-9 cursor-pointer list-none items-center justify-between text-sm text-ink-200">
+            More options
+            <span className="text-[13px] text-ink-400 group-open:hidden">{kind} · {focus ? 'focus set' : 'no focus'}</span>
+          </summary>
+          <div className="mt-4 space-y-4">
+            <DiagramTypePicker />
+            <FocusPromptBox />
+            <QuickModeToggle />
+          </div>
+        </details>
+
+        <ModelRow />
+
+        <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-3 border-t border-accent/20 bg-ink-900/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+          <div className="min-w-0 text-[13px] text-ink-400">
             {scan ? (
               <>
-                Ready to analyze <span className="font-mono text-ink-200">{scan.resolved}</span> ({scan.fileCount} files)
-                {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored folder${ignoredFolders.length === 1 ? '' : 's'}` : ''}
-                {' · '}
-                <span className="capitalize">{kind}</span>
-                {' · '}
-                <span>
-                  {provider.provider}/
-                  {(provider.provider === 'foundry' ||
-                    provider.provider === 'deepseek' ||
-                    provider.provider === 'nvidia' ||
-                    provider.provider === 'openrouter'
-                    ? provider.customModel ?? '?'
-                    : provider.model)}
-                </span>
-                {quickMode ? <> · <span className="text-accent">Quick Mode</span></> : null}
-                {maxMode ? <> · <span className="text-coral">MAX</span></> : null}
-                {instructionMode ? <> · <span className="text-accent">Document Mode</span></> : null}
+                <span className="font-mono text-ink-200">{scan.resolved}</span> · {scan.fileCount} files
+                {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored` : ''}
+                {modelFlags.length ? ` · ${modelFlags.join(' · ')}` : ''}
               </>
             ) : (
-              'Configure provider + preview repo to enable analysis'
+              'Choose a repository to begin'
             )}
           </div>
-          <button
+          <Button
+            tone="go"
+            filled
+            icon={Sparkles}
+            busy={agentRunning || singleRun?.status === 'running'}
             disabled={!scan || agentRunning || singleRun?.status === 'running'}
             onClick={onStart}
-            className="rounded-md border border-accent/50 bg-accent/20 px-4 py-2 text-sm text-accent hover:bg-accent/30 disabled:opacity-50"
           >
-            {agentRunning || singleRun?.status === 'running' ? 'Analyzing…' : 'Generate diagram'}
-          </button>
+            {agentRunning || singleRun?.status === 'running' ? 'Generating' : 'Generate diagram'}
+          </Button>
         </div>
       </div>
 

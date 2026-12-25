@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowUp, ChevronRight, CornerDownLeft, File, Folder, FolderCheck, Import, Plug, Sparkles, Trash2, Upload } from 'lucide-react';
-import { ProviderConfig } from '@/components/agent/ProviderConfig';
+import { ModelRow } from '@/components/settings/ModelRow';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { FolderBrowserEntry, KnowledgeGraphSummary } from './types';
@@ -192,7 +192,7 @@ export function ProviderConfigDialog({
         rows={4}
         className="mb-5 mt-2 w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-ink-100"
       />
-      <ProviderConfig />
+      <ModelRow />
     </Dialog>
   );
 }

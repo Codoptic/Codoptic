@@ -39,6 +39,10 @@ export const ClarifyingQuestionSchema = z.object({
       z.object({
         label: z.string().describe('Short option label (1-6 words)'),
         description: z.string().describe('1 sentence on what selecting this means'),
+        recommended: z
+          .boolean()
+          .optional()
+          .describe('True on at most one option per question: the one you would pick if the user has no preference'),
       }),
     )
     .min(2)
@@ -73,6 +77,7 @@ const CLARIFY_JSON_SCHEMA = {
               properties: {
                 label: { type: 'string' },
                 description: { type: 'string' },
+                recommended: { type: 'boolean' },
               },
               required: ['label', 'description'],
               additionalProperties: false,
@@ -106,6 +111,7 @@ export async function generateClarifyingQuestions(
         `Cover at least: (a) what kind of diagram / structure best fits, (b) the intended audience or use-case, ` +
         `(c) level of detail / size, (d) what to emphasise vs omit, and any domain-specific axes you detect in the prompt. ` +
         `Use 'allow_multiple: true' when the user could reasonably pick more than one option (e.g. emphasis). ` +
+        `Mark exactly one option per question with 'recommended: true', the one you would pick if the user has no preference. ` +
         `Avoid yes/no questions — prefer comparative options. ` +
         `Keep labels short and concrete (e.g. "Flowchart", "Org tree", "Lifecycle states") and descriptions to one sentence. ` +
         `Output JSON strictly matching the schema — no prose outside it.`,
