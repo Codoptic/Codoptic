@@ -9,6 +9,8 @@ import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 export interface GoalVerdict {
   met: boolean;
   reason: string;
+  /** Set only on the call that derived the checklist, so the caller can keep it for the goal's later checks. */
+  checklist?: string[];
 }
 
 const CHECKLIST_TOOL: ToolSpec = {
@@ -103,7 +105,7 @@ function readVerdict(input: Record<string, unknown> | null, items: string[]): Go
   const reason = input.reason.trim().slice(0, 1_500);
   if (!unmet.length) return { met: true, reason };
   // Named, so the agent is told what is left and not only that something is.
-  const named = unmet.map((number) => items[number - 1]).filter(Boolean).slice(0, 25);
+  const named = unmet.map((number) => (items[number - 1] ? `R${number}. ${items[number - 1]}` : '')).filter(Boolean).slice(0, 25);
   return { met: false, reason: named.length ? `${reason}\nNot shown yet:\n${named.map((item) => `- ${item}`).join('\n')}` : reason };
 }
 
@@ -123,7 +125,7 @@ export function isOutage(error: unknown): boolean {
  */
 export async function judgeGoal(
   session: ProviderSession,
-  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[] },
+  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[] },
   signal?: AbortSignal,
 ): Promise<GoalVerdict | null> {
   const fast = getProviderFastModel(session.id, session.model);
@@ -148,18 +150,21 @@ export async function judgeGoal(
 
   const files = input.projectFiles?.length ? `Project files:\n${input.projectFiles.slice(0, MAX_LISTED_FILES).join('\n')}` : '';
   // Without a checklist the condition is judged whole, which is better than not judging it.
-  const items = (await ask(CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, files].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems)) ?? [input.condition];
+  // Derived once per goal and kept on its record (goalDriver.ts): later checks judge the same numbered items, R1, R2...
+  const kept = input.checklist?.length ? input.checklist : null;
+  const derived = kept ? null : await ask(CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, files].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+  const items = kept ?? derived ?? [input.condition];
   const content = [
     `The goal's condition, set by the person:\n${input.condition}`,
     input.request.trim() && input.request.trim() !== input.condition ? `What they asked for:\n${clip(input.request, 6_000)}` : '',
-    `Checklist:\n${items.map((item, index) => `${index + 1}. ${item}`).join('\n')}`,
+    `Checklist:\n${items.map((item, index) => `R${index + 1}. ${item}`).join('\n')}`,
     files,
     `Files changed so far: ${input.filesChanged.slice(0, 200).join(', ') || 'none'}`,
     `The agent's summary (a claim):\n${clip(input.summary || '(none)', 3_000)}`,
     `Evidence, oldest first:\n${goalEvidence(input.messages)}`,
   ].filter(Boolean).join('\n\n');
   const verdict = await ask(INSTRUCTIONS, content, VERDICT_TOOL, (value) => readVerdict(value, items));
-  if (verdict) return verdict;
+  if (verdict) return derived ? { ...verdict, checklist: derived } : verdict;
   if (outage && !answered) throw outage;
   return null;
 }

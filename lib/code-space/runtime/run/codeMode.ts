@@ -27,6 +27,7 @@ import {
 } from '../toolExecutor';
 import { type FileCheckpoint } from '../checkpointManager';
 import { createImplementationContract, summarizeContract } from '../implementationContract';
+import { WorkTracker } from '../workTracker';
 import { BrowserController } from '../browserController';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -305,6 +306,8 @@ async function runCode(
   // An approved server that could not start gives the model no tools: say so, with the reason, instead of leaving it silent.
   for (const failure of runMcp.manager.startFailures()) await emitRuntime('mcp.server.failed', { server: failure.server, reason: failure.reason });
   await askAboutHeldMcpTools({ root, specs: runMcp.servers, manager: runMcp.manager, emitRuntime: (type, payload) => emitRuntime(type, payload) });
+  // The run's requirement ledger, picked up again when the same request is restarted (workTracker.ts).
+  const work = await WorkTracker.open(root, request.sessionId, createImplementationContract(prompt, await readPlanMarkdown(root, buildPlanPath)));
   const ctx: CodeAgentContext = {
     diskSkills,
     mcp: runMcp.manager,
@@ -317,10 +320,8 @@ async function runCode(
     emitRuntime,
     ledger,
     patchHistory: [],
-    implementationContract: createImplementationContract(
-      prompt,
-      await readPlanMarkdown(root, buildPlanPath),
-    ),
+    implementationContract: work.contract,
+    work,
     proposedFiles: new Set<string>(),
     proposedLedger: new Map(),
     editFailures: new Map(),

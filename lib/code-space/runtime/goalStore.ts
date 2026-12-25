@@ -52,6 +52,8 @@ export interface GoalRecord {
   runId?: string;
   checks: GoalCheck[];
   checkCount: number;
+  /** The checklist the judge derived from the condition on the first check (R1, R2...). Kept, so later checks judge the same items. */
+  checklist?: string[];
   /** Restarts after a server stop since the run last completed a turn. */
   restartsWithoutProgress: number;
   /** The request that started it, without its key: what a restart runs again. */
@@ -81,6 +83,7 @@ const RecordSchema = z.object({
   runId: z.string().optional(),
   checks: z.array(z.object({ at: z.number(), met: z.boolean(), reason: z.string() })),
   checkCount: z.number(),
+  checklist: z.array(z.string()).optional(),
   restartsWithoutProgress: z.number(),
   request: AgentRuntimeRequestSchema.omit({ apiKey: true }),
 });

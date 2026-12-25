@@ -73,6 +73,7 @@ import {
   todoWrite,
   writePlanArtifactTool,
 } from './tools/planTools';
+import { declareWork, markRequirement } from './tools/workTools';
 import { createPullRequest, gitCommit } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import type { ToolHost } from './tools/host';
@@ -412,6 +413,10 @@ export class ToolExecutor implements ToolHost {
           return todoWrite(this, call, ctx);
         case 'todo_update':
           return todoUpdate(this, call, ctx);
+        case 'declare_work':
+          return declareWork(this, call, ctx);
+        case 'mark_requirement':
+          return markRequirement(this, call, ctx);
         case 'read_skill':
           return readSkill(this, call, ctx);
         case 'propose_work_graph':

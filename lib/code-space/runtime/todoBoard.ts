@@ -6,6 +6,8 @@ export interface LiveTodo {
   id: string;
   text: string;
   done: boolean;
+  /** The requirement this item works towards (R1, R2...), the same id the plan and the ledger use. */
+  requirementId?: string;
   updatedAt: number;
 }
 
@@ -61,7 +63,7 @@ export class TodoBoard {
     return this.list().some((item) => !item.done);
   }
 
-  write(todos: Array<{ id?: string; text: string; done?: boolean }>): LiveTodo[] {
+  write(todos: Array<{ id?: string; text: string; done?: boolean; requirementId?: string }>): LiveTodo[] {
     const now = Date.now();
     const written: LiveTodo[] = [];
     // todo_write is documented as "create or replace": a rewritten list must not leave the old items
@@ -74,6 +76,7 @@ export class TodoBoard {
         id,
         text: todo.text.trim(),
         done: Boolean(todo.done),
+        ...(todo.requirementId?.trim() ? { requirementId: todo.requirementId.trim() } : {}),
         updatedAt: now,
       };
       this.items.set(id, item);
@@ -105,6 +108,6 @@ export class TodoBoard {
   format(): string {
     const items = this.list();
     if (!items.length) return 'Live TODOs: none yet. Call todo_write to own the task list.';
-    return ['Live TODOs:', ...items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.id}: ${item.text}`)].join('\n');
+    return ['Live TODOs:', ...items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.id}${item.requirementId ? ` (${item.requirementId})` : ''}: ${item.text}`)].join('\n');
   }
 }

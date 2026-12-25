@@ -1,82 +1,71 @@
 import { createHash } from 'node:crypto';
 import type { ImplementationContract, PlanRequirement } from '@/lib/code-space/core';
 
-const MAX_REQUIREMENTS = 24;
-
-// The request's and plan's own checklist lines, kept as the acceptance criteria the independent reviewer judges the change
-// against. Whether a requirement is met is that reviewer's call: this file used to decide it by matching words in the
-// requirement against changed file names and command text, and held the run's verdict at needs_review until each matched
-// a passing check. A documentation change never runs one (re-bench sys8: a 73 KB spec the fact-check passed was marked
-// 'Implementation contract has 2 uncovered requirement(s)').
+// The run's requirement ledger starts from the approved plan's Acceptance section: one requirement per checkable line, with
+// ids R1, R2... in order. It used to split the request and plan by punctuation and keep the first 24 lines, so a long spec
+// lost the rest without a word. A run with no plan declares its requirements itself (declare_work, see workTracker.ts).
 
 export function createImplementationContract(prompt: string, planMarkdown = ''): ImplementationContract {
   const now = Date.now();
-  const requirements = [
-    ...extractRequirementTexts(prompt, 'original_intent'),
-    ...extractRequirementTexts(planMarkdown, 'plan'),
-  ];
-  const deduped = dedupeRequirements(requirements).slice(0, MAX_REQUIREMENTS);
   return {
     id: `contract:${hashText(`${prompt}\n${planMarkdown}`).slice(0, 12)}`,
     sourcePromptHash: hashText(prompt),
     createdAt: now,
     updatedAt: now,
-    requirements: deduped.map((item, index) => ({
-      id: `req:${index + 1}`,
-      text: item.text,
-      source: item.source,
-      status: 'pending',
+    requirements: acceptanceLines(planMarkdown).map((text, index) => ({
+      id: requirementId(index + 1),
+      text,
+      source: 'plan_acceptance',
+      status: 'open',
       evidence: [],
     })),
   };
 }
 
+export function requirementId(number: number): string {
+  return `R${number}`;
+}
+
 export function summarizeContract(contract: ImplementationContract | undefined): string {
-  if (!contract || contract.requirements.length === 0) return 'No explicit implementation requirements were extracted.';
-  return `${contract.requirements.length} requirement(s) from the request and plan, given to the independent reviewer as acceptance criteria.`;
+  if (!contract || contract.requirements.length === 0) {
+    return 'No acceptance criteria yet. The plan has no Acceptance section, so the run declares its requirements with declare_work.';
+  }
+  const met = contract.requirements.filter((item) => item.status !== 'open').length;
+  return `${met} of ${contract.requirements.length} requirement(s) met or not applicable. Ids: ${contract.requirements.map((item) => item.id).join(', ')}.`;
 }
 
-function extractRequirementTexts(source: string, kind: PlanRequirement['source']): Array<Pick<PlanRequirement, 'text' | 'source'>> {
-  if (!source.trim()) return [];
-  const lines = source.split(/\r?\n/);
-  const requirements: Array<Pick<PlanRequirement, 'text' | 'source'>> = [];
-  for (const rawLine of lines) {
+/** Each checkable line under the plan's `## Acceptance` heading: a bullet, a checkbox or a numbered item. Any later heading ends the section. */
+export function acceptanceLines(planMarkdown: string): string[] {
+  const lines = planMarkdown.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^##\s+Acceptance\b/i.test(line.trim()));
+  if (start === -1) return [];
+  const items: string[] = [];
+  for (const rawLine of lines.slice(start + 1)) {
     const line = rawLine.trim();
-    const checkbox = line.match(/^[-*]\s+\[[ xX]\]\s+(.+)$/);
-    const bullet = line.match(/^[-*]\s+(.+)$/);
-    const numbered = line.match(/^\d+\.\s+(.+)$/);
-    const heading = line.match(/^#{1,3}\s+(.+)$/);
-    const text = checkbox?.[1] ?? bullet?.[1] ?? numbered?.[1] ?? heading?.[1] ?? '';
+    if (/^#{1,6}\s/.test(line)) break;
+    const text = line.match(/^[-*]\s+\[[ xX]\]\s+(.+)$/)?.[1] ?? line.match(/^[-*]\s+(.+)$/)?.[1] ?? line.match(/^\d+[.)]\s+(.+)$/)?.[1];
     if (!text) continue;
-    if (isNoiseRequirement(text)) continue;
-    requirements.push({ text: cleanRequirement(text), source: kind });
+    const cleaned = cleanRequirement(text);
+    if (cleaned && !items.includes(cleaned)) items.push(cleaned);
   }
-
-  if (!requirements.length && kind === 'original_intent') {
-    const compact = cleanRequirement(source).slice(0, 280);
-    if (compact) requirements.push({ text: compact, source: kind });
-  }
-  return requirements;
+  return items;
 }
 
-function dedupeRequirements(requirements: Array<Pick<PlanRequirement, 'text' | 'source'>>): Array<Pick<PlanRequirement, 'text' | 'source'>> {
-  const seen = new Set<string>();
-  const out: Array<Pick<PlanRequirement, 'text' | 'source'>> = [];
-  for (const requirement of requirements) {
-    const key = requirement.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(requirement);
-  }
-  return out;
+export function cleanRequirement(value: string): string {
+  const text = value.replace(/\s+/g, ' ').trim();
+  // A line wrapped whole in one code span is the code span; a span inside a sentence is kept as written.
+  return text.match(/^`([^`]+)`$/)?.[1] ?? text;
 }
 
-function cleanRequirement(value: string): string {
-  return value.replace(/\s+/g, ' ').replace(/^`|`$/g, '').trim();
-}
-
-function isNoiseRequirement(text: string): boolean {
-  return /^(summary|assumptions|test plan|key changes|interfaces and types|research basis)$/i.test(text.trim());
+/** A requirement without a number yet, for one the model declares after the plan. */
+export function declaredRequirement(text: string, contract: ImplementationContract): PlanRequirement {
+  return {
+    id: requirementId(contract.requirements.length + 1),
+    text: cleanRequirement(text),
+    source: 'declared',
+    status: 'open',
+    evidence: [],
+  };
 }
 
 function hashText(value: string): string {

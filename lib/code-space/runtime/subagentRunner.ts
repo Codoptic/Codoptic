@@ -49,6 +49,7 @@ import { agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/age
 import { modelForRole } from './roleRouting';
 import { addWorktree, handOffWorktree, removeWorktree } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
+import { requirementsBrief } from './workTracker';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
 function fastModelFor(session: ProviderSession): string | undefined {
@@ -605,7 +606,7 @@ export class SubagentRunner {
       loop.importThread(helper.thread);
       loop.appendUserMessage([opts.changedNote ?? '', '', 'New subtask (your earlier conversation and reads still hold):', opts.task, '', `Use your tools to complete this subtask, then call ${finishTool}.`].join('\n'));
     } else {
-      loop.seed(opts.system ?? '', buildSubagentSeedMessage(opts.task, opts.reference, ownedFiles));
+      loop.seed(opts.system ?? '', buildSubagentSeedMessage(opts.task, [opts.reference, requirementsBrief(this.parentCtx.work?.contract)].filter(Boolean).join('\n\n') || undefined, ownedFiles));
     }
 
     await this.parentCtx.emitRuntime('subagent.started', { role, task: opts.task, readOnly, ...(ownedFiles ? { files: ownedFiles } : {}), ...(opts.continued ? { continued: helper.id } : {}) });

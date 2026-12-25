@@ -22,6 +22,7 @@ const REQUIRED_PLAN_SECTIONS = [
   'Implementation Milestones',
   'New Implementations',
   'File-Level Change Plan',
+  'Acceptance',
   'Validation Plan',
 ];
 const MAX_PLAN_FILES = 14;
@@ -106,6 +107,18 @@ function buildFilePlan(file: ContextGraphFile): string {
   const why = file.reasonDetails.length ? file.reasonDetails : file.reasons.map((reason) => reason.replace(/_/g, ' '));
   const symbols = file.symbols.length ? ` It defines ${file.symbols.slice(0, 5).map((name) => `\`${name}\``).join(', ')}.` : '';
   return `${why.slice(0, 3).join('; ') || 'selected as repository evidence'}.${symbols}`;
+}
+
+/**
+ * One checkable line each. The run's requirement ledger reads this section as R1, R2... (implementationContract.ts), so every
+ * line states something a command or a file can show.
+ */
+function acceptanceLines(files: ContextGraphFile[], validationCommands: TerminalCommand[]): string[] {
+  const lines = files.length
+    ? files.slice(0, 6).map((file) => `- ${file.path} contains the change described for it in the File-Level Change Plan.`)
+    : ['- The change described in the File-Level Change Plan is in the files it names.'];
+  for (const command of validationCommands.slice(0, 4)) lines.push(`- \`${[command.command, ...command.args].join(' ')}\` exits 0 after the last edit.`);
+  return lines;
 }
 
 function validationLines(validationCommands: TerminalCommand[]): string[] {
@@ -211,6 +224,9 @@ export class PlanningEngine {
       '## File-Level Change Plan',
       ...filePlans,
       selectedFiles.length ? '- Add or update focused tests at the closest existing test surface.' : '- No file-level change plan is valid until context recall selects target files.',
+      '',
+      '## Acceptance',
+      ...acceptanceLines(selectedFiles, validationCommands),
       '',
       '## Validation Plan',
       ...validationLines(validationCommands),

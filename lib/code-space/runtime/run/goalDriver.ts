@@ -84,6 +84,8 @@ export async function driveToGoal(input: {
   let result = await work(() => loop.run(ctx, options));
   let idle = 0;
   let mark = '';
+  // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
+  let checklist = goal.checklist;
   for (;;) {
     if (signal?.aborted || result.stopReason === 'aborted') return result;
     if (result.stopReason === 'awaiting_user') {
@@ -99,7 +101,7 @@ export async function driveToGoal(input: {
     try {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist }, signal);
       verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs);
     } catch (error) {
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
@@ -111,6 +113,7 @@ export async function driveToGoal(input: {
       return result;
     }
     const checked = verdict;
+    if (checked.checklist && !checklist) checklist = checked.checklist;
     const now = progressMark(ctx, loop);
     idle = now === mark ? idle + 1 : 0;
     mark = now;
@@ -118,6 +121,7 @@ export async function driveToGoal(input: {
     const record = await updateGoal(goal.sessionId, (current) => {
       current.checks.push({ at: Date.now(), met: checked.met, reason: checked.reason });
       current.checkCount += 1;
+      if (checklist && !current.checklist) current.checklist = checklist;
       if (checked.met) current.status = 'met';
       else if (stalled) {
         current.status = 'stalled';

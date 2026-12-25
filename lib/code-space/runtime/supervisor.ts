@@ -39,6 +39,8 @@ export interface SupervisorInput {
   documentationOnly?: boolean;
   /** The coding loop's own outcome. A run that stopped without a successful completion is never verified (GM-1). */
   loopOutcome?: { success: boolean; stopReason?: string };
+  /** Requirements still open or a bug-fix reproduction not passed when the run completed (workTracker.ts). Each blocks verification. */
+  openRequirements?: string[];
 }
 
 /**
@@ -99,6 +101,7 @@ export class Supervisor {
     if (input.delegationRequired && !input.delegationReconciled) {
       blockers.push('Automatic subagent delegation was required but not reconciled by the parent agent.');
     }
+    blockers.push(...(input.openRequirements ?? []));
     if (input.loopOutcome && !input.loopOutcome.success) {
       blockers.push(`The agent did not finish the task (${input.loopOutcome.stopReason ?? 'stopped without a successful completion'}); the changes are not verified.`);
     }
