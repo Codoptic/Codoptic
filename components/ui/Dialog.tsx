@@ -7,8 +7,9 @@ import { IconButton } from './Button';
 /**
  * The one modal: centred on a wide screen, a sheet from the bottom edge on a phone. The browser's own dialog keeps focus inside
  * and gives it back; the body scrolls, so the title and the actions are always in reach.
+ * `bare` drops the header and the body padding, for a surface such as the command palette that draws its own top.
  */
-export function Dialog({ title, description, onClose, actions, children, width = 560 }: { title: string; description?: ReactNode; onClose: () => void; actions?: ReactNode; children?: ReactNode; width?: number }) {
+export function Dialog({ title, description, onClose, actions, children, width = 560, bare = false }: { title: string; description?: ReactNode; onClose: () => void; actions?: ReactNode; children?: ReactNode; width?: number; bare?: boolean }) {
   const box = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const close = useRef(onClose);
@@ -23,6 +24,8 @@ export function Dialog({ title, description, onClose, actions, children, width =
   return (
     <dialog
       ref={box}
+      role="dialog"
+      aria-modal="true"
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
@@ -33,14 +36,20 @@ export function Dialog({ title, description, onClose, actions, children, width =
       className="ui-dialog m-auto w-[calc(100vw-32px)] overflow-hidden rounded-xl border border-ink-700 bg-ink-900 p-0 text-sm text-ink-200 shadow-2xl"
     >
       <div className="flex max-h-[inherit] flex-col">
-        <header className="flex shrink-0 items-start gap-3 border-b border-ink-700 py-3 pl-5 pr-3">
-          <div className="min-w-0 flex-1 pt-1.5">
-            <h2 id={titleId} className="text-base font-semibold leading-6 text-ink-100">{title}</h2>
-            {description && <div className="mt-0.5 leading-5 text-ink-400">{description}</div>}
-          </div>
-          <IconButton icon={X} label="Close" shortcut="Esc" side="bottom" onClick={() => close.current()} />
-        </header>
-        {children !== undefined && <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>}
+        {bare ? (
+          <h2 id={titleId} className="sr-only">
+            {title}
+          </h2>
+        ) : (
+          <header className="flex shrink-0 items-start gap-3 border-b border-ink-700 py-3 pl-5 pr-3">
+            <div className="min-w-0 flex-1 pt-1.5">
+              <h2 id={titleId} className="text-base font-semibold leading-6 text-ink-100">{title}</h2>
+              {description && <div className="mt-0.5 leading-5 text-ink-400">{description}</div>}
+            </div>
+            <IconButton icon={X} label="Close" shortcut="Esc" side="bottom" onClick={() => close.current()} />
+          </header>
+        )}
+        {children !== undefined && <div className={`min-h-0 flex-1 overflow-y-auto ${bare ? '' : 'px-5 py-4'}`}>{children}</div>}
         {actions && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-ink-700 px-5 py-3">{actions}</footer>}
       </div>
     </dialog>

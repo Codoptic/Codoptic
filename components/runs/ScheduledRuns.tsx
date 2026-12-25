@@ -4,9 +4,13 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ScheduleView } from '@/lib/code-space/runtime/schedules/store';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { useDiagramStore } from '@/lib/state/store';
+import { CalendarClock, CalendarPlus, CircleAlert, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { Button, Dialog, Field, IconButton, field } from '@/components/ui';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { createSchedule, deleteSchedule, readSchedules, runScheduleNow, updateSchedule, type ScheduleBody } from './schedulesApi';
 import type { ProjectChoice } from './runsApi';
-import { Button, Field, field } from './ui';
+import { LoadingRows, StatePanel, TabToolbar } from './StatePanel';
+import { scheduleNeedsLook } from './runsView';
 
 const RELOAD_MS = 30_000;
 
@@ -106,10 +110,11 @@ function when(ms: number | null): string {
   return ms === null ? '' : new Date(ms).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-export function ScheduledRuns({ projects }: { projects: ProjectChoice[] }) {
+export function ScheduledRuns({ projects, onAttention }: { projects: ProjectChoice[]; onAttention?: (count: number) => void }) {
   const [schedules, setSchedules] = useState<ScheduleView[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ScheduleView | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<ScheduleView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const providerId = useDiagramStore((s) => s.provider.provider);
 
@@ -129,6 +134,10 @@ export function ScheduledRuns({ projects }: { projects: ProjectChoice[] }) {
     return () => window.clearInterval(timer);
   }, [reload]);
 
+  useEffect(() => {
+    onAttention?.(schedules?.filter(scheduleNeedsLook).length ?? 0);
+  }, [schedules, onAttention]);
+
   const act = async (action: () => Promise<{ ok: boolean; error?: string }>, failed: string) => {
     setMessage(null);
     const done = await action();
@@ -136,78 +145,97 @@ export function ScheduledRuns({ projects }: { projects: ProjectChoice[] }) {
     await reload();
   };
 
+  const remove = (schedule: ScheduleView) => {
+    setDeleting(null);
+    void act(() => deleteSchedule(schedule.id), 'The schedule was not deleted.');
+  };
+
   return (
     <section aria-label="Scheduled runs" className="space-y-3">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[15px] font-semibold">Scheduled runs</h2>
-          <p className="max-w-2xl text-[13px] text-[var(--rl-muted)]">
-            Scheduled runs start on their own only while Codoptic is running on this Mac. If the Mac is asleep or Codoptic is closed, they do not run. A run that was missed shows as missed, unless you ticked catch up.
-          </p>
-        </div>
-        <Button aria-expanded={editing !== null} onClick={() => setEditing(editing === null ? 'new' : null)} disabled={projects.length === 0}>
-          New schedule
-        </Button>
-      </header>
+      <TabToolbar
+        text="Scheduled runs start on their own only while Codoptic is running on this Mac. If the Mac is asleep or Codoptic is closed, they do not run. A run that was missed shows as missed, unless you ticked catch up."
+        action={
+          <Button tone="go" filled icon={CalendarPlus} disabled={projects.length === 0} onClick={() => setEditing('new')}>
+            New schedule
+          </Button>
+        }
+      />
 
-      {projects.length === 0 && <p className="text-[13px] text-[var(--rl-muted)]">Open a project in Code Space first, then you can schedule runs for it.</p>}
+      {projects.length === 0 && <p className="text-[13px] text-ink-400">Open a project in Code Space first, then you can schedule runs for it.</p>}
       {(loadError || message) && (
-        <p role="alert" className="rounded-md border border-[var(--rl-edit)] px-3 py-2 text-[13px]">
-          {message ?? `The schedules could not be read. ${loadError}`}
-        </p>
+        <StatePanel Icon={CircleAlert} tone="danger" title={message ? 'That did not work' : 'The schedules could not be read'} action={<Button onClick={() => { setMessage(null); void reload(); }}>Try again</Button>}>
+          {message ?? loadError}
+        </StatePanel>
       )}
 
       {editing !== null && (
-        <ScheduleForm
-          key={editing === 'new' ? 'new' : editing.id}
-          schedule={editing === 'new' ? null : editing}
-          projects={projects}
-          providerId={editing === 'new' ? providerId : editing.providerId}
-          onDone={() => {
-            setEditing(null);
-            void reload();
-          }}
-          onCancel={() => setEditing(null)}
-        />
+        <Dialog
+          title={editing === 'new' ? 'New schedule' : 'Edit schedule'}
+          width={640}
+          onClose={() => setEditing(null)}
+        >
+          <ScheduleForm
+            key={editing === 'new' ? 'new' : editing.id}
+            schedule={editing === 'new' ? null : editing}
+            projects={projects}
+            providerId={editing === 'new' ? providerId : editing.providerId}
+            onDone={() => {
+              setEditing(null);
+              void reload();
+            }}
+            onCancel={() => setEditing(null)}
+          />
+        </Dialog>
       )}
 
       {schedules === null ? (
-        <p className="text-[13px] text-[var(--rl-muted)]">Loading schedules…</p>
+        loadError ? null : <LoadingRows label="Loading schedules" rows={2} />
       ) : schedules.length === 0 ? (
-        <p className="text-[13px] text-[var(--rl-muted)]">No schedules yet.</p>
+        <StatePanel Icon={CalendarClock} title="No schedules yet.">Create one, and Codoptic runs it at the time you set.</StatePanel>
       ) : (
         <ul>
           {schedules.map((schedule) => (
-            <li key={schedule.id} className="border-t border-[var(--rl-rule)] py-3">
-              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                <div className="min-w-0 flex-1 basis-80">
-                  <p className="truncate text-[14px] font-medium">{schedule.name}</p>
-                  <p className="text-[13px] text-[var(--rl-muted)]">
+            <li key={schedule.id} className="border-t border-ink-700 py-3">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-ink-100">{schedule.name}</p>
+                  <p className="text-[13px] text-ink-400">
                     {schedule.projectName} · {describeTiming(schedule.timing)} · {schedule.mode} mode · {AUTONOMY.find((a) => a.value === schedule.autonomy)?.label ?? schedule.autonomy}
                   </p>
-                  <p className="text-[13px]">
+                  <p className="mt-0.5 text-[13px] text-ink-300">
                     {!schedule.enabled
                       ? schedule.nextRunAt === null && schedule.timing.kind === 'once' ? 'Done' : 'Paused'
                       : schedule.nextRunAt !== null ? `Next run: ${when(schedule.nextRunAt)}` : 'No next run'}
-                    {schedule.lastResult && ` · ${RESULT_WORDS[schedule.lastResult]}`}
+                    {schedule.lastResult && (
+                      <span className={schedule.lastResult === 'failed' ? 'text-danger' : schedule.lastResult === 'missed' ? 'text-warn' : ''}> · {RESULT_WORDS[schedule.lastResult]}</span>
+                    )}
                   </p>
-                  {schedule.lastMessage && <p className="text-[13px] text-[var(--rl-muted)]">{schedule.lastMessage}</p>}
+                  {schedule.lastMessage && <p className="text-[13px] text-ink-400">{schedule.lastMessage}</p>}
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button disabled={schedule.running} onClick={() => void act(() => runScheduleNow(schedule.id), 'The run did not start.')}>
-                    {schedule.running ? 'Running' : 'Run now'}
-                  </Button>
-                  <Button onClick={() => void act(() => updateSchedule(schedule.id, { enabled: !schedule.enabled }), 'The schedule did not change.')}>
-                    {schedule.enabled ? 'Pause' : 'Resume'}
-                  </Button>
-                  <Button aria-label={`Edit ${schedule.name}`} onClick={() => setEditing(schedule)}>Edit</Button>
-                  <Button aria-label={`Delete ${schedule.name}`} onClick={() => void act(() => deleteSchedule(schedule.id), 'The schedule was not deleted.')}>Delete</Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <IconButton icon={Play} label="Run now" tip="Run this schedule now" tone="go" disabled={schedule.running} busy={schedule.running} onClick={() => void act(() => runScheduleNow(schedule.id), 'The run did not start.')} />
+                  {schedule.enabled ? (
+                    <IconButton icon={Pause} label="Pause" tip="Pause this schedule" tone="warn" onClick={() => void act(() => updateSchedule(schedule.id, { enabled: false }), 'The schedule did not change.')} />
+                  ) : (
+                    <IconButton icon={Play} label="Resume" tip="Resume this schedule" tone="good" onClick={() => void act(() => updateSchedule(schedule.id, { enabled: true }), 'The schedule did not change.')} />
+                  )}
+                  <IconButton icon={Pencil} label={`Edit ${schedule.name}`} tip="Edit this schedule" tone="change" onClick={() => setEditing(schedule)} />
+                  <IconButton icon={Trash2} label={`Delete ${schedule.name}`} tip="Delete this schedule" tone="stop" onClick={() => setDeleting(schedule)} />
                 </div>
               </div>
             </li>
           ))}
         </ul>
       )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete this schedule?"
+        confirmLabel="Delete schedule"
+        message={deleting ? `“${deleting.name}” will stop and its run history is removed. Files that earlier runs changed stay as they are. This cannot be undone.` : ''}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => deleting && remove(deleting)}
+      />
     </section>
   );
 }
@@ -248,7 +276,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
   };
 
   return (
-    <form onSubmit={submit} aria-label={schedule ? 'Edit schedule' : 'New schedule'} className="space-y-3 rounded-md border border-[var(--rl-rule)] p-4">
+    <form onSubmit={submit} aria-label={schedule ? 'Edit schedule' : 'New schedule'} className="space-y-4">
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Name">
           <input className={field} value={draft.name} onChange={(e) => set('name', e.target.value)} />
@@ -277,14 +305,17 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
         </Field>
       </div>
       {draft.autonomy === 'full_access_local' && (
-        <p role="note" className="rounded-md border border-[var(--rl-edit)] px-3 py-2 text-[13px]">
+        <p role="note" className="rounded-md border border-warn/50 px-3 py-2 text-[13px] text-ink-200">
           Full access: nobody will be watching this run. It may change files and run commands without asking.
         </p>
       )}
       <div className="grid gap-3 md:grid-cols-2">
-        <Field label={`Model (${providerId}). The key comes from .env.local, never from this form`}>
-          <input className={field} value={draft.model} placeholder="Leave empty for the provider's default" onChange={(e) => set('model', e.target.value)} />
-        </Field>
+        <div className="space-y-1.5">
+          <Field label={`Model (${providerId})`}>
+            <input className={field} value={draft.model} placeholder="Leave empty for the provider's default" onChange={(e) => set('model', e.target.value)} />
+          </Field>
+          <p className="text-[13px] text-ink-400">The key comes from .env.local, never from this form.</p>
+        </div>
         <Field label="When">
           <select className={field} value={draft.when} onChange={(e) => set('when', e.target.value as Timing['kind'])}>
             <option value="once">Once, at a set time</option>
@@ -327,7 +358,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
           </Field>
         )}
       </div>
-      <div className="flex flex-wrap gap-4 text-[13px]">
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink-300">
         <label className="flex items-center gap-2"><input type="checkbox" checked={draft.onlyWhenChanged} onChange={(e) => set('onlyWhenChanged', e.target.checked)} /> Only run when files changed since the last run</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={draft.catchUp} onChange={(e) => set('catchUp', e.target.checked)} /> Catch up if missed, within 24 hours</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={draft.keepGoing} onChange={(e) => set('keepGoing', e.target.checked)} /> Keep working until a condition is met</label>
@@ -337,9 +368,9 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
           <textarea className={`${field} min-h-16 py-2`} value={draft.condition} onChange={(e) => set('condition', e.target.value)} />
         </Field>
       )}
-      {error && <p role="alert" className="text-[13px] text-[var(--rl-edit)]">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button primary type="submit" disabled={busy}>{busy ? 'Saving…' : schedule ? 'Save changes' : 'Save schedule'}</Button>
+      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button tone="go" filled type="submit" disabled={busy}>{busy ? 'Saving…' : schedule ? 'Save changes' : 'Save schedule'}</Button>
         <Button onClick={onCancel}>Cancel</Button>
       </div>
     </form>

@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { Button, Dialog } from '@/components/ui';
 
 export type AlertDialogVariant = 'info' | 'success' | 'warning' | 'error';
 
@@ -15,48 +15,19 @@ interface Props {
   onClose: () => void;
 }
 
-const VARIANT_STYLES: Record<AlertDialogVariant, { iconClass: string; pillClass: string; Icon: typeof Info }>
-  = {
-  info: {
-    iconClass: 'text-accent',
-    pillClass: 'border-accent/40 bg-accent/15 text-accent',
-    Icon: Info,
-  },
-  success: {
-    iconClass: 'text-accent-cool',
-    pillClass: 'border-accent-cool/40 bg-accent-cool/15 text-accent-cool',
-    Icon: CheckCircle2,
-  },
-  warning: {
-    iconClass: 'text-warn',
-    pillClass: 'border-warn/40 bg-warn/15 text-warn',
-    Icon: AlertTriangle,
-  },
-  error: {
-    iconClass: 'text-danger',
-    pillClass: 'border-danger/50 bg-danger/15 text-danger',
-    Icon: AlertTriangle,
-  },
+const VARIANT: Record<AlertDialogVariant, { className: string; Icon: typeof Info }> = {
+  info: { className: 'text-accent', Icon: Info },
+  success: { className: 'text-accent-cool', Icon: CheckCircle2 },
+  warning: { className: 'text-warn', Icon: AlertTriangle },
+  error: { className: 'text-danger', Icon: AlertTriangle },
 };
 
-/**
- * Motivation vs Logic: Browser `alert()` dialogs leak the page origin, block the JS thread,
- * and look out of place next to the in-app chrome. This portal-mounted modal renders the same
- * information with a variant-aware icon, focus trap-friendly chrome, and `Enter`/`Escape`
- * shortcuts so error and informational messages feel like part of the workspace.
- */
-export function AlertDialog({
-  open,
-  title,
-  message,
-  variant = 'info',
-  confirmLabel = 'OK',
-  onClose,
-}: Props) {
+/** A message the person must read. Enter and Escape both close it; it changes nothing on its own. */
+export function AlertDialog({ open, title, message, variant = 'info', confirmLabel = 'OK', onClose }: Props) {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' || event.key === 'Enter') {
+      if (event.key === 'Enter') {
         event.preventDefault();
         onClose();
       }
@@ -65,53 +36,15 @@ export function AlertDialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, open]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (!open) return null;
+  const { className, Icon } = VARIANT[variant];
 
-  const { iconClass, pillClass, Icon } = VARIANT_STYLES[variant];
-
-  return createPortal(
-    <div
-      aria-modal="true"
-      className="fixed inset-0 z-[1200] flex items-center justify-center bg-ink-950/70 px-4 backdrop-blur-sm"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      role="alertdialog"
-    >
-      <div className="w-full max-w-sm overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-ink-700 bg-ink-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className={`inline-flex h-7 w-7 items-center justify-center rounded-md border ${pillClass}`}>
-              <Icon size={14} className={iconClass} />
-            </span>
-            <span className="text-[13px] font-medium text-ink-100">{title}</span>
-          </div>
-          <button
-            aria-label="Close"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ink-700 bg-ink-800 text-ink-400 transition-colors hover:border-ink-600 hover:text-ink-100"
-            onClick={onClose}
-            type="button"
-          >
-            <X size={13} />
-          </button>
-        </div>
-
-        <div className="px-4 py-4">
-          <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-300">{message}</p>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-ink-700 bg-ink-800 px-4 py-3">
-          <button
-            autoFocus
-            className="inline-flex h-9 items-center rounded-md border border-accent/40 bg-accent/20 px-3 text-[13px] font-medium text-accent transition-colors hover:bg-accent/30"
-            onClick={onClose}
-            type="button"
-          >
-            {confirmLabel}
-          </button>
-        </div>
+  return (
+    <Dialog title={title} onClose={onClose} width={440} actions={<Button tone="go" filled onClick={onClose}>{confirmLabel}</Button>}>
+      <div className="flex gap-3">
+        <Icon size={18} aria-hidden className={`mt-0.5 shrink-0 ${className}`} />
+        <p className="whitespace-pre-wrap leading-6 text-ink-300">{message}</p>
       </div>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

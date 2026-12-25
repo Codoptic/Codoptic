@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Globe, Pencil, Server, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Globe, Server } from 'lucide-react';
+import { Button, Dialog, Field, field } from '@/components/ui';
 
 interface Props {
   open: boolean;
@@ -40,10 +39,8 @@ interface Props {
 }
 
 /**
- * Motivation vs Logic: Many flows used `window.prompt` for quick text input. Browser prompts
- * are unstyled, blocking, and leak the page origin ("localhost:4000 says"). This component is
- * the in-app replacement: a portal-mounted modal with keyboard handling, validation, and
- * theme-consistent chrome so file/folder/project renames feel native to the workspace.
+ * The in-app replacement for `window.prompt`: one text field, validation, and Enter to save.
+ * Escape and the close button cancel through the shared Dialog.
  */
 export function PromptDialog({
   open,
@@ -63,6 +60,7 @@ export function PromptDialog({
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [value, setValue] = useState(defaultValue);
+  const formId = useId();
 
   useEffect(() => {
     if (open) setValue(defaultValue);
@@ -77,24 +75,7 @@ export function PromptDialog({
   const canSubmit = choices?.length ? false : trimmed.length > 0 && !validationError;
 
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCancel();
-      }
-      if (event.key === 'Enter' && !event.shiftKey && canSubmit) {
-        event.preventDefault();
-        onConfirm(trimmed);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [canSubmit, onCancel, onConfirm, open, trimmed]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (choices?.length) return;
+    if (!open || choices?.length) return;
     const id = window.requestAnimationFrame(() => {
       const input = inputRef.current;
       if (!input) return;
@@ -104,104 +85,69 @@ export function PromptDialog({
     return () => window.cancelAnimationFrame(id);
   }, [choices?.length, open, selectOnOpen]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (!open) return null;
 
-  return createPortal(
-    <div
-      aria-modal="true"
-      className="fixed inset-0 z-[1200] flex items-center justify-center bg-ink-950/70 px-4 backdrop-blur-sm"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onCancel();
-      }}
-      role="dialog"
-    >
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-ink-700 bg-ink-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Pencil size={14} className="shrink-0 text-accent" />
-            <span className="text-[13px] font-medium text-ink-100">{title}</span>
-          </div>
-          <button
-            aria-label="Cancel"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ink-700 bg-ink-800 text-ink-400 transition-colors hover:border-ink-600 hover:text-ink-100"
-            onClick={onCancel}
-            type="button"
-          >
-            <X size={13} />
-          </button>
-        </div>
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (canSubmit) onConfirm(trimmed);
+  };
 
-        <div className="px-4 py-4">
-          {description ? (
-            <p className="mb-3 text-[13px] leading-relaxed text-ink-400">{description}</p>
-          ) : null}
-          <label className="block text-[13px] font-medium text-ink-200">{label}</label>
-          {choices?.length ? (
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {choices.map((choice) => (
-                <button
-                  key={choice.value}
-                  className="flex min-h-24 flex-col justify-between rounded-xl border border-ink-700 bg-ink-950 px-4 py-3 text-left text-ink-100 transition-colors hover:border-accent/60 hover:bg-ink-900 focus:outline-none focus:ring-2 focus:ring-accent/30"
-                  onClick={() => onConfirm(choice.value)}
-                  type="button"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ink-700 bg-ink-900 text-accent">
-                      {choice.icon ?? (choice.value === 'local' ? <Server size={16} /> : <Globe size={16} />)}
-                    </span>
-                    <span className="text-[13px] font-medium">{choice.label}</span>
-                  </div>
-                  {choice.description ? (
-                    <span className="mt-3 text-[13px] leading-relaxed text-ink-400">{choice.description}</span>
-                  ) : null}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <>
-              <input
-                ref={inputRef}
-                id="codoptic-prompt-dialog-input"
-                value={value}
-                onChange={(event) => setValue(event.target.value)}
-                placeholder={placeholder}
-                className={`mt-2 h-10 w-full rounded-lg border bg-ink-950 px-3 text-[13px] text-ink-100 outline-none transition-colors focus:border-accent/70 focus:ring-2 focus:ring-accent/20 ${
-                  validationError ? 'border-danger/60' : 'border-ink-700'
-                }`}
-                aria-invalid={Boolean(validationError)}
-              />
-              <p
-                className={`mt-2 text-[13px] leading-relaxed ${
-                  validationError ? 'text-danger' : 'text-ink-400'
-                }`}
-              >
-                {validationError ?? helperText ?? '\u00A0'}
-              </p>
-            </>
-          )}
-        </div>
+  const hasChoices = Boolean(choices?.length);
 
-        <div className="flex items-center justify-end gap-2 border-t border-ink-700 bg-ink-800 px-4 py-3">
-          <button
-            className="inline-flex h-9 items-center rounded-md border border-ink-700 bg-ink-800 px-3 text-[13px] text-ink-200 transition-colors hover:bg-ink-700 hover:text-ink-100"
-            onClick={onCancel}
-            type="button"
-          >
-            {cancelLabel}
-          </button>
-          {!choices?.length ? (
-            <button
-              className="inline-flex h-9 items-center rounded-md border border-accent/40 bg-accent/20 px-3 text-[13px] font-medium text-accent transition-colors hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
-              onClick={() => canSubmit && onConfirm(trimmed)}
-              disabled={!canSubmit}
-              type="button"
-            >
+  return (
+    <Dialog
+      title={title}
+      description={description}
+      onClose={onCancel}
+      width={480}
+      actions={
+        <>
+          <Button onClick={onCancel}>{cancelLabel}</Button>
+          {!hasChoices && (
+            <Button type="submit" form={formId} tone="go" filled disabled={!canSubmit}>
               {confirmLabel}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {hasChoices ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {choices!.map((choice) => (
+            <button
+              key={choice.value}
+              type="button"
+              onClick={() => onConfirm(choice.value)}
+              className="ui-target flex min-h-24 flex-col justify-between gap-2 rounded-lg border border-ink-700 bg-ink-950 px-4 py-3 text-left text-ink-100 transition-colors hover:border-accent/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <span className="flex items-center gap-2">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-ink-700 bg-ink-900 text-accent">
+                  {choice.icon ?? (choice.value === 'local' ? <Server size={16} aria-hidden /> : <Globe size={16} aria-hidden />)}
+                </span>
+                <span className="text-[13px] font-medium">{choice.label}</span>
+              </span>
+              {choice.description && <span className="text-[13px] leading-5 text-ink-400">{choice.description}</span>}
             </button>
-          ) : null}
+          ))}
         </div>
-      </div>
-    </div>,
-    document.body,
+      ) : (
+        <form id={formId} onSubmit={submit} className="space-y-2">
+          <Field label={label}>
+            <input
+              ref={inputRef}
+              id="codoptic-prompt-dialog-input"
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              placeholder={placeholder}
+              aria-invalid={Boolean(validationError)}
+              className={`${field} min-h-10 ${validationError ? 'border-danger/70' : ''}`}
+            />
+          </Field>
+          <p role={validationError ? 'alert' : undefined} className={`min-h-5 text-[13px] leading-5 ${validationError ? 'text-danger' : 'text-ink-400'}`}>
+            {validationError ?? helperText ?? '\u00A0'}
+          </p>
+        </form>
+      )}
+    </Dialog>
   );
 }
