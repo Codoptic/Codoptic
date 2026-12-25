@@ -3,19 +3,23 @@ import type { ImplementationContract, RequirementEvidence, TaskKind } from '@/li
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { declaredRequirement } from './implementationContract';
 import { isTestPath } from './completionEvidence';
+import { isNonCode } from './validationBaseline';
 import { writeFileAtomic } from './atomicWrite';
 import type { ToolExecutionResult } from './tools/context';
 
 /**
  * The run's work ledger: requirement status with the evidence that proves it, and the bug-fix reproduction gate.
  * Every check is made against this run's own record of tool calls (exit codes, edit order), never against what the
- * model says it did. A run that declares no task kind and no requirements gets no gate: a one-line change pays nothing.
+ * model says it did. A run is asked once to declare its work: no run declared any by itself, so neither the checklist nor the
+ * reproduction gate ever engaged (QA2, tester 3).
  */
 
 export const TASK_KINDS: readonly TaskKind[] = ['bug_fix', 'feature', 'refactor', 'docs', 'other'];
 export const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks']);
 /** A completion held for open items is sent back this many times; after that the run finishes as needs review. */
 export const MAX_COMPLETION_HOLDS = 2;
+const DECLARE_FIRST =
+  'Call declare_work with kind and requirements: each separate thing the request asks for, one checkable line each, including anything you will not be able to do. For a bug fix also give reproduce, the command that shows the bug, run it and let it fail before you edit, or say notReproducedBecause.';
 const COMMANDS_KEPT = 200;
 const BROWSER_RUNS_KEPT = 50;
 /** A saved ledger older than this belongs to earlier work and is not picked up again. */
@@ -47,6 +51,8 @@ export interface LedgerState {
   /** Why a bug could not be reproduced, shown in the result. Lifts the reproduction gate. */
   notReproducedBecause?: string;
   editHeld: boolean;
+  /** The run was asked to declare its work. It is asked once. */
+  declarationAsked?: boolean;
   completionHolds: number;
   /** A completion was accepted, so the ledger is not carried over to a later run. */
   completed: boolean;
@@ -267,6 +273,13 @@ export class WorkTracker {
    */
   editHold(name: string, editedPaths: string[]): string | null {
     const s = this.state;
+    // Changing code that exists is where the kind of work matters: a bug has to be seen failing before it is fixed. New files are
+    // not held, because their text would have to be sent again; their requirements are asked for at completion.
+    if (EDIT_TOOLS.has(name) && name !== 'create_files' && !this.declared() && !s.declarationAsked && editedPaths.some((file) => !isTestPath(file) && !isNonCode(file))) {
+      s.declarationAsked = true;
+      this.save();
+      return `Held once: declare the work first. ${DECLARE_FIRST} Then send this edit again; it goes through.`;
+    }
     if (!EDIT_TOOLS.has(name) || s.contract.taskKind !== 'bug_fix' || s.editHeld || s.notReproducedBecause) return null;
     if (this.reproductionFailed()) return null;
     if (!editedPaths.some((file) => !isTestPath(file))) return null;
@@ -289,9 +302,16 @@ export class WorkTracker {
    * The gate on a successful completion: open requirements and an unpassed reproduction hold it, twice at most. Returns the
    * message to send back, or null to let the completion through (the blockers then go to the supervisor).
    */
-  completionHold(success: boolean): string | null {
+  completionHold(success: boolean, proposing = false): string | null {
     if (!success) return null;
-    const problems = this.problems();
+    const s = this.state;
+    if (!this.declared() && !s.declarationAsked && Object.keys(s.editSeq).some((file) => !isNonCode(file))) {
+      s.declarationAsked = true;
+      this.save();
+      return `Cannot complete yet: declare the work first. ${DECLARE_FIRST} Then close each requirement with mark_requirement and call attempt_completion again.`;
+    }
+    // A proposal is not on disk, so no command can show it works until the person keeps it.
+    const problems = this.problems(proposing);
     if (!problems.length || this.state.completionHolds >= MAX_COMPLETION_HOLDS) return null;
     this.state.completionHolds += 1;
     this.save();
@@ -315,10 +335,14 @@ export class WorkTracker {
     this.save();
   }
 
-  private problems(): string[] {
+  private declared(): boolean {
+    return Boolean(this.state.contract.taskKind) || this.state.contract.requirements.length > 0;
+  }
+
+  private problems(proposing = false): string[] {
     const s = this.state;
     const out = s.contract.requirements.filter((item) => item.status === 'open').map((item) => `${item.id}: ${item.text}`);
-    const gap = this.reproductionGap();
+    const gap = proposing ? null : this.reproductionGap();
     if (gap) out.push(gap);
     return out;
   }

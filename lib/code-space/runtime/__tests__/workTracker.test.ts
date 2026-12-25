@@ -81,9 +81,15 @@ describe('WorkTracker: completion holds', () => {
     ]);
   });
 
-  it('does not hold a run with no requirements, or an unsuccessful completion', async () => {
+  it('asks once for the work to be declared, and does not hold an unsuccessful completion', async () => {
     const none = await WorkTracker.open(null, 's', createImplementationContract('Rename a variable'));
     expect(none.completionHold(true)).toBeNull();
+    edit(none, 'README.md');
+    expect(none.completionHold(true)).toBeNull();
+    edit(none, 'src/a.ts');
+    expect(none.completionHold(true)).toMatch(/declare the work first/);
+    expect(none.completionHold(true)).toBeNull();
+    expect(none.blockers()).toEqual([]);
     const tracker = await WorkTracker.open(null, 's', fresh());
     expect(tracker.completionHold(false)).toBeNull();
   });
@@ -145,11 +151,22 @@ describe('WorkTracker: bug-fix reproduction gate', () => {
     expect(tracker.completionHold(true)).toBeNull();
   });
 
-  it('does not gate a task that never declared a kind', async () => {
-    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Rename it'));
+  it('holds the first change to existing code once until the work is declared, and lets a new file or a test through', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Fix it'));
+    expect(tracker.editHold('create_files', ['src/new.ts'])).toBeNull();
+    expect(tracker.editHold('edit_file', ['tests/a.test.ts'])).toBeNull();
+    expect(tracker.editHold('edit_file', ['src/a.ts'])).toMatch(/declare the work first/);
     expect(tracker.editHold('edit_file', ['src/a.ts'])).toBeNull();
     edit(tracker, 'src/a.ts');
     expect(tracker.completionHold(true)).toBeNull();
+  });
+
+  it('does not ask a proposal to show a bug is fixed, because nothing is on disk yet', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Fix it'));
+    tracker.declare({ kind: 'bug_fix', reproduce: 'npm test' });
+    edit(tracker, 'src/a.ts');
+    expect(tracker.completionHold(true, true)).toBeNull();
+    expect(tracker.completionHold(true)).toMatch(/has to exit 0/);
   });
 });
 

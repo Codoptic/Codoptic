@@ -79,7 +79,7 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
     // Say what ran and what did not, in the command names (audit GM-2). A syntax check is not a test or build.
     // A test command that exited 0 but ran no tests checked nothing (live probe P07): it is said to be not checked, not passed.
     const emptyRuns = passed.filter((run) => ranNoTests(run.output));
-    const ranCommands = [...(input.agentChecks ?? []), ...passed.filter((run) => !emptyRuns.includes(run)).map((run) => run.command)];
+    const ranCommands = [...new Set([...(input.agentChecks ?? []), ...passed.filter((run) => !emptyRuns.includes(run)).map((run) => run.command)].map((command) => command.trim()))];
     if (ranCommands.length && ranCommands.every((command) => command === SYNTAX_CHECK_COMMAND)) {
       lines.push('Checked: only a syntax check of the changed files passed. No test or build ran.');
     } else if (ranCommands.length) {

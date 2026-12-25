@@ -1,3 +1,4 @@
+import { confirmPatchHistory } from '../agentRunFeed';
 import type { Dispatch, SetStateAction } from 'react';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -590,9 +591,12 @@ export function handleValidationEvent(event: AgentSSEEvent, deps: AgentEventDeps
         ...cur.filter((item) => item.filePath !== event.filePath),
         { filePath: event.filePath, beforeContent: event.beforeContent, afterContent: event.afterContent, deleted: event.deleted, acceptedAt: appliedAt },
       ]);
+      // Its proposal has been written, so its card is done.
+      deps.setPendingDiffs((cur) => cur.filter((item) => item.filePath !== event.filePath));
       deps.patchSession(deps.sessionId, (current) => ({
         ...current,
         filesChanged: Array.from(new Set([...current.filesChanged, event.filePath])),
+        patchHistory: confirmPatchHistory(current.patchHistory, new Set([event.filePath])),
         updatedAt: Date.now(),
       }));
       deps.refreshGitStatus();

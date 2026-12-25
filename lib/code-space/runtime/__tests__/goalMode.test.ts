@@ -80,7 +80,7 @@ const typesOf = (events: AgentSSEEvent[]) => events.flatMap((event) => (event.ty
 describe('a run with a goal', () => {
   it('goes on until the separate check says the condition holds', async () => {
     const seen = script(
-      [write('a.txt', 'a\n'), done('Both files are written.'), write('b.txt', 'b\n'), done('Now both are.')],
+      [turn({ toolCalls: [{ id: 'declare', name: 'declare_work', input: { kind: 'other' } }, ...write('a.txt', 'a\n').toolCalls] }), done('Both files are written.'), write('b.txt', 'b\n'), done('Now both are.')],
       [verdict(false, 'b.txt was never written.'), verdict(true, 'Both writes succeeded.')],
     );
     const events: AgentSSEEvent[] = [];

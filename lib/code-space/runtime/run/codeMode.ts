@@ -649,6 +649,7 @@ async function runCode(
       isGit: diffReport.isGit,
       unifiedDiff: diffReport.unifiedDiff,
       createdAt: Date.now(),
+      proposed: true,
       files: proposalEntries.map((entry) => ({
         path: entry.path,
         beforeContent: entry.beforeContent,

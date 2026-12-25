@@ -117,6 +117,7 @@ describe('CL-8: cancel summary does not promise a rewind without a checkpoint', 
     const ctx = {
       root,
       runId: 'run-cl8b',
+      onCheckpoint: async () => undefined,
       projectId: 'proj',
       ledger: new Map([['src.ts', { existedBefore: true, beforeContent: 'a', afterContent: 'b' } as unknown as LedgerEntry]]),
     } as unknown as CodeAgentContext;

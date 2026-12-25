@@ -90,7 +90,7 @@ describe('AgentRuntime workflow contracts', () => {
     await writeFile(path.join(tmpDir, 'src.ts'), 'export const answer = 1;\n', 'utf8');
 
     mockedTurn
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'read_file', input: { path: 'src.ts' } }] }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't0', name: 'declare_work', input: { kind: 'other' } }, { id: 't1', name: 'read_file', input: { path: 'src.ts' } }] }))
       .mockResolvedValueOnce(turn({
         toolCalls: [{
           id: 't2',

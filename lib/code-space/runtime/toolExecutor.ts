@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
 import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
@@ -230,7 +231,10 @@ export class ToolExecutor implements ToolHost {
       // call returned while its writer went on, and the main agent wrote the same files beside it (re-bench sysC4).
       const run = () => withToolDeadline(call.name, () => this.executeCall(call, ctx), mayHandToWriters(call, ctx) || call.name === 'run_script' ? undefined : declared);
       // Always a scope of its own: a call made inside another (a script's, a helper's) must not inherit the outer call's allowance.
-      return await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
+      const result = await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
+      // Every error reads as a wrong path when the project itself has gone, so the real reason is said.
+      if (result.isError && !existsSync(ctx.root)) return { ...result, recoverable: true, content: `The project folder ${ctx.root} is not there any more: it was moved, renamed, or its disk was disconnected. Nothing in it can be read or changed until it is back. Try once more; if it is still gone, finish and tell the person.` };
+      return result;
     } catch (error) {
       if (error instanceof ToolDeadlineError) return { content: error.message, isError: true, recoverable: true };
       throw error;

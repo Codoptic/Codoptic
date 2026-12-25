@@ -3,7 +3,8 @@ import { promises as fsPromises } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JsonlEventStore, lastSequenceInFile, redactEventPayloadForTest } from '../eventStore';
+import { redactSecretText } from '@/lib/security/secrets';
+import { JsonlEventStore, lastSequenceInFile, redactEventPayloadForTest, storesUnchanged } from '../eventStore';
 import { createAgentEvent } from '../events';
 
 let tmpDir: string | null = null;
@@ -120,6 +121,12 @@ describe('event redaction keeps counts', () => {
     expect(out.inputTokens).toBe(1200);
     expect(out.outputTokens).toBe(40);
     expect(out.accessToken).toBe('[REDACTED]');
+  });
+
+  it('hides a key inside a text and keeps the words around it', () => {
+    const kept = 'Build the task-management-system, then run npm test.';
+    expect(storesUnchanged(kept)).toBe(true);
+    expect(redactSecretText('Read `API_KEY=sk-test-1234567890abcdef` from config, then test.')).toBe('Read `API_KEY=[REDACTED]` from config, then test.');
   });
 });
 

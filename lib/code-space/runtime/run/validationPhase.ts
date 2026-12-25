@@ -1,3 +1,5 @@
+import { hashContent } from '../patchReview';
+import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
 import { isTestPath } from '../completionEvidence';
 import { planBuildList } from '../buildList';
 import { execFile } from 'node:child_process';
@@ -600,9 +602,15 @@ export async function resumeValidation(
   await emitRuntime('run.created', { mode: 'code', resumed: true, decision: request.decision });
 
   if (request.decision === 'cancel') {
-    await revertPendingChanges(host, record, emit, emitRuntime);
+    const proposed = (await wasOnlyProposed(record)) ? await proposalsToRevert(record) : null;
+    await revertPendingChanges(host, proposed ? { ...record, files: proposed.revert } : record, emit, emitRuntime);
     await removePendingValidation(runId);
-    const answer = `Reverted ${record.files.length} change(s). Validation was not run.`;
+    const answer = proposed
+      ? [
+          proposed.revert.length ? `Undid ${proposed.revert.length} change(s) that had been kept, and dropped the rest.` : 'Dropped the proposed changes. Nothing had been written.',
+          proposed.left.length ? `Left as they are, because they were edited since: ${proposed.left.join(', ')}.` : '',
+        ].filter(Boolean).join(' ')
+      : `Reverted ${record.files.length} change(s). Validation was not run.`;
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', {
       status: 'cancelled',
@@ -622,6 +630,23 @@ export async function resumeValidation(
     throw new Error(
       `The "${request.providerId}" provider is not configured; cannot run validation/repair.`,
     );
+  }
+
+  const proposed = await wasOnlyProposed(record);
+  const kept = proposed ? await keepProposals(record, request.decided) : { ok: true as const, files: record.files, checkpoint: null };
+  if (!kept.ok) {
+    // The record stays, so the person can still decide; the page keeps its card on this status.
+    await streamAnswer(kept.reason, emit, emitRuntime);
+    await emitRuntime('run.completed', { status: 'awaiting_review', phase: 'awaiting_diff_confirmation', filesChanged: record.files.map((file) => file.path) });
+    return;
+  }
+  if (!kept.files.length) {
+    await removePendingValidation(runId);
+    const answer = 'None of the changes were kept, so there was nothing to check.';
+    await streamAnswer(answer, emit, emitRuntime);
+    await emitRuntime('run.completed', { status: 'cancelled', phase: 'cancelled', filesChanged: [] });
+    emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    return;
   }
 
   const validationCommands = await host.validation.detectValidationCommands(root);
@@ -695,7 +720,7 @@ export async function resumeValidation(
 
   // Rebuild the ledger from the persisted snapshot, refreshing afterContent from disk so the
   // coherence/syntax review reflects exactly what is on disk right now.
-  for (const file of record.files) {
+  for (const file of kept.files) {
     let after = file.afterContent;
     try {
       after = await fs.readFile(path.join(root, file.path), 'utf8');
@@ -708,6 +733,12 @@ export async function resumeValidation(
       deleted: file.deleted,
       existedBefore: file.existedBefore,
     });
+    emit({ type: 'file_applied', filePath: file.path, beforeContent: file.beforeContent, afterContent: after, deleted: file.deleted, hash: hashContent(after) });
+  }
+  if (kept.checkpoint) {
+    ctx.checkpoints.push(kept.checkpoint);
+    await persistCheckpoint(kept.checkpoint);
+    await emitRuntime('checkpoint.created', { checkpointId: kept.checkpoint.id, files: kept.checkpoint.files.map((file) => file.path) });
   }
 
   const budget = new ToolBudget(request.toolBudget, resolveMaxTurns(request.toolBudget));

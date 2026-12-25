@@ -18,6 +18,8 @@ export const ResumeValidationRequestSchema = z.object({
   endpoint: z.string().optional(),
   toolBudget: z.number().int().min(1).max(MAX_TOOL_BUDGET).optional().default(50),
   decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
+  /** Files the person already kept or turned down one by one: they stay as they are on disk. */
+  decided: z.array(z.string()).max(5_000).optional().default([]),
 });
 
 export type ResumeValidationRequest = z.infer<typeof ResumeValidationRequestSchema>;

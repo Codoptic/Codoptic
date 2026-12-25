@@ -9,7 +9,6 @@ import { withFileLock } from './fileLock';
 type EventSubscriber = (event: StoredAgentEvent) => void;
 
 const SECRET_KEY_PATTERN = /(api[_-]?key|token|secret|password|authorization|cookie|private[_-]?key)/i;
-const SECRET_VALUE_PATTERN = /(sk-[a-z0-9_-]{12,}|ghp_[a-z0-9_]{20,}|xox[baprs]-[a-z0-9-]{20,})/i;
 
 export interface EventStore {
   append<TPayload>(event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>>;
@@ -33,8 +32,9 @@ function storeRoot(): string {
 
 function redactSecrets(value: unknown, keyHint = ''): unknown {
   if (typeof value === 'string') {
-    if (SECRET_KEY_PATTERN.test(keyHint) || SECRET_VALUE_PATTERN.test(value)) return '[REDACTED]';
-    // Tool output and model text can quote a server key mid-sentence; scrub it in place.
+    if (SECRET_KEY_PATTERN.test(keyHint)) return '[REDACTED]';
+    // Only the key itself is hidden. The whole text used to go, so a plan that quoted one reached the phone as "[REDACTED]",
+    // and "task-management-system" counted as a key (QA2, tester 2).
     return redactSecretText(value);
   }
   if (Array.isArray(value)) return value.map((item) => redactSecrets(item, keyHint));

@@ -163,8 +163,11 @@ export async function finishCancelled(
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { createRunRevertCheckpoint } = await import('../tools/shared');
-  const checkpoint = await createRunRevertCheckpoint(ctx).catch(() => null);
+  const { createRunRevertCheckpoint, dropEmptyPlaceholders } = await import('../tools/shared');
+  await dropEmptyPlaceholders(ctx);
+  const made = await createRunRevertCheckpoint(ctx).catch(() => null);
+  // Kept where a rewind looks for it, or not offered at all.
+  const checkpoint = made && ctx.onCheckpoint && (await Promise.resolve(ctx.onCheckpoint(made)).then(() => true, () => false)) ? made : null;
   const filesChanged = Array.from(ctx.ledger.keys());
   // The wall-clock limit ends the run with a timeout reason, not as a cancel the user asked for (audit tool-loop F9).
   if (signal?.reason?.name === 'TimeoutError') {

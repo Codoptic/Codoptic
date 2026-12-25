@@ -103,7 +103,12 @@ export class Supervisor {
     }
     blockers.push(...(input.openRequirements ?? []));
     if (input.loopOutcome && !input.loopOutcome.success) {
-      blockers.push(`The agent did not finish the task (${input.loopOutcome.stopReason ?? 'stopped without a successful completion'}); the changes are not verified.`);
+      const reason = input.loopOutcome.stopReason;
+      blockers.push(
+        reason === 'completed'
+          ? 'The agent says part of the task is not done. Its answer says which part.'
+          : `The agent stopped before it finished (${reason ?? 'no successful completion'}), so the changes are not verified.`,
+      );
     }
 
     // GM-2: "verified" needs a real check that passed. A change with no detected test or build is not verified

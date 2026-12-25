@@ -48,6 +48,7 @@ function Harness() {
     setDiffConfirmation: () => undefined,
     setActiveProjectKnowledgeGraph: () => undefined,
     setAgentMode: () => undefined,
+    settleReviews: vi.fn(async () => []),
     applyPendingDiff: async () => undefined,
     refreshGitStatus: async () => undefined,
     request: (() => Promise.reject(new Error('unused'))) as never,

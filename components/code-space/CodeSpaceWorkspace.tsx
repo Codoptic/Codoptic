@@ -304,6 +304,7 @@ export function CodeSpaceWorkspace() {
     setActiveProjectKnowledgeGraph,
     setAgentMode,
     applyPendingDiff: patchReview.applyPendingDiff,
+    settleReviews: patchReview.settleReviews,
     refreshGitStatus,
     request,
   });

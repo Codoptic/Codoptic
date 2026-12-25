@@ -15,7 +15,6 @@ import { appendCapped } from '@/lib/code-space/client/boundedBuffer';
 import type { StreamConnectionState } from '@/lib/code-space/client/streamReconnect';
 import { editQueuedMessageRequest, fetchAwayRuns, fetchGoal, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
 import { buildAgentRuntimeHistory } from '../agentRuntimeHistory';
-import { confirmPatchHistory } from '../agentRunFeed';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { handleValidationEvent, createRunEventState, type AgentEventDeps } from './agentEvents';
 import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
@@ -57,6 +56,8 @@ export interface UseAgentRunParams {
   setActiveProjectKnowledgeGraph: (graph: KnowledgeGraphSummary | null) => void;
   setAgentMode: (mode: CodeSpaceAgentMode) => void;
   applyPendingDiff: (diff: CodeSpacePendingDiff, options?: { removeOnFailure?: boolean }) => Promise<void>;
+  /** Finishes files decided part by part and names the settled ones (usePatchReview). */
+  settleReviews: (paths: readonly string[]) => Promise<string[]>;
   refreshGitStatus: (project: CodeSpaceProject) => Promise<void>;
   request: WorkspaceRequest;
 }
@@ -311,8 +312,8 @@ export function useAgentRun(params: UseAgentRunParams) {
     [buildEventDeps],
   );
 
-  // Resolve the pre-validation diff gate: confirm → run the detected validation/repair phase on the
-  // applied workspace; cancel → revert every applied change. Streams the same SSE protocol as the run.
+  // The answer to "Keep these changes?". Confirm: the server writes what is still only proposed, then checks and repairs.
+  // Cancel: it undoes what was written. Streams the same SSE protocol as the run.
   const handleDiffDecision = useCallback(
     async (decision: 'confirm' | 'cancel') => {
       const p = paramsRef.current;
@@ -336,14 +337,11 @@ export function useAgentRun(params: UseAgentRunParams) {
       runningSessionIdRef.current = gate.sessionId;
       activeRunTokenRef.current = runToken;
       lastRunIdRef.current = gate.runId;
-      // Confirm accepts every file in the gate (they are on disk already): their pending cards are done, and the cards show them
-      // applied while validation runs. Cancel keeps them until the revert finishes (QA-07 clears them then).
-      const confirmed = decision === 'confirm' ? new Set(gate.files.map((file) => file.path)) : null;
-      if (confirmed) p.setPendingDiffs((current) => current.filter((diff) => !confirmed.has(diff.filePath)));
+      // A card is done when the server says its file is written (file_applied), never before.
+      let settled = false;
       sessionStore.patchSession(gate.sessionId, (current) => ({
         ...current,
         status: decision === 'cancel' ? 'reviewing' : 'checking',
-        ...(confirmed ? { patchHistory: confirmPatchHistory(current.patchHistory, confirmed) } : {}),
         updatedAt: Date.now(),
       }));
 
@@ -366,14 +364,21 @@ export function useAgentRun(params: UseAgentRunParams) {
         lifecycle,
         deps,
         state,
-        handler: handleValidationEvent,
+        handler: (event, eventDeps, eventState) => {
+          if (event.type === 'file_applied' || event.type === 'agent_done') settled = true;
+          if (event.type === 'structured_event') {
+            const { type, payload } = event.event;
+            if (type === 'file.reverted' || (type === 'run.completed' && (payload as { status?: string } | undefined)?.status !== 'awaiting_review')) settled = true;
+          }
+          handleValidationEvent(event, eventDeps, eventState);
+        },
         signal: abortCtrl.signal,
         // Resuming would replay the whole run from the start (this stream carries no event ids), which
         // would re-apply the earlier phases; validation is short, so a drop is reported instead.
         getRunId: () => null,
         readError: readAgentErrorResponse,
         labels: VALIDATION_STREAM_LABELS,
-        openInitial: (signal) =>
+        openInitial: async (signal) =>
           fetch('/api/code-space/runs/validate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -386,11 +391,17 @@ export function useAgentRun(params: UseAgentRunParams) {
               apiKey,
               endpoint,
               decision,
+              decided: decision === 'confirm' ? await p.settleReviews(gate.files.map((file) => file.path)) : [],
             }),
             signal,
           }),
         openResume: () => Promise.reject(new Error('Validation streams cannot be resumed.')),
       });
+      // Nothing was written or undone (a file had changed, no key, no connection): the question still stands.
+      if (!settled) {
+        sessionStore.patchSession(gate.sessionId, (current) => ({ ...current, diffConfirmation: gate, updatedAt: Date.now() }));
+        if (paramsRef.current.activeSessionId === gate.sessionId) p.setDiffConfirmation(gate);
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [buildEventDeps],

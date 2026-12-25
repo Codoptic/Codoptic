@@ -32,6 +32,8 @@ export interface PendingValidationRecord {
   unifiedDiff: string;
   createdAt: number;
   files: PendingValidationFile[];
+  /** The files were proposed and not written: keeping them writes them. Without it they are on disk already. */
+  proposed?: boolean;
 }
 
 function storePath(): string {

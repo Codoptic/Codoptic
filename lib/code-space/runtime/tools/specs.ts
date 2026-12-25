@@ -648,7 +648,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'declare_work',
     description:
-      'Declare the kind of work when you start, if it is more than a one-line change. A bug fix must reproduce the bug before its first source edit: name the command that shows it (reproduce), run it so it fails, or say why it cannot be reproduced (notReproducedBecause). requirements are used only when the plan has no Acceptance section: one checkable line each, numbered R1, R2 in order. Call it once; a small change needs no call.',
+      'Declare the kind of work and its requirements before your first edit. A bug fix must reproduce the bug before its first source edit: name the command that shows it (reproduce), run it so it fails, or say why it cannot be reproduced (notReproducedBecause). requirements are used only when the plan has no Acceptance section: one checkable line each, numbered R1, R2 in order, covering everything the request asks for. Call it once.',
     inputSchema: {
       type: 'object',
       properties: {

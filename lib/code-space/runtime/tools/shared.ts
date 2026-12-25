@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { createCheckpointFromSnapshots, type FileCheckpoint } from '../checkpointManager';
 import { CodeAgentContext } from './context';
 
@@ -77,4 +79,21 @@ export async function createRunRevertCheckpoint(
     reason: `Revert all Code-mode changes for ${ctx.runId}`,
     snapshots,
   });
+}
+
+/**
+ * A file whose text comes in later replies is made empty first. When a run is stopped before any of it came, the empty file
+ * is not a change anyone asked for, so it goes. One that already has text, or that was there before the run, is left alone.
+ */
+export async function dropEmptyPlaceholders(ctx: CodeAgentContext): Promise<void> {
+  const waiting = [ctx.longWrite?.path, ...(ctx.longWrite?.queue ?? []).map((file) => file.path), ...(ctx.unfinishedFiles ?? [])];
+  for (const filePath of new Set(waiting)) {
+    const entry = filePath ? ctx.ledger.get(filePath) : undefined;
+    if (!filePath || !entry || entry.existedBefore || entry.afterContent !== '') continue;
+    const onDisk = path.join(ctx.root, filePath);
+    const size = await fs.stat(onDisk).then((info) => info.size, () => null);
+    if (size !== null && size > 0) continue;
+    await fs.rm(onDisk, { force: true });
+    ctx.ledger.delete(filePath);
+  }
 }

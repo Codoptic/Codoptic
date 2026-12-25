@@ -20,7 +20,7 @@ function turn(partial: Partial<AssistantTurn>): AssistantTurn {
 }
 
 const SCRIPT: AssistantTurn[] = [
-  turn({ text: 'Reading src.ts.', toolCalls: [{ id: 'call_read', name: 'read_file', input: { path: 'src.ts' } }] }),
+  turn({ text: 'Reading src.ts.', toolCalls: [{ id: 'call_declare', name: 'declare_work', input: { kind: 'other' } }, { id: 'call_read', name: 'read_file', input: { path: 'src.ts' } }] }),
   turn({
     text: 'Changing the value.',
     toolCalls: [{ id: 'call_edit', name: 'edit_file', input: { edits: [{ path: 'src.ts', search: 'export const answer = 1;', replace: 'export const answer = 42;', reason: 'Set answer to 42.' }] } }],

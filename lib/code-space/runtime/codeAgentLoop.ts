@@ -1485,7 +1485,7 @@ export class CodeAgentLoop {
           // Missing success is not success: a completion must say so (GM-4).
           const success = call.input?.success === true;
           // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
-          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success) ?? null);
+          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only') ?? null);
           if (completionWorkHold) {
             toolResults.push({ toolCallId: call.id, isError: true, content: completionWorkHold });
             continue;
@@ -2122,7 +2122,7 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     autonomy === 'suggest_only'
       ? '5. Propose source edits and file creations with edit_file/create_files only — do not run run_command, terminal tools, or run_validation_matrix; validation happens after the user accepts patches.'
       : '5. After editing or creating files, run project validation with run_validation_matrix first (pass changedPaths when known); use run_command for targeted checks that the matrix does not cover.',
-    'Work ledger: for a bug fix, call declare_work first with the reproduction command, run it so it fails, then edit. A plan\'s Acceptance requirements are closed with mark_requirement, citing a passing command, a changed file or a browser check.',
+    'Work ledger: before your first edit, call declare_work with the kind of work and one line for each separate thing the request asks for (you can send it in the same reply as your first reads). For a bug fix, give the reproduction command, run it so it fails, then edit. Close each requirement with mark_requirement before you complete, citing a passing command, a changed file or a browser check; what you cannot check is marked unchecked with the reason.',
     autonomy === 'suggest_only'
       ? '6. If a tool is blocked by autonomy policy, do not retry it; use read-only inspection tools and edit_file/create_files instead.'
       : '6. If validation fails, inspect the output, repair the smallest affected area, and re-run the relevant validation.',

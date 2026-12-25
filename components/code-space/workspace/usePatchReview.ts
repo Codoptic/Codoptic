@@ -235,6 +235,34 @@ export function usePatchReview(params: UsePatchReviewParams) {
     [finalizePendingDiff, pendingDiffs],
   );
 
+  /**
+   * Before "Keep and check": finishes a file the person decided on part by part (what they turned down stays out), and says
+   * which files are settled, so the server writes only the ones still waiting.
+   */
+  const settleReviews = useCallback(
+    async (paths: readonly string[]): Promise<string[]> => {
+      for (const diff of pendingDiffs) {
+        if (!paths.includes(diff.filePath) || Object.keys(diff.hunkStatus).length === 0 || !activeProject?.rootPath) continue;
+        const hunkStatus = Object.fromEntries(diff.hunks.map((hunk) => [hunk.id, diff.hunkStatus[hunk.id] ?? ('accepted' as const)]));
+        const beforeContent = resolvedContentForHunk(diff);
+        const afterContent = applyAcceptedDiffHunks(diff.oldContent, diff.hunks, acceptedHunkIdSet(hunkStatus));
+        if (afterContent !== beforeContent) {
+          await applyPatchRemote(request, {
+            rootPath: activeProject.rootPath,
+            projectId: activeProject.id,
+            runId: (activeSession ?? ensureSession()).id,
+            patchId: `${diff.diffId}:rest`,
+            file: { path: diff.filePath, beforeContent, afterContent, deleted: false },
+          });
+        }
+        finalizePendingDiff({ ...diff, hunkStatus });
+      }
+      const waiting = new Set(pendingDiffs.filter((diff) => Object.keys(diff.hunkStatus).length === 0).map((diff) => diff.filePath));
+      return paths.filter((path) => !waiting.has(path));
+    },
+    [activeProject, activeSession, ensureSession, finalizePendingDiff, pendingDiffs, request],
+  );
+
   // Auto mode applies queued diffs as soon as they arrive.
   useEffect(() => {
     if (executionPolicy !== 'auto' || pendingDiffs.length === 0) return;
@@ -255,5 +283,6 @@ export function usePatchReview(params: UsePatchReviewParams) {
     rejectPendingHunk,
     acceptAllPendingHunks,
     rejectAllPendingHunks,
+    settleReviews,
   };
 }
