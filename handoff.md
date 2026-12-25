@@ -1,19 +1,19 @@
-# Handoff: Codoptic rebuild (rival parity round)
+# Handoff: Codoptic (production quality, browser and Mac control)
 
-_Written: 25 December 2026. Replaces the 24 December handoff (in git history). Focus: general continuation._
+_Written: 26 December 2026. Replaces the 25 December handoff (in git history). Focus: general continuation._
 
-**Start here:** every feature the user chose in the rival-agent round is built, tested and pushed. What is left is measurement: small rebuilds are somewhat faster than before but still several times slower than Claude Code, and the large module is unmeasured on these changes.
+**Start here:** the agent can use the person's own Chrome, Edge and Brave, proven live in throwaway profiles. Safari and Mac apps are built, but each needs a permission only the user can give before it can be tried live.
 
 ## 1. Goal & Scope
-- Bring Codoptic to Claude-level quality on long autonomous software work, measured against Claude Code and Codex CLI.
-- This round: 20 readers over eleven rival agents' source, gaps checked against Codoptic's code, features confirmed with the user, built, then tested live. Contract and journal: `.goal-loop/parity-contract.md`, `.goal-loop/parity-journal.jsonl`.
-- Working rules: push finished work to `origin/main` without asking; no attribution trailers; ask before each FreeRouter production deploy and before downloading anything not yet approved.
+- Bring Codoptic to commercial quality, measured against Claude Code and Codex CLI, and let its agent use real browsers and Mac apps. No built-in browser.
+- Contracts and journal: `.goal-loop/production-contract.md`, `.goal-loop/production-journal.jsonl`, `.goal-loop/browser-contract.md`.
+- Working rules: push finished work to `origin/main` without asking; no attribution trailers; stage by name (another session works on local models in this checkout); ask before each FreeRouter production deploy and before downloading anything not yet approved.
 
 ## 2. Current State
-- `main` at `1a20743` plus this handoff. `tsc` clean; `npm test` 4,521 passed, 2 skipped.
-- Built: `run_script` (reads, edits, commands), approvals decline after 10 minutes in goal runs, proof checks sent back twice then `needs review`, record and replay, command palette and branching, setup import, schedules, change diagrams, alerts (Mac, email with replies, ntfy), run MCP server, learning from runs, session search, pictures, helper follow-up, side questions, plan revisions.
-- Seen working live on Nemotron Super VL: all of the above except the items under "Unverified".
-- Uncommitted on purpose: `AGENTS.md`, `docs/architecture/agent-bench.md`, `next-env.d.ts`, `reports/`, `research_notes/`, `scripts/agent-bench/results/`, `scripts/agent-probes/results/`. QA findings: `research_notes/Rival agent source study/qa/`.
+- Since the last handoff: conversation-first Code Space, four-place menu, requirement checklist, bugs reproduced first, screen checks, background helpers, crash recovery, pause all, health check, sqlite store, phone decisions through ntfy, stacked slash skills, folder and branch menus, voice input.
+- Browser control: extension in `extensions/browser`, helper `extensions/browser-host.mjs`, server side `lib/browser-bridge`, tool `user_browser`, Settings > Browsers with a picture guide and a zip download. Proof: `npx tsx --tsconfig tsconfig.json scripts/live/browser-probe.ts chrome|edge|brave`, 39 checks each on hostile and awkward local pages. One full journey with a real model: it read the page, ignored a planted instruction, asked before the click, and nothing happened when declined.
+- Mac apps: `extensions/mac-helper/main.swift` (built on the Mac by `swiftc`), `lib/mac-control`, tool `computer`, Settings > Mac apps. Built, started and refused correctly without permission; never yet used in a real app.
+- Uncommitted on purpose: `AGENTS.md`, `docs/architecture/agent-bench.md`, `reports/`, `research_notes/`, `scripts/agent-bench/results/`, `scripts/agent-probes/results/`.
 
 ## 3. Key Decisions
 - An email reply may approve anything, critical commands included (user's choice). Only the newest mail stamp proves the sender.
@@ -21,16 +21,20 @@ _Written: 25 December 2026. Replaces the 24 December handoff (in git history). F
 - Pictures are described once by `fr-vision` and go on as text, so the strong model keeps the run. `lib/agent/providers/picturesAsText.ts`.
 - A model that can think out of sight is cut off after 120 s of silence and asked again with thinking off. `silentThinkingMs` in `openaiCompatibleProvider.ts`.
 - Run records live in the run index (`runIndex.ts`). The server store's `runs` list was never written to and is gone; several features had read it and failed quietly. Projects opened in the app live in the browser (`lib/code-space/persistence.ts`), not the server's project list.
+- Browser (user's choices, 25 December): reading and opening never ask; every click, typed text, choice and key asks every time, at every level, and nothing saved lifts it. Safari goes through Apple scripting, off by default. Firefox is left for later.
+- Mac apps (user's choice): each app allowed once per conversation, to look or to use. Password managers, money apps, terminals, editors, Finder, System Settings and browsers are refused. Esc twice stops it.
+- Brave reads the helper file from Chrome's folder, not its own, so the two share one file (`lib/browser-bridge/paths.ts`).
+- Codoptic may not be shown inside another site's page (`next.config.mjs`), and the extension will not read or use Codoptic's own page: approvals are given there.
 
 ## 4. Benchmarks (rebuild from the pooled spec)
 
 Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" is `b99f4da`; "after 2" is `1a20743`, with the silence limit.
 
-| Module | Before | After 1 | After 2 | Claude Code (haiku) | Codex (gpt-6-luna) |
-|---|---|---|---|---|---|
-| writer-score | 15/15 in 1,542 s; 15/15 at the limit | 15/15 in 843 s; 15/15 in 1,534 s | 15/15 in 1,317 s; 15/15 in 1,004 s | 15/15 in 261 s | 15/15 in 94 s |
-| dls-optimize | 19/19; 19/19 (both at the limit) | 0; 19/19 (both at the limit) | 19/19; 17/19 (both at the limit) | 19/19 in 249 s | 19/19 in 188 s |
-| fretboard-guards | 101/122 (DeepSeek, 24 Dec) | not run | not run | 116/122 in 812 s | 66/122 in 581 s |
+| Module | Before | After 1 | After 2 | 25 Dec, `2734740` | Claude Code (haiku) | Codex (gpt-6-luna) |
+|---|---|---|---|---|---|---|
+| writer-score | 15/15 in 1,542 s; 15/15 at the limit | 15/15 in 843 s; 15/15 in 1,534 s | 15/15 in 1,317 s; 15/15 in 1,004 s | 15/15 in 1,614 s; 15/15 in 1,487 s | 15/15 in 261 s | 15/15 in 94 s |
+| dls-optimize | 19/19; 19/19 (both at the limit) | 0; 19/19 (both at the limit) | 19/19; 17/19 (both at the limit) | 19/19; 19/19 (both at the limit) | 19/19 in 249 s | 19/19 in 188 s |
+| fretboard-guards | 101/122 (DeepSeek, 24 Dec) | not run | not run | not run | 116/122 in 812 s | 66/122 in 581 s |
 
 - The 0 was four requests in a row that ran to FreeRouter's 278 s limit with nothing sent. The silence limit fired once in each of the four "after 2" runs, and each recovered.
 - Model replies are 91 to 95% of the time in "after 2" (58 to 85 turns), so the remaining gap is turn count and model speed.
@@ -43,12 +47,18 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 - Code Space's file tree hides `test/` and `package.json` (an earlier request); ask whether that is still wanted.
 - Small, not done: fall back to the next model on repeated empty replies, retry jitter, removal of the registry-only tools `apply_patch`, `propose_patch` and `risk_assessment`.
 - A `git add` with one bad path stages nothing. Next.js compiles `instrumentation.ts` apart from the routes: use `processShared` for state both need.
+- Chrome cannot start the helper from a folder macOS protects (Downloads, Documents, Desktop), so a state folder there never connects. The default `~/.codoptic` is fine.
+- Changing `main.swift` changes the helper's identity, and macOS then asks for its permissions again.
+- Two tests time out when the Mac is overloaded and pass alone: `screenCheckSite`, `soak/longRun`.
+- `lib/layout/__tests__/zz.tmp.test.ts` is a leftover the user can delete.
 
 ## 6. Next Steps
-1. When DeepSeek answers again, run `fretboard-guards` three times (`scripts/agent-bench/re-bench.ts run --spec-from cmp1-pooled`).
-2. Ask the user to answer the test alert email, then confirm the reply took effect.
-3. Work on the time a small rebuild takes: Codoptic needs several times as long as Claude Code.
-Definition of done: `fretboard-guards` level with Claude Code (116/122) inside 45 minutes across repeated runs.
+1. With the user: Settings > Mac apps, allow Accessibility, then `npx tsx --tsconfig tsconfig.json scripts/live/mac-probe.ts --use` (works in a TextEdit document it makes and discards). Check Esc twice by hand.
+2. With the user: Settings > Browsers, connect their own Chrome, then Safari with "Allow JavaScript from Apple Events".
+3. When DeepSeek answers again, run `fretboard-guards` three times (`scripts/agent-bench/re-bench.ts run --spec-from cmp1-pooled`).
+4. Ask the user to answer the test alert email, then confirm the reply took effect.
+5. Rebuild time: 60 to 150 s per reply on the free model is most of it; tests take 1 to 20 s.
+Definition of done: Mac apps and Safari proven live, and `fretboard-guards` level with Claude Code (116/122) inside 45 minutes.
 
 ## 7. Relevant Files & Skills
 - Inspect first: `lib/code-space/runtime/codeAgentLoop.ts`, `lib/agent/providers/openaiCompatibleProvider.ts`, `scripts/agent-bench/`.

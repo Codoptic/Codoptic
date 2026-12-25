@@ -181,6 +181,9 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
 /** Tools whose handler does not call decide, so the executor gates them before dispatch. */
 const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode']);
 
+/** What the person declined in each run, for acts that are asked every time. */
+const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
+
 export class ToolExecutor implements ToolHost {
   constructor(
     registry: ToolRegistry = createDefaultToolRegistry(),
@@ -544,7 +547,11 @@ export class ToolExecutor implements ToolHost {
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
-    if (!options.everyTime && isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
+    // The same act in a browser or an app, declined a moment ago: the answer stands for this run, and the person is not asked again.
+    const asked = sessionApprovalKey(name, input, ctx.runId);
+    if (options.everyTime && declinedActs.get(ctx)?.has(asked))
+      return { refused: 'rejected', content: 'The person already said no to exactly this in this run, so they were not asked again and nothing was done. Go on without it, or finish and say what is left for them to decide.', isError: true, recoverable: true };
+    if (!options.everyTime && isApprovedForSession(asked)) return null;
     // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
     // a protected file or a sandbox escalation is not something a saved rule answers.
     const suggestedRule = !options.everyTime && isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
@@ -601,6 +608,7 @@ export class ToolExecutor implements ToolHost {
     if (verdict !== 'approved') {
       // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
       const reason = takeRejectionReason(call.id);
+      if (options.everyTime) declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
       const content = reason
         ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, change approach, or ask before trying it again.`
         : `User rejected ${name}. This is their decision, not a tool failure: change approach or ask before trying it again.`;

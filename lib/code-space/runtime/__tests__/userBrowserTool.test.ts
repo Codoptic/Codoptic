@@ -83,6 +83,23 @@ describe("the agent in the person's own browser", () => {
     expect(acted()).toEqual([]);
   });
 
+  it('is not asked the same thing again after saying no, but can be asked something else', async () => {
+    const run = context();
+    const go = async (input: Record<string, unknown>, id: string) => new ToolExecutor().execute({ id, name: 'user_browser', input }, run);
+    const first = go({ action: 'click', ref: 'e1' }, 'no-1');
+    await vi.waitFor(() => expect(asks().length).toBeGreaterThan(0));
+    resolveApproval('no-1', 'rejected');
+    await first;
+    const count = asks().length;
+    expect((await go({ action: 'click', ref: 'e1' }, 'no-2')).content).toContain('already said no');
+    expect(asks()).toHaveLength(count);
+    const other = go({ action: 'type', ref: 'e1', text: 'hi' }, 'no-3');
+    await vi.waitFor(() => expect(asks().length).toBeGreaterThan(count));
+    resolveApproval('no-3', 'rejected');
+    await other;
+    expect(acted()).toEqual([]);
+  });
+
   it('never types in or presses a key on a private field, and does not ask to', async () => {
     page.secret = true;
     expect((await use({ action: 'type', ref: 'e1', text: 'x' }).result).content).toContain('Only the person');
