@@ -44,6 +44,11 @@ export interface CompatProviderOptions {
    */
   streamKeepaliveTimeoutMs?: number;
   /**
+   * Longest silence from a model that may be thinking out of sight. After it the same model is asked again with thinking
+   * off. Only for models with a thinking switch. Default: no such limit.
+   */
+  silentThinkingMs?: number;
+  /**
    * Floor for max_tokens. Reasoning models (Nemotron, DeepSeek, gpt-oss behind
    * FreeRouter) spend output budget on hidden reasoning and return an empty answer with
    * finish_reason=length when the cap is small.
@@ -97,6 +102,8 @@ const RUNG_RATE_LIMIT_MAX_MS = 30 * 60_000;
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
 const DEFAULT_STREAM_IDLE_MS = 150_000;
+/** A request that failed after this long, with nothing sent, is not repeated on the next key of the same gateway. */
+const SLOW_FAILURE_MS = 150_000;
 
 /**
  * Shared adapter for providers that speak OpenAI Chat Completions over HTTP
@@ -238,6 +245,12 @@ export abstract class OpenAICompatibleProvider implements Provider {
         try {
           yield* this.streamOnce({ ...params, model }, i === models.length - 1);
         } catch (err) {
+          if ((err as { silentThinking?: boolean }).silentThinking) {
+            yield { type: 'status', message: `${model} sent nothing for ${Math.round(this.options.silentThinkingMs! / 1000)} s; asking it again without hidden thinking.` };
+            params = { ...params, thinking: 'off' };
+            yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+            return;
+          }
           // A model, or a gateway in front of it, that refuses the thinking switch is asked again without it, and not
           // sent the switch again in this process.
           if (!this.thinkingOffFields(params, model) || (err as { emitted?: boolean }).emitted || !isThinkingSwitchRefusal(err)) throw err;
@@ -271,10 +284,13 @@ export abstract class OpenAICompatibleProvider implements Provider {
       tried.add(lease.slot);
       let emitted = false;
       const startedAt = Date.now();
+      // re-bench after-a: four requests in a row ran to the gateway's 278 s limit with nothing sent, 20 of the run's 30 minutes.
+      const silence = this.watchSilence(params);
       let servedBy: string | undefined;
       try {
-        const res = await this.fetchWithKey(lease.key, body, params.signal, true);
-        for await (const event of this.parseStream(res, params.signal, (model) => { servedBy = model; })) {
+        const res = await this.fetchWithKey(lease.key, body, silence.signal, true);
+        for await (const event of this.parseStream(res, silence.signal, (model) => { servedBy = model; })) {
+          silence.heard();
           if (!isProgressEvent(event)) emitted = true;
           // Before the final event: a caller that stops reading there still has the record.
           if (event.type === 'final') {
@@ -285,19 +301,26 @@ export abstract class OpenAICompatibleProvider implements Provider {
         lease.release();
         return;
       } catch (rawErr) {
-        const err = emitted ? rawErr : this.asRungFailure(rawErr, params.model, lastRung);
-        lease.release({ error: err });
+        silence.heard();
+        const silent = silence.fired() && !params.signal?.aborted;
+        const err = silent
+          ? Object.assign(new Error(`${params.model} sent nothing for ${this.options.silentThinkingMs} ms`), { status: 504, timedOut: true, silentThinking: true })
+          : emitted ? rawErr : this.asRungFailure(rawErr, params.model, lastRung);
+        lease.release(silent ? undefined : { error: err });
         lastError = err;
         if (!params.signal?.aborted) {
           const status = (err as { status?: number })?.status;
-          yield { type: 'attempt', attempt: { provider: this.id, model: params.model, outcome: (err as { timedOut?: boolean })?.timedOut ? 'stalled' : 'failed', ms: Date.now() - startedAt, ...(status ? { status } : {}), reason: shortError(err) } };
+          yield { type: 'attempt', attempt: { provider: this.id, model: params.model, outcome: (err as { timedOut?: boolean })?.timedOut ? 'stalled' : 'failed', ms: Date.now() - startedAt, ...(status ? { status } : {}), reason: shortError(err), ...(silent ? { thinkingOff: true } : {}) } };
         }
+        if (silent) throw err;
         // Once text or tool deltas reached the caller, a retry would splice two answers.
         if (emitted) {
           if (err && typeof err === 'object') (err as { emitted?: boolean }).emitted = true;
           throw err;
         }
         if (!isRotatableFailure(err, { model })) throw err;
+        // A gateway whose keys reach the same models answers the next key as slowly: let the caller fall back.
+        if (this.options.rungFailover && Date.now() - startedAt > SLOW_FAILURE_MS) throw err;
         if ((err as { timedOut?: boolean }).timedOut) {
           // A stall is the model's, not the key's: rotating through every key waited the full idle
           // limit per key (~14 minutes for one turn in live probes). Retry once, on another key when
@@ -336,6 +359,20 @@ export abstract class OpenAICompatibleProvider implements Provider {
   private thinkingOffFields(params: ChatWithToolsParams, model = params.model): Record<string, unknown> | undefined {
     if (params.thinking !== 'off' || this.pool.refusedThinkingSwitch(model)) return undefined;
     return this.thinkingSwitch(model);
+  }
+
+  /** Aborts a request whose model may be thinking out of sight once it has been silent too long. `heard` ends the watch. */
+  private watchSilence(params: ChatWithToolsParams): { signal: AbortSignal | undefined; heard: () => void; fired: () => boolean } {
+    const limit = this.options.silentThinkingMs;
+    const canSwitch = params.thinking !== 'off' && !this.pool.refusedThinkingSwitch(params.model) && this.thinkingSwitch(params.model);
+    if (!limit || !canSwitch) return { signal: params.signal, heard: () => {}, fired: () => false };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), limit);
+    return {
+      signal: params.signal ? AbortSignal.any([params.signal, abort.signal]) : abort.signal,
+      heard: () => clearTimeout(timer),
+      fired: () => abort.signal.aborted,
+    };
   }
 
   private toolBody(params: ChatWithToolsParams, stream: boolean): Record<string, unknown> {

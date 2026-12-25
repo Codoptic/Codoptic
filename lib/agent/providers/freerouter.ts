@@ -64,6 +64,8 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       // FreeRouter buffers a tool call until it is complete and sends only keepalives meanwhile: a 21k-token
       // create_files took 112 s (measured 2026-12-22), so a long write waits up to 8 minutes while keepalives flow.
       streamKeepaliveTimeoutMs: 480_000,
+      // Healthy first replies take 5 to 15 s. File text never travels inside a tool call here, so two silent minutes are thinking.
+      silentThinkingMs: 120_000,
       minOutputTokens: 1024,
       modelLadder: (model, pictures) => freeRouterModelLadder(model, process.env, pictures),
       rungFailover: true,

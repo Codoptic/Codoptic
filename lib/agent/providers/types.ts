@@ -85,6 +85,8 @@ export interface AssistantTurn {
 
 /** One request to one model, as it ended. A call that rotated keys or fell back to another model has several. */
 export interface ModelAttempt {
+  /** The model was silent too long and is asked again with hidden thinking off. */
+  thinkingOff?: boolean;
   provider: ProviderId;
   /** The model asked for on this attempt. */
   model: string;

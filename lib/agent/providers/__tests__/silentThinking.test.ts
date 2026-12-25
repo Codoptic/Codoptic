@@ -1,0 +1,89 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FreeRouterProvider } from '../freerouter';
+import type { ChatWithToolsStreamEvent } from '../types';
+
+// re-bench after-a (25 Dec 2026): a rebuild scored 0 because four requests in a row ran to the gateway's 278 s limit with
+// nothing sent, while the model thought out of sight. That took 20 of its 30 minutes.
+
+const MODEL = 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
+const sse = (chunks: unknown[]) =>
+  new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+const answer = () => sse([{ choices: [{ delta: { content: 'done' }, finish_reason: 'stop' }] }]);
+/** The gateway accepts the request and sends nothing until the caller gives up. */
+const hang = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+
+let sent: Array<{ model: string; reasoning_effort?: string }>;
+const collect = async (thinking?: 'off', signal?: AbortSignal) => {
+  const events: ChatWithToolsStreamEvent[] = [];
+  const stream = new FreeRouterProvider({ apiKey: 'k1' }).chatWithToolsStream({ model: MODEL, messages: [{ role: 'user', content: 'hi' }], tools: [], thinking, signal });
+  for await (const event of stream) events.push(event);
+  return events;
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubEnv('FREE_ROUTER_API_KEY', '');
+  sent = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe('a model that thinks out of sight for too long', () => {
+  const stub = (first: (signal: AbortSignal) => Promise<Response>) => vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return sent.length === 1 ? first(init.signal!) : answer();
+  }));
+
+  it('is asked again, as the same model and with thinking off, after two silent minutes', async () => {
+    stub(hang);
+    const done = collect();
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const events = await done;
+    expect(sent.map((body) => [body.model, body.reasoning_effort])).toEqual([[MODEL, undefined], [MODEL, 'minimal']]);
+    expect(events.find((event) => event.type === 'attempt')).toMatchObject({ attempt: { outcome: 'stalled', thinkingOff: true } });
+    expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'done' } });
+  });
+
+  it('is left alone when thinking is already off', async () => {
+    const abort = new AbortController();
+    stub(hang);
+    const done = collect('off', abort.signal).catch((error: Error) => error.name);
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(sent).toHaveLength(1);
+    abort.abort();
+    expect(await done).toBe('AbortError');
+  });
+
+  it('does not take a person pressing Stop for silence', async () => {
+    const abort = new AbortController();
+    stub(hang);
+    const done = collect(undefined, abort.signal).catch((error: Error) => error.name);
+    await vi.advanceTimersByTimeAsync(5_000);
+    abort.abort();
+    expect(await done).toBe('AbortError');
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('a gateway that fails only after minutes', () => {
+  it('is not asked again on its next key', async () => {
+    vi.stubEnv('FREE_ROUTER_API_KEY', 'k2');
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      await new Promise((resolve) => setTimeout(resolve, 118_000));
+      vi.setSystemTime(Date.now() + 160_000);
+      return new Response('{"error":{"message":"upstream"}}', { status: 502 });
+    }));
+    const provider = new FreeRouterProvider({ apiKey: 'k1' });
+    const run = (async () => { for await (const _event of provider.chatWithToolsStream({ model: 'fr-fast', messages: [{ role: 'user', content: 'hi' }], tools: [] })) void _event; })().catch((error: { status?: number }) => error.status);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(await run).toBe(502);
+    expect(sent).toHaveLength(1);
+  });
+});

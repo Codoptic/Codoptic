@@ -316,7 +316,7 @@ export async function editFile(
       ctx.writeAllowlist?.length &&
       !ctx.writeAllowlist.some((allowed) => isUnderPath(filePath, allowed))
     ) {
-      return { content: `Write allowlist rejected ${filePath}.`, isError: true, recoverable: true };
+      return { content: `Write allowlist rejected ${filePath}. You may change only: ${ctx.writeAllowlist.join(', ')}. Do not try again: put what should change in ${filePath} in your report, and the agent that called you will do it.`, isError: true, recoverable: true };
     }
     // A new file named like a throwaway check (verify-subtract.ts at the root) is written, and the result says where
     // such a check belongs. It used to be refused unless the request held its exact name, so "a root script called

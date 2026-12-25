@@ -1245,6 +1245,7 @@ export class CodeAgentLoop {
         });
       } else if (event.type === 'attempt') {
         if (event.attempt.outcome === 'answered') answered = event.attempt;
+        if (event.attempt.thinkingOff && ctx.thinking !== 'off') await this.stopThinking(ctx);
         // Only what went wrong gets its own line; the attempt that answered is in the turn's record.
         else await ctx.emitRuntime('model.attempt', event.attempt);
       } else if (event.type === 'text_delta') {
