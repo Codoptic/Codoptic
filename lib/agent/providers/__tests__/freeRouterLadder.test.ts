@@ -191,3 +191,39 @@ describe('pictures go to a model that reads them', () => {
   });
 });
 
+describe('pictures are read once and the run stays on the strong model', () => {
+  const picture = (data: string) => ({ mediaType: 'image/png', data });
+  const requests: Array<{ model: string; text: string }> = [];
+  const answer = (failVision = false) => vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { model: string; stream?: boolean };
+    requests.push({ model: body.model, text: String(init.body) });
+    if (body.model === 'fr-vision' && !body.stream) {
+      if (failVision) return new Response('{"error":{"message":"bad picture"}}', { status: 400 });
+      return Response.json({ choices: [{ message: { content: 'A red square on the left.' }, finish_reason: 'stop' }] });
+    }
+    return sse([{ model: body.model, choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]);
+  });
+  const send = async (data: string) => {
+    const provider = new FreeRouterProvider({ apiKey: 'k' });
+    for await (const _event of provider.chatWithToolsStream({ model: 'fr-code', messages: [{ role: 'user', content: 'What is this?', images: [picture(data)] }], tools: [] })) void _event;
+  };
+
+  it('asks the picture alias once, then sends its words to the coding model on every turn', async () => {
+    requests.length = 0;
+    vi.stubGlobal('fetch', answer());
+    await send('AAAA');
+    await send('AAAA');
+    expect(requests.map((request) => request.model)).toEqual(['fr-vision', FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_PREFERRED_MODEL]);
+    expect(requests[0]!.text).toContain('image_url');
+    expect(requests[1]!.text).toContain('A red square on the left.');
+    expect(requests[1]!.text).not.toContain('image_url');
+  });
+
+  it('sends the picture itself to the picture alias when it could not be described', async () => {
+    requests.length = 0;
+    vi.stubGlobal('fetch', answer(true));
+    await send('BBBB');
+    expect(requests.at(-1)!.model).toBe('fr-vision');
+    expect(requests.at(-1)!.text).toContain('image_url');
+  });
+});

@@ -1,5 +1,6 @@
-import type { ProviderConfig } from './types';
+import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
+import { hasPictures, picturesAsText } from './picturesAsText';
 
 export const FREE_ROUTER_DEFAULT_BASE_URL = 'https://free-router-mauve.vercel.app/v1';
 
@@ -67,6 +68,26 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       modelLadder: (model, pictures) => freeRouterModelLadder(model, process.env, pictures),
       rungFailover: true,
     });
+  }
+
+  /**
+   * Pictures are read once by the picture alias and go on as text. Sent as they are, one screenshot moved every later turn of
+   * the run to the small models behind that alias (live, 25 Dec 2026: gemini-3.5-flash-lite and an 8B Mistral), because the
+   * picture stays in the conversation. When it cannot be read, the request goes to the picture alias with the picture in it.
+   */
+  private async readPictures(params: ChatWithToolsParams): Promise<ChatWithToolsParams> {
+    if (freeRouterModelLadder(params.model, process.env, true)[0] !== FREE_ROUTER_PICTURE_MODEL || params.model === FREE_ROUTER_PICTURE_MODEL) return params;
+    const messages = await picturesAsText(params.messages, async (message) =>
+      (await super.chatWithTools({ model: FREE_ROUTER_PICTURE_MODEL, messages: [message], tools: [], maxTokens: 3_000, signal: params.signal })).text);
+    return messages ? { ...params, messages } : params;
+  }
+
+  override async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
+    return super.chatWithTools(hasPictures(params.messages) ? await this.readPictures(params) : params);
+  }
+
+  override async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
+    yield* super.chatWithToolsStream(hasPictures(params.messages) ? await this.readPictures(params) : params);
   }
 
   /**
