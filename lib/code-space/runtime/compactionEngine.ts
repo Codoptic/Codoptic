@@ -336,28 +336,37 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
  * Every assistant tool call has a result and every result has its call. A thread saved after a tool
  * threw, or clipped by an older build, could break this, and providers reject such a history (D8).
  */
+/** Calls that can have changed something before the run stopped. For any other, asking again costs nothing. */
+const MAY_HAVE_CHANGED = new Set(['edit_file', 'create_files', 'create_directory', 'restore_checkpoint', 'run_command', 'run_script', 'terminal_start', 'terminal_write', 'spawn_subagent']);
+
+function noResultMessage(tool: string): string {
+  return MAY_HAVE_CHANGED.has(tool) || tool.startsWith('mcp__')
+    ? `The run stopped while ${tool} was going, so its outcome is not known: it may have finished, or done part of its work. Check what is there now before you do it again.`
+    : 'No result was recorded for this call (the run stopped before it finished).';
+}
+
 export function repairToolPairing(messages: ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = [];
-  let pending: string[] = [];
+  let pending: Array<{ id: string; name: string }> = [];
   const flush = () => {
     if (!pending.length) return;
     out.push({
       role: 'tool',
       content: '',
-      toolResults: pending.map((toolCallId) => ({ toolCallId, content: 'No result was recorded for this call (the run stopped before it finished).', isError: true })),
+      toolResults: pending.map(({ id, name }) => ({ toolCallId: id, content: noResultMessage(name), isError: true })),
     });
     pending = [];
   };
   for (const message of messages) {
     if (message.role === 'tool') {
-      const results = (message.toolResults ?? []).filter((result) => pending.includes(result.toolCallId));
-      pending = pending.filter((id) => !results.some((result) => result.toolCallId === id));
+      const results = (message.toolResults ?? []).filter((result) => pending.some((call) => call.id === result.toolCallId));
+      pending = pending.filter((call) => !results.some((result) => result.toolCallId === call.id));
       if (results.length) out.push({ ...message, toolResults: results });
       continue;
     }
     flush();
     out.push(message);
-    if (message.role === 'assistant') pending = (message.toolCalls ?? []).map((call) => call.id);
+    if (message.role === 'assistant') pending = (message.toolCalls ?? []).map((call) => ({ id: call.id, name: call.name }));
   }
   flush();
   return out;

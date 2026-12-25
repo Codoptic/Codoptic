@@ -112,11 +112,34 @@ export const SHELL_ALIASES = new Set([
   'powershell',
 ]);
 
+/** The one real tool a mistyped name is close to: the same words in another order, or a letter or two out. Null when unclear. */
+export function nearestToolName(name: string, known: readonly string[]): string | null {
+  const words = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const asked = words(name);
+  const sameWords = known.filter((item) => [...words(item)].sort().join(' ') === [...asked].sort().join(' '));
+  if (sameWords.length) return sameWords.length === 1 ? sameWords[0]! : null;
+  const flat = asked.join('_');
+  const close = known.filter((item) => flat.length >= 6 && editDistance(flat, item) <= 2);
+  return close.length === 1 ? close[0]! : null;
+}
+
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
 /** Name the tool the model almost certainly meant, instead of telling it only that its guess was wrong. */
-export function unknownToolMessage(name: string): string {
+export function unknownToolMessage(name: string, known: readonly string[] = []): string {
   if (SHELL_ALIASES.has(name.toLowerCase())) {
     return `Unknown tool "${name}". The shell tool is run_command {command: "<a bash command line>"}, e.g. "npm test 2>&1". Read, search and edit files with read_file, search_text, glob and edit_file.`;
   }
+  const near = nearestToolName(name, known);
+  if (near) return `Unknown tool "${name}". Did you mean ${near}? Nothing ran; call it by that name if so.`;
   return `Unknown tool "${name}". Use one of the provided tools (read_file, glob, search_text, edit_file, create_files, run_command), or load_tools for one listed under "More tools".`;
 }
 
@@ -468,7 +491,7 @@ export class ToolExecutor implements ToolHost {
             }
             return invokeMcp(this, call, ctx);
           }
-          return { content: unknownToolMessage(call.name), isError: true, recoverable: true };
+          return { content: unknownToolMessage(call.name, this.registry.list().map((tool) => tool.name)), isError: true, recoverable: true };
       }
     } catch (error) {
       // M9: an abort must stop the run, and disk-level failures cannot be fixed by the model.

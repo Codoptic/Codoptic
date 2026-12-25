@@ -54,6 +54,12 @@ export interface RunInfo {
   inputTokens: number;
   outputTokens: number;
   turns: number;
+  /** Time spent in model replies. Helpers answer at the same time as each other, so this can pass the run's own length. */
+  modelMs?: number;
+  /** Time the run stood still for the person: from an approval request until nothing was waiting any more. */
+  waitedMs?: number;
+  /** Approval requests open now, and since when at least one has been. */
+  waiting?: { ids: string[]; since: number };
   stretches: RunStretch[];
   marks: RunMark[];
   problems: RunModelProblem[];
@@ -122,6 +128,7 @@ function reduceKnown(info: RunInfo, type: string, payload: Record<string, unknow
         inputTokens: info.inputTokens + count(payload.promptTokens),
         outputTokens: info.outputTokens + count(payload.completionTokens),
         turns: info.turns + 1,
+        modelMs: (info.modelMs ?? 0) + count(payload.ms),
         stretches: extend(info, lane, at),
         marks: changed ? mark(info, { kind: 'model', at, lane, text: `Model changed to ${shortModel(model!)}` }) : info.marks,
       };
@@ -137,6 +144,19 @@ function reduceKnown(info: RunInfo, type: string, payload: Record<string, unknow
     }
     case 'tool.started':
       return { ...info, stretches: extend(info, laneForTool(text(payload.tool)), at) };
+    case 'tool.approval.required': {
+      const id = text(payload.toolCallId);
+      if (!id || info.waiting?.ids.includes(id)) return info;
+      return { ...info, waiting: { ids: [...(info.waiting?.ids ?? []), id], since: info.waiting?.since ?? at } };
+    }
+    case 'tool.approved':
+    case 'tool.rejected':
+    case 'tool.approval.timeout': {
+      const ids = info.waiting?.ids.filter((id) => id !== payload.toolCallId);
+      if (!info.waiting || !ids || ids.length === info.waiting.ids.length) return info;
+      if (ids.length) return { ...info, waiting: { ...info.waiting, ids } };
+      return { ...info, waiting: undefined, waitedMs: (info.waitedMs ?? 0) + Math.max(0, at - info.waiting.since) };
+    }
     case 'file.long_write':
       return { ...info, stretches: extend(info, 'edit', at) };
     case 'validation.started':

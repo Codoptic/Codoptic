@@ -220,6 +220,8 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
+  /** The size below which another summary would free nothing (see continueUntilQuiescent). */
+  private summaryFloor = 0;
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
   private proofTurnBacks = 0;
   private readonly repeatedReadsNoted = new Set<string>();
@@ -696,13 +698,17 @@ export class CodeAgentLoop {
       }
       // Size alone decides. A count of 240 messages also triggered it, a leftover of the message-count design: re-bench sys3b
       // summarised a 194k-token thread on a 1M-token model, and the run spent the next minutes finding its place again.
-      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold) {
+      // A summary that could not get the thread under the threshold (large recent results, a long brief) is not made again on
+      // the next turn: it waits until the thread has grown by a tenth. The hard limit below still holds.
+      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor)) {
         await ctx.onBeforeCompact?.();
         // PreCompact hooks run for their effect (saving notes, a checkpoint); a main run only, and what they print is not added to the thread.
         if (!ctx.isSubagent && ctx.userHooks?.hooks?.PreCompact?.length) {
           const ran = await runPromptHooks(ctx.userHooks, 'PreCompact', { root: ctx.root, runId: ctx.runId, source: 'auto' });
           if (ran.notice) await ctx.emitRuntime('hook.notice', { event: 'PreCompact', message: ran.notice });
         }
+        // How far the provider's own count runs ahead of the estimate, so the floor set below is in the units it is compared in.
+        const countRatio = Math.max(1, measuredThreadTokens(this.messages, this.reportedPromptTokens) / Math.max(1, estimateThreadTokens(this.messages)));
         const work = buildWorkState(this.messages);
         const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
         const summary = structuredCompactSummary({
@@ -732,6 +738,7 @@ export class CodeAgentLoop {
           this.messages.push(...tail);
           if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
+          this.summaryFloor = Math.ceil(estimateThreadTokens(this.messages) * countRatio * 1.1);
         }
       }
       // Whatever compaction did, the request must fit the model's window.

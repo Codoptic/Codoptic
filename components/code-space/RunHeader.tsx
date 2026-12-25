@@ -66,6 +66,15 @@ function RunLine({ info, end }: { info: RunInfo; end: number }) {
   );
 }
 
+/** Where the time went, once there is enough of it to matter: the model's replies, and waiting for the person. */
+function timeSplit(info: RunInfo, end: number): string[] {
+  const waited = (info.waitedMs ?? 0) + (info.waiting ? Math.max(0, end - info.waiting.since) : 0);
+  return [
+    ...((info.modelMs ?? 0) >= 10_000 ? [`model replies ${formatDuration(info.modelMs!)}`] : []),
+    ...(waited >= 10_000 ? [`waiting for you ${formatDuration(waited)}`] : []),
+  ];
+}
+
 function describeLine(info: RunInfo, end: number): string {
   const totals: Record<RunLane, number> = { plan: 0, edit: 0, test: 0 };
   info.stretches.forEach((item, index) => {
@@ -102,6 +111,9 @@ export function RunHeader({ info, running, onStop }: { info: RunInfo; running: b
               <span className="break-words" title={`${info.provider}: ${info.model}`}>{shortModel(info.model)}</span>
             </>
           ) : null}
+          {timeSplit(info, end).map((part) => (
+            <span key={part} className="text-[var(--rl-muted)]"> · {part}</span>
+          ))}
         </p>
         {running ? (
           <button

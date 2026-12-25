@@ -17,6 +17,16 @@ describe('run info', () => {
     expect(info.marks).toEqual([{ kind: 'failed', at: 6000, lane: 'test', text: 'npm test failed' }]);
   });
 
+  it('adds up model time and the time it stood waiting for you, counting two requests at once only once', () => {
+    const info = run([
+      event(1, 'run.created'), event(2, 'model.turn', { model: 'a/x', ms: 30_000 }), event(3, 'model.turn', { model: 'a/x', ms: 12_000 }),
+      event(10, 'tool.approval.required', { toolCallId: 'p' }), event(12, 'tool.approval.required', { toolCallId: 'q' }),
+      event(20, 'tool.approved', { toolCallId: 'p' }), event(25, 'tool.rejected', { toolCallId: 'q' }), event(26, 'tool.approved', { toolCallId: 'other' }),
+    ])!;
+    expect(info).toMatchObject({ modelMs: 42_000, waitedMs: 15_000 });
+    expect(info.waiting).toBeUndefined();
+  });
+
   it('counts a replayed event once', () => {
     const events = [event(1, 'run.created'), turn(2, 'a/x'), turn(3, 'a/x')];
     const once = run(events)!;
