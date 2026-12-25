@@ -14,8 +14,13 @@ import path from 'node:path';
  *
  * CODOPTIC_STATE_DIR moves the whole tree (tests point it at a temporary folder).
  */
+/** The folder that holds every project's state folder. Scheduled runs read it to find each project's schedules. */
+export function projectStateBase(): string {
+  return process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects');
+}
+
 export function projectStateDir(projectRoot: string): string {
-  const base = process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects');
+  const base = projectStateBase();
   const resolved = path.resolve(projectRoot);
   const slug = resolved.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(-60) || 'root';
   const hash = createHash('sha256').update(resolved).digest('hex').slice(0, 10);

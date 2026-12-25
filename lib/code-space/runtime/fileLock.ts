@@ -24,7 +24,7 @@ export interface FileLockOptions {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_STALE_MS = 15_000;
 
-function processAlive(pid: number): boolean {
+export function processAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
