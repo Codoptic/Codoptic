@@ -1,0 +1,74 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST } from '@/app/api/code-space/runs/start/route';
+
+type Start = { ok: boolean; runId?: string; error?: string };
+const started = vi.fn(async (_input: unknown): Promise<Start> => ({ ok: true, runId: 'run:1:abc' }));
+vi.mock('@/lib/code-space/runtime/detachedRun', () => ({ startDetachedRun: (input: unknown) => started(input) }));
+
+const made: string[] = [];
+let project = '';
+let file = '';
+const post = (value: unknown) =>
+  POST(new Request('http://127.0.0.1/api/code-space/runs/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: typeof value === 'string' ? value : JSON.stringify(value) }));
+const valid = () => ({ projectRoot: project, prompt: 'Add a test for the parser', mode: 'code' });
+
+beforeAll(() => {
+  project = mkdtempSync(path.join(process.cwd(), '.tmp-start-project-'));
+  made.push(project);
+  file = path.join(project, 'note.txt');
+  writeFileSync(file, 'not a folder');
+});
+
+afterAll(() => {
+  for (const item of made) rmSync(item, { recursive: true, force: true });
+});
+
+beforeEach(() => started.mockClear());
+
+describe('POST /api/code-space/runs/start', () => {
+  it('starts a run on the folder and returns its id', async () => {
+    const response = await post(valid());
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ runId: 'run:1:abc' });
+    expect(started).toHaveBeenCalledWith(expect.objectContaining({ projectRoot: project, prompt: 'Add a test for the parser', mode: 'code' }));
+  });
+
+  it('refuses an autonomy or scale profile from the caller, rather than silently ignoring it', async () => {
+    for (const extra of [{ autonomy: 'full_access_local' }, { scaleProfile: 'full_access_local' }, { apiKey: 'sk-x' }]) {
+      const response = await post({ ...valid(), ...extra });
+      expect(response.status, JSON.stringify(extra)).toBe(400);
+    }
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('refuses a relative project path, a missing folder, a file, and a bad mode', async () => {
+    expect((await post({ ...valid(), projectRoot: 'relative/project' })).status).toBe(400);
+    expect((await post({ ...valid(), projectRoot: path.join(project, 'missing') })).status).toBe(400);
+    expect((await post({ ...valid(), projectRoot: file })).status).toBe(400);
+    expect((await post({ ...valid(), mode: 'full_access' })).status).toBe(400);
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty prompt, an oversized prompt and malformed JSON', async () => {
+    expect((await post({ ...valid(), prompt: '   ' })).status).toBe(400);
+    expect((await post({ ...valid(), prompt: 'x'.repeat(8_001) })).status).toBe(400);
+    expect((await post('{not json')).status).toBe(400);
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('accepts a goal only in code mode and bounds its hours', async () => {
+    expect((await post({ ...valid(), mode: 'plan', goal: { condition: 'tests pass' } })).status).toBe(400);
+    expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 500 } })).status).toBe(400);
+    expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 2 } })).status).toBe(201);
+    expect(started).toHaveBeenLastCalledWith(expect.objectContaining({ goal: { condition: 'tests pass', maxHours: 2 } }));
+  });
+
+  it('says so, without a path, when the run cannot be started', async () => {
+    started.mockResolvedValueOnce({ ok: false, error: 'The model key is missing.' });
+    const response = await post(valid());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'The model key is missing.' });
+  });
+});

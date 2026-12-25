@@ -4,8 +4,8 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
-import { goalFromRequest, goalTimeLeft, loadGoal } from '@/lib/code-space/runtime/goalStore';
-import { AgentRuntime, AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '@/lib/code-space/runtime/agentRuntime';
+import { runTimeMs } from '@/lib/code-space/runtime/runTimeLimit';
+import { AgentRuntime, AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 import { ContextGraphEngine, type ContextGraphResult } from '@/lib/code-space/runtime/contextGraphEngine';
 import { PlanningEngine } from '@/lib/code-space/runtime/planningEngine';
@@ -83,20 +83,6 @@ export function buildStrategyDocument({
       reason: command.reason,
     })),
   });
-}
-
-/** Upper bound on one run's wall-clock time (CODE_SPACE_MAX_RUN_MS, default 2h) now that a run outlives its request. */
-function maxRunMs(): number {
-  const value = Number(process.env.CODE_SPACE_MAX_RUN_MS);
-  return Number.isFinite(value) && value >= 60_000 ? value : 2 * 60 * 60 * 1000;
-}
-
-/** How long this run may work: the goal's time when it sets one or continues one, else the server's limit. */
-async function runTimeMs(request: AgentRuntimeRequest): Promise<number> {
-  const asked = goalFromRequest(request);
-  if (asked) return asked.maxMs;
-  const goal = request.mode === 'code' ? await loadGoal(request.sessionId) : null;
-  return goal?.status === 'waiting' ? Math.max(maxRunMs(), goalTimeLeft(goal)) : maxRunMs();
 }
 
 export async function POST(req: NextRequest) {

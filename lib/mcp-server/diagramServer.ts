@@ -1,9 +1,9 @@
 /**
- * Codoptic diagrams as MCP tools, so another agent can check, read, write and verify them.
+ * Codoptic as MCP tools: diagrams (check, read, write, verify against the code) and runs (start, follow, message, stop).
  *
- * Every path is relative to the one project folder the server was started for, checked with the same containment and
+ * Diagram paths are relative to the one project folder the server was started for, checked with the same containment and
  * secret rules as the app. Only diagram files are read or written, and a write is checked first and never replaces a
- * file the caller has not read.
+ * file the caller has not read. Run tools talk to a running Codoptic server on this machine; see runTools.ts.
  */
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -15,6 +15,8 @@ import { checkDiagramSources } from '@/lib/diagram-drift/sourceCheck';
 import { checkDrift } from '@/lib/diagram-drift/checkDrift';
 import { checkDiagramDsl, formatDiagramCheck } from '@/lib/dsl/check';
 import { dslReference } from '@/lib/dsl/reference';
+import { type CodopticClient, createCodopticClient } from './codopticClient';
+import { registerRunTools } from './runTools';
 
 const MAX_DSL_CHARS = 200_000;
 const DIAGRAM_FILE = /\.(?:dsl|codoptic|diagram|txt)$/i;
@@ -26,12 +28,13 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex').
 
 class Refused extends Error {}
 
-export function createDiagramServer(root: string): McpServer {
+export function createDiagramServer(root: string, options: { client?: CodopticClient } = {}): McpServer {
   const server = new McpServer(
-    { name: 'codoptic-diagrams', version: '1.0.0' },
+    { name: 'codoptic', version: '1.1.0' },
     {
       instructions: [
         `Diagrams of the project at ${path.basename(root)}, written in the Codoptic diagram language and kept in .codoptic, .dsl, .diagram or .txt files.`,
+        'Runs: start_run starts a Codoptic run on a project and returns its runId; wait_run and get_run follow it; send_instruction and stop_run steer or stop it. Approvals are made by a person in Codoptic, never through these tools.',
         ...dslReference(),
       ].join('\n'),
     },
@@ -168,5 +171,6 @@ export function createDiagramServer(root: string): McpServer {
     }),
   );
 
+  registerRunTools(server, options.client ?? createCodopticClient(), root);
   return server;
 }

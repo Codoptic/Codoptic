@@ -1,0 +1,71 @@
+import { randomBytes } from 'node:crypto';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { redactSecretText } from '@/lib/security/secrets';
+
+/**
+ * Starts a run that no browser or client holds open, the way a scheduled run starts: no key in the request (the server's
+ * own key settings supply it), the server's default autonomy, and the operator's ceiling. It resolves with the run id once
+ * the run exists. The run is not tied to the request that started it, so it keeps going when the caller goes away, and
+ * it is not on a headless lease (runClients.ts), which would cancel it after a minute with no client attached.
+ */
+
+export interface DetachedRunInput {
+  projectRoot: string;
+  projectName: string;
+  prompt: string;
+  mode: 'ask' | 'plan' | 'code';
+  goal?: { condition: string; maxHours?: number };
+}
+
+export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string };
+
+const MESSAGE_CHARS = 500;
+
+export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart> {
+  return new Promise<DetachedStart>((resolve) => {
+    let settled = false;
+    const settle = (result: DetachedStart) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    void (async () => {
+      const [{ AgentRuntime }, { AgentRuntimeRequestSchema }, { trackRun, untrackRun }, { clampAutonomy }, { runTimeMs }] = await Promise.all([
+        import('@/lib/code-space/runtime/agentRuntime'),
+        import('@/lib/code-space/runtime/run/schemas'),
+        import('@/lib/code-space/runtime/runClients'),
+        import('@/lib/code-space/runtime/autonomyCeiling'),
+        import('@/lib/code-space/runtime/runTimeLimit'),
+      ]);
+      // The autonomy is never read from the caller: the server's default, clamped to the operator's ceiling.
+      const request = AgentRuntimeRequestSchema.parse({
+        sessionId: `mcp-${Date.now()}-${randomBytes(4).toString('hex')}`,
+        projectRoot: input.projectRoot,
+        projectName: input.projectName,
+        messages: [{ role: 'user', content: input.prompt }],
+        apiKey: '',
+        mode: input.mode,
+        autonomy: clampAutonomy('auto_safe_tools').value,
+        goal: input.goal,
+      });
+      let runId: string | undefined;
+      const emit = (event: AgentSSEEvent) => {
+        if (!runId && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
+          runId = event.event.runId;
+          trackRun(runId, { projectName: input.projectName, headless: false });
+          settle({ ok: true, runId });
+        } else if (event.type === 'agent_error') {
+          settle({ ok: false, error: redactSecretText(event.message).slice(0, MESSAGE_CHARS) });
+        }
+      };
+      try {
+        await new AgentRuntime().run(request, emit, AbortSignal.timeout(await runTimeMs(request)));
+      } catch (error) {
+        settle({ ok: false, error: redactSecretText(error instanceof Error ? error.message : 'The run stopped with an error.').slice(0, MESSAGE_CHARS) });
+      } finally {
+        if (runId) untrackRun(runId);
+        settle({ ok: false, error: 'The run ended before it started.' });
+      }
+    })();
+  });
+}
