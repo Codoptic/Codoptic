@@ -85,7 +85,10 @@ export function pathsOfCall(name: string, input: Record<string, unknown>): strin
   };
   if (name === 'edit_file') for (const edit of asArray(input.edits)) add((edit as { path?: unknown } | null)?.path);
   else if (name === 'create_files') for (const file of asArray(input.files)) add((file as { path?: unknown } | null)?.path);
-  else add(input.path);
+  else {
+    add(input.path);
+    if (name === 'read_file') for (const path of asArray(input.paths)) add(path);
+  }
   return out;
 }
 

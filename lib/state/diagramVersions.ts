@@ -1,3 +1,4 @@
+import { diffLines, type DiffLine } from '@/lib/text/diffLines';
 import { compile } from '../dsl/compiler';
 import type { Diagram } from '../ir/types';
 
@@ -31,10 +32,6 @@ export interface SectionDiff<T> {
   changed: ChangedItem[];
 }
 
-export interface DiffLine {
-  kind: 'same' | 'added' | 'removed';
-  text: string;
-}
 
 export interface DiagramComparison {
   nodes: SectionDiff<ElementSummary>;
@@ -191,42 +188,7 @@ function compareEdges(beforeDsl: Diagram, afterDsl: Diagram): SectionDiff<Elemen
   return { added, removed, changed };
 }
 
-/** Line diff by longest common subsequence. Very large inputs fall back to replacing everything. */
-export function diffLines(before: string, after: string): DiffLine[] {
-  const a = before.replace(/\r\n?/g, '\n').split('\n');
-  const b = after.replace(/\r\n?/g, '\n').split('\n');
-  const n = a.length;
-  const m = b.length;
-  if (n * m > 4_000_000) {
-    return [...a.map((t) => ({ kind: 'removed' as const, text: t })), ...b.map((t) => ({ kind: 'added' as const, text: t }))];
-  }
-  const width = m + 1;
-  const table = new Uint32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      table[i * width + j] = a[i] === b[j] ? table[(i + 1) * width + j + 1]! + 1 : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
-    }
-  }
-  const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      out.push({ kind: 'same', text: a[i]! });
-      i++;
-      j++;
-    } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
-      out.push({ kind: 'removed', text: a[i]! });
-      i++;
-    } else {
-      out.push({ kind: 'added', text: b[j]! });
-      j++;
-    }
-  }
-  while (i < n) out.push({ kind: 'removed', text: a[i++]! });
-  while (j < m) out.push({ kind: 'added', text: b[j++]! });
-  return out;
-}
+export { diffLines, type DiffLine };
 
 /** Compares two DSL texts. Compiler errors do not stop the comparison; the structure is whatever the compiler reads. */
 export function compareDiagramDsl(beforeDsl: string, afterDsl: string): DiagramComparison {

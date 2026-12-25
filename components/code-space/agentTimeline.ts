@@ -1,3 +1,4 @@
+import { compactDiff, diffLines } from '@/lib/text/diffLines';
 import type { AgentRunFeedEntry, CodeSpaceAgentSession } from '@/lib/code-space/core';
 import type { CodeSpacePendingDiff } from './diffHunks';
 import { countDiffLines } from './diffHunks';
@@ -366,17 +367,19 @@ function buildPatchItems(
     });
   }
   for (const diff of appliedDiffs) {
-    const fallbackDiff = `${diff.beforeContent}\n---\n${diff.afterContent}`;
+    const lines = diffLines(diff.beforeContent, diff.afterContent);
+    const shown = compactDiff(lines);
     items.set(`applied:${diff.acceptedAt}:${diff.filePath}`, {
       id: `applied:${diff.acceptedAt}:${diff.filePath}`,
       kind: 'patch_card',
       diffId: `applied:${diff.acceptedAt}:${diff.filePath}`,
       filePath: diff.filePath,
       title: basename(diff.filePath),
-      added: diff.afterContent === diff.beforeContent ? 0 : 1,
-      removed: diff.beforeContent && diff.afterContent !== diff.beforeContent ? 1 : 0,
-      hunks: 1,
-      diff: fallbackDiff,
+      // A file that did not exist, or no longer does, has no empty line of its own to count.
+      added: diff.afterContent ? lines.filter((line) => line.kind === 'added').length : 0,
+      removed: diff.beforeContent ? lines.filter((line) => line.kind === 'removed').length : 0,
+      hunks: shown.hunks,
+      diff: shown.text,
       status: 'applied',
       explanation: 'Applied change',
       createdAt: diff.acceptedAt,

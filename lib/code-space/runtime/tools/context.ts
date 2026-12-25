@@ -120,6 +120,10 @@ export interface CodeAgentContext {
   ledger: Map<string, LedgerEntry>;
   /** Validation commands the agent ran itself with run_command that passed (audit GM-2). Counted by the verdict. */
   passedChecks?: string[];
+  /** Runs a script the model wrote; set by the loop, which puts each call the script makes through its own gates. */
+  runScript?: (call: import('@/lib/agent/providers').ToolCall) => Promise<ToolExecutionResult>;
+  /** Background jobs that ended since the last turn, told to the model at the start of the next one. */
+  finishedJobs?: Array<{ jobId: string; command: string; exitCode: number | null }>;
   /** Immutable per-edit history for Cursor-like live patch cards. */
   patchHistory?: PatchHistoryEntry[];
   /** Requirement coverage ledger for build-from-plan and large implementation runs. */

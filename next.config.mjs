@@ -6,7 +6,7 @@ const nextConfig = {
   transpilePackages: ['@xterm/xterm', '@xterm/addon-fit'],
   // node-pty is a native addon, and the tree-sitter package ships WASM files it reads by path: load both from
   // node_modules at runtime instead of bundling them.
-  serverExternalPackages: ['@lydell/node-pty', '@vscode/tree-sitter-wasm', 'unpdf'],
+  serverExternalPackages: ['@lydell/node-pty', '@vscode/tree-sitter-wasm', 'unpdf', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-asyncify', 'nodemailer', 'imapflow'],
   experimental: {
     serverActions: { bodySizeLimit: '32mb' },
   },

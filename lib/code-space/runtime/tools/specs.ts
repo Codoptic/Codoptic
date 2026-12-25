@@ -6,16 +6,32 @@ import { MODEL_SPAWN_ROLES } from '../subagentRoles';
 /** The size create_files gives as too long for one reply. The agent loop restates it when a gateway deadline makes a reply smaller. */
 export const CREATE_FILES_PART_KB = 60;
 
+export const RUN_SCRIPT_SPEC: ToolSpec = {
+  name: 'run_script',
+  description:
+    'Run a short JavaScript script that makes many tool calls in one turn and gives back only what you return. Use it when the next calls depend on each other or their output is mostly noise: search then read each match, read many files and pull out a few facts, make the same edit in many files, run a check and return only the failures. For one or two calls, call the tool directly. In the script, `await tools.<name>(args)` runs any of your tools with the same arguments and resolves to its text result; a failed call throws; run_command resolves to its output even when the command fails. Run independent reads together with Promise.all. raw(text) turns a read_file result into the file\'s own text, without line numbers. End with `return value`; console.log is shown too. There is no require, import, fetch, file or timer access. Edits and commands ask for approval exactly as when called directly, and changes made before an error stay. Example: const hits = await tools.search_text({ query: "TODO" }); const files = [...new Set(hits.split("\\n").map((l) => l.split(":")[0]).filter((f) => f.endsWith(".ts")))]; const texts = await Promise.all(files.map((path) => tools.read_file({ path }))); return files.map((f, i) => f + " " + raw(texts[i]).split("\\n").length);',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      code: { type: 'string', description: 'The script: the body of an async function.' },
+      description: { type: 'string', description: 'What it does, in a few words.' },
+    },
+    required: ['code'],
+  },
+};
+
 /** Tool specs advertised to the model for Code mode. */
 export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
+  RUN_SCRIPT_SPEC,
   {
     name: 'read_file',
     description:
-      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. A .ipynb notebook is rendered as numbered cells with their outputs (use startCell/endCell to page through cells). A .pdf is read as text on this machine, page by page (pages: "3", "2-5"; the first 10 pages by default, at most 20 per call). An image (png, jpg, gif, webp) comes back as the picture itself when your model can see images, shrunk to fit; otherwise it returns its type and size, and analyze_image looks at it for you. Read a file before editing it. Call it for several files in one turn when you need them all.',
+      'Read a text file in the workspace, with line numbers. Reads up to 2000 lines from startLine (default 1); long output ends on a line boundary and says where to continue. Read the whole file unless it is very large. A .ipynb notebook is rendered as numbered cells with their outputs (use startCell/endCell to page through cells). A .pdf is read as text on this machine, page by page (pages: "3", "2-5"; the first 10 pages by default, at most 20 per call). An image (png, jpg, gif, webp) comes back as the picture itself when your model can see images, shrunk to fit; otherwise it returns its type and size, and analyze_image looks at it for you. Read a file before editing it. To read several files at once, pass paths instead of path.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Path relative to the repository root.' },
+        paths: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Up to 8 files to read in one call, instead of path.' },
         startLine: { type: 'number', description: 'First line to read, 1-based (alias: offset). For a notebook, the first cell, counted from 1.' },
         endLine: { type: 'number', description: 'Last line to read (or pass limit, a line count). For a notebook, the last cell, counted from 1.' },
         limit: { type: 'number', description: 'How many lines to read from startLine.' },
@@ -23,7 +39,6 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         endCell: { type: 'number', description: 'Notebooks only: last cell to read, 0-based and inclusive.' },
         pages: { type: 'string', description: 'PDFs only: pages to read, such as "3", "2-5" or "4-" (1-based). At most 20 per call.' },
       },
-      required: ['path'],
     },
   },
   {
@@ -717,6 +732,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'ask_clarifying_questions',
   'spawn_subagent',
   'research_web',
+  'run_script',
   'load_tools',
   'attempt_completion',
 ];

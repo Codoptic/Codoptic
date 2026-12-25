@@ -31,22 +31,48 @@ interface OpenAIMessageOut {
 export function hasBrokenToolArguments(parts: Iterable<{ name: string; argumentsText: string }>): boolean {
   for (const part of parts) {
     if (!part.name || !part.argumentsText.trim()) continue;
-    try {
-      JSON.parse(part.argumentsText);
-    } catch {
-      return true;
-    }
+    if (parseToolArguments(part.argumentsText) === undefined) return true;
   }
   return false;
 }
 
 export function safeParseJson(raw: string | undefined): Record<string, unknown> {
   if (!raw || !raw.trim()) return {};
+  const parsed = parseToolArguments(raw);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+}
+
+/**
+ * A tool call's arguments, or undefined when they are not complete JSON. Two slips weak models make in arguments that did
+ * arrive whole are put right: a comma before a closing bracket, and a raw line break or tab inside a string. Nothing is ever
+ * closed or added, so arguments that were cut off still read as cut off.
+ */
+export function parseToolArguments(raw: string): unknown {
   try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    return JSON.parse(raw);
   } catch {
-    return {};
+    let out = '';
+    let inString = false;
+    for (let at = 0; at < raw.length; at += 1) {
+      const char = raw[at]!;
+      if (inString) {
+        if (char === '\\') out += char + (raw[(at += 1)] ?? '');
+        else if (char < ' ') out += JSON.stringify(char).slice(1, -1);
+        else {
+          if (char === '"') inString = false;
+          out += char;
+        }
+        continue;
+      }
+      if (char === '"') inString = true;
+      if (char === ',' && /^\s*[}\]]/.test(raw.slice(at + 1, at + 200))) continue;
+      out += char;
+    }
+    try {
+      return JSON.parse(out);
+    } catch {
+      return undefined;
+    }
   }
 }
 

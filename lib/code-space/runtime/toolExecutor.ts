@@ -120,7 +120,10 @@ export function unknownToolMessage(name: string): string {
 }
 
 /** Tools that never change the file set, so the cached file list stays valid after them. */
-const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools']);
+const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'load_tools', 'run_script']);
+
+const MAX_PATHS_PER_READ = 8;
+const MIN_SHARED_READ = 16_000;
 
 /** Code mode: add on-demand tools' schemas to the following turns. */
 function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
@@ -187,6 +190,8 @@ export class ToolExecutor implements ToolHost {
 
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
+    if (several.length) return this.readSeveral(call, several, ctx);
     try {
       const declared = this.registry.get(call.name)?.timeoutMs;
       // The project's own allow, ask and deny rules come first. An ask waits for the person before the deadline starts.
@@ -194,8 +199,9 @@ export class ToolExecutor implements ToolHost {
       if (gate.result) return gate.result;
       // A create_files call that hands its files to writers runs their whole loops, like spawn_subagent. Cut at 60 s, the
       // call returned while its writer went on, and the main agent wrote the same files beside it (re-bench sysC4).
-      const run = () => withToolDeadline(call.name, () => this.executeCall(call, ctx), mayHandToWriters(call, ctx) ? undefined : declared);
-      return await (gate.allowed ? ruleScope.run({ allowed: true }, run) : run());
+      const run = () => withToolDeadline(call.name, () => this.executeCall(call, ctx), mayHandToWriters(call, ctx) || call.name === 'run_script' ? undefined : declared);
+      // Always a scope of its own: a call made inside another (a script's, a helper's) must not inherit the outer call's allowance.
+      return await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
     } catch (error) {
       if (error instanceof ToolDeadlineError) return { content: error.message, isError: true, recoverable: true };
       throw error;
@@ -203,6 +209,28 @@ export class ToolExecutor implements ToolHost {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
     }
+  }
+
+  /** read_file with `paths`: each file is a call of its own, so permission rules and secret checks see every path. */
+  private async readSeveral(call: ToolCall, paths: string[], ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    const { paths: _paths, path: _path, ...range } = call.input;
+    const taken = paths.slice(0, MAX_PATHS_PER_READ);
+    // One call's worth of text between them, but never so little that a file comes back as a few lines. The cap is set on a
+    // view of the context, because other reads of the same turn run beside this one; what reads record goes to the real one.
+    ctx.readHashes ??= new Map();
+    ctx.surfacedInstructions ??= new Set();
+    ctx.nestedRuleTexts ??= new Map();
+    const shared = ctx.readOutputCap ? (Object.create(ctx, { readOutputCap: { value: Math.max(MIN_SHARED_READ, Math.floor(ctx.readOutputCap / taken.length)) } }) as CodeAgentContext) : ctx;
+    const results = await Promise.all(taken.map((path, index) => this.execute({ ...call, id: `${call.id}.${index + 1}`, input: { ...range, path } }, shared)));
+    const left = paths.length - taken.length;
+    const failed = results.every((result) => result.isError);
+    return {
+      content: results.map((result) => result.content).join('\n\n') + (left ? `\n\n[${left} more not read: at most ${MAX_PATHS_PER_READ} files per call]` : ''),
+      // One unreadable file does not hide the others; its own text says what went wrong.
+      isError: failed,
+      recoverable: failed ? true : undefined,
+      images: results.flatMap((result) => result.images ?? []),
+    };
   }
 
   /**
@@ -300,7 +328,7 @@ export class ToolExecutor implements ToolHost {
         case 'create_directory':
           return await createDirectory(this, call, ctx);
         case 'job_output':
-          return await jobOutput(this, call);
+          return await jobOutput(this, call, ctx);
         case 'job_kill':
           return await jobKill(this, call, ctx);
         case 'run_command':
@@ -342,6 +370,8 @@ export class ToolExecutor implements ToolHost {
           return askClarifyingQuestions(this, call, ctx);
         case 'load_tools':
           return loadTools(call, ctx);
+        case 'run_script':
+          return ctx.runScript ? await ctx.runScript(call) : { content: 'run_script is not available here.', isError: true, recoverable: true };
         case 'write_plan_artifact':
           return writePlanArtifactTool(this, call, ctx);
         case 'report_findings':

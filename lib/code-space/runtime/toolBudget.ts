@@ -13,6 +13,8 @@ const READ_ONLY_TOOLS = new Set([
   'read_file',
   'job_output',
   'load_tools',
+  // The script itself changes nothing; each call it makes is counted on its own.
+  'run_script',
   'list_files',
   'search_text',
   'repo_map',

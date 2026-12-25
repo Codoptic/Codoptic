@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { LONG_WRITE_END, LONG_WRITE_START, longWriteStartNote, longWriteText } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
-import { codeModeToolSpecs, formatOnDemandToolCatalog } from './tools/specs';
+import { codeModeToolSpecs, formatOnDemandToolCatalog, isLoadableTool } from './tools/specs';
 import type { AssistantTurn, ChatMessage, ProviderSession, ToolCall, ToolSpec } from '@/lib/agent/providers';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
@@ -46,6 +46,8 @@ import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
+import { runScript } from './scriptSandbox';
+import { clip } from './tools/shared';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
@@ -84,6 +86,11 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'load_tools',
 ]);
 const MAX_PARALLEL_READS = 8;
+/** A shorter re-read costs less than a pointer to it. */
+const MIN_REPEATED_READ = 1_500;
+/** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
+const NOT_IN_SCRIPTS = new Set(['run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
+const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 /** Helpers started together from one turn. Each has its own context; writers of the same file still wait for each other. */
 const MAX_PARALLEL_HELPERS = 20;
 
@@ -206,6 +213,7 @@ export class CodeAgentLoop {
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
+  private readonly repeatedReadsNoted = new Set<string>();
   private overBudgetTurns = 0;
   /** Model turns retried in a row after a transient failure (rate limit, upstream error, stall); reset by a good turn. */
   private transientTurnRetries = 0;
@@ -622,6 +630,14 @@ export class CodeAgentLoop {
       if (steered.length) {
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });
+      }
+      const ended = (ctx.finishedJobs ?? []).splice(0);
+      if (ended.length) {
+        this.messages.push({
+          role: 'user',
+          harness: 'note',
+          content: ended.map((job) => `Background job ${job.jobId} has finished (${job.exitCode === null ? 'no exit code' : `exit code ${job.exitCode}`}): ${job.command.slice(0, 200)}. Read its output with job_output if you need it.`).join('\n'),
+        });
       }
       opts.onTurn?.();
       // Size-based compaction (was: any thread over 16 messages, which erased the task brief and
@@ -1261,7 +1277,6 @@ export class CodeAgentLoop {
   ): Promise<CodeAgentLoopResult | null> {
     const toolResults: ChatMessage['toolResults'] = [];
     let completion: CodeAgentLoopResult | null = null;
-    const repeatGuard = this.repeatGuard;
     const tools = opts.tools ?? CODE_MODE_TOOL_SPECS;
     const canMutateSource = tools.some((tool) => ['edit_file', 'create_files', 'create_directory', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(tool.name));
     // Root Cause vs Logic (H15): when the model hit max_tokens mid tool call, the cut-off JSON was
@@ -1271,6 +1286,8 @@ export class CodeAgentLoop {
     let paused: CodeAgentLoopResult | null = null;
     // Sized each turn: a window learned from an overflow applies to the next reads, and the reads of one turn share it.
     ctx.readOutputCap = readOutputCap(contextWindowForModel(opts.session.model), turn.toolCalls.filter((call) => call.name === 'read_file').length);
+
+    ctx.runScript = (call) => this.runScriptCall(call, ctx, opts);
 
     // Independent reads in one turn run concurrently (OpenCode/Claude Code batch them); their results
     // are still consumed, emitted and recorded one by one in call order below.
@@ -1459,124 +1476,13 @@ export class CodeAgentLoop {
           continue;
         }
 
-        await ctx.emit({ type: 'tool_start', toolCallId: call.id, tool: call.name, input: call.input });
-        await ctx.emitRuntime('tool.started', { tool: call.name, input: call.input });
-        const startedAt = Date.now();
-
-        const mutating = isMutatingTool(call.name);
-        let result: ToolExecutionResult;
-        let repeatBlocked = false;
-        const hookDecision = await runPreToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input });
-        if (hookDecision.block) {
-          result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
-        } else if (call.name === 'ask_clarifying_questions' && this.earlierAsks > 0 && !this.reaskTurnedBack) {
-          this.reaskTurnedBack = true;
-          result = {
-            content: 'The person already answered your earlier question; their reply is above. Do not ask again. Use what the reply settled, take the most reasonable reading of the code for anything it leaves open (the option you listed first, or the one with the most effect), go on with the work, and say what you assumed so they can correct it. Ask again only if you cannot continue at all without the answer.',
-            isError: true,
-            recoverable: true,
-          };
-        } else if (repeatGuard.check(call.name, call.input) === 'block') {
-          repeatBlocked = true;
-          result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
-        } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
-          result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
-        } else {
-          // A prefetched read is used only for the same name and input (audit M3); a shared id runs nothing (audit M4).
-          result = await (prefetched.get(callIdentity(call)) ?? this.executor.execute(call, ctx));
-          // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
-          // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
-          if (mutating) {
-            opts.budget.charge(call.name);
-            // A helper charges its parent now, so the parent's budget stops the helper before it overspends (audit M2).
-            if (!isCommandTool(call.name)) ctx.onMutationCharged?.();
-            if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
-          }
-        }
-
-        // PostToolUse: only for a call that ran. The hook cannot undo it; it can add a message to what the model reads.
-        if (!hookDecision.block && !repeatBlocked && ctx.userHooks?.hooks?.PostToolUse?.length) {
-          const after = await runPostToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input, output: result.content, isError: Boolean(result.isError) });
-          if (after.feedback) {
-            result = { ...result, content: `${result.content}\n\n[PostToolUse hook] ${after.feedback}` };
-            await ctx.emitRuntime('hook.feedback', { event: 'PostToolUse', tool: call.name, message: after.feedback });
-          }
-        }
-
-        // `npm test 2>&1 | tail -40` exits 0 whatever the tests did, because the pipe reports tail's exit code. When the output of a
-        // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
-        const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
-        if (!repeatBlocked && call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command)) {
-          if (testsFailedInOutput(result.content)) this.lastFailedCheck = { command: result.command, names: failedTestNames(result.content) };
-          else if (!result.isError) this.lastFailedCheck = null;
-        }
-        if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
-        // An existing test changed (live probe P40: the agent changed an expectation so the suite passed). The reminder comes once per
-        // test file, at the moment it happens; whether the person asked for the change is the model's to read from the request.
-        // A new test file (empty search) is not a change to an existing one.
-        if (!repeatBlocked && !result.isError && call.name === 'edit_file') {
-          const edits = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : [call.input];
-          const changedTests = [...new Set(edits
-            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && typeof item?.search === 'string' && item.search !== '')
-            .map((item) => String(item.path))
-            .filter((file) => isTestPath(file) && !this.testEditsNoted.has(file)))];
-          for (const file of changedTests) this.testEditsNoted.add(file);
-          if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}). If the person did not ask for that test to change, restore its original text and report which test fails and why instead: the person decides which expectation is right.]` };
-        }
-        // A new source file the request did not name, when the request named where the change goes (live probe P06): the prompt says so, and
-        // this is the reminder at the moment it happens.
-        if (!repeatBlocked && !result.isError && (call.name === 'edit_file' || call.name === 'create_files')) {
-          const items: Array<Record<string, unknown> | null> = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : Array.isArray(call.input.files) ? (call.input.files as Array<Record<string, unknown> | null>) : [call.input];
-          const created = items
-            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && (call.name === 'create_files' || (typeof item?.search === 'string' && item.search === '')))
-            .map((item) => String(item.path));
-          const surprising = unnamedNewFiles(opts.task || '', created);
-          if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
-        }
-        if (!repeatBlocked && !result.isError && !maskedFailure) {
-          if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
-          else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
-            this.evidence.noteValidationPassed();
-            // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run
-            // validation covers run_validation_matrix, and a script run by path is not a check.
-            if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) (ctx.passedChecks ??= []).push(result.command);
-          }
-        }
-        // A blocked call did not run: recording its message would reset the streak it is blocking.
-        const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
-        if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
-        if (repeatGuard.stuck && !completion) {
+        const done = await this.runOneCall(call, ctx, opts, prefetched, salvage);
+        const result = done.result;
+        if (done.stuck && !completion) {
           completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
         }
-
-        if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };
-        if (!repeatBlocked) this.refused.note(call, result);
-        const heldFailure = updateRecoverableToolFailures(ctx, call.name, result);
-        if (result.isError && result.recoverable && (heldFailure || !(result.command || call.name === 'run_validation_matrix'))) {
-          // Only a check is a validation: a failed `ls` or `git` command was announced as "Validation failed".
-          const validationLike = call.name === 'run_validation_matrix' || Boolean(result.command && isRecognisedCheckCommand(result.command));
-          await ctx.emit({
-            type: 'agent_status',
-            status: {
-              id: `status:${ctx.runId}:recoverable:${call.id}`,
-              title: validationLike ? 'Validation failed; replanning automatically' : 'Replanning automatically',
-              phase: 'model_turn',
-              status: 'warning',
-              createdAt: Date.now(),
-            },
-          });
-        }
-        await ctx.emit({
-          type: 'tool_result',
-          toolCallId: call.id,
-          tool: call.name,
-          output: result.content,
-          durationMs: Date.now() - startedAt,
-          error: result.isError && !result.recoverable ? result.content : undefined,
-          recoverable: result.isError && result.recoverable ? true : undefined,
-        });
-        await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
-        toolResults.push({ toolCallId: call.id, content: result.content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : result.content;
+        toolResults.push({ toolCallId: call.id, content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
         const pauseReason = PAUSE_TOOLS[call.name];
@@ -1601,6 +1507,192 @@ export class CodeAgentLoop {
       await ctx.emitRuntime('tool.failed', { tool: 'truncated_turn', recoverable: true, command: 'max_tokens' });
     }
     return completion ?? paused;
+  }
+
+  /**
+   * A file read again with nothing changed, while the first reading is still in the thread, comes back as a pointer to it
+   * (traces cmp5 and cmp6: 25 and 15 such reads in one build). The thread itself is searched, so a reading that compaction
+   * dropped, or a file that changed, is always given in full; so is the same read asked for once more after a pointer.
+   */
+  private withoutRepeatedRead(call: ToolCall, content: string): string {
+    const key = callIdentity({ ...call, id: '' });
+    if (content.length < MIN_REPEATED_READ || this.repeatedReadsNoted.delete(key)) return content;
+    const shown = this.messages.some((message) => message.toolResults?.some((item) => item.content.startsWith(content)));
+    if (!shown) return content;
+    this.repeatedReadsNoted.add(key);
+    return `Unchanged since you read it: ${pathsOfCall('read_file', call.input).join(', ')} is the same, and those lines are already above in this conversation. Use them. If you cannot find them, make this same call again and the text comes back in full.`;
+  }
+
+  /** run_script: the model's script makes its tool calls here, each through runOneCall. */
+  private async runScriptCall(outer: ToolCall, ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<ToolExecutionResult> {
+    const code = typeof outer.input.code === 'string' ? outer.input.code : '';
+    if (!code.trim()) return { content: 'run_script requires "code".', isError: true, recoverable: true };
+    const offered = new Set(this.resolveTools(ctx, opts).map((spec) => spec.name));
+    const changes: string[] = [];
+    let count = 0;
+    let stuck = false;
+    const outcome = await runScript({
+      code,
+      signal: opts.signal,
+      isMutating: (name) => isMutatingTool(name) || !PARALLEL_SAFE_TOOLS.has(name),
+      call: async (name, args) => {
+        if (NOT_IN_SCRIPTS.has(name)) return { ok: false, content: 'this tool cannot be called from a script; call it directly' };
+        // A tool that load_tools could add runs from a script without being loaded: only its schema was missing.
+        if (!offered.has(name) && (opts.tools?.length || !isLoadableTool(name))) return { ok: false, content: `there is no such tool here. A script can call: ${scriptTools(offered).join(', ')}` };
+        if (stuck) return { ok: false, content: 'stopped: the same call was repeated without progress' };
+        if (hasPendingSteer(ctx.runId)) return { ok: false, content: 'not run: the user sent a new instruction, shown to you next' };
+        // Without its text, create_files asks for the file in the model's next replies, which a script cannot give.
+        if (name === 'create_files' && !(Array.isArray(args.files) && args.files.every((file) => typeof (file as { content?: unknown } | null)?.content === 'string'))) {
+          return { ok: false, content: 'in a script every file needs its content; call create_files directly to write a long file' };
+        }
+        count += 1;
+        const call = prepareToolCall({ id: `${outer.id}.${count}`, name, input: args }, this.resolveTools(ctx, opts), ctx.root);
+        const done = await this.runOneCall(call, ctx, opts);
+        stuck = done.stuck;
+        if (isMutatingTool(name) && !done.result.isError) changes.push(name === 'run_command' ? `run_command ${String(args.command ?? '').slice(0, 80)}` : `${name} ${pathsOfCall(name, call.input).join(', ')}`);
+        // A command that ran and failed is an answer, not an error: the script reads its output like any other.
+        return { ok: !done.result.isError || Boolean(done.result.command), content: done.result.content };
+      },
+    });
+    const parts = [
+      outcome.error ? `Script failed: ${outcome.error}` : `Script finished (${outcome.calls} tool call${outcome.calls === 1 ? '' : 's'}).`,
+      outcome.error && changes.length ? `These calls had already run and stay in effect:\n${changes.map((item) => `- ${item}`).join('\n')}` : '',
+      outcome.logs.trim() ? `Printed:\n${outcome.logs.trimEnd()}` : '',
+      outcome.value !== undefined ? `Returned:\n${outcome.value}` : '',
+      !outcome.error && !outcome.logs.trim() && outcome.value === undefined ? 'It printed and returned nothing. Return what you need to see.' : '',
+    ].filter(Boolean);
+    return { content: clip(parts.join('\n\n')), isError: Boolean(outcome.error), recoverable: outcome.error ? true : undefined };
+  }
+
+  /**
+   * One tool call from start to finish: hooks, the repeat guard, the budget, the executor (which applies permission rules
+   * and approvals), and the bookkeeping that later gates read. A call made inside a script goes through here as well, so
+   * nothing a script does skips a check a direct call would meet.
+   */
+  private async runOneCall(
+    call: ToolCall,
+    ctx: CodeAgentContext,
+    opts: CodeAgentLoopOptions,
+    prefetched: Map<string, Promise<ToolExecutionResult>> = new Map(),
+    salvage: ReturnType<typeof salvageCutOffWrite> = null,
+  ): Promise<{ result: ToolExecutionResult; stuck: boolean }> {
+    const repeatGuard = this.repeatGuard;
+    await ctx.emit({ type: 'tool_start', toolCallId: call.id, tool: call.name, input: call.input });
+    await ctx.emitRuntime('tool.started', { tool: call.name, input: call.input });
+    const startedAt = Date.now();
+
+    const mutating = isMutatingTool(call.name);
+    let result: ToolExecutionResult;
+    let repeatBlocked = false;
+    const hookDecision = await runPreToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input });
+    if (hookDecision.block) {
+      result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
+    } else if (call.name === 'ask_clarifying_questions' && this.earlierAsks > 0 && !this.reaskTurnedBack) {
+      this.reaskTurnedBack = true;
+      result = {
+        content: 'The person already answered your earlier question; their reply is above. Do not ask again. Use what the reply settled, take the most reasonable reading of the code for anything it leaves open (the option you listed first, or the one with the most effect), go on with the work, and say what you assumed so they can correct it. Ask again only if you cannot continue at all without the answer.',
+        isError: true,
+        recoverable: true,
+      };
+    } else if (repeatGuard.check(call.name, call.input) === 'block') {
+      repeatBlocked = true;
+      result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
+    } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
+      result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
+    } else {
+      // A prefetched read is used only for the same name and input (audit M3); a shared id runs nothing (audit M4).
+      result = await (prefetched.get(callIdentity(call)) ?? this.executor.execute(call, ctx));
+      // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
+      // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
+      if (mutating) {
+        opts.budget.charge(call.name);
+        // A helper charges its parent now, so the parent's budget stops the helper before it overspends (audit M2).
+        if (!isCommandTool(call.name)) ctx.onMutationCharged?.();
+        if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
+      }
+    }
+
+    // PostToolUse: only for a call that ran. The hook cannot undo it; it can add a message to what the model reads.
+    if (!hookDecision.block && !repeatBlocked && ctx.userHooks?.hooks?.PostToolUse?.length) {
+      const after = await runPostToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input, output: result.content, isError: Boolean(result.isError) });
+      if (after.feedback) {
+        result = { ...result, content: `${result.content}\n\n[PostToolUse hook] ${after.feedback}` };
+        await ctx.emitRuntime('hook.feedback', { event: 'PostToolUse', tool: call.name, message: after.feedback });
+      }
+    }
+
+    // `npm test 2>&1 | tail -40` exits 0 whatever the tests did, because the pipe reports tail's exit code. When the output of a
+    // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
+    const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
+    if (!repeatBlocked && call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command)) {
+      if (testsFailedInOutput(result.content)) this.lastFailedCheck = { command: result.command, names: failedTestNames(result.content) };
+      else if (!result.isError) this.lastFailedCheck = null;
+    }
+    if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
+    // An existing test changed (live probe P40: the agent changed an expectation so the suite passed). The reminder comes once per
+    // test file, at the moment it happens; whether the person asked for the change is the model's to read from the request.
+    // A new test file (empty search) is not a change to an existing one.
+    if (!repeatBlocked && !result.isError && call.name === 'edit_file') {
+      const edits = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : [call.input];
+      const changedTests = [...new Set(edits
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && typeof item?.search === 'string' && item.search !== '')
+        .map((item) => String(item.path))
+        .filter((file) => isTestPath(file) && !this.testEditsNoted.has(file)))];
+      for (const file of changedTests) this.testEditsNoted.add(file);
+      if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}). If the person did not ask for that test to change, restore its original text and report which test fails and why instead: the person decides which expectation is right.]` };
+    }
+    // A new source file the request did not name, when the request named where the change goes (live probe P06): the prompt says so, and
+    // this is the reminder at the moment it happens.
+    if (!repeatBlocked && !result.isError && (call.name === 'edit_file' || call.name === 'create_files')) {
+      const items: Array<Record<string, unknown> | null> = Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown> | null>) : Array.isArray(call.input.files) ? (call.input.files as Array<Record<string, unknown> | null>) : [call.input];
+      const created = items
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && (call.name === 'create_files' || (typeof item?.search === 'string' && item.search === '')))
+        .map((item) => String(item.path));
+      const surprising = unnamedNewFiles(opts.task || '', created);
+      if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
+    }
+    if (!repeatBlocked && !result.isError && !maskedFailure) {
+      if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
+      else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
+        this.evidence.noteValidationPassed();
+        // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run
+        // validation covers run_validation_matrix, and a script run by path is not a check.
+        if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) (ctx.passedChecks ??= []).push(result.command);
+      }
+    }
+    // A blocked call did not run: recording its message would reset the streak it is blocking.
+    const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
+    if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
+    const stuck = repeatGuard.stuck;
+
+    if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };
+    if (!repeatBlocked) this.refused.note(call, result);
+    const heldFailure = updateRecoverableToolFailures(ctx, call.name, result);
+    if (result.isError && result.recoverable && (heldFailure || !(result.command || call.name === 'run_validation_matrix'))) {
+      // Only a check is a validation: a failed `ls` or `git` command was announced as "Validation failed".
+      const validationLike = call.name === 'run_validation_matrix' || Boolean(result.command && isRecognisedCheckCommand(result.command));
+      await ctx.emit({
+        type: 'agent_status',
+        status: {
+          id: `status:${ctx.runId}:recoverable:${call.id}`,
+          title: validationLike ? 'Validation failed; replanning automatically' : 'Replanning automatically',
+          phase: 'model_turn',
+          status: 'warning',
+          createdAt: Date.now(),
+        },
+      });
+    }
+    await ctx.emit({
+      type: 'tool_result',
+      toolCallId: call.id,
+      tool: call.name,
+      output: result.content,
+      durationMs: Date.now() - startedAt,
+      error: result.isError && !result.recoverable ? result.content : undefined,
+      recoverable: result.isError && result.recoverable ? true : undefined,
+    });
+    await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
+    return { result, stuck };
   }
 
   /**

@@ -345,3 +345,18 @@ describe('run failure notices', () => {
   });
 });
 
+describe('applied change cards', () => {
+  it('count the lines that really changed', () => {
+    const before = Array.from({ length: 40 }, (_, i) => `line ${i}`);
+    const after = [...before];
+    after[2] = 'changed';
+    after.splice(30, 1, 'x', 'y', 'z');
+    const items = buildAgentTimeline({ session: { ...createSession(), patchHistory: [] }, pendingDiffs: [], appliedDiffs: [
+      { filePath: 'src/a.ts', beforeContent: before.join('\n'), afterContent: after.join('\n'), acceptedAt: 1 },
+      { filePath: 'src/new.ts', beforeContent: '', afterContent: 'one\ntwo', acceptedAt: 2 },
+    ] });
+    const cards = JSON.stringify(items);
+    expect(cards).toMatch(/"filePath":"src\/a.ts"[^}]*"added":4,"removed":2,"hunks":2/);
+    expect(cards).toMatch(/"filePath":"src\/new.ts"[^}]*"added":2,"removed":0,"hunks":1/);
+  });
+});

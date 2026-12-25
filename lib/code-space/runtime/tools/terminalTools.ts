@@ -312,6 +312,8 @@ export async function runCommand(
       .then((result) => {
         jobResults.set(job.jobId, result);
         completeJob(job.jobId);
+        // The model is told at its next turn, so it need not ask again and again whether the job is done.
+        (ctx.finishedJobs ??= []).push({ jobId: job.jobId, command: line, exitCode: result.exitCode ?? null });
         jobControllers.delete(job.jobId);
         ctx.signal?.removeEventListener('abort', stop);
       });
@@ -455,7 +457,7 @@ const jobResults = new Map<string, TerminalRunResult>();
 const jobReadOffsets = new Map<string, number>();
 
 /** New output from a background job since the last read, plus whether it is still running. */
-export async function jobOutput(_host: ToolHost, call: ToolCall): Promise<ToolExecutionResult> {
+export async function jobOutput(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const jobId = str(call.input.jobId) || str(call.input.id);
   const job = getBackgroundJob(jobId);
   if (!job) return { content: `No background job "${jobId}". Jobs started with run_command background:true return their id.`, isError: true, recoverable: true };
@@ -475,6 +477,7 @@ export async function jobOutput(_host: ToolHost, call: ToolCall): Promise<ToolEx
       return { content: `Invalid filter regex: ${filter}`, isError: true, recoverable: true };
     }
   }
+  if (job.done && ctx.finishedJobs) ctx.finishedJobs = ctx.finishedJobs.filter((item) => item.jobId !== jobId);
   const result = jobResults.get(jobId);
   // A job the server lost on restart has no exit code; saying so keeps the agent from reading it as a result (audit E2).
   const state = !job.done ? 'running' : job.lost ? 'lost (the server restarted before it finished)' : `finished (${result?.timedOut ? 'timed out' : `exit code ${result?.exitCode ?? 'unknown'}`})`;

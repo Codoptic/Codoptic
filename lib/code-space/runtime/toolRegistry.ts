@@ -110,8 +110,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
       name: 'read_file',
       description: 'Read a text file from the active workspace. Agents must read a file before proposing changes to it.',
       inputSchema: objectSchema(
-        { path: { type: 'string' }, startLine: { type: 'number' }, endLine: { type: 'number' }, limit: { type: 'number' }, startCell: { type: 'number' }, endCell: { type: 'number' }, pages: { type: 'string' } },
-        ['path'],
+        { path: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, startLine: { type: 'number' }, endLine: { type: 'number' }, limit: { type: 'number' }, startCell: { type: 'number' }, endCell: { type: 'number' }, pages: { type: 'string' } },
       ),
       riskLevel: 'safe',
       permission: 'auto',
@@ -403,6 +402,16 @@ export function createDefaultToolRegistry(): ToolRegistry {
       permission: 'approval_required',
       timeoutMs: 120_000,
       logPolicy: 'redacted',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'run_script',
+      description: 'Run a short JavaScript script that makes several tool calls and returns only what matters.',
+      inputSchema: objectSchema({ code: { type: 'string' }, description: { type: 'string' } }, ['code']),
+      // The script reaches nothing by itself: every call it makes asks for its own permission.
+      riskLevel: 'safe',
+      permission: 'auto',
     }),
   );
   registry.register(
