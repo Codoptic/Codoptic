@@ -1,0 +1,57 @@
+import type { PaletteCommand } from '@/components/command-palette/CommandPaletteProvider';
+import type { Mode } from '@/lib/state/store';
+import { MODES } from './ModeToggle';
+
+export interface EditorPaletteActions {
+  isEditorVisible: boolean;
+  isInspectorVisible: boolean;
+  onToggleEditor: () => void;
+  onToggleInspector: () => void;
+  onFitView: () => void;
+  onResetLayout: () => void;
+  onExportPng: () => void;
+  onExportSvg: () => void;
+  onCopyPng: () => void;
+}
+
+/**
+ * Shell-level actions: the pages in the side rail, the theme switch, and, on the diagram page, the diagram actions
+ * that the top bar shows. Only actions that can run on this page are listed; the rest are left out.
+ */
+export function shellPaletteCommands(input: {
+  mode: Mode;
+  theme: 'light' | 'dark';
+  go: (mode: Mode) => void;
+  toggleTheme: () => void;
+  editor: EditorPaletteActions | null;
+}): PaletteCommand[] {
+  const commands: PaletteCommand[] = MODES.map((entry) => ({
+    id: `page:${entry.id}`,
+    title: `Go to ${entry.hint.split(':')[0]}`,
+    group: 'Pages',
+    keywords: [entry.label, entry.hint],
+    disabledReason: input.mode === entry.id ? 'You are on this page' : undefined,
+    run: () => input.go(entry.id),
+  }));
+  const next = input.theme === 'light' ? 'dark' : 'light';
+  commands.push({
+    id: 'theme:toggle',
+    title: `Switch to the ${next} theme`,
+    group: 'Appearance',
+    keywords: ['theme', 'colour', 'color', 'light', 'dark', 'mode'],
+    run: input.toggleTheme,
+  });
+  const editor = input.editor;
+  if (input.mode === 'editor' && editor) {
+    commands.push(
+      { id: 'diagram:toggle-editor', title: editor.isEditorVisible ? 'Hide the code editor' : 'Show the code editor', group: 'Diagram', keywords: ['dsl', 'text', 'panel'], run: editor.onToggleEditor },
+      { id: 'diagram:toggle-inspector', title: editor.isInspectorVisible ? 'Hide the inspector' : 'Show the inspector', group: 'Diagram', keywords: ['node', 'properties', 'panel'], run: editor.onToggleInspector },
+      { id: 'diagram:fit-view', title: 'Fit the diagram to the window', group: 'Diagram', keywords: ['zoom', 'view', 'center'], run: editor.onFitView },
+      { id: 'diagram:reset-layout', title: 'Reset the diagram layout', group: 'Diagram', keywords: ['layout', 'positions', 'reset', 'auto'], run: editor.onResetLayout },
+      { id: 'diagram:export-png', title: 'Download the diagram as PNG', group: 'Diagram', keywords: ['export', 'image', 'save', 'picture'], run: editor.onExportPng },
+      { id: 'diagram:export-svg', title: 'Download the diagram as SVG', group: 'Diagram', keywords: ['export', 'vector', 'save'], run: editor.onExportSvg },
+      { id: 'diagram:copy-png', title: 'Copy the diagram as PNG', group: 'Diagram', keywords: ['clipboard', 'image', 'picture'], run: editor.onCopyPng },
+    );
+  }
+  return commands;
+}

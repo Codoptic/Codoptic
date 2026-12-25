@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import { ArrowRight, Bot, Code2, Layers3, PenTool, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { ModeToggle } from '@/components/shell/ModeToggle';
+import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
+import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
+import { CommandBar } from '@/components/command-palette/CommandBar';
+import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { TopBar } from '@/components/shell/TopBar';
 import { RunBoard } from '@/components/runs/RunBoard';
 import { MonacoPanel } from '@/components/editor/MonacoPanel';
@@ -104,6 +108,9 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
   const mode = useDiagramStore((s) => s.mode);
   const theme = useDiagramStore((s) => s.theme);
   const setMode = useDiagramStore((s) => s.setMode);
+  const setTheme = useDiagramStore((s) => s.setTheme);
+  const router = useRouter();
+  const pathname = usePathname();
   const setDsl = useDiagramStore((s) => s.setDsl);
   const clearOverrides = useDiagramStore((s) => s.clearOverrides);
   const hydrateUiPreferences = useDiagramStore((s) => s.hydrateUiPreferences);
@@ -352,11 +359,40 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
     [showEditorPanel, showInspectorPanel],
   );
 
+  // The palette reads this source when it opens, so the actions always match the page as it is then.
+  useRegisterPaletteCommands(() =>
+    shellPaletteCommands({
+      mode,
+      theme,
+      go: (target) => {
+        setMode(target);
+        const href = MODE_ROUTES[target];
+        if (pathname !== href) router.push(href);
+      },
+      toggleTheme: () => setTheme(theme === 'light' ? 'dark' : 'light'),
+      editor:
+        mode === 'editor'
+          ? {
+              isEditorVisible: showEditorPanel,
+              isInspectorVisible: showInspectorPanel,
+              onToggleEditor,
+              onToggleInspector,
+              onFitView,
+              onResetLayout,
+              onExportPng: () => void onExportPng(),
+              onExportSvg,
+              onCopyPng: () => void onCopyPng(),
+            }
+          : null,
+    }),
+  );
+
   // Motivation vs Logic: the shell owns product-level theming and fixed workspace regions so editor, canvas, and inspector read as one enterprise workbench while the canvas remains layout-contained.
   return (
     <div data-theme={theme} className="flex h-screen overflow-hidden bg-ink-950 text-ink-100">
       <ModeToggle />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <CommandBar />
       {mode === 'editor' && <TopBar
         onExportPng={onExportPng}
         onExportSvg={onExportSvg}
@@ -425,6 +461,16 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
 export default function Page() {
   const [activeStoryIndex, setActiveStoryIndex] = useState(0);
   const activeStory = LANDING_STORY[activeStoryIndex] ?? DEFAULT_LANDING_STORY;
+  const router = useRouter();
+  useRegisterPaletteCommands(() =>
+    FEATURE_ROUTES.map((route) => ({
+      id: `feature:${route.href}`,
+      title: `Open ${route.title}`,
+      group: 'Pages',
+      keywords: [route.description],
+      run: () => router.push(route.href),
+    })),
+  );
 
   useEffect(() => {
     const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-story-step]'));

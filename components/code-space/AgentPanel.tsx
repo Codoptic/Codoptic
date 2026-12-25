@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { Bot, Check, ChevronRight, Copy, Download, Edit3, ExternalLink, FileCode2, Layers3, Loader2, Settings, Share2, Sparkles, Zap } from 'lucide-react';
+import { Bot, Check, ChevronRight, Copy, Download, Edit3, ExternalLink, FileCode2, GitBranch, Layers3, Loader2, Settings, Share2, Sparkles, Zap } from 'lucide-react';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import { TokenUsageSpinbar } from './TokenUsageSpinbar';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -46,6 +46,9 @@ import { useDiagramStore } from '@/lib/state/store';
 import { parseReviewCommand, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
 import { startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
+import { planBranch } from './workspace/branchConversation';
+import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
+import { BranchBanner } from './BranchBanner';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
@@ -99,6 +102,8 @@ interface AgentPanelProps {
   reattached?: boolean;
   onClarifyingAnswersChange?: React.Dispatch<SetStateAction<Record<string, string[]>>>;
   onEditPrompt: (messageId: string) => void;
+  /** Start a new conversation from this message (see planBranch for which messages allow it). */
+  onBranchFromMessage?: (messageId: string) => void;
   onCancelRun: () => void;
   /** Try again after the connection to a still-running task was lost. */
   onReconnect?: () => void;
@@ -119,6 +124,28 @@ interface AgentPanelProps {
   filePaths?: string[];
   /** The open project's root, used to load its custom slash commands for the picker. */
   projectRootPath?: string;
+}
+
+/**
+ * "Branch from here" for one message. When the message cannot start a branch, the button is disabled and its
+ * tooltip says why, so the person is not left guessing.
+ */
+function BranchButton({ session, messageId, onBranch }: { session: CodeSpaceAgentSession; messageId: string; onBranch: (messageId: string) => void }) {
+  const plan = planBranch(session, messageId);
+  const reason = plan.ok ? undefined : plan.reason;
+  return (
+    <button
+      type="button"
+      onClick={() => onBranch(messageId)}
+      disabled={!plan.ok}
+      title={reason ?? 'Start a new conversation with everything up to this message. Project files are not changed.'}
+      aria-label={reason ? `Branch from here unavailable: ${reason}` : 'Branch from here'}
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-200 disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      <GitBranch size={11} aria-hidden="true" />
+      Branch from here
+    </button>
+  );
 }
 
 function renderMessageText(message: CodeSpaceMessage) {
@@ -417,6 +444,7 @@ export function AgentPanel({
   reattached = false,
   onClarifyingAnswersChange,
   onEditPrompt,
+  onBranchFromMessage,
   onCancelRun,
   onReconnect,
   onAcceptDiff,
@@ -446,6 +474,19 @@ export function AgentPanel({
   const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : [];
   // Shown once the list has loaded: with matches, or (for a bare "/") to say there are none and why.
   const slashLoaded = slashCatalog !== null && slashCatalog.rootPath === projectRootPath;
+  // Palette: each slash command the picker offers can be used from the palette too (it fills the prompt, as the picker does).
+  useRegisterPaletteCommands(() =>
+    slashCommands.map((command) => ({
+      id: `code:slash:${command.name}`,
+      title: `Use slash command /${command.name}`,
+      group: 'Slash commands',
+      keywords: ['slash', 'command', command.description],
+      run: () => {
+        setPrompt(`/${command.name} `);
+        setPromptMentions([]);
+      },
+    })),
+  );
   const showSlashPicker =
     slashText !== null && dismissedSlashPrompt !== prompt && slashLoaded && (filterCommands(slashCommands, slashText).length > 0 || slashText === '');
 
@@ -662,13 +703,16 @@ export function AgentPanel({
               <Edit3 size={11} />
               Edit
             </button>
+            {onBranchFromMessage && session && (
+              <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />
+            )}
           </div>
         </div>
       );
     }
 
     if (item.kind === 'assistant_text') {
-      return (
+      const text = (
         <MarkdownRenderer
           key={item.id}
           markdown={item.content}
@@ -676,6 +720,16 @@ export function AgentPanel({
           contentClassName="break-words font-sans text-[13px] font-normal leading-5 [&>*+*]:mt-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
           componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
         />
+      );
+      // Only the last reply of a turn can start a branch; the button appears for that one alone.
+      if (!onBranchFromMessage || !session || !item.messageId || !planBranch(session, item.messageId).ok) return text;
+      return (
+        <div key={item.id} className="group">
+          {text}
+          <div className="mt-1 flex items-center gap-1 px-1 opacity-70 transition-opacity group-hover:opacity-100">
+            <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />
+          </div>
+        </div>
       );
     }
 
@@ -895,6 +949,13 @@ export function AgentPanel({
             <p className="mt-6 text-center text-[13px] text-ink-400">Describe a task to get started</p>
           ) : (
             <div className="min-w-0 space-y-3">
+              {session?.forkedFrom && (
+                <BranchBanner
+                  forkedFrom={session.forkedFrom}
+                  originAvailable={sessions.some((item) => item.id === session.forkedFrom?.sessionId)}
+                  onOpenOrigin={() => session.forkedFrom && onSelectSession(session.forkedFrom.sessionId)}
+                />
+              )}
               {agentTimeline.map(renderTimelineItem)}
               <PlanLink
                 filePath={session?.planMarkdown?.filePath}
