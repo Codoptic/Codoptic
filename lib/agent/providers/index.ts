@@ -31,6 +31,7 @@ import type {
   ChatWithToolsStreamEvent,
 } from './types';
 import { defaultIsRetryable, MODEL_CALL_ATTEMPTS, RetryBudget, withRetry, type RetryError } from './retry';
+import { describeTurn, recordTurn, replayTurn, turnTransport } from './cassette';
 
 export {
   OPENAI_MODELS,
@@ -229,18 +230,53 @@ export async function chatTurnWithTools(
   return names.decodeTurn(turn);
 }
 
+type StreamTurnOptions = {
+  signal?: AbortSignal;
+  onRetry?: RetryListener;
+  toolChoice?: 'auto' | 'none' | 'required';
+  maxTokens?: number;
+  /** See ChatWithToolsParams.thinking. */
+  thinking?: 'off';
+};
+
+let liveTurnForTests: ((session: ProviderSession, messages: ChatMessage[], tools: ToolSpec[], opts: StreamTurnOptions) => AsyncGenerator<ChatWithToolsStreamEvent>) | null = null;
+
+/** Test code only: replaces the network call under record and replay. Pass null to restore it. */
+export function setLiveTurnForTests(
+  fn: ((session: ProviderSession, messages: ChatMessage[], tools: ToolSpec[], opts: StreamTurnOptions) => AsyncGenerator<ChatWithToolsStreamEvent>) | null,
+): void {
+  liveTurnForTests = fn;
+}
+
+/**
+ * One streamed model turn. Off by default; CODOPTIC_RECORD_DIR records each turn to a cassette and
+ * CODOPTIC_REPLAY_FILE answers turns from one without network (see cassette.ts).
+ */
 export async function* chatTurnWithToolsStream(
   session: ProviderSession,
   messages: ChatMessage[],
   tools: ToolSpec[],
-  opts: {
-    signal?: AbortSignal;
-    onRetry?: RetryListener;
-    toolChoice?: 'auto' | 'none' | 'required';
-    maxTokens?: number;
-    /** See ChatWithToolsParams.thinking. */
-    thinking?: 'off';
-  } = {},
+  opts: StreamTurnOptions = {},
+): AsyncGenerator<ChatWithToolsStreamEvent> {
+  const live = liveTurnForTests ?? liveChatTurnWithToolsStream;
+  const transport = turnTransport();
+  if (transport.kind === 'live') {
+    yield* live(session, messages, tools, opts);
+    return;
+  }
+  const described = describeTurn({ model: session.model, messages, tools, toolChoice: opts.toolChoice, thinking: opts.thinking });
+  if (transport.kind === 'replay') {
+    yield* replayTurn(transport.replayer.take(described));
+    return;
+  }
+  yield* recordTurn(transport.file, described, live(session, messages, tools, opts));
+}
+
+async function* liveChatTurnWithToolsStream(
+  session: ProviderSession,
+  messages: ChatMessage[],
+  tools: ToolSpec[],
+  opts: StreamTurnOptions,
 ): AsyncGenerator<ChatWithToolsStreamEvent> {
   const provider = makeProvider(session.id, {
     apiKey: session.apiKey,
