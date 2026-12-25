@@ -1,15 +1,22 @@
 import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { processShared } from '@/lib/processShared';
+import { alertsFolder } from './settings';
 
 /**
  * Answers sent back by email or from ntfy. Each alert that can be answered carries its own code, made for one request of one run. A
- * code works once, for 24 hours, and lives in memory only: after a restart the request it answers is gone too.
+ * code works once, for 24 hours. A code for a live run is kept in memory only, because a restart ends the run and its request.
+ * A code for a question or a follow-up is also kept on disk, since the conversation it goes on from is still there afterwards.
  */
 export const REPLY_CODE_MS = 24 * 60 * 60_000;
 export const REPLY_MARKER = 'Reply above this line';
 /** Marks Codoptic's own mail, so an alert that lands in the same mailbox is never read as an answer. */
 export const ALERT_HEADER = 'X-Codoptic-Alert';
 const MAX_OPEN = 200;
+const codesFile = () => path.join(alertsFolder(), 'replies.json');
 
 export interface ReplyTarget {
   /** run: a live run. question: a run that ended on a question. followUp: a finished run its conversation can go on from. */
@@ -39,11 +46,48 @@ export function openReplyCode(target: Omit<ReplyTarget, 'expiresAt'>, now = Date
   while (open.size >= MAX_OPEN) open.delete(open.keys().next().value as string);
   const code = newCode();
   open.set(code, { ...target, expiresAt: now + REPLY_CODE_MS });
+  keep();
   return code;
 }
 
 function dropExpired(now: number): void {
   for (const [code, target] of open) if (target.expiresAt <= now) open.delete(code);
+}
+
+const kept = processShared('alerts.keptCodes', () => ({ written: '[]', saving: Promise.resolve() }));
+const outlivesRestart = (target: ReplyTarget) => target.kind === 'question' || target.kind === 'followUp';
+
+/** Writes the codes that outlive a restart, when they have changed. The file sits with the alert secrets, which the agent may not read. */
+function keep(): void {
+  const next = JSON.stringify([...open].filter(([, target]) => outlivesRestart(target)));
+  if (next === kept.written) return;
+  kept.written = next;
+  const file = codesFile();
+  kept.saving = kept.saving
+    .then(async () => {
+      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await writeFileAtomic(file, next, 0o600);
+    })
+    .catch((error: unknown) => console.error('[alerts] reply codes were not saved', error instanceof Error ? error.message : error));
+}
+
+/** Resolves when every change so far is on disk. */
+export const replyCodesSaved = (): Promise<void> => kept.saving;
+
+const KeptSchema = z.array(z.tuple([z.string(), z.object({ kind: z.enum(['question', 'followUp']), runId: z.string(), sessionId: z.string().optional(), questionId: z.string().optional(), waiting: z.boolean().optional(), expiresAt: z.number() })]));
+
+/** At start: takes back the codes the last process left. Returns how many can still be answered. */
+export async function restoreReplyCodes(now = Date.now()): Promise<number> {
+  const text = await fs.readFile(codesFile(), 'utf8').catch(() => '[]');
+  let found: z.infer<typeof KeptSchema> = [];
+  try {
+    found = KeptSchema.parse(JSON.parse(text));
+  } catch {
+    // A damaged file only means those questions are answered in the app.
+  }
+  for (const [code, target] of found) if (target.expiresAt > now && !open.has(code)) open.set(code, target);
+  keep();
+  return open.size;
 }
 
 /** What words sent without a code answer: the only thing waiting, else the newest alert when nothing waits. Null when unclear. */
@@ -58,6 +102,7 @@ export function soleReplyCode(now = Date.now()): string | null {
 /** Closes every code of a run: it moved on, or the person answered at the desk. */
 export function dropReplyCodes(match: (target: ReplyTarget) => boolean): void {
   for (const [code, target] of open) if (match(target)) open.delete(code);
+  keep();
 }
 
 export function openReplyCodes(now = Date.now()): string[] {
@@ -76,11 +121,14 @@ export function takeReplyCode(code: string, now = Date.now()): ReplyTarget | nul
   dropExpired(now);
   const target = open.get(code) ?? null;
   open.delete(code);
+  keep();
   return target;
 }
 
+/** For tests: forgets the codes in memory, as a restart does. The file stays. */
 export function resetReplyCodes(): void {
   open.clear();
+  kept.written = '[]';
 }
 
 export interface IncomingMail {

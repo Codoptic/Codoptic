@@ -119,6 +119,33 @@ const startRun: StartRun = async (request, emit) => {
  * Starts the session's next run with these words, or with the saved answers when there are none. Taken once: the record is
  * removed first, and put back only when the run did not start.
  */
+/** A run started from a phone or by email. An open page reads these, so its conversation shows what was said and follows the run. */
+export interface AwayRun {
+  sessionId: string;
+  /** The run it goes on from: a page takes it only when that is the newest run it knows. */
+  fromRunId: string;
+  runId: string;
+  text: string;
+  startedAt: number;
+}
+
+const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number() }));
+const AWAY_KEPT = 100;
+const awayFile = () => path.join(folder(), '_away.json');
+
+async function noteAwayRun(run: AwayRun): Promise<void> {
+  await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
+  await withFileLock(awayFile(), async () => writeFileAtomic(awayFile(), JSON.stringify([...(await listAwayRuns()), run].slice(-AWAY_KEPT)), 0o600));
+}
+
+export async function listAwayRuns(): Promise<AwayRun[]> {
+  try {
+    return AwayRunSchema.parse(JSON.parse(await fs.readFile(awayFile(), 'utf8')));
+  } catch {
+    return [];
+  }
+}
+
 export async function continueSession(sessionId: string, runId: string, text?: string, start: StartRun = startRun): Promise<ContinueResult> {
   const file = fileFor(sessionId);
   const record = await withFileLock(file, async () => {
@@ -148,6 +175,7 @@ export async function continueSession(sessionId: string, runId: string, text?: s
     const emit = (event: AgentSSEEvent) => {
       if (!started && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
         started = event.event.runId;
+        void noteAwayRun({ sessionId, fromRunId: runId, runId: started, text: content, startedAt: Date.now() }).catch(() => undefined);
         trackRun(started, { projectName: record.request.projectName, headless: false });
         resolve({ ok: true, runId: started });
       } else if (!started && event.type === 'agent_error') refused = event.message;

@@ -13,14 +13,14 @@ import { extractBuildPlanPath, type CodeSpacePromptOptions } from '@/lib/code-sp
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { appendCapped } from '@/lib/code-space/client/boundedBuffer';
 import type { StreamConnectionState } from '@/lib/code-space/client/streamReconnect';
-import { editQueuedMessageRequest, fetchGoal, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
+import { editQueuedMessageRequest, fetchAwayRuns, fetchGoal, removeQueuedMessageRequest, restoreCheckpointForRun, runStreamUrl, sendCancelRequest, sendSteerRequest, type RequestOutcome } from '@/lib/code-space/client/runRequests';
 import { buildAgentRuntimeHistory } from '../agentRuntimeHistory';
 import { confirmPatchHistory } from '../agentRunFeed';
 import type { CodeSpacePendingDiff } from '../diffHunks';
 import { handleValidationEvent, createRunEventState, type AgentEventDeps } from './agentEvents';
 import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
 import { applyRunInterrupted } from './agentEvents';
-import { latestRunId, selectLostGoalSessions, selectOrphanedInFlightSessions, selectReattachCandidates } from './reattach';
+import { latestRunId, selectAwayRuns, selectLostGoalSessions, selectOrphanedInFlightSessions, selectReattachCandidates, withAwayRun } from './reattach';
 import { BUILD_RUN_WATCHDOG_MS, nowId, readAgentErrorResponse } from './helpers';
 import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
 import type { SessionStore } from './useSessionStore';
@@ -30,6 +30,8 @@ import type { RuntimeScaleProfile } from '../AgentPanel';
 
 /** How often to ask for a goal's new run while the server is coming back. */
 const GOAL_FOLLOW_MS = 10_000;
+/** How often a page someone is looking at asks whether an answer from a phone or by email started a run. */
+const AWAY_FOLLOW_MS = 15_000;
 
 
 export interface UseAgentRunParams {
@@ -573,6 +575,29 @@ export function useAgentRun(params: UseAgentRunParams) {
     const timer = setInterval(() => void followRestartedGoals(), GOAL_FOLLOW_MS);
     return () => clearInterval(timer);
   }, [goalLost, followRestartedGoals]);
+
+  /** An answer sent from a phone or by email starts a run this page did not. Show what was said, and follow it. */
+  useEffect(() => {
+    const look = async () => {
+      const { sessionsRef, patchSession } = paramsRef.current.sessionStore;
+      if (document.visibilityState === 'hidden' || !sessionsRef.current.length) return;
+      const away = await fetchAwayRuns();
+      const found = selectAwayRuns(sessionsRef.current, away).filter(({ session }) => runningSessionIdRef.current !== session.id);
+      for (const { session, run } of found) {
+        reattachAttemptedRef.current.delete(session.id);
+        patchSession(session.id, (current) => (latestRunId(current) === run.fromRunId ? withAwayRun(current, run) : current));
+      }
+      if (found.length) reattachInFlightSessions();
+    };
+    void look();
+    const timer = setInterval(() => void look(), AWAY_FOLLOW_MS);
+    const onVisible = () => void look();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [reattachInFlightSessions]);
 
   // A session deleted while its run was being followed must not keep a stream open.
   const sessionsForGuard = params.sessions;

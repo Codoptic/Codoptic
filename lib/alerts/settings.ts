@@ -71,13 +71,13 @@ const TopicSchema = z.string().max(64).regex(/^[A-Za-z0-9_-]*$/);
 const SecretsSchema = z.object({ smtpPassword: z.string().max(500).optional(), ntfyToken: z.string().max(500).optional(), ntfyTopic: TopicSchema.optional(), ntfyReplyTopic: TopicSchema.optional() });
 export type AlertSecrets = z.infer<typeof SecretsSchema>;
 
-function folder(): string {
+export function alertsFolder(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'alerts');
 }
 
 async function readJson(name: string): Promise<unknown> {
   try {
-    return JSON.parse(await fs.readFile(path.join(folder(), name), 'utf8'));
+    return JSON.parse(await fs.readFile(path.join(alertsFolder(), name), 'utf8'));
   } catch {
     return {};
   }
@@ -116,9 +116,9 @@ export async function saveAlertSettings(next: AlertSettings, secrets: AlertSecre
   if (!merged.ntfyReplyTopic || before.ntfy.topic !== next.ntfy.topic) merged.ntfyReplyTopic = newReplyTopic();
   merged.ntfyTopic = next.ntfy.topic;
   next = { ...next, ntfy: { ...next.ntfy, topic: '' } };
-  await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
-  await writeFileAtomic(path.join(folder(), 'secrets.json'), JSON.stringify(merged), 0o600);
-  await writeFileAtomic(path.join(folder(), 'settings.json'), `${JSON.stringify(next, null, 2)}\n`, 0o600);
+  await fs.mkdir(alertsFolder(), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(path.join(alertsFolder(), 'secrets.json'), JSON.stringify(merged), 0o600);
+  await writeFileAtomic(path.join(alertsFolder(), 'settings.json'), `${JSON.stringify(next, null, 2)}\n`, 0o600);
 }
 
 export interface MailAccount {

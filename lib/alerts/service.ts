@@ -13,7 +13,7 @@ import { notifyMac, sendEmail, sendNtfy } from './channels';
 import { mailMessage, ntfyMessage, questionMessage, type AlertMessage } from './message';
 import { NtfyReplies } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
-import { dropReplyCodes, openReplyCode, openReplyCodes, peekReplyCode, readAction, soleReplyCode, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
+import { dropReplyCodes, openReplyCode, openReplyCodes, peekReplyCode, readAction, restoreReplyCodes, soleReplyCode, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
 import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
@@ -63,6 +63,11 @@ export function startAlerts(): void {
   if (state.started) return;
   state.started = true;
   onRunSignal((signal) => void onSignal(signal).catch(report));
+}
+
+/** After a restart: questions asked before it can still be answered from a phone or by email. */
+export async function resumeAnswers(): Promise<void> {
+  if (await restoreReplyCodes()) listen();
 }
 
 function report(error: unknown): void {

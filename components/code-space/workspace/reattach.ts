@@ -1,3 +1,4 @@
+import type { AwayRun } from '@/lib/code-space/client/runRequests';
 import type { CodeSpaceAgentSession } from '@/lib/code-space/core';
 import { IN_FLIGHT_SESSION_STATUSES } from './agentEvents';
 
@@ -65,4 +66,34 @@ export function selectOrphanedInFlightSessions(sessions: CodeSpaceAgentSession[]
 /** Sessions whose goal was still being worked on when their run was lost: the server starts it again under a new run id. */
 export function selectLostGoalSessions(sessions: CodeSpaceAgentSession[]): CodeSpaceAgentSession[] {
   return sessions.filter((session) => !session.archived && session.status === 'interrupted' && session.runInfo?.goal?.status === 'active');
+}
+
+/** The next run each settled conversation went on to from a phone or by email. One at a time, so every answer shows in order. */
+export function selectAwayRuns(sessions: CodeSpaceAgentSession[], away: AwayRun[]): Array<{ session: CodeSpaceAgentSession; run: AwayRun }> {
+  return sessions.flatMap((session) => {
+    if (session.archived || isInFlightSession(session)) return [];
+    const latest = latestRunId(session);
+    const run = away.find((item) => item.sessionId === session.id && item.fromRunId === latest);
+    return run ? [{ session, run }] : [];
+  });
+}
+
+/** The conversation with what the person sent from away added, following the run it started. */
+export function withAwayRun(session: CodeSpaceAgentSession, run: AwayRun): CodeSpaceAgentSession {
+  return {
+    ...session,
+    status: 'running',
+    messages: [...session.messages, { id: `away-${run.runId}`, role: 'user', content: run.text, createdAt: run.startedAt, metadata: { runId: run.runId } }],
+    toolCallCount: 0,
+    clarifyingQuestions: [],
+    clarifyingQuestionAnswers: {},
+    runFeed: [],
+    coverageLedger: undefined,
+    runInfo: undefined,
+    connectionLost: undefined,
+    runtimePhase: undefined,
+    followRunId: run.runId,
+    runCursor: { runId: run.runId, sequence: 0 },
+    updatedAt: Date.now(),
+  };
 }

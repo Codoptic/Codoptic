@@ -143,6 +143,25 @@ export async function fetchActiveRuns(fetcher: Fetcher = fetchWithTimeout): Prom
   return Array.isArray(payload.runs) ? payload.runs : [];
 }
 
+export interface AwayRun {
+  sessionId: string;
+  fromRunId: string;
+  runId: string;
+  text: string;
+  startedAt: number;
+}
+
+/** Runs started from a phone or by email. Empty when the server cannot be reached: the page asks again later. */
+export async function fetchAwayRuns(fetcher: Fetcher = fetchWithTimeout): Promise<AwayRun[]> {
+  try {
+    const response = await fetcher('/api/code-space/runs/away', { timeoutMs: 10_000 });
+    const body = response.ok ? ((await response.json()) as { runs?: AwayRun[] }) : null;
+    return Array.isArray(body?.runs) ? body.runs : [];
+  } catch {
+    return [];
+  }
+}
+
 /** The session's goal as the server has it, or null when there is none or the server cannot be reached. */
 export async function fetchGoal(sessionId: string, fetcher: Fetcher = fetchWithTimeout): Promise<RunGoal | null> {
   try {

@@ -19,8 +19,9 @@ export async function register(): Promise<void> {
   restoreParkedApprovals();
   restoreBackgroundJobs();
   // Before anything below can start a run, so its first question is heard.
-  const { startAlerts } = await import('@/lib/alerts/service');
+  const { resumeAnswers, startAlerts } = await import('@/lib/alerts/service');
   startAlerts();
+  await resumeAnswers().catch((error: unknown) => console.error('[alerts] waiting answers were not restored', error));
   // Goals the previous process was working on go on by themselves.
   const { resumeGoals } = await import('@/lib/code-space/runtime/goalResume');
   await resumeGoals(startedBefore).catch((error: unknown) => console.error('[goal] resume failed', error));

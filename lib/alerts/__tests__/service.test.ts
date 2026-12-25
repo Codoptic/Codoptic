@@ -25,11 +25,11 @@ import { clearRunAbort, registerRunAbort } from '@/lib/code-space/runtime/runAbo
 import { RunRecorder, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { sendRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { clearSteerQueue, peekSteerQueue } from '@/lib/code-space/runtime/steerQueue';
-import { openReplyCode, openReplyCodes, resetReplyCodes, soleReplyCode } from '../replies';
+import { openReplyCode, openReplyCodes, replyCodesSaved, resetReplyCodes, restoreReplyCodes, soleReplyCode } from '../replies';
 import { STUCK_MS, alertFor, applyReply, composeAlert, startAlerts } from '../service';
 import { mailMessage, ntfyMessage } from '../message';
 import { parseNtfyReply, NtfyReplies } from '../ntfyReplies';
-import { readContinuation, saveContinuation, continueSession } from '@/lib/code-space/runtime/sessionContinuation';
+import { continueSession, listAwayRuns, readContinuation, saveContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/run/schemas';
 import { AlertSettingsSchema, alertSettingsView, mailAccount, readAlertSecrets, readAlertSettings, saveAlertSettings } from '../settings';
 
@@ -200,6 +200,22 @@ describe('sending', () => {
     await saveContinuation('r2', request);
     expect(await continueSession('s', 'r1', 'late')).toMatchObject({ ok: false, reason: 'gone' });
     expect(started).toHaveLength(1);
+  });
+
+  it('still takes an answer after a restart, but never an approval, and tells the page which run it started', async () => {
+    const request = AgentRuntimeRequestSchema.parse({ sessionId: 's', projectRoot: '/p', projectName: 'demo', messages: [{ role: 'user', content: 'Build it' }] });
+    await saveContinuation('r1', request);
+    const code = openReplyCode({ kind: 'followUp', runId: 'r1', sessionId: 's' });
+    openReplyCode({ kind: 'run', runId: 'r1', toolCallId: 'c1' });
+    await replyCodesSaved();
+    resetReplyCodes();
+    expect(await restoreReplyCodes()).toBe(1);
+    expect(openReplyCodes()).toEqual([code]);
+    expect(await applyReply({ code, text: 'Now add tests' })).toMatch(/started/);
+    await vi.waitFor(async () => expect(await listAwayRuns()).toMatchObject([{ sessionId: 's', fromRunId: 'r1', text: 'Now add tests' }]));
+    await replyCodesSaved();
+    resetReplyCodes();
+    expect(await restoreReplyCodes()).toBe(0);
   });
 
   it('keeps what can be continued when the run could not start', async () => {
