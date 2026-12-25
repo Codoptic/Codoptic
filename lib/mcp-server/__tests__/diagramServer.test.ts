@@ -40,10 +40,20 @@ const revisionIn = (text: string) => /"revision":"(\w+)"/.exec(text)![1];
 const DSL = 'API [source: "src/api.ts:1"]\nStore\nAPI > Store: reads\n';
 
 describe('diagram MCP server', () => {
-  it('offers four tools, three of them read-only, and the language in its instructions', async () => {
+  it('offers the diagram and run tools, five of them read-only, and the language in its instructions', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(['check_diagram', 'read_diagram', 'write_diagram', 'check_diagram_drift']);
-    expect(tools.filter((tool) => tool.annotations?.readOnlyHint)).toHaveLength(3);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'check_diagram',
+      'read_diagram',
+      'write_diagram',
+      'check_diagram_drift',
+      'start_run',
+      'get_run',
+      'wait_run',
+      'send_instruction',
+      'stop_run',
+    ]);
+    expect(tools.filter((tool) => tool.annotations?.readOnlyHint).map((tool) => tool.name)).toEqual(['check_diagram', 'read_diagram', 'check_diagram_drift', 'get_run', 'wait_run']);
     expect(client.getInstructions()).toContain('Name [icon: server');
   });
 

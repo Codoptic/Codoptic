@@ -164,10 +164,23 @@ export async function listRunRecords(isLive: (runId: string) => boolean, limit =
   );
   const all = read.filter((item): item is { file: string; record: RunIndexRecord } => item !== null).sort((a, b) => b.record.startedAt - a.record.startedAt);
   await Promise.all(all.slice(RECORDS_KEPT).map(({ file }) => fs.rm(file, { force: true }).catch(() => undefined)));
-  return all.slice(0, Math.min(limit, RECORDS_KEPT)).map(({ record }) => {
-    // endedAt is set once the run let go: one that ended by asking the person something stays "waiting".
-    if (hasEnded(record.state) || record.endedAt !== undefined) return record;
-    const alive = record.pid === process.pid ? isLive(record.runId) : ownerIsAlive(record.pid);
-    return alive ? record : { ...record, state: 'interrupted' as const, note: 'The server stopped before this run finished. Its conversation is saved.', endedAt: record.updatedAt };
-  });
+  return all.slice(0, Math.min(limit, RECORDS_KEPT)).map(({ record }) => settleRecord(record, isLive));
+}
+
+/** One run's record, or null when there is none. Settled the same way as the list, so both agree on a run's state. */
+export async function readRunRecord(runId: string, isLive: (id: string) => boolean): Promise<RunIndexRecord | null> {
+  try {
+    const parsed = RecordSchema.safeParse(JSON.parse(await fs.readFile(recordPath(runId), 'utf8')));
+    return parsed.success && parsed.data.runId === runId ? settleRecord(parsed.data, isLive) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A run whose process is gone is shown as interrupted; one that ended, or asked the person something, is left as it is. */
+function settleRecord(record: RunIndexRecord, isLive: (runId: string) => boolean): RunIndexRecord {
+  // endedAt is set once the run let go: one that ended by asking the person something stays "waiting".
+  if (hasEnded(record.state) || record.endedAt !== undefined) return record;
+  const alive = record.pid === process.pid ? isLive(record.runId) : ownerIsAlive(record.pid);
+  return alive ? record : { ...record, state: 'interrupted' as const, note: 'The server stopped before this run finished. Its conversation is saved.', endedAt: record.updatedAt };
 }

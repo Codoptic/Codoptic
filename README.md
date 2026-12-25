@@ -115,9 +115,36 @@ Any single key gets you started. Switch providers in the UI any time.
 
 Full provider matrix, retry semantics, and validation flow: [docs/providers.md](docs/providers.md).
 
-## Use the diagrams from another agent (MCP)
+## Use Codoptic from another agent (MCP)
 
-`codoptic mcp --root <project folder>` serves four tools over stdio: `check_diagram`, `read_diagram`, `write_diagram` and `check_diagram_drift`. It reads and writes only diagram files (`.codoptic`, `.dsl`, `.diagram`, `.txt`) inside that folder, and needs no running server. In an MCP client's configuration:
+`codoptic mcp --root <project folder>` serves Codoptic to another agent over stdio. It has two groups of tools:
+
+- **Diagrams** (no running server needed): `check_diagram`, `read_diagram`, `write_diagram` and `check_diagram_drift`. They read and write only diagram files (`.codoptic`, `.dsl`, `.diagram`, `.txt`) inside that folder.
+- **Runs** (needs Codoptic running on this Mac, `npm run dev` or `npm start`): `start_run` starts a run on a project and returns its `runId`; `get_run` reads its status, what it waits for, its latest answer, the files it reports changing and its checks; `wait_run` waits, for a bounded time (up to 120 seconds), until the run changes state or finishes; `send_instruction` queues a message to a run; `stop_run` stops it.
+
+Run details:
+
+- A run keeps going in Codoptic after the agent that started it disconnects. Watch it in the Codoptic Runs page.
+- `start_run` takes `mode` (`ask`, `plan` or `code`) and an optional `goal` (code mode only). It never takes an autonomy level: a run uses the server's default (`auto_safe_tools`), which the operator's `CODE_SPACE_MAX_AUTONOMY` can only lower.
+- Nothing here approves anything. A run that waits for an approval says so, and a person decides in Codoptic.
+- The run tools talk only to an address on this machine (`CODOPTIC_URL`, default `http://127.0.0.1:3000`) with the token in `.codoptic-cache/api-token`. If Codoptic is not running, the tool says how to start it.
+- Text a run writes comes back labelled as data, not instructions.
+
+Setup for Claude Code (in the project, or with `--scope user`):
+
+```sh
+claude mcp add --transport stdio codoptic -- node "<Codoptic folder>/bin/codoptic.mjs" mcp --root "<project folder>"
+```
+
+Setup for Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.codoptic]
+command = "node"
+args = ["<Codoptic folder>/bin/codoptic.mjs", "mcp", "--root", "<project folder>"]
+```
+
+Any other MCP client takes the same command in its `mcpServers` entry:
 
 ```json
 { "mcpServers": { "codoptic": { "command": "node", "args": ["<Codoptic folder>/bin/codoptic.mjs", "mcp", "--root", "<project folder>"] } } }

@@ -49,7 +49,7 @@ export const USAGE = `Usage: codoptic exec [options] "<prompt>"
        echo "<prompt>" | codoptic exec [options] -
        codoptic sessions [--all] [--json] [--cwd <dir>]   List earlier sessions, newest first
        codoptic rewind [run-id] [--yes] [--json]          Show, then with --yes undo, what the last run changed
-       codoptic mcp [--root <dir>]                        Serve the diagram tools to another agent over stdio
+       codoptic mcp [--root <dir>]                        Serve the diagram and run tools to another agent over stdio
 
 Runs one prompt against a running Codoptic server and prints the result.
 

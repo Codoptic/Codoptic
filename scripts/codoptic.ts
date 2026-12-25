@@ -2,7 +2,7 @@
  * The `codoptic` command line. `exec` runs one prompt headlessly, `sessions` lists the earlier ones and `rewind` undoes a run:
  *
  *   codoptic exec "fix the failing test"
- *   codoptic mcp --root <folder>      (diagram tools over MCP; needs no server)
+ *   codoptic mcp --root <folder>      (diagram and run tools over MCP; runs need the Codoptic server)
  *   codoptic exec --mode ask --output-format json "where is auth handled?"
  *
  * It talks to a running Codoptic server (npm run dev or npm start). See `codoptic exec --help`.
@@ -34,7 +34,7 @@ function pointAtCheckoutToken(): void {
   }
 }
 
-/** `codoptic mcp [--root <folder>]`: the diagram tools over stdio. Nothing else may be written to stdout. */
+/** `codoptic mcp [--root <folder>]`: the diagram and run tools over stdio. Nothing else may be written to stdout. */
 async function serveDiagrams(args: string[]): Promise<number> {
   const at = args.indexOf('--root');
   const root = path.resolve(at >= 0 && args[at + 1] ? args[at + 1]! : process.cwd());
@@ -42,12 +42,14 @@ async function serveDiagrams(args: string[]): Promise<number> {
     console.error(`codoptic mcp: there is no folder ${root}.`);
     return EXIT.usage;
   }
+  // The run tools need the token the running server wrote; a client started from another folder finds it in this checkout.
+  pointAtCheckoutToken();
   const { createDiagramServer } = await import('../lib/mcp-server/diagramServer');
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
   const transport = new StdioServerTransport();
   const closed = new Promise<void>((resolve) => process.stdin.once('end', resolve));
   await createDiagramServer(root).connect(transport);
-  console.error(`codoptic mcp: diagrams of ${root}`);
+  console.error(`codoptic mcp: diagrams and runs of ${root}`);
   await closed;
   return EXIT.ok;
 }
