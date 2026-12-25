@@ -37,7 +37,7 @@ import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
 import { defaultIsRetryable } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
-import { readOutputCap } from './tools/readTools';
+import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
@@ -2216,6 +2216,14 @@ export async function buildCodeSeedMessage(
     mentionedSkeletons: mentioned,
     memoryTree: memoryContext ? formatMemoryContext(memoryContext) : undefined,
   });
+  // A repository too big to list gets a ranked outline in the first message, so the first turns are not spent exploring.
+  // Its size is a small share of the window, and it sits in the stable prefix of the thread.
+  let rankedMap = '';
+  if (repositoryFiles.length > budget.maxIndexEntries) {
+    const mapTokens = Math.min(1_500, Math.max(300, Math.floor(contextWindowForModel(model) * 0.02)));
+    const text = await rankedRepositoryMap(root, repositoryFiles, mapTokens).catch(() => '');
+    if (text) rankedMap = `Repository map, ranked by how much other code uses each symbol. The file list above is cut to ${budget.maxIndexEntries} of ${repositoryFiles.length} files; call repo_map with a path to see more:\n${text}`;
+  }
   const validation =
     autonomy === 'suggest_only'
       ? '- Confirm mode: do not run validation commands in this run. Propose edits with edit_file; validation runs after the user accepts patches.'
@@ -2229,6 +2237,8 @@ export async function buildCodeSeedMessage(
 
   return [
     jit,
+    rankedMap ? '' : undefined,
+    rankedMap || undefined,
     '',
     autonomyGuidance,
     autonomyGuidance ? '' : undefined,

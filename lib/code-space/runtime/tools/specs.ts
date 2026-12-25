@@ -113,12 +113,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'lsp',
     description:
-      'Ask the language server about a symbol: its definition, every reference, its type and documentation (hover), or the symbols in a file. Positions are 1-based; put the cursor on the symbol name (read_file shows line numbers). Works for TypeScript, JavaScript, Python, Go and Rust where a server is available.',
+      'Ask the language server about a symbol: its definition, every reference, its type and documentation (hover), or the symbols in a file. Give the symbol name and the file, and the position is found for you; or give line and column (1-based, on the symbol name). Works for TypeScript, JavaScript, Python, Go and Rust where a server is available.',
     inputSchema: {
       type: 'object',
       properties: {
         operation: { type: 'string', enum: ['definition', 'references', 'hover', 'symbols'] },
         path: { type: 'string' },
+        symbol: { type: 'string', description: 'The name to look up in path; used when line is not given.' },
         line: { type: 'number' },
         column: { type: 'number' },
       },

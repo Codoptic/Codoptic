@@ -165,7 +165,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'lsp',
       description: 'Ask the language server for a symbol\'s definition, references, hover text or a file\'s symbols (positions are 1-based).',
-      inputSchema: objectSchema({ operation: { type: 'string' }, path: { type: 'string' }, line: { type: 'number' }, column: { type: 'number' } }, ['operation', 'path']),
+      inputSchema: objectSchema({ operation: { type: 'string' }, path: { type: 'string' }, symbol: { type: 'string' }, line: { type: 'number' }, column: { type: 'number' } }, ['operation', 'path']),
       riskLevel: 'safe',
       permission: 'auto',
       observationCompression: 'summarize',
