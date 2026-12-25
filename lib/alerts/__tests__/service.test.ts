@@ -3,21 +3,34 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const sent = vi.hoisted(() => ({ mail: [] as Array<{ subject: string; text: string }>, ntfy: [] as unknown[], mac: [] as string[] }));
+const sent = vi.hoisted(() => ({ mail: [] as Array<{ subject: string; text: string; html?: string }>, ntfy: [] as Array<{ title: string; message: string; actions?: Array<{ label: string; url: string; body: string }> }>, mac: [] as string[] }));
 vi.mock('../channels', () => ({
   sendEmail: async (_s: unknown, _k: unknown, mail: { subject: string; text: string }) => void sent.mail.push(mail),
-  sendNtfy: async (_s: unknown, _k: unknown, message: unknown) => void sent.ntfy.push(message),
+  sendNtfy: async (_s: unknown, _k: unknown, message: { title: string; message: string }) => void sent.ntfy.push(message),
   notifyMac: async (title: string) => void sent.mac.push(title),
+}));
+const started = vi.hoisted(() => [] as Array<{ sessionId: string; apiKey: string; messages: Array<{ role: string; content: string }> }>);
+vi.mock('@/lib/code-space/runtime/agentRuntime', () => ({
+  AgentRuntime: class {
+    async run(request: (typeof started)[number], emit: (event: unknown) => void) {
+      started.push(request);
+      emit({ type: 'structured_event', event: { type: 'run.created', runId: 'next' } });
+    }
+  },
 }));
 vi.mock('../mailbox', () => ({ ReplyWatcher: class { problem = null; wake = async () => {}; stop = () => {}; } }));
 
 import { getParkedToolCall, parkToolCall, resetPendingApprovals, waitForApproval } from '@/lib/code-space/runtime/pendingToolApproval';
 import { clearRunAbort, registerRunAbort } from '@/lib/code-space/runtime/runAbortRegistry';
-import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
+import { RunRecorder, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { sendRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { clearSteerQueue, peekSteerQueue } from '@/lib/code-space/runtime/steerQueue';
-import { openReplyCode, openReplyCodes, resetReplyCodes } from '../replies';
-import { STUCK_MS, alertFor, alertMail, applyReply, startAlerts } from '../service';
+import { openReplyCode, openReplyCodes, resetReplyCodes, soleReplyCode } from '../replies';
+import { STUCK_MS, alertFor, applyReply, composeAlert, startAlerts } from '../service';
+import { mailMessage, ntfyMessage } from '../message';
+import { parseNtfyReply, NtfyReplies } from '../ntfyReplies';
+import { readContinuation, saveContinuation, continueSession } from '@/lib/code-space/runtime/sessionContinuation';
+import { AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/run/schemas';
 import { AlertSettingsSchema, alertSettingsView, mailAccount, readAlertSecrets, readAlertSettings, saveAlertSettings } from '../settings';
 
 const run = (over: Partial<RunIndexRecord> = {}): RunIndexRecord => ({
@@ -29,7 +42,8 @@ let dir = '';
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'alerts-'));
   vi.stubEnv('CODOPTIC_STATE_DIR', dir);
-  sent.mail.length = sent.ntfy.length = sent.mac.length = 0;
+  for (const [name, value] of Object.entries({ SMTP_HOST: 'smtp.example.com', SMTP_USER: 'box@example.com', SMTP_PASSWORD: 'x' })) vi.stubEnv(name, value);
+  sent.mail.length = sent.ntfy.length = sent.mac.length = started.length = 0;
   resetPendingApprovals();
   resetReplyCodes();
   registerRunAbort('r1');
@@ -105,14 +119,27 @@ describe('what is worth an alert', () => {
     expect(alertFor({ run: run({ state: 'done', endedAt: 999_000, comparisonId: 'x' }), before: 'working' }, settings)).toBeNull();
   });
 
-  it('shows what would run, without secrets, and offers a reply only with a code', () => {
+  it('shows what would run without secrets, and offers answers only with a code', async () => {
     const call = { toolCallId: 'c1', runId: 'r1', name: 'run_command', input: { command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456" https://x.test' }, createdAt: 0 };
-    const mail = alertMail({ event: 'needsYou', run: run({ state: 'waiting' }), call }, 'AAAA-BBBB-CCCC-DDDD');
-    expect(mail.subject).toBe('Codoptic needs you: demo [Codoptic AAAA-BBBB-CCCC-DDDD]');
-    expect(mail.text).toContain('https://x.test');
-    expect(mail.text).toContain('APPROVE');
-    expect(mail.text).not.toContain('sk-abcdef');
-    expect(alertMail({ event: 'needsYou', run: run({ state: 'waiting' }) }).text).not.toContain('replying');
+    const { message, target } = await composeAlert({ event: 'needsYou', run: run({ state: 'waiting' }), call });
+    expect(target).toMatchObject({ kind: 'run', toolCallId: 'c1' });
+    const mail = mailMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', address: 'box@example.com' });
+    expect(mail.subject).toBe('May the agent do this?: demo [Codoptic AAAA-BBBB-CCCC-DDDD]');
+    const phone = ntfyMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', url: 'https://ntfy.test/r' });
+    for (const text of [mail.text, mail.html, phone.message]) {
+      expect(text).toContain('https://x.test');
+      expect(text).not.toContain('sk-abcdef');
+    }
+    expect(phone.actions?.map((action) => action.body)).toEqual(['AAAA-BBBB-CCCC-DDDD APPROVE', 'AAAA-BBBB-CCCC-DDDD DECLINE', 'AAAA-BBBB-CCCC-DDDD STOP']);
+    expect(ntfyMessage(message).actions).toBeUndefined();
+    expect(mailMessage(message).html).not.toContain('mailto:');
+  });
+
+  it('never lets a run write markup into the email, and keeps a phone message within the limit', () => {
+    const message = { headline: 'x', project: '<img src=x>', task: '"><script>', body: 'é'.repeat(9_000), choices: [{ label: '<b>', say: '1', tone: 'plain' as const }], urgent: true };
+    const { html } = mailMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', address: 'a@b.test' });
+    expect(html).not.toMatch(/<img|<script|<b>/);
+    expect(Buffer.byteLength(ntfyMessage(message).message)).toBeLessThan(4_096);
   });
 });
 
@@ -120,16 +147,66 @@ describe('sending', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
   const on = AlertSettingsSchema.parse({ delaySeconds: 0, email: { enabled: true, to: 'me@example.com' }, ntfy: { enabled: true, topic: 't' } });
 
-  it('emails a request with a code, and tells ntfy nothing about the project', async () => {
+  it('sends a request by email and to the phone with one code, so the first answer counts', async () => {
     await saveAlertSettings(on);
     startAlerts();
     park();
     sendRunSignal({ run: run({ state: 'waiting' }), before: 'working', toolCallId: 'c1' });
     await vi.waitFor(() => expect(sent.mail).toHaveLength(1));
+    const [code] = openReplyCodes();
     expect(openReplyCodes()).toHaveLength(1);
-    expect(sent.mail[0]!.subject).toContain(openReplyCodes()[0]);
-    expect(JSON.stringify(sent.ntfy)).not.toMatch(/demo|Fix it|rm -rf/);
+    expect(sent.mail[0]!.subject).toContain(code);
+    expect(sent.ntfy[0]!.actions![0]).toMatchObject({ label: 'Approve once', body: `${code} APPROVE` });
+    expect(sent.ntfy[0]!.message).toContain('rm -rf build');
     expect(sent.mac).toEqual(['Codoptic needs you']);
+  });
+
+  it('puts questions one at a time and starts the run again with every answer', async () => {
+    await saveAlertSettings(on);
+    startAlerts();
+    clearRunAbort('r1');
+    const request = AgentRuntimeRequestSchema.parse({ sessionId: 's', projectRoot: '/p', projectName: 'demo', messages: [{ role: 'user', content: 'Build it' }] });
+    await saveContinuation('r1', request, [
+      { id: 'q1', question: 'Which database?', choices: [], options: [{ label: 'SQLite', recommended: true }, { label: 'Postgres' }] },
+      { id: 'q2', question: 'Which colour?', choices: ['Red', 'Blue'] },
+    ]);
+    sendRunSignal({ run: run({ state: 'waiting' }), before: 'working' });
+    await vi.waitFor(() => expect(sent.ntfy).toHaveLength(1));
+    expect(sent.ntfy[0]).toMatchObject({ title: 'Question 1 of 2: demo' });
+    expect(sent.ntfy[0]!.message).toContain('1. SQLite (suggested)');
+    const first = openReplyCodes()[0]!;
+    expect(await applyReply({ code: first, text: '7' })).toMatch(/not one of the numbers/);
+    expect(openReplyCodes()).toEqual([first]);
+    // Which question comes next is read from the run's own record.
+    const recorder = new RunRecorder({ runId: 'r1', sessionId: 's', projectRoot: '/p', projectName: 'demo', mode: 'code', request: 'Build it' });
+    recorder.record.state = 'waiting';
+    await recorder.close(false);
+    expect(await applyReply({ code: first, text: '2' })).toBeNull();
+    await vi.waitFor(() => expect(sent.ntfy.at(-1)).toMatchObject({ title: 'Question 2 of 2: demo' }));
+    expect(started).toHaveLength(0);
+    expect(await applyReply({ code: openReplyCodes()[0]!, text: 'Something green' })).toMatch(/carrying on/);
+    expect(started[0]!.messages.at(-1)!.content).toBe('Plan clarification answers:\n\n1. Which database?\nAnswer: Postgres\n2. Which colour?\nAnswer: Other: Something green');
+    expect(await readContinuation('s', 'r1')).toBeNull();
+  });
+
+  it('goes on from a finished run with what the person writes, once, and never after a newer run', async () => {
+    const request = AgentRuntimeRequestSchema.parse({ sessionId: 's', projectRoot: '/p', projectName: 'demo', apiKey: 'secret-key', providerId: 'local', messages: [{ role: 'user', content: 'Build it' }] });
+    await saveContinuation('r1', request);
+    expect(JSON.stringify(await readContinuation('s', 'r1'))).not.toContain('secret-key');
+    const code = openReplyCode({ kind: 'followUp', runId: 'r1', sessionId: 's' });
+    expect(await applyReply({ code, text: 'Now add tests' })).toMatch(/started/);
+    expect(started[0]!.messages.map((message) => message.content)).toEqual(['Build it', 'Now add tests']);
+    expect(await applyReply({ code, text: 'Again' })).toBeNull();
+    await saveContinuation('r2', request);
+    expect(await continueSession('s', 'r1', 'late')).toMatchObject({ ok: false, reason: 'gone' });
+    expect(started).toHaveLength(1);
+  });
+
+  it('keeps what can be continued when the run could not start', async () => {
+    const request = AgentRuntimeRequestSchema.parse({ sessionId: 's', projectRoot: '/p', projectName: 'demo', messages: [{ role: 'user', content: 'Build it' }] });
+    await saveContinuation('r1', request);
+    expect(await continueSession('s', 'r1', 'go', async (_request, emit) => emit({ type: 'agent_error', message: 'The project is busy.', recoverable: true }))).toMatchObject({ ok: false, message: 'The project is busy.' });
+    expect(await readContinuation('s', 'r1')).not.toBeNull();
   });
 
   it('sends nothing for a request answered before the wait is over', async () => {
@@ -161,7 +238,53 @@ describe('sending', () => {
   });
 });
 
+describe('answers from the phone', () => {
+  it('reads a button and plain words', () => {
+    expect(parseNtfyReply('AAAA-BBBB-CCCC-DDDD APPROVE')).toEqual({ code: 'AAAA-BBBB-CCCC-DDDD', text: 'APPROVE' });
+    expect(parseNtfyReply('use the second one')).toEqual({ code: null, text: 'use the second one' });
+  });
+
+  it('answers the one thing waiting, and guesses at nothing when two are', () => {
+    openReplyCode({ kind: 'followUp', runId: 'old', sessionId: 'x' });
+    const waiting = openReplyCode({ kind: 'question', runId: 'a', waiting: true });
+    expect(soleReplyCode()).toBe(waiting);
+    openReplyCode({ kind: 'run', runId: 'b', waiting: true });
+    expect(soleReplyCode()).toBeNull();
+  });
+
+  it('takes each message once and goes on after a dropped connection', async () => {
+    const code = openReplyCode({ kind: 'run', runId: 'r1' });
+    const asked: string[] = [];
+    const heard: string[] = [];
+    const listener = new NtfyReplies({
+      source: async () => ({ server: 'https://ntfy.test', topic: 'answers' }),
+      onReply: async ({ text }) => {
+        heard.push(text);
+        resetReplyCodes();
+      },
+      fetch: (async (url: string) => {
+        asked.push(url);
+        return new Response(`{"event":"open"}\n{"id":"m1","event":"message","message":"${code} STOP"}\n`);
+      }) as unknown as typeof fetch,
+    });
+    listener.wake();
+    await vi.waitFor(() => expect(heard).toEqual(['STOP']));
+    expect(asked[0]).toMatch(/answers\/json\?since=\d+$/);
+    listener.stop();
+  });
+});
+
 describe('settings', () => {
+  it('keeps the ntfy topics with the secrets, because whoever reads one can answer', async () => {
+    await saveAlertSettings(AlertSettingsSchema.parse({ ntfy: { enabled: true, topic: 'my-topic' } }));
+    expect(await readFile(path.join(dir, 'alerts', 'settings.json'), 'utf8')).not.toContain('my-topic');
+    expect((await readAlertSettings()).ntfy.topic).toBe('my-topic');
+    const first = (await readAlertSecrets()).ntfyReplyTopic!;
+    expect(first).toMatch(/^codoptic-reply-[0-9a-f]{32}$/);
+    await saveAlertSettings(AlertSettingsSchema.parse({ ntfy: { enabled: true, topic: 'other' } }));
+    expect((await readAlertSecrets()).ntfyReplyTopic).not.toBe(first);
+  });
+
   it('keeps secrets in their own private file, out of what the page sees, and never sends one to a new server', async () => {
     const own = AlertSettingsSchema.parse({ email: { server: { host: 'smtp.a.test', user: 'u' } } });
     await saveAlertSettings(own, { smtpPassword: 'hunter2', ntfyToken: 'tok' });

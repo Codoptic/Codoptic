@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,6 +45,8 @@ export const AlertSettingsSchema = z.object({
       enabled: z.boolean().default(false),
       server: z.url().max(300).refine(isSafeNtfyServer, 'Use an https address.').default('https://ntfy.sh'),
       topic: z.string().trim().max(64).regex(/^[A-Za-z0-9_-]*$/, 'Use letters, digits, - and _ only.').default(''),
+      /** Answer from the phone, with buttons or words. */
+      replies: z.boolean().default(true),
       events: EventsSchema.prefault({}),
     })
     .prefault({}),
@@ -58,7 +61,12 @@ function isSafeNtfyServer(value: string): boolean {
   return url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
 }
 
-const SecretsSchema = z.object({ smtpPassword: z.string().max(500).optional(), ntfyToken: z.string().max(500).optional() });
+/**
+ * The ntfy topics are kept with the secrets: anyone who reads one sees the codes that approve a request, and the agent can
+ * read every other file here.
+ */
+const TopicSchema = z.string().max(64).regex(/^[A-Za-z0-9_-]*$/);
+const SecretsSchema = z.object({ smtpPassword: z.string().max(500).optional(), ntfyToken: z.string().max(500).optional(), ntfyTopic: TopicSchema.optional(), ntfyReplyTopic: TopicSchema.optional() });
 export type AlertSecrets = z.infer<typeof SecretsSchema>;
 
 function folder(): string {
@@ -75,8 +83,14 @@ async function readJson(name: string): Promise<unknown> {
 
 export async function readAlertSettings(): Promise<AlertSettings> {
   const parsed = AlertSettingsSchema.safeParse(await readJson('settings.json'));
-  return parsed.success ? parsed.data : AlertSettingsSchema.parse({});
+  const settings = parsed.success ? parsed.data : AlertSettingsSchema.parse({});
+  const { ntfyTopic } = await readAlertSecrets();
+  // A file saved before the topic moved still holds it.
+  return ntfyTopic === undefined ? settings : { ...settings, ntfy: { ...settings.ntfy, topic: ntfyTopic } };
 }
+
+/** 128 random bits: a topic's name is its only lock. */
+const newReplyTopic = () => `codoptic-reply-${randomBytes(16).toString('hex')}`;
 
 export async function readAlertSecrets(): Promise<AlertSecrets> {
   const parsed = SecretsSchema.safeParse(await readJson('secrets.json'));
@@ -96,6 +110,10 @@ export async function saveAlertSettings(next: AlertSettings, secrets: AlertSecre
     if (secrets[key]) merged[key] = secrets[key];
     else delete merged[key];
   }
+  // A new topic gets a new place to answer, so an old one stops working.
+  if (!merged.ntfyReplyTopic || before.ntfy.topic !== next.ntfy.topic) merged.ntfyReplyTopic = newReplyTopic();
+  merged.ntfyTopic = next.ntfy.topic;
+  next = { ...next, ntfy: { ...next.ntfy, topic: '' } };
   await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
   await writeFileAtomic(path.join(folder(), 'secrets.json'), JSON.stringify(merged), 0o600);
   await writeFileAtomic(path.join(folder(), 'settings.json'), `${JSON.stringify(next, null, 2)}\n`, 0o600);

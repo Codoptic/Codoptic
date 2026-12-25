@@ -1,3 +1,5 @@
+import { clearContinuation, saveContinuation } from './sessionContinuation';
+import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
 import { closeGoalRun } from './run/goalDriver';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
@@ -290,6 +292,19 @@ export class AgentRuntime implements RuntimeHost {
     }
 
     await ensureAgentStateExcluded(root);
+    // What an answer or a follow-up sent from away would continue (sessionContinuation.ts). One try of a comparison has none.
+    let continuationSaved = options.comparisonId !== undefined;
+    const keepContinuation = async (questions?: CodeSpaceClarifyingQuestion[]) => {
+      if (continuationSaved) return;
+      continuationSaved = true;
+      await saveContinuation(runId, request, questions).catch((error: unknown) => console.error('[continue] not saved', error instanceof Error ? error.message : error));
+    };
+    if (!continuationSaved) await clearContinuation(request.sessionId);
+    const toPage = emit;
+    emit = async (event) => {
+      if (event.type === 'clarifying_questions_created') await keepContinuation(event.questions);
+      await toPage(event);
+    };
     let goal: GoalRecord | null = null;
     const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: latestUserMessage.content, comparisonId: options.comparisonId });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
@@ -300,6 +315,7 @@ export class AgentRuntime implements RuntimeHost {
         const reason = type === 'run.failed' && !combinedSignal?.aborted ? String((payload as { message?: unknown } | undefined)?.message ?? 'The run failed.') : undefined;
         await closeGoalRun(ending.sessionId, runId, combinedSignal, emitRuntime, reason).catch(() => undefined);
       }
+      if (RUN_END_EVENTS.has(type) && type !== 'run.cancelled') await keepContinuation();
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
       );

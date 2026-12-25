@@ -1,0 +1,165 @@
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
+import { formatClarificationAnswers } from '@/lib/code-space/clarificationAnswers';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { writeFileAtomic } from './atomicWrite';
+import { withFileLock } from './fileLock';
+import { trackRun, untrackRun } from './runClients';
+import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from './run/schemas';
+
+/**
+ * How a conversation goes on when the page is not there to continue it: the last request of each session, without its key
+ * or pictures, and any questions its run ended on. An answer or a follow-up sent from a phone or by email starts the next
+ * run from it. It belongs to one run: once a newer run starts in the session, an answer to the older one finds nothing.
+ */
+export interface Continuation {
+  version: 1;
+  runId: string;
+  request: Omit<AgentRuntimeRequest, 'apiKey'>;
+  /** A key came with the request. It is never saved, so only the page can go on when the server has none of its own. */
+  hadKey: boolean;
+  questions: CodeSpaceClarifyingQuestion[];
+  /** Answers so far: questions are put one at a time, away from the page. */
+  answers: Record<string, string[]>;
+  savedAt: number;
+}
+
+const QuestionSchema = z.object({
+  id: z.string(),
+  question: z.string(),
+  choices: z.array(z.string()),
+  allowMultiple: z.boolean().optional(),
+  rationale: z.string().optional(),
+  options: z.array(z.object({ label: z.string(), description: z.string().optional(), recommended: z.boolean().optional() })).optional(),
+});
+const ContinuationSchema = z.object({
+  version: z.literal(1),
+  runId: z.string(),
+  request: AgentRuntimeRequestSchema.omit({ apiKey: true }),
+  hadKey: z.boolean(),
+  questions: z.array(QuestionSchema),
+  answers: z.record(z.string(), z.array(z.string())),
+  savedAt: z.number(),
+});
+
+const KEPT_MS = 30 * 24 * 60 * 60_000;
+const folder = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_continue');
+const fileFor = (sessionId: string) => path.join(folder(), `${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}.json`);
+
+async function readFile(file: string): Promise<Continuation | null> {
+  try {
+    const parsed = ContinuationSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')));
+    return parsed.success ? (parsed.data as Continuation) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saved when a run ends or asks something. It replaces whatever an earlier run of the session left. */
+export async function saveContinuation(runId: string, request: AgentRuntimeRequest, questions: CodeSpaceClarifyingQuestion[] = []): Promise<void> {
+  const { apiKey, images: _images, planRevision: _revision, goal: _goal, ...kept } = request;
+  const record: Continuation = { version: 1, runId, request: kept, hadKey: Boolean(apiKey), questions, answers: {}, savedAt: Date.now() };
+  await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
+  await withFileLock(fileFor(request.sessionId), () => writeFileAtomic(fileFor(request.sessionId), JSON.stringify(record), 0o600));
+  await dropOld();
+}
+
+async function dropOld(): Promise<void> {
+  for (const name of await fs.readdir(folder()).catch(() => [] as string[])) {
+    if (!name.endsWith('.json')) continue;
+    const file = path.join(folder(), name);
+    const stat = await fs.stat(file).catch(() => null);
+    if (stat && Date.now() - stat.mtimeMs > KEPT_MS) await fs.rm(file, { force: true }).catch(() => undefined);
+  }
+}
+
+/** A new run in the session: nothing older can be answered any more. */
+export async function clearContinuation(sessionId: string): Promise<void> {
+  await fs.rm(fileFor(sessionId), { force: true }).catch(() => undefined);
+}
+
+/** What a run left to continue from, or null when a newer run has started since. */
+export async function readContinuation(sessionId: string, runId: string): Promise<Continuation | null> {
+  const record = await readFile(fileFor(sessionId));
+  return record?.runId === runId ? record : null;
+}
+
+/** The first question without an answer, with its place among them. */
+export function nextQuestion(record: Continuation): { question: CodeSpaceClarifyingQuestion; number: number; of: number } | null {
+  const index = record.questions.findIndex((question) => !record.answers[question.id]);
+  return index < 0 ? null : { question: record.questions[index]!, number: index + 1, of: record.questions.length };
+}
+
+/** Keeps one answer. Null when the question is no longer waiting. */
+export async function answerQuestion(sessionId: string, runId: string, questionId: string, answer: string[]): Promise<Continuation | null> {
+  const file = fileFor(sessionId);
+  return withFileLock(file, async () => {
+    const record = await readFile(file);
+    if (!record || record.runId !== runId || record.answers[questionId] || !record.questions.some((question) => question.id === questionId)) return null;
+    record.answers[questionId] = answer;
+    await writeFileAtomic(file, JSON.stringify(record), 0o600);
+    return record;
+  });
+}
+
+export type ContinueResult = { ok: true; runId: string } | { ok: false; reason: 'gone' | 'needs_key' | 'not_started'; message: string };
+export type StartRun = (request: AgentRuntimeRequest, emit: (event: AgentSSEEvent) => void) => Promise<void>;
+
+const startRun: StartRun = async (request, emit) => {
+  // Loaded late: the runtime itself saves continuations.
+  const { AgentRuntime } = await import('./agentRuntime');
+  await new AgentRuntime().run(request, emit);
+};
+
+/**
+ * Starts the session's next run with these words, or with the saved answers when there are none. Taken once: the record is
+ * removed first, and put back only when the run did not start.
+ */
+export async function continueSession(sessionId: string, runId: string, text?: string, start: StartRun = startRun): Promise<ContinueResult> {
+  const file = fileFor(sessionId);
+  const record = await withFileLock(file, async () => {
+    const found = await readFile(file);
+    if (!found || found.runId !== runId) return null;
+    await fs.rm(file, { force: true });
+    return found;
+  });
+  if (!record) return { ok: false, reason: 'gone', message: 'The conversation has moved on since that message.' };
+  const putBack = () => withFileLock(file, async () => {
+    if (!(await readFile(file))) await writeFileAtomic(file, JSON.stringify(record), 0o600);
+  });
+
+  if (record.hadKey) {
+    const { resolveProviderCredentials } = await import('./run/shared');
+    const credentials = await resolveProviderCredentials(record.request.projectRoot, { providerId: record.request.providerId, apiKey: '', endpoint: record.request.endpoint }).catch(() => ({ apiKey: '' }));
+    if (!credentials.apiKey && record.request.providerId !== 'local') {
+      await putBack();
+      return { ok: false, reason: 'needs_key', message: 'This conversation used an API key typed in the page, which is never saved. Continue it in Codoptic.' };
+    }
+  }
+
+  const content = text ?? formatClarificationAnswers(record.questions, record.answers);
+  let started: string | null = null;
+  let refused: string | null = null;
+  return new Promise<ContinueResult>((resolve) => {
+    const emit = (event: AgentSSEEvent) => {
+      if (!started && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
+        started = event.event.runId;
+        trackRun(started, { projectName: record.request.projectName, headless: false });
+        resolve({ ok: true, runId: started });
+      } else if (!started && event.type === 'agent_error') refused = event.message;
+    };
+    void start({ ...record.request, apiKey: '', messages: [...record.request.messages, { role: 'user', content }] }, emit)
+      .catch((error: unknown) => {
+        refused ??= error instanceof Error ? error.message : String(error);
+      })
+      .finally(async () => {
+        if (started) return untrackRun(started);
+        await putBack().catch(() => undefined);
+        resolve({ ok: false, reason: 'not_started', message: refused ?? 'The run could not be started.' });
+      });
+  });
+}

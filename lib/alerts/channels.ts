@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import type { NtfyMessage } from './message';
 import { ALERT_HEADER } from './replies';
 import { mailAccount, type AlertSecrets, type AlertSettings } from './settings';
 
@@ -7,6 +8,7 @@ const SEND_TIMEOUT_MS = 20_000;
 export interface Mail {
   subject: string;
   text: string;
+  html?: string;
 }
 
 export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<void> {
@@ -32,6 +34,7 @@ export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, 
       to: settings.email.to,
       subject: mail.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
       text: mail.text,
+      ...(mail.html ? { html: mail.html } : {}),
       headers: { [ALERT_HEADER]: '1', 'Auto-Submitted': 'auto-generated' },
     });
   } finally {
@@ -39,14 +42,14 @@ export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, 
   }
 }
 
-/** ntfy messages pass through a third party, so callers send only a fixed sentence: no project, task or code. */
-export async function sendNtfy(settings: AlertSettings, secrets: AlertSecrets, message: { title: string; text: string; urgent: boolean }): Promise<void> {
+/** `sequence` names a notification: sending the same one again replaces what the phone shows. */
+export async function sendNtfy(settings: AlertSettings, secrets: AlertSecrets, message: NtfyMessage, sequence?: string): Promise<void> {
   if (!settings.ntfy.topic) throw new Error('Enter a topic.');
   const response = await fetch(settings.ntfy.server, {
     method: 'POST',
     redirect: 'error',
     headers: { 'Content-Type': 'application/json', ...(secrets.ntfyToken ? { Authorization: `Bearer ${secrets.ntfyToken}` } : {}) },
-    body: JSON.stringify({ topic: settings.ntfy.topic, title: message.title, message: message.text, priority: message.urgent ? 4 : 3 }),
+    body: JSON.stringify({ topic: settings.ntfy.topic, ...message, ...(sequence ? { sequence_id: sequence } : {}) }),
     signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`The ntfy server answered ${response.status}.`);

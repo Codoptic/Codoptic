@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { alertProblem, watcher } from '@/lib/alerts/service';
+import { alertProblem, listen, phone, watcher } from '@/lib/alerts/service';
 import { AlertSettingsSchema, alertSettingsView, saveAlertSettings } from '@/lib/alerts/settings';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
@@ -25,8 +25,9 @@ export async function PUT(req: Request) {
   if (settings.email.enabled && !settings.email.to) return Response.json({ error: 'Enter the address to send alerts to.', field: 'settings.email.to' }, { status: 400 });
   if (settings.ntfy.enabled && !settings.ntfy.topic) return Response.json({ error: 'Enter a topic.', field: 'settings.ntfy.topic' }, { status: 400 });
   await saveAlertSettings(settings, { smtpPassword, ntfyToken });
-  // A new mailbox needs a new connection.
+  // A new mailbox or topic needs a new connection.
   watcher().stop();
-  void watcher().wake();
+  phone().stop();
+  listen();
   return Response.json({ ...(await alertSettingsView()), problem: null });
 }

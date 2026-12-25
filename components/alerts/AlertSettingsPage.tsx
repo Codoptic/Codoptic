@@ -168,7 +168,7 @@ export function AlertSettingsPage() {
             </Field>
             <Check
               label="Let me answer by replying"
-              hint="Reply APPROVE, DECLINE or STOP, or write an instruction. A reply can approve anything a run asks for, including risky commands, so anyone who can use your mailbox could too. Each reply works once, for one request, within 24 hours."
+              hint="Each alert has links that open a reply with the answer already written, or write your own words: an answer, an instruction, or what to do next after a run finishes. A reply can approve anything a run asks for, including risky commands, so anyone who can use your mailbox could too. Each reply works once, for one request, within 24 hours."
               checked={draft.email.replies}
               onChange={(replies) => edit('email', { replies })}
             />
@@ -200,15 +200,21 @@ export function AlertSettingsPage() {
         {section(
           'ntfy',
           'Phone, through ntfy',
-          'Install the ntfy app and subscribe to your topic. Messages pass through the ntfy server, so they say only that a run finished, is stuck or needs you.',
+          'Install the ntfy app and subscribe to your topic. Messages show the project, the task and exactly what a request would do, with secrets removed, and pass through the ntfy server.',
           <>
             <Field label="Topic">
               <input required className={field} value={draft.ntfy.topic} onChange={(event) => edit('ntfy', { topic: event.target.value })} />
             </Field>
             <div className="flex flex-wrap items-center gap-3">
               <Button onClick={() => edit('ntfy', { topic: newTopic() })}>Make a private topic</Button>
-              <span className="text-[13px] text-[var(--rl-muted)]">Anyone who knows the topic can read it.</span>
+              <span className="text-[13px] text-[var(--rl-muted)]">Anyone who knows the topic can read it, and answer for you.</span>
             </div>
+            <Check
+              label="Let me answer from the phone"
+              hint="Buttons approve, decline, stop or pick an answer, including for risky commands. Tap a message to write your own words. Each answer works once, within 24 hours."
+              checked={draft.ntfy.replies}
+              onChange={(replies) => edit('ntfy', { replies })}
+            />
             <Field label="Server">
               <input required type="url" className={field} value={draft.ntfy.server} onChange={(event) => edit('ntfy', { server: event.target.value })} />
             </Field>

@@ -24,7 +24,7 @@ const WRITES_LAST = new Set(['cp', 'mv', 'ln', 'install', 'rsync', 'scp']);
 const WALKERS = new Set(['rg', 'tar', 'zip', 'rsync', 'cp', 'scp', 'ditto', 'cpio']);
 const GIT_PRINTS = new Set(['show', 'diff', 'blame', 'cat-file', 'log', 'grep']);
 /** Credential stores in the home folder that carry no telling file name. */
-const HOME_STORES = ['.ssh', '.aws', '.gnupg', '.kube', '.azure', '.gcloud', '.password-store', '.docker/config.json', '.config/gcloud', '.config/gh', '.git-credentials', 'Library/Keychains'];
+const HOME_STORES = ['.ssh', '.aws', '.gnupg', '.kube', '.azure', '.gcloud', '.password-store', '.docker/config.json', '.config/gcloud', '.config/gh', '.git-credentials', '.codoptic/alerts', 'Library/Keychains'];
 /** Names a pattern outside the project is tried against. */
 const SAMPLE_NAMES = ['.env', '.env.local', '.npmrc', '.netrc', 'id_rsa', 'id_ed25519', 'credentials'];
 

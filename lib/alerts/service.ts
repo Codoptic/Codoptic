@@ -1,19 +1,23 @@
+import { createHash } from 'node:crypto';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { getParkedToolCall, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { onRunSignal, type RunSignal } from '@/lib/code-space/runtime/runSignals';
-import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
+import { readRunRecord, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { redactSecretText, redactSecretsDeep } from '@/lib/security/secrets';
-import { notifyMac, sendEmail, sendNtfy, type Mail } from './channels';
+import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
+import { readClarificationAnswer } from '@/lib/code-space/clarificationAnswers';
+import { notifyMac, sendEmail, sendNtfy } from './channels';
+import { mailMessage, ntfyMessage, questionMessage, type AlertMessage } from './message';
+import { NtfyReplies } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
-import { REPLY_MARKER, openReplyCode, peekReplyCode, readAction, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
-import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSettings } from './settings';
+import { dropReplyCodes, openReplyCode, openReplyCodes, peekReplyCode, readAction, soleReplyCode, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
+import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
 export const STUCK_MS = 5 * 60_000;
-const DETAIL_CHARS = 3_000;
 
 export interface Alert {
   event: AlertEvent;
@@ -39,9 +43,10 @@ interface State {
   timers: Map<string, ReturnType<typeof setTimeout>>;
   latest: Map<string, RunIndexRecord['state']>;
   watcher: ReplyWatcher | null;
+  phone: NtfyReplies | null;
   lastProblem: string | null;
 }
-const state = processShared<State>('alerts.state', () => ({ started: false, tabs: new Set(), timers: new Map(), latest: new Map(), watcher: null, lastProblem: null }));
+const state = processShared<State>('alerts.state', () => ({ started: false, tabs: new Set(), timers: new Map(), latest: new Map(), watcher: null, phone: null, lastProblem: null }));
 
 /** Open pages listen here (app/api/alerts/stream). Returns the function that stops listening. */
 export function addAlertTab(tab: Tab): () => void {
@@ -50,7 +55,7 @@ export function addAlertTab(tab: Tab): () => void {
 }
 
 export function alertProblem(): string | null {
-  return state.lastProblem ?? state.watcher?.problem ?? null;
+  return state.lastProblem ?? state.watcher?.problem ?? state.phone?.problem ?? null;
 }
 
 /** Called once when the server starts. */
@@ -81,6 +86,7 @@ async function onSignal(signal: RunSignal): Promise<void> {
   const { run, toolCallId } = signal;
   state.latest.set(run.runId, run.state);
   if (state.latest.size > 500) state.latest.delete(state.latest.keys().next().value as string);
+  if (!toolCallId && signal.before === 'waiting' && run.state !== 'waiting') await settleAlerts(run.runId);
   const settings = await readAlertSettings();
   const alert = alertFor(signal, settings, toolCallId ? getParkedToolCall(toolCallId) : undefined);
   if (!alert) return;
@@ -89,6 +95,11 @@ async function onSignal(signal: RunSignal): Promise<void> {
   const stuckFor = event === 'stuck' ? STUCK_MS : 0;
   later(`mac:${run.runId}:${toolCallId ?? event}`, stuckFor, () => (isCurrent() ? sendToMac(alert, settings) : undefined));
   later(`away:${run.runId}:${toolCallId ?? event}`, stuckFor + settings.delaySeconds * 1000, () => (isCurrent() ? sendAway(alert) : undefined));
+}
+
+/** Answered at the desk, or the run ended: codes for its requests stop working. */
+async function settleAlerts(runId: string): Promise<void> {
+  dropReplyCodes((target) => target.runId === runId && target.kind === 'run' && target.toolCallId !== undefined && getParkedToolCall(target.toolCallId) === undefined);
 }
 
 /** One timer per thing to say: a run that flickers between two states says it once. */
@@ -116,60 +127,113 @@ async function sendToMac(alert: Alert, settings: AlertSettings): Promise<void> {
   if (![...state.tabs].some((tab) => tab.notify)) await notifyMac(notice.title, notice.text);
 }
 
-async function sendAway(alert: Alert): Promise<void> {
-  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
-  const sends: Array<Promise<void>> = [];
-  if (settings.ntfy.enabled && settings.ntfy.events[alert.event]) {
-    sends.push(sendNtfy(settings, secrets, { title: headline(alert), text: 'Open Codoptic on your Mac to see it.', urgent: alert.event === 'needsYou' }));
+/** The name a run's notification keeps on the phone, so an answered one is replaced and not left asking. */
+const sequenceFor = (runId: string, toolCallId?: string) => `codoptic-${createHash('sha256').update(`${runId}:${toolCallId ?? ''}`).digest('hex').slice(0, 16)}`;
+
+/** The message for an alert, and what an answer to it would act on. Null target: it can only be read. */
+export async function composeAlert(alert: Alert): Promise<{ message: AlertMessage; target: Omit<ReplyTarget, 'expiresAt'> | null }> {
+  const { run, call, event } = alert;
+  const base = { project: run.projectName, task: run.title };
+  const signal = getRunAbortSignal(run.runId);
+  const live = signal !== undefined && !signal.aborted;
+  if (call) {
+    const command = typeof call.input.command === 'string' && Object.keys(call.input).length === 1 ? call.input.command : JSON.stringify(redactSecretsDeep(call.input), null, 2);
+    return {
+      message: {
+        ...base,
+        headline: 'May the agent do this?',
+        body: `It wants to use ${call.name.replace(/_/g, ' ')}.`,
+        detail: command,
+        choices: [
+          { label: 'Approve once', say: 'APPROVE', tone: 'go' },
+          { label: 'Decline', say: 'DECLINE', tone: 'stop' },
+          { label: 'Stop the run', say: 'STOP', tone: 'stop' },
+        ],
+        ownWords: 'Any other words decline this and go to the agent as an instruction.',
+        otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the run carries on without it.` : 'The run waits until you answer.',
+        urgent: true,
+      },
+      target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
+    };
   }
-  if (settings.email.enabled && settings.email.events[alert.event]) {
-    const code = canAnswer(alert) && settings.email.replies ? openReplyCode({ kind: 'run', runId: alert.run.runId, toolCallId: alert.call?.toolCallId }) : undefined;
-    sends.push(
-      sendEmail(settings, secrets, alertMail(alert, code)).then(
-        () => (code ? void watcher().wake() : undefined),
-        (error: unknown) => {
-          if (code) takeReplyCode(code);
-          throw error;
-        },
-      ),
-    );
+  const saved = live && run.state !== 'waiting' ? null : await readContinuation(run.sessionId, run.runId);
+  const asked = saved && nextQuestion(saved);
+  if (asked) return { message: questionMessage(base, asked), target: { kind: 'question', runId: run.runId, sessionId: run.sessionId, questionId: asked.question.id, waiting: true } };
+  if (event === 'stuck') {
+    return {
+      message: { ...base, headline: 'The model is not answering', body: run.note, choices: [{ label: 'Stop the run', say: 'STOP', tone: 'stop' }], ownWords: 'Codoptic keeps trying. Any other words go to the agent as an instruction.', urgent: false },
+      target: live ? { kind: 'run', runId: run.runId } : null,
+    };
   }
-  const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
-  if (failed) throw failed.reason;
-  if (sends.length) state.lastProblem = null;
+  const facts = [run.filesChanged ? `${run.filesChanged} ${run.filesChanged === 1 ? 'file' : 'files'} changed` : '', run.endedAt ? minutes(run.endedAt - run.startedAt) : ''].filter(Boolean).join(', ');
+  return {
+    message: {
+      ...base,
+      headline: run.state === 'failed' ? 'The run failed' : run.state === 'waiting' ? 'Changes to review' : 'The run finished',
+      body: [run.note, facts && `${facts}.`].filter(Boolean).join('\n') || undefined,
+      choices: [],
+      ownWords: saved ? 'Write what to do next, and the agent carries on in the same conversation.' : undefined,
+      urgent: event === 'needsYou',
+    },
+    target: saved ? { kind: 'followUp', runId: run.runId, sessionId: run.sessionId } : null,
+  };
 }
 
-/** A reply can reach a run only while it is live. One that paused on a question has ended, and is answered in Codoptic. */
-const canAnswer = ({ run }: Alert): boolean => {
-  const live = getRunAbortSignal(run.runId);
-  return live !== undefined && !live.aborted;
-};
+const minutes = (ms: number) => (ms < 90_000 ? 'about a minute' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3_600_000).toFixed(1)} hours`);
 
-/** The email. It shows what would run, so a yes is never given blind; anything that looks like a secret is removed. */
-export function alertMail(alert: Alert, code?: string): Mail {
-  const { run, call } = alert;
-  const lines = [headline(alert), '', `Project: ${run.projectName}`, `Task: ${run.title}`];
-  if (call) {
-    const input = JSON.stringify(redactSecretsDeep(call.input), null, 2) ?? '';
-    lines.push('', `It wants to use: ${call.name}`, input.length > DETAIL_CHARS ? `${input.slice(0, DETAIL_CHARS)}\n(cut short: ${input.length - DETAIL_CHARS} more characters. Read all of it in Codoptic before you approve.)` : input);
-    if (call.expiresAt) lines.push('', `If nobody answers by ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}, it is declined and the run carries on without it.`);
-  } else if (run.note) lines.push('', run.note);
-  if (code) {
-    lines.push(
-      '',
-      'Answer by replying to this email:',
-      ...(call ? ['  APPROVE   let it do this once', '  DECLINE   refuse this'] : []),
-      '  STOP      stop the run',
-      call ? '  Anything else declines this and is passed to the run as an instruction.' : '  Anything else is passed to the run as an instruction.',
-      '',
-      'Only the first reply counts, within 24 hours.',
-      '',
-      `----- ${REPLY_MARKER} -----`,
-    );
-  } else if (alert.event === 'needsYou') lines.push('', 'Open Codoptic on your Mac to answer.');
-  const text = redactSecretText(lines.join('\n'));
-  const subject = redactSecretText(`${headline(alert)}: ${run.projectName}`);
-  return { subject: code ? `${subject} [Codoptic ${code}]` : subject, text };
+async function sendAway(alert: Alert): Promise<void> {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const byNtfy = settings.ntfy.enabled && settings.ntfy.events[alert.event];
+  const byEmail = settings.email.enabled && settings.email.events[alert.event];
+  if (!byNtfy && !byEmail) return;
+  const { message, target } = await composeAlert(alert);
+  const ntfyAnswers = byNtfy && settings.ntfy.replies && Boolean(secrets.ntfyReplyTopic);
+  const account = byEmail && settings.email.replies ? mailAccount(settings, secrets) : null;
+  // One code for both, so the first answer counts wherever it comes from.
+  const code = target && (ntfyAnswers || account) ? openReplyCode(target) : undefined;
+  const sends: Array<Promise<void>> = [];
+  if (byNtfy) sends.push(sendNtfy(settings, secrets, ntfyMessage(message, code && ntfyAnswers ? { code, url: replyUrl(settings, secrets) } : undefined), sequenceFor(alert.run.runId, alert.call?.toolCallId)));
+  if (byEmail) sends.push(sendEmail(settings, secrets, mailMessage(message, code && account ? { code, address: account.user } : undefined)));
+  const results = await Promise.allSettled(sends);
+  const failed = results.find((result) => result.status === 'rejected');
+  if (code && results.every((result) => result.status === 'rejected')) takeReplyCode(code);
+  else if (code) listen();
+  if (failed) throw failed.reason;
+  state.lastProblem = null;
+}
+
+const replyUrl = (settings: AlertSettings, secrets: AlertSecrets) => `${settings.ntfy.server.replace(/\/+$/, '')}/${secrets.ntfyReplyTopic}`;
+
+/** Reads answers from wherever they can come, while something can be answered. */
+export function listen(): void {
+  void watcher().wake();
+  phone().wake();
+}
+
+export function phone(): NtfyReplies {
+  return (state.phone ??= new NtfyReplies({
+    source: async () => {
+      const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+      return settings.ntfy.enabled && settings.ntfy.replies && secrets.ntfyReplyTopic ? { server: settings.ntfy.server, topic: secrets.ntfyReplyTopic, token: secrets.ntfyToken } : null;
+    },
+    onReply: async ({ code: named, text }) => {
+      const code = named ?? soleReplyCode();
+      if (!code) return tellPhone(named === null && openReplyCodes().length ? 'Nothing was changed. More than one thing is waiting, so use the buttons, or tap the message you want to answer in Codoptic.' : 'Nothing is waiting for that answer.');
+      const target = peekReplyCode(code);
+      const answer = await applyReply({ code, text }).catch((error: unknown) => {
+        report(error);
+        return 'Your answer arrived but could not be applied. Open Codoptic to answer.';
+      });
+      await tellPhone(answer ?? 'That was already answered.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined);
+    },
+  }));
+}
+
+/** Says what an answer did. With a sequence it takes the place of the notification that asked. */
+async function tellPhone(text: string, sequence?: string): Promise<void> {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const [title, ...rest] = text.split(/(?<=\.)\s/);
+  await sendNtfy(settings, secrets, { title: title!.replace(/\.$/, ''), message: rest.join(' ') || 'Codoptic', priority: 2, tags: [] }, sequence).catch(report);
 }
 
 export function watcher(): ReplyWatcher {
@@ -200,12 +264,47 @@ export async function applyReply(reply: Reply): Promise<string | null> {
   const target = peekReplyCode(reply.code);
   if (!target) return null;
   if (reply.text === null) return 'A reply was ignored. The mail server could not confirm it came from you, so nothing was changed. Answer in Codoptic instead.';
+  if (target.kind === 'question' || target.kind === 'followUp') return continueFrom(reply.code, target, reply.text);
   const action = readAction(reply.text);
   if (action.type === 'empty') return 'Your reply had no text above the quoted alert, so nothing was changed. Reply to the alert again, or answer in Codoptic.';
   if (action.type === 'unclear') return 'Nothing was changed. Your reply starts with an answer and says more under it, so it is not clear what you want. Reply to the alert again with only APPROVE, DECLINE or STOP, or with only the instruction.';
   takeReplyCode(reply.code);
-  if (target.kind === 'test') return 'Your reply was received. Answers by email work.';
+  if (target.kind === 'test') return 'Your answer was received. Answers work.';
   return act(target, action);
+}
+
+/** An answer to a question, or a follow-up, for a run that has ended: it starts the conversation's next run. */
+async function continueFrom(code: string, target: ReplyTarget, said: string): Promise<string | null> {
+  const sessionId = target.sessionId ?? '';
+  const text = said.trim().slice(0, 8_000);
+  if (!text) return 'Your reply had no text above the quoted alert, so nothing was changed. Reply again, or answer in Codoptic.';
+  const saved = await readContinuation(sessionId, target.runId);
+  if (!saved) {
+    takeReplyCode(code);
+    return 'Nothing was changed. The conversation has moved on since that message.';
+  }
+  if (readAction(text).type === 'stop') {
+    takeReplyCode(code);
+    return target.kind === 'question' ? 'The run stays paused. Answer its question in Codoptic when you want it to go on.' : 'The run had already ended, so there was nothing to stop.';
+  }
+  if (target.kind === 'question') {
+    const question = saved.questions.find((item) => item.id === target.questionId);
+    const answer = question && readClarificationAnswer(question, text);
+    if (!question || !answer) return question?.allowMultiple ? 'That is not one of the numbers. Reply again with the numbers you want, or write your own answer.' : 'That is not one of the numbers. Reply again with one number, or write your own answer.';
+    if (!takeReplyCode(code)) return null;
+    const next = await answerQuestion(sessionId, target.runId, question.id, answer);
+    if (!next) return 'That question was already answered.';
+    if (nextQuestion(next)) {
+      const run = await readRunRecord(target.runId, () => false);
+      if (run) await sendAway({ event: 'needsYou', run });
+      return null;
+    }
+    const result = await continueSession(sessionId, target.runId);
+    return result.ok ? 'Answer received. The agent is carrying on.' : `Your answer is saved, but the run did not start. ${result.message}`;
+  }
+  if (!takeReplyCode(code)) return null;
+  const result = await continueSession(sessionId, target.runId, text);
+  return result.ok ? 'The agent has started on it.' : `The run did not start. ${result.message}`;
 }
 
 async function act(target: ReplyTarget, action: ReplyInstruction): Promise<string> {
@@ -213,18 +312,18 @@ async function act(target: ReplyTarget, action: ReplyInstruction): Promise<strin
   const live = getRunAbortSignal(runId);
   if (!live || live.aborted) return 'The run had already ended, so your reply changed nothing.';
   if (action.type === 'stop') {
-    abortRun(runId, 'Stopped by an email reply.');
+    abortRun(runId, 'Stopped from an alert.');
     return 'The run was stopped.';
   }
   if (action.type === 'approve' || action.type === 'decline') {
     if (!toolCallId) return 'Nothing was changed. That alert had no request to approve or decline.';
-    const answered = await answerToolCall(toolCallId, action.type === 'approve' ? { decision: 'approved', scope: 'once' } : { decision: 'rejected', reason: 'Declined by an email reply.' });
+    const answered = await answerToolCall(toolCallId, action.type === 'approve' ? { decision: 'approved', scope: 'once' } : { decision: 'rejected', reason: 'Declined by the person, away from the page.' });
     if (answered.status !== 200) return 'The request was no longer waiting, so your reply changed nothing.';
     return action.type === 'approve' ? 'The request was approved, once.' : 'The request was declined.';
   }
   // The instruction goes first, so the run finds it as soon as the refusal lets it go on.
   enqueueSteer(runId, action.text, 'steer');
-  const declined = toolCallId ? (await answerToolCall(toolCallId, { decision: 'rejected', reason: 'Declined by an email reply that gave an instruction instead.' })).status === 200 : false;
+  const declined = toolCallId ? (await answerToolCall(toolCallId, { decision: 'rejected', reason: 'Declined: the person answered with an instruction instead.' })).status === 200 : false;
   return declined ? 'Your instruction was sent to the run. The waiting request was declined.' : 'Your instruction was sent to the run.';
 }
 
@@ -238,15 +337,22 @@ export async function sendTestAlert(channel: 'mac' | 'email' | 'ntfy'): Promise<
     return 'Sent. If nothing appeared, allow notifications for your browser, or for Script Editor, in System Settings.';
   }
   if (channel === 'ntfy') {
-    await sendNtfy(settings, secrets, { title: 'Codoptic test', text: 'Alerts through ntfy work.', urgent: false });
-    return 'Sent. It should reach your phone in a few seconds.';
+    const code = settings.ntfy.enabled && settings.ntfy.replies && secrets.ntfyReplyTopic ? openReplyCode({ kind: 'test', runId: 'test' }) : undefined;
+    const message: AlertMessage = { headline: 'Test', project: 'Codoptic', task: 'Alerts through ntfy work.', choices: [{ label: 'Got it', say: 'OK', tone: 'go' }], urgent: false };
+    try {
+      await sendNtfy(settings, secrets, ntfyMessage(message, code ? { code, url: replyUrl(settings, secrets) } : undefined), sequenceFor('test'));
+    } catch (error) {
+      if (code) takeReplyCode(code);
+      throw error;
+    }
+    if (code) listen();
+    return code ? 'Sent. Tap Got it on your phone to check that answers work.' : 'Sent. It should reach your phone in a few seconds.';
   }
-  const code = settings.email.enabled && settings.email.replies ? openReplyCode({ kind: 'test', runId: '' }) : undefined;
+  const account = settings.email.enabled && settings.email.replies ? mailAccount(settings, secrets) : null;
+  const code = account ? openReplyCode({ kind: 'test', runId: 'test' }) : undefined;
   try {
-    await sendEmail(settings, secrets, {
-      subject: code ? `Codoptic test [Codoptic ${code}]` : 'Codoptic test',
-      text: code ? `Alerts by email work.\n\nReply with any word to check that answers work too.\n\n----- ${REPLY_MARKER} -----` : 'Alerts by email work.',
-    });
+    const message: AlertMessage = { headline: 'Test', project: 'Codoptic', task: 'Alerts by email work.', choices: code ? [{ label: 'Got it', say: 'OK', tone: 'go' }] : [], urgent: false };
+    await sendEmail(settings, secrets, mailMessage(message, code && account ? { code, address: account.user } : undefined));
   } catch (error) {
     if (code) takeReplyCode(code);
     throw error;

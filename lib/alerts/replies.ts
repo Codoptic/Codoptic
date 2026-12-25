@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { processShared } from '@/lib/processShared';
 
 /**
- * Answers sent back by email. Each alert that can be answered carries its own code, made for one request of one run. A
+ * Answers sent back by email or from ntfy. Each alert that can be answered carries its own code, made for one request of one run. A
  * code works once, for 24 hours, and lives in memory only: after a restart the request it answers is gone too.
  */
 export const REPLY_CODE_MS = 24 * 60 * 60_000;
@@ -12,8 +12,14 @@ export const ALERT_HEADER = 'X-Codoptic-Alert';
 const MAX_OPEN = 200;
 
 export interface ReplyTarget {
-  kind: 'run' | 'test';
+  /** run: a live run. question: a run that ended on a question. followUp: a finished run its conversation can go on from. */
+  kind: 'run' | 'question' | 'followUp' | 'test';
   runId: string;
+  /** Set for a question and a follow-up: the conversation they belong to. */
+  sessionId?: string;
+  questionId?: string;
+  /** Someone is being waited for: words without a code answer this before anything else. */
+  waiting?: boolean;
   /** The one request a yes or no answers. Absent on an alert that can only be stopped or instructed. */
   toolCallId?: string;
   expiresAt: number;
@@ -38,6 +44,20 @@ export function openReplyCode(target: Omit<ReplyTarget, 'expiresAt'>, now = Date
 
 function dropExpired(now: number): void {
   for (const [code, target] of open) if (target.expiresAt <= now) open.delete(code);
+}
+
+/** What words sent without a code answer: the only thing waiting, else the newest alert when nothing waits. Null when unclear. */
+export function soleReplyCode(now = Date.now()): string | null {
+  dropExpired(now);
+  const all = [...open].filter(([, target]) => target.kind !== 'test');
+  const waiting = all.filter(([, target]) => target.waiting);
+  if (waiting.length) return waiting.length === 1 ? waiting[0]![0] : null;
+  return all.at(-1)?.[0] ?? null;
+}
+
+/** Closes every code of a run: it moved on, or the person answered at the desk. */
+export function dropReplyCodes(match: (target: ReplyTarget) => boolean): void {
+  for (const [code, target] of open) if (match(target)) open.delete(code);
 }
 
 export function openReplyCodes(now = Date.now()): string[] {
