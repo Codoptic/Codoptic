@@ -9,10 +9,13 @@ export function formatClarificationAnswers(questions: CodeSpaceClarifyingQuestio
   return [HEADING, '', ...lines].join('\n');
 }
 
-/** What the person wants done: their latest message, looking past ones that only answer the agent's questions or say to build its plan. */
+/** How the message begins that carries a run on after the server restarted (goalResume.ts). */
+export const RESTART_HEADING = 'The server stopped part-way through and has started again.';
+
+/** What the person wants done: their latest message, looking past ones that only answer the agent's questions, say to build its plan, or restart the run. */
 export function askedFor(messages: ReadonlyArray<{ role: string; content: string }>): string {
   const said = messages.filter((message) => message.role === 'user').map((message) => message.content);
-  return said.findLast((text) => !text.startsWith(HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
+  return said.findLast((text) => !text.startsWith(HEADING) && !text.startsWith(RESTART_HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
 }
 
 /** The same message as a person reads it: each question, then what they chose. Any other text is returned as it is. */

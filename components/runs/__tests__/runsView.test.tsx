@@ -30,6 +30,8 @@ describe('what needs the person', () => {
     expect(needsYou(run({ state: 'waiting' }))).toBe(true);
     expect(needsYou(run({ state: 'interrupted' }))).toBe(true);
     expect(needsYou(run({ state: 'working' }))).toBe(false);
+    expect(needsYou(run({ state: 'interrupted', wentOn: true }))).toBe(false);
+    expect(isFinished(run({ state: 'waiting', wentOn: true }))).toBe(true);
     expect(isFinished(run({ state: 'failed' }))).toBe(true);
   });
 

@@ -1068,18 +1068,18 @@ export function AgentPanel({
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Tell the agent something' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
-          <div className="-mx-1.5 mt-1 flex items-center">
+          <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
-            {/* Locked while a run works, so on a phone they give their room to Stop and Send now. */}
-            <span className={`flex items-center ${isRunning ? 'max-sm:hidden' : ''}`}>
+            {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
+            <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
               <PolicyPicker value={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
               <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
             </span>
             </>}
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              {voice.state === 'idle' && <span className="flex max-[374px]:hidden"><TokenUsageSpinbar /></span>}
+              {voice.state === 'idle' && <span className="ui-fit-extra flex"><TokenUsageSpinbar /></span>}
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service through FreeRouter." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={onCancelRun} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (

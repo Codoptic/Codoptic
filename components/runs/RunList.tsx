@@ -48,7 +48,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
             </Link>
           </div>
           <p className="mt-0.5 text-[13px] text-ink-400 tabular-nums">{facts.join(' · ')}</p>
-          {run.note && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.note}</p>}
+          {(run.wentOn || run.note) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.note}</p>}
         </div>
         {run.live && (
           <IconButton

@@ -15,7 +15,7 @@ export const RUN_FILTERS: Array<{ id: RunFilter; label: string }> = [
 ];
 
 export function needsYou(run: BoardRun): boolean {
-  return run.approvals.length > 0 || run.state === 'waiting' || run.state === 'interrupted';
+  return run.approvals.length > 0 || (!run.wentOn && (run.state === 'waiting' || run.state === 'interrupted'));
 }
 
 export function isWorking(run: BoardRun): boolean {

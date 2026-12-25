@@ -58,7 +58,7 @@ export function WorkPanel({
 
   return (
     <div ref={box} className="flex min-h-0 flex-1 flex-col bg-ink-900">
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 px-1.5">
+      <div className="ui-fit flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 px-1.5">
         {fullScreen && <IconButton icon={ArrowLeft} label="Back to the conversation" side="bottom" onClick={onClose} />}
         <Segmented
           as="tabs"

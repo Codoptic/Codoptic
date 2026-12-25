@@ -41,7 +41,8 @@ function PickOne<T extends string>({ label, value, all, choices, disabled, onCha
           <Tooltip text={now.hint}>
             <button {...menu} type="button" disabled={disabled} aria-label={`${label}: ${now.label}`} className="ui-target inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40">
               <Icon size={18} strokeWidth={1.9} aria-hidden className={{ plain: '', go: 'text-accent', good: 'text-accent-cool', change: 'text-accent-warm', warn: 'text-warn', stop: 'text-danger' }[now.tone]} />
-              {now.label}
+              {/* In a narrow box the icon stands for it, so Send stays inside. */}
+              <span className="ui-fit-word">{now.label}</span>
               <ChevronDown size={14} aria-hidden className="text-ink-500" />
             </button>
           </Tooltip>

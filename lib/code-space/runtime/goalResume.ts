@@ -1,4 +1,5 @@
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
 import { takeLostJobsReport } from './backgroundJobs';
 import { closeRunTime, goalTimeLeft, listGoals, updateOwnRecord, type GoalRecord } from './goalStore';
@@ -14,7 +15,7 @@ import { trackRun, untrackRun } from './runClients';
 export const MAX_RESTARTS_WITHOUT_PROGRESS = 2;
 
 const RESUME_MESSAGE =
-  'The server stopped part-way through and has started again. Carry on from where you were. A command or edit that was in progress may or may not have finished, and a file you were writing may be incomplete. Check what is on disk before you run anything again.';
+  `${RESTART_HEADING} Carry on from where you were. A command or edit that was in progress may or may not have finished, and a file you were writing may be incomplete. Check what is on disk before you run anything again.`;
 
 /**
  * Starts the Code-mode runs a stopped server left unfinished: goals, and ordinary runs. Each runs again in its own

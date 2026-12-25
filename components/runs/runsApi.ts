@@ -32,6 +32,8 @@ export interface BoardRun {
   filesChanged?: number;
   comparisonId?: string;
   live: boolean;
+  /** Its conversation carried on in a later run. */
+  wentOn?: boolean;
   approvals: Approval[];
 }
 

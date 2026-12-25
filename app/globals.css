@@ -231,6 +231,29 @@ input {
   }
 }
 
+/* A row of controls gives up its words, then its least needed parts, by its own width: a panel can be narrow on a wide screen. */
+.ui-fit {
+  container-type: inline-size;
+}
+@container (max-width: 390px) {
+  .ui-fit-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ui-fit-locked {
+    display: none;
+  }
+}
+@container (max-width: 326px) {
+  .ui-fit-extra {
+    display: none;
+  }
+}
+
 .ui-dialog {
   /* A dialog opened inside a spaced list would take the list's margin and stick to the top. */
   margin: auto !important;

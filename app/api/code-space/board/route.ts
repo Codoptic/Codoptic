@@ -3,7 +3,7 @@ import { listReviews } from '@/lib/code-space/runtime/codeReview';
 import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
 import { activeRunCount, maxActiveRuns } from '@/lib/code-space/runtime/runCapacity';
 import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
-import { listRunRecords } from '@/lib/code-space/runtime/runIndex';
+import { listRunRecords, wentOn } from '@/lib/code-space/runtime/runIndex';
 import { redactSecretText } from '@/lib/security/secrets';
 
 export const runtime = 'nodejs';
@@ -12,10 +12,12 @@ export const runtime = 'nodejs';
 export async function GET() {
   const live = new Set(listActiveRuns().map((run) => run.runId));
   const [runs, comparisons, reviews] = await Promise.all([listRunRecords((id) => live.has(id)), listComparisons(), listReviews()]);
+  const carriedOn = wentOn(runs);
   return Response.json({
     runs: runs.map(({ pid: _pid, version: _version, request: _request, ...run }) => ({
       ...run,
       live: live.has(run.runId),
+      wentOn: carriedOn.has(run.runId),
       approvals: live.has(run.runId)
         ? listParkedToolCalls(run.runId).map((call) => ({ id: call.toolCallId, tool: call.name, input: redactSecretText(Object.keys(call.input).length === 1 && typeof call.input.command === 'string' ? call.input.command : JSON.stringify(call.input, null, 2)).slice(0, 4_000), forRun: call.grant ? 'site' : call.everyTime ? 'no' : 'action', atMac: Boolean(call.setup) }))
         : [],

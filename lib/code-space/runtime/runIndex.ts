@@ -74,6 +74,15 @@ function indexDir(): string {
 
 const recordPath = (runId: string): string => path.join(indexDir(), `${createHash('sha256').update(runId).digest('hex').slice(0, 32)}.json`);
 
+const QUESTION_NOTE = 'It has a question for you.';
+
+/** Runs that stopped short, or asked something, whose conversation has gone on in a later run: nothing is left for the person to do about them. */
+export function wentOn(runs: readonly RunIndexRecord[]): Set<string> {
+  const latest = new Map<string, number>();
+  for (const run of runs) latest.set(run.sessionId, Math.max(latest.get(run.sessionId) ?? 0, run.startedAt));
+  return new Set(runs.filter((run) => (run.state === 'interrupted' || (run.state === 'waiting' && run.note === QUESTION_NOTE)) && latest.get(run.sessionId)! > run.startedAt).map((run) => run.runId));
+}
+
 const words = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 400) : undefined);
 
 /** The record's state after one event, from the event's type and typed fields. */
@@ -99,9 +108,9 @@ function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: R
     case 'tool.rejected':
       return { state: 'working', note: undefined };
     case 'plan.updated':
-      return payload.phase === 'awaiting_clarification' ? { state: 'waiting', note: 'It has a question for you.' } : { state: record.state, note: record.note };
+      return payload.phase === 'awaiting_clarification' ? { state: 'waiting', note: QUESTION_NOTE } : { state: record.state, note: record.note };
     case 'run.completed': {
-      if (payload.phase === 'awaiting_clarification') return { state: 'waiting', note: 'It has a question for you.' };
+      if (payload.phase === 'awaiting_clarification') return { state: 'waiting', note: QUESTION_NOTE };
       if (payload.status === 'cancelled') return { state: 'stopped', note: undefined };
       if (payload.status === 'awaiting_review') return { state: 'waiting', note: 'Its changes are ready for you to review.' };
       return { state: 'done', note: payload.status === 'verified' ? undefined : words(payload.summary) };

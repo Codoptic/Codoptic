@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAgentEvent, type AgentEventType } from '../events';
-import { listRunRecords, RunRecorder } from '../runIndex';
+import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
+import { listRunRecords, RunRecorder, wentOn } from '../runIndex';
 
 let dir: string;
 const saved = process.env.CODOPTIC_STATE_DIR;
@@ -63,4 +64,17 @@ describe('run records', () => {
     expect((await listRunRecords(() => true))[0]!.state).toBe('working');
     expect((await listRunRecords(() => false))[0]!.state).toBe('interrupted');
   });
+});
+
+it('knows which unfinished runs were carried on by a later one, and leaves changes to review alone', () => {
+  const at = (runId: string, sessionId: string, state: 'interrupted' | 'waiting' | 'done', startedAt: number, note?: string) => ({ ...recorder(runId).record, sessionId, state, startedAt, note });
+  const runs = [
+    at('cut', 'a', 'interrupted', 1), at('asked', 'a', 'waiting', 2, 'It has a question for you.'), at('review', 'a', 'waiting', 3, 'Its changes are ready for you to review.'), at('last', 'a', 'done', 4),
+    at('alone', 'b', 'interrupted', 9),
+  ];
+  expect([...wentOn(runs)]).toEqual(['cut', 'asked']);
+});
+
+it('names a restarted run by what the person asked, not by the restart', () => {
+  expect(askedFor([{ role: 'user', content: 'Fix the login bug' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: `${RESTART_HEADING} Carry on.` }])).toBe('Fix the login bug');
 });
