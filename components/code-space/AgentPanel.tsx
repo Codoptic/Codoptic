@@ -26,6 +26,8 @@ import { describeRunStatus, OFFLINE_RUNNING_TEXT } from './workspace/runStatus';
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
+import { PlanRevisionPanel } from './PlanRevisionPanel';
+import { SideQuestionPanel } from './SideQuestionPanel';
 import type { CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { FileMentionIndex } from '@/lib/code-space/mentions/index';
@@ -657,6 +659,12 @@ export function AgentPanel({
     });
   };
 
+  // Sends the plan back with comments: the run revises this version and the new one replaces it as the current plan.
+  const handleRevisePlan = (request: { basePlanPath: string; comments: string; stepIndex?: number; stepTitle?: string }) => {
+    const about = request.stepTitle ? ` (step: ${request.stepTitle})` : '';
+    onSubmitPrompt(`Revise the plan${about}: ${request.comments}`, [], { modeOverride: 'plan', planRevision: request });
+  };
+
   const handleCopyPrompt = async (message: CodeSpaceMessage) => {
     const text = renderMessageText(message);
     try {
@@ -977,6 +985,20 @@ export function AgentPanel({
                 onView={handleOpenPlanFile}
                 onRun={handleBuildFromPlan}
               />
+              {session?.planMarkdown && session.id && projectRootPath ? (
+                <PlanRevisionPanel
+                  sessionId={session.id}
+                  projectRoot={projectRootPath}
+                  planPath={session.planMarkdown.filePath}
+                  planContent={session.planMarkdown.content}
+                  disabled={isRunning}
+                  onOpenPlanFile={handleOpenPlanFile}
+                  onRequestRevision={handleRevisePlan}
+                />
+              ) : null}
+              {session?.runCursor?.runId && session.id && projectRootPath ? (
+                <SideQuestionPanel runId={session.runCursor.runId} sessionId={session.id} projectRoot={projectRootPath} />
+              ) : null}
               {isRunning && (
                 <div className="flex items-center gap-2 font-sans text-[13px] font-medium leading-5 text-ink-400">
                   <Loader2 size={18} className="animate-spin" />

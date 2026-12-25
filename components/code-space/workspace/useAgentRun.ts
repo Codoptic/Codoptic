@@ -1,8 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
-import type { useDiagramStore } from '@/lib/state/store';
+import { resolveApiKey, resolveModel, type ProviderSettings } from './runProvider';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import type { CodeSpaceAgentSession, CodeSpaceEditorTab, CodeSpaceMessage, CodeSpaceProject } from '@/lib/code-space/core';
 import { shouldAutoApplyCodeSpaceDiffs, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
@@ -22,7 +21,7 @@ import { handleValidationEvent, createRunEventState, type AgentEventDeps } from 
 import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
 import { applyRunInterrupted } from './agentEvents';
 import { latestRunId, selectLostGoalSessions, selectOrphanedInFlightSessions, selectReattachCandidates } from './reattach';
-import { BUILD_RUN_WATCHDOG_MS, getApiKey, nowId, readAgentErrorResponse } from './helpers';
+import { BUILD_RUN_WATCHDOG_MS, nowId, readAgentErrorResponse } from './helpers';
 import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
 import type { SessionStore } from './useSessionStore';
 import type { WorkspaceRequest } from './useRequestScope';
@@ -32,7 +31,6 @@ import type { RuntimeScaleProfile } from '../AgentPanel';
 /** How often to ask for a goal's new run while the server is coming back. */
 const GOAL_FOLLOW_MS = 10_000;
 
-type ProviderSettings = ReturnType<typeof useDiagramStore.getState>['provider'];
 
 export interface UseAgentRunParams {
   activeProject: CodeSpaceProject | null;
@@ -59,16 +57,6 @@ export interface UseAgentRunParams {
   applyPendingDiff: (diff: CodeSpacePendingDiff, options?: { removeOnFailure?: boolean }) => Promise<void>;
   refreshGitStatus: (project: CodeSpaceProject) => Promise<void>;
   request: WorkspaceRequest;
-}
-
-function resolveModel(provider: ProviderSettings): string {
-  if (providerUsesCustomModel(provider.provider)) return provider.customModel ?? provider.model;
-  if (provider.provider === 'local') return provider.localModelName ?? '';
-  return provider.model;
-}
-
-function resolveApiKey(provider: ProviderSettings): string {
-  return provider.provider === 'local' ? (provider.localApiKey ?? '') : (provider.apiKey || getApiKey(provider.provider));
 }
 
 interface ActiveRun {
@@ -168,7 +156,8 @@ export function useAgentRun(params: UseAgentRunParams) {
       if (!project || !project.rootPath) return;
       const { provider, sessionStore } = p;
       const requestedMode = options.modeOverride ?? p.agentMode;
-      const buildPlanPath = options.buildPlanPath ?? extractBuildPlanPath(userPrompt);
+      // A plan revision is not a build, even when its comments mention a plan path.
+      const buildPlanPath = options.planRevision ? null : (options.buildPlanPath ?? extractBuildPlanPath(userPrompt));
       const runToken = nowId('run');
 
       const session = p.ensureSession();
@@ -303,6 +292,7 @@ export function useAgentRun(params: UseAgentRunParams) {
                     ? 'auto_safe_tools'
                     : 'suggest_only',
               enableThinking,
+              planRevision: options.planRevision,
               // A saved diagram is sent as its DSL text, read now; a deleted or oversized one is dropped.
               attachments: attachments.flatMap((mention) => {
                 const attachment = runtimeAttachmentFor(mention, readSavedDiagramRefs());

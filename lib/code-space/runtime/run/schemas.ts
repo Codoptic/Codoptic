@@ -60,6 +60,15 @@ export const AgentRuntimeRequestSchema = z.object({
   images: PicturesSchema.optional(),
   /** Work until this condition holds (goal mode), for at most this many hours of working time. */
   goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(168).optional() }).optional(),
+  /** Plan mode only: revise this plan version with the person's comments (see planVersions.ts). */
+  planRevision: z
+    .object({
+      basePlanPath: z.string().min(1).max(500),
+      comments: z.string().trim().min(1).max(4_000),
+      stepIndex: z.number().int().min(0).max(500).optional(),
+      stepTitle: z.string().trim().max(300).optional(),
+    })
+    .optional(),
 });
 
 export type AgentRuntimeRequest = z.infer<typeof AgentRuntimeRequestSchema>;

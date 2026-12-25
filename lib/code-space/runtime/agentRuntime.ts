@@ -38,6 +38,8 @@ import { ensureAgentStateExcluded } from './localGitExclude';
 import { describeProviderFailure } from './providerFailureText';
 import { clearSteerQueue, reportUndeliveredSteerBeforeEnd, takeUndeliveredSteer } from './steerQueue';
 import { pausedPlanPrompt } from './planThreadStore';
+import { checkPlanVersionCurrent, isSafePlanPath } from './planVersions';
+import { unregisterLiveRunThread } from './liveRunThreads';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommand, userCommandsRoot } from './customCommands';
@@ -220,7 +222,8 @@ export class AgentRuntime implements RuntimeHost {
       mode === 'plan'
         ? findOriginalPlanPrompt(request.messages, userText)
         : userText;
-    const buildPlanPath = extractBuildPlanPath(latestUserMessage.content);
+    // A revision's comments are not a build request, even when they mention a plan path.
+    const buildPlanPath = request.planRevision ? null : extractBuildPlanPath(latestUserMessage.content);
     // An answer to a paused plan's questions belongs to Plan mode. In another mode it would start a fresh
     // run and drop the paused plan, so it is refused with a pointer back (audit AU-3).
     if (
@@ -234,6 +237,28 @@ export class AgentRuntime implements RuntimeHost {
         recoverable: true,
       });
       return;
+    }
+    // Plan versions: only the latest version of a plan can be built or revised. An older one is refused here, with the
+    // latest named, so approval always covers the version on screen (planVersions.ts).
+    if (request.planRevision && mode !== 'plan') {
+      await emit({ type: 'agent_error', message: 'Plan comments can only revise a plan in Plan mode.', recoverable: true });
+      return;
+    }
+    const versionCheckPath = request.planRevision?.basePlanPath ?? (mode === 'code' ? buildPlanPath : null);
+    if (versionCheckPath) {
+      if (request.planRevision && !isSafePlanPath(versionCheckPath)) {
+        await emit({ type: 'agent_error', message: 'That plan file is not part of this project’s plans.', recoverable: true });
+        return;
+      }
+      const current = await checkPlanVersionCurrent(root, request.sessionId, versionCheckPath);
+      if (!current.ok) {
+        await emit({
+          type: 'agent_error',
+          message: `This plan has a newer revision (${current.latest}), so this version cannot be ${request.planRevision ? 'revised' : 'built'}. Use the latest version.`,
+          recoverable: true,
+        });
+        return;
+      }
     }
     // Root Cause vs Logic (H17): run.created was emitted between acquiring the lock and the try,
     // so an event-store failure there left the workspace locked until restart. Everything after a
@@ -496,6 +521,7 @@ export class AgentRuntime implements RuntimeHost {
       releaseWorkspaceLock(root, runId);
       releaseRunSlot(runId);
       clearRunAbort(runId);
+      unregisterLiveRunThread(runId);
       const undelivered = takeUndeliveredSteer(runId);
       if (undelivered.length) await emitRuntime('user.steering.undelivered', { messages: undelivered }).catch(() => undefined);
       clearSteerQueue(runId);
