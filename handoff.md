@@ -2,7 +2,7 @@
 
 _Written: 26 December 2026. Replaces the 25 December handoff (in git history). Focus: general continuation._
 
-**Start here:** the agent can use the person's own Chrome, Edge and Brave, proven live in throwaway profiles. Safari and Mac apps are built, but each needs a permission only the user can give before it can be tried live.
+**Start here:** browser control (the person's own Chrome, Safari), Mac apps and approval by email are all proven live with the user. What is left is speed: see section 4, and rerun `fretboard-guards` when DeepSeek answers.
 
 ## 1. Goal & Scope
 - Bring Codoptic to commercial quality, measured against Claude Code and Codex CLI, and let its agent use real browsers and Mac apps. No built-in browser.
@@ -11,8 +11,9 @@ _Written: 26 December 2026. Replaces the 25 December handoff (in git history). F
 
 ## 2. Current State
 - Since the last handoff: conversation-first Code Space, four-place menu, requirement checklist, bugs reproduced first, screen checks, background helpers, crash recovery, pause all, health check, sqlite store, phone decisions through ntfy, stacked slash skills, folder and branch menus, voice input.
-- Browser control: extension in `extensions/browser`, helper `extensions/browser-host.mjs`, server side `lib/browser-bridge`, tool `user_browser`, Settings > Browsers with a picture guide and a zip download. Proof: `npx tsx --tsconfig tsconfig.json scripts/live/browser-probe.ts chrome|edge|brave`, 39 checks each on hostile and awkward local pages. One full journey with a real model: it read the page, ignored a planted instruction, asked before the click, and nothing happened when declined.
-- Mac apps: `extensions/mac-helper/main.swift` (built on the Mac by `swiftc`), `lib/mac-control`, tool `computer`, Settings > Mac apps. Built, started and refused correctly without permission; never yet used in a real app.
+- Browser control: extension in `extensions/browser`, helper `extensions/browser-host.mjs`, server side `lib/browser-bridge`, tool `user_browser`, Settings > Browsers with a picture guide and a zip download. Proof: `npx tsx --tsconfig tsconfig.json scripts/live/browser-probe.ts chrome|edge|brave`, 48 checks each on hostile and awkward local pages. The user's own Chrome is connected and has run a task; Safari passed 10 live checks (`scripts/live/safari-probe.ts`; no pictures there, by design). One full journey with a real model: it read the page, ignored a planted instruction, asked before the click, and nothing happened when declined.
+- Mac apps: `extensions/mac-helper/main.swift` (built on the Mac by `swiftc`), `lib/mac-control`, tool `computer`, Settings > Mac apps. Installed as `Codoptic` in Applications. Live in TextEdit: every check of `mac-probe.ts --use` passed twice, and the user's Esc-twice stopped it. For shortcuts, clicks and greyed-out menu items the app comes to the front for a moment, because macOS switches those off for apps behind another.
+- Alerts: a real approval email was answered from the user's phone and the run carried on. Answers are named Approve, Decline, Stop and Other (user's wording). Settings > Alerts lists what was sent and what the mail server said (`lib/alerts/sentLog.ts`).
 - Uncommitted on purpose: `AGENTS.md`, `docs/architecture/agent-bench.md`, `reports/`, `research_notes/`, `scripts/agent-bench/results/`, `scripts/agent-probes/results/`.
 
 ## 3. Key Decisions
@@ -21,7 +22,7 @@ _Written: 26 December 2026. Replaces the 25 December handoff (in git history). F
 - Pictures are described once by `fr-vision` and go on as text, so the strong model keeps the run. `lib/agent/providers/picturesAsText.ts`.
 - A model that can think out of sight is cut off after 120 s of silence and asked again with thinking off. `silentThinkingMs` in `openaiCompatibleProvider.ts`.
 - Run records live in the run index (`runIndex.ts`). The server store's `runs` list was never written to and is gone; several features had read it and failed quietly. Projects opened in the app live in the browser (`lib/code-space/persistence.ts`), not the server's project list.
-- Browser (user's choices, 25 December): reading and opening never ask; every click, typed text, choice and key asks every time, at every level, and nothing saved lifts it. Safari goes through Apple scripting, off by default. Firefox is left for later.
+- Browser (user's choices, 25 December): reading and opening never ask; a click, typed text, choice or key asks, at every level. The person may allow one site for one run (26 December); sending, buying, deleting and posting still ask (`tools/bigStep.ts`). Safari goes through Apple scripting, off by default. Firefox is left for later.
 - Mac apps (user's choice): each app allowed once per conversation, to look or to use. Password managers, money apps, terminals, editors, Finder, System Settings and browsers are refused. Esc twice stops it.
 - Brave reads the helper file from Chrome's folder, not its own, so the two share one file (`lib/browser-bridge/paths.ts`).
 - Codoptic may not be shown inside another site's page (`next.config.mjs`), and the extension will not read or use Codoptic's own page: approvals are given there.
@@ -42,23 +43,24 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 ## 5. Gotchas and open items
 - DeepSeek V4.1 Flash is listed again but answers 429 (quota used up), so `fretboard-guards` cannot be compared with Codoptic's earlier 101/122.
 - With thinking off, Nemotron sometimes reasons aloud for 20,000 characters, hits the reply limit and starts again.
-- Unverified: a real reply to an alert email (one test alert was sent; the dev server must be running to read the answer); a proof check left open after two send-backs ending in `needs review`; a run longer than two hours since these changes.
-- `npm audit`: two findings, both DOMPurify inside monaco-editor. `npm audit fix` is available and needs the user's OK.
+- Unverified: a proof check left open after two send-backs ending in `needs review`; a run longer than two hours since these changes.
+- `npm audit`: two findings, both DOMPurify inside monaco-editor. `npm audit fix` ran and changes nothing (the version is pinned there). The flaw needs `SAFE_FOR_TEMPLATES`, which is not used.
+- Free models raced on 26 December: most ran out of quota or timed out, so the order stays DeepSeek, then Nemotron with thinking off.
+- `sweep.mjs` in `~/Downloads/codoptic-agent-bench/tools` checks every page at five sizes, now also for controls cut off by their own box.
 - Code Space's file tree hides `test/` and `package.json` (an earlier request); ask whether that is still wanted.
 - Small, not done: fall back to the next model on repeated empty replies, retry jitter, removal of the registry-only tools `apply_patch`, `propose_patch` and `risk_assessment`.
 - A `git add` with one bad path stages nothing. Next.js compiles `instrumentation.ts` apart from the routes: use `processShared` for state both need.
 - Chrome cannot start the helper from a folder macOS protects (Downloads, Documents, Desktop), so a state folder there never connects. The default `~/.codoptic` is fine.
-- Changing `main.swift` changes the helper's identity, and macOS then asks for its permissions again.
+- Changing `main.swift` changes the app's identity, and macOS then asks for both permissions again: collect fixes and rebuild once.
+- With Codoptic running, stop the dev server before `mac-probe.ts`: both use the same socket.
 - Two tests time out when the Mac is overloaded and pass alone: `screenCheckSite`, `soak/longRun`.
 - `lib/layout/__tests__/zz.tmp.test.ts` is a leftover the user can delete.
 
 ## 6. Next Steps
-1. With the user: Settings > Mac apps, allow Accessibility, then `npx tsx --tsconfig tsconfig.json scripts/live/mac-probe.ts --use` (works in a TextEdit document it makes and discards). Check Esc twice by hand.
-2. With the user: Settings > Browsers, connect their own Chrome, then Safari with "Allow JavaScript from Apple Events".
-3. When DeepSeek answers again, run `fretboard-guards` three times (`scripts/agent-bench/re-bench.ts run --spec-from cmp1-pooled`).
-4. Ask the user to answer the test alert email, then confirm the reply took effect.
-5. Rebuild time: 60 to 150 s per reply on the free model is most of it; tests take 1 to 20 s.
-Definition of done: Mac apps and Safari proven live, and `fretboard-guards` level with Claude Code (116/122) inside 45 minutes.
+1. Speed. Read a trace turn by turn before changing anything: on 26 December that showed searches without their lines, inputs dropped over a capital letter, scratch files sent to a writer, and remarks saved as source (`6fe862e`).
+2. When DeepSeek answers again, run `fretboard-guards` three times (`scripts/agent-bench/re-bench.ts run --spec-from cmp1-pooled`).
+3. Prove one run longer than two hours.
+Definition of done: `fretboard-guards` level with Claude Code (116/122) inside 45 minutes.
 
 ## 7. Relevant Files & Skills
 - Inspect first: `lib/code-space/runtime/codeAgentLoop.ts`, `lib/agent/providers/openaiCompatibleProvider.ts`, `scripts/agent-bench/`.
