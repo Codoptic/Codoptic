@@ -1,11 +1,12 @@
 'use client';
 
 import { useId, useState, type FormEvent } from 'react';
+import { Plus, X } from 'lucide-react';
 import { FREE_ROUTER_MODELS, NVIDIA_MODELS, getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { getApiKey } from '@/components/code-space/workspace/helpers';
 import { useDiagramStore } from '@/lib/state/store';
+import { Button, Field, IconButton, field } from '@/components/ui';
 import { startComparison, startReview, type ModelChoice, type ProjectChoice } from './runsApi';
-import { Button, Field, field } from './ui';
 
 /** The model settings already chosen in the app: provider, key and endpoint. Only the model name is picked here. */
 function useModelSettings() {
@@ -67,7 +68,7 @@ export function ReviewForm({ projects, onStarted }: FormProps) {
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Review a change">
+    <form onSubmit={submit} className="space-y-4" aria-label="Review a change">
       <div className="grid gap-3 md:grid-cols-2">
         <ProjectSelect projects={projects} value={project?.id ?? ''} onChange={setProjectId} />
         <Field label="What to review">
@@ -87,10 +88,12 @@ export function ReviewForm({ projects, onStarted }: FormProps) {
         </Field>
         <datalist id={listId}>{settings.suggestions.map((name) => <option key={name} value={name} />)}</datalist>
       </div>
-      {error && <p role="alert" className="text-[13px] text-[var(--rl-edit)]">{error}</p>}
-      <Button primary type="submit" disabled={busy || !project}>
-        {busy ? 'Starting…' : 'Start review'}
-      </Button>
+      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      <div className="flex justify-end">
+        <Button tone="go" filled type="submit" disabled={busy || !project}>
+          {busy ? 'Starting…' : 'Start review'}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -118,30 +121,35 @@ export function CompareForm({ projects, onStarted }: FormProps) {
     setBusy(false);
     if (!started.ok) return setError(started.error);
     setTask('');
+    setPicked(null);
     onStarted();
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Compare models">
+    <form onSubmit={submit} className="space-y-4" aria-label="Compare models">
       <ProjectSelect projects={projects} value={project?.id ?? ''} onChange={setProjectId} />
       <Field label="Task">
         <textarea className={`${field} min-h-24 py-2`} value={task} onChange={(e) => setTask(e.target.value)} />
       </Field>
-      <div className="grid gap-3 md:grid-cols-2">
+      <fieldset className="space-y-2">
+        <legend className="mb-1.5 text-[13px] font-medium text-ink-300">Models to compare</legend>
         {models.map((name, i) => (
-          <Field key={i} label={`Model ${i + 1} (${settings.providerId})`}>
-            <input className={field} list={listId} value={name} onChange={(e) => setPicked(models.map((old, j) => (j === i ? e.target.value : old)))} />
-          </Field>
+          <div key={i} className="flex items-end gap-2">
+            <Field label={`Model ${i + 1} (${settings.providerId})`} className="flex-1">
+              <input className={field} list={listId} value={name} onChange={(e) => setPicked(models.map((old, j) => (j === i ? e.target.value : old)))} />
+            </Field>
+            {models.length > 2 && <IconButton icon={X} label={`Remove model ${i + 1}`} tip="Remove this model" tone="stop" onClick={() => setPicked(models.filter((_, j) => j !== i))} />}
+          </div>
         ))}
         <datalist id={listId}>{settings.suggestions.map((name) => <option key={name} value={name} />)}</datalist>
-      </div>
-      <p className="text-[13px] text-[var(--rl-muted)]">Each model works on its own copy of the last commit. Your files change only if you keep a result.</p>
-      {error && <p role="alert" className="text-[13px] text-[var(--rl-edit)]">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button primary type="submit" disabled={busy || !project}>
+        {models.length < 4 && <IconButton icon={Plus} label="Add a model" tone="go" onClick={() => setPicked([...models, ''])} />}
+      </fieldset>
+      <p className="text-[13px] leading-5 text-ink-400">Each model works on its own copy of the last commit. Your files change only if you keep a result.</p>
+      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      <div className="flex justify-end">
+        <Button tone="go" filled type="submit" disabled={busy || !project}>
           {busy ? 'Starting…' : 'Start comparison'}
         </Button>
-        {models.length < 4 && <Button onClick={() => setPicked([...models, ''])}>Add a model</Button>}
       </div>
     </form>
   );

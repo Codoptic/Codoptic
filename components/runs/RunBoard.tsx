@@ -1,34 +1,49 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ComparisonItem } from './Comparisons';
-import { ReviewItem } from './Reviews';
+import { Activity, BookOpen, CalendarClock, CircleAlert, GitCompare, ListChecks, Search, WifiOff } from 'lucide-react';
+// PauseAllSwitch is built by another piece of work (components/runs/PauseAllSwitch.tsx). Enable this import and the slot below when it lands.
+// import { PauseAllSwitch } from './PauseAllSwitch';
+import { Button, Segmented, field } from '@/components/ui';
+import { ComparisonsPanel } from './Comparisons';
+import { FinishedRuns, RunGroup, type Act } from './RunList';
+import { ReviewsPanel } from './Reviews';
 import { ScheduledRuns } from './ScheduledRuns';
 import { LearningPanel } from './LearningPanel';
-import { RunGroup, isWorking, needsYou, type Act } from './RunList';
-import { CompareForm, ReviewForm } from './StartForms';
+import { LoadingRows, StatePanel } from './StatePanel';
 import { readBoard, readProjects, type Board, type ProjectChoice } from './runsApi';
-import { Button } from './ui';
+import { RUN_FILTERS, comparisonNeedsDecision, isFinished, isWorking, matchesFilter, matchesQuery, needsYou, reviewNeedsLook, type RunFilter } from './runsView';
 
 /** How often the board is read while something is going on, and while nothing is. */
 const BUSY_MS = 3_000;
 const IDLE_MS = 15_000;
+
+type Tab = 'runs' | 'schedules' | 'reviews' | 'comparisons' | 'lessons';
 
 const hasActivity = (board: Board) =>
   board.runs.some((run) => run.live) ||
   board.reviews.some((review) => review.state === 'working') ||
   board.comparisons.some((comparison) => comparison.tries.some((item) => item.state === 'queued' || item.state === 'working'));
 
-/** Every run, review and comparison in one place: what needs you, what is working, and what has finished. */
+/**
+ * Runs, schedules, reviews, model comparisons and lessons in one place. Each tab says how many items need the person.
+ * Runs: what needs you, what is working now, then what has finished, by day.
+ */
 export function RunBoard() {
+  const [tab, setTab] = useState<Tab>('runs');
   const [board, setBoard] = useState<Board | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectChoice[]>([]);
-  const [form, setForm] = useState<'review' | 'compare' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [filter, setFilter] = useState<RunFilter>('all');
+  const [query, setQuery] = useState('');
+  const [projectName, setProjectName] = useState('all');
+  const [scheduleAttention, setScheduleAttention] = useState(0);
+  const [lessonAttention, setLessonAttention] = useState(0);
   const delay = useRef(IDLE_MS);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
@@ -64,6 +79,20 @@ export function RunBoard() {
   }, [tick]);
 
   useEffect(() => {
+    const up = () => {
+      setOnline(true);
+      refresh();
+    };
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
     let cancelled = false;
     void readProjects().then((read) => {
       if (!cancelled) setProjects(read);
@@ -86,73 +115,141 @@ export function RunBoard() {
     [refresh],
   );
 
-  const started = () => {
-    setForm(null);
-    refresh();
+  const runs = board?.runs ?? [];
+  const projectNames = [...new Set(runs.map((run) => run.projectName))].sort();
+  const visible = runs.filter((run) => (projectName === 'all' || run.projectName === projectName) && matchesFilter(run, filter) && matchesQuery(run, query));
+  const waiting = visible.filter(needsYou);
+  const working = visible.filter(isWorking);
+  const finished = visible.filter(isFinished);
+  const filtering = filter !== 'all' || query.trim() !== '' || projectName !== 'all';
+  const clearFilters = () => {
+    setFilter('all');
+    setQuery('');
+    setProjectName('all');
   };
 
-  const runs = board?.runs ?? [];
-  const waiting = runs.filter(needsYou);
-  const working = runs.filter(isWorking);
-  const finished = runs.filter((run) => !needsYou(run) && !isWorking(run));
+  const counts: Record<Tab, number> = {
+    runs: runs.filter(needsYou).length,
+    schedules: scheduleAttention,
+    reviews: board?.reviews.filter(reviewNeedsLook).length ?? 0,
+    comparisons: board?.comparisons.filter(comparisonNeedsDecision).length ?? 0,
+    lessons: lessonAttention,
+  };
 
-  return (
-    <div className="h-full overflow-y-auto bg-[var(--rl-ground)] text-[var(--rl-text)]">
-      <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] font-semibold">Runs</h1>
-            <p className="text-[13px] text-[var(--rl-muted)]">{board ? `${board.slots.used} of ${board.slots.limit} run slots in use` : 'Loading…'}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button aria-expanded={form === 'review'} onClick={() => setForm(form === 'review' ? null : 'review')}>
-              Review a change
-            </Button>
-            <Button aria-expanded={form === 'compare'} onClick={() => setForm(form === 'compare' ? null : 'compare')}>
-              Compare models
-            </Button>
-          </div>
-        </header>
+  const reading = board === null && !loadError;
 
-        {(loadError || actionError) && (
-          <p role="alert" className="rounded-md border border-[var(--rl-edit)] px-3 py-2 text-[13px]">
-            {actionError ?? `The board could not be read. ${loadError}`}
-          </p>
+  const runsTab = () => {
+    if (board === null) {
+      if (!online) {
+        return (
+          <StatePanel Icon={WifiOff} title="Codoptic is not reachable">
+            The board comes from Codoptic running on this Mac. Check that it is still running, then try again. It refreshes on its own once the connection is back.
+          </StatePanel>
+        );
+      }
+      if (loadError) {
+        return (
+          <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be read" action={<Button onClick={refresh}>Try again</Button>}>
+            {loadError}
+          </StatePanel>
+        );
+      }
+      return <LoadingRows label="Loading the board" />;
+    }
+    if (runs.length === 0) {
+      return (
+        <StatePanel Icon={Activity} title="Nothing is running">
+          Nothing is running. Start a task in Code Space.
+        </StatePanel>
+      );
+    }
+    return (
+      <div className="space-y-8">
+        {loadError && (
+          <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be refreshed" action={<Button onClick={refresh}>Try again</Button>}>
+            {loadError} The list below is the last one read.
+          </StatePanel>
         )}
-
-        {form && (
-          <div className="rounded-md border border-[var(--rl-rule)] p-4">
-            {projects.length === 0 ? (
-              <p className="text-[13px] text-[var(--rl-muted)]">Open a project in Code Space first, then come back here.</p>
-            ) : form === 'review' ? (
-              <ReviewForm projects={projects} onStarted={started} />
-            ) : (
-              <CompareForm projects={projects} onStarted={started} />
-            )}
-          </div>
-        )}
-
-        {board && (
+        {visible.length === 0 ? (
+          <StatePanel Icon={Search} title="No runs match these filters" action={<Button onClick={clearFilters}>Clear filters</Button>} />
+        ) : (
           <>
             <RunGroup title="Needs you" runs={waiting} now={now} busy={busy} act={act} />
-            <RunGroup title="Working" empty="Nothing is running. Start a task in Code Space." runs={working} now={now} busy={busy} act={act} />
-            {board.comparisons.length > 0 && (
-              <section aria-label="Model comparisons">
-                <h2 className="mb-1 text-[15px] font-semibold">Model comparisons</h2>
-                <ul>{board.comparisons.map((comparison) => <ComparisonItem key={comparison.id} comparison={comparison} busy={busy} act={act} />)}</ul>
-              </section>
-            )}
-            {board.reviews.length > 0 && (
-              <section aria-label="Reviews">
-                <h2 className="mb-1 text-[15px] font-semibold">Reviews</h2>
-                <ul>{board.reviews.map((review) => <ReviewItem key={review.id} review={review} busy={busy} act={act} />)}</ul>
-              </section>
-            )}
-            <RunGroup title="Finished" runs={finished} now={now} busy={busy} act={act} />
+            <RunGroup title="Working now" empty={filter === 'all' || filter === 'working' ? 'Nothing is running. Start a task in Code Space.' : undefined} runs={working} now={now} busy={busy} act={act} />
+            <FinishedRuns runs={finished} now={now} busy={busy} act={act} />
           </>
         )}
-        <LearningPanel projects={projects} />
-        <ScheduledRuns projects={projects} />
+        {filtering && visible.length > 0 && (
+          <p className="text-[13px] text-ink-400">
+            Showing {visible.length} of {runs.length} runs. <button type="button" onClick={clearFilters} className="underline underline-offset-4 hover:text-ink-100">Clear filters</button>
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="h-full overflow-y-auto bg-ink-950 text-ink-100">
+      <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6">
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-[22px] font-semibold leading-8">Runs</h1>
+            <p className="text-[13px] text-ink-400">{board ? `${board.slots.used} of ${board.slots.limit} run slots in use` : reading ? 'Reading the board…' : 'The board is not available'}</p>
+          </div>
+          {/* <PauseAllSwitch /> goes here, top right, once components/runs/PauseAllSwitch.tsx exists. */}
+        </header>
+
+        <Segmented
+          as="tabs"
+          label="Runs sections"
+          value={tab}
+          onChange={setTab}
+          className="max-w-full"
+          options={[
+            { id: 'runs', label: 'Runs', icon: Activity, count: counts.runs },
+            { id: 'schedules', label: 'Schedules', icon: CalendarClock, count: counts.schedules },
+            { id: 'reviews', label: 'Reviews', icon: ListChecks, count: counts.reviews },
+            { id: 'comparisons', label: 'Comparisons', icon: GitCompare, count: counts.comparisons },
+            { id: 'lessons', label: 'Lessons', icon: BookOpen, count: counts.lessons },
+          ]}
+        />
+
+        {actionError && (
+          <StatePanel Icon={CircleAlert} tone="danger" title="That did not work">
+            {actionError}
+          </StatePanel>
+        )}
+
+        {tab === 'runs' && (
+          <div className="space-y-6">
+            {board !== null && runs.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <div className="relative min-w-0 flex-1 basis-56">
+                    <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                    <input type="search" aria-label="Search runs" placeholder="Search runs" value={query} onChange={(event) => setQuery(event.target.value)} className={`${field} min-h-10 pl-9`} />
+                  </div>
+                  {projectNames.length > 1 && (
+                    <div className="w-full sm:w-56">
+                      <select aria-label="Project" value={projectName} onChange={(event) => setProjectName(event.target.value)} className={`${field} min-h-10`}>
+                        <option value="all">All projects</option>
+                        {projectNames.map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                <Segmented as="radio" label="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((item) => ({ id: item.id, label: item.label }))} className="max-w-full" />
+              </div>
+            )}
+            {runsTab()}
+          </div>
+        )}
+        {tab === 'schedules' && <ScheduledRuns projects={projects} onAttention={setScheduleAttention} />}
+        {tab === 'reviews' && <ReviewsPanel reviews={board?.reviews ?? null} loading={reading} projects={projects} busy={busy} act={act} onStarted={refresh} />}
+        {tab === 'comparisons' && <ComparisonsPanel comparisons={board?.comparisons ?? null} loading={reading} projects={projects} busy={busy} act={act} onStarted={refresh} />}
+        {tab === 'lessons' && <LearningPanel projects={projects} onAttention={setLessonAttention} />}
       </div>
     </div>
   );

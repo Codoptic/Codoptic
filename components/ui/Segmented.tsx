@@ -28,7 +28,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, a
             aria-checked={as === 'radio' ? on : undefined}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(option.id)}
-            className={`ui-target flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium transition-colors duration-150 ${on ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
+            className={`ui-target flex min-h-8 shrink-0 items-center ${as === 'radio' ? 'flex-auto' : ''} justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium transition-colors duration-150 ${on ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
           >
             {option.icon && <option.icon size={16} strokeWidth={1.9} aria-hidden className={on ? 'text-accent' : ''} />}
             {option.label}

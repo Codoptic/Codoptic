@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { rankItems } from '@/lib/command-palette/fuzzy';
+import { Dialog, field } from '@/components/ui';
 import { usePaletteRegistry, type PaletteCommand } from './CommandPaletteProvider';
 
 /** Enough to scan; a query narrows the list further. Files can number in the thousands. */
@@ -16,10 +17,8 @@ export function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const idBase = useId();
-  const titleId = `${idBase}-title`;
   const listId = `${idBase}-list`;
   const optionId = (index: number) => `${idBase}-option-${index}`;
-  const panelRef = useRef<HTMLDivElement>(null);
 
   // Read once per open: this dialog mounts on open and unmounts on close.
   const commands = useMemo(() => registry.collect(), [registry]);
@@ -73,11 +72,8 @@ export function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     ranked.length === 0 ? 'No actions match' : `${ranked.length} ${ranked.length === 1 ? 'action' : 'actions'} match`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-ink-700 bg-ink-900 text-ink-100 shadow-2xl">
-        <h2 id={titleId} className="sr-only">
-          Command palette
-        </h2>
+    <Dialog title="Search actions" bare width={640} onClose={onClose}>
+      <div className="flex max-h-[70vh] flex-col">
         <div className="border-b border-ink-700 p-2">
           <input
             autoFocus
@@ -95,7 +91,7 @@ export function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               setActive(0);
             }}
             onKeyDown={onKeyDown}
-            className="w-full rounded-md border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className={`${field} min-h-10 focus-visible:outline-offset-2`}
           />
         </div>
         <ul id={listId} role="listbox" aria-label="Actions" className="min-h-0 flex-1 overflow-y-auto p-1">
@@ -111,30 +107,28 @@ export function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 aria-disabled={disabled || undefined}
                 onMouseMove={() => setActive(index)}
                 onClick={() => run(command)}
-                className={`flex cursor-default items-center justify-between gap-3 rounded-md px-3 py-2 text-[13px] ${
-                  isActive ? 'bg-accent/15 text-ink-100' : 'text-ink-200'
-                } ${disabled ? 'opacity-60' : ''}`}
+                className={`ui-row flex cursor-default items-center justify-between gap-3 rounded-md px-3 py-2 text-[13px] ${isActive ? 'bg-accent/15 text-ink-100' : 'text-ink-200'} ${disabled ? 'opacity-60' : ''}`}
               >
                 <span className="min-w-0">
                   <span className="block truncate">{command.title}</span>
-                  {disabled && <span className="block text-[12px] text-ink-400">{command.disabledReason}</span>}
+                  {disabled && <span className="block text-[13px] text-ink-400">{command.disabledReason}</span>}
                 </span>
-                <span className="flex shrink-0 items-center gap-2 text-[12px] text-ink-400">
+                <span className="flex shrink-0 items-center gap-2 text-[13px] text-ink-400">
                   <span>{command.group}</span>
-                  {command.shortcut && <kbd className="rounded border border-ink-700 px-1.5 py-0.5 font-mono text-[11px]">{command.shortcut}</kbd>}
+                  {command.shortcut && <kbd className="rounded border border-ink-600 px-1.5 py-0.5 font-mono text-[13px] leading-4">{command.shortcut}</kbd>}
                 </span>
               </li>
             );
           })}
         </ul>
-        <div className="flex items-center justify-between gap-3 border-t border-ink-700 px-3 py-2 text-[12px] text-ink-400">
+        <div className="flex items-center justify-between gap-3 border-t border-ink-700 px-3 py-2 text-[13px] text-ink-400">
           <span role="status" aria-live="polite">
             {statusText}
             {ranked.length > shown.length ? `, showing the first ${shown.length}` : ''}
           </span>
-          <span aria-hidden="true">Enter runs · Esc closes</span>
+          <span aria-hidden="true">↑↓ move · Enter runs · Esc closes</span>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

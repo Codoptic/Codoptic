@@ -1,73 +1,116 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
+import { ChevronDown, Square } from 'lucide-react';
 import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
+import { Button, IconButton } from '@/components/ui';
 import { approveCall, refuseCall, stopRun, type BoardRun, type Outcome } from './runsApi';
-import { Button, State, count, span } from './ui';
+import { StateLabel } from './RunState';
+import { PAGE, clock, count, groupByDay, isWorking, needsYou, pageGroups, span } from './runsView';
 
 export type Act = (key: string, action: () => Promise<Outcome<unknown>>, failed: string) => void;
+export { isWorking, needsYou };
 
-export function needsYou(run: BoardRun): boolean {
-  return run.approvals.length > 0 || run.state === 'waiting' || run.state === 'interrupted';
+interface RowProps {
+  run: BoardRun;
+  now: number;
+  busy: string | null;
+  act: Act;
 }
 
-export function isWorking(run: BoardRun): boolean {
-  return !needsYou(run) && (run.state === 'working' || run.state === 'queued' || run.state === 'blocked');
-}
-
-function RunRow({ run, now, busy, act }: { run: BoardRun; now: number; busy: string | null; act: Act }) {
+/** One run: its state and title, the facts that explain it, and the decisions it is waiting for. The title opens the project in Code Space. */
+function RunRow({ run, now, busy, act }: RowProps) {
   const elapsed = (run.endedAt ?? now) - run.startedAt;
-  const facts = [run.projectName, run.model, span(elapsed), run.turns ? `${run.turns} turns` : '', run.tokens ? `${count(run.tokens)} tokens` : '', run.filesChanged ? `${run.filesChanged} ${run.filesChanged === 1 ? 'file' : 'files'} changed` : ''].filter(Boolean);
+  const facts = [
+    run.projectName,
+    run.model,
+    `started ${clock(run.startedAt)}`,
+    run.endedAt ? span(elapsed) : `${span(elapsed)} so far`,
+    run.turns ? `${run.turns} turns` : '',
+    run.tokens ? `${count(run.tokens)} tokens` : '',
+    run.filesChanged ? `${run.filesChanged} ${run.filesChanged === 1 ? 'file' : 'files'} changed` : '',
+  ].filter(Boolean);
+  const href = codeSpaceSourceHref({ root: run.projectRoot, file: '', line: null });
   return (
-    <li className="border-t border-[var(--rl-rule)] py-3">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1 basis-80">
-          <p className="truncate text-[14px] text-[var(--rl-text)]" title={run.title}>{run.title}</p>
-          <p className="text-[13px] text-[var(--rl-muted)] [font-variant-numeric:tabular-nums]">{facts.join(' · ')}</p>
-          {run.note && <p className="mt-1 whitespace-pre-wrap text-[13px] text-[var(--rl-text)]">{run.note}</p>}
+    <li className="border-t border-ink-700 py-3">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <StateLabel state={run.approvals.length ? 'waiting' : run.state} />
+            <Link
+              href={href}
+              title={run.title}
+              className="min-w-0 max-w-full truncate rounded text-sm text-ink-100 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {run.title}
+              <span className="sr-only"> in {run.projectName}</span>
+            </Link>
+          </div>
+          <p className="mt-0.5 text-[13px] text-ink-400 tabular-nums">{facts.join(' · ')}</p>
+          {run.note && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.note}</p>}
         </div>
-        <div className="flex items-center gap-3">
-          <State state={run.approvals.length ? 'waiting' : run.state} />
-          <Link href={codeSpaceSourceHref({ root: run.projectRoot, file: '', line: null })} className="inline-flex min-h-9 items-center rounded-md px-2 text-[13px] text-[var(--rl-accent)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--rl-accent)]">
-            Open project<span className="sr-only"> {run.projectName}</span>
-          </Link>
-          {run.live && (
-            <Button onClick={() => act(run.runId, () => stopRun(run.runId), 'The run could not be stopped.')} disabled={busy === run.runId}>
-              Stop
-            </Button>
-          )}
-        </div>
+        {run.live && (
+          <IconButton
+            icon={Square}
+            label="Stop run"
+            tip={`Stop this run (${run.title})`}
+            tone="stop"
+            disabled={busy === run.runId}
+            onClick={() => act(run.runId, () => stopRun(run.runId), 'The run could not be stopped.')}
+          />
+        )}
       </div>
       {run.approvals.map((approval) => (
-        <div key={approval.id} className="mt-3 rounded-md border border-[var(--rl-edit)] p-3">
-          <p className="text-[13px] text-[var(--rl-text)]">
-            It wants to use <strong>{approval.tool}</strong>:
+        <div key={approval.id} className="mt-3 rounded-lg border border-warn/50 p-3">
+          <p className="text-[13px] text-ink-200">
+            It wants to use <strong className="font-semibold text-ink-100">{approval.tool}</strong>:
           </p>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[13px] text-[var(--rl-muted)]">{approval.input}</pre>
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-ink-950 p-2 font-mono text-[13px] text-ink-300">{approval.input}</pre>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button primary disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'once'), 'The approval did not go through.')}>
+            <Button tone="go" filled disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'once'), 'The approval did not go through.')}>
               Approve once
             </Button>
             <Button disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'session'), 'The approval did not go through.')}>
               Approve for this run
             </Button>
-            <Button disabled={busy === approval.id} onClick={() => act(approval.id, () => refuseCall(approval.id), 'The refusal did not go through.')}>
+            <Button tone="stop" disabled={busy === approval.id} onClick={() => act(approval.id, () => refuseCall(approval.id), 'The refusal did not go through.')}>
               Refuse
             </Button>
           </div>
+          <p className="mt-2 text-[13px] text-ink-400">Once: this call only. For this run: every call to this tool in this run.</p>
         </div>
       ))}
     </li>
   );
 }
 
+/** A heading that folds its list away, with the count so a folded section still says what is in it. */
+export function SectionHead({ title, count: total, open, onToggle, id }: { title: string; count: number; open: boolean; onToggle?: () => void; id: string }) {
+  const label = (
+    <>
+      <span className="text-sm font-semibold text-ink-100">{title}</span>
+      <span className="rounded-full bg-ink-800 px-2 text-[13px] leading-5 tabular-nums text-ink-300">{total}</span>
+    </>
+  );
+  if (!onToggle) return <h2 id={id} className="flex items-center gap-2">{label}</h2>;
+  return (
+    <h2 id={id} className="flex items-center">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="ui-target -ml-2 flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+        <ChevronDown size={16} aria-hidden className={`text-ink-400 transition-transform duration-150 ${open ? '' : '-rotate-90'}`} />
+        {label}
+      </button>
+    </h2>
+  );
+}
+
+/** A short list that is always open: what needs you, or what is working now. */
 export function RunGroup({ title, empty, runs, now, busy, act }: { title: string; empty?: string; runs: BoardRun[]; now: number; busy: string | null; act: Act }) {
   if (!runs.length && !empty) return null;
+  const id = `runs-${title.replace(/\s+/g, '-').toLowerCase()}`;
   return (
-    <section aria-label={title}>
-      <h2 className="mb-1 text-[15px] font-semibold text-[var(--rl-text)]">
-        {title} <span className="font-normal text-[var(--rl-muted)]">{runs.length}</span>
-      </h2>
+    <section aria-labelledby={id} className="space-y-1">
+      <SectionHead id={id} title={title} count={runs.length} open />
       {runs.length ? (
         <ul>
           {runs.map((run) => (
@@ -75,7 +118,40 @@ export function RunGroup({ title, empty, runs, now, busy, act }: { title: string
           ))}
         </ul>
       ) : (
-        <p className="border-t border-[var(--rl-rule)] py-3 text-[13px] text-[var(--rl-muted)]">{empty}</p>
+        <p className="border-t border-ink-700 py-3 text-[13px] text-ink-400">{empty}</p>
+      )}
+    </section>
+  );
+}
+
+/** Finished runs, grouped by day. Folds away, and shows PAGE at a time. */
+export function FinishedRuns({ runs, now, busy, act }: { runs: BoardRun[]; now: number; busy: string | null; act: Act }) {
+  const [open, setOpen] = useState(true);
+  const [shown, setShown] = useState(PAGE);
+  if (!runs.length) return null;
+  const groups = pageGroups(groupByDay(runs, now), shown);
+  const left = runs.length - shown;
+  return (
+    <section aria-labelledby="runs-finished" className="space-y-1">
+      <SectionHead id="runs-finished" title="Finished" count={runs.length} open={open} onToggle={() => setOpen(!open)} />
+      {open && (
+        <>
+          {groups.map((group) => (
+            <div key={group.key} className="pt-2">
+              <h3 className="text-[13px] font-medium text-ink-300">{group.label}</h3>
+              <ul>
+                {group.runs.map((run) => (
+                  <RunRow key={run.runId} run={run} now={now} busy={busy} act={act} />
+                ))}
+              </ul>
+            </div>
+          ))}
+          {left > 0 && (
+            <div className="border-t border-ink-700 pt-3">
+              <Button onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, left)} more</Button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
