@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ComparisonItem } from './Comparisons';
 import { ReviewItem } from './Reviews';
 import { ScheduledRuns } from './ScheduledRuns';
+import { LearningPanel } from './LearningPanel';
 import { RunGroup, isWorking, needsYou, type Act } from './RunList';
 import { CompareForm, ReviewForm } from './StartForms';
 import { readBoard, readProjects, type Board, type ProjectChoice } from './runsApi';
@@ -150,6 +151,7 @@ export function RunBoard() {
             <RunGroup title="Finished" runs={finished} now={now} busy={busy} act={act} />
           </>
         )}
+        <LearningPanel projects={projects} />
         <ScheduledRuns projects={projects} />
       </div>
     </div>

@@ -38,6 +38,7 @@ const READ_ONLY_TOOLS = new Set([
   'list_memories',
   'read_memory',
   'propose_memory_update',
+  'search_sessions',
   // Plan-mode terminal tools: they never mutate source files (the artifact is written by the runtime).
   'ask_clarifying_questions',
   'write_plan_artifact',
