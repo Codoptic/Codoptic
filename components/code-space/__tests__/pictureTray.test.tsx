@@ -1,7 +1,7 @@
 import React, { act, useImperativeHandle, forwardRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PictureTray } from '../pictures/PictureTray';
+import { PictureButton, PictureTray } from '../pictures/PictureTray';
 import { bytesToBase64, fitWithin, isPictureFile, usePictureDraft, type DraftPicture } from '../pictures/pictureDraft';
 import { FileMentionInput } from '../FileMentionInput';
 import { buildMentionIndex } from '@/lib/code-space/mentions/index';
@@ -27,10 +27,10 @@ function mount(node: React.ReactElement) {
 const picture = (id: string, name: string): DraftPicture => ({ id, name, mediaType: 'image/png', data: 'AAAA', previewUrl: 'blob:x' });
 
 describe('PictureTray', () => {
-  it('shows the count, names each thumbnail for removal, and says where pictures go', () => {
+  it('names each thumbnail for removal, and says where pictures go', () => {
     const onRemove = vi.fn();
-    const host = mount(<PictureTray items={[picture('p1', 'home.png'), picture('p2', 'cart.jpg')]} error={null} busy={false} onAdd={vi.fn()} onRemove={onRemove} />);
-    expect(host.textContent).toContain('2 of 5 pictures');
+    const host = mount(<PictureTray items={[picture('p1', 'home.png'), picture('p2', 'cart.jpg')]} error={null} busy={false} onRemove={onRemove} />);
+    expect(host.querySelectorAll('li')).toHaveLength(2);
     expect(host.textContent).toContain('Pictures are sent to the model provider');
     const remove = host.querySelector('button[aria-label="Remove picture: cart.jpg"]') as HTMLButtonElement;
     expect(remove).not.toBeNull();
@@ -39,20 +39,19 @@ describe('PictureTray', () => {
   });
 
   it('stops adding at five pictures', () => {
-    const items = ['a', 'b', 'c', 'd', 'e'].map((id) => picture(id, `${id}.png`));
-    const host = mount(<PictureTray items={items} error={null} busy={false} onAdd={vi.fn()} onRemove={vi.fn()} />);
-    const add = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Add picture') as HTMLButtonElement;
+    const host = mount(<PictureButton count={5} busy={false} disabled={false} onAdd={vi.fn()} />);
+    const add = host.querySelector('button[aria-label="Add picture"]') as HTMLButtonElement;
     expect(add.disabled).toBe(true);
   });
 
   it('announces an error as an alert', () => {
-    const host = mount(<PictureTray items={[]} error="Only PNG, JPEG, WebP and GIF pictures can be attached." busy={false} onAdd={vi.fn()} onRemove={vi.fn()} />);
+    const host = mount(<PictureTray items={[]} error="Only PNG, JPEG, WebP and GIF pictures can be attached." busy={false} onRemove={vi.fn()} />);
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Only PNG, JPEG, WebP and GIF pictures can be attached.');
   });
 
   it('passes chosen files to onAdd', () => {
     const onAdd = vi.fn();
-    const host = mount(<PictureTray items={[]} error={null} busy={false} onAdd={onAdd} onRemove={vi.fn()} />);
+    const host = mount(<PictureButton count={0} busy={false} disabled={false} onAdd={onAdd} />);
     const input = host.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input.accept).toContain('image/webp');
     expect(input.accept).not.toContain('svg');

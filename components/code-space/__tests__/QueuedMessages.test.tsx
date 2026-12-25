@@ -54,7 +54,7 @@ describe('QueuedMessages', () => {
     const { container } = render();
     expect(container.textContent).toContain('also add tests');
     expect(container.textContent!.indexOf('also add tests')).toBeLessThan(container.textContent!.indexOf('then update the README'));
-    expect(container.textContent).toMatch(/finishes its current step/i);
+    expect(container.textContent).toMatch(/after its current step/i);
   });
 
   it('edits a message in place and saves the new text', async () => {

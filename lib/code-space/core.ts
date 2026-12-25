@@ -1,6 +1,5 @@
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 import type { RunInfo } from './runInfo';
-import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
 import type { CodeSpaceAgentMode } from './agentModes';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
 
@@ -176,7 +175,7 @@ export interface CodeSpaceClarifyingQuestion {
   /** Why this answer materially changes scope/design — shown to the user above the choices. */
   rationale?: string;
   /** Richer labeled options (preferred over bare `choices` when present). */
-  options?: Array<{ label: string; description?: string }>;
+  options?: Array<{ label: string; description?: string; /** The one the agent would pick; listed first. */ recommended?: boolean }>;
 }
 
 /** Serializable pending diff stored on the agent session so review cards survive reload. */
@@ -353,12 +352,17 @@ export function detectCodeSpaceLanguage(filePath: string): string {
   return EXTENSION_LANGUAGE_MAP[ext] ?? 'plaintext';
 }
 
+/** What a build, an installer or the system makes. Everything a person wrote stays listed, tests and manifests included. */
+const MADE_FOLDERS = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'obj', 'coverage', 'playwright-report', 'test-results', 'vendor', 'venv', 'site-packages', '__pycache__', 'tmp', 'temp', 'cache']);
+const MADE_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'poetry.lock', 'pipfile.lock', 'gemfile.lock', 'composer.lock', 'cargo.lock', 'thumbs.db', 'desktop.ini']);
+
+/** Whether the file tree leaves a path out until hidden files are asked for. */
 export function isCodeSpaceHiddenPath(filePath: string, leafIsDirectory = false): boolean {
   const parts = filePath.split('/').filter(Boolean);
-  if (parts.length === 0) return false;
   return parts.some((part, index) => {
     const isDirectory = index < parts.length - 1 || leafIsDirectory;
-    return isBrowserHiddenByDefault(part, isDirectory);
+    const name = part.toLowerCase();
+    return name.startsWith('.') || (isDirectory ? MADE_FOLDERS.has(name) : MADE_FILES.has(name) || /\.(min\.(js|css)|tsbuildinfo)$/.test(name));
   });
 }
 

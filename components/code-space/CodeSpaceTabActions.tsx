@@ -1,6 +1,7 @@
 'use client';
 
-import { Save } from 'lucide-react';
+import { CopyPlus, Ellipsis, Eye, FilePen, Pencil, Save, Trash2 } from 'lucide-react';
+import { IconButton, Menu } from '@/components/ui';
 import type { CodeSpaceEditorTab } from '@/lib/code-space/core';
 
 interface CodeSpaceTabActionsProps {
@@ -12,63 +13,25 @@ interface CodeSpaceTabActionsProps {
   onTogglePreview: () => void;
 }
 
-export function CodeSpaceTabActions({
-  activeTab,
-  onSave,
-  onRename,
-  onDuplicate,
-  onDelete,
-  onTogglePreview,
-}: CodeSpaceTabActionsProps) {
-  const isMarkdownTab = activeTab?.language === 'markdown';
-  const previewLabel = activeTab?.preview ? 'Editor' : 'Preview';
-
+/** What can be done with the open file: save and preview in reach, the rest in a menu. */
+export function CodeSpaceTabActions({ activeTab, onSave, onRename, onDuplicate, onDelete, onTogglePreview }: CodeSpaceTabActionsProps) {
+  if (!activeTab) return null;
   return (
-    <>
-      <button
-        type="button"
-        onClick={onSave}
-        disabled={!activeTab?.dirty}
-        className="mx-1 shrink-0 rounded p-1.5 text-ink-400 hover:bg-ink-800 disabled:opacity-40"
-        title="Save active file (Cmd/Ctrl+S)"
-      >
-        <Save size={15} />
-      </button>
-      <button
-        type="button"
-        onClick={onRename}
-        disabled={!activeTab}
-        className="shrink-0 rounded px-2 py-1 text-[13px] text-ink-400 hover:bg-ink-800 disabled:opacity-40"
-      >
-        Rename
-      </button>
-      {isMarkdownTab ? (
-        <button
-          type="button"
-          onClick={onTogglePreview}
-          disabled={!activeTab}
-          className="shrink-0 rounded px-2 py-1 text-[13px] font-medium text-accent hover:bg-accent/10 disabled:opacity-40"
-        >
-          {previewLabel}
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={onDuplicate}
-          disabled={!activeTab}
-          className="shrink-0 rounded px-2 py-1 text-[13px] text-ink-400 hover:bg-ink-800 disabled:opacity-40"
-        >
-          Duplicate
-        </button>
+    <div className="flex shrink-0 items-center px-1">
+      {activeTab.language === 'markdown' && (
+        <IconButton icon={activeTab.preview ? Pencil : Eye} label={activeTab.preview ? 'Edit the text' : 'Show it formatted'} tone={activeTab.preview ? 'change' : 'plain'} size="sm" onClick={onTogglePreview} />
       )}
-      <button
-        type="button"
-        onClick={onDelete}
-        disabled={!activeTab}
-        className="shrink-0 rounded px-2 py-1 text-[13px] text-danger hover:bg-danger/10 disabled:opacity-40"
-      >
-        Delete
-      </button>
-    </>
+      <IconButton icon={Save} label={activeTab.dirty ? 'Save' : 'Saved'} shortcut="⌘S" tone="good" size="sm" disabled={!activeTab.dirty} onClick={onSave} />
+      <Menu
+        label="File actions"
+        width={180}
+        items={[
+          { id: 'rename', label: 'Rename', icon: FilePen, tone: 'change', onSelect: onRename },
+          { id: 'duplicate', label: 'Duplicate', icon: CopyPlus, onSelect: onDuplicate },
+          { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', separated: true, onSelect: onDelete },
+        ]}
+        trigger={(menu) => <IconButton {...menu} icon={Ellipsis} label="More for this file" size="sm" />}
+      />
+    </div>
   );
 }

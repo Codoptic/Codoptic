@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
+import { isCodeSpaceHiddenPath } from '@/lib/code-space/core';
 import { resolveCodeSpaceChild, isRealPathInside } from '@/lib/code-space/runtime/filePaths';
 import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
@@ -80,7 +80,7 @@ export async function GET(req: Request) {
       dirents
         .filter((dirent) => {
           if (!dirent.isDirectory() && !dirent.isFile()) return false;
-          return revealHidden || !isBrowserHiddenByDefault(dirent.name, dirent.isDirectory());
+          return revealHidden || !isCodeSpaceHiddenPath(dirent.name, dirent.isDirectory());
         })
         .map(async (dirent) => {
           const absolute = path.join(resolved.child, dirent.name);
@@ -92,7 +92,7 @@ export async function GET(req: Request) {
             type: dirent.isDirectory() ? 'dir' : 'file',
             size: stat.size,
             modifiedAt: stat.mtimeMs,
-            hidden: isBrowserHiddenByDefault(dirent.name, dirent.isDirectory()),
+            hidden: isCodeSpaceHiddenPath(dirent.name, dirent.isDirectory()),
           };
         }),
     );

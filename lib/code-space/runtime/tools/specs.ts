@@ -760,7 +760,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
 export const ASK_USER_TOOL_SPEC: ToolSpec = {
   name: 'ask_clarifying_questions',
   description:
-    'Ask the user 1-4 multiple-choice questions and pause until they answer; the conversation then continues with their answers. Use it only when the request is genuinely ambiguous and a wrong guess would waste real work (which behaviour, which of several plausible targets, a product decision). Do not ask what you can find out by reading the code or decide from its conventions. Ask before editing, not after. Each question has 2-4 options; the user can always type their own answer.',
+    'Ask the user 1-4 multiple-choice questions and pause until they answer; the conversation then continues with their answers. Use it only when the request is genuinely ambiguous and a wrong guess would waste real work (which behaviour, which of several plausible targets, a product decision). Do not ask what you can find out by reading the code or decide from its conventions. Ask before editing, not after. Each question has 2-4 options; the user can always type their own answer. They may read it on a phone, away from the code, so each question must stand alone: name the thing in everyday words, say what is being decided, and leave out file paths and internal names they have not used. Mark the option you would pick with recommended.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -771,16 +771,16 @@ export const ASK_USER_TOOL_SPEC: ToolSpec = {
         items: {
           type: 'object',
           properties: {
-            question: { type: 'string', description: 'The complete question, ending with a question mark.' },
+            question: { type: 'string', description: 'One short, complete question of at most 25 words, ending with a question mark.' },
             header: { type: 'string', description: 'A chip label of at most 12 characters, e.g. "Cache store".' },
-            rationale: { type: 'string', description: 'One sentence on why the answer changes the work.' },
+            rationale: { type: 'string', description: 'One short sentence: what changes depending on the answer.' },
             options: {
               type: 'array',
               minItems: 2,
               maxItems: 4,
               items: {
                 type: 'object',
-                properties: { label: { type: 'string', description: '1-5 words.' }, description: { type: 'string' } },
+                properties: { label: { type: 'string', description: '1-5 words.' }, description: { type: 'string', description: 'What choosing it means for them, in at most 20 words.' }, recommended: { type: 'boolean', description: 'True for the one option you would pick.' } },
                 required: ['label'],
               },
             },

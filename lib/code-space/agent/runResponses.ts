@@ -1,3 +1,4 @@
+import { agentMessageText } from './displaySanitizer';
 import { failedTestNames, MANUAL_REVIEW_COMMAND, ranNoTests, SYNTAX_CHECK_COMMAND } from '@/lib/code-space/runtime/checkCommands';
 import { PLAN_ARTIFACT_SECTION_TITLES } from './planTemplate';
 
@@ -55,8 +56,9 @@ export function buildPlanCompletionResponse(input: PlanResponseInput): string {
 
 export function buildCodeCompletionResponse(input: CodeResponseInput): string {
   const lines: string[] = [];
+  let lead = '';
   const cleanSummary = input.files.length ? normalizeSummary(input.summary, true) : normalizeSummary(input.summary, false);
-  if (cleanSummary) lines.push(cleanSummary);
+  if (cleanSummary) lead = cleanSummary;
 
   // The chat already shows each edit and the changed-files list; repeat the files only when the model
   // gave no summary of its own.
@@ -101,56 +103,18 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
     }
   }
 
-  return lines.join(' ');
-}
-
-/**
- * Aggressively trim a model-authored summary down to a single short paragraph for the user-facing
- * chat reply. Strips multi-section markdown reports ("## Summary of intent and actions",
- * "## DoD status vs checklist", etc.), "Options for you" menus, and any narration after the first
- * paragraph.
- *
- * Motivation vs Logic: blocked agents tend to dump long sectioned reports with DoD checklists and
- * option menus into the chat. The skills/system-prompt tell them not to, but we also normalize
- * here so a non-compliant model cannot leak that text to the user. Cap is ~280 chars so the
- * concise-output skill's "≤ 4 short sentences" contract holds end-to-end.
- */
-export function tightenAgentSummary(summary: string | undefined | null): string {
-  if (!summary) return '';
-  const lines = summary.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) => /^\s*#{1,6}\s+\S/.test(line));
-  const truncated = headingIndex >= 0 ? lines.slice(0, headingIndex) : lines;
-
-  const paragraphs: string[] = [];
-  let current: string[] = [];
-  for (const line of truncated) {
-    if (line.trim() === '') {
-      if (current.length) {
-        paragraphs.push(current.join(' '));
-        current = [];
-      }
-      continue;
-    }
-    current.push(line.trim());
-  }
-  if (current.length) paragraphs.push(current.join(' '));
-  const firstPara = paragraphs.find((value) => value.trim()) ?? '';
-
-  let trimmed = firstPara.replace(/\s+/g, ' ').trim();
-  if (trimmed.length > 280) {
-    const cut = trimmed.slice(0, 280);
-    const sentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
-    trimmed = sentenceEnd > 120 ? cut.slice(0, sentenceEnd + 1).trim() : `${cut.trim()}…`;
-  }
-  return trimmed;
+  // The model's message keeps its own paragraphs and lists; what the runtime adds follows it.
+  const added = lines.join(' ');
+  return [lead, added].filter(Boolean).join(/\n/.test(lead) ? '\n\n' : ' ');
 }
 
 function normalizeSummary(summary?: string, proposedOnly = false): string | null {
-  const tightened = tightenAgentSummary(summary);
+  // The whole message: it was cut to its first paragraph and 240 characters, which dropped what the person had asked for.
+  const said = agentMessageText(summary);
   // Kept whatever its first word: a summary starting "Done" or naming missing evidence was dropped, and with it the
   // blocker it went on to state (keyword-gate audit #5).
-  if (!tightened) return null;
-  let normalized = tightened.slice(0, 240);
+  if (!said) return null;
+  let normalized = said;
   if (proposedOnly) {
     normalized = normalized
       .replace(/^fixed\b/i, 'Proposed a fix for')

@@ -1,5 +1,7 @@
 'use client';
 
+import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { IconButton } from '@/components/ui';
 import { useState } from 'react';
 
 export interface QueuedMessage {
@@ -59,79 +61,58 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
   };
 
   return (
-    <div className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-2 py-1.5 font-sans text-[13px] text-ink-200">
-      {messages.length ? (
-        <>
-          <div className="mb-1 text-[13px] text-ink-400">Queued. Sent when the agent finishes its current step.</div>
-          <ul className="flex flex-col gap-1">
-            {messages.map((message) => (
-              <li key={message.id} className="rounded-md border border-ink-700 bg-ink-850 px-2 py-1">
-                {editing?.id === message.id ? (
-                  <div className="flex flex-col gap-1">
-                    <textarea
-                      autoFocus
-                      aria-label="Queued message text"
-                      value={editing.draft}
-                      rows={2}
-                      onChange={(event) => setEditing({ id: message.id, draft: event.target.value })}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') setEditing(null);
-                        if (event.key === 'Enter' && !event.shiftKey) {
-                          event.preventDefault();
-                          void save();
-                        }
-                      }}
-                      className="w-full resize-none rounded border border-ink-700 bg-ink-900 p-1 text-[13px] text-ink-100 outline-none focus:border-accent"
-                    />
-                    <div className="flex justify-end gap-1">
-                      <button type="button" onClick={() => setEditing(null)} className="rounded px-1.5 py-0.5 text-ink-400 hover:bg-ink-800">
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void save()}
-                        disabled={busy || !editing.draft.trim()}
-                        className="rounded bg-accent-cool px-1.5 py-0.5 text-on-accent hover:bg-accent-cool disabled:opacity-50"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-start gap-2">
-                    <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{message.text}</span>
-                    <button
-                      type="button"
-                      aria-label={`Edit queued message: ${message.text}`}
-                      onClick={() => {
-                        setNotice(null);
-                        setEditing({ id: message.id, draft: message.text });
-                      }}
-                      className="rounded px-1 text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove queued message: ${message.text}`}
-                      onClick={() => void remove(message.id)}
-                      disabled={busy}
-                      className="rounded px-1 text-ink-400 hover:bg-ink-800 hover:text-danger disabled:opacity-50"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {notice ? (
-        <div role="status" className="mt-1 text-warn">
-          {notice}
-        </div>
-      ) : null}
+    <div className="shrink-0 border-t border-ink-700 bg-ink-900">
+      <div className="mx-auto w-full max-w-[780px] px-3 py-2 text-[13px] text-ink-200 sm:px-6">
+        {messages.length ? (
+          <>
+            <p className="text-ink-400">Waiting. The agent reads these after its current step.</p>
+            <ul>
+              {messages.map((message) => (
+                <li key={message.id} className="flex items-start gap-1 border-b border-ink-700 py-1 last:border-0">
+                  {editing?.id === message.id ? (
+                    <>
+                      <textarea
+                        autoFocus
+                        aria-label="Queued message text"
+                        value={editing.draft}
+                        rows={2}
+                        onChange={(event) => setEditing({ id: message.id, draft: event.target.value })}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') setEditing(null);
+                          if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault();
+                            void save();
+                          }
+                        }}
+                        className="min-w-0 flex-1 resize-none rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100"
+                      />
+                      <IconButton icon={X} label="Cancel" size="sm" onClick={() => setEditing(null)} />
+                      <IconButton icon={Check} label="Save" tone="good" size="sm" disabled={busy || !editing.draft.trim()} onClick={() => void save()} />
+                    </>
+                  ) : (
+                    <>
+                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words py-1.5">{message.text}</span>
+                      <IconButton
+                        icon={Pencil}
+                        label={`Edit queued message: ${message.text}`}
+                        tip="Edit"
+                        tone="change"
+                        size="sm"
+                        onClick={() => {
+                          setNotice(null);
+                          setEditing({ id: message.id, draft: message.text });
+                        }}
+                      />
+                      <IconButton icon={Trash2} label={`Remove queued message: ${message.text}`} tip="Remove" tone="stop" size="sm" disabled={busy} onClick={() => void remove(message.id)} />
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {notice ? <p role="status" className="text-warn">{notice}</p> : null}
+      </div>
     </div>
   );
 }

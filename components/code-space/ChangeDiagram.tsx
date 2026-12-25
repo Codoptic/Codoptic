@@ -96,7 +96,7 @@ function ChangeDiagramBody({ projectRoot, projectName, load }: { projectRoot: st
   if (load.state === 'idle' || load.state === 'loading') {
     return <p className="mt-2 text-[13px] text-ink-300" role="status">Building the diagram from the files…</p>;
   }
-  if (load.state === 'error') return <p className="mt-2 text-[13px] text-red-300" role="alert">{load.message}</p>;
+  if (load.state === 'error') return <p className="mt-2 text-[13px] text-danger" role="alert">{load.message}</p>;
   const graph = load.graph;
   if (graph.status === 'empty') return <p className="mt-2 text-[13px] text-ink-300">{graph.message}</p>;
   if (graph.status === 'too_large') return <p className="mt-2 text-[13px] text-ink-300">{graph.message}</p>;
@@ -191,7 +191,7 @@ function DiagramReady({
           </button>
         ))}
       </div>
-      <p className="text-[12px] text-ink-300">
+      <p className="text-[13px] text-ink-300">
         Marks: + added, − removed, ~ changed. Green links were added, red dashed links were removed. Files {graph.droppedNeighbours > 0 ? `(${graph.droppedNeighbours} linked files left out to fit)` : ''}
       </p>
       {!dsl ? (
@@ -199,7 +199,7 @@ function DiagramReady({
           {view === 'before' ? 'Nothing existed before this run, so there is no before picture.' : 'Nothing exists after this run, so there is no after picture.'}
         </p>
       ) : renderError ? (
-        <p className="text-[13px] text-red-300" role="alert">{renderError}</p>
+        <p className="text-[13px] text-danger" role="alert">{renderError}</p>
       ) : scene ? (
         <div
           className="max-h-[360px] overflow-auto rounded-md border border-ink-700 bg-ink-950 p-2"

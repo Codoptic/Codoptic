@@ -61,6 +61,12 @@ function mountRoot(): void {
   mounted.push({ root, container });
 }
 
+/** Opens a menu by its button's name and gives the text of its items. */
+function openMenu(within: HTMLElement, name: string): string[] {
+  act(() => within.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.click());
+  return Array.from(document.querySelectorAll('[role^="menuitem"]')).map((node) => node.textContent ?? '');
+}
+
 function renderPanel(
   onOpenPlanFile = vi.fn(),
   overrides: Partial<React.ComponentProps<typeof AgentPanel>> = {},
@@ -82,13 +88,11 @@ function renderPanel(
         executionPolicy={'manual' as CodeSpaceExecutionPolicy}
         onOpenModelConfig={vi.fn()}
         onGenerateDiagram={vi.fn()}
-        onOpenAppPlanner={vi.fn()}
         onAgentModeChange={vi.fn()}
         onExecutionPolicyChange={vi.fn()}
         canGenerateDiagram={false}
         onSelectSession={vi.fn()}
         onRenameSession={vi.fn()}
-        onDeleteSession={vi.fn()}
         onSubmitPrompt={vi.fn()}
         onEditPrompt={vi.fn()}
         onCancelRun={vi.fn()}
@@ -122,7 +126,7 @@ describe('AgentPanel', () => {
     const props = { onEditQueued: vi.fn(), onRemoveQueued: vi.fn(), onSteer: vi.fn() };
     const running = renderPanel(vi.fn(), { session: queued, sessions: [queued], isRunning: true, ...props });
     expect(running.container.textContent).toContain('also add tests');
-    expect(running.container.textContent).toMatch(/Sent when the agent finishes its current step/);
+    expect(running.container.textContent).toMatch(/The agent reads these after its current step/);
     act(() => root?.unmount());
     container?.remove();
     const idle = renderPanel(vi.fn(), { session: queued, sessions: [queued], isRunning: false, ...props });
@@ -161,13 +165,11 @@ describe('AgentPanel', () => {
           executionPolicy={'manual' as CodeSpaceExecutionPolicy}
           onOpenModelConfig={vi.fn()}
           onGenerateDiagram={vi.fn()}
-          onOpenAppPlanner={vi.fn()}
           onAgentModeChange={vi.fn()}
           onExecutionPolicyChange={vi.fn()}
           canGenerateDiagram={false}
           onSelectSession={vi.fn()}
           onRenameSession={vi.fn()}
-          onDeleteSession={vi.fn()}
           onSubmitPrompt={vi.fn()}
           onEditPrompt={vi.fn()}
           onCancelRun={vi.fn()}
@@ -199,9 +201,10 @@ describe('AgentPanel', () => {
     try {
       const session = { ...createSession(), projectId: undefined } as unknown as ReturnType<typeof createSession>;
       const { container } = renderPanel(vi.fn(), { session, projectRootPath: '/work/proj-open' });
-      const header = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Permission rules'));
+      openMenu(container, 'More');
+      const item = Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]')).find((node) => node.textContent?.includes('Permission rules'));
       await act(async () => {
-        header?.click();
+        item?.click();
       });
       // Let the rules request and its state update finish inside act, before the environment goes away.
       await act(async () => {
@@ -215,21 +218,11 @@ describe('AgentPanel', () => {
     }
   });
 
-  it('renders icon-only planner shortcuts with hover labels', () => {
+  it('keeps the less used actions in one menu, by name', () => {
     const { container } = renderPanel();
-    const buttons = Array.from(container.querySelectorAll('button'));
-    const generateDiagramButton = buttons.find((button) => button.getAttribute('aria-label') === 'Generate Diagram');
-    const appPlannerButton = buttons.find((button) => button.getAttribute('aria-label') === 'App Planner');
-
-    expect(generateDiagramButton).toBeDefined();
-    expect(generateDiagramButton?.textContent?.trim()).toBe('');
-    expect(generateDiagramButton?.getAttribute('title')).toBe('Generate Diagram');
-    expect(appPlannerButton).toBeDefined();
-    expect(appPlannerButton?.textContent?.trim()).toBe('');
-    expect(appPlannerButton?.getAttribute('title')).toBe('App Planner');
+    const names = openMenu(container, 'More');
+    expect(names).toEqual(expect.arrayContaining([expect.stringContaining('Model and instructions'), expect.stringContaining('Draw this project as a diagram'), expect.stringContaining('Rename conversation'), expect.stringContaining('Export as Markdown')]));
   });
-
-
 
   it('opens changed file when clicking diff file button', () => {
     const onOpenDiffFile = vi.fn();
@@ -271,12 +264,12 @@ describe('AgentPanel', () => {
     expect(container.textContent).not.toContain('Code changes');
     expect(container.textContent).not.toContain('Validation');
     expect(container.textContent).toContain('example.ts');
-    expect(container.textContent).toContain('Accept');
-    expect(container.textContent).toContain('Reject');
-    expect(container.textContent).toContain('Review');
+    expect(container.querySelector('button[aria-label="Keep the change to example.ts"]')).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Undo the change to example.ts"]')).toBeTruthy();
+    expect(container.textContent).toContain('Review changes');
     expect(container.textContent).toContain('+1');
     expect(container.textContent).toContain('-1');
-    expect(container.textContent).toContain('1 hunk');
+    expect(container.textContent).toContain('Show the change');
   });
 
   it('keeps applied patch cards visible inline without the old code changes rail', () => {
@@ -469,7 +462,7 @@ describe('AgentPanel', () => {
     it('Send now steers the run immediately instead of queueing the message', async () => {
       const onSteer = vi.fn().mockResolvedValue({ ok: true });
       const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'switch to postgres', draftPromptVersion: 1 });
-      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Send now');
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.getAttribute('aria-label')?.startsWith('Send now'));
       expect(button).toBeTruthy();
       act(() => button!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
       expect(onSteer).toHaveBeenCalledWith('switch to postgres', 'steer');
@@ -478,7 +471,7 @@ describe('AgentPanel', () => {
 
     it('offers no Send now button when nothing is typed', () => {
       const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn() });
-      expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Send now')).toBe(false);
+      expect(Array.from(container.querySelectorAll('button')).some((b) => b.getAttribute('aria-label')?.startsWith('Send now'))).toBe(false);
     });
 
     it('keeps the composer cleared when the steer is accepted (or the handler returns nothing)', async () => {
@@ -499,13 +492,12 @@ describe('AgentPanel', () => {
       expect(composerText(second.container)).not.toContain('again');
     });
 
-    it('exposes an accessible 28px Stop control and a polite status region', () => {
+    it('exposes an accessible Stop control and a polite status region', () => {
       const onCancelRun = vi.fn();
       const { container } = renderPanel(vi.fn(), { isRunning: true, onCancelRun });
       const stop = container.querySelector<HTMLButtonElement>('button[aria-label="Stop the agent run"]')!;
       expect(stop).toBeTruthy();
-      expect(stop.className).toContain('min-h-7');
-      expect(stop.className).toContain('min-w-7');
+      expect(stop.className).toContain('ui-target');
       act(() => stop.click());
       expect(onCancelRun).toHaveBeenCalledTimes(1);
       const status = container.querySelector('[role="status"][aria-live="polite"]');

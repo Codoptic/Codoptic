@@ -4,6 +4,7 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { isReadOnlyTool } from './toolBudget';
 import { CODE_MODE_TOOL_SPECS } from './toolExecutor';
+import { ASK_USER_TOOL_SPEC } from './tools/specs';
 import { FREE_ROUTER_TOOL_GUIDANCE, selectEvidenceFiles } from './codeAgentLoop';
 import { REQUIRED_PLAN_SECTIONS } from './planningEngine';
 import {
@@ -22,36 +23,8 @@ const PLAN_TERMINAL_TOOL_SPECS: ToolSpec[] = [
     name: 'ask_clarifying_questions',
     description:
       'Ask the user 1-4 LLM-authored, high-level multiple-choice questions only after repository exploration shows a genuinely user-owned product, architecture, data-model, migration, compatibility, or safety decision remains unresolved. Do not ask generic depth, verification, implementation-approach-label, or preference questions the agent can choose from repo conventions. Each question MUST include a short `rationale` and 2-4 labeled `options` ({label, description}); the user can also type their own answer. Calling this pauses the run for the user to answer; do not also call write_plan_artifact in the same turn.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        questions: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              question: { type: 'string' },
-              rationale: { type: 'string', description: 'Why this materially changes scope, design, or acceptance criteria.' },
-              options: {
-                type: 'array',
-                description: 'At least 2 labeled choices the user can pick from.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    label: { type: 'string' },
-                    description: { type: 'string' },
-                  },
-                  required: ['label'],
-                },
-              },
-              allowMultiple: { type: 'boolean' },
-            },
-            required: ['question', 'rationale', 'options'],
-          },
-        },
-      },
-      required: ['questions'],
-    },
+    // The same shape as in Code mode: short questions that stand alone, with the suggested option marked.
+    inputSchema: ASK_USER_TOOL_SPEC.inputSchema,
   },
   {
     name: 'write_plan_artifact',

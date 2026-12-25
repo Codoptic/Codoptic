@@ -21,7 +21,7 @@ import { ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '../codeAgentLoop';
 import { formatConstitution } from '../contextAssembler';
-import { tightenAgentSummary } from '../responsePolicy';
+import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import { finishCancelled, missionFor, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
@@ -128,7 +128,7 @@ export async function finishAsk(
     await finishCancelled(ctx, emit, emitRuntime);
     return;
   }
-  const answer = tightenAgentSummary(result.summary) || 'Ask mode finished without a summary.';
+  const answer = agentMessageText(result.summary) || 'Ask mode finished without a summary.';
   await streamAnswer(answer, emit, emitRuntime);
   await emitRuntime('validation.completed', {
     status: 'passed',

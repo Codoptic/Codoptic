@@ -2,7 +2,7 @@ import { compactDiff, diffLines } from '@/lib/text/diffLines';
 import type { AgentRunFeedEntry, CodeSpaceAgentSession } from '@/lib/code-space/core';
 import type { CodeSpacePendingDiff } from './diffHunks';
 import { countDiffLines } from './diffHunks';
-import { agentDisplayDedupeKey, conciseValidationOutput, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { agentDisplayDedupeKey, agentMessageText, conciseValidationOutput, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 
@@ -99,7 +99,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   // dropped. A session-wide key that maps digits to # hid "Found 5 issues" after "Found 3 issues".
   let previousAssistantText = '';
   const pushAssistantText = (id: string, content: string, createdAt: number, messageId?: string) => {
-    const clean = sanitizeAgentDisplayText(content);
+    const clean = agentMessageText(content);
     if (!clean || clean === previousAssistantText) return;
     // Repeated "the run is blocked" catch-ups collapse to one, across the whole session.
     const key = agentDisplayDedupeKey(clean);

@@ -1,171 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { ChevronLeft, File, FileDiff, Folder, Plus, Sparkles, Upload, X } from 'lucide-react';
+import { ArrowUp, ChevronRight, CornerDownLeft, File, Folder, FolderCheck, Import, Plug, Sparkles, Trash2, Upload } from 'lucide-react';
 import { ProviderConfig } from '@/components/agent/ProviderConfig';
+import { Button, Dialog, IconButton } from '@/components/ui';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
-import type { DiffConfirmationState, FolderBrowserEntry, KnowledgeGraphSummary } from './types';
+import type { FolderBrowserEntry, KnowledgeGraphSummary } from './types';
 
-// Modal dialogs for the Code Space workspace. Each is a pure view over props; the workspace keeps the state.
+// The dialogs of Code Space. Each only draws its props; the workspace keeps the state.
 
-/** Escape closes a dialog, as it does everywhere else in the app. */
-function useEscapeKey(onClose: () => void): void {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-}
-
-export function DiffConfirmationDialog({
-  diffConfirmation,
-  onDecision,
-}: {
-  diffConfirmation: DiffConfirmationState;
-  onDecision: (decision: 'confirm' | 'cancel') => void;
-}) {
-  const handleDiffDecision = onDecision;
-  // Closing only puts the review aside. The one way to undo the changes is the button that says so.
-  const [aside, setAside] = useState(false);
-  useEscapeKey(() => setAside(true));
-  if (aside) {
-    return (
-      <button
-        type="button"
-        onClick={() => setAside(false)}
-        className="fixed bottom-4 left-1/2 z-50 inline-flex min-h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent shadow-2xl"
-      >
-        <FileDiff size={16} aria-hidden />
-        Review {diffConfirmation.files.length === 1 ? '1 changed file' : `${diffConfirmation.files.length} changed files`}
-      </button>
-    );
-  }
+export function KnowledgeGraphDialog({ graph, onClose }: { graph: KnowledgeGraphSummary; onClose: () => void }) {
   return (
-
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-ink-700 p-5">
-          <div>
-            <h2 className="text-lg font-semibold">Review changes before validation</h2>
-            <p className="mt-1 text-[13px] text-ink-400">
-              {diffConfirmation.files.length} file(s) changed · diff source:{' '}
-              {diffConfirmation.isGit ? 'git' : 'in-memory change ledger (no git repo)'}. Confirm to run the project&apos;s
-              detected validation, or cancel to revert every change.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setAside(true)}
-            className="rounded p-1 text-ink-400 hover:bg-ink-800"
-            aria-label="Decide later"
-            title="Decide later"
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto p-5">
-          <ul className="mb-3 flex flex-wrap gap-2">
-            {diffConfirmation.files.map((file) => (
-              <li
-                key={file.path}
-                className="rounded border border-ink-700 bg-ink-850 px-2 py-1 text-[13px] text-ink-200"
-              >
-                {file.deleted ? '🗑 ' : ''}
-                {file.path}
-              </li>
-            ))}
-          </ul>
-          <pre className="overflow-auto rounded-lg border border-ink-700 bg-ink-950 p-3 text-[13px] leading-relaxed text-ink-200">
-            {(diffConfirmation.unifiedDiff || '(no textual diff available)')
-              .split('\n')
-              .map((line, index) => (
-                <span
-                  key={index}
-                  className={
-                    line.startsWith('+') && !line.startsWith('+++')
-                      ? 'block text-accent-cool'
-                      : line.startsWith('-') && !line.startsWith('---')
-                        ? 'block text-danger'
-                        : line.startsWith('@@')
-                          ? 'block text-accent'
-                          : 'block'
-                  }
-                >
-                  {line || ' '}
-                </span>
-              ))}
-          </pre>
-        </div>
-        <div className="flex items-center justify-end gap-2 border-t border-ink-700 p-4">
-          <button
-            type="button"
-            onClick={() => void handleDiffDecision('cancel')}
-            className="rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-[13px] text-ink-200 hover:bg-ink-800"
-          >
-            Cancel &amp; revert
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDiffDecision('confirm')}
-            className="rounded bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent hover:bg-accent"
-          >
-            Confirm &amp; validate
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function KnowledgeGraphDialog({
-  graph,
-  onClose,
-}: {
-  graph: KnowledgeGraphSummary;
-  onClose: () => void;
-}) {
-  useEscapeKey(onClose);
-  return (
-
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div className="flex h-[88vh] w-full max-w-6xl flex-col rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-ink-700 p-4">
-          <div>
-            <h2 className="text-lg font-semibold">Knowledge graph</h2>
-            <p className="mt-1 text-[13px] text-ink-400">
-              {graph.nodeCount} files · {graph.edgeCount} import edges · interactive
-              Graphify map of this project. Bright halo nodes are central modules.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onClose()}
-            className="rounded p-1 text-ink-400 hover:bg-ink-800"
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <iframe
-          title="Knowledge graph"
-          src={graph.viewUrl}
-          className="min-h-0 flex-1 rounded-b-xl border-0 bg-ink-900"
-          sandbox="allow-scripts allow-same-origin"
-        />
-      </div>
-    </div>
+    <Dialog title="Knowledge graph" description={`${graph.nodeCount} files and ${graph.edgeCount} links between them. The brightest are the ones most others use.`} width={1200} onClose={onClose}>
+      <iframe title="Knowledge graph" src={graph.viewUrl} className="-mx-5 -my-4 block h-[72dvh] w-[calc(100%+40px)] border-0 bg-ink-900" sandbox="allow-scripts allow-same-origin" />
+    </Dialog>
   );
 }
 
@@ -192,239 +39,122 @@ export function FolderBrowserDialog({
   closeFolderBrowser: () => void;
   handleFolderBrowserSelect: (absolutePath: string) => Promise<void>;
 }) {
-  useEscapeKey(closeFolderBrowser);
+  const here = folderBrowserParent ? `${folderBrowserRoot.replace(/\/+$/, '')}/${folderBrowserParent}` : folderBrowserRoot;
+  const goToTyped = () => {
+    const typed = folderBrowserManualPath.trim();
+    if (typed) void loadFolderBrowserEntries(typed, '');
+  };
   return (
-
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) closeFolderBrowser();
-      }}
+    <Dialog
+      title="Open a folder"
+      description="Go into the project's folder, then open it. The agent works only inside it."
+      width={640}
+      onClose={closeFolderBrowser}
+      actions={
+        <>
+          <span className="mr-auto min-w-0 max-w-full truncate font-mono text-[13px] text-ink-400" title={here}>{here || 'No folder yet'}</span>
+          <Button icon={FolderCheck} tone="go" filled disabled={folderBrowserLoading || !here} onClick={() => void handleFolderBrowserSelect(here)}>Open this folder</Button>
+        </>
+      }
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">Open local folder</h2>
-            <p className="mt-1 text-[13px] text-ink-400">
-              Browse your machine&apos;s filesystem and pick a project root. The selected absolute path is used directly—no upload prompt required.
-            </p>
-          </div>
-          <button type="button" onClick={closeFolderBrowser} className="rounded p-1 text-ink-400 hover:bg-ink-800">
-            <X size={16} />
-          </button>
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          <button
-            type="button"
-            title="Up one level"
-            onClick={() => {
-              const next = folderBrowserParent.split('/').slice(0, -1).filter(Boolean).join('/');
-              void loadFolderBrowserEntries(folderBrowserRoot, next);
-            }}
-            disabled={folderBrowserLoading || !folderBrowserParent}
-            className="rounded border border-ink-700 bg-ink-800 p-1.5 text-ink-200 hover:bg-ink-800 disabled:opacity-40"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <input
-            aria-label="Folder path" value={folderBrowserManualPath}
-            onChange={(event) => setFolderBrowserManualPath(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                const next = folderBrowserManualPath.trim();
-                if (!next) return;
-                void loadFolderBrowserEntries(next, '');
-              }
-            }}
-            placeholder="/absolute/path/to/folder"
-            className="h-8 w-full rounded border border-ink-700 bg-ink-850 px-2 font-mono text-[13px] outline-none focus:border-accent/70"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              const next = folderBrowserManualPath.trim();
-              if (!next) return;
-              void loadFolderBrowserEntries(next, '');
-            }}
-            className="rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-[13px] hover:bg-ink-800"
-          >
-            Go
-          </button>
-        </div>
-        <div className="mt-2 flex items-center gap-1 text-[13px] text-ink-400">
-          <span className="">Root</span>
-          <span className="font-mono text-[13px] text-ink-200">{folderBrowserRoot || '—'}</span>
-          {folderBrowserParent && (
-            <>
-              <span className="text-ink-500">/</span>
-              <span className="font-mono text-[13px] text-ink-200">{folderBrowserParent}</span>
-            </>
-          )}
-        </div>
-        <div className="mt-3 min-h-[200px] flex-1 overflow-y-auto rounded border border-ink-700 bg-ink-950">
-          {folderBrowserLoading ? (
-            <div className="p-4 text-[13px] text-ink-400">Loading…</div>
-          ) : folderBrowserError ? (
-            <div className="p-4 text-[13px] text-danger">{folderBrowserError}</div>
-          ) : folderBrowserEntries.length === 0 ? (
-            <div className="p-4 text-[13px] text-ink-400">This folder is empty.</div>
-          ) : (
-            <ul className="divide-y divide-ink-800">
-              {folderBrowserEntries.map((entry) => (
-                <li key={`${entry.type}:${entry.path}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (entry.type !== 'dir') return;
-                      void loadFolderBrowserEntries(folderBrowserRoot, entry.path);
-                    }}
-                    disabled={entry.type !== 'dir'}
-                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-ink-900 ${entry.type === 'dir' ? 'text-ink-200' : 'cursor-default text-ink-400'}`}
-                  >
-                    {entry.type === 'dir' ? (
-                      <Folder size={14} className="text-accent-warm" />
-                    ) : (
-                      <File size={14} className="text-ink-400" />
-                    )}
-                    <span className="flex-1 truncate">{entry.name}</span>
-                    <span className="text-[13px] text-ink-500">{entry.type}</span>
+      <form
+        className="flex items-center gap-1"
+        onSubmit={(event) => {
+          event.preventDefault();
+          goToTyped();
+        }}
+      >
+        <IconButton
+          icon={ArrowUp}
+          label="Up one folder"
+          disabled={folderBrowserLoading || !folderBrowserParent}
+          onClick={() => void loadFolderBrowserEntries(folderBrowserRoot, folderBrowserParent.split('/').slice(0, -1).filter(Boolean).join('/'))}
+        />
+        <input
+          aria-label="Folder path"
+          value={folderBrowserManualPath}
+          onChange={(event) => setFolderBrowserManualPath(event.target.value)}
+          placeholder="/path/to/folder"
+          className="h-9 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 font-mono text-[13px] text-ink-100 placeholder:text-ink-500"
+        />
+        <IconButton icon={CornerDownLeft} type="submit" label="Go to this path" tone="go" disabled={!folderBrowserManualPath.trim()} />
+      </form>
+      <div className="mt-3 min-h-[240px] overflow-hidden rounded-lg border border-ink-700 bg-ink-950">
+        {folderBrowserLoading ? (
+          <p role="status" className="p-4 text-ink-400">Loading…</p>
+        ) : folderBrowserError ? (
+          <p role="alert" className="p-4 text-danger">{folderBrowserError}</p>
+        ) : folderBrowserEntries.length === 0 ? (
+          <p className="p-4 text-ink-400">This folder is empty.</p>
+        ) : (
+          <ul className="p-1">
+            {folderBrowserEntries.map((entry) => (
+              <li key={`${entry.type}:${entry.path}`}>
+                {entry.type === 'dir' ? (
+                  <button type="button" onClick={() => void loadFolderBrowserEntries(folderBrowserRoot, entry.path)} className="ui-row flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-ink-200 hover:bg-ink-800 hover:text-ink-100">
+                    <Folder size={16} aria-hidden className="shrink-0 text-accent-warm" />
+                    <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                    <ChevronRight size={14} aria-hidden className="text-ink-500" />
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          <span className="mr-auto text-[13px] text-ink-400">
-            Opens the folder currently shown above as a Code Space project.
+                ) : (
+                  <span className="flex min-h-8 items-center gap-2 px-2 text-[13px] text-ink-500">
+                    <File size={16} aria-hidden className="shrink-0" />
+                    <span className="min-w-0 truncate">{entry.name}</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+const CHOICE = 'ui-row flex w-full cursor-pointer items-start gap-3 rounded-lg border border-ink-700 bg-ink-850 p-4 text-left hover:border-accent focus-within:border-accent';
+
+export function FreshStartDialog({ zipSummary, error, onClose, onUploadZip, onBrainstorm }: { zipSummary: string | null; error: string | null; onClose: () => void; onUploadZip: (file: File) => void; onBrainstorm: () => void }) {
+  return (
+    <Dialog title="Start something new" description="Build an app that doesn't exist yet, from a plan." onClose={onClose}>
+      <div className="grid gap-2">
+        <button type="button" onClick={onBrainstorm} className={CHOICE}>
+          <Sparkles size={20} aria-hidden className="mt-0.5 shrink-0 text-accent-warm" />
+          <span>
+            <span className="block font-semibold text-ink-100">Plan it from an idea</span>
+            <span className="mt-0.5 block text-ink-400">Describe the app. Codoptic writes the plan and its diagrams, which you bring back here to build.</span>
           </span>
-          <button
-            type="button"
-            onClick={closeFolderBrowser}
-            className="rounded border border-ink-700 bg-ink-800 px-3 py-1.5 text-[13px] hover:bg-ink-800"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const root = folderBrowserRoot;
-              const parent = folderBrowserParent;
-              const absolute = parent ? `${root.replace(/\/+$/, '')}/${parent}` : root;
-              void handleFolderBrowserSelect(absolute);
-            }}
-            disabled={folderBrowserLoading || (!folderBrowserRoot && !folderBrowserParent)}
-            className="rounded border border-accent/40 bg-accent/20 px-3 py-1.5 text-[13px] font-semibold text-accent hover:bg-accent/30 disabled:opacity-40"
-          >
-            Open this folder
-          </button>
-        </div>
+        </button>
+        <label className={CHOICE}>
+          <Upload size={20} aria-hidden className="mt-0.5 shrink-0 text-accent" />
+          <span>
+            <span className="block font-semibold text-ink-100">Use a plan I have</span>
+            <span className="mt-0.5 block text-ink-400">Choose the .zip that planning gave you: a written plan with its diagrams or code.</span>
+          </span>
+          <input type="file" accept=".zip" className="sr-only" onChange={(event) => event.target.files?.[0] && onUploadZip(event.target.files[0])} />
+        </label>
       </div>
-    </div>
+      {zipSummary && <p role="status" className="mt-3 text-accent-cool">{zipSummary}</p>}
+      {error && <p role="alert" className="mt-3 whitespace-pre-wrap break-words text-danger">{error}</p>}
+    </Dialog>
   );
 }
 
-export function FreshStartDialog({
-  zipSummary,
-  error,
-  onClose,
-  onUploadZip,
-  onBrainstorm,
-}: {
-  zipSummary: string | null;
-  error: string | null;
-  onClose: () => void;
-  onUploadZip: (file: File) => void;
-  onBrainstorm: () => void;
-}) {
-  useEscapeKey(onClose);
+export function DeleteProjectDialog({ projectToDelete, isDeletingProject, onClose, onConfirm }: { projectToDelete: CodeSpaceProject; isDeletingProject: boolean; onClose: () => void; onConfirm: () => void }) {
   return (
-
-    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">Fresh Start</h2>
-            <p className="mt-1 text-sm text-ink-400">Upload the planning zip generated from Custom App, or brainstorm a new app there first.</p>
-          </div>
-          <button type="button" onClick={() => onClose()} className="rounded p-1 text-ink-400 hover:bg-ink-800"><X size={16} /></button>
-        </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="cursor-pointer rounded-lg border border-accent/40 bg-accent/10 p-4 hover:bg-accent/20">
-            <Upload className="mb-2 text-accent" size={22} />
-            <div className="font-semibold">Upload Zip</div>
-            <div className="mt-1 text-xs text-ink-400">Validates planning/instruction markdown plus DSL/code files and starts a fresh-build session.</div>
-            <input type="file" accept=".zip" className="hidden" onChange={(e) => e.target.files?.[0] && onUploadZip(e.target.files[0])} />
-          </label>
-          <button type="button" onClick={() => { onBrainstorm(); }} className="rounded-lg border border-ink-700 bg-ink-800 p-4 text-left hover:bg-ink-800">
-            <Sparkles className="mb-2 text-accent-warm" size={22} />
-            <div className="font-semibold">Brainstorm App</div>
-            <div className="mt-1 text-xs text-ink-400">Go to Custom App and choose instruction/planning mode so the generated zip includes an app-planning .md file plus all DSL code files.</div>
-          </button>
-        </div>
-        {zipSummary && <div className="mt-4 rounded border border-accent-cool/40 bg-accent-cool/10 p-3 text-sm text-accent-cool">{zipSummary}</div>}
-        {error && <details className="mt-4 rounded border border-danger/40 bg-danger/10 p-3 text-sm text-danger"><summary>Upload or workspace error</summary><div className="mt-2 whitespace-pre-wrap font-mono text-xs">{error}</div></details>}
-      </div>
-    </div>
-  );
-}
-
-export function DeleteProjectDialog({
-  projectToDelete,
-  isDeletingProject,
-  onClose,
-  onConfirm,
-}: {
-  projectToDelete: CodeSpaceProject;
-  isDeletingProject: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  useEscapeKey(onClose);
-  return (
-
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <Dialog
+      title={`Remove “${projectToDelete.name}”?`}
+      description="Codoptic stops listing this project. The folder and its files stay on your disk."
+      width={460}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button icon={Trash2} tone="stop" filled busy={isDeletingProject} onClick={onConfirm}>Remove project</Button>
+        </>
+      }
     >
-      <div className="w-full max-w-md rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">Delete project</h2>
-            <p className="mt-1 text-sm text-ink-400">
-              This removes <span className="font-semibold text-ink-200">{projectToDelete.name}</span> from referencing by Codoptic permanently.
-            </p>
-          </div>
-          <button type="button" onClick={() => onClose()} className="rounded p-1 text-ink-400 hover:bg-ink-800">
-            <X size={16} />
-          </button>
-        </div>
-        <div className="mt-4 text-[13px] text-ink-400">
-          <div>Project root:</div>
-          <div className="font-mono text-[13px] text-ink-200">{projectToDelete.rootPath ?? 'Unknown'}</div>
-        </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => onClose()} className="rounded border border-ink-700 bg-ink-800 px-4 py-2 text-sm hover:bg-ink-800">
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isDeletingProject}
-            className="rounded bg-danger px-4 py-2 text-sm font-semibold text-on-accent disabled:opacity-50"
-          >
-            {isDeletingProject ? 'Deleting…' : 'Delete project'}
-          </button>
-        </div>
-      </div>
-    </div>
+      <p className="break-all font-mono text-[13px] text-ink-400">{projectToDelete.rootPath ?? 'Its folder is not known.'}</p>
+    </Dialog>
   );
 }
 
@@ -441,62 +171,28 @@ export function ProviderConfigDialog({
   onAddPlugin: () => void;
   onImportSetup: () => void;
 }) {
-  useEscapeKey(onClose);
   return (
-
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:items-center"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <Dialog
+      title="Model and instructions"
+      onClose={onClose}
+      actions={
+        <>
+          <Button icon={Import} onClick={onImportSetup}>Import from other agents</Button>
+          <Button icon={Plug} onClick={onAddPlugin}>Add a plugin</Button>
+        </>
+      }
     >
-      <div className="my-auto flex w-full max-w-md max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div className="p-5 pb-0">
-            <h2 className="text-lg font-semibold">Model Configs</h2>
-            <p className="mt-1 text-sm text-ink-400">Choose or validate the AI provider you want this session to use.</p>
-          </div>
-          <button type="button" onClick={() => onClose()} className="m-4 shrink-0 rounded p-1 text-ink-400 hover:bg-ink-800"><X size={16} /></button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">
-          <ProviderConfig />
-          <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => onImportSetup()}
-              className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              Import from other agents
-            </button>
-            <button
-              type="button"
-              onClick={() => onAddPlugin()}
-              className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <Plus size={14} />
-              Add Plugin
-            </button>
-          </div>
-          <div className="mt-4 rounded-xl border border-ink-700 bg-ink-950 p-3">
-            <label htmlFor="code-space-instruction" className="block text-[13px] text-ink-400">
-              Instruction
-            </label>
-            <textarea
-              id="code-space-instruction"
-              value={codeSpaceInstruction}
-              onChange={(event) => onInstructionChange(event.target.value)}
-              placeholder="Add your coding preferences, constraints, or style notes here."
-              rows={4}
-              className="mt-2 w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-1 text-sm text-ink-200 outline-none transition-colors placeholder:text-ink-500 focus:border-accent/60 focus:bg-ink-850"
-            />
-            <p className="mt-2 text-[13px] leading-4 text-ink-400">
-              Your custom instructions for the agent to follow.
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
+      <label htmlFor="code-space-instruction" className="block font-medium text-ink-100">Your instructions</label>
+      <p id="code-space-instruction-hint" className="mt-0.5 text-[13px] text-ink-400">Sent with every request in Code. For example, how you like code written.</p>
+      <textarea
+        id="code-space-instruction"
+        aria-describedby="code-space-instruction-hint"
+        value={codeSpaceInstruction}
+        onChange={(event) => onInstructionChange(event.target.value)}
+        rows={4}
+        className="mb-5 mt-2 w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-ink-100"
+      />
+      <ProviderConfig />
+    </Dialog>
   );
 }

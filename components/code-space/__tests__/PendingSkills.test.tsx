@@ -44,7 +44,7 @@ describe('PendingSkills', () => {
     expect(container?.textContent).toContain('Use when deploying');
     expect(container?.textContent).not.toContain('Run the steps.');
     await act(async () => {
-      (Array.from(container!.querySelectorAll('button')).find((item) => item.textContent === 'deploy') as HTMLButtonElement).click();
+      (Array.from(container!.querySelectorAll('button')).find((item) => item.textContent?.startsWith('deploy')) as HTMLButtonElement).click();
     });
     expect(container?.textContent).toContain('Run the steps.');
   });

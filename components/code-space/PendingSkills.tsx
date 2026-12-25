@@ -1,5 +1,7 @@
 'use client';
 
+import { Check, ChevronRight, X } from 'lucide-react';
+import { IconButton } from '@/components/ui';
 import React, { useCallback, useEffect, useState } from 'react';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
 
@@ -61,29 +63,26 @@ export function PendingSkills({ rootPath, running }: { rootPath: string | undefi
 
   if (!skills.length && !problems.length) return null;
   return (
-    <div role="region" aria-label="Skills waiting for approval" className="flex flex-col gap-1.5 border-t border-ink-700 bg-ink-900 px-3 py-2 font-sans text-[13px] leading-5 text-ink-400">
-      <span className="text-[13px] text-ink-400">Skills the agent wrote, waiting for you</span>
-      {skills.map((skill) => (
-        <div key={skill.name} className="flex flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <button type="button" aria-expanded={open === skill.name} onClick={() => setOpen(open === skill.name ? null : skill.name)} className="min-w-0 truncate text-left font-medium text-ink-200 hover:text-ink-100">
-              {skill.name}
-            </button>
-            <span className="min-w-0 truncate">{skill.description}</span>
-            <button type="button" aria-label={`Approve skill ${skill.name}`} disabled={busy !== null} onClick={() => void decide(skill.name, 'approve')} className="ml-auto shrink-0 rounded-md border border-accent-cool px-2 py-0.5 font-medium text-accent-cool hover:bg-ink-850 disabled:opacity-40">
-              Approve
-            </button>
-            <button type="button" aria-label={`Reject skill ${skill.name}`} disabled={busy !== null} onClick={() => void decide(skill.name, 'reject')} className="shrink-0 rounded-md border border-danger px-2 py-0.5 font-medium text-danger hover:bg-ink-850 disabled:opacity-40">
-              Reject
-            </button>
+    <div role="region" aria-label="Skills waiting for approval" className="shrink-0 border-t border-ink-700 bg-ink-900">
+      <div className="mx-auto w-full max-w-[780px] px-3 py-2 text-[13px] leading-5 text-ink-400 sm:px-6">
+        <p>Skills the agent wrote, waiting for you</p>
+        {skills.map((skill) => (
+          <div key={skill.name}>
+            <div className="flex min-w-0 items-center gap-2">
+              <button type="button" aria-expanded={open === skill.name} onClick={() => setOpen(open === skill.name ? null : skill.name)} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left hover:text-ink-100">
+                <ChevronRight size={14} aria-hidden className={`shrink-0 transition-transform duration-150 ${open === skill.name ? 'rotate-90' : ''}`} />
+                <span className="shrink-0 font-medium text-ink-100">{skill.name}</span>
+                <span className="min-w-0 truncate">{skill.description}</span>
+              </button>
+              <IconButton icon={X} label={`Reject skill ${skill.name}`} tip="Reject" tone="stop" size="sm" disabled={busy !== null} onClick={() => void decide(skill.name, 'reject')} />
+              <IconButton icon={Check} label={`Approve skill ${skill.name}`} tip="Approve" tone="good" size="sm" disabled={busy !== null} onClick={() => void decide(skill.name, 'approve')} />
+            </div>
+            {open === skill.name ? <pre className="mb-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 p-3 text-ink-200">{skill.content}</pre> : null}
           </div>
-          {open === skill.name ? <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 p-2 text-[13px] text-ink-200">{skill.content}</pre> : null}
-        </div>
-      ))}
-      {problems.map((problem) => (
-        <span key={problem} className="text-warn">{problem}</span>
-      ))}
-      {error ? <span role="alert" className="text-danger">{error}</span> : null}
+        ))}
+        {problems.map((problem) => <p key={problem} className="text-warn">{problem}</p>)}
+        {error ? <p role="alert" className="text-danger">{error}</p> : null}
+      </div>
     </div>
   );
 }

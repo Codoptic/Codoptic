@@ -288,8 +288,8 @@ export async function finishPlan(
         reason: error instanceof Error ? error.message : String(error),
       }).catch(() => undefined),
     );
+    await emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
-    emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     const answer = `I need a few details before finalizing the plan for ${request.projectName}. Answer the clarifying questions and I will ground the plan in your intent.`;
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', {

@@ -3,21 +3,22 @@
 import React, { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { Bot, Check, ChevronRight, Copy, Download, Edit3, ExternalLink, FileCode2, GitBranch, Layers3, Loader2, Settings, Share2, Sparkles, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Loader2, PanelLeftOpen, PanelRightOpen, Pencil, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
-import { TokenUsageSpinbar } from './TokenUsageSpinbar';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
-import { AgentModeSelector } from './AgentModeSelector';
-import { ExecutionPolicySelector } from './ExecutionPolicySelector';
-import { ScaleProfileSelector } from './ScaleProfileSelector';
+import { TokenUsageSpinbar } from './TokenUsageSpinbar';
+import { EffortPicker, ModePicker, PolicyPicker } from './RunSettings';
+import { ReviewGateCard } from './ReviewGateCard';
+import { DiffView } from './DiffView';
+import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
 import { RunHeader } from './RunHeader';
-import { SessionListSection } from './SessionListSection';
 import { FileMentionInput } from './FileMentionInput';
-import { PictureTray } from './pictures/PictureTray';
+import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { usePictureDraft } from './pictures/pictureDraft';
 import { BrowserEvidenceCard } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
@@ -41,7 +42,6 @@ import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
 import { PendingSkills } from './PendingSkills';
 import { QueuedMessages } from './QueuedMessages';
-import { CollapsibleSection } from './CollapsibleSection';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
@@ -88,14 +88,20 @@ interface AgentPanelProps {
   scaleProfile?: RuntimeScaleProfile;
   onOpenModelConfig: () => void;
   onGenerateDiagram: () => void;
-  onOpenAppPlanner: () => void;
   onAgentModeChange: (mode: CodeSpaceAgentMode) => void;
   onExecutionPolicyChange: (policy: CodeSpaceExecutionPolicy) => void;
   onScaleProfileChange?: (profile: RuntimeScaleProfile) => void;
   canGenerateDiagram: boolean;
   onSelectSession: (sessionId: string | null) => void;
   onRenameSession: (session: CodeSpaceAgentSession) => void;
-  onDeleteSession: (session: CodeSpaceAgentSession) => void;
+  /** The finished run's changes, waiting to be kept or undone. */
+  diffConfirmation?: DiffConfirmationState | null;
+  onDiffDecision?: (decision: 'confirm' | 'cancel') => void;
+  /** Shown in the header: how to reach the panes on either side. Left out when that pane is already open. */
+  onShowSessions?: () => void;
+  onShowWork?: () => void;
+  onShowChanges?: () => void;
+  changeCount?: number;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
   /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
   onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string; waitingForApproval?: boolean } | void> | void;
@@ -140,17 +146,14 @@ function BranchButton({ session, messageId, onBranch }: { session: CodeSpaceAgen
   const plan = planBranch(session, messageId);
   const reason = plan.ok ? undefined : plan.reason;
   return (
-    <button
-      type="button"
-      onClick={() => onBranch(messageId)}
+    <IconButton
+      icon={GitBranch}
+      size="sm"
+      label={reason ? `Branch from here unavailable: ${reason}` : 'Branch from here'}
+      tip={reason ?? 'New conversation from here. Files stay as they are.'}
       disabled={!plan.ok}
-      title={reason ?? 'Start a new conversation with everything up to this message. Project files are not changed.'}
-      aria-label={reason ? `Branch from here unavailable: ${reason}` : 'Branch from here'}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-200 disabled:cursor-not-allowed disabled:opacity-40"
-    >
-      <GitBranch size={11} aria-hidden="true" />
-      Branch from here
-    </button>
+      onClick={() => onBranch(messageId)}
+    />
   );
 }
 
@@ -240,72 +243,54 @@ const COMPACT_MARKDOWN_COMPONENTS = {
     <h4 className="mb-0.5 mt-1 text-[13px] font-medium leading-5 text-inherit">{children}</h4>
   ),
   p: ({ children }: { children?: React.ReactNode }) => (
-    <p className="my-0 break-words leading-5 text-inherit">{children}</p>
+    <p className="my-0 break-words text-inherit">{children}</p>
   ),
   ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="my-0.5 list-disc space-y-0 pl-4 text-inherit">{children}</ul>
+    <ul className="my-0 list-disc space-y-1 pl-5 text-inherit">{children}</ul>
   ),
   ol: ({ children }: { children?: React.ReactNode }) => (
-    <ol className="my-0.5 list-decimal space-y-0 pl-4 text-inherit">{children}</ol>
+    <ol className="my-0 list-decimal space-y-1 pl-5 text-inherit">{children}</ol>
   ),
-  li: ({ children }: { children?: React.ReactNode }) => <li className="pl-1 leading-5 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0 [&>p]:my-0">{children}</li>,
+  li: ({ children }: { children?: React.ReactNode }) => <li className="pl-1 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0 [&>p]:my-0">{children}</li>,
   pre: ({ children }: { children?: React.ReactNode }) => (
-    <pre className="my-2 max-h-40 max-w-full overflow-auto rounded-md border border-ink-700 bg-ink-950 p-2 font-mono text-[13px] leading-5 text-ink-200">
+    <pre className="my-2 max-h-80 max-w-full overflow-auto rounded-lg border border-ink-700 bg-ink-950 p-2 font-mono text-[13px] leading-5 text-ink-200">
       {children}
     </pre>
   ),
   code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="break-all rounded border border-ink-700 bg-ink-950 px-1 py-0.5 font-mono text-[0.92em] text-accent">
+    <code className="rounded border border-ink-700 bg-ink-950 px-1 py-0.5 [overflow-wrap:anywhere] font-mono text-[0.92em] text-accent">
       {children}
     </code>
   ),
 };
 
-function renderDiff(diff: string) {
-  return diff.split('\n').map((line, index) => {
-    let className = 'text-ink-200';
-    if (line.startsWith('+') && !line.startsWith('+++')) {
-      className = 'bg-ink-850 text-accent-cool';
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      className = 'bg-ink-850 text-danger';
-    } else if (line.startsWith('@@')) {
-      className = 'text-accent';
-    }
+const PATCH_WORD: Record<string, string> = { applied: 'Applied', pending: 'Waiting', failed: 'Not applied', rejected: 'Undone' };
+const CHECK_WORD: Record<string, string> = { passed: 'Passed', failed: 'Failed', skipped: 'Not run' };
 
-    return (
-      <div key={`${index}:${line.slice(0, 12)}`} className={`whitespace-pre-wrap break-all px-1 ${className}`}>
-        {line || ' '}
-      </div>
-    );
-  });
+/** A long message is folded to a readable height, with a way to see all of it. */
+function LongText({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (box.current) setLong(box.current.scrollHeight > 260);
+  }, [children]);
+  return (
+    <>
+      <div ref={box} className={open ? '' : 'max-h-[240px] overflow-hidden'}>{children}</div>
+      {long && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="ui-row mt-1 text-[13px] text-accent hover:underline">
+          {open ? 'Show less' : 'Show all of it'}
+        </button>
+      )}
+    </>
+  );
 }
 
 function getWorkingLabel(mode: CodeSpaceAgentMode) {
-  if (mode === 'plan') return 'Gathering context and preparing the plan workflow…';
-  if (mode === 'ask') return 'Reading project context…';
-  return 'Working on the implementation…';
-}
-
-function formatPhaseLabel(phase?: string) {
-  if (!phase) return 'Idle';
-  const labels: Record<string, string> = {
-    diff_review_emitted: 'Review emitted',
-    awaiting_diff_confirmation: 'Awaiting validation confirmation',
-    validating: 'Validating',
-    repairing: 'Repairing',
-    verified: 'Verified',
-    needs_review: 'Needs review',
-    cancelled: 'Cancelled',
-    interrupted: 'Interrupted',
-  };
-  if (labels[phase]) return labels[phase];
-  return phase.replace(/_/g, ' ');
-}
-
-function modeContract(mode: CodeSpaceAgentMode) {
-  if (mode === 'ask') return 'Read-only answers from repository evidence';
-  if (mode === 'plan') return 'Writes an executable plan artifact';
-  return 'Makes changes you can review';
+  if (mode === 'plan') return 'Planning…';
+  if (mode === 'ask') return 'Reading the project…';
+  return 'Working…';
 }
 
 function mentionForPath(filePath: string): SelectedMention {
@@ -434,14 +419,18 @@ export function AgentPanel({
   scaleProfile = 'deep',
   onOpenModelConfig,
   onGenerateDiagram,
-  onOpenAppPlanner,
   onAgentModeChange,
   onExecutionPolicyChange,
   onScaleProfileChange = () => undefined,
   canGenerateDiagram,
   onSelectSession,
   onRenameSession,
-  onDeleteSession,
+  diffConfirmation = null,
+  onDiffDecision,
+  onShowSessions,
+  onShowWork,
+  onShowChanges,
+  changeCount = 0,
   onSubmitPrompt,
   onSteer,
   onEditQueued,
@@ -471,6 +460,7 @@ export function AgentPanel({
   projectRootPath,
 }: AgentPanelProps) {
   const [prompt, setPrompt] = useState('');
+  const [rulesOpen, setRulesOpen] = useState(false);
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
@@ -541,9 +531,38 @@ export function AgentPanel({
     [appliedDiffs, pendingDiffs, session],
   );
 
+  // New content is followed only while the reader is at the end; someone reading further up is never pulled away.
+  const chatRef = useRef<HTMLDivElement>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  const atEndRef = useRef(true);
+  const lastLook = useRef({ top: 0, height: 0, view: 0 });
+  const noteScroll = () => {
+    const box = chatRef.current;
+    if (!box) return;
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    // The reader leaves the end only by scrolling up. When the sizes changed since the last look, it was the page that moved.
+    const last = lastLook.current;
+    const sizeChanged = last.height !== box.scrollHeight || last.view !== box.clientHeight;
+    if (near || (!sizeChanged && box.scrollTop < last.top)) atEndRef.current = near;
+    lastLook.current = { top: box.scrollTop, height: box.scrollHeight, view: box.clientHeight };
+    setAtEnd(atEndRef.current);
+  };
+  const goToEnd = (behavior: ScrollBehavior) => chatEndRef.current?.scrollIntoView({ behavior, block: 'end' });
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [agentTimeline.length, isRunning, session?.planMarkdown?.filePath]);
+    atEndRef.current = true;
+    setAtEnd(true);
+    goToEnd('instant');
+  }, [session?.id]);
+  // Watching the sizes covers everything that moves the end: new text, pictures and code that render late, and a question
+  // card opening below. It is not a dependency list to keep in step.
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!chatRef.current || !contentRef.current) return;
+    const watch = new ResizeObserver(() => atEndRef.current && goToEnd('instant'));
+    watch.observe(chatRef.current);
+    watch.observe(contentRef.current);
+    return () => watch.disconnect();
+  }, []);
 
   useEffect(() => {
     if (draftPrompt == null) return;
@@ -686,37 +705,19 @@ export function AgentPanel({
       };
       return (
         <div key={item.id} className="group">
-          <div className="relative max-h-36 min-w-0 max-w-full overflow-hidden break-words rounded-2xl border border-ink-700 bg-ink-850 px-3 py-2.5 font-sans text-[13px] font-normal leading-5 text-ink-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-            <MarkdownRenderer
-              markdown={item.content}
-              className="text-inherit"
-              contentClassName="text-[13px] leading-5"
-              componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-ink-850 to-transparent" />
+          <div className="ml-auto w-fit max-w-[85%] break-words rounded-2xl rounded-br-md bg-ink-800 px-4 py-2.5 text-ink-100">
+            <LongText>
+              <MarkdownRenderer
+                markdown={item.content}
+                className="text-inherit"
+                contentClassName="text-[15px] leading-6"
+                componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
+              />
+            </LongText>
           </div>
-          <div className="mt-1.5 flex items-center gap-1 px-1 opacity-70 transition-opacity group-hover:opacity-100">
-            <button
-              type="button"
-              onClick={() => void handleCopyPrompt(syntheticMessage)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-              title="Copy prompt"
-              aria-label="Copy prompt"
-            >
-              {copiedMessageId === item.messageId ? <Check size={11} /> : <Copy size={11} />}
-              {copiedMessageId === item.messageId ? 'Copied' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onEditPrompt(item.messageId)}
-              disabled={isRunning}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-200 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Edit prompt and rewind context"
-              aria-label="Edit prompt and rewind context"
-            >
-              <Edit3 size={11} />
-              Edit
-            </button>
+          <div className="mt-0.5 flex justify-end">
+            <IconButton icon={copiedMessageId === item.messageId ? Check : Copy} label="Copy prompt" tip={copiedMessageId === item.messageId ? 'Copied' : 'Copy'} size="sm" onClick={() => void handleCopyPrompt(syntheticMessage)} />
+            <IconButton icon={Undo2} label="Edit prompt and rewind context" tip="Go back to here and edit" size="sm" disabled={isRunning} onClick={() => onEditPrompt(item.messageId)} />
             {onBranchFromMessage && session && (
               <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />
             )}
@@ -731,7 +732,7 @@ export function AgentPanel({
           key={item.id}
           markdown={item.content}
           className="min-w-0 max-w-full overflow-hidden text-ink-200"
-          contentClassName="break-words font-sans text-[13px] font-normal leading-5 [&>*+*]:mt-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+          contentClassName="break-words font-sans text-[15px] font-normal leading-6 [&>*+*]:mt-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
           componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
         />
       );
@@ -740,7 +741,7 @@ export function AgentPanel({
       return (
         <div key={item.id} className="group">
           {text}
-          <div className="mt-1 flex items-center gap-1 px-1 opacity-70 transition-opacity group-hover:opacity-100">
+          <div className="-ml-2 mt-0.5 flex">
             <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />
           </div>
         </div>
@@ -773,46 +774,36 @@ export function AgentPanel({
 
     if (item.kind === 'patch_card') {
       const isPending = item.status === 'pending';
-      const isRemovalHeavy = item.removed > item.added;
+      const name = item.filePath.split('/').pop();
       return (
-        <div key={item.id} className="overflow-hidden rounded-[20px] border border-ink-700 bg-ink-900 shadow-[0_12px_36px_rgba(0,0,0,0.18)]">
-          <div className="flex items-center gap-2 border-b border-ink-700 px-4 py-3">
-            <FileCode2 size={15} className="shrink-0 text-accent" />
-            <button
-              type="button"
-              onClick={() => onOpenDiffFile?.(item.filePath)}
-              className="min-w-0 truncate text-left font-sans text-[13px] font-medium leading-5 text-ink-300 hover:text-ink-100"
-              title={`Open ${item.filePath}`}
-            >
-              {item.title}
+        <section key={item.id} aria-label={`Change to ${item.filePath}`} className="overflow-hidden rounded-xl border border-ink-700 bg-ink-900">
+          <header className="flex items-center gap-2 py-1 pl-3 pr-1.5 text-[13px]">
+            <FilePen size={16} aria-hidden className="shrink-0 text-accent-warm" />
+            <button type="button" onClick={() => onOpenDiffFile?.(item.filePath)} title={item.filePath} className="ui-row min-w-0 truncate text-left font-mono text-ink-100 hover:text-accent">
+              {name}
             </button>
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 font-sans text-[13px] font-medium">
-              {item.added > 0 ? <span className="text-accent-cool">+{item.added}</span> : null}
-              {item.removed > 0 ? <span className="text-danger">-{item.removed}</span> : null}
-            </div>
-          </div>
-          {item.explanation ? <div className="px-4 py-2 text-[13px] leading-5 text-ink-400">{item.explanation}</div> : null}
-          <div className={`max-h-36 overflow-hidden border-l-4 ${isRemovalHeavy ? 'border-danger' : 'border-accent-cool'} bg-ink-950 py-2 font-mono text-[13px] leading-5`}>
-            {renderDiff(item.diff)}
-          </div>
-          <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-4 py-2 text-[13px] text-ink-400">
-            <span>
-              {item.hunks} hunk{item.hunks === 1 ? '' : 's'} · {item.status}
+            <span className="sr-only">{item.title}</span>
+            <span className="tabular-nums text-accent-cool">+{item.added}</span>
+            <span className="tabular-nums text-danger">-{item.removed}</span>
+            <span className="ml-auto flex items-center">
+              {isPending && executionPolicy !== 'auto' ? (
+                <>
+                  <IconButton icon={Undo2} label={`Undo the change to ${name}`} tip="Undo this change" tone="stop" size="sm" onClick={() => onRejectDiff(item.diffId)} />
+                  <IconButton icon={Check} label={`Keep the change to ${name}`} tip="Keep this change" tone="good" size="sm" onClick={() => onAcceptDiff(item.diffId)} />
+                </>
+              ) : (
+                <span className="px-1.5 text-ink-400">{PATCH_WORD[item.status] ?? item.status}</span>
+              )}
             </span>
-            {isPending && executionPolicy !== 'auto' ? (
-              <span className="flex items-center gap-2">
-                <button type="button" onClick={() => onRejectDiff(item.diffId)} className="rounded border border-ink-700 px-2 py-1 text-danger hover:bg-ink-850">
-                  Reject
-                </button>
-                <button type="button" onClick={() => onAcceptDiff(item.diffId)} className="rounded bg-accent-cool px-2 py-1 text-on-accent hover:bg-accent-cool">
-                  Accept
-                </button>
-              </span>
-            ) : (
-              <span className={executionPolicyMeta.accentClassName}>{item.status === 'applied' ? 'Applied' : executionPolicyMeta.label}</span>
-            )}
-          </div>
-        </div>
+          </header>
+          {item.explanation ? <p className="px-3 pb-2 text-[13px] leading-5 text-ink-400">{item.explanation}</p> : null}
+          {isPending && (
+            <details className="group/diff border-t border-ink-700">
+              <summary className="ui-row cursor-pointer px-3 py-1.5 text-[13px] text-ink-400 hover:text-ink-100">Show the change</summary>
+              <div className="max-h-80 overflow-y-auto bg-ink-950"><DiffView diff={item.diff} name={item.filePath} /></div>
+            </details>
+          )}
+        </section>
       );
     }
 
@@ -822,25 +813,23 @@ export function AgentPanel({
           key={item.id}
           type="button"
           onClick={() => item.files[0] && onOpenDiffFile?.(item.files[0])}
-          className="inline-flex items-center gap-2 rounded-lg px-1 font-sans text-[13px] font-medium leading-5 text-ink-400 hover:text-ink-200"
+          className="inline-flex items-center gap-2 rounded-lg px-1 text-[13px] leading-5 text-ink-400 hover:text-ink-200"
           title={item.files.join('\n')}
         >
-          <ChevronRight size={18} />
-          {item.count} Files
+          <ChevronRight size={16} aria-hidden />
+          {item.count === 1 ? '1 file' : `${item.count} files`}
         </button>
       );
     }
 
     if (item.kind === 'review_gate') {
+      // The card above the composer already asks about these changes.
+      if (diffConfirmation && onDiffDecision) return null;
       return (
-        <div key={item.id} className="flex items-center justify-end">
-          <button
-            type="button"
-            onClick={() => pendingDiffs[0] && onOpenDiffFile?.(pendingDiffs[0].filePath)}
-            className="rounded-lg bg-ink-600 px-3 py-1.5 font-sans text-[13px] font-medium leading-5 text-ink-100 hover:bg-ink-500"
-          >
-            Review
-          </button>
+        <div key={item.id}>
+          <Button icon={FileDiff} tone="go" filled onClick={() => (onShowChanges ? onShowChanges() : pendingDiffs[0] && onOpenDiffFile?.(pendingDiffs[0].filePath))}>
+            Review changes
+          </Button>
         </div>
       );
     }
@@ -853,8 +842,8 @@ export function AgentPanel({
       const tone = item.status === 'passed' ? 'text-accent-cool' : item.status === 'failed' ? 'text-danger' : 'text-warn';
       return (
         <div key={item.id} className="min-w-0 max-w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
-        <div className={`break-words text-[13px] font-medium leading-3 ${tone}`}>
-            {item.status} · {item.command}
+        <div className={`break-words text-[13px] leading-5 ${tone}`}>
+            {CHECK_WORD[item.status] ?? item.status} · <code className="font-mono">{item.command}</code>
           </div>
           {item.output ? <pre className="mt-1 max-h-28 max-w-full overflow-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-ink-400">{item.output}</pre> : null}
         </div>
@@ -868,108 +857,51 @@ export function AgentPanel({
     );
   };
 
-  return (
-    <div className="flex h-full flex-col border-l border-ink-700 bg-ink-900 font-sans text-xs text-ink-100">
-      <div className="flex flex-wrap items-center gap-2 border-b border-ink-700 px-3 py-2">
-        <Bot size={14} className="text-accent" />
-        <span className="text-[13px] text-ink-400">Agent</span>
-        {activeProjectName ? (
-          <span className="rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 text-[13px] font-semibold text-accent">
-            {activeProjectName}
-          </span>
-        ) : null}
-        {visibleKnowledgeGraph ? (
-          <button
-            type="button"
-            onClick={onOpenKnowledgeGraph}
-            title={`${visibleKnowledgeGraph.nodeCount} files · ${visibleKnowledgeGraph.edgeCount} import edges`}
-            className="inline-flex items-center gap-1 rounded-full border border-accent-cool/40 bg-accent-cool/15 px-2 py-0.5 text-[13px] font-semibold text-accent-cool hover:bg-accent-cool/20"
-          >
-            <Share2 size={10} />
-            Knowledge graph
-          </button>
-        ) : null}
-        {/* The model's own name; the whole route is on hover. */}
-        <span className="ml-auto min-w-0 truncate text-[13px] text-ink-400" title={providerSummary}>{providerSummary.split('/').pop()}</span>
-        {session?.messages.length ? (
-          <button
-            type="button"
-            onClick={() => downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(session.title), 'text/markdown;charset=utf-8')}
-            className="rounded p-1 text-ink-400 hover:bg-ink-850 hover:text-accent"
-            title="Export this conversation as a Markdown file"
-            aria-label="Export this conversation"
-          >
-            <Download size={14} />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={onOpenModelConfig}
-          className="rounded p-1 text-ink-400 hover:bg-ink-850 hover:text-accent"
-          title="Model Configuration"
-          aria-label="Model Configuration"
-        >
-          <Settings size={14} />
-        </button>
-      </div>
+  const canExport = Boolean(session?.messages.length);
+  const decisions = pendingApprovals.length > 0 || hasClarifyingQuestions || Boolean(diffConfirmation && onDiffDecision);
 
-      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} onStop={onCancelRun} /> : null}
+  return (
+    <div className="flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
+        {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
+        <h1 className="min-w-0 flex-1 truncate px-1.5 text-sm font-semibold text-ink-100" title={session?.title}>{session?.title ?? activeProjectName ?? 'Code'}</h1>
+        <Menu
+          label="Conversation actions"
+          width={270}
+          items={[
+            { id: 'model', label: 'Model and instructions', hint: providerSummary.split('/').pop(), icon: Cpu, tone: 'go', onSelect: onOpenModelConfig },
+            ...(projectRootPath ? [{ id: 'rules', label: 'Permission rules', hint: 'What the agent may do without asking', icon: ShieldCheck, tone: 'good' as const, onSelect: () => setRulesOpen(true) }] : []),
+            ...(visibleKnowledgeGraph && onOpenKnowledgeGraph ? [{ id: 'graph', label: 'Knowledge graph', hint: `${visibleKnowledgeGraph.nodeCount} files, ${visibleKnowledgeGraph.edgeCount} links`, icon: Share2, onSelect: onOpenKnowledgeGraph }] : []),
+            { id: 'diagram', label: 'Draw this project as a diagram', icon: Workflow, disabled: !canGenerateDiagram || isRunning, onSelect: onGenerateDiagram },
+            ...(session ? [{ id: 'rename', label: 'Rename conversation', icon: Pencil, tone: 'change' as const, separated: true, onSelect: () => onRenameSession(session) }] : []),
+            { id: 'export', label: 'Export as Markdown', icon: Download, disabled: !canExport, onSelect: () => session && downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(session.title), 'text/markdown;charset=utf-8') },
+          ]}
+          trigger={(menu) => <IconButton {...menu} icon={Ellipsis} label="More" side="bottom" />}
+        />
+        {onShowWork && (
+          <span className="relative">
+            <IconButton icon={PanelRightOpen} label={changeCount ? `Show changes, files and terminal. ${changeCount} changed` : 'Show changes, files and terminal'} shortcut="⌘I" tone={changeCount ? 'change' : 'plain'} side="bottom" onClick={onShowWork} />
+            {changeCount > 0 && <span aria-hidden className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full bg-accent-warm px-1 text-center text-[13px] font-semibold leading-[18px] tabular-nums text-on-accent">{changeCount}</span>}
+          </span>
+        )}
+      </header>
+
+      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} /> : null}
       {!isRunning && projectRootPath && appliedDiffs.length > 0 ? (
         <ChangeDiagramEntry projectRoot={projectRootPath} projectName={activeProjectName} changes={appliedDiffs} />
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div
-          className={`flex flex-col gap-2 border-b border-ink-700 px-2 py-2 ${
-            hasClarifyingQuestions ? 'min-h-0 flex-[3] overflow-hidden' : 'shrink-0'
-          }`}
-        >
-        <div className="shrink-0">
-        <SessionListSection
-          sessions={sessions}
-          activeSessionId={session?.id ?? null}
-          activeProjectName={activeProjectName}
-          onSelectSession={onSelectSession}
-          onRenameSession={onRenameSession}
-          onDeleteSession={onDeleteSession}
-        />
-        </div>
-        <ToolApprovalCard approvals={pendingApprovals} onResolved={(toolCallId) => onApprovalResolved?.(toolCallId)} />
-        <div className={hasClarifyingQuestions ? 'min-h-0 flex-1' : undefined}>
-        <PlanClarificationPanel
-          questions={session?.clarifyingQuestions ?? []}
-          answers={session?.clarifyingQuestionAnswers ?? {}}
-          onAnswersChange={onClarifyingAnswersChange}
-          disabled={isRunning}
-          onSubmitAnswers={onSubmitPrompt}
-        />
-        </div>
-          <div className="flex shrink-0 items-center justify-between gap-3 px-1 text-[13px] text-ink-400">
-            <span className="truncate">{modeContract(agentMode)}</span>
-            <span
-              className={
-                session?.runtimeStatus === 'needs_review'
-                  ? 'shrink-0 text-accent-warm'
-                  : session?.runtimeStatus === 'verified'
-                    ? 'shrink-0 text-accent-cool'
-                    : 'shrink-0 text-accent'
-              }
-            >
-              {formatPhaseLabel(session?.runtimePhase)}
-            </span>
-          </div>
-        </div>
-
-        <div
-          className={`min-h-0 overflow-y-auto px-4 py-5 ${
-            hasClarifyingQuestions ? 'flex-1 shrink' : 'flex-1'
-          }`}
-        >
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={chatRef} onScroll={noteScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={contentRef} className="mx-auto w-full max-w-[780px] px-3 py-5 sm:px-6">
           <MissionBoard runFeed={session?.runFeed} />
           {agentTimeline.length === 0 ? (
-            <p className="mt-6 text-center text-[13px] text-ink-400">Describe a task to get started</p>
+            <div className="py-10">
+              <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a project to start'}</p>
+              <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
+            </div>
           ) : (
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0 space-y-4">
               {session?.forkedFrom && (
                 <BranchBanner
                   forkedFrom={session.forkedFrom}
@@ -1000,8 +932,8 @@ export function AgentPanel({
                 <SideQuestionPanel runId={session.runCursor.runId} sessionId={session.id} projectRoot={projectRootPath} />
               ) : null}
               {isRunning && (
-                <div className="flex items-center gap-2 font-sans text-[13px] font-medium leading-5 text-ink-400">
-                  <Loader2 size={18} className="animate-spin" />
+                <div className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">
+                  <Loader2 size={16} aria-hidden className="animate-spin text-accent" />
                   <span>
                     {reconnecting
                       ? `Connection lost. Reconnecting (${reconnecting.attempt}/${reconnecting.max})…`
@@ -1032,11 +964,34 @@ export function AgentPanel({
           {showRunLimitNotice ? <ActiveRunsNotice /> : null}
           <div ref={chatEndRef} />
         </div>
+        </div>
+        {!atEnd && (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-md border border-ink-700 bg-ink-900 shadow-lg">
+            <IconButton icon={ArrowDown} label="Go to the latest" tone="go" onClick={() => goToEnd('smooth')} />
+          </div>
+        )}
       </div>
 
       <div role="status" aria-live="polite" className="sr-only">
         {describeRunStatus({ isRunning, reconnecting, offline, reattached, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status })}
       </div>
+      {decisions && (
+        <div className="max-h-[60%] shrink-0 overflow-y-auto border-t border-ink-700 bg-ink-900">
+          <div className="mx-auto w-full max-w-[780px] space-y-3 px-3 py-3 sm:px-6">
+            <ToolApprovalCard approvals={pendingApprovals} onResolved={(toolCallId) => onApprovalResolved?.(toolCallId)} />
+            {diffConfirmation && onDiffDecision && <ReviewGateCard review={diffConfirmation} onDecide={onDiffDecision} onShowChanges={() => onShowChanges?.()} />}
+            {hasClarifyingQuestions && (
+              <PlanClarificationPanel
+                questions={session?.clarifyingQuestions ?? []}
+                answers={session?.clarifyingQuestionAnswers ?? {}}
+                onAnswersChange={onClarifyingAnswersChange}
+                disabled={isRunning}
+                onSubmitAnswers={onSubmitPrompt}
+              />
+            )}
+          </div>
+        </div>
+      )}
       {steerError ? (
         <div role="alert" className="flex-shrink-0 border-t border-danger bg-ink-850 px-3 py-1.5 font-sans text-[13px] text-danger">
           {steerError}
@@ -1052,16 +1007,15 @@ export function AgentPanel({
       ) : null}
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" ownRunShown={isRunning} />
-      {/* Out of the way while a run goes, so the conversation keeps the height; approvals have their own card. */}
-      {isRunning ? null : <CollapsibleSection title="Permission rules" defaultOpen={false} compact className="flex-shrink-0 border-t border-ink-700 bg-ink-900 px-2 py-1"><PermissionRulesPanel rootPath={projectRootPath ?? null} /></CollapsibleSection>}
       {reviewNotice && (
         <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] text-ink-200">
           <span className="min-w-0 flex-1">{reviewNotice.text}</span>
           {reviewNotice.done && <Link href="/runs" className="text-accent underline underline-offset-4">Open Runs</Link>}
-          <button type="button" className="min-h-6 px-1 text-ink-400 hover:text-ink-100" onClick={() => setReviewNotice(null)}>Dismiss</button>
+          <IconButton icon={Check} label="Dismiss" size="sm" onClick={() => setReviewNotice(null)} />
         </p>
       )}
-      <form data-agent-composer onSubmit={handleSubmit} className="flex-shrink-0 border-t border-ink-700 bg-ink-900 p-2">
+      <form data-agent-composer onSubmit={handleSubmit} className="shrink-0 pb-3 pt-2">
+        <div className="mx-auto w-full max-w-[780px] px-3 sm:px-6">
         {showSlashPicker ? (
           <SlashCommandPicker
             commands={slashCommands}
@@ -1073,54 +1027,32 @@ export function AgentPanel({
             onDismiss={() => setDismissedSlashPrompt(prompt)}
           />
         ) : null}
-        <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} disabled={isRunning} onAdd={(files) => void pictures.add(files)} onRemove={pictures.remove} />
-        <div className="rounded-xl border border-ink-700 bg-ink-850 px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
-          <FileMentionInput value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions, { images: pictures.toRequest() }); pictures.clear(); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} onPictureFiles={(files) => void pictures.add(files)} />
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
-            <div className="flex shrink-0 items-center gap-1">
-              <ExecutionPolicySelector policy={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
-              <AgentModeSelector mode={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
-              <ScaleProfileSelector profile={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
-            </div>
-            <div className="ml-auto flex shrink-0 items-center gap-0.5">
-            <TokenUsageSpinbar />
-            <button
-              type="button"
-              onClick={onGenerateDiagram}
-              disabled={!canGenerateDiagram || isRunning}
-              title="Generate Diagram"
-              aria-label="Generate Diagram"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent disabled:cursor-not-allowed disabled:text-ink-500 disabled:hover:bg-transparent"
-            >
-              <Layers3 size={14} />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAppPlanner}
-              title="App Planner"
-              aria-label="App Planner"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-accent hover:bg-ink-800 hover:text-accent"
-            >
-              <Sparkles size={14} />
-            </button>
+        <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
+          <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
+          <FileMentionInput value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions, { images: pictures.toRequest() }); pictures.clear(); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Tell the agent something' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          <div className="-mx-1.5 mt-1 flex items-center">
+            <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
+            <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
+            <PolicyPicker value={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
+            <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <TokenUsageSpinbar />
+              {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={onCancelRun} />}
               {isRunning && onSteer && prompt.trim() ? (
-                <button type="button" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} aria-label="Send now, without waiting for the agent's current step" title="Send now (Ctrl or Cmd+Enter). Enter sends it after the current step." className="ml-0.5 inline-flex min-h-6 items-center justify-center rounded-full border border-ink-700 px-1.5 py-1 font-sans text-[13px] font-medium leading-none text-ink-200 hover:bg-ink-800">
-                  Send now
-                </button>
-              ) : null}
-              {isRunning ? (
-                <button type="button" onClick={onCancelRun} aria-label="Stop the agent run" title="Stop" className="ml-0.5 inline-flex min-h-7 min-w-7 items-center justify-center rounded-full bg-danger px-3 py-1 font-sans text-[13px] font-medium leading-none text-on-accent">
-                  Stop
-                </button>
-              ) : (
-                <button type="submit" disabled={!prompt.trim()} className="ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-accent-cool text-on-accent hover:bg-accent-cool disabled:opacity-40" aria-label="Submit prompt">
-                  <Zap size={14} />
-                </button>
+                <IconButton icon={ArrowUp} filled tone="go" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
+              ) : isRunning ? null : (
+                <IconButton icon={ArrowUp} filled tone="go" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
               )}
-            </div>
+            </span>
           </div>
         </div>
+        </div>
       </form>
+      {rulesOpen && projectRootPath && (
+        <Dialog title="Permission rules" description="What the agent may do in this project without asking you." onClose={() => setRulesOpen(false)}>
+          <PermissionRulesPanel rootPath={projectRootPath} />
+        </Dialog>
+      )}
     </div>
   );
 }

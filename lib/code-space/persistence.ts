@@ -22,7 +22,7 @@ export interface CodeSpaceLayoutPreferences {
   rightSidebarVisible?: boolean;
   leftWidth?: number;
   rightWidth?: number;
-  bottomPanelVisible?: boolean;
+  workTab?: 'changes' | 'files' | 'terminal';
   minimapEnabled?: boolean;
   wordWrap?: boolean;
   revealHiddenFiles?: boolean;

@@ -41,7 +41,6 @@ import { codeSpacePaletteCommands } from './workspace/paletteCommands';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import {
   DeleteProjectDialog,
-  DiffConfirmationDialog,
   FolderBrowserDialog,
   FreshStartDialog,
   KnowledgeGraphDialog,
@@ -49,7 +48,6 @@ import {
 } from './workspace/WorkspaceDialogs';
 import { EditorBreadcrumbs, EditorTabStrip } from './workspace/EditorChrome';
 import { EditorSurface } from './workspace/EditorSurface';
-import { ExplorerSidebar } from './workspace/ExplorerSidebar';
 import { useAddMcpPlugin } from './workspace/useAddMcpPlugin';
 import { ImportAgentSetupDialog } from './workspace/ImportAgentSetupDialog';
 import { useAgentRun } from './workspace/useAgentRun';
@@ -61,7 +59,14 @@ import { useProjectGit } from './workspace/useProjectGit';
 import { useProjectTree } from './workspace/useProjectTree';
 import { useRequestScope } from './workspace/useRequestScope';
 import { useSessionStore } from './workspace/useSessionStore';
-import { fitPanelWidths } from './workspace/panelWidths';
+import { fitPanelWidths, SESSIONS_WIDTH, WORK_WIDTH } from './workspace/panelWidths';
+import { ResizeHandle } from './workspace/ResizeHandle';
+import { SessionSidebar } from './SessionSidebar';
+import { FileTree } from './FileTree';
+import { ChangesPane, fileChanges } from './ChangesPane';
+import { WorkPanel, type WorkTab } from './WorkPanel';
+import { IconButton } from '@/components/ui';
+import { X } from 'lucide-react';
 
 /** Current window width, updated on resize. Starts wide so server and first client render agree. */
 function useViewportWidth(): number {
@@ -92,36 +97,26 @@ export function CodeSpaceWorkspace() {
   const [agentMode, setAgentMode] = useState<CodeSpaceAgentMode>(DEFAULT_CODE_SPACE_AGENT_MODE);
   const [promptDraft, setPromptDraft] = useState('');
   const [promptDraftVersion, setPromptDraftVersion] = useState(0);
-  const [leftVisible, setLeftVisibleRaw] = useState(true);
-  const [rightVisible, setRightVisibleRaw] = useState(true);
+  // Conversations on the left and the work panel on the right, around the run. Where there is no room for both beside it,
+  // the conversations open over it; on a phone the work panel is a page of its own.
+  const [leftVisible, setLeftVisible] = useState(true);
+  const [rightVisible, setRightVisible] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [workExpanded, setWorkExpanded] = useState(false);
+  const [workTab, setWorkTab] = useState<WorkTab>('changes');
+  const [openedCount, setOpenedCount] = useState(0);
   const viewportWidth = useViewportWidth();
-  // Three side-by-side panes (explorer 304 + editor + agent 380) cannot share a phone; there one pane shows at a time.
   const narrow = viewportWidth < 768;
-  const setLeftVisible = useCallback((next: boolean | ((value: boolean) => boolean)) => {
-    setLeftVisibleRaw((current) => {
-      const value = typeof next === 'function' ? next(current) : next;
-      if (value && narrow) setRightVisibleRaw(false);
-      return value;
-    });
-  }, [narrow]);
-  const setRightVisible = useCallback((next: boolean | ((value: boolean) => boolean)) => {
-    setRightVisibleRaw((current) => {
-      const value = typeof next === 'function' ? next(current) : next;
-      if (value && narrow) setLeftVisibleRaw(false);
-      return value;
-    });
-  }, [narrow]);
-  const [leftWidth, setLeftWidth] = useState(304);
-  const [rightWidth, setRightWidth] = useState(380);
-  const [bottomVisible, setBottomVisible] = useState(true);
-  const [bottomActiveTab, setBottomActiveTab] = useState<CodeSpaceBottomTab>('output');
+  const drawer = viewportWidth < 1100;
+  const [leftWidth, setLeftWidth] = useState(SESSIONS_WIDTH.usual);
+  const [rightWidth, setRightWidth] = useState(WORK_WIDTH.usual);
+  const [bottomActiveTab, setBottomActiveTab] = useState<CodeSpaceBottomTab>('terminal');
   const [minimapEnabled, setMinimapEnabled] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
   const [revealHidden, setRevealHidden] = useState(false);
   /** Counts editor mounts: the editor often mounts after the file's content has arrived. */
   const [editorMounts, setEditorMounts] = useState(0);
   const [localPath, setLocalPath] = useState('');
-  const [projectSearch, setProjectSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [providerConfigOpen, setProviderConfigOpen] = useState(false);
   const [importSetupOpen, setImportSetupOpen] = useState(false);
@@ -236,6 +231,17 @@ export function CodeSpaceWorkspace() {
     return session;
   }, [activeProjectId, activeSession, updateSession]);
 
+  const showWork = useCallback((tab: WorkTab) => {
+    setWorkTab(tab);
+    setRightVisible(true);
+    setDrawerOpen(false);
+  }, []);
+  const showFiles = useCallback(() => {
+    setOpenedCount((count) => count + 1);
+    showWork('files');
+  }, [showWork]);
+  const toggleSessions = useCallback(() => (drawer ? setDrawerOpen((open) => !open) : setLeftVisible((open) => !open)), [drawer]);
+
   const editor = useEditorFiles({
     projects,
     activeProject,
@@ -248,6 +254,7 @@ export function CodeSpaceWorkspace() {
     openPromptDialog,
     openConfirmDialog,
     request,
+    onFileOpened: showFiles,
     setError,
   });
   const handleAddPlugin = useAddMcpPlugin({
@@ -329,12 +336,13 @@ export function CodeSpaceWorkspace() {
     setActiveProjectId(preferences.activeProjectId ?? null);
     setActiveSessionId(preferences.activeSessionId ?? null);
     setAgentMode(normalizeCodeSpaceAgentMode(preferences.agentMode));
-    setLeftVisibleRaw(preferences.leftSidebarVisible ?? true);
-    setRightVisibleRaw(preferences.rightSidebarVisible ?? true);
-    setLeftWidth(preferences.leftWidth ?? 304);
-    setRightWidth(preferences.rightWidth ?? 380);
-    setBottomVisible(preferences.bottomPanelVisible ?? true);
-    setBottomActiveTab(preferences.bottomActiveTab ?? 'output');
+    setLeftVisible(preferences.leftSidebarVisible ?? true);
+    // A phone opens on the conversation, never on the page behind it.
+    setRightVisible(window.innerWidth >= 768 && (preferences.rightSidebarVisible ?? true));
+    setWorkTab(preferences.workTab ?? 'changes');
+    setLeftWidth(preferences.leftWidth ?? SESSIONS_WIDTH.usual);
+    setRightWidth(preferences.rightWidth ?? WORK_WIDTH.usual);
+    setBottomActiveTab(preferences.bottomActiveTab ?? 'terminal');
     setMinimapEnabled(preferences.minimapEnabled ?? false);
     setWordWrap(preferences.wordWrap ?? true);
     setRevealHidden(preferences.revealHiddenFiles ?? false);
@@ -391,7 +399,7 @@ export function CodeSpaceWorkspace() {
       rightSidebarVisible: rightVisible,
       leftWidth,
       rightWidth,
-      bottomPanelVisible: bottomVisible,
+      workTab,
       bottomActiveTab,
       minimapEnabled,
       instruction: codeSpaceInstruction.trim() ? codeSpaceInstruction : undefined,
@@ -404,7 +412,7 @@ export function CodeSpaceWorkspace() {
     activeSessionId,
     activeTabId,
     agentMode,
-    bottomVisible,
+    workTab,
     bottomActiveTab,
     codeSpaceInstruction,
     leftVisible,
@@ -582,13 +590,16 @@ export function CodeSpaceWorkspace() {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod) {
-        if (event.key === 'Escape') setModalOpen(false);
+        if (event.key === 'Escape') {
+          setModalOpen(false);
+          setDrawerOpen(false);
+        }
         return;
       }
       const key = event.key.toLowerCase();
       if (key === 'b') {
         event.preventDefault();
-        setLeftVisible((value) => !value);
+        toggleSessions();
       } else if (key === 'i') {
         event.preventDefault();
         setRightVisible((value) => !value);
@@ -597,12 +608,13 @@ export function CodeSpaceWorkspace() {
         void saveActiveFile();
       } else if (key === '\\') {
         event.preventDefault();
-        setBottomVisible((value) => !value);
+        setBottomActiveTab('terminal');
+        showWork('terminal');
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [saveActiveFile, setLeftVisible, setRightVisible]);
+  }, [saveActiveFile, showWork, toggleSessions]);
 
   const onEditorMount: OnMount = (editorInstance, monaco) => {
     editorRef.current = editorInstance as Monaco.editor.IStandaloneCodeEditor;
@@ -675,197 +687,207 @@ export function CodeSpaceWorkspace() {
   const activePendingDiff = activeTab ? pendingDiffs.find((item) => item.filePath === activeTab.path) ?? null : null;
   const activePendingDiffCounts = activePendingDiff ? countDiffLines(activePendingDiff.unifiedDiff, activePendingDiff.hunks) : null;
   const breadcrumbs = activeProject && activeTab ? [activeProject.name, ...activeTab.path.split('/').filter(Boolean)] : [];
-  // Motivation vs Logic: showing a quick snapshot of the root entries keeps the preview actionable before any file is opened.
-  const activeProjectPreviewKey = activeProject ? `${activeProject.id}:` : '';
-  const activeProjectPreviewNodes = activeProjectPreviewKey ? treeChildren[activeProjectPreviewKey] ?? [] : [];
-  const activeProjectPreviewLoading = activeProjectPreviewKey ? Boolean(loadingTree[activeProjectPreviewKey]) : false;
-  const activeProjectPreviewSnapshot = activeProjectPreviewNodes.slice(0, 5);
+  const changeCount = useMemo(() => fileChanges(pendingDiffs, agentChangesets).length, [pendingDiffs, agentChangesets]);
+  const projectPaths = useMemo(() => (mentionIndexHook.index?.entries ?? []).filter((entry) => entry.type === 'file').map((entry) => entry.relativePath), [mentionIndexHook.index]);
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 
-  // On a phone exactly one pane shows (agent first, then explorer, else the editor).
-  const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, leftVisible, rightVisible);
-  const showRight = rightVisible;
-  const showLeft = leftVisible && (!narrow || !rightVisible);
-  const showCenter = !narrow || (!showLeft && !showRight);
+  const showLeft = leftVisible && !drawer;
+  const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
+  const showConversation = !rightVisible || (!narrow && !workExpanded);
+  const newConversation = () => {
+    if (!activeProjectId) return;
+    const session = createSession(activeProjectId);
+    updateSession(session);
+    setActiveSessionId(session.id);
+    setDrawerOpen(false);
+  };
+  const sidebar = (width: number | string) => (
+    <SessionSidebar
+      width={width}
+      projects={projects}
+      activeProject={activeProject}
+      sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
+      activeSessionId={activeSessionId}
+      runningSessionId={agentRunning ? activeSession?.id ?? null : null}
+      onSelectProject={setActiveProjectId}
+      onOpenFolder={folderBrowser.openBrowser}
+      onCloneRepository={() => void projectActions.promptToCloneGithub()}
+      onFreshStart={() => setModalOpen(true)}
+      onRenameProject={(project) => void projectActions.promptProjectRename(project)}
+      onRemoveProject={projectActions.setProjectToDelete}
+      onNewSession={newConversation}
+      onSelectSession={(id) => {
+        setActiveSessionId(id);
+        setDrawerOpen(false);
+      }}
+      onRenameSession={renameSession}
+      onDeleteSession={removeSessionRecord}
+      onClose={() => (drawer ? setDrawerOpen(false) : setLeftVisible(false))}
+    />
+  );
 
   return (
-    <main className="code-space-workbench flex min-h-0 flex-1 flex-col overflow-hidden bg-ink-900 text-ink-200 md:flex-row">
-      {narrow && (
-        <div role="tablist" aria-label="Workspace pane" className="flex shrink-0 border-b border-accent/15 bg-ink-950 text-xs">
-          {([
-            ['Files', showLeft, () => { setRightVisibleRaw(false); setLeftVisibleRaw(true); }],
-            ['Editor', showCenter, () => { setRightVisibleRaw(false); setLeftVisibleRaw(false); }],
-            ['Agent', showRight, () => { setLeftVisibleRaw(false); setRightVisibleRaw(true); }],
-          ] as const).map(([label, active, select]) => (
-            <button
-              key={label}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={select}
-              className={`flex-1 px-3 py-2 font-medium ${active ? 'border-b-2 border-accent text-accent' : 'text-ink-400 hover:text-ink-200'}`}
-            >
-              {label}
-            </button>
-          ))}
+    <main className="code-space-workbench relative flex min-h-0 flex-1 overflow-hidden bg-ink-950 text-ink-200">
+      {showLeft && sidebar(panels.left)}
+      {showLeft && <ResizeHandle label="Width of the conversation list" grows="right" width={panels.left} {...SESSIONS_WIDTH} onChange={setLeftWidth} />}
+      {drawer && drawerOpen && (
+        <div className="absolute inset-0 z-40 flex bg-[rgb(8_9_14/0.6)]" onMouseDown={(event) => event.target === event.currentTarget && setDrawerOpen(false)}>
+          <div className="flex min-h-0 border-r border-ink-700 shadow-2xl">{sidebar('min(320px, calc(100vw - 56px))')}</div>
         </div>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-      {showLeft && (
-        <ExplorerSidebar
-          leftWidth={narrow ? '100%' : panels.left}
-          projects={projects}
-          activeProject={activeProject}
-          activeProjectId={activeProjectId}
-          setActiveProjectId={setActiveProjectId}
-          activeTab={activeTab}
-          expanded={expanded}
-          setExpanded={setExpanded}
-          treeChildren={treeChildren}
-          loadingTree={loadingTree}
-          loadTree={loadTree}
-          openFile={editor.openFile}
-          projectSearch={projectSearch}
-          setProjectSearch={setProjectSearch}
-          localPath={localPath}
-          setLocalPath={setLocalPath}
-          repoUrl={projectActions.repoUrl}
-          setRepoUrl={projectActions.setRepoUrl}
-          revealHidden={revealHidden}
-          setRevealHidden={setRevealHidden}
-          createFile={editor.createFile}
-          createFolder={editor.createFolder}
-          handleManualOpen={folderBrowser.handleManualOpen}
-          cloneGithubProject={() => projectActions.cloneGithubProject()}
-          promptProjectRename={projectActions.promptProjectRename}
-          setProjectToDelete={projectActions.setProjectToDelete}
-        />
-      )}
 
-      <section className={`min-w-0 flex-1 flex-col ${showCenter ? 'flex' : 'hidden'}`}>
-        <EditorTabStrip
-          tabs={tabs}
-          setTabs={setTabs}
-          activeTab={activeTab}
-          activeTabId={activeTabId}
-          setActiveTabId={setActiveTabId}
-          setLeftVisible={setLeftVisible}
-          setRightVisible={setRightVisible}
-          onSave={editor.saveActiveFile}
-          onRename={editor.renameActiveFile}
-          onDuplicate={editor.duplicateActiveFile}
-          onDelete={editor.deleteActiveFile}
-          onTogglePreview={editor.toggleActiveTabPreview}
-        />
-        <EditorBreadcrumbs breadcrumbs={breadcrumbs} activePendingDiff={activePendingDiff} activePendingDiffCounts={activePendingDiffCounts} />
-        <EditorSurface
-          activeTab={activeTab}
-          activeTabPayload={activeTabPayload}
-          activeTabProject={editor.activeTabProject}
-          activeTabIsLoading={activeTabIsLoading}
-          activeContent={activeContent}
-          activeProject={activeProject}
-          activePendingDiff={activePendingDiff}
-          theme={theme}
-          minimapEnabled={minimapEnabled}
-          wordWrap={wordWrap}
-          monacoRef={monacoRef}
-          acceptPendingHunk={patchReview.acceptPendingHunk}
-          rejectPendingHunk={patchReview.rejectPendingHunk}
-          acceptAllPendingHunks={patchReview.acceptAllPendingHunks}
-          rejectAllPendingHunks={patchReview.rejectAllPendingHunks}
-          openFile={editor.openFile}
-          onEditorChange={editor.onEditorChange}
-          onEditorMount={onEditorMount}
-          projectNameInput={projectActions.projectNameInput}
-          setProjectNameInput={projectActions.setProjectNameInput}
-          commitProjectRename={projectActions.commitProjectRename}
-          renamingProjectId={projectActions.renamingProjectId}
-          activeProjectPreviewNodes={activeProjectPreviewNodes}
-          activeProjectPreviewSnapshot={activeProjectPreviewSnapshot}
-          activeProjectPreviewLoading={activeProjectPreviewLoading}
-          onFreshStart={() => setModalOpen(true)}
-          onOpenFolderBrowser={folderBrowser.openBrowser}
-          onCloneGithub={projectActions.promptToCloneGithub}
-        />
-
-        {bottomVisible && (
-          <BottomPanel
-            activeSession={activeSession}
-            bottomActiveTab={bottomActiveTab}
-            error={error}
-            minimapEnabled={minimapEnabled}
-            onToggleMinimap={() => setMinimapEnabled((value) => !value)}
-            wordWrap={wordWrap}
-            onToggleWordWrap={() => setWordWrap((value) => !value)}
-            onTabChange={(tab) => setBottomActiveTab(tab)}
-            onHide={() => setBottomVisible(false)}
-            projectName={activeProject?.name ?? 'No project'}
-            projectRoot={activeProject?.rootPath ?? undefined}
-          />
+      <section aria-label="Conversation" className={`min-w-0 flex-1 flex-col ${showConversation ? 'flex' : 'hidden'}`}>
+        {error && (
+          <p role="alert" className="flex shrink-0 items-center gap-2 border-b border-danger/50 bg-danger/10 py-1 pl-4 pr-2 text-[13px] text-danger">
+            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <IconButton icon={X} label="Dismiss" size="sm" onClick={() => setError(null)} />
+          </p>
         )}
+        <AgentPanel
+          session={activeSession}
+          pendingApprovals={agentRun.pendingApprovals}
+          onApprovalResolved={(toolCallId) => agentRun.setPendingApprovals((current) => current.filter((item) => item.toolCallId !== toolCallId))}
+          sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
+          projectKnowledgeGraph={activeProjectKnowledgeGraph}
+          activeProjectName={activeProject?.name}
+          projectRootPath={activeProject?.rootPath ?? undefined}
+          isRunning={agentRunning}
+          reattached={sessionReattached}
+          reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}
+          toolBudget={activeSession?.toolBudget ?? 50}
+          pendingDiffs={pendingDiffs}
+          appliedDiffs={agentChangesets}
+          providerSummary={`${provider.provider}/${
+            providerUsesCustomModel(provider.provider) ? provider.customModel ?? provider.model : provider.model
+          }`}
+          agentMode={agentMode}
+          executionPolicy={executionPolicy}
+          scaleProfile={scaleProfile}
+          onExecutionPolicyChange={setExecutionPolicy}
+          onScaleProfileChange={setScaleProfile}
+          onOpenModelConfig={() => setProviderConfigOpen(true)}
+          onGenerateDiagram={routeToSystemDiagram}
+          onAgentModeChange={handleAgentModeChange}
+          canGenerateDiagram={!!activeProject}
+          diffConfirmation={diffConfirmation}
+          onDiffDecision={(decision) => void agentRun.handleDiffDecision(decision)}
+          onShowSessions={showLeft ? undefined : toggleSessions}
+          onShowWork={rightVisible ? undefined : () => setRightVisible(true)}
+          onShowChanges={() => showWork('changes')}
+          changeCount={changeCount}
+          onOpenPlanFile={editor.openPlanFile}
+          onOpenKnowledgeGraph={() => setKnowledgeGraphModalOpen(true)}
+          onSelectSession={(sessionId) => setActiveSessionId(sessionId)}
+          onRenameSession={renameSession}
+          onSubmitPrompt={agentRun.handleRunAgent}
+          onSteer={agentRun.handleSteer}
+          onEditQueued={agentRun.handleEditQueued}
+          onRemoveQueued={agentRun.handleRemoveQueued}
+          onClarifyingAnswersChange={handleClarifyingAnswersChange}
+          onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
+          onBranchFromMessage={(messageId) => void handleBranchFromMessage(messageId)}
+          onCancelRun={() => void agentRun.handleCancelRun()}
+          onReconnect={() => (activeSession ? agentRun.reconnectSession(activeSession.id) : undefined)}
+          onAcceptDiff={(diffId) => void patchReview.acceptAllPendingHunks(diffId)}
+          onRejectDiff={patchReview.rejectAllPendingHunks}
+          onOpenDiffFile={openDiffFile}
+          mentionIndex={mentionIndexHook.index}
+          indexStatus={mentionIndexHook.status}
+          indexError={mentionIndexHook.error}
+          openFiles={tabs.map((tab) => tab.path).filter(Boolean)}
+          currentEditorFilePath={activeTab?.path}
+          filePaths={flatFilePaths}
+          draftPrompt={promptDraft}
+          draftPromptVersion={promptDraftVersion}
+        />
       </section>
 
-      {showRight && (
-        <aside className="flex min-h-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900" style={{ width: narrow ? '100%' : panels.right }}>
-          <AgentPanel
-            session={activeSession}
-            pendingApprovals={agentRun.pendingApprovals}
-            onApprovalResolved={(toolCallId) => agentRun.setPendingApprovals((current) => current.filter((item) => item.toolCallId !== toolCallId))}
-            sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
-            projectKnowledgeGraph={activeProjectKnowledgeGraph}
-            activeProjectName={activeProject?.name}
-            projectRootPath={activeProject?.rootPath ?? undefined}
-            isRunning={agentRunning}
-            reattached={sessionReattached}
-            reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}
-            toolBudget={activeSession?.toolBudget ?? 50}
-            pendingDiffs={pendingDiffs}
-            appliedDiffs={agentChangesets}
-            providerSummary={`${provider.provider}/${
-              providerUsesCustomModel(provider.provider) ? provider.customModel ?? provider.model : provider.model
-            }`}
-            agentMode={agentMode}
-            executionPolicy={executionPolicy}
-            scaleProfile={scaleProfile}
-            onExecutionPolicyChange={setExecutionPolicy}
-            onScaleProfileChange={setScaleProfile}
-            onOpenModelConfig={() => setProviderConfigOpen(true)}
-            onGenerateDiagram={routeToSystemDiagram}
-            onOpenAppPlanner={() => setMode('custom-prompt')}
-            onAgentModeChange={handleAgentModeChange}
-            canGenerateDiagram={!!activeProject}
-            onOpenPlanFile={editor.openPlanFile}
-            onOpenKnowledgeGraph={() => setKnowledgeGraphModalOpen(true)}
-            onSelectSession={(sessionId) => setActiveSessionId((current) => (current === sessionId ? null : sessionId))}
-            onRenameSession={renameSession}
-            onDeleteSession={(session) => removeSessionRecord(session)}
-            onSubmitPrompt={agentRun.handleRunAgent}
-            onSteer={agentRun.handleSteer}
-            onEditQueued={agentRun.handleEditQueued}
-            onRemoveQueued={agentRun.handleRemoveQueued}
-            onClarifyingAnswersChange={handleClarifyingAnswersChange}
-            onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
-            onBranchFromMessage={(messageId) => void handleBranchFromMessage(messageId)}
-            onCancelRun={() => void agentRun.handleCancelRun()}
-            onReconnect={() => (activeSession ? agentRun.reconnectSession(activeSession.id) : undefined)}
-            onAcceptDiff={(diffId) => void patchReview.acceptAllPendingHunks(diffId)}
-            onRejectDiff={patchReview.rejectAllPendingHunks}
-            onOpenDiffFile={openDiffFile}
-            mentionIndex={mentionIndexHook.index}
-            indexStatus={mentionIndexHook.status}
-            indexError={mentionIndexHook.error}
-            openFiles={tabs.map((tab) => tab.path).filter(Boolean)}
-            currentEditorFilePath={activeTab?.path}
-            filePaths={flatFilePaths}
-            draftPrompt={promptDraft}
-            draftPromptVersion={promptDraftVersion}
-          />
-        </aside>
-      )}
-      </div>
+      {rightVisible && !narrow && !workExpanded && <ResizeHandle label="Width of the work panel" grows="left" width={panels.right} {...WORK_WIDTH} onChange={setRightWidth} />}
+      <aside aria-label="Work" className={`min-h-0 min-w-0 flex-col ${rightVisible ? 'flex' : 'hidden'} ${narrow || workExpanded ? 'flex-1' : 'shrink-0'}`} style={narrow || workExpanded ? undefined : { width: panels.right }}>
+        <WorkPanel
+          tab={workTab}
+          onTab={setWorkTab}
+          changeCount={changeCount}
+          expanded={workExpanded}
+          fullScreen={narrow}
+          onExpand={() => setWorkExpanded(!workExpanded)}
+          onClose={() => {
+            setWorkExpanded(false);
+            setRightVisible(false);
+          }}
+          hasOpenFile={Boolean(activeTab)}
+          openedCount={openedCount}
+          changes={<ChangesPane pending={pendingDiffs} applied={agentChangesets} onOpenFile={openDiffFile} onKeep={(id) => void patchReview.acceptAllPendingHunks(id)} onUndo={patchReview.rejectAllPendingHunks} />}
+          tree={
+            activeProject ? (
+              <FileTree
+                project={activeProject}
+                activeTab={activeTab}
+                expanded={expanded}
+                setExpanded={setExpanded}
+                treeChildren={treeChildren}
+                loadingTree={loadingTree}
+                loadTree={loadTree}
+                openFile={editor.openFile}
+                allPaths={projectPaths}
+                revealHidden={revealHidden}
+                setRevealHidden={setRevealHidden}
+                createFile={() => void editor.createFile()}
+                createFolder={() => void editor.createFolder()}
+              />
+            ) : (
+              <p className="px-4 py-10 text-center text-[13px] text-ink-400">Open a project to see its files.</p>
+            )
+          }
+          editor={
+            <>
+              <EditorTabStrip
+                tabs={tabs}
+                setTabs={setTabs}
+                activeTab={activeTab}
+                activeTabId={activeTabId}
+                setActiveTabId={setActiveTabId}
+                onSave={editor.saveActiveFile}
+                onRename={editor.renameActiveFile}
+                onDuplicate={editor.duplicateActiveFile}
+                onDelete={editor.deleteActiveFile}
+                onTogglePreview={editor.toggleActiveTabPreview}
+              />
+              <EditorBreadcrumbs breadcrumbs={breadcrumbs} activePendingDiff={activePendingDiff} activePendingDiffCounts={activePendingDiffCounts} />
+              <EditorSurface
+                activeTab={activeTab}
+                activeTabPayload={activeTabPayload}
+                activeTabProject={editor.activeTabProject}
+                activeTabIsLoading={activeTabIsLoading}
+                activeContent={activeContent}
+                activePendingDiff={activePendingDiff}
+                theme={theme}
+                minimapEnabled={minimapEnabled}
+                wordWrap={wordWrap}
+                monacoRef={monacoRef}
+                acceptPendingHunk={patchReview.acceptPendingHunk}
+                rejectPendingHunk={patchReview.rejectPendingHunk}
+                acceptAllPendingHunks={patchReview.acceptAllPendingHunks}
+                rejectAllPendingHunks={patchReview.rejectAllPendingHunks}
+                openFile={editor.openFile}
+                onEditorChange={editor.onEditorChange}
+                onEditorMount={onEditorMount}
+              />
+            </>
+          }
+          terminal={
+            <BottomPanel
+              activeSession={activeSession}
+              bottomActiveTab={bottomActiveTab}
+              error={error}
+              onTabChange={setBottomActiveTab}
+              projectName={activeProject?.name ?? 'No project'}
+              projectRoot={activeProject?.rootPath ?? undefined}
+            />
+          }
+        />
+      </aside>
 
-      {diffConfirmation && <DiffConfirmationDialog diffConfirmation={diffConfirmation} onDecision={(decision) => void agentRun.handleDiffDecision(decision)} />}
       {knowledgeGraphModalOpen && visibleKnowledgeGraph && (
         <KnowledgeGraphDialog graph={visibleKnowledgeGraph} onClose={() => setKnowledgeGraphModalOpen(false)} />
       )}

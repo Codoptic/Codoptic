@@ -45,7 +45,7 @@ const flush = async () => {
 };
 
 function buttonWith(text: string): HTMLButtonElement {
-  const found = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.trim() === text);
+  const found = Array.from(container!.querySelectorAll('button')).find((button) => (button.getAttribute('aria-label') ?? button.textContent?.trim()) === text);
   if (!found) throw new Error(`no button "${text}"`);
   return found;
 }
@@ -82,7 +82,7 @@ describe('SideQuestionPanel', () => {
     render();
     expect(container!.querySelector('input')).toBeNull();
     act(() => buttonWith('Ask about this run').click());
-    expect(container!.textContent).toContain('They do not change the run');
+    expect(container!.textContent).toContain('The run is not disturbed');
   });
 
   it('streams the answer into its own labelled panel, sending the run snapshot request to the side route', async () => {
@@ -97,7 +97,6 @@ describe('SideQuestionPanel', () => {
     expect(fetch).toHaveBeenCalledWith('/api/code-space/runs/run-live/side', expect.objectContaining({ method: 'POST' }));
     const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]!.body));
     expect(body).toMatchObject({ question: 'What did it change?', sessionId: 'session-1', projectRoot: '/work/project', providerId: 'openai', apiKey: 'test-key' });
-    expect(container!.textContent).toContain('Side answer, not part of the run');
     expect(container!.textContent).toContain('It patched the session check.');
   });
 

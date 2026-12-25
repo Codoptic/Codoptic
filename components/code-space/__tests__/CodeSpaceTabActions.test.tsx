@@ -63,8 +63,8 @@ describe('CodeSpaceTabActions', () => {
 
     const { container } = renderHarness(tab);
 
-    expect(Array.from(container.querySelectorAll('button')).some((button) => button.textContent?.includes('Duplicate'))).toBe(false);
-    expect(Array.from(container.querySelectorAll('button')).some((button) => button.textContent?.includes('Editor'))).toBe(true);
+    expect(Array.from(container.querySelectorAll('button')).some((button) => button.getAttribute('aria-label') === 'Duplicate')).toBe(false);
+    expect(Array.from(container.querySelectorAll('button')).some((button) => button.getAttribute('aria-label') === 'Edit the text')).toBe(true);
   });
 
   it('toggles the tab object between preview and editor modes', () => {
@@ -81,7 +81,7 @@ describe('CodeSpaceTabActions', () => {
     };
 
     const { container } = renderHarness(tab);
-    const toggleButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Preview'));
+    const toggleButton = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Show it formatted');
     expect(toggleButton).toBeTruthy();
 
     act(() => {
@@ -89,6 +89,6 @@ describe('CodeSpaceTabActions', () => {
     });
 
     expect(container.querySelector('[data-preview="true"]')).toBeTruthy();
-    expect(Array.from(container.querySelectorAll('button')).some((button) => button.textContent?.includes('Editor'))).toBe(true);
+    expect(Array.from(container.querySelectorAll('button')).some((button) => button.getAttribute('aria-label') === 'Edit the text')).toBe(true);
   });
 });

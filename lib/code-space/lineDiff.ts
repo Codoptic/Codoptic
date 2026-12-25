@@ -116,11 +116,24 @@ export function unifiedDiff(filePath: string, before: string, after: string): st
 export function countChanges(diff: string): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
-  let inHunk = false;
+  // Lines each side still has in this hunk. Once both are used up, a following "--- a/file" names the next file.
+  let oldLeft = 0;
+  let newLeft = 0;
   for (const line of diff.split('\n')) {
-    if (line.startsWith('@@')) inHunk = true;
-    else if (inHunk && line.startsWith('+')) additions += 1;
-    else if (inHunk && line.startsWith('-')) deletions += 1;
+    const hunk = oldLeft <= 0 && newLeft <= 0 ? /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line) : null;
+    if (hunk) {
+      oldLeft = Number(hunk[1] ?? 1);
+      newLeft = Number(hunk[2] ?? 1);
+    } else if (newLeft > 0 && line.startsWith('+')) {
+      additions += 1;
+      newLeft -= 1;
+    } else if (oldLeft > 0 && line.startsWith('-')) {
+      deletions += 1;
+      oldLeft -= 1;
+    } else if (!line.startsWith('\\')) {
+      oldLeft -= 1;
+      newLeft -= 1;
+    }
   }
   return { additions, deletions };
 }

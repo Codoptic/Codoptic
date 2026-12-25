@@ -148,9 +148,18 @@ describe('SubagentRunner', () => {
 
     expect(result.success).toBe(false);
     // The helper's own words, not a canned message chosen from them (keyword-gate audit #1).
-    expect(result.summary).toBe('Docs reader reported: Reviewed the approved plan, but this run is constrained to suggest-only review and source edits are blocked. No source files were modified.');
-    expect(completed?.payload).toMatchObject({ summary: result.summary });
+    expect(result.summary).toBe('Reviewed the approved plan, but this run is constrained to suggest-only review and source edits are blocked. No source files were modified.');
+    expect(completed?.payload).toMatchObject({ summary: `Docs reader reported: ${result.summary}` });
     expect(JSON.stringify(completed?.payload)).not.toMatch(/success=false|summary=/);
+  });
+});
+
+describe('a helper\'s report', () => {
+  it('reaches the main agent whole, not cut to one short line', async () => {
+    const report = `Findings:\n\n1. The rate limit is read in src/limit.ts:40.\n2. Next steps are listed in docs/plan.md.\n\n${'Detail that matters. '.repeat(60)}End.`;
+    mockedTurn.mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 't1', name: 'attempt_completion', input: { success: true, summary: report } }] }));
+    const result = await new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo').spawn({ role: 'docs-reader', task: 'Read the docs' });
+    expect(result.summary).toBe(report);
   });
 });
 

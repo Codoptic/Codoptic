@@ -1,0 +1,30 @@
+import type { CodeSpaceClarifyingQuestion } from './core';
+
+/** The message that carries a person's answers back to the agent. The page and the alerts send the same words. */
+export function formatClarificationAnswers(questions: CodeSpaceClarifyingQuestion[], answers: Record<string, string[]>): string {
+  const lines = questions.map((question, index) => `${index + 1}. ${question.question}\nAnswer: ${(answers[question.id] ?? []).join(', ') || '(no answer selected)'}`);
+  return ['Plan clarification answers:', '', ...lines].join('\n');
+}
+
+export function questionLabels(question: CodeSpaceClarifyingQuestion): string[] {
+  return question.options?.length ? question.options.map((option) => option.label) : question.choices;
+}
+
+/**
+ * What a typed answer picks: an option's number, several numbers where several are allowed, or an option's own words.
+ * Anything else is the person's own answer. Null when a number names no option, so it is asked again and never guessed.
+ */
+export function readClarificationAnswer(question: CodeSpaceClarifyingQuestion, text: string): string[] | null {
+  const labels = questionLabels(question);
+  const said = text.trim();
+  if (!said) return null;
+  const exact = labels.find((label) => label.trim().toLowerCase() === said.toLowerCase());
+  if (exact) return [exact];
+  if (labels.length && /^\d{1,2}([\s,]+\d{1,2})*[.)]?$/.test(said)) {
+    const numbers = [...new Set(said.match(/\d+/g)!.map(Number))];
+    if (numbers.some((number) => number < 1 || number > labels.length)) return null;
+    if (numbers.length > 1 && !question.allowMultiple) return null;
+    return numbers.map((number) => labels[number - 1]!);
+  }
+  return [`Other: ${said}`];
+}

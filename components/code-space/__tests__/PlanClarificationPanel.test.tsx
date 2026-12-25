@@ -63,17 +63,12 @@ describe('PlanClarificationPanel', () => {
 
   it('submits selected MCQ answers in a follow-up prompt', () => {
     const { container, onSubmitAnswers } = renderPanel();
-    const firstOption = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Smallest safe change'),
-    );
-    const secondOption = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Full build and browser verification'),
-    );
-
-    act(() => {
-      firstOption?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      secondOption?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
+    const pick = (text: string) => act(() => Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes(text))?.click());
+    pick('Smallest safe change');
+    // The first question folds to its answer and the second one opens.
+    expect(container.querySelectorAll('[role="radio"]')).toHaveLength(2);
+    expect(container.textContent).toContain('Smallest safe change');
+    pick('Full build and browser verification');
 
     const submit = Array.from(container.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('Send answers'),
@@ -92,12 +87,13 @@ describe('PlanClarificationPanel free-text answers', () => {
     const onSubmitAnswers = vi.fn();
     renderPanel({ onSubmitAnswers });
     const inputs = Array.from(container!.querySelectorAll<HTMLInputElement>('input[type="text"]'));
-    expect(inputs).toHaveLength(2);
+    expect(inputs).toHaveLength(1);
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     await act(async () => {
       setValue.call(inputs[0], 'Only the export path');
       inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await act(async () => inputs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     const choice = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Typecheck and unit tests'))!;
     await act(async () => choice.click());
     const send = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Send answers'))!;
@@ -106,5 +102,14 @@ describe('PlanClarificationPanel free-text answers', () => {
     const prompt = onSubmitAnswers.mock.calls[0]![0] as string;
     expect(prompt).toContain('What scope should the implementation plan optimize for?\nAnswer: Other: Only the export path');
     expect(prompt).toContain('Answer: Typecheck and unit tests');
+  });
+});
+
+describe('PlanClarificationPanel suggestions', () => {
+  it('marks the option the agent would pick', () => {
+    const { container } = renderPanel({ questions: [{ id: 'q', question: 'Which store?', choices: ['SQLite', 'Files'], options: [{ label: 'SQLite', recommended: true }, { label: 'Files' }] }] });
+    const [first, second] = Array.from(container.querySelectorAll('[role="radio"]'));
+    expect(first!.textContent).toContain('Suggested');
+    expect(second!.textContent).not.toContain('Suggested');
   });
 });

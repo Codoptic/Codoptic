@@ -1,6 +1,8 @@
 'use client';
 
+import { ArrowUp, Check, ChevronRight, CornerUpRight, Eraser, MessageCircleQuestion } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { IconButton } from '@/components/ui';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { useDiagramStore } from '@/lib/state/store';
 import { resolveApiKey, resolveModel } from './workspace/runProvider';
@@ -138,95 +140,52 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestio
   };
 
   return (
-    <section aria-label="Side questions about this run" className="rounded border border-ink-700 bg-ink-900 p-2 text-[13px] text-ink-100">
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((current) => !current)}
-          className="rounded font-semibold text-ink-100 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-        >
+    <section aria-label="Side questions about this run" className="text-[13px] leading-5">
+      <div className="-ml-1 flex items-center">
+        <button type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="ui-row flex min-h-8 items-center gap-2 rounded-md px-1 text-ink-400 hover:text-ink-100">
+          <MessageCircleQuestion size={16} aria-hidden className="text-accent" />
           Ask about this run
+          <ChevronRight size={14} aria-hidden className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
         </button>
-        {open && items.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setItems([])}
-            className="rounded text-ink-400 underline underline-offset-2 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            Clear side questions
-          </button>
-        )}
+        {open && items.length > 0 && <IconButton icon={Eraser} label="Clear side questions" size="sm" className="ml-auto" onClick={() => setItems([])} />}
       </div>
 
       {open && (
-        <div className="mt-2 space-y-2">
-          <p className="text-ink-400">
-            Answers come from a copy of the conversation. They do not change the run, and the run keeps going.
-          </p>
-          <form onSubmit={onSubmit} className="flex gap-2">
-            <label className="min-w-0 flex-1">
-              <span className="sr-only">Side question about this run</span>
-              <input
-                type="text"
-                value={draft}
-                maxLength={1_000}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="For example: why did it change that file?"
-                className="w-full rounded border border-ink-700 bg-ink-950 px-2 py-1 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={!draft.trim()}
-              className="rounded border border-ink-700 px-2 py-1 font-medium text-ink-100 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Ask
-            </button>
-          </form>
-
+        <div className="mt-1.5 space-y-3 border-t border-ink-700 pt-3">
+          <p className="text-ink-400">Answers come from a copy of the conversation. The run is not disturbed.</p>
           {items.length > 0 && (
-            <ol aria-label="Side question thread" className="space-y-2">
+            <ol aria-label="Side question thread" className="space-y-4">
               {items.map((item) => (
-                <li key={item.id} className="rounded border border-accent/30 bg-ink-950 p-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Side answer, not part of the run</div>
-                  <div className="mt-1 text-ink-400">Question: {item.question}</div>
-                  <div className="mt-1 whitespace-pre-wrap text-ink-100" aria-busy={item.status === 'streaming'}>
+                <li key={item.id}>
+                  <p className="font-medium text-ink-100">{item.question}</p>
+                  <div className="mt-1 whitespace-pre-wrap text-ink-200" aria-busy={item.status === 'streaming'}>
                     {item.answer || (item.status === 'streaming' ? 'Answering…' : '')}
                   </div>
-                  {item.status === 'error' && (
-                    <div role="alert" className="mt-1 text-accent-warm">
-                      {item.error}
-                    </div>
-                  )}
-                  {item.source === 'saved' && (
-                    <div className="mt-1 text-ink-400">The run has ended, so this answer uses the saved conversation.</div>
-                  )}
-                  {!!item.omittedMessages && (
-                    <div className="mt-1 text-ink-400">Older messages were left out to fit the model&apos;s window.</div>
-                  )}
+                  {item.status === 'error' && <p role="alert" className="mt-1 text-danger">{item.error}</p>}
+                  {item.source === 'saved' && <p className="mt-1 text-ink-400">The run has ended, so this answer uses the saved conversation.</p>}
+                  {!!item.omittedMessages && <p className="mt-1 text-ink-400">Older messages were left out to fit the model&apos;s window.</p>}
                   {item.status === 'done' && item.answer && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={item.sent === 'sent'}
-                        onClick={() => void sendToRun(item)}
-                        title="The run reads this note at its next step. It does not interrupt the run."
-                        className="rounded border border-ink-700 px-2 py-1 font-medium text-ink-100 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {item.sent === 'sent' ? 'Sent to the run' : 'Send this to the run'}
-                      </button>
-                      {item.sendError && (
-                        <span role="alert" className="text-accent-warm">
-                          {item.sendError}
-                        </span>
-                      )}
+                    <div className="-ml-2 mt-1 flex flex-wrap items-center gap-2">
+                      <IconButton icon={item.sent === 'sent' ? Check : CornerUpRight} tone={item.sent === 'sent' ? 'good' : 'go'} size="sm" disabled={item.sent === 'sent'} label={item.sent === 'sent' ? 'Sent to the run' : 'Send this to the run'} tip={item.sent === 'sent' ? 'Sent to the run' : 'Send this to the run. It reads the note at its next step.'} onClick={() => void sendToRun(item)} />
+                      {item.sendError && <span role="alert" className="text-danger">{item.sendError}</span>}
                     </div>
                   )}
                 </li>
               ))}
             </ol>
           )}
+          <form onSubmit={onSubmit} className="flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-900 pl-3 pr-1 focus-within:border-accent">
+            <input
+              type="text"
+              aria-label="Side question about this run"
+              value={draft}
+              maxLength={1_000}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="For example: why did it change that file?"
+              className="h-10 min-w-0 flex-1 bg-transparent text-ink-100 placeholder:text-ink-500 focus:outline-none"
+            />
+            <IconButton icon={ArrowUp} type="submit" label="Ask" tone="go" size="sm" disabled={!draft.trim()} />
+          </form>
         </div>
       )}
     </section>

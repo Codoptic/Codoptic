@@ -45,7 +45,7 @@ import { readOnlyShellAvailable } from './sandboxRuntime';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
 import { safeReadTextFile } from './repoMap';
 import { hashContent } from './patchReview';
-import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
 import { addWorktree, handOffWorktree, removeWorktree } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
@@ -648,9 +648,8 @@ export class SubagentRunner {
       }
     }
     const success = result.success !== false;
-    let summary = success
-      ? sanitizeAgentDisplayText(result.summary) || result.summary
-      : sanitizeAgentDisplayText(`Subagent failed: ${role}: ${result.summary}`) || sanitizeAgentDisplayText(result.summary) || result.summary;
+    // The whole report: the main agent acts on it. A display cleaner here cut each report to 260 characters.
+    let summary = agentMessageText(result.summary) || result.summary;
     if (opts.isolation) {
       if (handoff?.branch) {
         summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
@@ -660,7 +659,7 @@ export class SubagentRunner {
         summary += '\n\nThis helper worked in its own copy and changed no files.';
       }
     }
-    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary });
+    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(success ? summary : `Subagent failed: ${role}: ${summary}`) || summary });
 
     // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.
     const continuable = !opts.isolation && this.retain(helper);

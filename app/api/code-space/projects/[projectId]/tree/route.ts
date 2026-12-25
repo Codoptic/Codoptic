@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
+import { isCodeSpaceHiddenPath } from '@/lib/code-space/core';
 import { ProjectManager } from '@/lib/code-space/runtime';
 import { isRealPathInside } from '@/lib/code-space/runtime/filePaths';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
@@ -29,7 +29,7 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
     const dirents = await fs.readdir(target, { withFileTypes: true });
     const entries = await Promise.all(
       dirents
-        .filter((dirent) => (dirent.isDirectory() || dirent.isFile()) && (revealHidden || !isBrowserHiddenByDefault(dirent.name, dirent.isDirectory())))
+        .filter((dirent) => (dirent.isDirectory() || dirent.isFile()) && (revealHidden || !isCodeSpaceHiddenPath(dirent.name, dirent.isDirectory())))
         .map(async (dirent) => {
           const absolute = path.join(target, dirent.name);
           const stat = await fs.stat(absolute);
@@ -39,7 +39,7 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
             type: dirent.isDirectory() ? 'dir' : 'file',
             size: stat.size,
             modifiedAt: stat.mtimeMs,
-            hidden: isBrowserHiddenByDefault(dirent.name, dirent.isDirectory()),
+            hidden: isCodeSpaceHiddenPath(dirent.name, dirent.isDirectory()),
           };
         }),
     );

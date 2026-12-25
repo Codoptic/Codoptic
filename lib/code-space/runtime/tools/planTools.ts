@@ -28,11 +28,16 @@ export function parseClarifyingQuestion(
       if (option && typeof option === 'object') {
         const record = option as Record<string, unknown>;
         const label = str(record.label) || str(record.value) || str(record.title);
-        return label ? { label, description: str(record.description) || undefined } : null;
+        // Some models write the mark into the label, as other agents do.
+        const marked = /\s*\((?:recommended|suggested)\)\s*$/i.test(label);
+        return label ? { label: label.replace(/\s*\((?:recommended|suggested)\)\s*$/i, ''), description: str(record.description) || undefined, ...(record.recommended === true || marked ? { recommended: true } : {}) } : null;
       }
       return typeof option === 'string' && option ? { label: option } : null;
     })
-    .filter((option): option is { label: string; description?: string } => Boolean(option));
+    .filter((option): option is { label: string; description?: string; recommended?: boolean } => Boolean(option))
+    // At most one suggestion, and it comes first wherever the question is shown.
+    .map((option, index, all) => (option.recommended && all.findIndex((item) => item.recommended) !== index ? { label: option.label, description: option.description } : option))
+    .sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
 
   const legacyChoices = Array.isArray(entry.choices)
     ? entry.choices.filter((choice): choice is string => typeof choice === 'string')

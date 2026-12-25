@@ -1,13 +1,12 @@
+import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import {
   buildCodeCompletionResponse,
   buildPlanCompletionResponse,
-  tightenAgentSummary,
   type CodeResponseInput,
   type PlanResponseInput,
   type RunValidationResult,
 } from '@/lib/code-space/agent/runResponses';
 
-export { tightenAgentSummary };
 
 export function buildAskFinalResponse(input: {
   projectName: string;
@@ -36,11 +35,11 @@ export function buildCodeFinalResponse(input: CodeResponseInput): string {
  * The summary points the user at the accept/reject panel rather than claiming applied work.
  */
 export function buildCodeProposalResponse(projectName: string, proposedFiles: string[], summary?: string): string {
-  const lead = summary?.trim() ? `${summary.trim().replace(/\s+/g, ' ').slice(0, 240)} ` : '';
+  const lead = agentMessageText(summary) ? `${agentMessageText(summary)}\n\n` : '';
   const list = proposedFiles.slice(0, 5).map((path) => `\`${path}\``);
   const suffix = proposedFiles.length > list.length ? `, and ${proposedFiles.length - list.length} more` : '';
   const count = `${proposedFiles.length} file${proposedFiles.length === 1 ? '' : 's'}`;
-  return `${lead}Proposed changes to ${count} in ${projectName}: ${formatList(list)}${suffix}. Review them in the Code changes panel and accept to apply, or reject to discard — nothing was written to disk in Confirm mode.`;
+  return `${lead}Proposed changes to ${count} in ${projectName}: ${formatList(list)}${suffix}. Nothing is written to disk until you keep them, under Changes.`;
 }
 
 function formatList(items: string[]): string {

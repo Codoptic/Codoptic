@@ -25,6 +25,8 @@ export interface UseEditorFilesParams {
   openPromptDialog: PromptDialog;
   openConfirmDialog: ConfirmDialog;
   request: WorkspaceRequest;
+  /** Brings the editor into view: files are opened from the conversation, the changes list and the palette too. */
+  onFileOpened: () => void;
   setError: (message: string | null) => void;
 }
 
@@ -44,6 +46,7 @@ export function useEditorFiles(params: UseEditorFilesParams) {
     openPromptDialog,
     openConfirmDialog,
     request,
+    onFileOpened,
     setError,
   } = params;
   const [fileContents, setFileContents] = useState<Record<string, FilePayload>>({});
@@ -91,6 +94,7 @@ export function useEditorFiles(params: UseEditorFilesParams) {
   const openFile = useCallback(
     async (project: CodeSpaceProject, filePath: string, options?: { preview?: boolean }) => {
       if (!project.rootPath) return;
+      onFileOpened();
       const existing = tabs.find((tab) => tab.projectId === project.id && tab.path === filePath);
       if (existing) {
         if (typeof options?.preview === 'boolean' && existing.preview !== options.preview) {
@@ -124,7 +128,7 @@ export function useEditorFiles(params: UseEditorFilesParams) {
         setError(errorText(err));
       }
     },
-    [ensureFileContent, loadFilePayload, setActiveTabId, setError, setTabs, tabs],
+    [ensureFileContent, loadFilePayload, onFileOpened, setActiveTabId, setError, setTabs, tabs],
   );
 
   const openPlanFile = useCallback(

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Dialog, Tooltip } from '@/components/ui';
 import {
   getDailyTokens,
   getSessionTokens,
@@ -92,11 +93,8 @@ function UsageRow({ label, used, limit }: UsageRowProps) {
 
 export function TokenUsageSpinbar() {
   const [open, setOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null);
   const [limitDraft, setLimitDraft] = useState({ session: '', daily: '', weekly: '' });
-  const popupRef = useRef<HTMLDivElement>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
 
   const refresh = useCallback(() => {
     const limits = getTokenLimits();
@@ -125,19 +123,6 @@ export function TokenUsageSpinbar() {
     return () => clearInterval(id);
   }, [open, refresh]);
 
-  // Close popup on outside click
-  useEffect(() => {
-    if (!open) return;
-    function onMouseDown(e: MouseEvent) {
-      const target = e.target as Node;
-      if (!popupRef.current?.contains(target) && !btnRef.current?.contains(target)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [open]);
-
   function handleLimitChange(key: 'session' | 'daily' | 'weekly', value: string) {
     const updated = { ...limitDraft, [key]: value };
     setLimitDraft(updated);
@@ -159,70 +144,35 @@ export function TokenUsageSpinbar() {
     : 0;
 
   return (
-    <div className="relative flex items-center">
-      <button
-        ref={btnRef}
-        type="button"
-        title="Token usage"
-        onClick={() => {
-          setOpen((o) => !o);
-          if (!open) refresh();
-        }}
-        className="flex h-[22px] w-[22px] items-center justify-center rounded-md hover:bg-ink-800"
-      >
-        <Ring pct={maxPct} />
-      </button>
-
-      {open && snapshot && (
-        <div
-          ref={popupRef}
-          className="absolute bottom-7 left-1/2 z-50 w-56 -translate-x-1/2 rounded border border-ink-700 bg-ink-850 p-3 text-xs font-mono shadow-2xl"
+    <>
+      <Tooltip text="Token use">
+        <button
+          type="button"
+          aria-label={`Token use, ${Math.round(maxPct)}% of a limit`}
+          onClick={() => {
+            refresh();
+            setOpen(true);
+          }}
+          className="ui-target flex h-9 w-9 items-center justify-center rounded-md hover:bg-ink-800"
         >
-          {/* Header */}
-          <div className="mb-2.5 text-[13px] text-accent">
-            Token Usage
+          <Ring pct={maxPct} size={16} />
+        </button>
+      </Tooltip>
+      {open && snapshot && (
+        <Dialog title="Token use" description="Your own limits, for a warning colour. They do not stop a run." width={420} onClose={() => setOpen(false)}>
+          <div className="space-y-4">
+            {(['session', 'daily', 'weekly'] as const).map((key) => (
+              <div key={key}>
+                <UsageRow label={{ session: 'This session', daily: 'Today', weekly: 'This week' }[key]} used={snapshot[key]} limit={snapshot.limits[key]} />
+                <label className="mt-1.5 flex items-center gap-2 text-[13px] text-ink-400">
+                  Limit
+                  <input type="number" min="1" value={limitDraft[key]} onChange={(event) => handleLimitChange(key, event.target.value)} className="h-8 w-36 rounded-md border border-ink-700 bg-ink-950 px-2 tabular-nums text-ink-100" />
+                </label>
+              </div>
+            ))}
           </div>
-
-          {/* Usage bars */}
-          <div className="space-y-2.5">
-            <UsageRow label="Session" used={snapshot.session} limit={snapshot.limits.session} />
-            <UsageRow label="Daily" used={snapshot.daily} limit={snapshot.limits.daily} />
-            <UsageRow label="Weekly" used={snapshot.weekly} limit={snapshot.limits.weekly} />
-          </div>
-
-          {/* Settings section */}
-          <div className="mt-2.5 flex items-center justify-between border-t border-ink-700 pt-2">
-            <span className="text-[13px] text-ink-400">Settings</span>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen((s) => !s)}
-              className="text-[13px] text-accent underline underline-offset-2 hover:text-accent"
-            >
-              {settingsOpen ? 'close' : 'open'}
-            </button>
-          </div>
-
-          {settingsOpen && (
-            <div className="mt-2 space-y-2">
-              {(['session', 'daily', 'weekly'] as const).map((key) => (
-                <div key={key} className="flex items-center justify-between gap-2">
-                  <label className="whitespace-nowrap text-[13px] text-ink-400">
-                    {key.charAt(0).toUpperCase() + key.slice(1)} limit
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={limitDraft[key]}
-                    onChange={(e) => handleLimitChange(key, e.target.value)}
-                    className="w-24 rounded border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-[13px] text-ink-100 outline-none focus:border-accent"
-                  />
-                </div>
-              ))}
-              <p className="text-[13px] text-ink-400">Auto-saved · default: 10M / 10M / 50M</p>
-            </div>
-          )}
-        </div>
+        </Dialog>
       )}
-    </div>
+    </>
   );
 }

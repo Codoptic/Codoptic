@@ -56,13 +56,11 @@ async function renderWithMessages(messages: CodeSpaceMessage[]) {
         executionPolicy={'manual' as CodeSpaceExecutionPolicy}
         onOpenModelConfig={vi.fn()}
         onGenerateDiagram={vi.fn()}
-        onOpenAppPlanner={vi.fn()}
         onAgentModeChange={vi.fn()}
         onExecutionPolicyChange={vi.fn()}
         canGenerateDiagram={false}
         onSelectSession={vi.fn()}
         onRenameSession={vi.fn()}
-        onDeleteSession={vi.fn()}
         onSubmitPrompt={vi.fn()}
         onEditPrompt={vi.fn()}
         onCancelRun={vi.fn()}

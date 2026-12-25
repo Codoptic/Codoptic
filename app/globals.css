@@ -145,6 +145,8 @@ input {
 
 /* Form controls draw from the palette everywhere, so no page can show a browser's own. */
 @layer base {
+  /* <= and => stay the characters that are in the file. */
+  code, pre, .font-mono { font-variant-ligatures: none; }
   input[type='checkbox'],
   input[type='radio'] {
     appearance: none;

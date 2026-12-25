@@ -27,6 +27,18 @@ export function sanitizeAgentDisplayText(text: string | undefined | null): strin
   return capSentence(cleaned);
 }
 
+/**
+ * A message the agent wrote to the person: shown whole, with its own paragraphs, lists and code. Only the wrapper of a
+ * completion call that leaked into the text is taken off. Status lines use sanitizeAgentDisplayText, which is one short
+ * sentence; using that here cut every reply at 260 characters and ran its lists into one line.
+ */
+export function agentMessageText(text: string | undefined | null): string {
+  const whole = text?.replace(/\r\n/g, '\n').trim();
+  if (!whole) return '';
+  if (/^(?:Subagent failed:|attempt_completion\s*\()/i.test(whole)) return sanitizeAgentDisplayText(whole);
+  return whole;
+}
+
 export function sanitizeAgentDetailText(text: string | undefined | null): string | undefined {
   const cleaned = sanitizeAgentDisplayText(text);
   return cleaned || undefined;

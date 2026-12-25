@@ -22,24 +22,17 @@ function mount(element: React.ReactElement) {
   act(() => root!.render(element));
 }
 
-const escape = () => act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+// The browser turns Escape into the dialog's own cancel event.
+const escape = () => act(() => void document.querySelector('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true })));
 
-describe('workspace dialogs close on Escape', () => {
-  it('FreshStartDialog calls onClose once for Escape and not for other keys', () => {
+describe('workspace dialogs', () => {
+  it('close once on Escape, and open as a modal dialog with a name', () => {
     const onClose = vi.fn();
     mount(<FreshStartDialog zipSummary={null} error={null} onClose={onClose} onUploadZip={() => undefined} onBrainstorm={() => undefined} />);
-    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })));
-    expect(onClose).not.toHaveBeenCalled();
+    const dialog = document.querySelector('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Start something new');
     escape();
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('stops listening once the dialog is unmounted', () => {
-    const onClose = vi.fn();
-    mount(<FreshStartDialog zipSummary={null} error={null} onClose={onClose} onUploadZip={() => undefined} onBrainstorm={() => undefined} />);
-    act(() => root!.unmount());
-    root = createRoot(container!);
-    escape();
-    expect(onClose).not.toHaveBeenCalled();
   });
 });

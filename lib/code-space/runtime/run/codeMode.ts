@@ -59,8 +59,8 @@ import { recordRewindSnapshot } from '../rewindStore';
 import { takeRunSnapshot } from '../snapshots/runSnapshot';
 import { type DelegationReport } from '../delegationPlanner';
 import { savePendingValidation } from '../pendingValidation';
-import { tightenAgentSummary, buildCodeProposalResponse } from '../responsePolicy';
-import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { buildCodeProposalResponse } from '../responsePolicy';
+import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import { HookRunner } from '../hookRunner';
 import { runValidationPhase } from './validationPhase';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
@@ -554,8 +554,8 @@ async function runCode(
   if (loopResult.stopReason === 'awaiting_user' && ctx.planClarification?.questions.length) {
     const changed = Array.from(ledger.keys());
     holder.pendingChanges = holder.changes?.();
+    await emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     await emitRuntime('plan.updated', { phase: 'awaiting_clarification' });
-    emit({ type: 'clarifying_questions_created', questions: ctx.planClarification.questions });
     const answer = 'Pick an answer below (or type your own) and I will carry on from here.';
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', { status: 'awaiting_review', phase: 'awaiting_clarification', filesChanged: changed });
@@ -645,16 +645,14 @@ async function runCode(
         existedBefore: entry.existedBefore,
       })),
     });
-    // Concise-output guard: tighten the model summary so a verbose multi-section dump
-    // never leaks into the proposal chat reply (the rich diff is shown elsewhere in the UI).
-    const tightenedProposalSummary = tightenAgentSummary(loopResult.summary);
+    const proposalText = agentMessageText(loopResult.summary);
     const proposalSummary = [
       `Proposed ${proposed.length} change(s) to ${request.projectName}. Review the full diff, accept the patches, then confirm to run validation.`,
       diffReport.isGit
         ? '(diff source: git)'
         : '(diff source: in-memory change ledger — no git repo detected)',
       '',
-      tightenedProposalSummary,
+      proposalText,
     ]
       .filter((line) => line !== undefined && line !== '')
       .join('\n');
@@ -672,7 +670,7 @@ async function runCode(
     const proposalAnswer = buildCodeProposalResponse(
       request.projectName,
       proposed,
-      tightenedProposalSummary,
+      proposalText,
     );
     await streamAnswer(proposalAnswer, emit, emitRuntime);
     await emitRuntime('run.completed', {
@@ -687,7 +685,7 @@ async function runCode(
   if (ledger.size === 0 && (ctx.createdDirectories?.size ?? 0) > 0) {
     const directoriesChanged = Array.from(ctx.createdDirectories ?? []);
     const answer =
-      tightenAgentSummary(loopResult.summary) ||
+      agentMessageText(loopResult.summary) ||
       `Created ${directoriesChanged.length} director${directoriesChanged.length === 1 ? 'y' : 'ies'}.`;
     await host.coworking.persistLedger(runId, contextLedger);
     await emitRuntime('coworking.ledger.persisted', {
@@ -705,7 +703,7 @@ async function runCode(
   }
 
   if (ledger.size === 0 && answeredWithoutEdits()) {
-    const answer = sanitizeAgentDisplayText(loopResult.summary.trim()) || loopResult.summary.trim() || 'Done; no files needed changing.';
+    const answer = agentMessageText(loopResult.summary) || 'Done; no files needed changing.';
     contextLedger.add({ kind: 'decision', summary: 'answered without file changes', status: 'passed' });
     await host.coworking.persistLedger(runId, contextLedger);
     await streamAnswer(answer, emit, emitRuntime);
@@ -715,16 +713,11 @@ async function runCode(
   }
 
   if (ledger.size === 0) {
-    // Concise-output guard: blocked agents tend to dump multi-section reports here
-    // ("Summary of intent and actions", "DoD status vs checklist", "Options for you"). Tighten
-    // to a single short paragraph and only attach a brief blocker/warning suffix when present —
-    // never the full v3.2 boilerplate the runtime used to append.
-    const tightened =
-      sanitizeAgentDisplayText(tightenAgentSummary(loopResult.summary)) || 'No files were changed.';
+    const answer =
+      agentMessageText(loopResult.summary) || 'No files were changed.';
     // The evidence-sufficiency checks ("context graph confidence is low") are retrieval heuristics
     // for the runtime, not blockers a user can act on; they stay in the run details. The model's
     // own summary states any real blocker.
-    const answer = tightened;
     contextLedger.markContinuation(
       'Code mode stopped without concrete changes after recall/repair gates.',
       [],
@@ -781,14 +774,14 @@ async function runCode(
   await host.coworking.persistLedger(runId, contextLedger);
   await emitRuntime('coworking.ledger.persisted', { runId, entries: contextLedger.list().length });
   await emitRuntime('plan.updated', { phase: 'diff_review_emitted' });
-  const tightenedGateSummary = tightenAgentSummary(loopResult.summary);
+  const gateText = agentMessageText(loopResult.summary);
   const reviewSummary = [
     `Applied ${filesChanged.length} change(s) to ${request.projectName}. Review event emitted; validation is running now.`,
     diffReport.isGit
       ? '(diff source: git)'
       : '(diff source: in-memory change ledger — no git repo detected)',
     '',
-    tightenedGateSummary,
+    gateText,
     '',
     'Files changed:',
     ...filesChanged.map((file) => `- ${file}`),
@@ -852,7 +845,7 @@ async function runCode(
     loopOptions,
     subagentRunner,
     delegationReport,
-    loopSummary: tightenedGateSummary,
+    loopSummary: gateText,
     loopOutcome: { success: loopResult.success === true, stopReason: loopResult.stopReason },
     emit,
     emitRuntime,

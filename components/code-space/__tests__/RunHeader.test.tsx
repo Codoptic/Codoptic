@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emptyRunInfo, type RunInfo } from '@/lib/code-space/runInfo';
 import { RunHeader } from '../RunHeader';
 
@@ -29,21 +29,16 @@ const info: RunInfo = {
 
 describe('RunHeader', () => {
   it('shows time, tokens, model and goal, and describes the line in words', () => {
-    act(() => root.render(<RunHeader info={info} running={false} onStop={() => undefined} />));
+    act(() => root.render(<RunHeader info={info} running={false} />));
     expect(host.textContent).toContain('41 min · 212k tokens · super-vl');
     expect(host.textContent).toContain('All tests pass');
     expect(host.textContent).toContain('Still missing: two tests fail');
     expect(host.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe('Planning 1 min, editing 0 s, testing 40 min, 1 failed check.');
-    expect(host.textContent).not.toContain('Stop run');
   });
 
-  it('opens the log, newest first, and stops the run', () => {
-    const onStop = vi.fn();
-    act(() => root.render(<RunHeader info={info} running onStop={onStop} />));
-    const button = (name: string) => [...host.querySelectorAll('button')].find((item) => item.textContent!.includes(name))!;
-    act(() => button('Run log').click());
+  it('opens the log, newest first', () => {
+    act(() => root.render(<RunHeader info={info} running />));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
     expect([...host.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['1 minnpm test failed', '30 sultra on freerouter failed after 4 s (HTTP 429): quota']);
-    act(() => button('Stop run').click());
-    expect(onStop).toHaveBeenCalledOnce();
   });
 });

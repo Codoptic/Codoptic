@@ -9,8 +9,10 @@ import {
   CheckCircle2,
   MessageCircle,
   TerminalSquare,
-  Trash2,
+  Eraser,
+  LoaderCircle,
 } from 'lucide-react';
+import { IconButton, Segmented } from '@/components/ui';
 import type { CodeSpaceAgentSession, CodeSpaceBottomTab } from '@/lib/code-space/core';
 const CodeSpaceTerminal = dynamic(
   () => import('@/components/code-space/CodeSpaceTerminal').then((mod) => mod.CodeSpaceTerminal),
@@ -21,12 +23,7 @@ interface BottomPanelProps {
   activeSession: CodeSpaceAgentSession | null;
   bottomActiveTab: CodeSpaceBottomTab;
   error: string | null;
-  minimapEnabled: boolean;
-  onToggleMinimap: () => void;
-  wordWrap: boolean;
-  onToggleWordWrap: () => void;
   onTabChange: (tab: CodeSpaceBottomTab) => void;
-  onHide: () => void;
   projectName: string;
   projectRoot?: string;
 }
@@ -42,9 +39,11 @@ interface ProblemEntry {
 const TAB_META: Record<CodeSpaceBottomTab, { label: string; icon: typeof AlertCircle }> = {
   problems: { label: 'Problems', icon: AlertTriangle },
   output: { label: 'Output', icon: TerminalSquare },
-  debug: { label: 'Console', icon: MessageCircle },
+  debug: { label: 'Log', icon: MessageCircle },
   terminal: { label: 'Terminal', icon: TerminalSquare },
 };
+
+const TABS: CodeSpaceBottomTab[] = ['terminal', 'problems', 'output', 'debug'];
 
 const severityOrder: Record<ProblemEntry['severity'], number> = {
   error: 0,
@@ -52,7 +51,7 @@ const severityOrder: Record<ProblemEntry['severity'], number> = {
   info: 2,
 };
 
-const EMPTY_PLACEHOLDER = 'No events yet — run a prompt, tool, or command to fill this area.';
+const EMPTY_PLACEHOLDER = 'Nothing here yet. It fills as the agent works.';
 
 function entrySignature(parts: Array<string | number | boolean | null | undefined>): string {
   return parts.map((part) => String(part ?? '')).join('|');
@@ -64,12 +63,7 @@ export function BottomPanel({
   activeSession,
   bottomActiveTab,
   error,
-  minimapEnabled,
-  onToggleMinimap,
-  wordWrap,
-  onToggleWordWrap,
   onTabChange,
-  onHide,
   projectRoot,
 }: BottomPanelProps) {
   const [clearedSignatures, setClearedSignatures] = useState<{
@@ -203,75 +197,45 @@ export function BottomPanel({
   const renderTabContent = () => {
     if (bottomActiveTab === 'problems') {
       return visibleProblems.length ? (
-        <div className="space-y-2 text-sm">
+        <ul className="-m-3 divide-y divide-ink-700">
           {visibleProblems.map((problem) => (
-            <div
-              key={problem.id}
-              className="flex items-center justify-between rounded border border-ink-700 bg-ink-950 p-2"
-            >
-              <div>
-                <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-300">
-                  {problem.severity === 'error' ? (
-                    <AlertCircle size={12} className="text-danger" />
-                  ) : (
-                    <CheckCircle2 size={12} className="text-accent-cool" />
-                  )}
-                  <span>{problem.source}</span>
-                </div>
-                <p className="text-[13px] text-ink-200">{problem.message}</p>
-              </div>
-              <span className="text-[13px] text-ink-400">
-                {problem.timestamp ? new Date(problem.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-              </span>
-            </div>
+            <li key={problem.id} className="flex items-start gap-2 px-3 py-2">
+              {problem.severity === 'error' ? <AlertCircle size={16} role="img" aria-label="Error" className="mt-0.5 shrink-0 text-danger" /> : <CheckCircle2 size={16} role="img" aria-label="Note" className="mt-0.5 shrink-0 text-accent-cool" />}
+              <span className="min-w-0 flex-1 break-words"><span className="block text-ink-400">{problem.source}</span>{problem.message}</span>
+              {problem.timestamp ? <time className="shrink-0 tabular-nums text-ink-500">{new Date(problem.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time> : null}
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
         <div className="text-[13px] text-ink-400">{EMPTY_PLACEHOLDER}</div>
       );
     }
     if (bottomActiveTab === 'output') {
       return visibleOutput.length ? (
-        <div className="space-y-2 text-[13px]">
+        <ul className="-m-3 divide-y divide-ink-700">
           {visibleOutput.map((call) => (
-            <div key={call.id} className="rounded border border-ink-700 bg-ink-950 p-2">
-              <div className="flex items-center justify-between gap-2 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2 font-semibold text-accent">
-                  <span className={`rounded-full px-2 py-0.5 text-[13px] ${call.status === 'error' ? 'bg-danger text-danger' : 'bg-accent-cool/15 text-accent-cool'}`}>
-                    {call.status.toUpperCase()}
-                  </span>
-                  <span>{call.name}</span>
+            <li key={call.id}>
+              <details className="group/call">
+                <summary className="ui-row flex min-h-9 cursor-pointer items-center gap-2 px-3 text-[13px] hover:bg-ink-800">
+                  {call.status === 'error' ? <AlertCircle size={16} role="img" aria-label="Failed" className="shrink-0 text-danger" /> : call.status === 'success' ? <CheckCircle2 size={16} role="img" aria-label="Done" className="shrink-0 text-accent-cool" /> : <LoaderCircle size={16} role="img" aria-label="Running" className="shrink-0 text-accent motion-safe:animate-spin" />}
+                  <span className="shrink-0 font-mono text-ink-100">{call.name}</span>
+                  <span className="min-w-0 truncate text-ink-400">{call.summary}</span>
+                  <time className="ml-auto shrink-0 tabular-nums text-ink-500">{new Date(call.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                </summary>
+                <div className="space-y-2 bg-ink-950 px-3 py-2">
+                  {([['Input', call.input], ['Output', call.output]] as const).map(([name, value]) => value !== undefined && (
+                    <div key={name}>
+                      <p className="text-ink-400">{name}</p>
+                      <pre className="max-h-80 overflow-auto whitespace-pre-wrap font-mono text-ink-200 [overflow-wrap:anywhere]">{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre>
+                    </div>
+                  ))}
                 </div>
-                <span className="text-[13px] text-ink-500">
-                  {new Date(call.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
-              </div>
-              <p className="mt-1 text-[13px] text-ink-200">{call.summary}</p>
-              {(call.input !== undefined || call.output !== undefined) && (
-                <div className="mt-2 space-y-1 text-[13px] text-ink-400">
-                  {call.input !== undefined && (
-                    <details className="rounded border border-ink-700 bg-ink-900 p-2">
-                      <summary className="cursor-pointer">Input</summary>
-                      <pre className="whitespace-pre-wrap text-[13px] text-ink-200">
-                        {JSON.stringify(call.input, null, 2)}
-                      </pre>
-                    </details>
-                  )}
-                  {call.output !== undefined && (
-                    <details className="rounded border border-ink-700 bg-ink-900 p-2">
-                      <summary className="cursor-pointer">Output</summary>
-                      <pre className="whitespace-pre-wrap text-[13px] text-ink-200">
-                        {JSON.stringify(call.output, null, 2)}
-                      </pre>
-                    </details>
-                  )}
-                </div>
-              )}
-            </div>
+              </details>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
-        <div className="text-[13px] text-ink-400">No output yet. {EMPTY_PLACEHOLDER}</div>
+        <div className="text-[13px] text-ink-400">{EMPTY_PLACEHOLDER}</div>
       );
     }
     if (bottomActiveTab === 'debug') {
@@ -346,79 +310,22 @@ export function BottomPanel({
     return <CodeSpaceTerminal projectRoot={projectRoot} active={bottomActiveTab === 'terminal'} />;
   };
 
+  const counts: Record<CodeSpaceBottomTab, number> = { problems: problemsCount, output: outputCount, debug: debugCount, terminal: terminalCount };
+  const nothingToClear = !visibleProblems.length && !visibleOutput.length && !visibleDebug.visiblePlan.length && !visibleDebug.visibleTodos.length && !visibleDebug.visibleMessages.length && !visibleWorkspaceError;
   return (
-    <div className="h-52 border-t border-ink-700 bg-ink-900">
-      {/* Scrolls sideways when the editor column is narrow, so the buttons never spill over the agent panel. */}
-      <div className="flex h-9 items-center justify-between gap-3 overflow-x-auto overflow-y-hidden border-b border-ink-700 px-3 [scrollbar-width:none]">
-        <div className="flex shrink-0 items-center gap-1.5">
-          {Object.entries(TAB_META).map(([id, { label, icon: Icon }]) => {
-            const tabId = id as CodeSpaceBottomTab;
-            const count =
-              tabId === 'problems'
-                ? problemsCount
-                : tabId === 'output'
-                ? outputCount
-                : tabId === 'debug'
-                ? debugCount
-                : terminalCount;
-            return (
-              <button
-                key={tabId}
-                type="button"
-                onClick={() => onTabChange(tabId)}
-                aria-pressed={bottomActiveTab === tabId}
-                className={`flex items-center gap-1 rounded px-2 py-0.5 text-[13px] font-semibold tracking-normal transition ${
-                  bottomActiveTab === tabId
-                    ? 'bg-ink-900 text-ink-100'
-                    : 'text-ink-400 hover:text-ink-100'
-                }`}
-              >
-                {/* Root Cause vs Logic: lucide icons are React components, not plain functions, so render via JSX. */}
-                <Icon
-                  size={12}
-                  className={bottomActiveTab === tabId ? 'text-ink-100' : 'text-ink-400'}
-                />
-                <span className="whitespace-nowrap">
-                  {label}
-                  <span className="ml-1 text-[13px] text-ink-500">({count})</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 text-[13px] text-ink-400">
-          <span className="rounded-full border border-ink-700 px-2 py-0.5 text-[13px]">{activeSession?.status ?? 'idle'}</span>
-          <button
-            type="button"
-            onClick={handleClearLogs}
-            disabled={!visibleProblems.length && !visibleOutput.length && !visibleDebug.visiblePlan.length && !visibleDebug.visibleTodos.length && !visibleDebug.visibleMessages.length && !visibleWorkspaceError}
-            className="rounded border border-ink-700 px-2 py-0.5 text-[13px] text-ink-400 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40"
-            title="Clear Problems, Output, and Console logs"
-            aria-label="Clear Problems, Output, and Console logs"
-          >
-            <span className="inline-flex items-center gap-1">
-              <Trash2 size={10} />
-              Clear
-            </span>
-          </button>
-          <button type="button" onClick={onToggleMinimap} className="rounded border border-ink-700 px-2 py-0.5 text-[13px] text-ink-400 hover:text-ink-100">
-            Minimap {minimapEnabled ? 'On' : 'Off'}
-          </button>
-          <button type="button" onClick={onToggleWordWrap} className="rounded border border-ink-700 px-2 py-0.5 text-[13px] text-ink-400 hover:text-ink-100">
-            Wrap {wordWrap ? 'On' : 'Off'}
-          </button>
-          <button type="button" onClick={onHide} className="rounded border border-ink-700 px-2 py-0.5 text-[13px] text-ink-400 hover:text-ink-100">
-            Hide
-          </button>
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1 border-b border-ink-700 p-1.5">
+        <Segmented
+          as="tabs"
+          label="Terminal and logs"
+          value={bottomActiveTab}
+          onChange={onTabChange}
+          className="min-w-0 flex-1 [scrollbar-width:none]"
+          options={TABS.map((id) => ({ id, label: TAB_META[id].label, count: id === 'problems' ? counts[id] : undefined }))}
+        />
+        <IconButton icon={Eraser} label="Clear problems, output and log" size="sm" disabled={nothingToClear} onClick={handleClearLogs} />
       </div>
-      <div
-        className={`h-[calc(100%-2.25rem)] text-[13px] text-ink-200 ${
-          bottomActiveTab === 'terminal' ? 'min-h-0 overflow-hidden p-1' : 'overflow-auto p-3'
-        }`}
-      >
-        {renderTabContent()}
-      </div>
+      <div className={`min-h-0 flex-1 text-[13px] text-ink-200 ${bottomActiveTab === 'terminal' ? 'overflow-hidden p-1' : 'overflow-auto p-3'}`}>{renderTabContent()}</div>
     </div>
   );
 }
