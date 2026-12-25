@@ -12,6 +12,8 @@ export interface BrowserSessionSnapshot {
   consoleMessages: string[];
   networkErrors: string[];
   screenshotArtifact?: AgentArtifact;
+  /** Where the screenshot file was written, so a caller can read the picture. */
+  screenshotPath?: string;
 }
 
 /** One console line with its level as the page logged it (Playwright's message type, such as "error" or "warning"). */
@@ -30,6 +32,10 @@ interface BrowserSession {
   /** How many of consoleEntries the run has already reported, so each line appears once in the timeline. */
   consoleReported: number;
   networkErrors: string[];
+  /** Uncaught exceptions the page threw, as their messages. */
+  pageErrors: string[];
+  /** HTTP responses with a status of 400 or more, as "STATUS METHOD URL". */
+  responseErrors: string[];
   createdAt: number;
   lastActiveAt: number;
 }
@@ -51,10 +57,19 @@ export async function launchBrowser(chromium: Launcher): Promise<import('@playwr
   }
 }
 
+/** What a page reported while it loaded, for the screen check: console lines, failed requests and uncaught exceptions. */
+export interface BrowserDiagnostics {
+  pageUrl: string;
+  consoleEntries: BrowserConsoleEntry[];
+  networkErrors: string[];
+  responseErrors: string[];
+  pageErrors: string[];
+}
+
 export class BrowserController {
   private readonly sessions = new Map<string, BrowserSession>();
 
-  async open(input: { root: string; runId: string; url: string; viewport?: { width: number; height: number } }): Promise<BrowserSessionSnapshot> {
+  async open(input: { root: string; runId: string; url: string; viewport?: { width: number; height: number }; capture?: boolean }): Promise<BrowserSessionSnapshot> {
     const { chromium } = await import('@playwright/test');
     const browser = await launchBrowser(chromium);
     const page = await browser.newPage({
@@ -69,12 +84,23 @@ export class BrowserController {
       consoleEntries: [],
       consoleReported: 0,
       networkErrors: [],
+      pageErrors: [],
+      responseErrors: [],
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
     };
     page.on('console', (message) => {
       session.consoleMessages.push(`[${message.type()}] ${message.text()}`);
       session.consoleEntries.push({ level: message.type(), text: message.text() });
+      session.lastActiveAt = Date.now();
+    });
+    page.on('pageerror', (error) => {
+      session.pageErrors.push(error.message.slice(0, 500));
+      session.lastActiveAt = Date.now();
+    });
+    page.on('response', (response) => {
+      if (response.status() < 400) return;
+      session.responseErrors.push(`${response.status()} ${response.request().method()} ${response.url()}`);
       session.lastActiveAt = Date.now();
     });
     page.on('requestfailed', (request) => {
@@ -98,7 +124,8 @@ export class BrowserController {
       await browser.close().catch(() => undefined);
       throw error;
     }
-    return this.snapshot(input.root, input.runId, id, true);
+    // A caller that settles the page first takes its own screenshot, so this one is optional.
+    return this.snapshot(input.root, input.runId, id, input.capture ?? true);
   }
 
   async click(sessionId: string, selector: string): Promise<BrowserSessionSnapshot | null> {
@@ -155,6 +182,30 @@ export class BrowserController {
     return fresh;
   }
 
+  /**
+   * Run a fixed script in the page and return its value. The script is a source string written by Codoptic, never model
+   * text, and it must be self-contained: it runs in the page with no access to this module.
+   */
+  async probe(sessionId: string, source: string): Promise<unknown> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    session.lastActiveAt = Date.now();
+    return session.page.evaluate(source);
+  }
+
+  /** What the page reported so far. Null for an unknown session. */
+  diagnostics(sessionId: string): BrowserDiagnostics | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    return {
+      pageUrl: session.page.url(),
+      consoleEntries: [...session.consoleEntries],
+      networkErrors: [...session.networkErrors],
+      responseErrors: [...session.responseErrors],
+      pageErrors: [...session.pageErrors],
+    };
+  }
+
   async close(sessionId: string): Promise<boolean> {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
@@ -168,11 +219,12 @@ export class BrowserController {
     if (!session) throw new Error(`Unknown browser session: ${sessionId}`);
     session.lastActiveAt = Date.now();
     let screenshotArtifact: AgentArtifact | undefined;
+    let screenshotPath: string | undefined;
     if (capture && root && runId) {
       const png = await session.page.screenshot({ fullPage: true, type: 'png' });
       const dir = projectStatePath(root, 'runs', runId.replace(/[^a-zA-Z0-9_.-]+/g, '-'), 'browser');
       await fs.mkdir(dir, { recursive: true });
-      const screenshotPath = path.join(dir, `${safeLabel(label)}-${Date.now()}.png`);
+      screenshotPath = path.join(dir, `${safeLabel(label)}-${Date.now()}.png`);
       await fs.writeFile(screenshotPath, png);
       screenshotArtifact = await writeAgentArtifact({
         projectRoot: root,
@@ -189,6 +241,7 @@ export class BrowserController {
       consoleMessages: [...session.consoleMessages],
       networkErrors: [...session.networkErrors],
       screenshotArtifact,
+      screenshotPath,
     };
   }
 }

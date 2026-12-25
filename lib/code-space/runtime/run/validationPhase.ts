@@ -48,6 +48,8 @@ import { createImplementationContract } from '../implementationContract';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { ContextLedger } from '../contextLedger';
 import { BrowserController } from '../browserController';
+import { runScreenCheck, type ScreenShot } from '../screenCheck/runScreenCheck';
+import { describeScreenshot } from '../screenCheck/describeScreenshot';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
@@ -162,9 +164,60 @@ export async function runValidationPhase(
   // repair a build it never touched.
   const documentationOnly = await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()));
   if (documentationOnly) await emitRuntime('validation.completed', { command: 'checks', status: 'skipped', reason: 'only documentation changed' });
+
+  // The pages a change reaches are opened in a browser (screenCheck/). A failure the run caused goes to repair like a failed
+  // command; one that was there before is reported only. The picture is described once per run, and only the first time.
+  let pictureDescribed = false;
+  const runScreenChecks = async (): Promise<ValidationRunResult[]> => {
+    if (documentationOnly || signal?.aborted) return [];
+    const outcome = await runScreenCheck({
+      root,
+      runId,
+      changedPaths: Array.from(ctx.ledger.keys()),
+      browser: ctx.browser ?? new BrowserController(),
+      terminal: ctx.terminal ?? new TerminalRunner(),
+      signal,
+      onScreenshot: async (shot: ScreenShot) => {
+        ctx.artifacts.set(shot.artifact.artifactId, shot.artifact);
+        ctx.contextLedger?.addArtifact('browser', shot.artifact);
+        await emitRuntime('browser.screenshot.created', { artifact: shot.artifact, url: shot.url, title: shot.title });
+      },
+      onConsole: async (sessionId, lines) => {
+        await emitRuntime('browser.console.message', {
+          sessionId,
+          messages: lines.slice(-50).map((line) => ({ level: line.level, text: line.text.slice(0, 500) })),
+          omitted: Math.max(0, lines.length - 50),
+        });
+      },
+    });
+    const cache = baselineCache(ctx);
+    let results = await markPreExistingFailures({ root, results: outcome.results, commands: outcome.commands, ledger: ctx.ledger, cache, signal, runCommand: outcome.rerun });
+    // A failed page with no before-change comparison cannot be told apart from the change's own, so the output says so.
+    results = results.map((result) =>
+      result.status === 'failed' && !cache.has(result.command)
+        ? { ...result, output: `${result.output}\nBefore-change comparison: not taken, so this may have been there before the change.` }
+        : result,
+    );
+    if (!pictureDescribed && loopOptions.session && outcome.shots.length && !signal?.aborted) {
+      pictureDescribed = true;
+      const shot = outcome.shots.find((item) => item.failed) ?? outcome.shots[0]!;
+      const text = await describeScreenshot({ session: loopOptions.session, shot, signal }).catch(() => null);
+      const note = text ? `\nWhat the ${shot.width}px picture shows (described by the model): ${text}` : `\nThe ${shot.width}px picture could not be described.`;
+      results = results.map((result) => (result.command === `screen check ${shot.route}` ? { ...result, output: `${result.output}${note}` } : result));
+    }
+    for (const result of results) {
+      emit({ type: 'validation_result', id: `validation:${runId}:screen:${result.command}`, command: result.command, status: result.status, output: result.output, durationMs: result.durationMs });
+      await emitRuntime(result.status === 'failed' ? 'validation.failed' : 'validation.completed', { command: result.command, status: result.status });
+    }
+    return results;
+  };
+
   let validationRuns = documentationOnly
     ? []
-    : await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
+    : [
+        ...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)),
+        ...(await runScreenChecks()),
+      ];
 
   // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/),
   // then a clean-context critic, for a large change that is not comments only.
@@ -255,7 +308,7 @@ export async function runValidationPhase(
       ctx,
       loopOptions,
     );
-    validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
+    validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
   }
 
   // Documentation that describes the code is fact-checked against it: no check can fail on prose, and the blind-judged
@@ -325,7 +378,7 @@ export async function runValidationPhase(
       if (followUp.summary.trim()) summary = followUp.summary;
       // Still prose only after the fix: nothing to build or test (the follow-up may have touched code, then it does).
       if (!(await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()))))
-        validationRuns = await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx);
+        validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
     }
   }
 
@@ -337,7 +390,10 @@ export async function runValidationPhase(
       loopOptions,
       initialResults: validationRuns,
       runValidation: () =>
-        verifier.progressiveValidate(root, runId, validationCommands, signal).then((results) => withBaseline(host, root, runId, ctx, validationCommands, results, signal)),
+        verifier
+          .progressiveValidate(root, runId, validationCommands, signal)
+          .then((results) => withBaseline(host, root, runId, ctx, validationCommands, results, signal))
+          .then(async (results) => [...results, ...(await runScreenChecks())]),
       emit,
       emitRuntime,
       runId,
