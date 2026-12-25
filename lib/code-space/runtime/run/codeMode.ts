@@ -1,4 +1,5 @@
 import { safeReadTextFile } from '../repoMap';
+import { registerLiveRunThread } from '../liveRunThreads';
 import { planBuildList } from '../buildList';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
@@ -108,6 +109,19 @@ export async function finishCode(...args: CodeRunArgs) {
   // A baseline interrupted by a crash or a kill left the original files in place: put the last run's edits back first.
   const recovered = await recoverInterruptedBaseline(root).catch(() => 0);
   if (recovered) await emitRuntime('checkpoint.restored', { reason: 'interrupted validation baseline', files: recovered }).catch(() => undefined);
+  // A side question reads this run's conversation through the live registry (liveRunThreads.ts). The entry is removed when
+  // the run ends, in agentRuntime.
+  const runId = args[8];
+  registerLiveRunThread({
+    runId,
+    sessionId: request.sessionId,
+    root,
+    providerId: request.providerId,
+    model: request.model,
+    apiKey: request.apiKey,
+    endpoint: request.endpoint,
+    exportThread: () => holder.loop?.exportThread() ?? [],
+  });
   const reportSaveFailure = (error: unknown) =>
     emitRuntime('run.persistence.failed', {
       what: 'session thread',

@@ -4,6 +4,8 @@ export interface CodeSpacePromptOptions {
   modeOverride?: CodeSpaceAgentMode;
   buildPlanPath?: string;
   agentPrompt?: string;
+  /** Send a plan back with comments: the run revises `basePlanPath` (see planVersions.ts). */
+  planRevision?: { basePlanPath: string; comments: string; stepIndex?: number; stepTitle?: string };
 }
 
 export function appendInstructionToPrompt(prompt: string, instruction?: string | null): string {

@@ -14,6 +14,8 @@ import { TodoBoard } from '../todoBoard';
 import { loadUserHooks } from '../userHooks';
 import { ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { CodeAgentLoop, type CodeAgentLoopOptions } from '../codeAgentLoop';
 import {
   PLAN_MODE_TOOL_SPECS,
@@ -23,11 +25,22 @@ import {
 } from '../planAgentLoop';
 import { formatConstitution } from '../contextAssembler';
 import { discardPausedPlanThread, pausedPlanPrompt, readPausedPlanThread, savePausedPlanThread } from '../planThreadStore';
+import {
+  buildPlanRevisionDirective,
+  describePlanChanges,
+  diffPlanMarkdown,
+  readPlanVersions,
+  readRevisionThread,
+  recordPlanVersion,
+  saveRevisionThread,
+  type PlanVersion,
+} from '../planVersions';
 import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import { emitTool, finishCancelled, missionFor, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
+import { registerLiveRunThread } from '../liveRunThreads';
 
 export async function finishPlan(
   host: RuntimeHost,
@@ -58,6 +71,16 @@ export async function finishPlan(
     return;
   }
 
+  // A revision (the person sent this plan back with comments) is its own request. Its message is the comments, never an answer
+  // to questions, and it takes the task from the version it revises.
+  const revision = request.planRevision;
+  if (revision) {
+    const revised = (await readPlanVersions(root, request.sessionId)).find((item) => item.filePath === revision.basePlanPath);
+    // A plan from before versions were recorded has no task on file: the session's first request is the task then.
+    const firstRequest = request.messages.find((message) => message.role === 'user')?.content;
+    prompt = revised?.task ?? firstRequest ?? prompt;
+  }
+
   // Answers belong to the questions just asked only when they are the user's latest message. Searching
   // the whole history made every later plan look "already clarified" and consume the paused thread.
   const latestUser = [...request.messages].reverse().find((message) => message.role === 'user');
@@ -66,7 +89,7 @@ export async function finishPlan(
   // An answer typed in the message box instead of the question panel is still the answer: when this
   // session has a plan paused on questions and the latest message follows that plan's request, resume
   // it rather than planning the typed answer as a new request (ask-user audit D2).
-  if (!clarificationAnswers && latestUser && request.sessionId) {
+  if (!clarificationAnswers && latestUser && request.sessionId && !revision) {
     const asked = await pausedPlanPrompt(request.sessionId, root);
     // Only the message straight after the paused request is its answer; a later one is a new request.
     const users = request.messages.filter((message) => message.role === 'user');
@@ -123,11 +146,63 @@ export async function finishPlan(
   };
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
+  // Side questions read this planning conversation while it runs (liveRunThreads.ts).
+  registerLiveRunThread({
+    runId,
+    sessionId: request.sessionId,
+    root,
+    providerId: request.providerId,
+    model: request.model,
+    apiKey: request.apiKey,
+    endpoint: request.endpoint,
+    exportThread: () => loop.exportThread(),
+  });
+  // Records a plan file as a version (a revision also says what it changed) and keeps the thread that wrote it.
+  const recordVersion = async (filePath: string, content: string): Promise<PlanVersion> => {
+    const previous = revision ? await readPlanFile(root, revision.basePlanPath) : '';
+    const version: PlanVersion = {
+      filePath,
+      createdAt: Date.now(),
+      task: prompt.slice(0, 2_000),
+      ...(revision
+        ? {
+            parentFilePath: revision.basePlanPath,
+            comments: revision.comments,
+            ...(revision.stepTitle ? { stepTitle: revision.stepTitle } : {}),
+            changes: diffPlanMarkdown(previous, content),
+          }
+        : {}),
+    };
+    await recordPlanVersion(root, request.sessionId, version).catch((error: unknown) =>
+      emitRuntime('run.persistence.failed', { what: 'plan version', reason: error instanceof Error ? error.message : String(error) }).catch(() => undefined),
+    );
+    await saveRevisionThread(root, request.sessionId, { filePath, messages: loop.exportThread() }).catch((error: unknown) =>
+      emitRuntime('run.persistence.failed', { what: 'plan revision thread', reason: error instanceof Error ? error.message : String(error) }).catch(() => undefined),
+    );
+    return version;
+  };
+  // A revision resumes the thread that wrote this version, so the research already done is kept (planVersions.ts).
+  const revisionThread = revision ? await readRevisionThread(root, request.sessionId, revision.basePlanPath) : null;
+  const revisionDirective = revision
+    ? buildPlanRevisionDirective({
+        basePlan: await readPlanFile(root, revision.basePlanPath),
+        comments: revision.comments,
+        stepTitle: revision.stepTitle,
+      })
+    : null;
   // Resume the thread that asked the questions when the user is answering them (H10).
   const paused = clarificationAnswers
     ? await readPausedPlanThread(request.sessionId, prompt, root)
     : null;
-  if (paused) {
+  if (revisionThread && revisionDirective) {
+    loop.importThread(revisionThread);
+    await emitRuntime('plan.updated', {
+      phase: 'resumed_for_revision',
+      restoredMessages: revisionThread.length,
+      basePlanPath: revision?.basePlanPath,
+    });
+    await loop.continueWith(revisionDirective, ctx, loopOptions);
+  } else if (paused) {
     loop.importThread(paused.messages);
     await emitRuntime('plan.updated', {
       phase: 'resumed_after_clarification',
@@ -146,6 +221,12 @@ export async function finishPlan(
         note: 'The paused planning thread was not found or had expired, so planning restarted with your answers.',
       });
     }
+    if (revisionDirective) {
+      await emitRuntime('plan.updated', {
+        phase: 'revision_without_thread',
+        note: 'The research behind this plan version is no longer saved, so the revision re-reads the evidence.',
+      });
+    }
     loop.seed(
       buildPlanSystemPrompt(
         request.projectName,
@@ -162,7 +243,7 @@ export async function finishPlan(
           reason: command.reason,
         })),
         sufficiency,
-        clarificationAnswers,
+        revisionDirective ?? clarificationAnswers,
         request.model,
         memoryContext,
       ),
@@ -229,19 +310,23 @@ export async function finishPlan(
         ),
     );
     emit({ type: 'plan_markdown_created', filePath: artifact.filePath, content: artifact.content });
+    const version = await recordVersion(artifact.filePath, artifact.content);
     todos.forEach((_, index) =>
       emit({ type: 'todo_updated', todoId: `todo:${runId}:${index}`, done: true }),
     );
-    const answer = buildPlanFinalResponse({
-      projectName: request.projectName,
-      planPath: artifact.filePath,
-      planContent: artifact.content,
-      inspectedFiles: context.files.map((file) => ({ path: file.path, summary: file.summary })),
-      validationCommands: validationCommands.map((command) => ({
-        command: [command.command, ...command.args].join(' '),
-        reason: command.reason,
-      })),
-    });
+    const answer = [
+      buildPlanFinalResponse({
+        projectName: request.projectName,
+        planPath: artifact.filePath,
+        planContent: artifact.content,
+        inspectedFiles: context.files.map((file) => ({ path: file.path, summary: file.summary })),
+        validationCommands: validationCommands.map((command) => ({
+          command: [command.command, ...command.args].join(' '),
+          reason: command.reason,
+        })),
+      }),
+      ...(revision ? [`What changed: ${describePlanChanges(version.changes)} Earlier versions stay in the plan's version list.`] : []),
+    ].join('\n\n');
     await streamAnswer(answer, emit, emitRuntime);
     const status = ctx.planArtifactRequest.status === 'ready' ? 'verified' : 'needs_review';
     await emitRuntime('run.completed', {
@@ -271,6 +356,7 @@ export async function finishPlan(
       ),
   );
   emit({ type: 'plan_markdown_created', filePath: fallback.filePath, content: fallback.content });
+  const fallbackVersion = await recordVersion(fallback.filePath, fallback.content);
   todos.forEach((_, index) =>
     emit({ type: 'todo_updated', todoId: `todo:${runId}:${index}`, done: true }),
   );
@@ -285,6 +371,7 @@ export async function finishPlan(
         reason: command.reason,
       })),
     }),
+    ...(revision ? [`What changed: ${describePlanChanges(fallbackVersion.changes)}`] : []),
     'Note: this plan was auto-synthesized from the gathered evidence because the model did not finalize one itself. Review it before building.',
   ].join('\n\n');
   await streamAnswer(answer, emit, emitRuntime);
@@ -294,4 +381,9 @@ export async function finishPlan(
     filesChanged: [fallback.filePath],
   });
   emit({ type: 'agent_done', summary: answer, filesChanged: [fallback.filePath] });
+}
+
+/** A plan file's text, or empty when it cannot be read. Only called with a plan path the run has already checked. */
+async function readPlanFile(root: string, filePath: string): Promise<string> {
+  return fs.readFile(path.join(root, filePath), 'utf8').catch(() => '');
 }
