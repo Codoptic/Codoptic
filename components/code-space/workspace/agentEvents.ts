@@ -187,6 +187,21 @@ function pushDelta(
   (kind === 'assistant' ? state.assistantDeltas : state.reasoningDeltas).push(delta);
 }
 
+/** One message's full text from the run's log. A page that already shows part of it, or all of it, keeps one copy. */
+function showWholeMessage(deps: AgentEventDeps, state: RunEventState, text: string) {
+  state.flushDeltas();
+  deps.patchSession(deps.sessionId, (current) => {
+    const asked = current.messages.findLastIndex((message) => message.role === 'user' && !message.metadata?.steered);
+    const said = current.messages.slice(asked + 1).filter((message) => message.role === 'assistant');
+    if (said.some((message) => message.content === text)) return current;
+    const last = said.at(-1);
+    const messages = last?.content.trim() && text.startsWith(last.content)
+      ? current.messages.map((message) => (message.id === last.id ? { ...message, content: text } : message))
+      : [...current.messages, { id: nowId('msg'), role: 'assistant' as const, content: text, createdAt: Date.now() }];
+    return { ...current, messages, updatedAt: Date.now() };
+  });
+}
+
 function applyFinalSummary(deps: AgentEventDeps, state: RunEventState, summary: string) {
   if (!summary) return;
   if (!state.liveAssistantMessageId) {
@@ -538,6 +553,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
       return;
     }
     case 'text_delta':
+      if (event.whole) return showWholeMessage(deps, state, event.delta);
       pushDelta(deps, state, 'assistant', event.delta, event.newMessage);
       return;
     case 'agent_done':
@@ -653,6 +669,7 @@ export function normalizeStreamPayload(data: unknown, source: 'initial' | 'resum
   const record = data as { type?: unknown };
   if (typeof record.type !== 'string') return null;
   if (source === 'resume') {
+    if (record.type === 'page.event') return (data as { payload?: AgentSSEEvent | null }).payload ?? null;
     // The live stream already sends each chunk as `terminal_chunk`. What a reloaded or reattached page has is only the stored
     // copy, so on the resume stream that copy becomes the terminal text (QA: live output was lost on reattach).
     if (record.type === 'terminal.output') {

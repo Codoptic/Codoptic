@@ -209,13 +209,13 @@ describe('sending', () => {
     openReplyCode({ kind: 'run', runId: 'r1', toolCallId: 'c1' });
     await replyCodesSaved();
     resetReplyCodes();
-    expect(await restoreReplyCodes()).toBe(1);
+    expect(await restoreReplyCodes()).toMatchObject({ count: 1 });
     expect(openReplyCodes()).toEqual([code]);
     expect(await applyReply({ code, text: 'Now add tests' })).toMatch(/started/);
     await vi.waitFor(async () => expect(await listAwayRuns()).toMatchObject([{ sessionId: 's', fromRunId: 'r1', text: 'Now add tests' }]));
     await replyCodesSaved();
     resetReplyCodes();
-    expect(await restoreReplyCodes()).toBe(0);
+    expect(await restoreReplyCodes()).toMatchObject({ count: 0 });
   });
 
   it('keeps what can be continued when the run could not start', async () => {

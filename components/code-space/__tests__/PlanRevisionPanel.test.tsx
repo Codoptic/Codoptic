@@ -52,7 +52,7 @@ const flush = async () => {
 };
 
 function buttonWith(text: string): HTMLButtonElement {
-  const found = Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.trim().startsWith(text));
+  const found = Array.from(container!.querySelectorAll('button')).find((button) => (button.getAttribute('aria-label') ?? button.textContent?.trim())?.startsWith(text));
   if (!found) throw new Error(`no button "${text}"`);
   return found;
 }
@@ -83,14 +83,14 @@ describe('PlanRevisionPanel', () => {
   it('lists the versions with the current one marked, what changed, and a view action for each', async () => {
     const { onOpenPlanFile } = render();
     await flush();
-    act(() => buttonWith('Plan versions').click());
+    act(() => buttonWith('Versions').click());
     const text = container!.textContent ?? '';
     expect(text).toContain('Version 1');
-    expect(text).toContain('Version 2 · current');
+    expect(text).toContain('Version 2, current');
     expect(text).toContain('Asked for (step: Milestone 1 — Add the cache): Add a TTL');
     expect(text).toContain('+2 / −1 lines; sections changed: Summary');
     expect(text).toContain('A newer version exists, so this one cannot be built.');
-    const views = Array.from(container!.querySelectorAll('button')).filter((button) => button.textContent === 'View');
+    const views = Array.from(container!.querySelectorAll('button')).filter((button) => button.getAttribute('aria-label')?.startsWith('Open version'));
     act(() => views[0]!.click());
     expect(onOpenPlanFile).toHaveBeenCalledWith('.agent/plans/s-aaa.md');
   });

@@ -20,7 +20,8 @@ export type RunRefusal = 'project_busy' | 'run_limit' | 'model_unreachable';
 
 export type AgentSSEEvent =
   /** `newMessage` starts a new assistant message (one per model turn) instead of extending the current one. */
-  | { type: 'text_delta'; delta: string; newMessage?: boolean }
+  /** `whole`: from the run's log, the full text of one message so far. It replaces what the page already has of it. */
+  | { type: 'text_delta'; delta: string; newMessage?: boolean; whole?: boolean }
   | { type: 'agent_reasoning_delta'; delta: string }
   | { type: 'agent_status'; status: AgentStatusEvent }
   | { type: 'run_feed_entry'; entry: AgentRunFeedEntry }

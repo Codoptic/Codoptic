@@ -41,6 +41,8 @@ const RecordSchema = z.object({
   state: z.enum(['working', 'waiting', 'queued', 'blocked', 'done', 'failed', 'stopped', 'interrupted']),
   /** What it is waiting for, why it is blocked, or how it ended, in words for the person. */
   note: z.string().optional(),
+  /** The start of its last answer, so an alert can say what came of it. */
+  answer: z.string().optional(),
   startedAt: z.number(),
   updatedAt: z.number(),
   endedAt: z.number().optional(),
@@ -62,6 +64,7 @@ const RECORDS_KEPT = 300;
 const FLUSH_MS = 10_000;
 const TITLE_CHARS = 160;
 const REQUEST_CHARS = 4_000;
+const ANSWER_CHARS = 1_200;
 /** A wait for the provider shorter than this is an ordinary retry, not worth showing as blocked. */
 const BLOCKED_FROM_MS = 30_000;
 
@@ -77,6 +80,8 @@ const words = (value: unknown): string | undefined => (typeof value === 'string'
 function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: Record<string, unknown>): Pick<RunIndexRecord, 'state' | 'note'> {
   switch (type) {
     case 'tool.approval.required':
+      // An edit proposed in Confirm mode holds nothing up: the run goes on, and says so itself when its changes are ready.
+      if (typeof payload.toolCallId !== 'string') return { state: record.state, note: record.note };
       return { state: 'waiting', note: `Approve or refuse: ${words(payload.tool) ?? words(payload.name) ?? 'an action'}` };
     case 'run.waiting_for_slot':
       return { state: 'queued', note: 'Waiting for another run to finish.' };
@@ -131,6 +136,10 @@ export class RunRecorder {
     this.info = reduceRunInfo(this.info, event);
     Object.assign(this.record, stateAfter(this.record, event.type, payload), { updatedAt: event.createdAt });
     if (this.info) Object.assign(this.record, { model: this.info.model, tokens: this.info.inputTokens + this.info.outputTokens, turns: this.info.turns });
+    if (event.type === 'message.assistant.completed' && typeof payload.content === 'string') {
+      const answer = redactSecretText(payload.content.trim());
+      this.record.answer = answer.length > ANSWER_CHARS ? `${answer.slice(0, ANSWER_CHARS).trimEnd()}…` : answer;
+    }
     if (Array.isArray(payload.filesChanged)) this.record.filesChanged = payload.filesChanged.length;
     if (hasEnded(this.record.state)) this.record.endedAt = event.createdAt;
     const toolCallId = event.type === 'tool.approval.required' && typeof payload.toolCallId === 'string' ? payload.toolCallId : undefined;

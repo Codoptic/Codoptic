@@ -1,5 +1,6 @@
 'use client';
 
+import { readableAnswers } from '@/lib/code-space/clarificationAnswers';
 import React, { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
@@ -710,7 +711,7 @@ export function AgentPanel({
           <div className="ml-auto w-fit max-w-[85%] break-words rounded-2xl rounded-br-md bg-ink-800 px-4 py-2.5 text-ink-100">
             <LongText>
               <MarkdownRenderer
-                markdown={item.content}
+                markdown={readableAnswers(item.content)}
                 className="text-inherit"
                 contentClassName="text-[15px] leading-6"
                 componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
@@ -920,7 +921,7 @@ export function AgentPanel({
                 buildStatus={visiblePlanBuildStatus}
                 onView={handleOpenPlanFile}
                 onRun={handleBuildFromPlan}
-              />
+              >
               {session?.planMarkdown && session.id && projectRootPath ? (
                 <PlanRevisionPanel
                   sessionId={session.id}
@@ -932,6 +933,7 @@ export function AgentPanel({
                   onRequestRevision={handleRevisePlan}
                 />
               ) : null}
+              </PlanLink>
               {session?.runCursor?.runId && session.id && projectRootPath ? (
                 <SideQuestionPanel runId={session.runCursor.runId} sessionId={session.id} projectRoot={projectRootPath} />
               ) : null}

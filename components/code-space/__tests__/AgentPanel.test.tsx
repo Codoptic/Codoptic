@@ -136,7 +136,7 @@ describe('AgentPanel', () => {
   it('forwards View plan clicks to the open-plan handler', () => {
     const { container, onOpenPlanFile } = renderPanel();
     const viewPlanButton = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('View plan...'),
+      button.getAttribute('aria-label') === 'Open the plan',
     );
 
     act(() => {

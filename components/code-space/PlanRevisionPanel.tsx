@@ -1,6 +1,8 @@
 'use client';
 
+import { ChevronRight, FileText, MessageSquarePlus, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Button, Field, IconButton, field } from '@/components/ui';
 import { planSteps } from '@/lib/code-space/planVersionText';
 
 /** One saved plan version, as the plan-versions route returns it. */
@@ -88,120 +90,82 @@ export function PlanRevisionPanel({
   };
 
   return (
-    <section aria-label="Plan versions and comments" className="rounded border border-ink-700 bg-ink-900 p-2 text-[13px] text-ink-100">
-      <div className="flex items-center justify-between gap-2">
+    <div role="group" aria-label="Plan versions and comments" className="border-t border-ink-700 px-3 py-1 text-ink-100">
+      <div className="flex min-h-9 items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setShowVersions((open) => !open)}
           aria-expanded={showVersions}
-          className="rounded text-left font-semibold text-ink-100 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="ui-target flex min-h-9 items-center gap-1 rounded-md text-left text-ink-400 hover:text-ink-100"
         >
-          Plan versions{versions.length ? ` (${versions.length})` : ''}
+          <ChevronRight size={16} aria-hidden className={`transition-transform duration-150 ${showVersions ? 'rotate-90' : ''}`} />
+          Versions{versions.length ? ` (${versions.length})` : ''}
         </button>
-        {!composing && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => setComposing(true)}
-            title={disabled ? 'Wait for the run to finish before sending the plan back' : 'Send this plan back with comments'}
-            className="rounded border border-ink-700 px-2 py-1 font-medium text-ink-100 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Request changes
-          </button>
-        )}
+        {!composing && <IconButton icon={MessageSquarePlus} label="Request changes" tip={disabled ? 'Wait for the run to finish' : 'Ask for changes'} tone="change" disabled={disabled} onClick={() => setComposing(true)} />}
       </div>
 
       {composing && (
-        <div className="mt-2 space-y-2">
-          <label className="block">
-            <span className="text-[13px] text-ink-400">Your comments. The plan is revised, and earlier versions are kept.</span>
-            <textarea
-              value={comments}
-              onChange={(event) => setComments(event.target.value.slice(0, COMMENT_LIMIT))}
-              rows={3}
-              className="mt-1 w-full rounded border border-ink-700 bg-ink-950 px-2 py-1 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-              placeholder="For example: keep the schema change out of this plan"
-            />
-          </label>
+        <form
+          className="space-y-3 py-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send();
+          }}
+        >
+          <Field label="What should change? Earlier versions are kept.">
+            <textarea autoFocus value={comments} onChange={(event) => setComments(event.target.value.slice(0, COMMENT_LIMIT))} rows={3} className={`${field} py-2`} placeholder="For example: keep the schema change out of this plan" />
+          </Field>
           {steps.length > 0 && (
-            <label className="block">
-              <span className="text-[13px] text-ink-400">About one step (optional)</span>
-              <select
-                value={stepIndex ?? ''}
-                onChange={(event) => setStepIndex(event.target.value === '' ? null : Number(event.target.value))}
-                className="mt-1 w-full rounded border border-ink-700 bg-ink-950 px-2 py-1 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-              >
+            <Field label="About one step (optional)">
+              <select value={stepIndex ?? ''} onChange={(event) => setStepIndex(event.target.value === '' ? null : Number(event.target.value))} className={field}>
                 <option value="">Whole plan</option>
                 {steps.map((step) => (
-                  <option key={step.index} value={step.index}>
-                    {step.title}
-                  </option>
+                  <option key={step.index} value={step.index}>{step.title}</option>
                 ))}
               </select>
-            </label>
+            </Field>
           )}
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
+            <Button
+              icon={X}
               onClick={() => {
                 setComposing(false);
                 setComments('');
                 setStepIndex(null);
               }}
-              className="rounded border border-ink-700 px-2 py-1 text-ink-100 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Cancel
-            </button>
-            <button
-              type="button"
-              onClick={send}
-              disabled={!comments.trim() || disabled}
-              className="rounded bg-accent px-2 py-1 font-semibold text-on-accent hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Revise plan
-            </button>
+            </Button>
+            <Button type="submit" icon={Send} tone="go" filled disabled={!comments.trim() || disabled}>Revise plan</Button>
           </div>
-        </div>
+        </form>
       )}
 
       {showVersions && (
-        <ol className="mt-2 space-y-2">
-          {versions.length === 0 && <li className="text-ink-400">No earlier versions recorded.</li>}
+        <ol className="divide-y divide-ink-700">
+          {versions.length === 0 && <li className="py-2 text-ink-400">No earlier versions.</li>}
           {versions.map((version, index) => {
             const isLatest = version.filePath === latest;
             return (
-              <li key={version.filePath} className="rounded border border-ink-800 p-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">
-                    Version {index + 1}
-                    {isLatest ? ' · current' : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenPlanFile(version.filePath)}
-                    className="text-accent underline underline-offset-2 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    View
-                  </button>
+              <li key={version.filePath} className="flex items-start gap-2 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">Version {index + 1}{isLatest ? ', current' : ''}</p>
+                  {version.comments && <p className="text-ink-400">Asked for{version.stepTitle ? ` (step: ${version.stepTitle})` : ''}: {version.comments}</p>}
+                  {version.changes && (
+                    <p className="text-ink-400">
+                      {version.changes.added || version.changes.removed
+                        ? `+${version.changes.added} / −${version.changes.removed} lines${version.changes.sectionsChanged.length ? `; sections changed: ${version.changes.sectionsChanged.join(', ')}` : ''}`
+                        : 'No lines changed.'}
+                    </p>
+                  )}
+                  {!isLatest && <p className="text-ink-400">A newer version exists, so this one cannot be built.</p>}
                 </div>
-                {version.comments && (
-                  <div className="mt-1 text-ink-400">
-                    Asked for{version.stepTitle ? ` (step: ${version.stepTitle})` : ''}: {version.comments}
-                  </div>
-                )}
-                {version.changes && (
-                  <div className="mt-1 text-ink-400">
-                    {version.changes.added || version.changes.removed
-                      ? `+${version.changes.added} / −${version.changes.removed} lines${version.changes.sectionsChanged.length ? `; sections changed: ${version.changes.sectionsChanged.join(', ')}` : ''}`
-                      : 'No lines changed.'}
-                  </div>
-                )}
-                {!isLatest && <div className="mt-1 text-ink-400">A newer version exists, so this one cannot be built.</div>}
+                <IconButton icon={FileText} label={`Open version ${index + 1}`} tip="Open" onClick={() => onOpenPlanFile(version.filePath)} />
               </li>
             );
           })}
         </ol>
       )}
-    </section>
+    </div>
   );
 }

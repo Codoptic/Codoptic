@@ -16,6 +16,9 @@ const BodySchema = z.object({
   mode: z.enum(['code-space', 'app-planner']).default('code-space'),
 });
 
+/** Longer than this is a sentence, not a title. */
+const TITLE_MOST = 60;
+
 export async function POST(req: NextRequest) {
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
@@ -51,7 +54,8 @@ Task: ${query}`;
     try {
       const raw = await provider.chat({ messages: [{ role: 'user', content: namingPrompt }], model: candidate, maxTokens: 400 });
       const name = raw.trim().replace(/^["']|["']$/g, ''); // strip any surrounding quotes
-      if (name) return Response.json({ name });
+      // A model that answers the task, or asks about it, has not named it.
+      if (name && !name.includes('\n') && name.length <= TITLE_MOST && !name.endsWith('?')) return Response.json({ name });
     } catch (err) {
       console.warn(`[name-session] ${candidate} could not name the session: ${toPublicError(err, 'The session could not be named.').message}`);
     }

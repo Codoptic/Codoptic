@@ -8,6 +8,8 @@ export type AgentEventType =
   | 'run.completed'
   | 'run.failed'
   | 'run.persistence.failed'
+  /** Something only the page shows, kept so a page that joins later shows it too (pageEvents.ts). */
+  | 'page.event'
   | 'message.user.created'
   | 'message.assistant.delta'
   | 'message.assistant.completed'

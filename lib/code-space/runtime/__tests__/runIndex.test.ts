@@ -24,7 +24,7 @@ describe('run records', () => {
     const run = recorder();
     send(run, 'run.created');
     expect(run.record).toMatchObject({ title: 'Fix the login bug', state: 'working' });
-    send(run, 'tool.approval.required', { tool: 'run_command' });
+    send(run, 'tool.approval.required', { tool: 'run_command', toolCallId: 'c1' });
     expect(run.record).toMatchObject({ state: 'waiting', note: 'Approve or refuse: run_command' });
     send(run, 'tool.approved');
     expect(run.record).toMatchObject({ state: 'working', note: undefined });

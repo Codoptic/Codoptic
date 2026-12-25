@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { formatClarificationAnswers } from '@/lib/code-space/clarificationAnswers';
+import { buildPlanImplementationPrompt } from '@/lib/code-space/planBuild';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { writeFileAtomic } from './atomicWrite';
 import { withFileLock } from './fileLock';
@@ -23,6 +24,8 @@ export interface Continuation {
   /** A key came with the request. It is never saved, so only the page can go on when the server has none of its own. */
   hadKey: boolean;
   questions: CodeSpaceClarifyingQuestion[];
+  /** The plan the run wrote. Building it is one of the ways to go on. */
+  planPath?: string;
   /** Answers so far: questions are put one at a time, away from the page. */
   answers: Record<string, string[]>;
   savedAt: number;
@@ -42,6 +45,7 @@ const ContinuationSchema = z.object({
   request: AgentRuntimeRequestSchema.omit({ apiKey: true }),
   hadKey: z.boolean(),
   questions: z.array(QuestionSchema),
+  planPath: z.string().optional(),
   answers: z.record(z.string(), z.array(z.string())),
   savedAt: z.number(),
 });
@@ -60,9 +64,9 @@ async function readFile(file: string): Promise<Continuation | null> {
 }
 
 /** Saved when a run ends or asks something. It replaces whatever an earlier run of the session left. */
-export async function saveContinuation(runId: string, request: AgentRuntimeRequest, questions: CodeSpaceClarifyingQuestion[] = []): Promise<void> {
+export async function saveContinuation(runId: string, request: AgentRuntimeRequest, questions: CodeSpaceClarifyingQuestion[] = [], planPath?: string): Promise<void> {
   const { apiKey, images: _images, planRevision: _revision, goal: _goal, ...kept } = request;
-  const record: Continuation = { version: 1, runId, request: kept, hadKey: Boolean(apiKey), questions, answers: {}, savedAt: Date.now() };
+  const record: Continuation = { version: 1, runId, request: kept, hadKey: Boolean(apiKey), questions, planPath, answers: {}, savedAt: Date.now() };
   await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
   await withFileLock(fileFor(request.sessionId), () => writeFileAtomic(fileFor(request.sessionId), JSON.stringify(record), 0o600));
   await dropOld();
@@ -146,7 +150,7 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
   }
 }
 
-export async function continueSession(sessionId: string, runId: string, text?: string, start: StartRun = startRun): Promise<ContinueResult> {
+export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun): Promise<ContinueResult> {
   const file = fileFor(sessionId);
   const record = await withFileLock(file, async () => {
     const found = await readFile(file);
@@ -168,19 +172,21 @@ export async function continueSession(sessionId: string, runId: string, text?: s
     }
   }
 
-  const content = text ?? formatClarificationAnswers(record.questions, record.answers);
+  const build = typeof say === 'object' && record.planPath ? record.planPath : null;
+  const shown = build ? `Build from the approved plan at ${build}.` : typeof say === 'string' ? say : formatClarificationAnswers(record.questions, record.answers);
+  const content = build ? buildPlanImplementationPrompt(build) : shown;
   let started: string | null = null;
   let refused: string | null = null;
   return new Promise<ContinueResult>((resolve) => {
     const emit = (event: AgentSSEEvent) => {
       if (!started && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
         started = event.event.runId;
-        void noteAwayRun({ sessionId, fromRunId: runId, runId: started, text: content, startedAt: Date.now() }).catch(() => undefined);
+        void noteAwayRun({ sessionId, fromRunId: runId, runId: started, text: shown, startedAt: Date.now() }).catch(() => undefined);
         trackRun(started, { projectName: record.request.projectName, headless: false });
         resolve({ ok: true, runId: started });
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
-    void start({ ...record.request, apiKey: '', messages: [...record.request.messages, { role: 'user', content }] }, emit)
+    void start({ ...record.request, ...(build ? { mode: 'code' as const } : {}), apiKey: '', messages: [...record.request.messages, { role: 'user', content }] }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

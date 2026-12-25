@@ -213,9 +213,7 @@ describe('Code Space agent route mode helpers', () => {
       ],
     });
 
-    expect(response).toContain('Saved .agent/plans/session-123.md for demo.');
-    expect(response).toContain('Plan focus: Keep the plan aligned with the actual repository evidence.; Update AgentPanel to show the live plan summary.');
-    expect(response).toContain('Validation: `cd backend && python -m compileall .`; `cd backend && python -m pytest`.');
+    expect(response).toBe('Keep the plan aligned with the actual repository evidence.\n\nIt will be checked with `cd backend && python -m compileall .` and `cd backend && python -m pytest`.');
     expect(response).not.toContain('Plan ready for');
     expect(response).not.toContain('Use Build when you are ready for Code mode to implement it.');
   });

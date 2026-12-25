@@ -116,11 +116,10 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
         disarmEmptyTimer();
         if (!lifecycle.isCurrent()) return;
         const event = normalizeStreamPayload(data, source);
-        if (!event) return;
-        handler(event, deps, state);
-        if (event.type === 'structured_event' && typeof event.event.sequence === 'number') {
-          params.onSequence?.(event.event.sequence, event.event.runId);
-        }
+        // A live page has already shown a page event; its stored twin comes without a body and only moves the cursor on.
+        if (event && !(event.type === 'structured_event' && event.event.type === 'page.event')) handler(event, deps, state);
+        const stored = (source === 'resume' ? data : event?.type === 'structured_event' ? event.event : null) as { sequence?: unknown; runId?: string } | null;
+        if (typeof stored?.sequence === 'number') params.onSequence?.(stored.sequence, stored.runId);
       },
       onMalformed: () => {
         state.malformedCount += 1;

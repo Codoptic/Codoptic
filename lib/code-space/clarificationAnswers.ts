@@ -1,9 +1,28 @@
 import type { CodeSpaceClarifyingQuestion } from './core';
 
+const HEADING = 'Plan clarification answers:';
+
 /** The message that carries a person's answers back to the agent. The page and the alerts send the same words. */
 export function formatClarificationAnswers(questions: CodeSpaceClarifyingQuestion[], answers: Record<string, string[]>): string {
   const lines = questions.map((question, index) => `${index + 1}. ${question.question}\nAnswer: ${(answers[question.id] ?? []).join(', ') || '(no answer selected)'}`);
-  return ['Plan clarification answers:', '', ...lines].join('\n');
+  return [HEADING, '', ...lines].join('\n');
+}
+
+/** What the person wants done: their latest message, looking past ones that only answer the agent's questions. */
+export function askedFor(messages: ReadonlyArray<{ role: string; content: string }>): string {
+  const said = messages.filter((message) => message.role === 'user').map((message) => message.content);
+  return said.findLast((text) => !text.startsWith(HEADING)) ?? said.at(-1) ?? '';
+}
+
+/** The same message as a person reads it: each question, then what they chose. Any other text is returned as it is. */
+export function readableAnswers(text: string): string {
+  if (!text.startsWith(HEADING)) return text;
+  return text
+    .slice(HEADING.length)
+    .trim()
+    .split(/\n(?=\d+\. )/)
+    .map((item) => item.replace(/^\d+\. /, '').replace(/\nAnswer: (?:Other: )?([\s\S]*)$/, '\n\n**$1**'))
+    .join('\n\n');
 }
 
 export function questionLabels(question: CodeSpaceClarifyingQuestion): string[] {

@@ -65,7 +65,8 @@ export function namedFilesOf(task: string): string[] {
  * needs a separate file": the model reads the request, so no word list decides that here.
  */
 export function unnamedNewFiles(task: string, created: string[]): string[] {
-  const named = namedFilesOf(task);
+  // A saved plan is what the change follows, never where it goes: a build from one was told to put its code in the plan.
+  const named = namedFilesOf(task).filter((file) => !file.startsWith('.agent/'));
   if (named.length === 0) return [];
   return created.filter((file) => !isTestPath(file) && !/\.(?:md|txt|json|ya?ml|toml)$/i.test(file) && !named.some((item) => file === item || file.endsWith(`/${item}`)));
 }

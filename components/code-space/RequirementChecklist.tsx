@@ -12,8 +12,9 @@ const STATUS: Record<PlanRequirement['status'], { word: string; icon: LucideIcon
 
 /** What the run must deliver, and what has been shown to work. Nothing until there are requirements. */
 export function RequirementChecklist({ contract }: { contract?: ImplementationContract | null }) {
-  if (!contract?.requirements.length) return null;
-  const { requirements } = contract;
+  // Conversations saved before requirements were tracked have none of these states, and nothing true can be said about them.
+  const requirements = (contract?.requirements ?? []).filter((item) => item.status in STATUS);
+  if (!requirements.length) return null;
   const done = requirements.filter((item) => item.status !== 'open').length;
   const next = requirements.find((item) => item.status === 'open');
   return (

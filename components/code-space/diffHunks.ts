@@ -23,8 +23,9 @@ function parseHunkHeader(header: string): Pick<DiffHunk, 'oldStart' | 'oldCount'
 }
 
 function syntheticHunk(oldContent: string, newContent: string): DiffHunk {
-  const oldLines = oldContent.split('\n');
-  const newLines = newContent.split('\n');
+  // A file that does not exist yet, or has no text yet, has no empty line of its own to count.
+  const oldLines = oldContent ? oldContent.split('\n') : [];
+  const newLines = newContent ? newContent.split('\n') : [];
   return {
     id: 'hunk:0',
     index: 0,

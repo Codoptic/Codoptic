@@ -67,7 +67,10 @@ export function startAlerts(): void {
 
 /** After a restart: questions asked before it can still be answered from a phone or by email. */
 export async function resumeAnswers(): Promise<void> {
-  if (await restoreReplyCodes()) listen();
+  const { count, changedAt } = await restoreReplyCodes();
+  if (!count) return;
+  phone().readFrom(changedAt);
+  listen();
 }
 
 function report(error: unknown): void {
@@ -175,14 +178,15 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
       target: live ? { kind: 'run', runId: run.runId } : null,
     };
   }
+  const plan = run.state === 'done' && saved?.planPath !== undefined;
   const facts = [run.filesChanged ? `${run.filesChanged} ${run.filesChanged === 1 ? 'file' : 'files'} changed` : '', run.endedAt ? minutes(run.endedAt - run.startedAt) : ''].filter(Boolean).join(', ');
   return {
     message: {
       ...base,
-      headline: run.state === 'failed' ? 'The run failed' : run.state === 'waiting' ? 'Changes to review' : 'The run finished',
-      body: [run.note, facts && `${facts}.`].filter(Boolean).join('\n') || undefined,
-      choices: [],
-      ownWords: saved ? 'Write what to do next, and the agent carries on in the same conversation.' : undefined,
+      headline: run.state === 'failed' ? 'The run failed' : run.state === 'waiting' ? 'Changes to review' : plan ? 'The plan is ready' : 'The run finished',
+      body: [run.note, run.state === 'failed' ? '' : run.answer, facts && !plan && `${facts}.`].filter(Boolean).join('\n\n') || undefined,
+      choices: plan ? [{ label: 'Build it', say: 'BUILD', tone: 'go' }] : [],
+      ownWords: plan ? 'Or write what to change in the plan.' : saved ? 'Write what to do next, and the agent carries on in the same conversation.' : undefined,
       urgent: event === 'needsYou',
     },
     target: saved ? { kind: 'followUp', runId: run.runId, sessionId: run.sessionId } : null,
@@ -334,7 +338,9 @@ async function continueFrom(code: string, target: ReplyTarget, said: string): Pr
     return result.ok ? 'Answer received. The agent is carrying on.' : `Your answer is saved, but the run did not start. ${result.message}`;
   }
   if (!takeReplyCode(code)) return null;
-  const result = await continueSession(sessionId, target.runId, text);
+  const build = saved.planPath !== undefined && /^build( it)?[.!]?$/i.test(text);
+  const result = await continueSession(sessionId, target.runId, build ? { build: true } : text);
+  if (result.ok && build) return 'The agent is building the plan.';
   return result.ok ? 'The agent has started on it.' : `The run did not start. ${result.message}`;
 }
 

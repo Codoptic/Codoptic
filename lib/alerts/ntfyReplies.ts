@@ -47,6 +47,11 @@ export class NtfyReplies {
     });
   }
 
+  /** Also reads what was sent since this moment. The next whole second, so the answer that last used a code up is not read again. */
+  readFrom(time: number): void {
+    this.since ||= String(Math.floor(time / 1000) + 1);
+  }
+
   stop(): void {
     this.running?.abort();
     this.running = null;

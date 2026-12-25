@@ -901,6 +901,10 @@ export class CodeAgentLoop {
       // A reply that continues a file goes into the file, and the thread keeps a line saying so instead of the text.
       // A tool call with no text while no file is named yet: the model went on with its work, not a file; the call runs.
       if (ctx.longWrite && !ctx.longWrite.path && turn.toolCalls.length && !turn.text.trim()) ctx.longWrite = undefined;
+      // Tools came back after two remarks, and then the file came, marked as asked (live, 25 December: three remarks, then the
+      // whole module, dropped twice). The mark says what it is, so it goes where it was meant to go.
+      if (!ctx.longWrite && ctx.stoppedWrite && !turn.toolCalls.length && turn.text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) ctx.longWrite = ctx.stoppedWrite;
+      if (ctx.longWrite || turn.toolCalls.length) ctx.stoppedWrite = undefined;
       const longWriteTurn = Boolean(ctx.longWrite);
       if (longWriteTurn) await this.absorbLongWrite(turn, ctx);
       // The turn's text was already streamed to the chat in streamTurn.
@@ -1086,6 +1090,7 @@ export class CodeAgentLoop {
         return;
       }
       ctx.longWrite = undefined;
+      ctx.stoppedWrite = { ...write, replies: 0, remarks: 0 };
       (ctx.unfinishedFiles ??= new Set()).add(write.path);
       const holding = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
       notes.push(`${write.path} holds ${holding.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
@@ -1777,7 +1782,7 @@ export class CodeAgentLoop {
         .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && (call.name === 'create_files' || (typeof item?.search === 'string' && item.search === '')))
         .map((item) => String(item.path));
       const surprising = unnamedNewFiles(opts.task || '', created);
-      if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
+      if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').filter((file) => !file.startsWith('.agent/')).join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
     }
     if (!repeatBlocked && !result.isError && !maskedFailure) {
       if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }

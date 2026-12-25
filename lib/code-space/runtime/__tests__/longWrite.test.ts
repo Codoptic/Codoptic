@@ -9,7 +9,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
-import { LONG_WRITE_END } from '../tools/editTools';
+import { LONG_WRITE_END, LONG_WRITE_START } from '../tools/editTools';
 
 // Re-bench sys7 to sys9: a long spec sent inside one create_files call was cut off at the output limit three or four
 // times, about twelve minutes, and none of it arrived (the upstream sends a tool call only once it is complete). With
@@ -108,6 +108,21 @@ describe('a file written with create_files more: true', () => {
     // An empty string for a file that has text is the same request, not a request to empty it.
     expect(onDisk[6]).toBe('const b = 2;\nconst c = 3;\n');
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const d = 4;\n');
+  });
+
+  it('takes a marked file that comes right after the tools were given back', async () => {
+    const remark = (text: string) => turn({ stopReason: 'end_turn', text });
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'src/store.js', reason: 'store' }] } }] }),
+      remark('I will write the file now.'), remark('Writing src/store.js.'), remark('Here it comes.'),
+      remark(`${LONG_WRITE_START}\nexport const store = [];\n${LONG_WRITE_END}`),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote it.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' }));
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write the store');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'src/store.js'), 'utf8')).toBe('export const store = [];\n');
   });
 
   it('keeps short remarks between parts out of the file and gives the tools back after two (re-bench cmp2: 13 remarks in guards.ts)', async () => {

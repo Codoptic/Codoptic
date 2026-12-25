@@ -116,6 +116,22 @@ describe('useAgentRun.reattachInFlightSessions', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the plan and the answer of a run this page joined late, and keeps one copy of words it already had', async () => {
+    const session = inFlight('late', 'run-late');
+    session.messages = [...session.messages, { id: 'half', role: 'assistant', content: 'The plan', createdAt: 2 }];
+    vi.stubGlobal('fetch', vi.fn(async () => sse([
+      { id: '1', data: storedEvent('page.event', { type: 'plan_markdown_created', filePath: '.agent/plan.md', content: '# Plan' }, { runId: 'run-late', sequence: 1 }) },
+      { id: '2', data: storedEvent('page.event', { type: 'text_delta', delta: 'The plan is ready.', whole: true }, { runId: 'run-late', sequence: 2 }) },
+      { id: '3', data: storedEvent('run.completed', { status: 'verified' }, { runId: 'run-late', sequence: 3 }) },
+    ])));
+    act(() => api.store.hydrate([session]));
+    act(() => api.run.reattachInFlightSessions());
+    await flush();
+    const after = api.store.sessionsRef.current[0]!;
+    expect(after.planMarkdown?.content).toBe('# Plan');
+    expect(after.messages.filter((message) => message.role === 'assistant').map((message) => message.content)).toEqual(['The plan is ready.']);
+  });
+
   it('marks a session whose run the server lost as interrupted', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 404 })));
     act(() => api.store.hydrate([inFlight('lost', 'run-lost')]));

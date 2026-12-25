@@ -14,6 +14,9 @@ import { describeActiveRuns } from './runClients';
 import { RUN_LIMIT_MESSAGE_PREFIX } from '@/lib/code-space/runLimitMessage';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
+import { askedFor } from '@/lib/code-space/clarificationAnswers';
+import { PageEventLog } from './pageEvents';
+import { storesUnchanged } from './eventStore';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
 import { RunRecorder } from './runIndex';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
@@ -319,21 +322,31 @@ export class AgentRuntime implements RuntimeHost {
     await ensureAgentStateExcluded(root);
     // What an answer or a follow-up sent from away would continue (sessionContinuation.ts). One try of a comparison has none.
     let continuationSaved = options.comparisonId !== undefined;
+    let planPath: string | undefined;
     const keepContinuation = async (questions?: CodeSpaceClarifyingQuestion[]) => {
       if (continuationSaved) return;
       continuationSaved = true;
-      await saveContinuation(runId, request, questions).catch((error: unknown) => console.error('[continue] not saved', error instanceof Error ? error.message : error));
+      await saveContinuation(runId, request, questions, planPath).catch((error: unknown) => console.error('[continue] not saved', error instanceof Error ? error.message : error));
     };
     if (!continuationSaved) await clearContinuation(request.sessionId);
     const toPage = emit;
+    const pageLog = new PageEventLog((event) => {
+      void this.events
+        .append(createAgentEvent({ type: 'page.event', projectId, sessionId: request.sessionId, runId, payload: event }))
+        .then((stored) => toPage({ type: 'structured_event', event: { ...stored, payload: null } }))
+        .catch(() => undefined);
+    }, storesUnchanged);
     emit = async (event) => {
       if (event.type === 'clarifying_questions_created') await keepContinuation(event.questions);
-      await toPage(event);
+      if (event.type === 'plan_markdown_created') planPath = event.filePath;
+      const shown = toPage(event);
+      pageLog.note(event);
+      await shown;
     };
     let goal: GoalRecord | null = null;
     // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
     let runRecord: GoalRecord | null = null;
-    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: latestUserMessage.content, comparisonId: options.comparisonId });
+    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), comparisonId: options.comparisonId });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
       if (goal && RUN_END_EVENTS.has(type)) {
@@ -343,6 +356,7 @@ export class AgentRuntime implements RuntimeHost {
         await closeGoalRun(ending.sessionId, runId, combinedSignal, emitRuntime, reason).catch(() => undefined);
       }
       if (RUN_END_EVENTS.has(type) && type !== 'run.cancelled') await keepContinuation();
+      if (type !== 'message.assistant.delta') pageLog.flush();
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
       );

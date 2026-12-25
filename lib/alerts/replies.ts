@@ -76,8 +76,12 @@ export const replyCodesSaved = (): Promise<void> => kept.saving;
 
 const KeptSchema = z.array(z.tuple([z.string(), z.object({ kind: z.enum(['question', 'followUp']), runId: z.string(), sessionId: z.string().optional(), questionId: z.string().optional(), waiting: z.boolean().optional(), expiresAt: z.number() })]));
 
-/** At start: takes back the codes the last process left. Returns how many can still be answered. */
-export async function restoreReplyCodes(now = Date.now()): Promise<number> {
+/**
+ * At start: takes back the codes the last process left. Returns how many can still be answered, and when they last changed: an
+ * answer sent after that, while nothing was listening, has not been read yet.
+ */
+export async function restoreReplyCodes(now = Date.now()): Promise<{ count: number; changedAt: number }> {
+  const changedAt = await fs.stat(codesFile()).then((stat) => stat.mtimeMs, () => now);
   const text = await fs.readFile(codesFile(), 'utf8').catch(() => '[]');
   let found: z.infer<typeof KeptSchema> = [];
   try {
@@ -87,7 +91,7 @@ export async function restoreReplyCodes(now = Date.now()): Promise<number> {
   }
   for (const [code, target] of found) if (target.expiresAt > now && !open.has(code)) open.set(code, target);
   keep();
-  return open.size;
+  return { count: open.size, changedAt };
 }
 
 /** What words sent without a code answer: the only thing waiting, else the newest alert when nothing waits. Null when unclear. */

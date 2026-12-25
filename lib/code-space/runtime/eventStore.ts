@@ -50,6 +50,9 @@ function redactSecrets(value: unknown, keyHint = ''): unknown {
   return value;
 }
 
+/** Whether an event would be stored exactly as it is, with nothing hidden. */
+export const storesUnchanged = (value: unknown): boolean => JSON.stringify(redactSecrets(value)) === JSON.stringify(value);
+
 async function endsWithTornLine(filePath: string): Promise<boolean> {
   let handle: fs.FileHandle | undefined;
   try {

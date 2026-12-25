@@ -31,28 +31,18 @@ export interface CodeResponseInput {
   checkpointRef?: string;
 }
 
+/** What the plan does, in its own words, and how it will be checked. The file itself is one click away on the plan card. */
 export function buildPlanCompletionResponse(input: PlanResponseInput): string {
-  const summaryHighlight = extractSectionLead(input.planContent ?? '', 'Summary');
-  const planHighlights = [
-    summaryHighlight,
-    ...PLAN_ARTIFACT_SECTION_TITLES.slice(1).flatMap((title) => extractSectionBullets(input.planContent ?? '', title)),
-  ]
-    .filter((item): item is string => Boolean(item))
-    .slice(0, 2);
-  const fileHighlights = input.inspectedFiles.slice(0, 3).map((file) => `\`${file.path}\``);
-  const validationHighlights = summarizeValidationCommands(input.validationCommands, 2);
-
-  const lines: string[] = [`Saved ${input.planPath} for ${input.projectName}.`];
-  if (planHighlights.length) {
-    lines.push(`Plan focus: ${planHighlights.join('; ')}.`);
-  } else if (fileHighlights.length) {
-    lines.push(`Scoped the plan around ${formatList(fileHighlights)}.`);
-  }
-  if (validationHighlights.length) {
-    lines.push(`Validation: ${validationHighlights.join('; ')}.`);
-  }
-  return lines.join(' ');
+  const summary = extractSectionLead(input.planContent ?? '', 'Summary');
+  const files = input.inspectedFiles.slice(0, 3).map((file) => `\`${file.path}\``);
+  const checks = summarizeValidationCommands(input.validationCommands, 2);
+  return [
+    summary ? sentence(summary) : files.length ? `The plan is ready. It is based on ${formatList(files)}.` : 'The plan is ready.',
+    checks.length ? `It will be checked with ${formatList(checks)}.` : '',
+  ].filter(Boolean).join('\n\n');
 }
+
+const sentence = (text: string): string => (/[.!?:]$/.test(text) ? text : `${text}.`);
 
 export function buildCodeCompletionResponse(input: CodeResponseInput): string {
   const lines: string[] = [];
