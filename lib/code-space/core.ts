@@ -126,24 +126,28 @@ export interface PatchHistoryEntry {
   updatedAt?: number;
 }
 
-export type CoverageEvidenceKind = 'patch' | 'validation' | 'review' | 'subagent' | 'supervisor' | 'blocker';
+/** The kind of work a run declares when it starts. A bug fix must reproduce the bug before it edits source. */
+export type TaskKind = 'bug_fix' | 'feature' | 'refactor' | 'docs' | 'other';
 
-export interface CoverageEvidence {
-  id: string;
-  kind: CoverageEvidenceKind;
-  summary: string;
-  filePath?: string;
-  command?: string;
-  status?: 'passed' | 'failed' | 'skipped' | 'applied' | 'pending';
-  createdAt: number;
-}
+/**
+ * What proves a requirement, checked by the harness against this run: a command that exited 0 after the last edit,
+ * a file the run changed, or a browser check. `seq` orders it against edits, so evidence from before an edit does not count.
+ */
+export type RequirementEvidence =
+  | { kind: 'command'; command: string; seq: number }
+  | { kind: 'file'; path: string; seq: number }
+  | { kind: 'browser'; url: string; seq: number };
 
 export interface PlanRequirement {
+  /** Stable for the whole run, and the same id the plan, the todo list, helpers and the goal judge use: R1, R2... */
   id: string;
   text: string;
-  source: 'original_intent' | 'plan';
-  status: 'pending' | 'covered' | 'blocked';
-  evidence: CoverageEvidence[];
+  /** From the plan's Acceptance section, or declared by the model with declare_work when the plan has none. */
+  source: 'plan_acceptance' | 'declared';
+  status: 'open' | 'met' | 'not_applicable';
+  /** Why it is not applicable, in words for the person. */
+  reason?: string;
+  evidence: RequirementEvidence[];
 }
 
 export interface ImplementationContract {
@@ -152,6 +156,7 @@ export interface ImplementationContract {
   createdAt: number;
   updatedAt: number;
   requirements: PlanRequirement[];
+  taskKind?: TaskKind;
 }
 
 export interface CodeSpaceMessage {

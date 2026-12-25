@@ -12,6 +12,8 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { alreadyRead } from './alreadyRead';
+import { WorkTracker } from '../workTracker';
+import { createImplementationContract } from '../implementationContract';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -654,5 +656,32 @@ describe('CodeAgentLoop context budget', () => {
     const last = loop.messages[loop.messages.length - 1]!;
     expect(last.toolResults?.map((item) => item.toolCallId)).toEqual(['c1', 'c2']);
     expect(last.toolResults?.every((item) => item.isError)).toBe(true);
+  });
+});
+
+describe('requirement ledger and bug-fix gate in the loop', () => {
+  const finalMessages = () => (mockedTurn.mock.calls.at(-1)?.[1] ?? []) as Array<{ role: string; toolResults?: Array<{ content: string }> }>;
+  const toolTexts = () => finalMessages().flatMap((message) => (message.toolResults ?? []).map((result) => result.content));
+  const finish = () => turn({ stopReason: 'end_turn', toolCalls: [{ id: 'z', name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+
+  it('holds the first source edit of a declared bug fix once, and says how to go on', async () => {
+    const work = await WorkTracker.open(null, 'sess-bug-gate', createImplementationContract('Fix the crash'));
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'd', name: 'declare_work', input: { kind: 'bug_fix', reproduce: 'npm test -- crash' } }] }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'e', name: 'edit_file', input: { edits: [{ path: 'src/crash.ts', search: 'a', replace: 'b' }] } }] }))
+      .mockResolvedValue(finish());
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Go');
+    await loop.run({ ...makeContext([]), work }, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(40, 80) });
+    expect(toolTexts().join('\n')).toMatch(/Held once: this is a bug fix[\s\S]*Run `npm test -- crash` and let it fail/);
+  });
+
+  it('holds a successful completion while a plan requirement is still open', async () => {
+    const work = await WorkTracker.open(null, 'sess-req-gate', createImplementationContract('Add it', '## Acceptance\n- It works.'));
+    mockedTurn.mockResolvedValue(finish());
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Go');
+    await loop.run({ ...makeContext([]), work }, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(40, 80) });
+    expect(toolTexts().join('\n')).toMatch(/Cannot complete yet\. These are still open:\n- R1: It works\./);
   });
 });

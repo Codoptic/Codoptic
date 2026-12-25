@@ -1,0 +1,38 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import { judgeGoal } from '../goalJudge';
+
+// The goal judge derives its checklist once per goal and keeps it, so later checks judge the same numbered items.
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return { chatTurnWithTools };
+});
+const mocked = vi.mocked(chatTurnWithTools);
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: name, name, input }] });
+const session = { id: 'openai', model: 'test', apiKey: '' } as const;
+const input = { condition: 'The parser handles empty input and the suite is green.', request: 'Fix the parser', summary: 'Done.', filesChanged: ['src/parser.ts'], messages: [] as ChatMessage[] };
+
+describe('goal judge checklist', () => {
+  beforeEach(() => mocked.mockReset());
+
+  it('derives the checklist on the first check only, and numbers its items R1, R2', async () => {
+    mocked
+      .mockResolvedValueOnce(call('goal_checklist', { items: ['The parser handles empty input', 'The suite is green'] }))
+      .mockResolvedValueOnce(call('goal_verdict', { unmet: [2], reason: 'No test run after the edit.' }));
+    const first = await judgeGoal(session, input);
+    expect(first).toMatchObject({ met: false, checklist: ['The parser handles empty input', 'The suite is green'] });
+    expect(first?.reason).toMatch(/R2\. The suite is green/);
+    expect(mocked).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses the kept checklist on a later check: no checklist call, the same items', async () => {
+    mocked.mockResolvedValueOnce(call('goal_verdict', { unmet: [], reason: 'Both shown.' }));
+    const later = await judgeGoal(session, { ...input, checklist: ['The parser handles empty input', 'The suite is green'] });
+    expect(later).toEqual({ met: true, reason: 'Both shown.' });
+    expect(mocked).toHaveBeenCalledTimes(1);
+    const content = String((mocked.mock.calls[0]?.[1] as ChatMessage[])[1]?.content);
+    expect(content).toMatch(/R1\. The parser handles empty input\nR2\. The suite is green/);
+  });
+});

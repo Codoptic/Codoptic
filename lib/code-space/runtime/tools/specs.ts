@@ -588,12 +588,49 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               id: { type: 'string' },
               text: { type: 'string' },
               done: { type: 'boolean' },
+              requirementId: { type: 'string', description: 'The requirement this item works towards, e.g. R2.' },
             },
             required: ['text'],
           },
         },
       },
       required: ['todos'],
+    },
+  },
+  {
+    name: 'declare_work',
+    description:
+      'Declare the kind of work when you start, if it is more than a one-line change. A bug fix must reproduce the bug before its first source edit: name the command that shows it (reproduce), run it so it fails, or say why it cannot be reproduced (notReproducedBecause). requirements are used only when the plan has no Acceptance section: one checkable line each, numbered R1, R2 in order. Call it once; a small change needs no call.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['bug_fix', 'feature', 'refactor', 'docs', 'other'] },
+        requirements: { type: 'array', items: { type: 'string' } },
+        reproduce: { type: 'string', description: 'The command that reproduces the bug, exactly as you will run it.' },
+        notReproducedBecause: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'mark_requirement',
+    description:
+      'Mark a requirement (R1, R2...) met, with evidence this run proves: {command} a command that exited 0 after your last edit (name files to count only edits to those), {file} a file you changed, or {browser} a browser check you ran. Or mark it not_applicable with a reason. Evidence that is not in this run is refused.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        status: { type: 'string', enum: ['met', 'not_applicable'] },
+        reason: { type: 'string' },
+        evidence: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { command: { type: 'string' }, file: { type: 'string' }, browser: { type: 'string' } },
+          },
+        },
+        files: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['id', 'status'],
     },
   },
   {
@@ -748,6 +785,8 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'job_kill',
   'run_validation_matrix',
   'todo_write',
+  'declare_work',
+  'mark_requirement',
   'record_decision',
   'ask_clarifying_questions',
   'spawn_subagent',

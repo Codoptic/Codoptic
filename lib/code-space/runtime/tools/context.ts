@@ -34,6 +34,8 @@ export interface ToolExecutionResult {
   /** Set when the call did not run because it was not allowed to, and why. */
   refused?: ToolRefusal;
   command?: string;
+  /** The exit status of a command that ran (null when it was killed or never ran). */
+  exitCode?: number | null;
   artifactId?: string;
   parked?: boolean;
   /** Pictures for a model that takes images (read_file on a screenshot). */
@@ -199,6 +201,8 @@ export interface CodeAgentContext {
   onCheckpoint?: CheckpointSink;
   signal?: AbortSignal;
   todoBoard?: import('../todoBoard').TodoBoard;
+  /** The run's requirement ledger and bug-fix gate (Code mode only; helpers and other modes have none). */
+  work?: import('../workTracker').WorkTracker;
   readHashes?: Map<string, string>;
   /** Nested AGENTS.md/CLAUDE.md files already shown to the model this run (each is surfaced once). */
   surfacedInstructions?: Set<string>;

@@ -1,0 +1,349 @@
+import { promises as fs } from 'node:fs';
+import type { ImplementationContract, RequirementEvidence, TaskKind } from '@/lib/code-space/core';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { declaredRequirement } from './implementationContract';
+import { isTestPath } from './completionEvidence';
+import { writeFileAtomic } from './atomicWrite';
+import type { ToolExecutionResult } from './tools/context';
+
+/**
+ * The run's work ledger: requirement status with the evidence that proves it, and the bug-fix reproduction gate.
+ * Every check is made against this run's own record of tool calls (exit codes, edit order), never against what the
+ * model says it did. A run that declares no task kind and no requirements gets no gate: a one-line change pays nothing.
+ */
+
+export const TASK_KINDS: readonly TaskKind[] = ['bug_fix', 'feature', 'refactor', 'docs', 'other'];
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks']);
+/** A completion held for open items is sent back this many times; after that the run finishes as needs review. */
+export const MAX_COMPLETION_HOLDS = 2;
+const COMMANDS_KEPT = 200;
+const BROWSER_RUNS_KEPT = 50;
+/** A saved ledger older than this belongs to earlier work and is not picked up again. */
+const CARRY_OVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export interface CommandRun {
+  command: string;
+  exitCode: number | null;
+  seq: number;
+}
+
+export interface BrowserRun {
+  url: string;
+  seq: number;
+}
+
+export interface LedgerState {
+  version: 1;
+  contract: ImplementationContract;
+  /** Orders edits, commands and browser checks: evidence counts only when its seq is after the edit it depends on. */
+  seq: number;
+  /** The seq of the last edit to each changed file, and of the last edit to anything. */
+  editSeq: Record<string, number>;
+  lastEditSeq: number;
+  commands: CommandRun[];
+  browsers: BrowserRun[];
+  /** The command that reproduces a bug, as declared with declare_work. */
+  reproduction?: string;
+  /** Why a bug could not be reproduced, shown in the result. Lifts the reproduction gate. */
+  notReproducedBecause?: string;
+  editHeld: boolean;
+  completionHolds: number;
+  /** A completion was accepted, so the ledger is not carried over to a later run. */
+  completed: boolean;
+  updatedAt: number;
+}
+
+export type MarkInput = {
+  id?: unknown;
+  status?: unknown;
+  reason?: unknown;
+  evidence?: unknown;
+  files?: unknown;
+};
+
+export type DeclareInput = {
+  kind?: unknown;
+  requirements?: unknown;
+  reproduce?: unknown;
+  notReproducedBecause?: unknown;
+};
+
+export function normalizeCommand(command: string): string {
+  return command.trim().replace(/\s+/g, ' ');
+}
+
+function normalizePath(file: string): string {
+  return file.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function freshState(contract: ImplementationContract): LedgerState {
+  return {
+    version: 1,
+    contract,
+    seq: 0,
+    editSeq: {},
+    lastEditSeq: 0,
+    commands: [],
+    browsers: [],
+    editHeld: false,
+    completionHolds: 0,
+    completed: false,
+    updatedAt: Date.now(),
+  };
+}
+
+export class WorkTracker {
+  private saving: Promise<void> = Promise.resolve();
+
+  private constructor(
+    readonly state: LedgerState,
+    private readonly file: string | null,
+  ) {}
+
+  /**
+   * The tracker for a session. A ledger left by an interrupted run of the same plan and request is picked up again, so a
+   * restart keeps what was met and proven; a finished run starts a new one. `root` null keeps it in memory (tests).
+   */
+  static async open(root: string | null, sessionId: string, fresh: ImplementationContract): Promise<WorkTracker> {
+    const file = root ? projectStatePath(root, 'work', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80) || 'session'}.json`) : null;
+    if (file) {
+      try {
+        const saved = JSON.parse(await fs.readFile(file, 'utf8')) as LedgerState;
+        if (saved?.version === 1 && !saved.completed && saved.contract?.id === fresh.id && Date.now() - (saved.updatedAt ?? 0) < CARRY_OVER_MAX_AGE_MS) {
+          return new WorkTracker(saved, file);
+        }
+      } catch {
+        // No saved ledger, or it is unreadable: start fresh.
+      }
+    }
+    return new WorkTracker(freshState(fresh), file);
+  }
+
+  get contract(): ImplementationContract {
+    return this.state.contract;
+  }
+
+  /** Waits for pending saves; used by tests and before the process ends. */
+  flush(): Promise<void> {
+    return this.saving;
+  }
+
+  private save(): void {
+    this.state.updatedAt = Date.now();
+    if (!this.file) return;
+    const file = this.file;
+    const payload = JSON.stringify(this.state);
+    this.saving = this.saving.then(() => writeFileAtomic(file, payload)).catch(() => undefined);
+  }
+
+  /** Records what a finished tool call did. Returns true when the ledger changed, so the caller can show it. */
+  observe(name: string, input: Record<string, unknown>, result: ToolExecutionResult, editedPaths: string[]): boolean {
+    const s = this.state;
+    let changed = false;
+    if (EDIT_TOOLS.has(name) && !result.isError && editedPaths.length) {
+      s.seq += 1;
+      for (const file of editedPaths) s.editSeq[normalizePath(file)] = s.seq;
+      s.lastEditSeq = s.seq;
+      changed = true;
+    }
+    if (name === 'run_command' && result.command) {
+      s.seq += 1;
+      s.commands = [...s.commands, { command: normalizeCommand(result.command), exitCode: result.exitCode ?? null, seq: s.seq }].slice(-COMMANDS_KEPT);
+      changed = true;
+    }
+    if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
+      s.seq += 1;
+      s.browsers = [...s.browsers, { url: input.url.trim(), seq: s.seq }].slice(-BROWSER_RUNS_KEPT);
+      changed = true;
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
+  /** declare_work: the kind of work, its requirements (only when the plan gives none), and the reproduction command. */
+  declare(input: DeclareInput): string {
+    const s = this.state;
+    const contract = s.contract;
+    const notes: string[] = [];
+    if (typeof input.kind === 'string' && (TASK_KINDS as readonly string[]).includes(input.kind)) contract.taskKind = input.kind as TaskKind;
+    else if (input.kind !== undefined) notes.push(`kind must be one of ${TASK_KINDS.join(', ')}; it was not recorded.`);
+    if (typeof input.reproduce === 'string' && input.reproduce.trim()) s.reproduction = normalizeCommand(input.reproduce);
+    if (typeof input.notReproducedBecause === 'string' && input.notReproducedBecause.trim()) s.notReproducedBecause = input.notReproducedBecause.trim();
+
+    const texts = Array.isArray(input.requirements) ? input.requirements.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
+    if (texts.length && contract.requirements.some((item) => item.source === 'plan_acceptance')) {
+      notes.push('The approved plan\'s Acceptance section already lists the requirements, so the requirements given here were not added.');
+    } else {
+      for (const text of texts) {
+        if (contract.requirements.some((item) => item.text.toLowerCase() === text.trim().toLowerCase())) continue;
+        contract.requirements.push(declaredRequirement(text, contract));
+      }
+    }
+    this.save();
+    const lines = [
+      `Work declared: kind ${contract.taskKind ?? 'not set'}.`,
+      contract.requirements.length ? `Requirements: ${contract.requirements.map((item) => `${item.id} ${item.text}`).join('; ')}.` : 'No requirements recorded.',
+      s.reproduction ? `Reproduction: \`${s.reproduction}\`.` : '',
+      s.notReproducedBecause ? `Not reproduced because: ${s.notReproducedBecause}` : '',
+      contract.taskKind === 'bug_fix' && !s.reproduction && !s.notReproducedBecause ? 'For a bug fix, name the command that reproduces it (reproduce), or say why it cannot be reproduced (notReproducedBecause).' : '',
+      ...notes,
+    ];
+    return lines.filter(Boolean).join('\n');
+  }
+
+  /** mark_requirement: met needs evidence this run proves; not_applicable needs a reason. Errors name what is missing. */
+  mark(input: MarkInput): { ok: true; message: string } | { ok: false; error: string } {
+    const s = this.state;
+    const id = typeof input.id === 'string' ? input.id.trim() : '';
+    const requirement = s.contract.requirements.find((item) => item.id === id);
+    if (!requirement) return { ok: false, error: `No requirement ${id || '(no id)'}. The ids are: ${s.contract.requirements.map((item) => item.id).join(', ') || 'none yet'}.` };
+    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    if (input.status === 'not_applicable') {
+      if (!reason) return { ok: false, error: `${id} needs a reason to be marked not_applicable: say why it does not apply to this change.` };
+      requirement.status = 'not_applicable';
+      requirement.reason = reason;
+      requirement.evidence = [];
+      this.touch();
+      return { ok: true, message: `${id} marked not applicable: ${reason}` };
+    }
+    if (input.status !== 'met') return { ok: false, error: `${id}: status must be met or not_applicable.` };
+
+    const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string').map(normalizePath) : [];
+    const cutoff = this.cutoffFor(files);
+    const citations = Array.isArray(input.evidence) ? input.evidence : [];
+    if (!citations.length) return { ok: false, error: `${id} needs evidence to be marked met: cite a command that exited 0 after your last edit, a file you changed, or a browser check you ran.` };
+
+    const proven: RequirementEvidence[] = [];
+    const refused: string[] = [];
+    for (const citation of citations as Array<Record<string, unknown>>) {
+      const result = this.prove(citation, cutoff);
+      if ('evidence' in result) proven.push(result.evidence);
+      else refused.push(result.refused);
+    }
+    if (refused.length) return { ok: false, error: `${id} is not marked met. ${refused.join(' ')}` };
+    requirement.status = 'met';
+    requirement.reason = undefined;
+    requirement.evidence = proven;
+    this.touch();
+    return { ok: true, message: `${id} marked met, proven by: ${proven.map(describeEvidence).join('; ')}.` };
+  }
+
+  private cutoffFor(files: string[]): number {
+    const s = this.state;
+    if (!files.length) return s.lastEditSeq;
+    return Math.max(0, ...files.map((file) => s.editSeq[file] ?? 0));
+  }
+
+  private prove(citation: Record<string, unknown>, cutoff: number): { evidence: RequirementEvidence } | { refused: string } {
+    const s = this.state;
+    if (typeof citation.command === 'string') {
+      const command = normalizeCommand(citation.command);
+      const latest = [...s.commands].reverse().find((run) => run.command === command);
+      if (!latest) return { refused: `No run of \`${command}\` is recorded in this run.` };
+      if (latest.exitCode !== 0) return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0.` };
+      if (latest.seq <= cutoff) return { refused: `\`${command}\` has not run since the last edit to the files concerned.` };
+      return { evidence: { kind: 'command', command, seq: latest.seq } };
+    }
+    if (typeof citation.file === 'string') {
+      const file = normalizePath(citation.file);
+      const seq = s.editSeq[file];
+      if (seq === undefined) return { refused: `${file} is not a file this run changed.` };
+      return { evidence: { kind: 'file', path: file, seq } };
+    }
+    if (typeof citation.browser === 'string') {
+      const url = citation.browser.trim();
+      const latest = [...s.browsers].reverse().find((run) => run.url === url || run.url.startsWith(url) || url.startsWith(run.url));
+      if (!latest) return { refused: `No browser check of ${url} is recorded in this run.` };
+      if (latest.seq <= cutoff) return { refused: `The browser check of ${url} came before the last edit.` };
+      return { evidence: { kind: 'browser', url: latest.url, seq: latest.seq } };
+    }
+    return { refused: 'Evidence must name a command, a file or a browser url.' };
+  }
+
+  /**
+   * The gate before a bug fix's first source edit: held once, with the way on in the text. Returns the hold, or null to let
+   * the edit through.
+   */
+  editHold(name: string, editedPaths: string[]): string | null {
+    const s = this.state;
+    if (!EDIT_TOOLS.has(name) || s.contract.taskKind !== 'bug_fix' || s.editHeld || s.notReproducedBecause) return null;
+    if (this.reproductionFailed()) return null;
+    if (!editedPaths.some((file) => !isTestPath(file))) return null;
+    s.editHeld = true;
+    this.save();
+    const first = s.reproduction
+      ? `Run \`${s.reproduction}\` and let it fail, so the bug is on record.`
+      : 'Name the command that reproduces the bug with declare_work (reproduce), then run it and let it fail.';
+    return `Held once: this is a bug fix and no failing run of its reproduction is recorded yet. ${first} If it cannot be reproduced, say why with declare_work (notReproducedBecause). Repeating this edit goes through.`;
+  }
+
+  private reproductionFailed(): boolean {
+    const s = this.state;
+    if (!s.reproduction) return false;
+    const command = normalizeCommand(s.reproduction);
+    return s.commands.some((run) => run.command === command && run.exitCode !== null && run.exitCode !== 0);
+  }
+
+  /**
+   * The gate on a successful completion: open requirements and an unpassed reproduction hold it, twice at most. Returns the
+   * message to send back, or null to let the completion through (the blockers then go to the supervisor).
+   */
+  completionHold(success: boolean): string | null {
+    if (!success) return null;
+    const problems = this.problems();
+    if (!problems.length || this.state.completionHolds >= MAX_COMPLETION_HOLDS) return null;
+    this.state.completionHolds += 1;
+    this.save();
+    return `Cannot complete yet. These are still open:\n${problems.map((problem) => `- ${problem}`).join('\n')}\nFor each requirement, run the check that proves it, then call mark_requirement with that evidence, or with status not_applicable and a reason. Then call attempt_completion again. After ${MAX_COMPLETION_HOLDS} holds the run finishes as needs review and lists what is still open.`;
+  }
+
+  /** What the run finishes with open: shown to the person as blockers, so the verdict is needs_review. */
+  blockers(): string[] {
+    return this.problems().map((problem) => `Still open at completion: ${problem}`);
+  }
+
+  /** Text added to the completion summary, so the person sees why a bug was not reproduced first. */
+  summaryNote(): string {
+    const s = this.state;
+    return s.contract.taskKind === 'bug_fix' && s.notReproducedBecause ? `Not reproduced before the fix: ${s.notReproducedBecause}` : '';
+  }
+
+  markCompleted(): void {
+    this.state.completed = true;
+    this.save();
+  }
+
+  private problems(): string[] {
+    const s = this.state;
+    const out = s.contract.requirements.filter((item) => item.status === 'open').map((item) => `${item.id}: ${item.text}`);
+    const gap = this.reproductionGap();
+    if (gap) out.push(gap);
+    return out;
+  }
+
+  private reproductionGap(): string | null {
+    const s = this.state;
+    if (s.contract.taskKind !== 'bug_fix' || !s.reproduction || s.notReproducedBecause || s.lastEditSeq === 0) return null;
+    const command = normalizeCommand(s.reproduction);
+    const passed = s.commands.some((run) => run.command === command && run.exitCode === 0 && run.seq > s.lastEditSeq);
+    return passed ? null : `The reproduction \`${s.reproduction}\` has to exit 0 after the last edit, to show the bug is fixed.`;
+  }
+
+  private touch(): void {
+    this.state.contract.updatedAt = Date.now();
+    this.save();
+  }
+}
+
+/** For a helper's brief: the run's open requirements under the ids the plan, the todo list and the ledger use. */
+export function requirementsBrief(contract: ImplementationContract | undefined): string {
+  const open = contract?.requirements.filter((item) => item.status === 'open') ?? [];
+  if (!open.length) return '';
+  return `Requirements of the run this subtask serves (ids as in the plan): ${open.map((item) => `${item.id} ${item.text}`).join('; ')}. Say which ids your work covers in your report.`;
+}
+
+function describeEvidence(evidence: RequirementEvidence): string {
+  if (evidence.kind === 'command') return `\`${evidence.command}\` exited 0`;
+  if (evidence.kind === 'file') return `the change to ${evidence.path}`;
+  return `the browser check of ${evidence.url}`;
+}

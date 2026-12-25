@@ -45,6 +45,7 @@ import {
 } from '../pendingValidation';
 import { assessContextSufficiency } from '../workflowPolicy';
 import { createImplementationContract } from '../implementationContract';
+import { WorkTracker } from '../workTracker';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { ContextLedger } from '../contextLedger';
 import { BrowserController } from '../browserController';
@@ -393,6 +394,7 @@ export async function runValidationPhase(
   const reasoned = proof.filter((item) => ctx.leftAsIs?.has(item.path)).map((item) => `${item.text}. The agent's reason: ${ctx.leftAsIs!.get(item.path)}`);
   // Supervisor reconciles every gate before confirmation — verified only when all pass.
   const verdict = new Supervisor().reconcile({
+    openRequirements: ctx.work?.blockers() ?? [],
     // Directories are not in the ledger, so a folder-only run already has ledgerSize 0 and is blocked (audit GM-8, not reproduced).
     ledgerSize: ctx.ledger.size,
     documentationOnly,
@@ -592,6 +594,11 @@ export async function resumeValidation(
     });
   };
 
+  // The requirement ledger of the interrupted run, so the verdict still sees what was left open (workTracker.ts).
+  const work = await WorkTracker.open(root, record.sessionId, createImplementationContract(
+    record.prompt,
+    await readPlanMarkdown(root, extractBuildPlanPath(record.prompt)),
+  ));
   const ctx: CodeAgentContext = {
     root,
     runId,
@@ -602,10 +609,8 @@ export async function resumeValidation(
     emitRuntime,
     ledger: new Map<string, LedgerEntry>(),
     patchHistory: [],
-    implementationContract: createImplementationContract(
-      record.prompt,
-      await readPlanMarkdown(root, extractBuildPlanPath(record.prompt)),
-    ),
+    implementationContract: work.contract,
+    work,
     proposedFiles: new Set<string>(),
     proposedLedger: new Map(),
     editFailures: new Map(),

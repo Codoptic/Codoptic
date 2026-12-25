@@ -254,13 +254,14 @@ export function todoWrite(
   const written =
     ctx.todoBoard?.write(
       todos
-        .filter((item): item is { text: string; id?: string; done?: boolean } =>
+        .filter((item): item is { text: string; id?: string; done?: boolean; requirementId?: string } =>
           Boolean(item && typeof item === 'object' && 'text' in item),
         )
         .map((item) => ({
           id: typeof item.id === 'string' ? item.id : undefined,
           text: String(item.text),
           done: Boolean(item.done),
+          requirementId: typeof item.requirementId === 'string' ? item.requirementId : undefined,
         })),
     ) ?? [];
   for (const todo of written) {

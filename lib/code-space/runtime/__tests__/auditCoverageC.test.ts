@@ -78,6 +78,7 @@ const planSections = (validationBody: string) =>
     '## Implementation Milestones', 'One milestone.', '',
     '## New Implementations', 'None.', '',
     '## File-Level Change Plan', 'Change a.ts.', '',
+    '## Acceptance', '- a.ts holds the change.', '',
     '## Validation Plan', validationBody, '',
   ].join('\n');
 

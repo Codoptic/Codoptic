@@ -241,12 +241,13 @@ describe('goal requests and evidence', () => {
       .mockResolvedValueOnce(call('goal_checklist', { items: ['a.js has tests', 'b.js has tests'] }))
       .mockResolvedValueOnce(call('goal_verdict', { unmet: [2], reason: 'Only a.js is covered.' }));
     const result = await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'every module has tests', request: '', summary: 'All pass.', filesChanged: [], messages: [], projectFiles: ['a.js', 'b.js'] });
-    expect(result).toEqual({ met: false, reason: 'Only a.js is covered.\nNot shown yet:\n- b.js has tests' });
+    // The checklist is returned once, so the goal keeps it; the unmet item is named by its id, R2.
+    expect(result).toEqual({ met: false, reason: 'Only a.js is covered.\nNot shown yet:\n- R2. b.js has tests', checklist: ['a.js has tests', 'b.js has tests'] });
     const [list, judged] = mocked.mock.calls.map((args) => (args[1] as ChatMessage[])[1]!.content);
     expect(list).toContain('b.js');
     // The checklist is written before any evidence or claim is seen, so neither can shrink it.
     expect(list).not.toContain('All pass.');
-    expect(judged).toContain('2. b.js has tests');
+    expect(judged).toContain('R2. b.js has tests');
   });
 
   it('accepts a verdict sent as text', async () => {

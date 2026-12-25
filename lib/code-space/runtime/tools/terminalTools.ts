@@ -404,6 +404,7 @@ export async function runCommand(
       result.status === 'skipped' ||
       (result.status === 'failed' && isValidationLikeCommand(result.command, result.output)),
     command: result.command,
+    exitCode: result.timedOut || result.status === 'skipped' ? null : (result.exitCode ?? null),
     artifactId: artifact.artifactId,
   };
 }

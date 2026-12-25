@@ -32,6 +32,7 @@ const SECTIONS = [
   'Implementation Milestones',
   'New Implementations',
   'File-Level Change Plan',
+  'Acceptance',
   'Validation Plan',
 ];
 

@@ -1454,6 +1454,12 @@ export class CodeAgentLoop {
 
           // Missing success is not success: a completion must say so (GM-4).
           const success = call.input?.success === true;
+          // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
+          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success) ?? null);
+          if (completionWorkHold) {
+            toolResults.push({ toolCallId: call.id, isError: true, content: completionWorkHold });
+            continue;
+          }
           // The model's own task list is the obligation: a successful completion with items still open is held once, so the
           // run either finishes them or says why they were dropped (in place of a keyword check for "add tests" in the request).
           if (success && !ctx.isSubagent && !this.openTodosQuestioned && ctx.todoBoard?.hasOpenItems()) {
@@ -1531,7 +1537,10 @@ export class CodeAgentLoop {
             });
             continue;
           }
-          completion = { completed: true, success, summary: this.withRefusedNote(summary || (success ? 'Task completed.' : 'Task could not be completed.')), stopReason: 'completed' };
+          const baseSummary = summary || (success ? 'Task completed.' : 'Task could not be completed.');
+          const workNote = ctx.work?.summaryNote();
+          completion = { completed: true, success, summary: this.withRefusedNote(workNote ? `${baseSummary} ${workNote}` : baseSummary), stopReason: 'completed' };
+          ctx.work?.markCompleted();
           toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
           continue;
         }
@@ -1644,6 +1653,8 @@ export class CodeAgentLoop {
     const mutating = isMutatingTool(call.name);
     let result: ToolExecutionResult;
     let repeatBlocked = false;
+    // The bug-fix gate on a first source edit (workTracker.ts): held once, with the way on in the text.
+    let workHold: string | null = null;
     const hookDecision = await runPreToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input });
     if (hookDecision.block) {
       result = { content: hookDecision.reason || 'PreToolUse hook blocked this tool.', isError: true, recoverable: true };
@@ -1657,6 +1668,8 @@ export class CodeAgentLoop {
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
       result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
+    } else if ((workHold = ctx.work?.editHold(call.name, pathsOfCall(call.name, call.input)) ?? null) !== null) {
+      result = { content: workHold, isError: true, recoverable: true };
     } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
       result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
     } else {
@@ -1726,6 +1739,10 @@ export class CodeAgentLoop {
     }
     if (!repeatBlocked && result.isError && result.command && call.name !== 'run_validation_matrix' && isRecognisedCheckCommand(result.command)) (ctx.failedChecks ??= new Map()).set(result.command, result.content.slice(-2_000));
     // A blocked call did not run: recording its message would reset the streak it is blocking.
+    // What the run's requirement ledger records from this call: edits, commands and browser checks, as they happened.
+    if (!repeatBlocked && !hookDecision.block && !workHold && ctx.work?.observe(call.name, call.input, result, mutating ? pathsOfCall(call.name, call.input) : [])) {
+      void ctx.emit({ type: 'coverage_updated', contract: ctx.work.contract });
+    }
     const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
     if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
     const stuck = repeatGuard.stuck;
@@ -2043,6 +2060,7 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     autonomy === 'suggest_only'
       ? '5. Propose source edits and file creations with edit_file/create_files only — do not run run_command, terminal tools, or run_validation_matrix; validation happens after the user accepts patches.'
       : '5. After editing or creating files, run project validation with run_validation_matrix first (pass changedPaths when known); use run_command for targeted checks that the matrix does not cover.',
+    'Work ledger: for a bug fix, call declare_work first with the reproduction command, run it so it fails, then edit. A plan\'s Acceptance requirements are closed with mark_requirement, citing a passing command, a changed file or a browser check.',
     autonomy === 'suggest_only'
       ? '6. If a tool is blocked by autonomy policy, do not retry it; use read-only inspection tools and edit_file/create_files instead.'
       : '6. If validation fails, inspect the output, repair the smallest affected area, and re-run the relevant validation.',
