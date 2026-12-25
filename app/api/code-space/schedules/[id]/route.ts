@@ -2,6 +2,7 @@ import { refreshScheduler } from '@/lib/code-space/runtime/schedules/scheduler';
 import { SchedulePatchSchema, ScheduleInputSchema, findSchedule, inputFields, mutateSchedule, removeSchedule, toView } from '@/lib/code-space/runtime/schedules/store';
 import { nextOccurrence } from '@/lib/code-space/runtime/schedules/timing';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -14,14 +15,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return Response.json({ error: 'A schedule never stores an API key. Its runs use the key already set up on this Mac.' }, { status: 400 });
   }
   const patch = SchedulePatchSchema.safeParse(read.value);
-  if (!patch.success) return Response.json({ error: patch.error.issues[0]?.message ?? 'The change is not valid.' }, { status: 400 });
+  if (!patch.success) return Response.json({ error: requestProblem(patch.error) }, { status: 400 });
   const existing = await findSchedule(id);
   if (!existing) return Response.json({ error: 'That schedule does not exist. It may have been deleted.' }, { status: 404 });
   // goal: null clears the goal; an absent goal keeps the one there is.
   const { goal, ...changes } = patch.data;
   const goalChange = goal === null ? { goal: undefined } : goal === undefined ? {} : { goal };
   const merged = ScheduleInputSchema.safeParse({ ...inputFields(existing), ...changes, ...goalChange, projectRoot: existing.projectRoot, projectName: existing.projectName });
-  if (!merged.success) return Response.json({ error: merged.error.issues[0]?.message ?? 'The change is not valid.' }, { status: 400 });
+  if (!merged.success) return Response.json({ error: requestProblem(merged.error) }, { status: 400 });
   const now = Date.now();
   const timingChanged = JSON.stringify(merged.data.timing) !== JSON.stringify(existing.timing);
   const anchorAt = timingChanged ? now : existing.anchorAt;

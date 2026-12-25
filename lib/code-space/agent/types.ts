@@ -14,6 +14,9 @@ export interface AgentStatusEvent {
   createdAt: number;
 }
 
+/** Why a run was not started although nothing is wrong with it: the caller can wait and send it again. */
+export type RunRefusal = 'project_busy' | 'run_limit';
+
 export type AgentSSEEvent =
   /** `newMessage` starts a new assistant message (one per model turn) instead of extending the current one. */
   | { type: 'text_delta'; delta: string; newMessage?: boolean }
@@ -51,7 +54,7 @@ export type AgentSSEEvent =
   | { type: 'integration_review'; findings: Array<{ path: string; kind: string; message: string }> }
   | { type: 'supervisor_verdict'; status: 'verified' | 'needs_review'; blockers: string[] }
   | { type: 'agent_done'; summary: string; filesChanged: string[] }
-  | { type: 'agent_error'; message: string; recoverable: boolean }
+  | { type: 'agent_error'; message: string; recoverable: boolean; refusal?: RunRefusal }
   | { type: 'tool_budget_warning'; used: number; max: number };
 
 export type AgentMessage =

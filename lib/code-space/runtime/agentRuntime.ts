@@ -271,6 +271,7 @@ export class AgentRuntime implements RuntimeHost {
         type: 'agent_error',
         message: `${RUN_LIMIT_MESSAGE_PREFIX} (${slot.active} of ${slot.limit}). Wait for one to finish, or raise CODE_SPACE_MAX_ACTIVE_RUNS. ${describeActiveRuns()}`.trim(),
         recoverable: true,
+        refusal: 'run_limit',
       });
       return;
     }
@@ -283,6 +284,7 @@ export class AgentRuntime implements RuntimeHost {
         type: 'agent_error',
         message: error instanceof Error ? error.message : String(error),
         recoverable: true,
+        refusal: 'project_busy',
       });
       return;
     }

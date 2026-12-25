@@ -5,6 +5,7 @@ import { ScheduleInputSchema, addSchedule, listAllSchedules, toView } from '@/li
 import { nextOccurrence } from '@/lib/code-space/runtime/schedules/timing';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
     return Response.json({ error: 'A schedule never stores an API key. Its runs use the key already set up on this Mac.' }, { status: 400 });
   }
   const parsed = ScheduleInputSchema.safeParse(read.value);
-  if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? 'The schedule is not valid.' }, { status: 400 });
+  if (!parsed.success) return Response.json({ error: requestProblem(parsed.error) }, { status: 400 });
   const guarded = guardPath(parsed.data.projectRoot);
   const isFolder = guarded.ok && (await fs.stat(guarded.resolved).then((info) => info.isDirectory(), () => false));
   if (!guarded.ok || !isFolder) return Response.json({ error: 'Pick a project that is open in Code Space.' }, { status: 400 });

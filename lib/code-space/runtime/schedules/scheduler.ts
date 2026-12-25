@@ -20,11 +20,17 @@ export const CATCH_UP_MS = 24 * 60 * 60_000;
 const MAX_SLEEP_MS = 24 * 60 * 60_000;
 const MESSAGE_CHARS = 2_000;
 
+/** How a scheduled run ended. `stopped`: a person stopped it, which is neither a finish nor a failure. */
+export interface ScheduledRunEnd {
+  error?: string;
+  stopped?: boolean;
+}
+
 export interface SchedulerDeps {
   now: () => number;
   fingerprint: (projectRoot: string) => Promise<string>;
   /** Starts one run as a person would, and reports its run id when the run is created. Resolves when the run ends. */
-  startRun: (record: ScheduleRecord, onRunCreated: (runId: string) => void) => Promise<{ error?: string }>;
+  startRun: (record: ScheduleRecord, onRunCreated: (runId: string) => void) => Promise<ScheduledRunEnd>;
 }
 
 export const defaultDeps: SchedulerDeps = {
@@ -140,7 +146,7 @@ function launch(record: ScheduleRecord, owner: string, deps: SchedulerDeps): voi
   const { projectRoot: root, id } = record;
   let created: Promise<unknown> = Promise.resolve();
   const work = (async () => {
-    let result: { error?: string };
+    let result: ScheduledRunEnd;
     try {
       result = await deps.startRun(record, (runId) => {
         created = created.then(() =>
@@ -160,8 +166,8 @@ function launch(record: ScheduleRecord, owner: string, deps: SchedulerDeps): voi
       delete current.activeOwner;
       delete current.activeRunId;
       delete current.activeSince;
-      current.lastResult = result.error ? 'failed' : 'finished';
-      current.lastMessage = result.error ? clip(result.error) : undefined;
+      current.lastResult = result.stopped ? 'stopped' : result.error ? 'failed' : 'finished';
+      current.lastMessage = result.error && !result.stopped ? clip(result.error) : undefined;
     });
   })()
     .catch((error: unknown) => console.error('[schedule] run bookkeeping failed', error instanceof Error ? error.message : error))
@@ -239,12 +245,13 @@ export async function waitForRuns(): Promise<void> {
  * Starts a scheduled run the same way a person's run starts on the server: no browser, no API key in the request (the
  * server's own key settings supply it), and the same autonomy ceiling. Resolves when the run ends.
  */
-export async function startScheduledRun(record: ScheduleRecord, onRunCreated: (runId: string) => void): Promise<{ error?: string }> {
-  const [{ AgentRuntime }, { AgentRuntimeRequestSchema }, { trackRun, untrackRun }, { clampAutonomy }] = await Promise.all([
+export async function startScheduledRun(record: ScheduleRecord, onRunCreated: (runId: string) => void): Promise<ScheduledRunEnd> {
+  const [{ AgentRuntime }, { AgentRuntimeRequestSchema }, { trackRun, untrackRun }, { clampAutonomy }, { readRunRecord }] = await Promise.all([
     import('@/lib/code-space/runtime/agentRuntime'),
     import('@/lib/code-space/runtime/run/schemas'),
     import('@/lib/code-space/runtime/runClients'),
     import('@/lib/code-space/runtime/autonomyCeiling'),
+    import('@/lib/code-space/runtime/runIndex'),
   ]);
   const request = AgentRuntimeRequestSchema.parse({
     sessionId: `schedule-${record.id}-${Date.now()}`,
@@ -276,5 +283,7 @@ export async function startScheduledRun(record: ScheduleRecord, onRunCreated: (r
   } finally {
     if (runId) untrackRun(runId);
   }
-  return error ? { error: clip(error) } : {};
+  // The run's own record says whether a person stopped it; the events do not differ from a quiet finish.
+  const ended = runId ? await readRunRecord(runId, () => false) : null;
+  return { ...(error ? { error: clip(error) } : {}), ...(ended?.state === 'stopped' ? { stopped: true } : {}) };
 }

@@ -15,7 +15,7 @@ import { TimingSchema, type Timing } from './timing';
  * a run takes its key from the server's settings when it starts.
  */
 
-export const RUN_RESULTS = ['running', 'finished', 'failed', 'skipped', 'missed', 'unchanged'] as const;
+export const RUN_RESULTS = ['running', 'finished', 'stopped', 'failed', 'skipped', 'missed', 'unchanged'] as const;
 export type ScheduleResult = (typeof RUN_RESULTS)[number];
 
 export const MAX_NAME = 120;
@@ -23,20 +23,32 @@ export const MAX_PROMPT = 100_000;
 
 const GoalSchema = z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(168).optional() }).strict();
 
-const InputShape = {
+/** The fields without their defaults. An edit uses these: a default filled in for a field that was not sent is a change nobody asked for. */
+const Fields = {
   projectRoot: z.string().min(1).max(4_096),
   projectName: z.string().trim().min(1).max(200),
   name: z.string().trim().min(1).max(MAX_NAME),
   prompt: z.string().trim().min(1).max(MAX_PROMPT),
-  mode: z.enum(['ask', 'plan', 'code']).default('code'),
-  autonomy: AutonomyLevelSchema.default('auto_safe_tools'),
-  providerId: ProviderIdSchema.default('freerouter'),
-  model: z.string().trim().max(200).default(''),
+  mode: z.enum(['ask', 'plan', 'code']),
+  autonomy: AutonomyLevelSchema,
+  providerId: ProviderIdSchema,
+  model: z.string().trim().max(200),
   goal: GoalSchema.optional(),
   timing: TimingSchema,
-  onlyWhenChanged: z.boolean().default(false),
-  catchUp: z.boolean().default(false),
-  enabled: z.boolean().default(true),
+  onlyWhenChanged: z.boolean(),
+  catchUp: z.boolean(),
+  enabled: z.boolean(),
+};
+
+const InputShape = {
+  ...Fields,
+  mode: Fields.mode.default('code'),
+  autonomy: Fields.autonomy.default('auto_safe_tools'),
+  providerId: Fields.providerId.default('freerouter'),
+  model: Fields.model.default(''),
+  onlyWhenChanged: Fields.onlyWhenChanged.default(false),
+  catchUp: Fields.catchUp.default(false),
+  enabled: Fields.enabled.default(true),
 };
 
 /** What a person sends to make a schedule. Strict: an apiKey or endpoint field is refused, never stored. */
@@ -46,7 +58,7 @@ export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;
 /** What a person may change after a schedule is made. The project is fixed. */
 /** An edit may send goal: null to clear the goal, which a plain optional field cannot do over JSON. */
 export const SchedulePatchSchema = z
-  .object(InputShape)
+  .object(Fields)
   .omit({ projectRoot: true, projectName: true, goal: true })
   .partial()
   .extend({ goal: GoalSchema.nullable().optional() })

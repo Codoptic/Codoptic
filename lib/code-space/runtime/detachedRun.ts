@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import type { AgentSSEEvent, RunRefusal } from '@/lib/code-space/agent/types';
 import { redactSecretText } from '@/lib/security/secrets';
 
 /**
@@ -17,7 +17,7 @@ export interface DetachedRunInput {
   goal?: { condition: string; maxHours?: number };
 }
 
-export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string };
+export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal };
 
 const MESSAGE_CHARS = 500;
 
@@ -55,7 +55,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
           trackRun(runId, { projectName: input.projectName, headless: false });
           settle({ ok: true, runId });
         } else if (event.type === 'agent_error') {
-          settle({ ok: false, error: redactSecretText(event.message).slice(0, MESSAGE_CHARS) });
+          settle({ ok: false, error: redactSecretText(event.message).slice(0, MESSAGE_CHARS), ...(event.refusal ? { refusal: event.refusal } : {}) });
         }
       };
       try {

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
+import { requestProblem } from '@/lib/security/requestProblem';
 
 export const runtime = 'nodejs';
 
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
   const parsed = StartBody.safeParse(read.value);
-  if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? 'The run is not valid.' }, { status: 400 });
+  if (!parsed.success) return Response.json({ error: requestProblem(parsed.error) }, { status: 400 });
 
   const guarded = guardPath(parsed.data.projectRoot);
   const isFolder = guarded.ok && (await fs.stat(guarded.resolved).then((info) => info.isDirectory(), () => false));
@@ -48,6 +49,7 @@ export async function POST(req: Request) {
     mode: parsed.data.mode,
     goal: parsed.data.goal,
   });
-  if (!started.ok) return Response.json({ error: started.error }, { status: 500 });
+  // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it.
+  if (!started.ok) return Response.json({ error: started.error }, { status: started.refusal === 'project_busy' ? 409 : started.refusal === 'run_limit' ? 429 : 500 });
   return Response.json({ runId: started.runId }, { status: 201 });
 }

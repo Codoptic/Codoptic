@@ -56,6 +56,13 @@ describe('the schedules routes', () => {
     expect(JSON.stringify(listed)).not.toMatch(/apiKey/);
   });
 
+  it('changes only what an edit sends: renaming a paused schedule leaves it paused, in its mode', async () => {
+    const kept = { mode: 'ask', autonomy: 'suggest_only', model: 'some/model', onlyWhenChanged: true, catchUp: true, enabled: false };
+    const { schedule } = (await (await POST(body({ ...valid(), ...kept }))).json()) as { schedule: { id: string } };
+    const response = await PATCH(patch(schedule.id, { name: 'Renamed' }), ctx(schedule.id));
+    expect(((await response.json()) as { schedule: unknown }).schedule).toMatchObject({ ...kept, name: 'Renamed', nextRunAt: null });
+  });
+
   it('refuses an API key, and stores none', async () => {
     const response = await POST(body({ ...valid(), apiKey: 'sk-live-should-not-be-stored-123456' }));
     expect(response.status).toBe(400);

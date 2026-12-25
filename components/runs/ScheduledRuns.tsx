@@ -30,6 +30,7 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 const RESULT_WORDS: Record<NonNullable<ScheduleView['lastResult']>, string> = {
   running: 'Running now',
   finished: 'Last run finished',
+  stopped: 'Last run was stopped',
   failed: 'Last run failed',
   skipped: 'Skipped',
   missed: 'Missed',

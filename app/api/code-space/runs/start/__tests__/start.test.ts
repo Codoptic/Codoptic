@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/code-space/runs/start/route';
 
-type Start = { ok: boolean; runId?: string; error?: string };
+type Start = { ok: boolean; runId?: string; error?: string; refusal?: string };
 const started = vi.fn(async (_input: unknown): Promise<Start> => ({ ok: true, runId: 'run:1:abc' }));
 vi.mock('@/lib/code-space/runtime/detachedRun', () => ({ startDetachedRun: (input: unknown) => started(input) }));
 
@@ -63,6 +63,13 @@ describe('POST /api/code-space/runs/start', () => {
     expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 500 } })).status).toBe(400);
     expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 2 } })).status).toBe(201);
     expect(started).toHaveBeenLastCalledWith(expect.objectContaining({ goal: { condition: 'tests pass', maxHours: 2 } }));
+  });
+
+  it('answers 409 when the project is busy and 429 at the run limit, so a caller knows to wait', async () => {
+    for (const [refusal, status] of [['project_busy', 409], ['run_limit', 429]] as const) {
+      started.mockResolvedValueOnce({ ok: false, error: 'Busy.', refusal });
+      expect((await post(valid())).status).toBe(status);
+    }
   });
 
   it('says so, without a path, when the run cannot be started', async () => {

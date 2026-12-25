@@ -14,7 +14,7 @@ const PROJECT = '/tmp/codoptic-schedule-project';
 let stateDir = '';
 let clock = NOW;
 let started: Array<{ id: string }> = [];
-let startResult: () => Promise<{ error?: string }> = async () => ({});
+let startResult: () => Promise<{ error?: string; stopped?: boolean }> = async () => ({});
 let fingerprintValue = 'fp-1';
 
 const deps = (): SchedulerDeps => ({
@@ -115,6 +115,14 @@ describe('the scheduler fires a due schedule', () => {
     const after = await current(record.id);
     expect(after.lastResult).toBe('failed');
     expect(after.lastMessage).toBe('The model could not be reached.');
+  });
+
+  it('records a run a person stopped as stopped, not finished', async () => {
+    const record = await schedule();
+    startResult = async () => ({ stopped: true });
+    await tick(deps());
+    await waitForRuns();
+    expect((await current(record.id)).lastResult).toBe('stopped');
   });
 
   it('records a run that throws as failed and still clears its claim', async () => {
