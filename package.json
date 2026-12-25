@@ -24,6 +24,7 @@
     "codoptic": "node bin/codoptic.mjs",
     "eval:agent": "tsx scripts/agent-eval/run.ts",
     "probe:live": "tsx --tsconfig tsconfig.json scripts/live/freerouter-probe.ts",
+    "doctor": "tsx --tsconfig tsconfig.json scripts/doctor.ts",
     "check:cycles": "madge --circular --extensions ts,tsx --ts-config tsconfig.json lib app components"
   },
   "dependencies": {

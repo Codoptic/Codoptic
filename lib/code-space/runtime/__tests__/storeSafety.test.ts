@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { JsonCodeSpaceStore, type CodeSpaceServerData } from '../serverStore';
+import { JsonCodeSpaceStore, LegacyJsonCodeSpaceStore, type CodeSpaceServerData } from '../serverStore';
 import { JsonlEventStore } from '../eventStore';
 
 // Long-horizon audit, group B (F3, F4, F5): one failed write must not block the next one; a torn event line
@@ -33,9 +33,10 @@ describe('server store', () => {
     expect(todos.map((item) => item.id)).toEqual(['after-failure']);
   });
 
+  // The JSON generations belong to the fallback store, which the SQLite store uses only when the one-time copy fails.
   it('falls back to the last good generation when the store file is corrupt, and keeps the bad bytes (F5)', async () => {
     const file = path.join(dir, 'store.json');
-    const store = new JsonCodeSpaceStore(file);
+    const store = new LegacyJsonCodeSpaceStore(file);
     await store.update((data) => { data.todos.push(todo('good-1')); });
     await store.update((data) => { data.todos.push(todo('good-2')); });
     await writeFile(file, '{"todos": [{"id": "tor', 'utf8');
@@ -50,7 +51,7 @@ describe('server store', () => {
   it('fails loudly when neither generation can be read', async () => {
     const file = path.join(dir, 'store.json');
     await writeFile(file, '{bad', 'utf8');
-    const store = new JsonCodeSpaceStore(file);
+    const store = new LegacyJsonCodeSpaceStore(file);
     await expect(store.read()).rejects.toThrow(/unreadable/);
   });
 
