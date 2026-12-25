@@ -77,6 +77,18 @@ describe.runIf(process.platform === 'darwin')('the agent in other Mac apps', () 
     expect(did()).toEqual(['type', 'key']);
   });
 
+  it('tries once more when an app was slow to come forward, and never repeats anything else', async () => {
+    await answered({ action: 'press', app: 'Notes', ref: 'm1' }, 'approved');
+    sent = [];
+    fail = new BrowserError('behind', 'That app could not be brought to the front, so nothing was done.');
+    expect((await use({ action: 'key', app: 'Notes', key: 'cmd+w' })).content).toContain('could not be brought to the front');
+    expect(did()).toEqual(['key', 'key']);
+    sent = [];
+    fail = new BrowserError('failed', 'It did not work.');
+    await use({ action: 'key', app: 'Notes', key: 'cmd+w' });
+    expect(did()).toEqual(['key']);
+  });
+
   it('does nothing when declined, and another conversation has to ask for itself', async () => {
     expect((await answered({ action: 'menu', app: 'Notes', path: 'File > New Note' }, 'rejected')).refused).toBe('rejected');
     expect(did()).toEqual([]);

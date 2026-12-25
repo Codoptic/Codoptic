@@ -200,6 +200,31 @@ func waitForPerson() throws {
 }
 var stopped = false
 
+/// macOS gives the front app alone its shortcuts and its window's commands: behind another app, Close is greyed out and cmd+W is dropped.
+/// So for those the app comes forward for a moment, and the one the person was in comes back after it.
+func inFront<T>(_ app: NSRunningApplication, _ act: () throws -> T) throws -> T {
+  let before = NSWorkspace.shared.frontmostApplication
+  guard before?.processIdentifier != app.processIdentifier else { return try act() }
+  try bringForward(app)
+  defer {
+    Thread.sleep(forTimeInterval: 0.35)
+    // Only when it is still in front: the person may have gone somewhere else by now.
+    if !stopped, let before, !before.isTerminated, isInFront(app) {
+      AXUIElementSetAttributeValue(AXUIElementCreateApplication(before.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
+  }
+  return try act()
+}
+func isInFront(_ app: NSRunningApplication) -> Bool { flag(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute) == true }
+func bringForward(_ app: NSRunningApplication) throws {
+  app.activate()
+  if !isInFront(app) { AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+  for _ in 0..<20 where !isInFront(app) { Thread.sleep(forTimeInterval: 0.1) }
+  if stopped { throw fault("stopped", "The person stopped the agent.") }
+  guard isInFront(app) else { throw fault("behind", "That app could not be brought to the front, so nothing was done.") }
+  Thread.sleep(forTimeInterval: 0.3)
+}
+
 func focusedIsSecret(_ top: AXUIElement) -> Bool { IsSecureEventInputEnabled() || (element(top, kAXFocusedUIElementAttribute).map(isSecret) ?? false) }
 
 func press(_ ref: String, _ id: String) throws -> [String: Any] {
@@ -221,14 +246,20 @@ func press(_ ref: String, _ id: String) throws -> [String: Any] {
 
 func click(_ point: CGPoint, _ id: String, twice: Bool = false) throws {
   let app = try running(id), top = try root(app)
-  app.activate()
-  Thread.sleep(forTimeInterval: 0.25)
+  try bringForward(app)
   try refuseInFileBox(top)
   if stopped { throw fault("stopped", "The person stopped the agent.") }
   // Only this app gets the click: whatever is at that point must belong to it.
   var hit: AXUIElement?
   var pid: pid_t = 0
-  guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit, AXUIElementGetPid(hit, &pid) == .success, pid == app.processIdentifier else {
+  // Its window can be on another desktop, and sliding there takes a moment.
+  for _ in 0..<12 {
+    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit { AXUIElementGetPid(hit, &pid) }
+    if pid == app.processIdentifier || stopped { break }
+    Thread.sleep(forTimeInterval: 0.1)
+  }
+  if stopped { throw fault("stopped", "The person stopped the agent.") }
+  guard pid == app.processIdentifier else {
     throw fault("covered", "Another app is in front at that point, so nothing was clicked.")
   }
   let back = CGEvent(source: nil)?.location
@@ -262,7 +293,13 @@ func type(_ ref: String, _ id: String, _ words: String, _ replace: Bool?) throws
   Thread.sleep(forTimeInterval: 0.15)
   guard flag(e, kAXFocusedAttribute) == true else { throw fault("noFocus", "That field does not take text this way. Press it first, then type again.") }
   if focusedIsSecret(top) { throw fault("secret", "A password field is active. Only the person may type there.") }
-  if whole { try send(key: kVK_ANSI_A, flags: .maskCommand, to: app.processIdentifier) }
+  if whole {
+    // Selected first, or the words would be added to what is there. cmd+A reaches only the front app.
+    var all = CFRange(location: 0, length: text(e, kAXValueAttribute).utf16.count)
+    if all.length > 0, AXValueCreate(.cfRange, &all).map({ AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, $0) }) != .success {
+      try inFront(app) { try send(key: kVK_ANSI_A, flags: .maskCommand, to: app.processIdentifier) }
+    }
+  }
   let source = CGEventSource(stateID: .privateState)
   if words.isEmpty { try send(key: kVK_Delete, flags: [], to: app.processIdentifier) }
   var units = Array(words.utf16)[...]
@@ -317,7 +354,15 @@ func key(_ combo: String, _ id: String) throws -> [String: Any] {
   if focusedIsSecret(top) { throw fault("secret", "A password field is active. Only the person may use it.") }
   if last != "escape" { try refuseInFileBox(top) }
   try waitForPerson()
-  try send(key: code, flags: flags, to: app.processIdentifier)
+  if flags.isSubset(of: .maskShift) { try send(key: code, flags: flags, to: app.processIdentifier) }
+  else {
+    try inFront(app) {
+      // Coming forward can put the cursor somewhere else.
+      if focusedIsSecret(top) { throw fault("secret", "A password field is active. Only the person may use it.") }
+      if last != "escape" { try refuseInFileBox(top) }
+      try send(key: code, flags: flags, to: app.processIdentifier)
+    }
+  }
   return ["how": "key"]
 }
 
@@ -337,10 +382,13 @@ func menu(_ path: String, _ id: String) throws -> [String: Any] {
     if i == steps.count - 1 {
       let inside = elements(item, kAXChildrenAttribute).flatMap { elements($0, kAXChildrenAttribute) }
       if !inside.isEmpty { throw fault("noItem", "\"\(step)\" is a menu. Its choices are: \(inside.map { text($0, kAXTitleAttribute) }.filter { !$0.isEmpty }.joined(separator: " | "))") }
-      if flag(item, kAXEnabledAttribute) == false { throw fault("disabled", "\"\(step)\" is switched off right now.") }
       try waitForPerson()
-      let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-      guard result == .success || result == .cannotComplete else { throw fault("failed", "The menu item could not be used.") }
+      func choose() throws {
+        if flag(item, kAXEnabledAttribute) == false { throw fault("disabled", "\"\(step)\" is switched off right now.") }
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        guard result == .success || result == .cannotComplete else { throw fault("failed", "The menu item could not be used.") }
+      }
+      if flag(item, kAXEnabledAttribute) == false { try inFront(app, choose) } else { try choose() }
       return ["how": "menu"]
     }
     level = elements(item, kAXChildrenAttribute).flatMap { elements($0, kAXChildrenAttribute) }
@@ -361,10 +409,14 @@ func scroll(_ id: String, _ amount: Int) throws -> [String: Any] {
 func shot(_ id: String) async throws -> [String: Any] {
   guard CGPreflightScreenCaptureAccess() else { throw fault("notAllowed", "macOS has not allowed the Codoptic app to take pictures of windows. The person can allow it in Codoptic's Settings, Mac apps. Reading the app as text works without it.") }
   let app = try running(id)
-  let title = (try? root(app)).flatMap { element($0, kAXFocusedWindowAttribute) }.map { text($0, kAXTitleAttribute) } ?? ""
-  let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+  let top = try? root(app)
+  let asked = top.flatMap { element($0, kAXFocusedWindowAttribute) ?? element($0, kAXMainWindowAttribute) ?? elements($0, kAXWindowsAttribute).first }
+  let title = asked.map { text($0, kAXTitleAttribute) } ?? "", place = asked.flatMap(frame)
+  // Windows on another desktop too. Apps also keep windows nobody sees, so one that is not on screen must be the window the app names.
+  let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+  func same(_ w: SCWindow) -> Bool { place.map { abs($0.minX - w.frame.minX) < 3 && abs($0.minY - w.frame.minY) < 3 && abs($0.width - w.frame.width) < 3 && abs($0.height - w.frame.height) < 3 } ?? false }
   let mine = content.windows.filter { $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 && $0.frame.width > 60 && $0.frame.height > 60 }
-  guard let window = mine.first(where: { clean($0.title ?? "") == title }) ?? mine.first else { throw fault("noWindow", "That app has no window on screen.") }
+  guard let window = mine.first(where: same) ?? mine.first(where: { !title.isEmpty && clean($0.title ?? "") == title }) ?? mine.first(where: \.isOnScreen) else { throw fault("noWindow", "That app has no window open to take a picture of. If it is minimised, only the person can bring it back.") }
   let scale = min(1, 1280 / window.frame.width)
   let config = SCStreamConfiguration()
   config.width = Int(window.frame.width * scale)

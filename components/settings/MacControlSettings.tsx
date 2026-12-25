@@ -76,7 +76,7 @@ export function MacControlSettings() {
       )}
       <ul className="list-disc space-y-1 pl-5 text-[13px] leading-5 text-ink-300">
         <li>Press <strong>Esc twice</strong>, or use the arrow icon in the menu bar, to stop it at once. It then has to ask again.</li>
-        <li>It waits while you are using the mouse or keyboard.</li>
+        <li>It waits while you are using the mouse or keyboard. For shortcuts, clicks and some menus the app it uses comes to the front for a moment.</li>
         <li>It can never use password managers, banking and wallet apps, terminals, code editors or System Settings. For browsers, see Browsers.</li>
         <li>What it sees in an app goes to your model provider.</li>
       </ul>

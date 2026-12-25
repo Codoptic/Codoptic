@@ -101,7 +101,12 @@ export async function computer(host: ToolHost, call: ToolCall, ctx: CodeAgentCon
     if (action === 'click') Object.assign(params, { x: Number(input.x), y: Number(input.y), twice: input.twice === true });
     if ((action === 'press' || action === 'type') && !ref) return refuse(`${action} needs ref, such as m5, from the last read.`);
     const before = seenBy(ctx).get(app.id) ?? [];
-    await rpc.send(action === 'click' ? 'point' : action, params, ctx.signal);
+    const act = () => rpc.send(action === 'click' ? 'point' : action, params, ctx.signal);
+    // Now and then macOS is slow to bring an app forward the first time. Nothing was done then, so it is safe to try once more.
+    await act().catch((error: unknown) => {
+      if (error instanceof BrowserError && error.code === 'behind') return act();
+      throw error;
+    });
     const view = await readSettled(rpc, app.id, ctx.signal);
     const difference = before.length ? changes(before, plain(view.lines)) : '';
     seenBy(ctx).set(app.id, plain(view.lines));

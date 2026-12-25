@@ -53,12 +53,24 @@ async function main(): Promise<void> {
       check('will not use the Services menu', out.includes('may not be used'), out);
       out = await say({ action: 'key', ...T, key: 'cmd+shift+boom' });
       check('refuses an unknown key', out.includes('Keys:'), out);
+      out = await say({ action: 'type', ...T, ref: /\[(m\d+)\] text area/.exec(out.includes('text area') ? out : await say({ action: 'read', ...T }))?.[1], text: 'Hello from Codoptic, again.', replace: true });
+      check('replaces a document when asked to', /= "Hello from Codoptic, again\."/.test(out), out);
       const shot = await use({ action: 'screenshot', ...T });
       check('takes a picture, or says what to allow', (shot.images?.length ?? 0) === 1 || shot.content.includes('Settings, Mac apps'), shot.content);
       out = await say({ action: 'key', ...T, key: 'cmd+w' });
       const drop = /\[(m\d+)\] button "(?:Delete|Don.t Save)"/.exec(out)?.[1];
       check('keys reach the app, and its dialog is read', Boolean(drop), out);
-      if (drop) check('presses a button in a dialog', !(await say({ action: 'press', ...T, ref: drop })).includes('Hello from Codoptic'));
+      if (drop) check('presses a button in a dialog', !(await say({ action: 'press', ...T, ref: drop })).includes('Hello from Codoptic, again'));
+      // Test documents an earlier run left open, closed through the menu, which macOS greys out for an app in the background.
+      for (let i = 0; i < 4; i += 1) {
+        out = await say({ action: 'read', ...T });
+        if (!/text area[^\n]*Hello from Codoptic/.test(out)) break;
+        out = await say({ action: 'menu', ...T, path: 'File > Close' });
+        const discard = /\[(m\d+)\] button "(?:Delete|Don.t Save)"/.exec(out)?.[1];
+        check('closes a document through the menu', Boolean(discard), out);
+        if (!discard) break;
+        await say({ action: 'press', ...T, ref: discard });
+      }
     }
   } finally {
     if (dir) await setMacControl(false);
