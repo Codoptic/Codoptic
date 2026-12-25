@@ -281,7 +281,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
         </p>
       )}
       <div className="grid gap-3 md:grid-cols-2">
-        <Field label={`Model (${providerId}). The key comes from Settings, never from this form`}>
+        <Field label={`Model (${providerId}). The key comes from .env.local, never from this form`}>
           <input className={field} value={draft.model} placeholder="Leave empty for the provider's default" onChange={(e) => set('model', e.target.value)} />
         </Field>
         <Field label="When">
