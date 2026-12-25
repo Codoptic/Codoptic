@@ -28,6 +28,10 @@ export interface Located {
   near?: string;
   dropdown?: boolean;
   file: boolean;
+  /** Pressing it hands in a form. Missing from an extension older than 1.1. */
+  submits?: boolean;
+  /** It belongs to a search, so Enter there finds things and sends nothing. */
+  search?: boolean;
   covered: string | null;
   x: number;
   y: number;

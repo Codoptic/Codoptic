@@ -10,7 +10,13 @@ import { processShared } from '@/lib/processShared';
 /** Runs that have used a browser and are still going. The last one to end takes the browser's "being controlled" bar away. */
 const users = processShared('browserBridge.users', () => new Set<string>());
 export const usesBrowser = (runId: string) => void users.add(runId);
+/** Sites the person let a run click and type on without asking each time. Gone when the run ends. */
+const allowedSites = processShared('browserBridge.allowedSites', () => new Map<string, Set<string>>());
+export const allowSite = (runId: string, site: string) => void allowedSites.set(runId, (allowedSites.get(runId) ?? new Set()).add(site));
+export const siteAllowed = (runId: string, site: string): boolean => allowedSites.get(runId)?.has(site) ?? false;
+
 export function browserRunEnded(runId: string): void {
+  allowedSites.delete(runId);
   if (users.delete(runId) && users.size === 0) void restBrowsers();
 }
 

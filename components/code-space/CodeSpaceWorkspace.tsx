@@ -560,6 +560,7 @@ export function CodeSpaceWorkspace() {
       onChangeMode: (mode) => handleAgentModeChange(mode),
       onStopRun: () => void agentRun.handleCancelRun(),
       onOpenModelSettings: () => setProviderConfigOpen(true),
+      onCompareModels: () => window.location.assign('/runs#comparisons'),
       onImportSetup: () => setImportSetupOpen(true),
       onOpenFile: (filePath) => {
         if (activeProject) void editor.openFile(activeProject, filePath);

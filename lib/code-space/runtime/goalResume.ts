@@ -3,7 +3,7 @@ import { AgentRuntime } from './agentRuntime';
 import { takeLostJobsReport } from './backgroundJobs';
 import { closeRunTime, goalTimeLeft, listGoals, updateOwnRecord, type GoalRecord } from './goalStore';
 import { isPaused } from './pauseSwitch';
-import { listRestoredApprovals } from './pendingToolApproval';
+import { listRestoredApprovals, type ParkedToolCall } from './pendingToolApproval';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { resolveProviderCredentials } from './run/shared';
 import { savedProposals } from './savedProposals';
@@ -18,18 +18,18 @@ const RESUME_MESSAGE =
 
 /**
  * Starts the Code-mode runs a stopped server left unfinished: goals, and ordinary runs. Each runs again in its own
- * conversation, with no page needed. A run a person stopped, or one waiting on a person, is not started again. Pause all
+ * conversation, with no page needed. One that was waiting for an approval starts again too, and asks again: its question went
+ * with the old process, so nobody could answer it. A run a person stopped, or one that asked in words, is not started. Pause all
  * holds every restart until it is turned off. Returns the sessions it started.
  */
-export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord) => Promise<void> = runGoalAgain): Promise<string[]> {
+export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord, unanswered: ParkedToolCall[]) => Promise<void> = runGoalAgain): Promise<string[]> {
   if (isPaused()) return [];
   const started: string[] = [];
   for (const goal of await listGoals()) {
     if (goal.status !== 'active' || goal.updatedAt >= startedBefore) continue;
     // A run this process is still driving was not cut off; that happens when the switch is turned off after a pause.
     if (goal.runId && isRunLive(goal.runId)) continue;
-    // A run that stopped while a tool waited for an approval is waiting on the person, not on the server.
-    const waitingOnApproval = Boolean(goal.runId) && listRestoredApprovals().some((call) => call.runId === goal.runId);
+    const unanswered = goal.runId ? listRestoredApprovals().filter((call) => call.runId === goal.runId) : [];
     const next = await updateOwnRecord(goal, (record) => {
       // The last mark is the last time it was known to be working; the time the server was down is not counted.
       closeRunTime(record, record.updatedAt);
@@ -38,10 +38,8 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord)
         record.note = record.kind === 'run'
           ? 'This run used up its working time, so it was not started again.'
           : 'The time you allowed is used up. What was done is kept; set the goal again to go on.';
-      } else if (waitingOnApproval) {
-        record.status = 'waiting';
-        record.note = 'The server stopped while a tool was waiting for your approval. Answer it to go on.';
-      } else {
+      } else if (!unanswered.length) {
+        // Waiting for an answer is not a failure to get anywhere, however often the Mac is shut down meanwhile.
         record.restartsWithoutProgress += 1;
         if (record.restartsWithoutProgress > MAX_RESTARTS_WITHOUT_PROGRESS) {
           record.status = 'waiting';
@@ -59,7 +57,7 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord)
       continue;
     }
     started.push(goal.sessionId);
-    void run(next).catch((error: unknown) => {
+    void run(next, unanswered).catch((error: unknown) => {
       console.error('[goal] could not start again', error instanceof Error ? error.message : error);
       void updateOwnRecord(next, (record) => {
         if (record.status !== 'active') return;
@@ -83,12 +81,13 @@ async function canRunWithoutKey(goal: GoalRecord): Promise<boolean> {
   return Boolean(credentials.apiKey);
 }
 
-async function runGoalAgain(goal: GoalRecord): Promise<void> {
+async function runGoalAgain(goal: GoalRecord, unanswered: ParkedToolCall[] = []): Promise<void> {
   // Background jobs the restart lost are said to the model once, with the output they had written before it.
   const lost = takeLostJobsReport();
   const proposed = goal.runId && goal.request.autonomy === 'suggest_only' ? (await savedProposals(goal.runId, goal.projectRoot)).map((item) => item.filePath) : [];
   const waiting = proposed.length ? `Changes you proposed before the stop still wait for the person to accept them: ${proposed.join(', ')}. They are not on disk; reading one shows your proposed text. Do not propose them again.` : '';
-  const message = [RESUME_MESSAGE, waiting, lost].filter(Boolean).join('\n\n');
+  const asked = unanswered.length ? `The person had not answered your request to use ${[...new Set(unanswered.map((call) => call.name))].join(' and ')}, so that was not done and nobody declined it. Make the same call again and they will be asked again.` : '';
+  const message = [RESUME_MESSAGE, asked, waiting, lost].filter(Boolean).join('\n\n');
   let runId: string | null = null;
   let refused: string | null = null;
   const emit = (event: AgentSSEEvent) => {

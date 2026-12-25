@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Check, CheckCheck, ChevronDown, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, Settings2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { Button, IconButton, Menu } from '@/components/ui';
+import { MacSetupDialog } from '@/components/settings/MacSetupDialog';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -68,6 +69,8 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
   const inFlightRef = useRef(false);
   /** Keyboard is armed again only after a key is released, so one press never counts twice. */
   const armedRef = useRef(true);
+  /** The approval whose Mac permissions are being set up. */
+  const [settingUp, setSettingUp] = useState<string | null>(null);
   const uid = useId();
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -143,6 +146,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 event.preventDefault();
                 // A repeat from a held key, or a press before the last decision's key was released, does nothing.
                 if (event.repeat || !armedRef.current || inFlightRef.current) return;
+                if (item.setup && event.key === 'Enter') return setSettingUp(item.toolCallId);
                 void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject', reasons[item.toolCallId]);
               }}
               className="grid gap-2 rounded-md py-3 first:pt-0 last:pb-0"
@@ -150,7 +154,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               <p className="flex items-start gap-2">
                 <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
                 <span className="min-w-0">
-                  <span id={titleId} className="block font-semibold text-ink-100">{QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
+                  <span id={titleId} className="block font-semibold text-ink-100">{item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
                   <span className="block text-ink-400">{item.reason}</span>
                 </span>
               </p>
@@ -199,14 +203,16 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 </form>
               ) : (
                 <div className="flex items-center gap-1">
-                  <Button icon={Check} tone="good" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>Allow once</Button>
-                  {!item.everyTime && <Menu
+                  {item.setup
+                    ? <Button icon={Settings2} tone="go" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => setSettingUp(item.toolCallId)}>Set up</Button>
+                    : <Button icon={Check} tone="good" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>Allow once</Button>}
+                  {(!item.everyTime || item.site) && <Menu
                     label="Allow for longer"
                     side="top"
                     align="start"
                     width={300}
                     items={[
-                      { id: 'session', label: 'Allow for this run', hint: 'This exact action, until the run ends', icon: CheckCheck, tone: 'good', onSelect: () => void decide(item.toolCallId, 'session') },
+                      { id: 'session', label: item.site ? `Allow ${item.site} for this run` : 'Allow for this run', hint: item.site ? 'It clicks and types there without asking. Sending, buying, deleting and posting still ask.' : 'This exact action, until the run ends', icon: CheckCheck, tone: 'good', onSelect: () => void decide(item.toolCallId, 'session') },
                       ...(item.suggestedRule ? [{ id: 'always', label: 'Always allow in this project', hint: `Saves the rule ${item.suggestedRule}`, icon: ShieldCheck, tone: 'warn' as const, onSelect: () => void decide(item.toolCallId, 'always') }] : []),
                     ]}
                     trigger={(props) => <IconButton {...props} icon={ChevronDown} label="Allow for longer" disabled={disabled} />}
@@ -220,6 +226,18 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
         })}
       </ul>
       {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
+      {approvals.some((item) => item.toolCallId === settingUp) && (
+        <MacSetupDialog
+          need={approvals.find((item) => item.toolCallId === settingUp)!.setup}
+          onClose={() => setSettingUp(null)}
+          onDone={() => {
+            const id = settingUp!;
+            setSettingUp(null);
+            armedRef.current = true;
+            void decide(id, 'once');
+          }}
+        />
+      )}
     </section>
   );
 }

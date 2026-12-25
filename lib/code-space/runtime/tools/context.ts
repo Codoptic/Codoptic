@@ -1,4 +1,5 @@
 import type { McpManager } from '../mcp/manager';
+import type { ProviderSession } from '@/lib/agent/providers';
 import type { ToolImage, ToolRefusal } from '@/lib/agent/providers/types';
 import { type FileCheckpoint } from '../checkpointManager';
 import type { DiskSkill } from '../skillFormat';
@@ -88,6 +89,8 @@ export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern
 export interface CodeAgentContext {
   /** The last diagram source compile_diagram passed in this run, with its counts. */
   lastDiagram?: { dsl: string; stats: { groups: number; nodes: number; edges: number; isolatedNodes: number } };
+  /** How to reach the run's model, for a tool that needs a second opinion on one small question. */
+  modelSession?: ProviderSession;
   /** The run's model takes pictures in tool results (set once per run from its provider and model). read_file attaches an image only when true. */
   imageInput?: boolean;
   /** Folder rules shown so far, keyed by file, so a compaction can reload them (audit M-07). */

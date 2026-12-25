@@ -16,6 +16,7 @@ function input(overrides: Partial<CodeSpacePaletteInput> = {}): CodeSpacePalette
     onChangeMode: noop,
     onStopRun: noop,
     onOpenModelSettings: noop,
+    onCompareModels: noop,
     onImportSetup: noop,
     onOpenFile: noop,
     ...overrides,

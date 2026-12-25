@@ -24,6 +24,8 @@ export interface ParkedToolCall {
   expiresAt?: number;
   /** The permission rule "always allow" would save for this call. Set only when an allow rule would lift this approval. */
   suggestedRule?: string;
+  /** "Allow for this run" covers this website, as host and port. Set only by the browser tool. */
+  site?: string;
 }
 
 export type ApprovalDecision = 'approved' | 'rejected';

@@ -101,6 +101,13 @@ async function onSignal(signal: RunSignal): Promise<void> {
   if (state.latest.size > 500) state.latest.delete(state.latest.keys().next().value as string);
   if (!toolCallId && signal.before === 'waiting' && run.state !== 'waiting') await settleAlerts(run.runId);
   const settings = await readAlertSettings();
+  // Said once per run, so a long one can be stopped or steered from the phone while nothing is wrong with it.
+  if (run.state === 'working' && !run.comparisonId && !state.timers.has(`long:${run.runId}`) && Date.now() - run.startedAt < LONG_RUN_MS)
+    later(`long:${run.runId}`, LONG_RUN_MS - (Date.now() - run.startedAt), async () => {
+      if (state.latest.get(run.runId) !== 'working') return;
+      const alert: Alert = { event: 'stillGoing', run };
+      await Promise.all([sendToMac(alert, await readAlertSettings()), sendAway(alert)]);
+    });
   const alert = alertFor(signal, settings, toolCallId ? getParkedToolCall(toolCallId) : undefined);
   if (!alert) return;
   const { event } = alert;
@@ -126,11 +133,15 @@ function later(key: string, ms: number, action: () => Promise<void> | undefined)
   state.timers.set(key, timer);
 }
 
+/** How long a run works before the person is told it still is. */
+const LONG_RUN_MS = 30 * 60_000;
+
 const HEADLINES: Record<AlertEvent, string> = {
   needsYou: 'Codoptic needs you',
   finished: 'A Codoptic run finished',
   stuck: 'A Codoptic run is stuck',
   scheduleFailing: 'A scheduled Codoptic run keeps failing',
+  stillGoing: 'A Codoptic run is still going',
 };
 
 function headline({ event, run }: Alert): string {
@@ -172,6 +183,12 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
         urgent: true,
       },
       target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
+    };
+  }
+  if (event === 'stillGoing') {
+    return {
+      message: { ...base, headline: 'Still working', body: `It has been going for ${minutes(Date.now() - run.startedAt)}. Nothing is wrong.`, choices: [{ label: 'Stop the run', say: 'STOP', tone: 'stop' }], ownWords: 'Any other words go to the agent as an instruction.', urgent: false },
+      target: live ? { kind: 'run', runId: run.runId } : null,
     };
   }
   const saved = live && run.state !== 'waiting' ? null : await readContinuation(run.sessionId, run.runId);

@@ -84,7 +84,7 @@ describe('resuming Code-mode runs after a server stop', () => {
     expect(started).toHaveLength(2);
   });
 
-  it('does not start a run that was waiting for an approval when the server stopped', async () => {
+  it('starts a run that was waiting for an approval again, so it can ask again, and does not count that as a failure', async () => {
     await createRun({ runId: 'run:4', root: ROOT, request: request('s4') });
     mkdirSync(path.join(stateDir, 'approvals'), { recursive: true });
     const now = Date.now();
@@ -93,8 +93,8 @@ describe('resuming Code-mode runs after a server stop', () => {
       JSON.stringify([{ toolCallId: 't1', runId: 'run:4', name: 'run_command', input: {}, createdAt: now, expiresAt: now + 3_600_000 }]),
     );
     restoreParkedApprovals(now);
-    expect(await restart()).toEqual([]);
-    expect((await loadRun('s4'))?.status).toBe('waiting');
+    expect(await restart()).toEqual(['s4']);
+    expect(await loadRun('s4')).toMatchObject({ status: 'active', restartsWithoutProgress: 0 });
   });
 
   it('needs the person to start a run again when its key was given only with the request', async () => {

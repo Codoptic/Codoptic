@@ -30,6 +30,11 @@ const hasActivity = (board: Board) =>
  */
 export function RunBoard() {
   const [tab, setTab] = useState<Tab>('runs');
+  // A link can open one of the tabs, such as /runs#comparisons.
+  useEffect(() => {
+    const asked = window.location.hash.slice(1);
+    if (['schedules', 'reviews', 'comparisons', 'lessons'].includes(asked)) setTab(asked as Tab);
+  }, []);
   const [board, setBoard] = useState<Board | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [loadError, setLoadError] = useState<string | null>(null);

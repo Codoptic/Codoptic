@@ -14,6 +14,7 @@ export interface CodeSpacePaletteInput {
   onChangeMode: (mode: CodeSpaceAgentMode) => void;
   onStopRun: () => void;
   onOpenModelSettings: () => void;
+  onCompareModels: () => void;
   onImportSetup: () => void;
   onOpenFile: (filePath: string) => void;
 }
@@ -75,6 +76,15 @@ export function codeSpacePaletteCommands(input: CodeSpacePaletteInput): PaletteC
     group: 'Code Space',
     keywords: ['settings', 'provider', 'api key', 'model', 'endpoint', 'configure'],
     run: input.onOpenModelSettings,
+  });
+
+  commands.push({
+    id: 'code:compare-models',
+    title: 'Compare models on a task',
+    group: 'Code Space',
+    keywords: ['comparison', 'try', 'race', 'worktree', 'several', 'models'],
+    disabledReason: input.hasProject ? undefined : 'Open a project first',
+    run: input.onCompareModels,
   });
 
   commands.push({

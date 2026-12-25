@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Codoptic",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lets the Codoptic agent on this computer read pages, and click or type after you approve. Works only with Codoptic on this computer.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwEZu9GEwJCM1EeEdKYub0v38m6xrUCPCMk311LkusfTDADLOgUSkThNtxgpTJqbu6mNXl39b9VsX82QHGZfFuY0cLNnkPnvk/Nx0zTL1HPYW5l+YJFZx4whGXwzP26ZzJhrnW9qa7ZxS4+dja1h1o0O2OvCq2AxVs9x4C1A4IT6rAvIHEh3A5G+Z/s/+Rnl8nZoHGJ4L9/kRFr+jjk8tYS14KDtuBAGUX84MSDYNvsuf511ue9J5dq6C1Xl9hf+KKce2d2GtLt4sCyKNmZX+J8qIAIqtjQtIVDji18WzyMj6oqDuSImJqhSTdYgOa1OadKYTXmgOYunF4acUNVBxbQIDAQAB",
   "minimum_chrome_version": "125",

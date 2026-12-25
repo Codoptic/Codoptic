@@ -1,4 +1,5 @@
 import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
+import { allowSite } from '@/lib/browser-bridge/session';
 import { projectRootForRun } from './approvalRoots';
 import { answerMcpServerApproval, isMcpApprovalPrompt } from './mcp/approvalPrompt';
 import { applyMemoryProposal } from './memoryManager';
@@ -66,7 +67,8 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
         }
         await addAllowRule(root, parked.suggestedRule);
       }
-      if (answer.scope !== 'once') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
+      if (answer.scope === 'session' && parked.site) allowSite(parked.runId, parked.site);
+      else if (answer.scope !== 'once') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
       if (parked.name === 'propose_memory_update') {
         // The memory root comes from the server's project record, never from the call's input (audit H2).
         const root = await projectRootForRun(runId);

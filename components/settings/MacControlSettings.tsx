@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, ShieldCheck } from 'lucide-react';
 import { Button, Switch } from '@/components/ui';
+import { MacSetupDialog } from './MacSetupDialog';
 import type { MacControlView } from '@/lib/mac-control/helper';
 
 const PERMISSIONS = [
@@ -14,6 +15,7 @@ export function MacControlSettings() {
   const [view, setView] = useState<MacControlView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [settingUp, setSettingUp] = useState(false);
   const load = useCallback(async () => {
     const response = await fetch('/api/mac-control').catch(() => null);
     if (response?.ok) setView((await response.json()) as MacControlView);
@@ -46,8 +48,9 @@ export function MacControlSettings() {
         hint={busy && !view.on ? 'Setting up a small helper app. This takes a few seconds the first time.' : 'It asks you once for each app in a conversation: to look at it, or to use it.'}
         checked={view.on || (busy && !view.on)}
         disabled={busy}
-        onChange={(next) => void send({ do: next ? 'on' : 'off' })}
+        onChange={(next) => (next ? setSettingUp(true) : void send({ do: 'off' }))}
       />
+      {settingUp && <MacSetupDialog onDone={() => { setSettingUp(false); void load(); }} onClose={() => { setSettingUp(false); void load(); }} />}
       {error && <p role="alert" className="text-[13px] leading-5 text-danger">{error}</p>}
       {view.on && (
         <>
@@ -63,13 +66,12 @@ export function MacControlSettings() {
                   {view[item.what] ? (
                     <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><Check size={16} aria-hidden />Allowed</span>
                   ) : (
-                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} onClick={() => void send({ do: 'allow', what: item.what })}>Allow in macOS</Button>
+                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} onClick={() => setSettingUp(true)}>Set up</Button>
                   )}
                 </li>
               ))}
             </ul>
           )}
-          {waiting && <p className="text-[13px] leading-5 text-ink-400">In the list macOS opens, turn on <strong className="text-ink-200">Codoptic Helper</strong>. macOS may ask to reopen it.</p>}
         </>
       )}
       <ul className="list-disc space-y-1 pl-5 text-[13px] leading-5 text-ink-300">

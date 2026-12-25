@@ -283,6 +283,7 @@ export class CodeAgentLoop {
     ctx.mutationBudgetExhausted = () => opts.budget.mutationBudgetExhausted();
     // read_file attaches a picture only when this run's model can take one.
     ctx.imageInput = modelAcceptsImages(opts.session.id, opts.session.model);
+    ctx.modelSession = opts.session;
     return this.drive(ctx, opts);
   }
 

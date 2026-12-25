@@ -37,6 +37,14 @@ export interface MacControlView {
   screen: boolean;
 }
 
+/** A running app learns of a new screen permission only when it starts again. */
+export async function restartHelper(): Promise<void> {
+  const old = state.rpc;
+  await old?.send('quit').catch(() => undefined);
+  for (let i = 0; i < 20 && state.rpc === old && old; i += 1) await new Promise((resolve) => setTimeout(resolve, 150));
+  await helper();
+}
+
 export const isMacControlOn = (): boolean => {
   try {
     return (JSON.parse(readFileSync(settingsFile(), 'utf8')) as { on?: boolean }).on === true;

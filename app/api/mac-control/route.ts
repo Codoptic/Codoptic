@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { BrowserError } from '@/lib/browser-bridge/types';
-import { helper, macControlView, setMacControl } from '@/lib/mac-control/helper';
+import { helper, macControlView, restartHelper, setMacControl } from '@/lib/mac-control/helper';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -9,7 +9,8 @@ export const runtime = 'nodejs';
 const Body = z.discriminatedUnion('do', [
   z.object({ do: z.literal('on') }),
   z.object({ do: z.literal('off') }),
-  // Shows macOS's own question. Only the person can answer it.
+  // Shows macOS's own question and opens its settings at the right page. Only the person can answer.
+  z.object({ do: z.literal('restart') }),
   z.object({ do: z.literal('allow'), what: z.enum(['accessibility', 'screen']) }),
 ]);
 
@@ -24,6 +25,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   try {
     if (parsed.data.do === 'allow') await (await helper()).send('allow', { what: parsed.data.what });
+    else if (parsed.data.do === 'restart') await restartHelper();
     else await setMacControl(parsed.data.do === 'on');
     return NextResponse.json(await macControlView());
   } catch (error) {

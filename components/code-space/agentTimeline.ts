@@ -330,8 +330,10 @@ function buildToolGroups(session: CodeSpaceAgentSession): AgentTimelineItem[] {
     current.push(call);
   }
   if (current.length) groups.push(current);
+  // A run that is over has no step still going: one it never finished is shown as stopped, not with a spinner.
+  const over = ['interrupted', 'cancelled'].includes(session.status);
   return groups.map((group) => {
-    const lines = group.map(describeToolCall);
+    const lines = group.map((call) => describeToolCall(over && (call.status === 'running' || call.status === 'queued') ? { ...call, status: 'error', error: 'Not done: the run stopped first.' } : call));
     return {
       id: `tools:${group[0]!.id}`,
       kind: 'tool_group' as const,

@@ -179,6 +179,13 @@ globalThis.__codopticPage ??= (() => {
     return el?.isConnected ? el : null;
   };
   /** What a reference points at now, and where its middle is, after bringing it into view. */
+  /** A search box: Enter there finds things, where in any other field it may send them. */
+  const searches = (el) => Boolean(el && (el.type === 'search' || el.getAttribute?.('role') === 'searchbox' || el.closest?.('[role=search],search')));
+  /** Pressing it hands a form in. A page's own code decides what that does, so the form's method says nothing. */
+  const submits = (el) => {
+    const button = el.closest?.('button,input');
+    return Boolean(button?.form && /^(submit|image)$/.test(button.type) && !searches(button));
+  };
   function locate(ref) {
     const el = find(ref);
     if (!el) return { error: 'gone' };
@@ -207,7 +214,7 @@ globalThis.__codopticPage ??= (() => {
       const over = w.document.elementFromPoint(x, y);
       if (over && !within(over, frame) && !over.shadowRoot) covered ??= clean(nameOf(over) || over.tagName.toLowerCase(), 60);
     }
-    return { role: roleOf(el), name: nameOf(el), secret: secret(el), disabled: Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true', near: nearOf(el), dropdown: el.tagName === 'SELECT', file: el.type === 'file', covered, x, y, placed: known };
+    return { role: roleOf(el), name: nameOf(el), secret: secret(el), disabled: Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true', near: nearOf(el), dropdown: el.tagName === 'SELECT', file: el.type === 'file', submits: submits(el), search: searches(el), covered, x, y, placed: known };
   }
 
   const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
@@ -276,8 +283,8 @@ globalThis.__codopticPage ??= (() => {
   function focused() {
     let el = document.activeElement;
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-    if (!el || el === document.body || /^(iframe|frame)$/i.test(el.tagName)) return { name: '', secret: false };
-    return { name: `${roleOf(el) || el.tagName.toLowerCase()} "${nameOf(el)}"`, secret: secret(el) };
+    if (!el || el === document.body || /^(iframe|frame)$/i.test(el.tagName)) return { name: '', secret: false, search: false };
+    return { name: `${roleOf(el) || el.tagName.toLowerCase()} "${nameOf(el)}"`, secret: secret(el), search: searches(el) };
   }
   function scroll(dy) {
     const at = document.elementFromPoint(innerWidth / 2, innerHeight / 2);

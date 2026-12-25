@@ -5,7 +5,7 @@ import { changes } from '@/lib/browser-bridge/session';
 import { BrowserError } from '@/lib/browser-bridge/types';
 import type { LineRpc } from '@/lib/browser-bridge/rpc';
 import { blockedReason, findApp, type MacApp } from '@/lib/mac-control/apps';
-import { accessTo, grantAccess, helper, stoppedSince, type Access } from '@/lib/mac-control/helper';
+import { accessTo, grantAccess, helper, isMacControlOn, macControlView, stoppedSince, type Access } from '@/lib/mac-control/helper';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
@@ -63,6 +63,8 @@ export async function computer(host: ToolHost, call: ToolCall, ctx: CodeAgentCon
     if (decision.permission === 'blocked') return refuse(`Mac apps are not available here. ${decision.reason}`, { refused: 'mode' });
     if (action !== 'apps' && !VIEW.has(action) && !CONTROL.has(action)) return refuse('Actions: apps, open, read, screenshot, press, type, key, menu, scroll, click.');
     if (CONTROL.has(action) && (ctx.permissionMode === 'ask' || ctx.permissionMode === 'plan' || ctx.autonomy === 'suggest_only')) return refuse('This run may only look. Say what you would have done, and let the person do it.', { refused: 'mode' });
+    const off = await setUp(host, call, ctx, 'accessibility', true);
+    if (off) return off;
     const rpc = await helper();
     const apps = await rpc.send<MacApp[]>('apps', {}, ctx.signal);
     if (action === 'apps') {
@@ -73,6 +75,9 @@ export async function computer(host: ToolHost, call: ToolCall, ctx: CodeAgentCon
     if ('error' in app) return refuse(app.error);
     const blocked = blockedReason(app);
     if (blocked) return refuse(`${app.name} ${blocked}. The agent may not use it. Ask the person to do that part.`);
+    // Only for an app it may use at all: nobody is sent to System Settings for one that is off limits.
+    const unready = await setUp(host, call, ctx, action === 'screenshot' ? 'screen' : 'accessibility', false);
+    if (unready) return unready;
     const denied = await allow(host, call, ctx, rpc, app, CONTROL.has(action) ? 'control' : 'view');
     if (denied) return denied;
     if (action === 'open') {
@@ -106,6 +111,29 @@ export async function computer(host: ToolHost, call: ToolCall, ctx: CodeAgentCon
     throw error;
   }
 }
+
+/**
+ * The first time Mac apps are used, or when macOS does not allow it yet, the person is shown the set-up where they are, and
+ * the run goes on once it is done. The answer proves nothing: what macOS allows is looked up again afterwards.
+ */
+async function setUp(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, need: 'accessibility' | 'screen', onlyList: boolean): Promise<ToolExecutionResult | null> {
+  const ready = async () => {
+    if (!isMacControlOn()) return false;
+    if (onlyList) return true;
+    await helper();
+    return (await macControlView())[need];
+  };
+  if (process.platform !== 'darwin' || (await ready())) return null;
+  if (ctx.permissionMode === 'ask' || ctx.permissionMode === 'plan') return null;
+  const parked = await host.parkApproval(
+    { ...call, input: { command: need === 'screen' ? 'Take pictures of the windows of apps you allow' : 'Use apps on this Mac, each one only after you allow it' } },
+    ctx, 'computer', 'macOS needs you to turn this on once. Codoptic opens the right page of System Settings.', { everyTime: true, setup: need },
+  );
+  if (parked) return parked;
+  if (await ready()) return null;
+  return { content: need === 'screen' ? 'macOS still does not allow pictures of windows. Use read instead, which works without it.' : 'Mac apps are still not set up, so nothing was done. Go on without them, or tell the person what you needed.', isError: true, recoverable: true, refused: 'mode' };
+}
+
 /** Each run's last look at each app, to say what an action changed. */
 const lastRead = new WeakMap<CodeAgentContext, Map<string, string[]>>();
 const seenBy = (ctx: CodeAgentContext) => lastRead.get(ctx) ?? lastRead.set(ctx, new Map()).get(ctx)!;

@@ -244,6 +244,23 @@ describe('sending', () => {
     expect(sent.mail).toHaveLength(0);
   });
 
+  it('says once that a run is still going after half an hour, with a way to stop it, and nothing when it ended before', async () => {
+    await saveAlertSettings(on);
+    startAlerts();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const now = Date.now();
+    for (const runId of ['long', 'short']) sendRunSignal({ run: run({ runId, state: 'working', startedAt: now }), before: 'working' });
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(2));
+    // Waiting and going on again does not start the half hour anew.
+    sendRunSignal({ run: run({ runId: 'long', state: 'working', startedAt: now }), before: 'waiting' });
+    sendRunSignal({ run: run({ runId: 'short', state: 'stopped', startedAt: now }), before: 'working' });
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(sent.mail).toHaveLength(1));
+    expect(JSON.stringify(sent.mail[0])).toContain('Still working');
+    expect(sent.mac).toEqual([]);
+  });
+
   it('calls a run stuck only after the model has been silent for the full time', async () => {
     await saveAlertSettings(on);
     startAlerts();

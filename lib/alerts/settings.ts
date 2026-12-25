@@ -19,6 +19,8 @@ const EventsSchema = z.object({
   stuck: z.boolean().default(true),
   /** A scheduled run has failed several times in a row. Sent once for each run of failures, not on every failure. */
   scheduleFailing: z.boolean().default(true),
+  /** A run has been working for half an hour. Sent once, so it can be stopped or steered from elsewhere. */
+  stillGoing: z.boolean().default(true),
 });
 
 const port = z.number().int().min(1).max(65_535);
@@ -30,7 +32,8 @@ export const AlertSettingsSchema = z.object({
   delaySeconds: z.number().int().min(0).max(3_600).default(60),
   /** A finished run shorter than this sends no alert. */
   minRunMinutes: z.number().min(0).max(1_440).default(2),
-  mac: z.object({ enabled: z.boolean().default(true), events: EventsSchema.prefault({}) }).prefault({}),
+  // At the desk a run that is still going can be seen, so the Mac says it only when asked to.
+  mac: z.object({ enabled: z.boolean().default(true), events: EventsSchema.extend({ stillGoing: z.boolean().default(false) }).prefault({}) }).prefault({}),
   email: z
     .object({
       enabled: z.boolean().default(false),

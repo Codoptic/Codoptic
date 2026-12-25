@@ -154,7 +154,7 @@ export class RunRecorder {
     if (Array.isArray(payload.filesChanged)) this.record.filesChanged = payload.filesChanged.length;
     if (hasEnded(this.record.state)) this.record.endedAt = event.createdAt;
     const toolCallId = event.type === 'tool.approval.required' && typeof payload.toolCallId === 'string' ? payload.toolCallId : undefined;
-    if (toolCallId || before !== this.record.state) sendRunSignal({ run: { ...this.record }, before, toolCallId });
+    if (toolCallId || before !== this.record.state || event.type === 'run.created') sendRunSignal({ run: { ...this.record }, before, toolCallId });
     if (event.type === 'run.created' || before !== this.record.state || Date.now() - this.writtenAt > FLUSH_MS) this.flush();
   }
 

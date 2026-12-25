@@ -35,7 +35,7 @@ async function main(): Promise<void> {
     if (!useIt) {
       const { accessibility } = await rpc.send<{ accessibility: boolean }>('status');
       const read = await say({ action: 'read', app: 'Notes' });
-      check('without permission it says who has to allow it', accessibility || read.includes('macOS has not allowed Codoptic Helper'), read);
+      check('without permission it offers the set-up and does nothing', accessibility || read.includes('still not set up'), read);
     } else {
       grantAccess('probe', 'com.apple.TextEdit', 'control');
       const T = { app: 'TextEdit' };

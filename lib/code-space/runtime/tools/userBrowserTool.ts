@@ -1,19 +1,21 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
-import { assertAllowed, assertDone, changes, locate, pickDriver, readPage, readSettled, siteOf, usesBrowser, type PageView } from '@/lib/browser-bridge/session';
+import { assertAllowed, assertDone, changes, locate, pickDriver, readPage, readSettled, siteAllowed, siteOf, usesBrowser, type PageView } from '@/lib/browser-bridge/session';
 import { nameOf } from '@/lib/browser-bridge/paths';
 import { BrowserError, type BrowserDriver, type Located, type TabBrief } from '@/lib/browser-bridge/types';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { isBigStep } from './bigStep';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 import type { ToolHost } from './host';
 import { describeImage, loadImageForModel } from './richRead';
 import { str } from './shared';
 
 /**
- * The person's own browser. Opening and reading are free; every click, typed text, choice and key asks the person first,
- * at every autonomy level, and no saved rule or "for this run" answer lifts that (decided by the owner, 25 December 2026).
+ * The person's own browser. Opening and reading are free. A click, typed text, choice or key asks the person first, at every
+ * autonomy level, and no saved rule lifts that. They may let one run act on one site without asking each time; sending,
+ * buying, deleting, posting and the like still ask (decided by the owner, 26 December 2026).
  */
 const PAGE_CHARS = 12_000;
 const ACTS = new Set(['click', 'type', 'select', 'press']);
@@ -110,24 +112,28 @@ async function act(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, driver
   // What the page has there now. The person is asked about this, and it has to be the same after they answer.
   const look = async () => {
     if (action === 'press') {
-      const frames = await driver.call<Array<{ name: string; secret: boolean; url: string }>>('page', { tabId, name: 'focused' }, ctx.signal);
+      const frames = await driver.call<Array<{ name: string; secret: boolean; search?: boolean; url: string }>>('page', { tabId, name: 'focused' }, ctx.signal);
       const field = frames.find((frame) => frame.name) ?? frames[0];
       if (frames.some((frame) => frame.secret)) throw new BrowserError('secret', 'A password, code or card field is selected. Only the person may use it.');
-      return { words: `Press ${key}${field?.name ? ` in the ${field.name}` : ''}`, at: null };
+      return { words: `Press ${key}${field?.name ? ` in the ${field.name}` : ''}`, at: null, on: siteOf(field?.url ?? ''), search: field?.search };
     }
     const at = await locate(driver, tabId, ref, ctx.signal);
     if (at.disabled) throw new BrowserError('disabled', `${named(at)} is switched off on the page right now.`);
     if (at.file) throw new BrowserError('file', 'Choosing a file has to be done by the person.');
     if (action === 'type' && at.secret) throw new BrowserError('secret', 'That field is for a password, code or card. Only the person may fill it in: ask them to, then go on.');
     if (action === 'select' && at.dropdown === false) throw new BrowserError('notDropdown', 'That is not a plain dropdown, so select cannot be used. Click it, then click the choice you want.');
-    if (action === 'click') return { words: `Click ${named(at)}`, at };
-    if (action === 'select') return { words: `Choose "${text}" in ${named(at)}`, at };
-    return { words: `Type into ${named(at)}${input.enter ? ', then press Enter' : ''}:\n${text}`, at };
+    const on = siteOf(at.url);
+    if (action === 'click') return { words: `Click ${named(at)}`, at, on, search: at.search };
+    if (action === 'select') return { words: `Choose "${text}" in ${named(at)}`, at, on, search: at.search };
+    return { words: `Type into ${named(at)}${input.enter ? ', then press Enter' : ''}:\n${text}`, at, on, search: at.search };
   };
   const asked = await look();
   if (asked.at?.covered) return { content: `Something is in front of it. Deal with that first (it may be a notice or a dialog).\n${fromPage(`${named(asked.at)} is behind: ${asked.at.covered}`)}`, isError: true, recoverable: true };
 
-  const parked = await host.parkApproval({ ...call, input: { command: `${asked.words}\n\nOn ${site} (${before.tab.title || 'no title'}), in ${nameOf(driver.browser)}` } }, ctx, 'user_browser', `The agent wants to do this on ${site}, signed in as you.`, { everyTime: true });
+  // On a site allowed for this run, only a step with consequences asks. A frame of another site was not allowed with it.
+  const free = siteAllowed(ctx.runId, site) && asked.on === site
+    && !(await isBigStep({ action, key, enter: Boolean(input.enter), submits: asked.at?.submits, search: asked.search, words: asked.words, site, page: before.tab.title, runId: ctx.runId }, ctx));
+  const parked = free ? null : await host.parkApproval({ ...call, input: { command: `${asked.words}\n\nOn ${site} (${before.tab.title || 'no title'}), in ${nameOf(driver.browser)}` } }, ctx, 'user_browser', `The agent wants to do this on ${site}, signed in as you.`, { everyTime: true, ...(siteAllowed(ctx.runId, site) || asked.on !== site ? {} : { site }) });
   if (parked) return parked;
 
   // The person may have taken a while, and a page can change under them: only what they saw is done.

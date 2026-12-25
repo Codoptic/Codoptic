@@ -10,8 +10,8 @@ import ScreenCaptureKit
 struct Fault: Error { let code: String; let message: String }
 func fault(_ code: String, _ message: String) -> Fault { Fault(code: code, message: message) }
 
-guard CommandLine.arguments.count > 1 else { exit(2) }
-let socketPath = CommandLine.arguments[1]
+// macOS reopens the app by itself after a permission changes, and then gives it no arguments.
+let socketPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : NSHomeDirectory() + "/.codoptic/mac/s"
 
 // MARK: Elements
 
@@ -430,6 +430,65 @@ final class Link {
 }
 let link = Link()
 
+/// A small card beside System Settings that says what to turn on, and can be dragged into the list if the app is not in it.
+@MainActor final class Guide {
+  static let shared = Guide()
+  private var panel: NSPanel?
+  private var timer: Timer?
+
+  func show(_ page: String, granted: @escaping () -> Bool) {
+    close()
+    if granted() { return }
+    let icon = DragIcon(frame: NSRect(x: 16, y: 18, width: 48, height: 48))
+    let title = NSTextField(labelWithString: "Turn on Codoptic Helper")
+    title.font = .systemFont(ofSize: 14, weight: .semibold)
+    title.frame = NSRect(x: 78, y: 46, width: 290, height: 20)
+    let more = NSTextField(wrappingLabelWithString: "In the \(page) list. Not there? Drag this icon into the list.")
+    more.font = .systemFont(ofSize: 12)
+    more.textColor = .secondaryLabelColor
+    more.frame = NSRect(x: 78, y: 10, width: 290, height: 34)
+    let box = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 384, height: 84), styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
+    box.title = "Codoptic"
+    box.level = .floating
+    box.hidesOnDeactivate = false
+    box.isReleasedWhenClosed = false
+    for part in [icon, title, more] { box.contentView?.addSubview(part) }
+    if let area = NSScreen.main?.visibleFrame { box.setFrameOrigin(NSPoint(x: area.midX - box.frame.width / 2, y: area.minY + 48)) }
+    box.orderFrontRegardless()
+    panel = box
+    var left = 300
+    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        left -= 1
+        if granted() || left <= 0 || Guide.shared.panel?.isVisible != true { Guide.shared.close() }
+      }
+    }
+  }
+  func close() {
+    timer?.invalidate()
+    timer = nil
+    panel?.close()
+    panel = nil
+  }
+}
+
+final class DragIcon: NSImageView, NSDraggingSource {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+    imageScaling = .scaleProportionallyUpOrDown
+    toolTip = "Drag into the list"
+  }
+  required init?(coder: NSCoder) { nil }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+  override func mouseDown(with event: NSEvent) {
+    let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+    item.setDraggingFrame(bounds, contents: image)
+    beginDraggingSession(with: [item], event: event, source: self)
+  }
+}
+
 func status() -> [String: Any] { ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess(), "stopped": stopped, "version": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""] }
 
 func handle(_ method: String, _ p: [String: Any]) async throws -> Any {
@@ -440,7 +499,13 @@ func handle(_ method: String, _ p: [String: Any]) async throws -> Any {
   case "status": return status()
   case "apps": return apps()
   case "allow":
-    if p["what"] as? String == "screen" { CGRequestScreenCaptureAccess() } else { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
+    let screen = p["what"] as? String == "screen"
+    // macOS lists an app under a permission only once it has asked for it. Then the very page is opened, so nothing has to be looked for.
+    if screen { CGRequestScreenCaptureAccess() } else { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
+    await MainActor.run {
+      if let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + (screen ? "Privacy_ScreenCapture" : "Privacy_Accessibility")) { NSWorkspace.shared.open(page) }
+      Guide.shared.show(screen ? "Screen & System Audio Recording" : "Accessibility") { screen ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted() }
+    }
     return status()
   case "again": stopped = false; return [String: Any]()
   case "open": return try await open(id)
