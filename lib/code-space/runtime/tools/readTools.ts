@@ -513,6 +513,9 @@ export async function globFiles(
   };
 }
 
+/** Up to this many matches, a search with no mode shows the lines themselves. */
+const FEW_MATCHES = 40;
+
 export async function searchText(
   host: ToolHost,
   call: ToolCall,
@@ -558,7 +561,17 @@ export async function searchText(
   });
   // A value that matches the query must not carry a live key into the model thread, the event log
   // or an artifact; the same redactor guards terminal output and persisted events.
-  const rg = rgRaw === null ? null : redactSecretText(rgRaw);
+  let rg = rgRaw === null ? null : redactSecretText(rgRaw);
+  // A count alone makes the model search again for the lines (re-bench nothink-dls-2: eleven searches, each followed by
+  // another call for what it had found). Where no mode was chosen and the lines are few, they are the answer.
+  if (rg !== null && !rawMode && !page.explicit) {
+    const counts = [...rg.matchAll(/ \((\d+)(\+?)\)$/gm)];
+    const total = counts.reduce((sum, item) => sum + Number(item[1]), 0);
+    if (total > 0 && total <= FEW_MATCHES && !counts.some((item) => item[2])) {
+      const lines = await searchWithRipgrep(host, ctx.root, query, glob, 'content', typeof call.input.contextLines === 'number' ? contextLines : 0, ctx.signal, caseSensitive, { searchPath, fixedStrings, multiline, fileType, page });
+      if (lines !== null && lines.length <= MAX_TOOL_OUTPUT) rg = redactSecretText(lines);
+    }
+  }
   if (rg !== null) {
     const { body, moreLine } = splitMoreLine(rg);
     if (rg.length <= MAX_TOOL_OUTPUT) return { content: rg };

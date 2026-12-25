@@ -199,3 +199,17 @@ describe('coerceToolInput reads a bare quote inside a string as text (re-bench s
   });
 });
 
+describe('near misses that used to cost turns (re-bench nothink-dls-2)', () => {
+  const schema = { properties: { path: { type: 'string' }, startLine: { type: 'number' }, limit: { type: 'number' } } };
+  it('gives a name that differs only in case or separators its proper spelling, and leaves the rest alone', () => {
+    expect(coerceToolInput({ path: 'a.ts', startline: '116', limit: 22 }, schema)).toEqual({ path: 'a.ts', startLine: 116, limit: 22 });
+    expect(coerceToolInput({ start_line: 3 }, schema)).toEqual({ startLine: 3 });
+    expect(coerceToolInput({ startLine: 1, startline: 9, other: true }, schema)).toEqual({ startLine: 1, startline: 9, other: true });
+  });
+  it('sends a call to the tool its arguments belong to', () => {
+    expect(mapForeignToolCall('grep_artifact', { path: 'a.ts', query: 'pool' })).toEqual({ name: 'search_text', input: { path: 'a.ts', query: 'pool', mode: 'content' } });
+    expect(mapForeignToolCall('grep_artifact', { artifactId: 'artifact:1', path: 'a.ts' }).name).toBe('grep_artifact');
+    expect(mapForeignToolCall('todo_update', { todos: '[]' }).name).toBe('todo_write');
+    expect(mapForeignToolCall('todo_update', { id: '1', done: true }).name).toBe('todo_update');
+  });
+});

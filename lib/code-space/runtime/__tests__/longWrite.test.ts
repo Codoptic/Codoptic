@@ -9,7 +9,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
-import { LONG_WRITE_END, LONG_WRITE_START } from '../tools/editTools';
+import { LONG_WRITE_END, LONG_WRITE_START, longWriteEnd } from '../tools/editTools';
 
 // Re-bench sys7 to sys9: a long spec sent inside one create_files call was cut off at the output limit three or four
 // times, about twelve minutes, and none of it arrived (the upstream sends a tool call only once it is complete). With
@@ -556,4 +556,12 @@ describe('a file written with create_files more: true', () => {
     expect(seen[2]).toContain('const lastThing = 2;');
     expect(ctx.ledger.get('a.js')?.afterContent ?? ctx.proposedLedger.get('a.js')?.afterContent).toBe('const a = 1;\nconst lastThing = 2;\nconst c = 3;\n');
   });
+});
+
+it('ends a file at the mark, not where a sentence mentions it (re-bench nothink-dls-2: the sentence became two files)', () => {
+  expect(longWriteEnd('I put `@@FILE_TEXT@@` before content and `@@END_OF_FILE@@` after. Let me write it now.', 'last')).toBe(-1);
+  expect(longWriteEnd('The file ends with @@END_OF_FILE@@', 'last')).toBe(-1);
+  expect(longWriteEnd('const a = 1;\n@@END_OF_FILE@@\n', 'last')).toBe(13);
+  expect(longWriteEnd('@@FILE_TEXT@@\nconst a = 1;@@END_OF_FILE@@', 'last')).toBe(26);
+  expect(longWriteEnd('@@FILE_TEXT@@\na\n@@END_OF_FILE@@\nb\n@@END_OF_FILE@@', 'first')).toBe(16);
 });

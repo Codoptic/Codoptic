@@ -2,7 +2,7 @@ import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
 import { readFile } from 'node:fs/promises';
-import { LONG_WRITE_END, LONG_WRITE_START, longWriteStartNote, longWriteText } from './tools/editTools';
+import { LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog, isLoadableTool } from './tools/specs';
@@ -1073,7 +1073,7 @@ export class CodeAgentLoop {
     const cut = turn.stopReason === 'max_tokens';
     let text = turn.text.replace(/\r\n/g, '\n');
     // With more files to follow, the first end line closes this one and what comes after it starts the next.
-    const endAt = write.queue?.length ? text.indexOf(LONG_WRITE_END) : text.lastIndexOf(LONG_WRITE_END);
+    const endAt = longWriteEnd(text, write.queue?.length ? 'first' : 'last');
     const finished = endAt !== -1;
     const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
     if (finished) text = text.slice(0, endAt);

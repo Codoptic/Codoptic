@@ -28,6 +28,14 @@ afterEach(() => {
 });
 
 describe('search_text', () => {
+  it('shows the lines when no mode is given and they are few, and counts when they are many or asked for', async () => {
+    write('a.ts', 'one\nconst pool = 1;\nthree\n');
+    write('b.ts', 'pool\n'.repeat(60));
+    expect((await tool('search_text', { query: 'pool', path: 'a.ts' })).content).toBe('a.ts:2:const pool = 1;');
+    expect((await tool('search_text', { query: 'pool', path: 'a.ts', mode: 'files' })).content).toBe('a.ts (1)');
+    expect((await tool('search_text', { query: 'pool' })).content).toMatch(/b\.ts \(60\)/);
+  });
+
   it('never returns the contents of a secrets file', async () => {
     write('config/secrets.json', '{"token": "MARKER_VALUE"}');
     write('src/a.ts', 'export const MARKER_VALUE = 1;\n');

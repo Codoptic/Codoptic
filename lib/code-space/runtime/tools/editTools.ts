@@ -937,6 +937,7 @@ export async function createFiles(
     heldFor.content = ctx.heldWrite.text;
     if (ctx.heldWrite.finished) heldFor.textFollows = false;
   }
+  // A throwaway check is written here: its writer took six minutes over a 30-line script (re-bench nothink-dls-2).
   // From a run's third new file, each new file goes to its own writer with a fresh context, up to 20 at once. A file whose
   // text follows is written by its writer; one sent with its text is written as sent, a draft its writer then checks
   // against its part of the spec and fixes. Re-bench: one agent writing a whole build in one context passed 73 of 199
@@ -944,7 +945,7 @@ export async function createFiles(
   // with its text despite the schema, so a hand-off limited to files whose text follows never ran.
   const direct = (call.input as Record<PropertyKey, unknown>)[DIRECT_WRITE] === true;
   const candidates = !direct && !ctx.isSubagent && ctx.spawnSubagent && !heldFor
-    ? files.filter((file) => !file.append && !ctx.ledger.has(file.path) && !ctx.proposedLedger.has(file.path))
+    ? files.filter((file) => !file.append && !isAgentScratchPath(file.path) && !ctx.ledger.has(file.path) && !ctx.proposedLedger.has(file.path))
     : [];
   const newDelegated: typeof files = [];
   for (const file of candidates) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
@@ -1091,6 +1092,19 @@ export const LONG_WRITE_END = '@@END_OF_FILE@@';
  */
 export const LONG_WRITE_START = '@@FILE_TEXT@@';
 
+/**
+ * Where a reply ends its file, or -1. The mark ends its line, and stands alone on it unless the reply opened the file: in
+ * "put `@@FILE_TEXT@@` before it and `@@END_OF_FILE@@` after" the model talks about the marks, and that sentence was
+ * written into two files as their text (re-bench nothink-dls-2).
+ */
+export function longWriteEnd(reply: string, which: 'first' | 'last'): number {
+  const opened = reply.split('\n').some((line) => line.trim() === LONG_WRITE_START);
+  const ends = [...reply.matchAll(new RegExp(`${LONG_WRITE_END}(?=[^\\S\\n]*(?:\\n|$))`, 'g'))]
+    .map((match) => match.index)
+    .filter((at) => opened || !reply.slice(reply.lastIndexOf('\n', at) + 1, at).trim());
+  return (which === 'first' ? ends[0] : ends.at(-1)) ?? -1;
+}
+
 /** The file's text in a reply: what follows the opening line, or the whole reply when there is none. */
 export function longWriteText(reply: string): string {
   const lines = reply.split('\n');
@@ -1108,7 +1122,7 @@ export const WRITER_FANOUT_MIN = 3;
  */
 function newFilesThisRun(ctx: CodeAgentContext): number {
   let count = 0;
-  for (const entry of ctx.ledger.values()) if (!entry.existedBefore && !entry.deleted) count += 1;
+  for (const [filePath, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !isAgentScratchPath(filePath)) count += 1;
   return count;
 }
 
@@ -1124,7 +1138,7 @@ export function mayHandToWriters(call: ToolCall, ctx: CodeAgentContext): boolean
       .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
       .filter((file) => file.append !== true && file.append !== 'true')
       .map((file) => normalizeContextPath(str(file.path)))
-      .filter((filePath) => filePath && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
+      .filter((filePath) => filePath && !isAgentScratchPath(filePath) && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
   );
   const textFollows = files.some((file) => Boolean(file) && typeof file === 'object' && (file as { content?: unknown }).content == null);
   return paths.size > 0 && (paths.size + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN || (textFollows && !ctx.buildListed && Boolean(ctx.planBuildList)));

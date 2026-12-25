@@ -68,7 +68,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'search_text',
     description:
-      'Search file contents with ripgrep (regex, case-insensitive unless caseSensitive). mode=files (default) lists matching paths with match counts; mode=count lists "path: N" per file, most matches first; mode=content shows numbered lines with contextLines around each. Narrow with path (a file or folder), glob (e.g. "**/*.ts") or fileType (e.g. "ts", "py"). multiline=true lets the pattern span lines. fixedStrings=true matches the query literally; a regex that matches nothing is retried as literal text. Results come headLimit at a time (default 80, max 500): pass offset to read the next page. Honours .gitignore and includes hidden files.',
+      'Search file contents with ripgrep (regex, case-insensitive unless caseSensitive). With no mode, up to 40 matches are shown as numbered lines, and more as paths with counts. mode=files lists matching paths with match counts; mode=count lists "path: N" per file, most matches first; mode=content shows numbered lines with contextLines around each. Narrow with path (a file or folder), glob (e.g. "**/*.ts") or fileType (e.g. "ts", "py"). multiline=true lets the pattern span lines. fixedStrings=true matches the query literally; a regex that matches nothing is retried as literal text. Results come headLimit at a time (default 80, max 500): pass offset to read the next page. Honours .gitignore and includes hidden files.',
     inputSchema: {
       type: 'object',
       properties: {

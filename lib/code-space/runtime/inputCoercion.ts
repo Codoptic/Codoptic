@@ -210,9 +210,34 @@ function safeMessage(candidate: string): string {
   }
 }
 
+const bareName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Gives a name that differs from the schema's only in case or separators ("startline", "start_line") the schema's
+ * spelling. It used to be dropped without a word: read_file then showed the top of the file, and the model read it as a
+ * broken tool and spent turns on other ways in (re-bench nothink-dls-2, six reads).
+ */
+function nameToolInput(input: Record<string, unknown>, properties: Record<string, unknown>): Record<string, unknown> {
+  const strays = Object.keys(input).filter((key) => !Object.hasOwn(properties, key));
+  if (!strays.length) return input;
+  const known = new Map<string, string | null>();
+  // Two names of the schema that read the same without their separators: neither is guessed.
+  for (const key of Object.keys(properties)) known.set(bareName(key), known.has(bareName(key)) ? null : key);
+  const next = { ...input };
+  for (const stray of strays) {
+    const key = known.get(bareName(stray));
+    if (!key || Object.hasOwn(next, key)) continue;
+    next[key] = next[stray];
+    delete next[stray];
+  }
+  return next;
+}
+
 export function coerceToolInput(input: Record<string, unknown> | undefined, schema: Schema, opts: { cutOff?: boolean } = {}): Record<string, unknown> {
   if (!input || typeof input !== 'object' || !schema?.properties) return input ?? {};
-  let changed = false;
+  const named = nameToolInput(input, schema.properties);
+  let changed = named !== input;
+  input = named;
   const next: Record<string, unknown> = { ...input };
   for (const [key, value] of Object.entries(input)) {
     if (typeof value !== 'string') continue;
@@ -354,6 +379,14 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
     case 'list_dir':
     case 'list_directory':
       return { name: 'list_files', input: { ...input, path: path ?? '.' } };
+    // Ours by name, but what was sent belongs to its neighbour: a file is searched or read, and a whole list is written.
+    case 'grep_artifact':
+    case 'read_artifact': {
+      if (pick(input, 'artifactId', 'artifact_id', 'id') !== undefined || path === undefined) return { name, input };
+      return key === 'read_artifact' ? { name: 'read_file', input: { ...input, path } } : { name: 'search_text', input: { ...input, path, query: pick(input, 'query', 'pattern', 'regex'), mode: 'content' } };
+    }
+    case 'todo_update':
+      return input.id === undefined && input.todos !== undefined ? { name: 'todo_write', input } : { name, input };
     case 'todowrite':
     case 'todo':
       return { name: 'todo_write', input };

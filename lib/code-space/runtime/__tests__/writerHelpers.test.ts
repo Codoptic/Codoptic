@@ -535,3 +535,11 @@ describe('what two writers of one build are sent', () => {
     expect(seeds[0]!.user).toContain('Your files, and only these: a.js.');
   });
 });
+
+it('writes a throwaway check itself, however many files the run has made (re-bench nothink-dls-2: six minutes for one script)', () => {
+  const made = new Map(['a.js', 'b.js', 'c.js'].map((name) => [name, { existedBefore: false, deleted: false } as unknown as LedgerEntry]));
+  const ctx = { ...makeParent(), ledger: made, spawnSubagent: async () => ({}) } as unknown as CodeAgentContext;
+  const ask = (filePath: string) => mayHandToWriters({ id: 'x', name: 'create_files', input: { files: [{ path: filePath, reason: 'r' }] } }, ctx);
+  expect(ask('.agent/scratch/try.mts')).toBe(false);
+  expect(ask('src/d.js')).toBe(true);
+});
