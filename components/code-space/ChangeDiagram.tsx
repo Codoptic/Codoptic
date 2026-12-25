@@ -169,7 +169,7 @@ function DiagramReady({
     const name = `Change in ${projectName || 'project'} ${new Date().toLocaleString('en-AU')}`.slice(0, 80);
     const saved = addStoredProject(name, dsl, undefined, undefined, { root: projectRoot, commit: null });
     writeActiveProjectId(saved.id);
-    window.location.assign('/');
+    window.location.assign('/diagram');
   };
 
   const nodeLinks = useMemo(() => graph.nodes.filter((node) => (view === 'before' ? node.inBefore : view === 'after' ? node.inAfter : true)), [graph.nodes, view]);

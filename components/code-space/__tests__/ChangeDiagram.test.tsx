@@ -64,4 +64,17 @@ describe('ChangeDiagramEntry', () => {
     await flush();
     expect(container!.textContent).toMatch(/open the changed files from the list/);
   });
+
+  it('opens the saved diagram in the editor, not on the home page', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const graph = { status: 'ok', nodes: [], droppedNeighbours: 0, dsl: { before: 'A', after: 'A', both: 'A' } };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(graph), { status: 200 })));
+    mount([{ filePath: 'src/a.ts', beforeContent: 'x' }]);
+    await act(async () => button().click());
+    await flush();
+    const open = [...container!.querySelectorAll('button')].find((item) => item.textContent === 'Open in the diagram editor')!;
+    act(() => open.click());
+    expect(assign).toHaveBeenCalledWith('/diagram');
+  });
 });
