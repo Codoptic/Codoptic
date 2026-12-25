@@ -139,6 +139,7 @@ describe('Code-mode run replayed from a cassette', () => {
     expect(await readFile(path.join(PROJECT, 'src.ts'), 'utf8')).toBe('export const answer = 1;\n');
     const failure = JSON.stringify(events.filter((event) => event.type === 'agent_error'));
     expect(failure).toContain('Replay turn 1');
-    expect(failure).toMatch(/First difference: .*differs/);
+    // Which difference is named first depends on the request: a changed tool schema is checked before the text.
+    expect(failure).toMatch(/First difference: .+/);
   });
 });

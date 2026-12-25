@@ -506,7 +506,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'spawn_subagent',
     description:
-      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time (up to 20), so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files.`,
+      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary and its id. To go on with a finished helper, pass continue: its id with a new task; it keeps its conversation and reads. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time (up to 20), so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -514,6 +514,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         role: { type: 'string', enum: [...MODEL_SPAWN_ROLES, 'implementer'], description: 'implementer writes code: give it files, or isolation "worktree".' },
         task: { type: 'string', description: 'The whole brief: the helper starts with an empty context. For an implementer, name the spec or doc part to follow (file and heading or lines), the files its code calls into, and the checks to run.' },
         files: { type: 'array', items: { type: 'string' }, description: 'For an implementer: the paths from the project root it writes, in your working tree. A write to any other file is refused.' },
+        continue: { type: 'string', description: 'The id of a finished helper of this run. With task, it goes on with its conversation; its role, tools and files do not change.' },
         readOnly: { type: 'boolean' },
         maxToolCalls: { type: 'number' },
         allowedTools: { type: 'array', items: { type: 'string' } },
