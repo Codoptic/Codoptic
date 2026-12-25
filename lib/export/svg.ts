@@ -12,24 +12,25 @@ interface SerializeOptions {
   inlineFontCss?: string;
 }
 
+/** Only fonts on the reader's own computer: a saved picture must not call a website each time it is opened. */
 const INTER_FONT_CSS = `
 @font-face {
   font-family: 'Inter';
-  src: local('Inter'), local('Inter-Regular'), url('https://rsms.me/inter/font-files/Inter-Regular.woff2') format('woff2');
+  src: local('Inter'), local('Inter-Regular');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: 'Inter';
-  src: local('Inter'), local('Inter-Medium'), url('https://rsms.me/inter/font-files/Inter-Medium.woff2') format('woff2');
+  src: local('Inter'), local('Inter-Medium');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: 'Inter';
-  src: local('Inter'), local('Inter-SemiBold'), url('https://rsms.me/inter/font-files/Inter-SemiBold.woff2') format('woff2');
+  src: local('Inter'), local('Inter-SemiBold');
   font-weight: 600;
   font-style: normal;
   font-display: swap;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useId, useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ScheduleView } from '@/lib/code-space/runtime/schedules/store';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { useDiagramStore } from '@/lib/state/store';
@@ -243,6 +243,8 @@ export function ScheduledRuns({ projects, onAttention }: { projects: ProjectChoi
 function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { schedule: ScheduleView | null; projects: ProjectChoice[]; providerId: string; onDone: () => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(schedule, projects));
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<'name' | 'prompt' | null>(null);
+  const errorId = useId();
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const project = projects.find((p) => p.id === draft.projectId) ?? projects[0];
@@ -250,8 +252,12 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    if (!draft.name.trim()) return setError('Give the schedule a name.');
-    if (!draft.prompt.trim()) return setError('Say what the run should do.');
+    const empty = !draft.name.trim() ? 'name' : !draft.prompt.trim() ? 'prompt' : null;
+    setMissing(empty);
+    if (empty) {
+      (event.currentTarget as HTMLFormElement).querySelector<HTMLElement>(`[name="${empty}"]`)?.focus();
+      return setError(empty === 'name' ? 'Give the schedule a name.' : 'Say what the run should do.');
+    }
     if (!project) return setError('Pick a project.');
     const timing = timingFrom(draft);
     if (typeof timing === 'string') return setError(timing);
@@ -279,7 +285,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
     <form onSubmit={submit} aria-label={schedule ? 'Edit schedule' : 'New schedule'} className="space-y-4">
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Name">
-          <input className={field} value={draft.name} onChange={(e) => set('name', e.target.value)} />
+          <input name="name" className={field} aria-invalid={missing === 'name'} aria-describedby={missing === 'name' ? errorId : undefined} value={draft.name} onChange={(e) => set('name', e.target.value)} />
         </Field>
         <Field label="Project">
           <select className={field} value={project?.id ?? ''} disabled={schedule !== null} onChange={(e) => set('projectId', e.target.value)}>
@@ -290,7 +296,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
         </Field>
       </div>
       <Field label="What the run should do">
-        <textarea className={`${field} min-h-24 py-2`} value={draft.prompt} onChange={(e) => set('prompt', e.target.value)} />
+        <textarea name="prompt" className={`${field} min-h-24 py-2`} aria-invalid={missing === 'prompt'} aria-describedby={missing === 'prompt' ? errorId : undefined} value={draft.prompt} onChange={(e) => set('prompt', e.target.value)} />
       </Field>
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Mode">
@@ -368,7 +374,7 @@ function ScheduleForm({ schedule, projects, providerId, onDone, onCancel }: { sc
           <textarea className={`${field} min-h-16 py-2`} value={draft.condition} onChange={(e) => set('condition', e.target.value)} />
         </Field>
       )}
-      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      {error && <p id={errorId} role="alert" className="text-[13px] text-danger">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button tone="go" filled type="submit" disabled={busy}>{busy ? 'Saving…' : schedule ? 'Save changes' : 'Save schedule'}</Button>
         <Button onClick={onCancel}>Cancel</Button>

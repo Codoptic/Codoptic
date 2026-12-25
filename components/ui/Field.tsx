@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 
 /** The look of a text field, select or textarea. Use it with a `Field` label so the label is tied to the control. */
-export const field = 'min-h-9 w-full rounded-md border border-ink-600 bg-ink-950 px-3 text-[13px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
+export const field = 'min-h-9 w-full rounded-md border border-ink-600 bg-ink-950 px-3 text-[13px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-[invalid=true]:border-danger';
 
 /** A label that wraps its control, so a click on the words and a screen reader both reach the control. */
 export function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {

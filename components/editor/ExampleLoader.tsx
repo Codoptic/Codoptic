@@ -77,7 +77,7 @@ export function ExampleLoader() {
   const pendingDeleteProject = generatedProjects.find((p) => p.id === pendingDeleteId);
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1" role="group" aria-label="Projects and examples">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-1" role="group" aria-label="Projects and examples">
       <IconButton
         icon={Plus}
         label="New project from the code"

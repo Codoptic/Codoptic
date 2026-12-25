@@ -124,7 +124,7 @@ export function ProjectToolbar({
       <p
         role="status"
         aria-live="polite"
-        className={`fixed bottom-4 left-1/2 z-40 flex max-w-[min(480px,calc(100vw-32px))] -translate-x-1/2 items-start gap-2 rounded-lg border border-ink-700 bg-ink-800 py-2 pl-3 pr-1.5 text-[13px] leading-5 shadow-xl ${
+        className={`fixed bottom-20 left-1/2 z-40 flex max-w-[min(480px,calc(100vw-32px))] -translate-x-1/2 items-start gap-2 rounded-lg border border-ink-700 bg-ink-800 py-2 pl-3 pr-1.5 text-[13px] leading-5 shadow-xl ${
           status ? '' : 'sr-only'
         } ${status?.tone === 'error' ? 'text-danger' : 'text-ink-200'}`}
       >

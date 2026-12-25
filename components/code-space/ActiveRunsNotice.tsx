@@ -113,7 +113,7 @@ export function ActiveRunsNotice({ variant = 'limit', ownRunShown = false }: { v
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((open) => !open)}
-            className="flex items-center gap-1 self-start text-left text-ink-200 hover:text-ink-100"
+            className="ui-row flex items-center gap-1 self-start text-left text-ink-200 hover:text-ink-100"
           >
             Active runs ({count})
           </button>

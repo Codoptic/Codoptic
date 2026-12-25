@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { FilePlus, FileText, Layers3, PanelLeft, PanelRight, Plus, Sparkles, Bot } from 'lucide-react';
 import { ProjectToolbar, type ProjectToolbarProps } from '@/components/diagram/ProjectToolbar';
@@ -33,7 +33,10 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
   const setMode = useDiagramStore((s) => s.setMode);
   const addGeneratedProject = useDiagramStore((s) => s.addGeneratedProject);
   const openProject = useDiagramStore((s) => s.openProject);
-  const [projectName, setProjectName] = useState(readStoredName);
+  const [projectName, setProjectName] = useState(DEFAULT_NAME);
+  // Read after the first paint: the server renders the default, and React keeps the server's text in a field, so a saved name
+  // read any earlier was in the state and never on the screen.
+  useEffect(() => setProjectName(readStoredName()), []);
 
   const changeName = (name: string) => {
     setProjectName(name);

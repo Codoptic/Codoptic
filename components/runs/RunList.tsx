@@ -41,7 +41,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
             <Link
               href={href}
               title={run.title}
-              className="min-w-0 max-w-full truncate rounded text-sm text-ink-100 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="ui-row inline-block min-w-0 max-w-full truncate rounded py-1 text-sm leading-6 [@media(pointer:coarse)]:leading-9 text-ink-100 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               {run.title}
               <span className="sr-only"> in {run.projectName}</span>

@@ -187,7 +187,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
           {/* Full error messages — no truncation */}
           <div className="mt-1 space-y-0.5">
             {errors.map((e, i) => (
-              <div key={i} className="break-all font-mono text-[13px] text-ink-400">
+              <div key={i} className="break-words font-mono text-[13px] text-ink-400">
                 {e}
               </div>
             ))}

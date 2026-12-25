@@ -204,6 +204,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
       const name = await freeProjectName(nameFromFile(file.name));
       openSnapshot({ dsl: opened.dsl, overrides: emptyOverrides(), diagramType: currentSnapshot().diagramType }, currentViewport());
       onProjectNameChange(name);
+      setNameDraft(name);
       const kind = opened.kind === 'mermaid' ? `Mermaid ${opened.diagramKind}` : 'DSL text';
       const noteCount = opened.notices.length;
       onStatus(`Opened ${file.name} as ${kind}${noteCount ? `, with ${noteCount} note${noteCount === 1 ? '' : 's'}` : ''}.${kept ? '' : NOT_KEPT}`, 'info');

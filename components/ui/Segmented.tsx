@@ -26,12 +26,14 @@ export function Segmented<T extends string>({ label, value, options, onChange, a
             role={as === 'tabs' ? 'tab' : 'radio'}
             aria-selected={as === 'tabs' ? on : undefined}
             aria-checked={as === 'radio' ? on : undefined}
+            title={as === 'tabs' && option.icon && !on ? option.label : undefined}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(option.id)}
             className={`ui-target flex min-h-8 shrink-0 items-center ${as === 'radio' ? 'flex-auto' : ''} justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium transition-colors duration-150 ${on ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
           >
             {option.icon && <option.icon size={16} strokeWidth={1.9} aria-hidden className={on ? 'text-accent' : ''} />}
-            {option.label}
+            {/* On a phone the tabs that are not open show their icon, so all of them fit. */}
+            <span className={as === 'tabs' && option.icon && !on ? 'max-sm:sr-only' : ''}>{option.label}</span>
             {option.count !== undefined && option.count > 0 && <span className="rounded-full bg-accent/20 px-1.5 text-[13px] leading-[18px] tabular-nums text-accent">{option.count}</span>}
           </button>
         );

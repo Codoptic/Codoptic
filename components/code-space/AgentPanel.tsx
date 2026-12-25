@@ -325,7 +325,7 @@ function ToolGroup({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-ink-850 hover:text-ink-200"
+        className="ui-row inline-flex min-w-0 max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-ink-850 hover:text-ink-200"
       >
         {item.running ? (
           <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden="true" />
@@ -388,7 +388,7 @@ function RunDetails({ item }: { item: Extract<AgentTimelineItem, { kind: 'run_de
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-ink-850 hover:text-ink-400"
+        className="ui-row inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-ink-850 hover:text-ink-200"
       >
         <ChevronRight size={10} aria-hidden="true" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
         Run details ({item.lines.length})
@@ -1039,10 +1039,13 @@ export function AgentPanel({
           <div className="-mx-1.5 mt-1 flex items-center">
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
-            <PolicyPicker value={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
-            <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
+            {/* Locked while a run works, so on a phone they give their room to Stop and Send now. */}
+            <span className={`flex items-center ${isRunning ? 'max-sm:hidden' : ''}`}>
+              <PolicyPicker value={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
+              <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
+            </span>
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              <TokenUsageSpinbar />
+              <span className="flex max-[374px]:hidden"><TokenUsageSpinbar /></span>
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={onCancelRun} />}
               {isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />

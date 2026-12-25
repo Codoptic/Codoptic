@@ -59,7 +59,7 @@ export function classifyProviderError(error: unknown): ProviderProblem {
   if (status === 401 || status === 403) return 'bad_key';
   if (status === 402 || status === 429) return 'no_quota';
   if (status === 404) return 'unknown_model';
-  if ((status === 400 || status === 422) && /\bmodel\b/i.test(e.message ?? '')) return 'unknown_model';
+  if ((status === 400 || status === 422) && /\bmodels?\b/i.test(e.message ?? '')) return 'unknown_model';
   if (status !== undefined) return 'other';
   const code = e.code ?? e.cause?.code;
   if ((code && NETWORK_CODES.has(code)) || e.message === 'fetch failed') return 'unreachable';
@@ -133,6 +133,21 @@ export async function checkProviders(deps: ProviderDeps = defaultProviderDeps())
   return Promise.all(configured.map((id) => checkOneProvider(id, deps)));
 }
 
+/** The words of an error without the raw answer around them, which can hold an account id. */
+export function plainMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const at = message.indexOf('{');
+  if (at === -1) return message;
+  try {
+    const body = JSON.parse(message.slice(at)) as { error?: { message?: unknown } | string; message?: unknown };
+    const said = typeof body.error === 'string' ? body.error : (body.error?.message ?? body.message);
+    if (typeof said === 'string' && said.trim()) return said.trim();
+  } catch {
+    // Not whole JSON: only what stands before it is kept.
+  }
+  return message.slice(0, at).replace(/[:\s]+$/, '') || 'no explanation was given';
+}
+
 async function checkOneProvider(id: ProviderId, deps: ProviderDeps): Promise<HealthResult> {
   const label = PROVIDER_LABEL[id];
   const base = { id: `provider:${id}`, name: `${label} model` };
@@ -156,7 +171,7 @@ async function checkOneProvider(id: ProviderId, deps: ProviderDeps): Promise<Hea
     return { ...base, status: 'ok', found: `${label} answered the model ${model} in ${seconds} seconds.`, fix: null };
   } catch (error) {
     const problem = controller.signal.aborted ? 'slow' : classifyProviderError(error);
-    const detail = safe(error instanceof Error ? error.message : String(error), deps);
+    const detail = safe(plainMessage(error), deps);
     switch (problem) {
       case 'bad_key':
         return { ...base, status: 'failed', found: `${label} refused the key (${keyName}).`, fix: `Replace ${keyName} in .env.local with a current key from ${label}.` };

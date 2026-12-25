@@ -139,7 +139,7 @@ export function ModelsSettings() {
                   <span className={`h-2 w-2 shrink-0 rounded-full ${DOT[s]}`} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-ink-100">{p.label}</span>
-                    <span className="block truncate font-mono text-[13px] text-ink-400">{p.envVar || 'Your own server'}</span>
+                    <span className="block break-all font-mono text-[13px] leading-5 text-ink-400">{p.envVar || 'Your own server'}</span>
                   </span>
                   <span className="shrink-0 text-[13px] text-ink-300">{STATUS_WORDS[s]}</span>
                 </button>
