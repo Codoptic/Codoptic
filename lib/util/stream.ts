@@ -14,7 +14,7 @@ export interface ClarifyStreamOutput {
     id: string;
     question: string;
     rationale: string;
-    options: Array<{ label: string; description: string }>;
+    options: Array<{ label: string; description: string; recommended?: boolean }>;
     allow_multiple: boolean;
   }>;
 }

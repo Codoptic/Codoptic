@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ChevronLeft, File, FileDiff, Folder, Plus, Sparkles, Upload, X } from 'lucide-react';
-import { ProviderConfig } from '@/components/agent/ProviderConfig';
+import { ModelRow } from '@/components/settings/ModelRow';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { DiffConfirmationState, FolderBrowserEntry, KnowledgeGraphSummary } from './types';
 
@@ -461,7 +461,7 @@ export function ProviderConfigDialog({
           <button type="button" onClick={() => onClose()} className="m-4 shrink-0 rounded p-1 text-ink-400 hover:bg-ink-800"><X size={16} /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">
-          <ProviderConfig />
+          <ModelRow />
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button
               type="button"

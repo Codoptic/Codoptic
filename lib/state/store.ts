@@ -155,6 +155,13 @@ export interface ProviderConfig {
   localTemperature?: number;   // default 0.7
 }
 
+/** Last "Check key" or connection test for one provider. Held in memory only, never written to storage. */
+export interface ProviderCheck {
+  ok: boolean;
+  error?: string;
+  checkedAt: number;
+}
+
 const DEFAULT_PROVIDER: ProviderConfig = {
   provider: 'freerouter',
   model: getProviderDefaultModel('freerouter'),
@@ -235,6 +242,8 @@ interface State {
   setSelection: (sel: Selection) => void;
   setViewport: (v: Viewport) => void;
   setProvider: (cfg: Partial<ProviderConfig>) => void;
+  providerChecks: Partial<Record<ProviderId, ProviderCheck>>;
+  setProviderCheck: (id: ProviderId, check: ProviderCheck) => void;
   setDiagramType: (t: State['diagramType']) => void;
   setFocusPrompt: (s: string) => void;
   setInstructionMarkdown: (markdown: string) => void;
@@ -332,6 +341,7 @@ export const useDiagramStore = create<State>()(
       selection: { id: null, kind: null },
       viewport: { x: 0, y: 0, scale: 1 },
       provider: DEFAULT_PROVIDER,
+      providerChecks: {},
       diagramType: 'architecture',
       focusPrompt: '',
       instructionMarkdown: '',
@@ -479,9 +489,15 @@ export const useDiagramStore = create<State>()(
             model: provider.model,
             customModel: provider.customModel,
             endpoint: provider.endpoint,
+            localBaseUrl: provider.localBaseUrl,
+            localModelName: provider.localModelName,
+            localContextLength: provider.localContextLength,
+            localTemperature: provider.localTemperature,
           });
           return { provider };
         }),
+      setProviderCheck: (id, check) =>
+        set((state) => ({ providerChecks: { ...state.providerChecks, [id]: check } })),
       setDiagramType: (t) => {
         writeUiPreference('diagramType', t);
         set({ diagramType: t });

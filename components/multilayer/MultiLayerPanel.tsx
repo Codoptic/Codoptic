@@ -1,8 +1,11 @@
 'use client';
 
-import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
+import { providerRunFields } from '@/components/settings/providerCatalog';
+import { ModelRow } from '@/components/settings/ModelRow';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Layers3 } from 'lucide-react';
+import { Button } from '@/components/ui';
 import { useDiagramStore, type MultiLayerOutput } from '@/lib/state/store';
 import {
   abortGenerationRun,
@@ -12,7 +15,6 @@ import {
   patchGenerationRun,
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
-import { ProviderConfig } from '@/components/agent/ProviderConfig';
 import { RepoInput } from '@/components/agent/RepoInput';
 import type { RepoSourceConfig } from '@/lib/agent/repo/repoTypes';
 import { FocusPromptBox } from '@/components/agent/FocusPromptBox';
@@ -68,13 +70,7 @@ export function MultiLayerPanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            provider: provider.provider,
-            model:
-              providerUsesCustomModel(provider.provider)
-                ? provider.customModel ?? ''
-                : provider.model,
-            apiKey: provider.apiKey || undefined,
-            endpoint: provider.endpoint || undefined,
+            ...providerRunFields(provider),
             rootPath,
             focus,
             ignoredFolders,
@@ -169,10 +165,10 @@ export function MultiLayerPanel() {
     agentRunning ||
     Boolean(multiRun && (multiRun.status === 'running' || multiRun.terminalState));
 
+  const modelFlags = [quickMode && 'Quick Mode', maxMode && 'MAX', instructionMode && 'Document Mode'].filter(Boolean);
   return (
     <>
-      <div className="grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-2">
-        <ProviderConfig />
+      <div className="space-y-4">
         <RepoInput
           maxMode={maxMode}
           onMaxModeChange={setMaxMode}
@@ -191,52 +187,47 @@ export function MultiLayerPanel() {
             setScanInfo({ resolved: info.resolved, fileCount: info.fileCount });
           }}
         />
-        <div className="space-y-2 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
-          <div className="text-[13px] text-ink-400">Multi-Layer mode</div>
-          <p className="text-ink-300">
-            The agent decomposes your repo into <strong>3–10 cohesive layers</strong> (clients, edge, services, async,
-            data, observability, …) and produces:
-          </p>
-          <ul className="list-disc pl-5 text-ink-400">
-            <li>One <strong>Overview</strong> diagram showing layers + cross-layer flows.</li>
-            <li>A dedicated <strong>sub-diagram per layer</strong> showing its internal components and one-hop boundaries.</li>
-          </ul>
-          <p className="text-ink-400">
-            Same provider + retry semantics as Agentic Explorer; switch between the resulting diagrams via the layer
-            navigator that appears in Code Editor mode after generation.
-          </p>
-        </div>
-        <FocusPromptBox />
-        <QuickModeToggle />
 
-        <div className="col-span-full flex items-center justify-between gap-2 rounded-xl border border-accent/15 bg-ink-850 p-4">
-          <div className="text-xs text-ink-400">
+        <p className="rounded-xl border border-accent/15 bg-ink-850 p-4 text-[13px] leading-5 text-ink-300">
+          The agent splits the repository into <strong>3 to 10 layers</strong> and draws one overview plus a diagram per
+          layer. Switch between them with the layer navigator after generation.
+        </p>
+
+        <details className="group rounded-xl border border-accent/15 bg-ink-850 p-4">
+          <summary className="ui-target flex min-h-9 cursor-pointer list-none items-center justify-between text-sm text-ink-200">
+            More options
+            <span className="text-[13px] text-ink-400 group-open:hidden">{focus ? 'focus set' : 'no focus'}</span>
+          </summary>
+          <div className="mt-4 space-y-4">
+            <FocusPromptBox />
+            <QuickModeToggle />
+          </div>
+        </details>
+
+        <ModelRow />
+
+        <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-3 border-t border-accent/20 bg-ink-900/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+          <div className="min-w-0 text-[13px] text-ink-400">
             {scanInfo ? (
               <>
-                Ready · <span className="font-mono text-ink-200">{scanInfo.resolved}</span>{' '}
-                ({scanInfo.fileCount} files)
-                {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored folder${ignoredFolders.length === 1 ? '' : 's'}` : ''} · provider {provider.provider}/
-                {(provider.provider === 'foundry' ||
-                  provider.provider === 'deepseek' ||
-                  provider.provider === 'nvidia' ||
-                  provider.provider === 'openrouter'
-                  ? provider.customModel ?? '?'
-                  : provider.model)}
-                {quickMode ? <> · <span className="text-accent">Quick Mode</span></> : null}
-                {maxMode ? <> · <span className="text-coral">MAX</span></> : null}
-                {instructionMode ? <> · <span className="text-accent">Document Mode</span></> : null}
+                <span className="font-mono text-ink-200">{scanInfo.resolved}</span> · {scanInfo.fileCount} files
+                {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored` : ''}
+                {modelFlags.length ? ` · ${modelFlags.join(' · ')}` : ''}
               </>
             ) : (
-              'Configure provider + preview repo to enable multi-layer analysis'
+              'Choose a repository to begin'
             )}
           </div>
-          <button
+          <Button
+            tone="go"
+            filled
+            icon={Layers3}
+            busy={agentRunning || multiRun?.status === 'running'}
             disabled={!scanInfo || agentRunning || multiRun?.status === 'running'}
             onClick={onStart}
-            className="rounded-md border border-accent/50 bg-accent/20 px-4 py-2 text-sm text-accent hover:bg-accent/30 disabled:opacity-50"
           >
-            {agentRunning || multiRun?.status === 'running' ? 'Analyzing…' : 'Generate layered diagrams'}
-          </button>
+            {agentRunning || multiRun?.status === 'running' ? 'Generating' : 'Generate layered diagrams'}
+          </Button>
         </div>
       </div>
 

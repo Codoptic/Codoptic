@@ -4,7 +4,7 @@ import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
-import { ProviderConfig } from '../agent/ProviderConfig';
+import { ModelRow } from '../settings/ModelRow';
 import { AnalysisAnimation } from '../agent/AnalysisAnimation';
 import { readAgentStream, readErrorMessage, type AgentStreamEvent } from '../agent/streamEvents';
 import { FIX_CLARIFY_STAGES, FIX_APPLY_STAGES } from '@/lib/agent/planning/fixStages';
@@ -358,7 +358,7 @@ export function FixPanel({ onFixApplied }: Props) {
           </button>
           {showProviderConfig && (
             <div className="mt-2">
-              <ProviderConfig />
+              <ModelRow />
             </div>
           )}
         </div>

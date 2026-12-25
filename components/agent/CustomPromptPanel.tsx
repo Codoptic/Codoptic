@@ -3,7 +3,8 @@
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { BookOpenText, Layers3, Sparkles, SquareIcon } from 'lucide-react';
+import { ArrowRight, BookOpenText } from 'lucide-react';
+import { Button } from '@/components/ui';
 import { useDiagramStore, type MultiLayerOutput } from '@/lib/state/store';
 import {
   abortGenerationRun,
@@ -13,14 +14,14 @@ import {
   patchGenerationRun,
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
-import { ProviderConfig } from './ProviderConfig';
 import { AnalysisAnimation } from './AnalysisAnimation';
+import { ModelRow } from '@/components/settings/ModelRow';
 import { readAgentStream, readErrorMessage, type AgentStreamEvent } from './streamEvents';
 import type { ClarifyStreamOutput } from '@/lib/util/stream';
 import { extractFallbackName } from '@/lib/code-space/sessionNaming';
 
 type Step = 'prompt' | 'questions' | 'generating';
-type DiagramStyle = 'single' | 'multi-layer';
+export type DiagramStyle = 'single' | 'multi-layer';
 
 interface AnswerState {
   selected: Set<string>;
@@ -85,7 +86,13 @@ function loadCustomPromptState(): PersistedCustomPromptState | null {
   }
 }
 
-export function CustomPromptPanel() {
+export function CustomPromptPanel({
+  diagramStyle,
+  onDiagramStyleChange,
+}: {
+  diagramStyle: DiagramStyle;
+  onDiagramStyleChange: (style: DiagramStyle) => void;
+}) {
   const provider = useDiagramStore((s) => s.provider);
   const setMode = useDiagramStore((s) => s.setMode);
   const setMultiLayer = useDiagramStore((s) => s.setMultiLayer);
@@ -103,7 +110,6 @@ export function CustomPromptPanel() {
 
   const [step, setStep] = useState<Step>('prompt');
   const [prompt, setPrompt] = useState('');
-  const [diagramStyle, setDiagramStyle] = useState<DiagramStyle>('single');
   const [instructionMode, setInstructionMode] = useState(false);
   const [clarify, setClarify] = useState<ClarifyStreamOutput | null>(null);
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
@@ -114,16 +120,13 @@ export function CustomPromptPanel() {
   const [animTitle, setAnimTitle] = useState('Generating questions…');
   const abortRef = useRef<AbortController | null>(null);
   const router = useRouter();
-  const summaryUsesCustomModel =
-    providerUsesCustomModel(provider.provider);
-  const summaryModel = summaryUsesCustomModel ? provider.customModel ?? '?' : provider.model;
 
   // Restore persisted state on mount
   useEffect(() => {
     const saved = loadCustomPromptState();
     if (!saved) return;
     if (saved.prompt) setPrompt(saved.prompt);
-    if (saved.diagramStyle) setDiagramStyle(saved.diagramStyle);
+    if (saved.diagramStyle) onDiagramStyleChange(saved.diagramStyle);
     if (typeof saved.instructionMode === 'boolean') setInstructionMode(saved.instructionMode);
     if (saved.step === 'questions' && saved.clarify) {
       setClarify(saved.clarify);
@@ -515,233 +518,170 @@ export function CustomPromptPanel() {
   // -------------------------------------------------------------------------
   return (
     <>
-      <div className="grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-2">
-        <ProviderConfig />
-
-        <div className="space-y-2 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
-          <div className="flex items-center gap-2">
-            <Sparkles size={14} className="text-accent" />
-            <div className="text-[13px] text-ink-400">Custom Prompt mode</div>
-          </div>
-          <p className="text-ink-300">
-            Describe anything you want diagrammed — software, workflows, org charts, lifecycles, decision trees,
-            recipes, journeys, or any other structure.
-          </p>
-          <ol className="list-decimal pl-5 text-ink-400">
-            <li>Write a short description of what you have in mind.</li>
-            <li>The agent asks 4-6 clarifying questions to refine scope.</li>
-            <li>Answer each question with the canned options or type your own under &ldquo;Other&rdquo;.</li>
-            <li>Choose <strong>Single diagram</strong> or <strong>Multi-layer</strong>, then generate.</li>
-          </ol>
+      <div className="space-y-4">
+        {/* ---- Step header ---- */}
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-medium text-ink-100">
+            {step === 'prompt' && 'Describe the diagram'}
+            {step === 'questions' && 'Answer a few questions'}
+            {step === 'generating' && 'Working'}
+          </h2>
+          {step === 'questions' && (
+            <Button
+              tone="plain"
+              filled={false}
+              icon={undefined}
+              onClick={() => { setStep('prompt'); setClarify(null); setAnswers({}); }}
+            >
+              Back to prompt
+            </Button>
+          )}
         </div>
 
-        <div className="col-span-full space-y-4 rounded-xl border border-accent/15 bg-ink-850 p-4">
-          {/* ---- Step header ---- */}
-          <div className="flex items-center justify-between">
-            <div className="text-[13px] text-ink-400">
-              {step === 'prompt' && 'Step 1 · Describe your diagram'}
-              {step === 'questions' && 'Step 2 · Answer clarifying questions'}
-              {step === 'generating' && 'Working…'}
-            </div>
-            {step === 'questions' && (
-              <button
-                type="button"
-                onClick={() => { setStep('prompt'); setClarify(null); setAnswers({}); }}
-                className="text-[13px] text-ink-400 underline-offset-2 hover:underline"
+        {/* ---- Step 1: prompt ---- */}
+        {step === 'prompt' && (
+          <section className="space-y-4 rounded-xl border border-accent/15 bg-ink-850 p-4">
+            <label className="block text-[13px] text-ink-300" htmlFor="idea-prompt">
+              What should the diagram show?
+            </label>
+            <textarea
+              id="idea-prompt"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder={
+                'e.g. "An onboarding workflow for new hires at a 50-person SaaS company, covering ' +
+                'pre-day-1, week 1, and the first 90 days, with handoffs between HR, IT, and the hiring manager."'
+              }
+              rows={6}
+              className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100"
+            />
+            <p className="text-[13px] text-ink-400">
+              Codoptic asks a few questions to pin down scope, then draws the diagram. Any structure works: workflows, org charts, lifecycles, decision trees.
+            </p>
+            <ModelRow />
+            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-accent/15 pt-3">
+              <Button
+                tone="go"
+                filled
+                icon={ArrowRight}
+                onClick={onAskQuestions}
+                disabled={!prompt.trim() || agentRunning}
               >
-                ← back to prompt
-              </button>
-            )}
-          </div>
+                Ask clarifying questions
+              </Button>
+            </div>
+          </section>
+        )}
 
-          {/* ---- Step 1: prompt ---- */}
-          {step === 'prompt' && (
-            <>
-              <textarea
-                aria-label="Describe what to build" value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder={
-                  'e.g. "An onboarding workflow for new hires at a 50-person SaaS company, covering ' +
-                  'pre-day-1, week 1, and the first 90 days, with handoffs between HR, IT, and the hiring manager."'
-                }
-                rows={6}
-                className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm"
-              />
-              <div className="flex items-center justify-between">
-                <div className="text-[13px] text-ink-400">
-                  Provider:{' '}
-                  <span className="text-ink-200">{provider.provider}</span>
-                  {' · '}Model:{' '}
-                  <span className="font-mono text-ink-200">{summaryModel}</span>
-                </div>
-                <button
-                  onClick={onAskQuestions}
-                  disabled={!prompt.trim() || agentRunning}
-                  className="rounded-md border border-accent/50 bg-accent/20 px-4 py-2 text-sm text-accent hover:bg-accent/30 disabled:opacity-50"
-                >
-                  Ask clarifying questions →
-                </button>
-              </div>
-            </>
-          )}
+        {/* ---- Step 2: questions ---- */}
+        {step === 'questions' && clarify && (
+          <div className="space-y-4">
+            <div className="rounded-md border border-accent/30 bg-accent/5 px-3 py-2">
+              <div className="text-[13px] text-accent">Restated intent</div>
+              <div className="mt-1 text-sm text-ink-200">{clarify.intent_summary}</div>
+            </div>
 
-          {/* ---- Step 2: questions ---- */}
-          {step === 'questions' && clarify && (
-            <div className="space-y-4">
-              {/* Intent summary */}
-              <div className="rounded-md border border-accent/30 bg-accent/5 px-3 py-2">
-                <div className="text-[13px] text-accent">Restated intent</div>
-                <div className="mt-1 text-[13px] text-ink-200">{clarify.intent_summary}</div>
-              </div>
-
-              {/* MCQ questions */}
-              {clarify.questions.map((q, idx) => {
-                const ans = answers[q.id] ?? { selected: new Set<string>(), custom: '' };
-                return (
-                  <div key={q.id} className="space-y-2 rounded-lg border border-ink-700 bg-ink-850/60 p-3">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[13px] text-ink-500">Q{idx + 1}</span>
-                      <span className="text-sm text-ink-100">{q.question}</span>
-                      {q.allow_multiple && (
-                        <span className="ml-auto shrink-0 rounded-sm border border-ink-700 px-1.5 py-0.5 text-[13px] text-ink-400">
-                          multi-select
-                        </span>
-                      )}
-                    </div>
-                    {q.rationale && (
-                      <div className="text-[13px] text-ink-400">{q.rationale}</div>
+            {clarify.questions.map((q, idx) => {
+              const ans = answers[q.id] ?? { selected: new Set<string>(), custom: '' };
+              return (
+                <fieldset key={q.id} className="space-y-2 rounded-lg border border-ink-700 bg-ink-850 p-3">
+                  <legend className="flex flex-wrap items-baseline gap-2 px-1">
+                    <span className="text-[13px] text-ink-400">Question {idx + 1}</span>
+                    <span className="text-sm text-ink-100">{q.question}</span>
+                    {q.allow_multiple && (
+                      <span className="rounded-sm border border-ink-700 px-1.5 py-0.5 text-[13px] text-ink-400">
+                        choose any
+                      </span>
                     )}
+                  </legend>
+                  {q.rationale && <div className="text-[13px] text-ink-400">{q.rationale}</div>}
 
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {q.options.map((opt) => {
-                        const selected = ans.selected.has(opt.label);
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() => toggleOption(q.id, opt.label, q.allow_multiple)}
-                            className={`rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
-                              selected
-                                ? 'border-accent/60 bg-accent/10'
-                                : 'border-ink-700 bg-ink-800 hover:bg-ink-700'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border text-[13px] ${
-                                  q.allow_multiple ? 'rounded-sm' : 'rounded-full'
-                                } ${selected ? 'border-accent bg-accent/30 text-accent' : 'border-ink-600'}`}
-                              >
-                                {selected ? '✓' : ''}
-                              </span>
-                              <span className="text-ink-100">{opt.label}</span>
-                            </div>
-                            <div className="mt-1 pl-5 text-[13px] text-ink-400">{opt.description}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Other (free text) */}
-                    <div className="space-y-1 rounded-md border border-dashed border-ink-700 bg-ink-900/40 p-2">
-                      <label className="flex items-center gap-2 text-[13px] text-ink-400">
-                        <span
-                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border text-[13px] ${
-                            ans.selected.has(OTHER_TOKEN)
-                              ? 'border-accent bg-accent/30 text-accent'
-                              : 'border-ink-600'
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {/* The suggested option leads, so the one-tap answer is where the eye lands first. */}
+                    {[...q.options].sort((a, b) => Number(b.recommended ?? false) - Number(a.recommended ?? false)).map((opt) => {
+                      const selected = ans.selected.has(opt.label);
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => toggleOption(q.id, opt.label, q.allow_multiple)}
+                          className={`ui-target min-h-11 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${
+                            selected ? 'border-accent/60 bg-accent/10' : 'border-ink-700 bg-ink-900 hover:bg-ink-800'
                           }`}
                         >
-                          {ans.selected.has(OTHER_TOKEN) ? '✓' : ''}
-                        </span>
-                        Other — answer in your own words
-                      </label>
-                      <input
-                        aria-label="Custom answer" value={ans.custom}
-                        onChange={(e) => setCustomText(q.id, e.target.value)}
-                        placeholder="Type a custom answer (optional)…"
-                        className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs"
-                      />
-                    </div>
+                          <span className="flex items-center gap-2">
+                            <span
+                              aria-hidden
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center border text-[13px] ${
+                                q.allow_multiple ? 'rounded-sm' : 'rounded-full'
+                              } ${selected ? 'border-accent bg-accent/30 text-accent' : 'border-ink-600'}`}
+                            >
+                              {selected ? '✓' : ''}
+                            </span>
+                            <span className="text-ink-100">{opt.label}</span>
+                            {opt.recommended && <span className="ml-auto rounded-sm bg-accent/15 px-1.5 text-[13px] text-accent">Suggested</span>}
+                          </span>
+                          <span className="mt-1 block pl-6 text-[13px] text-ink-400">{opt.description}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                );
-              })}
 
-              {/* Diagram style + generate */}
-              <div className="rounded-lg border border-ink-700 bg-ink-850/40 p-3 space-y-3">
-                <div className="text-[13px] text-ink-400">Diagram style</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDiagramStyle('single')}
-                    className={`flex items-center gap-2 rounded-md border px-3 py-2.5 text-left text-xs transition-colors ${
-                      diagramStyle === 'single'
-                        ? 'border-accent/60 bg-accent/10'
-                        : 'border-ink-700 bg-ink-800 hover:bg-ink-700'
-                    }`}
-                  >
-                    <SquareIcon size={14} className={diagramStyle === 'single' ? 'text-accent' : 'text-ink-400'} />
-                    <div>
-                      <div className="text-ink-100">Single diagram</div>
-                      <div className="text-[13px] text-ink-400">One cohesive view of everything</div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDiagramStyle('multi-layer')}
-                    className={`flex items-center gap-2 rounded-md border px-3 py-2.5 text-left text-xs transition-colors ${
-                      diagramStyle === 'multi-layer'
-                        ? 'border-accent/60 bg-accent/10'
-                        : 'border-ink-700 bg-ink-800 hover:bg-ink-700'
-                    }`}
-                  >
-                    <Layers3 size={14} className={diagramStyle === 'multi-layer' ? 'text-accent' : 'text-ink-400'} />
-                    <div>
-                      <div className="text-ink-100">Multi-layer</div>
-                      <div className="text-[13px] text-ink-400">Overview + one sub-diagram per layer</div>
-                    </div>
-                  </button>
-                </div>
+                  <div className="space-y-1 rounded-md border border-dashed border-ink-700 bg-ink-900/40 p-2">
+                    <label className="block text-[13px] text-ink-300" htmlFor={`other-${q.id}`}>
+                      Other, in my own words
+                    </label>
+                    <input
+                      id={`other-${q.id}`}
+                      value={ans.custom}
+                      onChange={(e) => setCustomText(q.id, e.target.value)}
+                      placeholder="Type your answer"
+                      className="w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-sm"
+                    />
+                  </div>
+                </fieldset>
+              );
+            })}
 
-                {/* Motivation vs Logic: Instruction Mode is a workflow preference layered on top of the diagram shape, so it sits after the single/multi choice and sends an explicit flag to the agent instead of overloading either diagram option. */}
-                <label className="flex cursor-pointer items-start gap-3 rounded-md border border-ink-700 bg-ink-900/60 p-3 transition-colors hover:border-accent/40">
-                  <input
-                    checked={instructionMode}
-                    className="mt-0.5 h-4 w-4 rounded border-ink-600 bg-ink-900 accent-[rgb(var(--accent))]"
-                    onChange={(e) => setInstructionMode(e.target.checked)}
-                    type="checkbox"
-                  />
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2 text-sm font-medium text-ink-100">
-                      <BookOpenText size={14} className={instructionMode ? 'text-accent' : 'text-ink-400'} />
-                      Instruction Mode
-                    </span>
-                    <span className="mt-1 block text-[13px] leading-5 text-ink-400">
-                      Also generate a Markdown mentor guide with step-by-step implementation or best-practice instructions.
-                    </span>
+            <div className="space-y-3 rounded-xl border border-accent/15 bg-ink-850 p-4">
+              {/* Motivation vs Logic: Instruction Mode is a workflow preference layered on top of the diagram shape, so it is its own switch and sends an explicit flag to the agent. */}
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Instruction Mode"
+                  checked={instructionMode}
+                  className="mt-1 accent-accent"
+                  onChange={(e) => setInstructionMode(e.target.checked)}
+                />
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2 text-sm text-ink-100">
+                    <BookOpenText size={14} aria-hidden className={instructionMode ? 'text-accent' : 'text-ink-400'} />
+                    Also write an instruction guide
                   </span>
-                </label>
-
-                <div className="flex items-center justify-between pt-1">
-                  <div className="text-[13px] text-ink-400">
-                    {allAnswered
-                      ? diagramStyle === 'multi-layer'
-                        ? 'Will generate an overview + per-layer sub-diagrams.'
-                        : 'Ready to generate a single diagram.'
-                      : 'Pick or type an answer for each question to continue.'}
-                  </div>
-                  <button
-                    onClick={onGenerateDiagram}
-                    disabled={!allAnswered || agentRunning}
-                    className="rounded-md border border-accent/50 bg-accent/20 px-4 py-2 text-sm text-accent hover:bg-accent/30 disabled:opacity-50"
-                  >
-                    Generate diagram →
-                  </button>
-                </div>
-              </div>
+                  <span className="mt-1 block text-[13px] leading-5 text-ink-400">
+                    A Markdown guide with step-by-step implementation notes, next to the diagram.
+                  </span>
+                </span>
+              </label>
             </div>
-          )}
-        </div>
+
+            <ModelRow />
+            <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-3 border-t border-accent/20 bg-ink-900/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+              <div className="min-w-0 text-[13px] text-ink-400">
+                {allAnswered
+                  ? diagramStyle === 'multi-layer'
+                    ? 'Ready: an overview plus a diagram per layer.'
+                    : 'Ready: one diagram.'
+                  : 'Answer every question to continue.'}
+              </div>
+              <Button tone="go" filled icon={ArrowRight} onClick={onGenerateDiagram} disabled={!allAnswered || agentRunning}>
+                Generate diagram
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {(agentRunning || terminalState || plannerRun?.status === 'running' || plannerRun?.terminalState) && (
