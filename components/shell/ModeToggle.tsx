@@ -3,19 +3,23 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, Code2, GalleryVerticalEnd, Layers3, Moon, Settings2, Sparkles, Sun } from 'lucide-react';
+import { Activity, Code2, Ellipsis, Moon, Search, Settings2, Sun, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
+import { usePaletteOpener } from '@/components/command-palette/CommandPaletteProvider';
+import { Menu, Tooltip } from '@/components/ui';
 import { useDiagramStore, type Mode } from '@/lib/state/store';
 
-export const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon }> = [
-  { id: 'code-space', label: 'Code', hint: 'Code Space: the agentic coding workspace', icon: GalleryVerticalEnd },
-  { id: 'editor', label: 'Diagrams', hint: 'Diagram editor: text to diagram', icon: Code2 },
-  { id: 'agent', label: 'Layer', hint: 'Single Layer: a repository as one diagram', icon: Bot },
-  { id: 'multi-layer', label: 'Layers', hint: 'Multi Layer: a repository as layered diagrams', icon: Layers3 },
-  { id: 'custom-prompt', label: 'Plan', hint: 'App Planner: describe, answer, get a diagram', icon: Sparkles },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews and model comparisons', icon: Activity },
-  { id: 'settings', label: 'Settings', hint: 'Settings: how runs reach you', icon: Settings2 },
+/** Every page by name, for the command palette and links. The menu groups them into PLACES. */
+export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
+  { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work' },
+  { id: 'editor', label: 'Diagrams', hint: 'Open and edit diagrams' },
+  { id: 'agent', label: 'Diagram from a repository', hint: 'A repository as one diagram' },
+  { id: 'multi-layer', label: 'Layered diagrams from a repository', hint: 'A repository as a set of linked layers' },
+  { id: 'custom-prompt', label: 'Diagram from an idea', hint: 'Describe it, answer a few questions, get a diagram' },
+  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules' },
+  { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
 ];
 
 export const MODE_ROUTES: Record<Mode, string> = {
@@ -28,49 +32,92 @@ export const MODE_ROUTES: Record<Mode, string> = {
   settings: '/settings',
 };
 
-/** The app's side rail: where you are, the other places, and the light or dark switch. Every place is named at any width. */
+/** The four places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
+const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; covers: Mode[] }> = [
+  { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work', icon: Code2, covers: ['code-space'] },
+  { id: 'editor', label: 'Diagrams', hint: 'Draw, generate and edit diagrams', icon: Workflow, covers: ['editor', 'agent', 'multi-layer', 'custom-prompt'] },
+  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
+  { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
+];
+
+const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
+
+/** Where you are and the other places: a rail on the left, or a bar along the bottom edge of a phone. */
 export function ModeToggle() {
   const mode = useDiagramStore((s) => s.mode);
   const setMode = useDiagramStore((s) => s.setMode);
   const theme = useDiagramStore((s) => s.theme);
   const setTheme = useDiagramStore((s) => s.setTheme);
+  const openPalette = usePaletteOpener();
   const pathname = usePathname();
   const router = useRouter();
   const next = theme === 'light' ? 'dark' : 'light';
-  const row = 'flex min-h-12 w-full shrink-0 flex-col items-center justify-center gap-1 rounded-md px-0.5 text-[13px] leading-tight min-[1280px]:h-11 min-[1280px]:min-h-11 min-[1280px]:flex-row min-[1280px]:justify-start min-[1280px]:gap-3 min-[1280px]:px-3 min-[1280px]:text-sm';
+  const ThemeIcon = next === 'light' ? Sun : Moon;
+  // Read after mount, so the server's first render and the browser's agree.
+  const [searchKey, setSearchKey] = useState('Ctrl+K');
+  useEffect(() => {
+    if (/Mac|iPhone|iPad|iPod/.test(navigator.platform)) setSearchKey('⌘K');
+  }, []);
+
+  const go = (id: Mode) => {
+    setMode(id);
+    const href = MODE_ROUTES[id];
+    if (pathname !== href) router.push(href);
+  };
 
   return (
-    <nav aria-label="Main" className="flex w-[72px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-ink-700 bg-ink-900 p-1 min-[1280px]:p-2 min-[1280px]:w-[210px]">
-      <Link href="/" aria-label="Codoptic home" className={`${row} mb-3 h-12`}>
-        <Image alt="" src={logo} className="h-8 w-8 shrink-0 rounded-md bg-black object-contain" priority />
-        <span className="hidden text-base font-bold text-ink-100 min-[1280px]:inline">Codoptic</span>
+    <nav
+      aria-label="Main"
+      className="z-30 flex shrink-0 items-stretch gap-1 border-t border-ink-700 bg-ink-900 px-2 pt-1 [padding-bottom:max(4px,env(safe-area-inset-bottom))] md:w-[76px] md:flex-col md:border-r md:border-t-0 md:p-1.5"
+    >
+      <Link href="/" aria-label="Codoptic home" className="mb-2 hidden h-12 items-center justify-center rounded-lg md:flex">
+        <Image alt="" src={logo} className="h-8 w-8 rounded-md bg-black object-contain" priority />
       </Link>
-      {MODES.map((m) => {
-        const active = mode === m.id;
-        const Icon = m.icon;
+      {PLACES.map((place) => {
+        const active = place.covers.includes(mode);
         return (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => {
-              setMode(m.id);
-              const href = MODE_ROUTES[m.id];
-              if (pathname !== href) router.push(href);
-            }}
-            className={`${row} ${active ? 'bg-accent/15 font-semibold text-accent' : 'text-ink-300 hover:bg-ink-800 hover:text-ink-100'}`}
-            aria-current={active ? 'page' : undefined}
-            aria-label={m.label}
-            title={m.hint}
-          >
-            <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
-            <span>{m.label}</span>
-          </button>
+          <Tooltip key={place.id} text={place.hint} side="right" className="flex-1 md:flex-none">
+            <button
+              type="button"
+              onClick={() => go(place.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`${ITEM} h-12 w-full md:h-[52px] ${active ? 'bg-accent/15 font-semibold text-accent' : 'text-ink-400 hover:bg-ink-800 hover:text-ink-100'}`}
+            >
+              <place.icon size={20} strokeWidth={1.8} aria-hidden />
+              {place.label}
+            </button>
+          </Tooltip>
         );
       })}
-      <button type="button" onClick={() => setTheme(next)} className={`${row} mt-auto text-ink-400 hover:bg-ink-800 hover:text-ink-100`} aria-label={`Use the ${next} theme`} title={`Use the ${next} theme`}>
-        {next === 'light' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
-        <span>{next === 'light' ? 'Light' : 'Dark'}<span className="hidden min-[1280px]:inline"> theme</span></span>
-      </button>
+      <div className="hidden flex-col gap-1 md:mt-auto md:flex">
+        <Tooltip text="Search actions, files and conversations" shortcut={searchKey} side="right">
+          <button type="button" onClick={() => openPalette?.()} disabled={!openPalette} aria-keyshortcuts="Control+K Meta+K" className={`${ITEM} h-[52px] w-full text-ink-400 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40`}>
+            <Search size={20} strokeWidth={1.8} aria-hidden />
+            Search
+          </button>
+        </Tooltip>
+        <Tooltip text={`Use the ${next} theme`} side="right">
+          <button type="button" onClick={() => setTheme(next)} aria-label={`Use the ${next} theme`} className={`${ITEM} h-11 w-full text-ink-400 hover:bg-ink-800 hover:text-ink-100`}>
+            <ThemeIcon size={20} strokeWidth={1.8} aria-hidden />
+          </button>
+        </Tooltip>
+      </div>
+      <div className="flex flex-1 md:hidden">
+        <Menu
+          label="More"
+          side="top"
+          items={[
+            { id: 'search', label: 'Search actions', hint: 'Pages, files and conversations', icon: Search, tone: 'go', disabled: !openPalette, onSelect: () => openPalette?.() },
+            { id: 'theme', label: `Use the ${next} theme`, icon: ThemeIcon, onSelect: () => setTheme(next) },
+          ]}
+          trigger={(props) => (
+            <button {...props} type="button" className={`${ITEM} h-12 w-full text-ink-400`}>
+              <Ellipsis size={20} strokeWidth={1.8} aria-hidden />
+              More
+            </button>
+          )}
+        />
+      </div>
     </nav>
   );
 }

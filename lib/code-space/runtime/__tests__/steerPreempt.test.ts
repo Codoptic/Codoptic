@@ -149,3 +149,29 @@ describe('steer skips the calls after the one that is running', () => {
     expect(lastUserText(second)).toContain('stop listing, read the README');
   });
 });
+
+describe('a message sent while a helper works', () => {
+  const helper = () => Object.assign(makeContext(), { isSubagent: true });
+
+  it('ends the helper on an urgent message and leaves it for the main agent', async () => {
+    script.push((signal) => new Promise<AssistantTurn>((_resolve, reject) => {
+      setTimeout(() => enqueueSteer(RUN, 'use postgres instead', 'steer'), 20);
+      signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+    const result = await run(helper());
+    expect(result.stopReason).toBe('user_message');
+    script.push(async () => DONE);
+    await run(makeContext());
+    expect(lastUserText(seenMessages.at(-1)!)).toContain('use postgres instead');
+  });
+
+  it('does not take a queued message from the main agent', async () => {
+    enqueueSteer(RUN, 'also update the README', 'queue');
+    script.push(async () => DONE);
+    expect((await run(helper())).stopReason).toBe('completed');
+    expect(lastUserText(seenMessages.at(-1)!)).not.toContain('README');
+    script.push(async () => DONE);
+    await run(makeContext());
+    expect(lastUserText(seenMessages.at(-1)!)).toContain('also update the README');
+  });
+});

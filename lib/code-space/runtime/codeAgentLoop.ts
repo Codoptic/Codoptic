@@ -63,7 +63,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready';
+  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready' | 'user_message';
 }
 
 const MAX_TOOL_CALLS_PER_TURN = 24;
@@ -664,7 +664,12 @@ export class CodeAgentLoop {
           });
         }
       }
-      const steered = drainSteerQueue(ctx.runId);
+      // A helper shares its parent's run id, but what the user sends is for the main agent: it knows the whole task.
+      // An urgent message ends the helper here, so the main agent reads it now and can continue the helper afterwards.
+      if (ctx.isSubagent && hasPendingSteer(ctx.runId)) {
+        return { completed: false, success: false, summary: 'Stopped before finishing: the user sent the main agent a new instruction. This helper can be continued.', stopReason: 'user_message' };
+      }
+      const steered = ctx.isSubagent ? [] : drainSteerQueue(ctx.runId);
       if (steered.length) {
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });

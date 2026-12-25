@@ -1,0 +1,48 @@
+'use client';
+
+import { X } from 'lucide-react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { IconButton } from './Button';
+
+/**
+ * The one modal: centred on a wide screen, a sheet from the bottom edge on a phone. The browser's own dialog keeps focus inside
+ * and gives it back; the body scrolls, so the title and the actions are always in reach.
+ */
+export function Dialog({ title, description, onClose, actions, children, width = 560 }: { title: string; description?: ReactNode; onClose: () => void; actions?: ReactNode; children?: ReactNode; width?: number }) {
+  const box = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const dialog = box.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      ref={box}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        close.current();
+      }}
+      onMouseDown={(event) => event.target === event.currentTarget && close.current()}
+      style={{ maxWidth: width }}
+      className="ui-dialog m-auto w-[calc(100vw-32px)] overflow-hidden rounded-xl border border-ink-700 bg-ink-900 p-0 text-sm text-ink-200 shadow-2xl"
+    >
+      <div className="flex max-h-[inherit] flex-col">
+        <header className="flex shrink-0 items-start gap-3 border-b border-ink-700 py-3 pl-5 pr-3">
+          <div className="min-w-0 flex-1 pt-1.5">
+            <h2 id={titleId} className="text-base font-semibold leading-6 text-ink-100">{title}</h2>
+            {description && <div className="mt-0.5 leading-5 text-ink-400">{description}</div>}
+          </div>
+          <IconButton icon={X} label="Close" shortcut="Esc" side="bottom" onClick={() => close.current()} />
+        </header>
+        {children !== undefined && <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>}
+        {actions && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-ink-700 px-5 py-3">{actions}</footer>}
+      </div>
+    </dialog>
+  );
+}

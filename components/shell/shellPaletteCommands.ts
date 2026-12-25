@@ -27,7 +27,7 @@ export function shellPaletteCommands(input: {
 }): PaletteCommand[] {
   const commands: PaletteCommand[] = MODES.map((entry) => ({
     id: `page:${entry.id}`,
-    title: `Go to ${entry.hint.split(':')[0]}`,
+    title: `Go to ${entry.label}`,
     group: 'Pages',
     keywords: [entry.label, entry.hint],
     disabledReason: input.mode === entry.id ? 'You are on this page' : undefined,

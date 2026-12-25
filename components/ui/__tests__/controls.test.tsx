@@ -1,0 +1,83 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { Trash2 } from 'lucide-react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Button, IconButton, Menu, Segmented } from '..';
+import { placeBeside } from '../floating';
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+const render = (node: React.ReactNode) => act(() => root.render(node));
+const press = (key: string) => act(() => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+
+describe('IconButton', () => {
+  it('has a name, and shows its tooltip after a short hover', () => {
+    render(<IconButton icon={Trash2} label="Delete schedule" tone="stop" />);
+    const button = host.querySelector('button')!;
+    expect(button.getAttribute('aria-label')).toBe('Delete schedule');
+    act(() => void button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
+    expect(document.querySelector('[role=tooltip]')).toBeNull();
+    act(() => vi.advanceTimersByTime(400));
+    expect(document.querySelector('[role=tooltip]')?.textContent).toBe('Delete schedule');
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(document.querySelector('[role=tooltip]')).toBeNull();
+  });
+
+  it('cannot be pressed twice while busy', () => {
+    render(<Button busy>Save</Button>);
+    expect(host.querySelector('button')!.disabled).toBe(true);
+  });
+});
+
+describe('Menu', () => {
+  it('opens on the chosen item, moves with arrows and letters, and gives focus back', () => {
+    const pick = vi.fn();
+    render(
+      <Menu label="Mode" trigger={(props) => <button {...props}>Mode</button>} items={['Ask', 'Plan', 'Code'].map((label) => ({ id: label, label, checked: label === 'Plan', onSelect: () => pick(label) }))} />,
+    );
+    const trigger = host.querySelector('button')!;
+    act(() => trigger.click());
+    const label = () => (document.activeElement as HTMLElement).dataset.label;
+    expect(label()).toBe('plan');
+    press('ArrowDown');
+    expect(label()).toBe('code');
+    press('ArrowDown');
+    expect(label()).toBe('ask');
+    press('c');
+    expect(label()).toBe('code');
+    act(() => (document.activeElement as HTMLElement).click());
+    expect(pick).toHaveBeenCalledWith('Code');
+    expect(document.querySelector('[role=menu]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe('Segmented', () => {
+  it('moves with the arrow keys and wraps', () => {
+    const change = vi.fn();
+    render(<Segmented label="View" value="b" options={[{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]} onChange={change} />);
+    act(() => host.querySelector<HTMLButtonElement>('[aria-checked=true]')!.focus());
+    press('ArrowRight');
+    expect(change).toHaveBeenCalledWith('a');
+  });
+});
+
+describe('placeBeside', () => {
+  const view = { width: 400, height: 300 };
+  it('flips when there is no room and stays inside the window', () => {
+    expect(placeBeside({ left: 380, top: 4, bottom: 36, width: 20 }, { width: 100, height: 30 }, view, 'top')).toEqual({ left: 292, top: 42 });
+    expect(placeBeside({ left: 0, top: 100, bottom: 140, width: 70 }, { width: 100, height: 30 }, view, 'right')).toEqual({ left: 76, top: 105 });
+    expect(placeBeside({ left: 0, top: 260, bottom: 292, width: 20 }, { width: 200, height: 100 }, view, 'bottom', 'start')).toEqual({ left: 8, top: 154 });
+  });
+});

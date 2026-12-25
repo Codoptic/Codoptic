@@ -26,7 +26,19 @@ Every text colour is at least 4.5:1 on its ground.
 Archivo for the interface, JetBrains Mono for code and paths. Nothing below 13px (`text-xs` is 13px). Diagram text stays Inter, which layout measures against.
 
 ## Layout
-A side rail on the left (labelled from 1280px, icons below), then the page. Rules separate regions; cards are not nested.
+Four places: Code, Diagrams, Runs, Settings. A 76px rail on the left from 768px, a bar along the bottom edge on a phone. Rules separate regions; cards are not nested.
+
+Code Space puts the conversation in the centre, sessions on the left and one work panel (changes, files, terminal) on the right. Side panels close, open and resize. On a phone one of them shows at a time.
+
+## Controls
+Shared parts live in `components/ui`; no page draws its own. Checkboxes, radios, selects and disclosure arrows get their look from `app/globals.css`, so none can appear in the browser's own style.
+
+- An action is an `IconButton`: an icon, a colour that says what kind of action it is, and a tooltip of a few words with its shortcut. Tooltips also open on keyboard focus and on press-and-hold.
+- An action keeps its words (`Button`) when the words are the decision (Approve, Decline), or when it is the page's one main action.
+- Tones: `plain` look or move, `go` start or open, `good` accept or save, `change` edit, `warn` pause or retry, `stop` stop, reject or delete.
+- Actions that are rarely used go in a `Menu`. Everything a pointer reveals on hover is also there without one.
+- `Dialog` is the only modal: centred on a wide screen, a sheet from the bottom on a phone.
+- With a finger, a target is at least 44px.
 
 ## State
 Selection is an accent tint plus accent text. Focus is a 2px accent outline. A colour is never the only sign of a state: each has a word beside it.

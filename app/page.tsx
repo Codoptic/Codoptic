@@ -8,7 +8,6 @@ import { ArrowRight, Bot, Code2, Layers3, PenTool, Sparkles } from 'lucide-react
 import type { LucideIcon } from 'lucide-react';
 import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
-import { CommandBar } from '@/components/command-palette/CommandBar';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { TopBar } from '@/components/shell/TopBar';
 import { RunBoard } from '@/components/runs/RunBoard';
@@ -390,10 +389,9 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
 
   // Motivation vs Logic: the shell owns product-level theming and fixed workspace regions so editor, canvas, and inspector read as one enterprise workbench while the canvas remains layout-contained.
   return (
-    <div data-theme={theme} className="flex h-screen overflow-hidden bg-ink-950 text-ink-100">
+    <div data-theme={theme} className="flex h-dvh flex-col-reverse overflow-hidden bg-ink-950 text-ink-100 md:flex-row">
       <ModeToggle />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <CommandBar />
       {mode === 'editor' && <TopBar
         onExportPng={onExportPng}
         onExportSvg={onExportSvg}

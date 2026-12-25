@@ -78,6 +78,8 @@ export async function finishAsk(
     signal,
     todoBoard: new TodoBoard(runId),
     permissionMode: 'ask',
+    // Enforced when a call runs, not only when tools are offered: a stray question tool call ended the run and lost its questions.
+    allowedToolNames: new Set(ASK_MODE_TOOL_SPECS.map((spec) => spec.name)),
     spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),
   };
