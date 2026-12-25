@@ -1,10 +1,10 @@
+import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { runInDependencyOrder } from '../writerSchedule';
 import { isDeniedWritePath, isProtectedWritePath, liveSkillWriteRefusal } from '../protectedPaths';
 import { isAgentScratchPath, looksLikeScratchFile, scratchFileMessage } from '../agentScratch';
 import {
   applyGroupedEditBlocks,
   validateSyntaxLightweight,
-  createUnifiedDiff,
   type EditBlockDiagnostic,
   type EditBlock,
 } from '@/lib/code-space/agent/editBlocks';
@@ -416,7 +416,7 @@ export async function editFile(
     const outcome = await formatForProject(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent);
     if (outcome.formatter && outcome.content !== preview.afterContent) {
       preview.afterContent = outcome.content;
-      preview.unifiedDiff = createUnifiedDiff(normalizeContextPath(preview.path), preview.beforeContent, outcome.content);
+      preview.unifiedDiff = unifiedDiff(normalizeContextPath(preview.path), preview.beforeContent, outcome.content);
       formatNotes.push(`Formatted ${normalizeContextPath(preview.path)} with ${outcome.formatter} (the project's own formatter; the file was already formatted, so only your change was reshaped).`);
     }
   }
@@ -611,7 +611,7 @@ export async function editFile(
       const existing = ctx.proposedLedger.get(normalized);
       const originalBefore = existing ? existing.beforeContent : preview.beforeContent;
       const originalExisted = existing ? existing.existedBefore : preview.beforeExists;
-      const cumulativeDiff = createUnifiedDiff(normalized, originalBefore, preview.afterContent);
+      const cumulativeDiff = unifiedDiff(normalized, originalBefore, preview.afterContent);
       await ctx.emit({
         type: 'diff_proposed',
         diffId: `patch:${ctx.runId}:${normalized}`,

@@ -162,7 +162,7 @@ export function EditorSurface(props: EditorSurfaceProps) {
               <input
                 value={projectNameInput}
                 onChange={(e) => setProjectNameInput(e.target.value)}
-                onBlur={() => void commitProjectRename()}
+                onBlur={() => setProjectNameInput(activeProject.name)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
                     event.preventDefault();
@@ -172,7 +172,7 @@ export function EditorSurface(props: EditorSurfaceProps) {
               disabled={renamingProjectId === activeProject?.id}
                 className="w-full rounded border border-ink-700 bg-ink-900 px-3 py-2 text-sm outline-none transition focus:border-accent/60"
               />
-              <p className="text-[13px] text-ink-500">Press Enter or leave the field to rename the folder on disk.</p>
+              <p className="text-[13px] text-ink-500">Press Enter to rename the folder on disk.</p>
             </div>
             <div className="space-y-2">
               <div className="text-[13px] text-ink-400">Preview</div>

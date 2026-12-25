@@ -1,5 +1,6 @@
+import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { createHash } from 'node:crypto';
-import { createUnifiedDiff, validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
+import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import { createPatchProposal } from './patchManager';
 import { PatchStore, type PendingPatchRecord } from './patchStore';
 import { resolvePatchTarget, type PatchApplyFile } from './patchApply';
@@ -54,7 +55,7 @@ export class PatchReview {
       projectId: proposal.projectId,
       status: 'proposed',
       filesChanged: proposal.filesChanged,
-      diff: proposal.diff || input.files.map((file) => createUnifiedDiff(file.path, file.beforeContent, file.deleted ? '' : file.afterContent)).join('\n'),
+      diff: proposal.diff || input.files.map((file) => unifiedDiff(file.path, file.beforeContent, file.deleted ? '' : file.afterContent)).join('\n'),
       explanation: proposal.explanation,
       createdAt: proposal.createdAt,
       files: input.files,

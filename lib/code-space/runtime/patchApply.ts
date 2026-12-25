@@ -1,6 +1,7 @@
+import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createUnifiedDiff, validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
+import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import { randomBytes } from 'node:crypto';
 import { createFileCheckpoint } from './checkpointManager';
 import { isRealPathInside } from './filePaths';
@@ -304,7 +305,7 @@ async function applyPatchFilesUnlocked({
     status: 'applied',
     filesChanged: filesToWrite.map((file) => file.path),
     alreadyApplied,
-    unifiedDiff: filesToWrite.map((file) => createUnifiedDiff(file.path, file.beforeContent, file.deleted ? '' : file.afterContent)).join('\n'),
+    unifiedDiff: filesToWrite.map((file) => unifiedDiff(file.path, file.beforeContent, file.deleted ? '' : file.afterContent)).join('\n'),
     checkpoint,
     appliedAt: Date.now(),
   };

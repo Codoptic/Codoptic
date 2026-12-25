@@ -3,7 +3,7 @@ import { resolveProviderEndpoint, resolveProviderApiKey } from '@/lib/agent/prov
 import { loadWorkspaceEnv, POOL_PREFIXES, collectPoolKeys } from '@/lib/agent/providers/keyPool';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createUnifiedDiff } from '@/lib/code-space/agent/editBlocks';
+import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { GitManager } from '../gitManager';
 import { createHash } from 'node:crypto';
 import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schemas';
@@ -123,7 +123,7 @@ export async function buildAggregatedDiff(
   const files = entries.map((entry) => ({
     path: entry.path,
     deleted: entry.deleted,
-    unifiedDiff: createUnifiedDiff(
+    unifiedDiff: unifiedDiff(
       entry.path,
       entry.beforeContent,
       entry.deleted ? '' : entry.afterContent,

@@ -37,6 +37,20 @@ function syntheticHunk(oldContent: string, newContent: string): DiffHunk {
   };
 }
 
+/** Whether a hunk holds every line its header promises. What follows is the next file's header. */
+function isComplete(hunk: DiffHunk): boolean {
+  const added = hunk.lines.filter((line) => line.startsWith('+')).length;
+  const removed = hunk.lines.filter((line) => line.startsWith('-')).length;
+  const kept = hunk.lines.length - added - removed;
+  return removed + kept >= hunk.oldCount && added + kept >= hunk.newCount;
+}
+
+/** The original lines a hunk covers. One that only adds names the line it goes after. */
+function hunkRange(hunk: DiffHunk): { start: number; end: number } {
+  const start = Math.max(0, hunk.oldCount === 0 ? hunk.oldStart : hunk.oldStart - 1);
+  return { start, end: start + hunk.oldCount };
+}
+
 export function splitUnifiedDiffIntoHunks(unifiedDiff: string | undefined, oldContent: string, newContent: string): DiffHunk[] {
   if (!unifiedDiff) return [syntheticHunk(oldContent, newContent)];
 
@@ -60,7 +74,8 @@ export function splitUnifiedDiffIntoHunks(unifiedDiff: string | undefined, oldCo
       continue;
     }
 
-    if (!current || line.startsWith('---') || line.startsWith('+++')) continue;
+    // Inside a hunk every line counts: "--- note" is a removed SQL comment, "+++i" an added statement.
+    if (!current || isComplete(current)) continue;
     current.lines.push(line);
   }
 
@@ -84,8 +99,7 @@ export function applyAcceptedDiffHunks(originalContent: string, hunks: DiffHunk[
   let cursor = 0;
 
   for (const hunk of orderedHunks) {
-    const start = Math.max(0, hunk.oldStart - 1);
-    const end = Math.max(start, start + hunk.oldCount);
+    const { start, end } = hunkRange(hunk);
     nextLines.push(...originalLines.slice(cursor, start));
 
     if (acceptedIds.has(hunk.id)) {
@@ -133,8 +147,8 @@ export function countHunkLines(hunk: DiffHunk): DiffLineCounts {
   let added = 0;
   let removed = 0;
   for (const line of hunk.lines) {
-    if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
-    else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
+    if (line.startsWith('+')) added += 1;
+    else if (line.startsWith('-')) removed += 1;
   }
   return { added, removed };
 }
@@ -172,6 +186,7 @@ export function hasAcceptedHunks(status: DiffHunkStatus): boolean {
 export function resolvedContentForHunk(diff: CodeSpacePendingDiff, extraAcceptedHunkId?: string): string {
   const acceptedIds = acceptedHunkIdSet(diff.hunkStatus, extraAcceptedHunkId);
   if (diff.deleted) return acceptedIds.size > 0 ? '' : diff.oldContent;
+  if (diff.newContent && diff.hunks.length && diff.hunks.every((hunk) => acceptedIds.has(hunk.id))) return diff.newContent;
   return applyAcceptedDiffHunks(diff.oldContent, diff.hunks, acceptedIds);
 }
 
@@ -193,8 +208,8 @@ function hunkDiffLineText(line: string): string {
 }
 
 function hunkDiffLineKind(line: string): InlineReviewLineKind {
-  if (line.startsWith('+') && !line.startsWith('+++')) return 'added';
-  if (line.startsWith('-') && !line.startsWith('---')) return 'removed';
+  if (line.startsWith('+')) return 'added';
+  if (line.startsWith('-')) return 'removed';
   return 'context';
 }
 
@@ -218,8 +233,7 @@ export function buildInlinePatchReviewModel(
   };
 
   for (const hunk of orderedHunks) {
-    const start = Math.max(0, hunk.oldStart - 1);
-    const end = Math.max(start, start + hunk.oldCount);
+    const { start, end } = hunkRange(hunk);
 
     for (let index = cursor; index < start; index += 1) {
       push(originalLines[index] ?? '', { kind: 'plain' });
@@ -237,7 +251,6 @@ export function buildInlinePatchReviewModel(
       }
     } else {
       for (const line of hunk.lines) {
-        if (line.startsWith('---') || line.startsWith('+++')) continue;
         push(hunkDiffLineText(line), { hunkId: hunk.id, kind: hunkDiffLineKind(line) });
       }
     }
@@ -296,8 +309,7 @@ export function fileContentFromInlineReviewEditor(
 
     const hunkId = meta.hunkId;
     const hunk = hunks.find((item) => item.id === hunkId);
-    const start = hunk ? Math.max(0, hunk.oldStart - 1) : 0;
-    const end = hunk ? Math.max(start, start + hunk.oldCount) : start;
+    const { start, end } = hunk ? hunkRange(hunk) : { start: 0, end: 0 };
 
     if (hunkStatus[hunkId] === 'rejected' || !acceptedIds.has(hunkId)) {
       output.push(...originalLines.slice(start, end));

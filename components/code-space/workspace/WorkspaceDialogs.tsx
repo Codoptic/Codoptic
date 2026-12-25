@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect } from 'react';
-import { ChevronLeft, File, Folder, Plus, Sparkles, Upload, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronLeft, File, FileDiff, Folder, Plus, Sparkles, Upload, X } from 'lucide-react';
 import { ProviderConfig } from '@/components/agent/ProviderConfig';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { DiffConfirmationState, FolderBrowserEntry, KnowledgeGraphSummary } from './types';
@@ -27,6 +27,21 @@ export function DiffConfirmationDialog({
   onDecision: (decision: 'confirm' | 'cancel') => void;
 }) {
   const handleDiffDecision = onDecision;
+  // Closing only puts the review aside. The one way to undo the changes is the button that says so.
+  const [aside, setAside] = useState(false);
+  useEscapeKey(() => setAside(true));
+  if (aside) {
+    return (
+      <button
+        type="button"
+        onClick={() => setAside(false)}
+        className="fixed bottom-4 left-1/2 z-50 inline-flex min-h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent shadow-2xl"
+      >
+        <FileDiff size={16} aria-hidden />
+        Review {diffConfirmation.files.length === 1 ? '1 changed file' : `${diffConfirmation.files.length} changed files`}
+      </button>
+    );
+  }
   return (
 
     <div
@@ -46,9 +61,10 @@ export function DiffConfirmationDialog({
           </div>
           <button
             type="button"
-            onClick={() => void handleDiffDecision('cancel')}
+            onClick={() => setAside(true)}
             className="rounded p-1 text-ink-400 hover:bg-ink-800"
-            aria-label="Cancel and revert"
+            aria-label="Decide later"
+            title="Decide later"
           >
             <X size={16} />
           </button>

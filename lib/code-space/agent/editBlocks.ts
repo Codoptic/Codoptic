@@ -1,3 +1,4 @@
+import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { createHash } from 'node:crypto';
 import { isScriptPath, scriptSyntaxIssues } from './tsSyntax';
 
@@ -611,7 +612,7 @@ export function applyEditBlocksToContent(path: string, beforeContent: string, ed
         afterContent: nextContent,
         beforeExists: options.fileExists ?? true,
         explanation: edits.map((edit) => edit.reason).filter(Boolean).join('\n') || 'Surgical edit block proposal',
-        unifiedDiff: createUnifiedDiff(normalizedPath, beforeContent, nextContent),
+        unifiedDiff: unifiedDiff(normalizedPath, beforeContent, nextContent),
         beforeHash: hashContent(beforeContent),
         afterHash: hashContent(nextContent),
       },
@@ -636,73 +637,6 @@ export function applyGroupedEditBlocks(files: Record<string, string>, edits: Edi
   }
 
   return diagnostics.length ? { ok: false, diagnostics } : { ok: true, previews };
-}
-
-export function createUnifiedDiff(filePath: string, beforeContent: string, afterContent: string): string {
-  if (beforeContent === afterContent) return '';
-
-  const before = beforeContent.split('\n');
-  const after = afterContent.split('\n');
-  const out = [`--- a/${filePath}`, `+++ b/${filePath}`];
-  let i = 0;
-  let j = 0;
-  let oldLine = 1;
-  let newLine = 1;
-  const hunk: string[] = [];
-
-  while (i < before.length || j < after.length) {
-    if (before[i] === after[j]) {
-      if (hunk.length) hunk.push(` ${before[i] ?? ''}`);
-      i += 1;
-      j += 1;
-      oldLine += 1;
-      newLine += 1;
-      continue;
-    }
-
-    const startOld = oldLine;
-    const startNew = newLine;
-    hunk.length = 0;
-    let oldCount = 0;
-    let newCount = 0;
-
-    while ((i < before.length || j < after.length) && before[i] !== after[j]) {
-      const nextBeforeEqualsAfterNext = before[i] !== undefined && before[i] === after[j + 1];
-      const nextAfterEqualsBeforeNext = after[j] !== undefined && after[j] === before[i + 1];
-
-      if (nextBeforeEqualsAfterNext && after[j] !== undefined) {
-        hunk.push(`+${after[j]}`);
-        j += 1;
-        newLine += 1;
-        newCount += 1;
-      } else if (nextAfterEqualsBeforeNext && before[i] !== undefined) {
-        hunk.push(`-${before[i]}`);
-        i += 1;
-        oldLine += 1;
-        oldCount += 1;
-      } else {
-        if (before[i] !== undefined) {
-          hunk.push(`-${before[i]}`);
-          i += 1;
-          oldLine += 1;
-          oldCount += 1;
-        }
-        if (after[j] !== undefined) {
-          hunk.push(`+${after[j]}`);
-          j += 1;
-          newLine += 1;
-          newCount += 1;
-        }
-      }
-
-      if (hunk.length > 400) break;
-    }
-
-    out.push(`@@ -${startOld},${Math.max(oldCount, 1)} +${startNew},${Math.max(newCount, 1)} @@`);
-    out.push(...hunk);
-  }
-
-  return `${out.join('\n')}\n`;
 }
 
 export function parseSearchReplaceBlocks(raw: string): EditBlock[] {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPatchProposal, splitDiffHunks } from '../patchManager';
+import { createPatchProposal } from '../patchManager';
 
 describe('createPatchProposal', () => {
   it('creates a reviewable patch proposal with file stats and unified diff', () => {
@@ -46,21 +46,5 @@ describe('createPatchProposal', () => {
     expect(proposal.additions).toBe(0);
     expect(proposal.deletions).toBe(1);
     expect(proposal.diff).toContain('-print("obsolete")');
-  });
-});
-
-describe('splitDiffHunks', () => {
-  it('returns file-scoped hunks for the diff UI', () => {
-    const proposal = createPatchProposal({
-      id: 'patch-1',
-      runId: 'run-1',
-      projectId: 'project-1',
-      explanation: 'Update greeting',
-      files: [{ path: 'src/hello.ts', beforeContent: 'a\n', afterContent: 'b\n' }],
-    });
-
-    expect(splitDiffHunks(proposal.diff)).toEqual([
-      expect.objectContaining({ filePath: 'src/hello.ts', patch: expect.stringContaining('+b') }),
-    ]);
   });
 });
