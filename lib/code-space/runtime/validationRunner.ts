@@ -229,7 +229,7 @@ async function findFirst(root: string, relativePaths: string[]): Promise<string 
   return null;
 }
 
-async function detectPackageManager(rootPath: string, packageManager?: string): Promise<string> {
+export async function detectPackageManager(rootPath: string, packageManager?: string): Promise<string> {
   if (packageManager?.startsWith('pnpm')) return 'pnpm';
   if (packageManager?.startsWith('yarn')) return 'yarn';
   if (packageManager?.startsWith('bun')) return 'bun';
