@@ -527,6 +527,8 @@ async function runCode(
     );
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);
   }
+  // The pictures the person attached to this message (checked against the model by the runtime before this point).
+  loop.attachUserImages(request.images ?? []);
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
   let loopResult = goal && request.autonomy !== 'suggest_only'

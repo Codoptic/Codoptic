@@ -17,6 +17,9 @@ import { MissionBoard } from './MissionBoard';
 import { RunHeader } from './RunHeader';
 import { SessionListSection } from './SessionListSection';
 import { FileMentionInput } from './FileMentionInput';
+import { PictureTray } from './pictures/PictureTray';
+import { usePictureDraft } from './pictures/pictureDraft';
+import { BrowserEvidenceCard } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { describeRunStatus, OFFLINE_RUNNING_TEXT } from './workspace/runStatus';
@@ -466,6 +469,7 @@ export function AgentPanel({
   projectRootPath,
 }: AgentPanelProps) {
   const [prompt, setPrompt] = useState('');
+  const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
@@ -622,7 +626,8 @@ export function AgentPanel({
       return;
     }
     if (isRunning) return;
-    onSubmitPrompt(value, promptMentions);
+    onSubmitPrompt(value, promptMentions, { images: pictures.toRequest() });
+    pictures.clear();
     setPrompt('');
     setPromptMentions([]);
   };
@@ -830,6 +835,10 @@ export function AgentPanel({
           </button>
         </div>
       );
+    }
+
+    if (item.kind === 'evidence') {
+      return <BrowserEvidenceCard key={item.id} item={item} />;
     }
 
     if (item.kind === 'validation_summary') {
@@ -1041,8 +1050,9 @@ export function AgentPanel({
             onDismiss={() => setDismissedSlashPrompt(prompt)}
           />
         ) : null}
+        <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} disabled={isRunning} onAdd={(files) => void pictures.add(files)} onRemove={pictures.remove} />
         <div className="rounded-xl border border-ink-700 bg-ink-850 px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
-          <FileMentionInput value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
+          <FileMentionInput value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions, { images: pictures.toRequest() }); pictures.clear(); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} onPictureFiles={(files) => void pictures.add(files)} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
             <div className="flex shrink-0 items-center gap-1">
               <ExecutionPolicySelector policy={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />

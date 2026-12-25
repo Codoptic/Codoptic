@@ -86,7 +86,7 @@ export function buildStrategyDocument({
 }
 
 export async function POST(req: NextRequest) {
-  const read = await readJsonBody(req, BODY_LIMITS.agent);
+  const read = await readJsonBody(req, BODY_LIMITS.agentRun);
   if (!read.ok) return read.response;
   const body = BodySchema.safeParse(read.value);
   if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });

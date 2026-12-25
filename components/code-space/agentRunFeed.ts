@@ -1,6 +1,7 @@
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AgentRunFeedEntry, PatchHistoryEntry } from '@/lib/code-space/core';
 import { conciseValidationOutput, sanitizeAgentDetailText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { evidenceFromRuntimeEvent } from '@/lib/code-space/agent/runEvidence';
 
 const MAX_FEED_ENTRIES = 220;
 /** Patch history is re-persisted with the session on every update, so it is bounded like the feed. */
@@ -49,6 +50,30 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
   if (event.type === 'structured_event') {
     const structuredType = event.event.type;
     const payload = event.event.payload as Record<string, unknown> | undefined;
+    if (structuredType === 'browser.screenshot.created' || structuredType === 'browser.console.message') {
+      const evidence = evidenceFromRuntimeEvent(structuredType, payload, event.event.runId ?? '');
+      if (!evidence) return null;
+      if (evidence.kind === 'screenshot') {
+        return {
+          id: `feed:browser:${event.event.id}`,
+          kind: 'evidence',
+          title: `Browser screenshot: ${evidence.title || evidence.url || 'page'}`,
+          detail: evidence.url || undefined,
+          status: 'success',
+          evidence,
+          createdAt: event.event.createdAt,
+        };
+      }
+      const total = evidence.lines.length + evidence.omitted;
+      return {
+        id: `feed:console:${event.event.id}`,
+        kind: 'evidence',
+        title: `Browser console: ${total} line${total === 1 ? '' : 's'}`,
+        status: evidence.lines.some((line) => line.levelLabel === 'Error') ? 'warning' : undefined,
+        evidence,
+        createdAt: event.event.createdAt,
+      };
+    }
     if (structuredType === 'subagent.plan.created') {
       const tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
       return {

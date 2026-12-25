@@ -23,6 +23,26 @@ export function browser(host: ToolHost, ctx: CodeAgentContext): BrowserControlle
   return ctx.browser;
 }
 
+/** The most console lines one event carries; a page that logs more says how many were left out. */
+const CONSOLE_EVENT_LINES = 50;
+/** One console line is shown in full up to this length; a page can log a whole object. */
+const CONSOLE_LINE_CHARS = 500;
+
+/**
+ * Emit the console lines the page logged since the run last looked, as one event, so the run view can show them with
+ * their levels. Each line is reported once. Page text is data: the event carries it as plain text, never as markup.
+ */
+async function reportNewConsole(host: ToolHost, ctx: CodeAgentContext, sessionId: string): Promise<void> {
+  const fresh = browser(host, ctx).takeNewConsole(sessionId);
+  if (!fresh?.length) return;
+  const shown = fresh.slice(-CONSOLE_EVENT_LINES).map((entry) => ({ level: entry.level, text: entry.text.slice(0, CONSOLE_LINE_CHARS) }));
+  await ctx.emitRuntime('browser.console.message', {
+    sessionId,
+    messages: shown,
+    omitted: fresh.length - shown.length,
+  });
+}
+
 /**
  * Gate a browser tool. A call that needs approval parks for the user's decision, as edit_file does; it used
  * to return an error and never park, so the user never saw the request (audit TL-7).
@@ -87,6 +107,7 @@ export async function browserOpen(
       title: snapshot.title,
     });
   }
+  await reportNewConsole(host, ctx, snapshot.sessionId);
   return { content: formatBrowserSnapshot(host, snapshot) };
 }
 
@@ -101,6 +122,7 @@ export async function browserClick(
     str(call.input.sessionId),
     str(call.input.selector),
   );
+  if (snapshot) await reportNewConsole(host, ctx, snapshot.sessionId);
   return snapshot
     ? { content: formatBrowserSnapshot(host, snapshot) }
     : {
@@ -122,6 +144,7 @@ export async function browserType(
     str(call.input.selector),
     str(call.input.text),
   );
+  if (snapshot) await reportNewConsole(host, ctx, snapshot.sessionId);
   return snapshot
     ? { content: formatBrowserSnapshot(host, snapshot) }
     : {
@@ -143,6 +166,7 @@ export async function browserScroll(
     Number(call.input.x) || 0,
     call.input.y === undefined || call.input.y === null || call.input.y === '' || Number.isNaN(Number(call.input.y)) ? 600 : Number(call.input.y),
   );
+  if (snapshot) await reportNewConsole(host, ctx, snapshot.sessionId);
   return snapshot
     ? { content: formatBrowserSnapshot(host, snapshot) }
     : {
@@ -180,6 +204,7 @@ export async function browserScreenshot(
       title: snapshot.title,
     });
   }
+  await reportNewConsole(host, ctx, snapshot.sessionId);
   return { content: formatBrowserSnapshot(host, snapshot) };
 }
 
@@ -215,8 +240,7 @@ export async function browserConsole(
       isError: true,
       recoverable: true,
     };
-  for (const message of snapshot.consoleMessages.slice(-20))
-    await ctx.emitRuntime('browser.console.message', { message });
+  await reportNewConsole(host, ctx, str(call.input.sessionId));
   for (const message of snapshot.networkErrors.slice(-20))
     await ctx.emitRuntime('browser.network.error', { message });
   return {

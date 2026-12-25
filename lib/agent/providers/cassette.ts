@@ -126,8 +126,10 @@ function messageShape(message: ChatMessage, env: NodeJS.ProcessEnv): MessageShap
     refused: result.refused ?? null,
     images: result.images?.length ?? 0,
   }));
+  // A person's pictures count in the fingerprint (a turn with a picture is not the same turn without one), but their bytes never go in.
+  const pictures = message.images?.length ?? 0;
   const sha = sha256(
-    stableStringify({ role: message.role, content, toolCalls, toolResults, harness: message.harness ?? null }),
+    stableStringify({ role: message.role, content, toolCalls, toolResults, harness: message.harness ?? null, ...(pictures ? { pictures } : {}) }),
   );
   // A tool turn has no text of its own: show its results so a mismatch can be read.
   const shown = content || toolResults.map((result) => result.content).join(' | ');

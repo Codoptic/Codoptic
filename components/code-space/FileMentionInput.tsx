@@ -20,6 +20,7 @@ import React, {
   useRef,
   useState,
   type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import type { FileMentionIndex } from '@/lib/code-space/mentions/index';
@@ -57,6 +58,8 @@ export interface FileMentionInputProps {
   projectRoot?: string;
   disabled?: boolean;
   placeholder?: string;
+  /** Pictures pasted or dropped into the box. Without it, an image is ignored as before. */
+  onPictureFiles?: (files: File[]) => void;
 }
 
 interface ActiveToken {
@@ -190,6 +193,11 @@ function placeCaretAfter(root: HTMLElement, node: Node): void {
   sel.addRange(range);
 }
 
+/** The image files in a paste or drop. Anything else is left to the editor's own handling. */
+function imageFilesOf(files: FileList | null | undefined): File[] {
+  return files ? Array.from(files).filter((file) => file.type.startsWith('image/')) : [];
+}
+
 export function FileMentionInput({
   value,
   mentions: _externalMentions,
@@ -204,6 +212,7 @@ export function FileMentionInput({
   projectRoot,
   disabled = false,
   placeholder = 'Describe a task...',
+  onPictureFiles,
 }: FileMentionInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -400,6 +409,12 @@ export function FileMentionInput({
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
+      const pictures = onPictureFiles ? imageFilesOf(event.clipboardData?.files) : [];
+      if (pictures.length) {
+        event.preventDefault();
+        onPictureFiles?.(pictures);
+        return;
+      }
       event.preventDefault();
       const text = event.clipboardData.getData('text/plain');
       if (!text) return;
@@ -414,7 +429,24 @@ export function FileMentionInput({
       placeCaretAfter(editorRef.current!, node);
       handleInput();
     },
-    [handleInput],
+    [handleInput, onPictureFiles],
+  );
+
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (onPictureFiles && imageFilesOf(event.dataTransfer?.files).length) event.preventDefault();
+    },
+    [onPictureFiles],
+  );
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      const pictures = onPictureFiles ? imageFilesOf(event.dataTransfer?.files) : [];
+      if (!pictures.length) return;
+      event.preventDefault();
+      onPictureFiles?.(pictures);
+    },
+    [onPictureFiles],
   );
 
   const handleCopy = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
@@ -523,6 +555,8 @@ export function FileMentionInput({
         onInput={handleInput}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
         onCopy={handleCopy}
         onFocus={handleFocus}
         onBlur={handleBlur}

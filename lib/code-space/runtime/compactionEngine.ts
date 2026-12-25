@@ -459,6 +459,8 @@ export function estimateThreadTokens(messages: ChatMessage[]): number {
   let chars = 0;
   for (const message of messages) {
     chars += message.content.length;
+    // A picture the person attached costs the same as one a tool returned.
+    chars += (message.images?.length ?? 0) * IMAGE_TOKENS_ESTIMATE * 4;
     for (const result of message.toolResults ?? []) {
       chars += result.content.length;
       // A picture costs about as much as a large block of text whatever its bytes: models resize it, and charge up to about

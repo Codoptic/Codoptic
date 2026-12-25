@@ -50,6 +50,8 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
   /** Present on `role: 'tool'` turns carrying the results of prior tool calls. */
   toolResults?: ToolResultMessage[];
+  /** Pictures a person attached to this message. Only sent to a model that takes images; never saved with the thread. */
+  images?: ToolImage[];
   /**
    * Set on a `user` message the harness wrote: 'note' for a one-off instruction, 'reload' for a block it rebuilds after each
    * compaction. Unset means a person wrote it. Read this, never the wording: a person may write anything.

@@ -1,9 +1,12 @@
+import type { ToolImage } from '@/lib/agent/providers/types';
 import type { CodeSpaceAgentMode } from './agentModes';
 
 export interface CodeSpacePromptOptions {
   modeOverride?: CodeSpaceAgentMode;
   buildPlanPath?: string;
   agentPrompt?: string;
+  /** Pictures attached to this prompt, base64 with their sniffed type. Sent with the run, never stored in the chat. */
+  images?: ToolImage[];
 }
 
 export function appendInstructionToPrompt(prompt: string, instruction?: string | null): string {

@@ -13,11 +13,21 @@ export interface BrowserSessionSnapshot {
   screenshotArtifact?: AgentArtifact;
 }
 
+/** One console line with its level as the page logged it (Playwright's message type, such as "error" or "warning"). */
+export interface BrowserConsoleEntry {
+  level: string;
+  text: string;
+}
+
 interface BrowserSession {
   id: string;
   browser: import('@playwright/test').Browser;
   page: import('@playwright/test').Page;
   consoleMessages: string[];
+  /** The same lines with their levels, kept apart so the run view can show the level in words. */
+  consoleEntries: BrowserConsoleEntry[];
+  /** How many of consoleEntries the run has already reported, so each line appears once in the timeline. */
+  consoleReported: number;
   networkErrors: string[];
   createdAt: number;
   lastActiveAt: number;
@@ -38,12 +48,15 @@ export class BrowserController {
       browser,
       page,
       consoleMessages: [],
+      consoleEntries: [],
+      consoleReported: 0,
       networkErrors: [],
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
     };
     page.on('console', (message) => {
       session.consoleMessages.push(`[${message.type()}] ${message.text()}`);
+      session.consoleEntries.push({ level: message.type(), text: message.text() });
       session.lastActiveAt = Date.now();
     });
     page.on('requestfailed', (request) => {
@@ -113,6 +126,15 @@ export class BrowserController {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
     return { consoleMessages: [...session.consoleMessages], networkErrors: [...session.networkErrors] };
+  }
+
+  /** The console lines logged since the last call for this session, each returned once. Null for an unknown session. */
+  takeNewConsole(sessionId: string): BrowserConsoleEntry[] | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const fresh = session.consoleEntries.slice(session.consoleReported);
+    session.consoleReported = session.consoleEntries.length;
+    return fresh;
   }
 
   async close(sessionId: string): Promise<boolean> {

@@ -1,3 +1,4 @@
+import { modelAcceptsImages } from '@/lib/agent/providers/vision';
 import { closeGoalRun } from './run/goalDriver';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { createGoal, goalCommand, goalFromRequest, goalView, loadGoal, updateGoal, type GoalRecord } from './goalStore';
@@ -169,6 +170,31 @@ export class AgentRuntime implements RuntimeHost {
       .reverse()
       .find((message) => message.role === 'user');
     if (!latestUserMessage) throw new Error('A user message is required to start the agent.');
+    // Pictures reach the model only in Code and Plan runs, and only when the model can take them. Otherwise the person is
+    // told and the run goes on without them, rather than sending a picture the model cannot read or dropping it silently.
+    const pictures = request.images ?? [];
+    if (pictures.length) {
+      const reason =
+        mode === 'ask'
+          ? 'Ask mode does not take pictures yet.'
+          : modelAcceptsImages(request.providerId, request.model)
+            ? null
+            : `${request.model || 'This model'} cannot see pictures.`;
+      if (reason) {
+        const count = pictures.length;
+        await emit({
+          type: 'agent_status',
+          status: {
+            id: 'pictures-not-sent',
+            title: 'Pictures not sent',
+            detail: `${reason} The ${count} picture${count === 1 ? '' : 's'} ${count === 1 ? 'was' : 'were'} not sent to the model. Choose a model that can see pictures, then send them again.`,
+            status: 'warning',
+            createdAt: Date.now(),
+          },
+        });
+        request = { ...request, images: [] };
+      }
+    }
 
     const runId = `run:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
     const abort = registerRunAbort(runId);
