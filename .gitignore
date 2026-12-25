@@ -48,3 +48,6 @@ mcp.json
 # Test fixtures created under the repo (path guard blocks /var tmpdirs)
 .tmp-*/
 *.tsbuildinfo
+
+# Bench results and recorded frames stay local (scripts/agent-bench/README.md).
+scripts/agent-bench/results/

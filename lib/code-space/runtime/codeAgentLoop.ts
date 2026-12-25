@@ -35,7 +35,7 @@ import {
 } from './workflowPolicy';
 import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
-import { defaultIsRetryable } from '@/lib/agent/providers/retry';
+import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
@@ -824,7 +824,8 @@ export class CodeAgentLoop {
                 createdAt: Date.now(),
               },
             });
-            await ctx.emitRuntime('turn.retried', { attempt: this.transientTurnRetries, waitMs, reason });
+            // kind names the outage from the error's fields, so the bench never reads it from the prose reason.
+            await ctx.emitRuntime('turn.retried', { attempt: this.transientTurnRetries, waitMs, reason, kind: providerFailureKind(err) });
             try {
               await abortableSleep(waitMs, turnSignal);
             } catch {

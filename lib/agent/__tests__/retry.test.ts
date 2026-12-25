@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { withRetry } from '../providers/retry';
+import { providerFailureKind, withRetry } from '../providers/retry';
 
 describe('withRetry', () => {
   it('returns immediately on success', async () => {
@@ -108,3 +108,26 @@ describe('withRetry', () => {
     expect(notices[0]?.delayMs).toBe(60_000);
   });
 });
+
+describe('providerFailureKind', () => {
+  it('names each provider outage from its fields, not its message', async () => {
+    const withStatus = (status: number, message = 'x') => Object.assign(new Error(message), { status });
+    expect(providerFailureKind(withStatus(429))).toBe('rate_limit');
+    expect(providerFailureKind(withStatus(503))).toBe('upstream');
+    expect(providerFailureKind(withStatus(404))).toBe('model_missing');
+    expect(providerFailureKind(withStatus(402))).toBe('gateway_limit');
+    expect(providerFailureKind(Object.assign(new Error('stalled'), { timedOut: true }))).toBe('no_first_token');
+    expect(providerFailureKind(Object.assign(new Error('pool'), { code: 'key_pool_exhausted' }))).toBe('gateway_limit');
+  });
+
+  it('does not label an agent or programming error an outage, even when its message says rate limit', async () => {
+    expect(providerFailureKind(new Error('429 rate limit in your own prose'))).toBeUndefined();
+    expect(providerFailureKind(withStatusOf(400))).toBeUndefined();
+    expect(providerFailureKind(new TypeError('x is not a function'))).toBeUndefined();
+    expect(providerFailureKind(undefined)).toBeUndefined();
+  });
+});
+
+function withStatusOf(status: number): Error {
+  return Object.assign(new Error('bad request'), { status });
+}
