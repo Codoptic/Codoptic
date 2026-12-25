@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { Button, IconButton, Menu } from '@/components/ui';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -58,7 +59,7 @@ async function sendDecision(toolCallId: string, decision: Decision, signal?: Abo
 export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** The reason a person has started typing for each card's rejection, by tool call. */
+  /** What a person has typed about why, by tool call. Its presence is what opens the box. */
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   const pendingFocusRef = useRef<{ resolvedId: string; nextId: string | null } | null>(null);
@@ -116,17 +117,14 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
       onKeyUp={(event) => {
         if (event.key === 'Enter' || event.key === 'Escape') armedRef.current = true;
       }}
-      className="shrink-0 rounded border border-warn bg-ink-900 p-3"
+      className="max-h-[60dvh] overflow-y-auto rounded-xl border border-warn/60 bg-ink-850 p-3 text-[13px] leading-5"
     >
-      <div className="mb-2 flex items-center gap-2 text-[13px] text-warn">
-        <ShieldAlert size={14} aria-hidden="true" />
-        <span>{approvals.length === 1 ? 'Waiting for your approval' : `${approvals.length} actions waiting for approval`}</span>
-      </div>
-      <ul className="flex flex-col gap-3">
+      <ul className="divide-y divide-ink-700">
         {approvals.map((item, index) => {
           const disabled = busy !== null;
           const titleId = `${uid}-${index}-title`;
           const bodyId = `${uid}-${index}-body`;
+          const declining = reasons[item.toolCallId] !== undefined;
           return (
             <li
               key={item.toolCallId}
@@ -147,105 +145,90 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 if (event.repeat || !armedRef.current || inFlightRef.current) return;
                 void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject', reasons[item.toolCallId]);
               }}
-              className="flex flex-col gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="grid gap-2 rounded-md py-3 first:pt-0 last:pb-0"
             >
-              <div className="text-xs text-ink-100">
-                <span id={titleId} className="font-semibold">{item.tool}</span>
-                {item.cwd && (
-                  <p className="mt-1 text-[13px] text-ink-400">
-                    In <code className="break-all text-ink-200">{item.cwd}</code>
-                  </p>
-                )}
-                <pre
-                  id={bodyId}
-                  role="region"
-                  aria-label="Full command or change"
-                  tabIndex={0}
-                  className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-ink-900 px-2 py-1 font-mono text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              <p className="flex items-start gap-2">
+                <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+                <span className="min-w-0">
+                  <span id={titleId} className="block font-semibold text-ink-100">{QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
+                  <span className="block text-ink-400">{item.reason}</span>
+                </span>
+              </p>
+              <pre id={bodyId} role="region" aria-label="Full command or change" tabIndex={0} className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-ink-950 px-3 py-2 font-mono text-ink-100">
+                {item.target}
+              </pre>
+              {item.cwd && <p className="break-all text-ink-400">In {item.cwd}</p>}
+              {item.hiddenCharacters > 0 && (
+                <p role="note" className="text-warn">
+                  {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.
+                </p>
+              )}
+              {item.details.map((detail, detailIndex) => (
+                <details key={`${detail.label}-${detailIndex}`} open>
+                  <summary className="cursor-pointer text-ink-400">{detail.label}</summary>
+                  <pre role="region" aria-label={`Full text: ${detail.label}`} tabIndex={0} className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ink-950 px-3 py-2 font-mono text-ink-200">
+                    {detail.text}
+                  </pre>
+                </details>
+              ))}
+              {item.expiresAt ? (
+                <p className="text-warn">Declined automatically at {new Date(item.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} if you have not answered. The run then carries on without it.</p>
+              ) : null}
+              {declining ? (
+                <form
+                  className="flex items-center gap-1"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void decide(item.toolCallId, 'reject', reasons[item.toolCallId]);
+                  }}
                 >
-                  {item.target}
-                </pre>
-                {item.hiddenCharacters > 0 && (
-                  <p role="note" className="mt-1 text-[13px] text-warn">
-                    {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.
-                  </p>
-                )}
-                {item.details.map((detail, detailIndex) => (
-                  <details key={`${detail.label}-${detailIndex}`} open className="mt-1">
-                    <summary className="cursor-pointer text-[13px] text-ink-400">{detail.label}</summary>
-                    <pre
-                      role="region"
-                      aria-label={`Full text: ${detail.label}`}
-                      tabIndex={0}
-                      className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-900 px-2 py-1 font-mono text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      {detail.text}
-                    </pre>
-                  </details>
-                ))}
-                <p className="mt-1 text-[13px] text-ink-400">{item.reason}</p>
-                {item.expiresAt ? (
-                  <p className="mt-1 text-[13px] text-warn">
-                    Declined automatically at {new Date(item.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} if you have not answered. The run then carries on without it.
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => void decide(item.toolCallId, 'once')}
-                  className="rounded bg-accent-cool px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-accent-cool focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                >
-                  {busy === item.toolCallId ? 'Sending…' : 'Approve'}
-                </button>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => void decide(item.toolCallId, 'session')}
-                  title="Also allow this exact action again for the rest of this run"
-                  className="rounded border border-ink-700 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                >
-                  Approve for this run
-                </button>
-                {item.suggestedRule ? (
-                  <button
-                    type="button"
+                  <input
+                    autoFocus
+                    type="text"
+                    value={reasons[item.toolCallId]}
+                    onChange={(event) => setReasons((current) => ({ ...current, [item.toolCallId]: event.target.value.slice(0, REJECTION_REASON_MAX) }))}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') setReasons(({ [item.toolCallId]: _dropped, ...rest }) => rest);
+                    }}
                     disabled={disabled}
-                    onClick={() => void decide(item.toolCallId, 'always')}
-                    title={`Saves the rule ${item.suggestedRule} for this project. You can change it later.`}
-                    className="rounded border border-ink-700 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                  >
-                    Always allow in this project
-                  </button>
-                ) : null}
-                <input
-                  type="text"
-                  value={reasons[item.toolCallId] ?? ''}
-                  onChange={(event) => setReasons((current) => ({ ...current, [item.toolCallId]: event.target.value.slice(0, REJECTION_REASON_MAX) }))}
-                  disabled={disabled}
-                  aria-label={`Why you are rejecting ${item.tool} (optional)`}
-                  placeholder="Why not? Optional: the agent reads it"
-                  className="min-w-[12rem] flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-[13px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                />
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => void decide(item.toolCallId, 'reject', reasons[item.toolCallId])}
-                  className="rounded border border-ink-700 px-2.5 py-1 text-xs text-danger hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                >
-                  Reject
-                </button>
-              </div>
+                    aria-label="Why not? The agent reads it. You can leave it blank."
+                    placeholder="Why not? You can leave this blank"
+                    className="h-9 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-ink-100 placeholder:text-ink-500"
+                  />
+                  <Button type="submit" icon={X} tone="stop" filled busy={busy === item.toolCallId} disabled={disabled}>Decline</Button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <Button icon={Check} tone="good" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>Allow once</Button>
+                  <Menu
+                    label="Allow for longer"
+                    side="top"
+                    align="start"
+                    width={300}
+                    items={[
+                      { id: 'session', label: 'Allow for this run', hint: 'This exact action, until the run ends', icon: CheckCheck, tone: 'good', onSelect: () => void decide(item.toolCallId, 'session') },
+                      ...(item.suggestedRule ? [{ id: 'always', label: 'Always allow in this project', hint: `Saves the rule ${item.suggestedRule}`, icon: ShieldCheck, tone: 'warn' as const, onSelect: () => void decide(item.toolCallId, 'always') }] : []),
+                    ]}
+                    trigger={(props) => <IconButton {...props} icon={ChevronDown} label="Allow for longer" disabled={disabled} />}
+                  />
+                  <span className="flex-1" />
+                  <IconButton icon={X} label="Decline" tone="stop" disabled={disabled} onClick={() => setReasons((current) => ({ ...current, [item.toolCallId]: '' }))} />
+                </div>
+              )}
             </li>
           );
         })}
       </ul>
-      {error && (
-        <p role="alert" className="mt-2 text-[13px] text-danger">
-          {error}
-        </p>
-      )}
+      {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
     </section>
   );
 }
+
+/** The question in words, for the actions people are asked about most. */
+const QUESTION: Record<string, string> = {
+  run_command: 'Run this command?',
+  edit_file: 'Change this file?',
+  create_files: 'Create these files?',
+  delete_file: 'Delete this file?',
+  propose_memory_update: 'Remember this for later runs?',
+};

@@ -4,10 +4,12 @@ import Link from 'next/link';
 import { Pencil } from 'lucide-react';
 import { Tooltip } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
+import { useServerKeys } from './useServerKeys';
 import { STATUS_WORDS, modelInUse, providerInfo, providerStatus, type ProviderStatus } from './providerCatalog';
 
 const TONE: Record<ProviderStatus, string> = {
   ready: 'text-accent-cool',
+  'key-set': 'text-accent-cool',
   'needs-key': 'text-warn',
   unreachable: 'text-danger',
   untested: 'text-ink-400',
@@ -20,7 +22,7 @@ const TONE: Record<ProviderStatus, string> = {
 export function ModelRow() {
   const provider = useDiagramStore((s) => s.provider);
   const check = useDiagramStore((s) => s.providerChecks[provider.provider]);
-  const status = providerStatus(provider, check);
+  const status = providerStatus(provider, check, useServerKeys());
   const info = providerInfo(provider.provider);
   const model = modelInUse(provider);
   const blocked = status === 'needs-key' || status === 'unreachable';
@@ -45,17 +47,10 @@ export function ModelRow() {
       </div>
       {blocked && (
         <p className="mt-2 text-ink-300">
-          No key is ready for {info.label}. Add one in{' '}
+          {status === 'unreachable' ? `${info.label} did not accept the last check.` : `There is no key for ${info.label}.`} See{' '}
           <Link href="/settings#models" className="text-accent underline-offset-2 hover:underline">
             Settings, Models and keys
-          </Link>
-          {info.envVar ? (
-            <>
-              , or set {info.envVar} in .env.local and check it again.
-            </>
-          ) : (
-            '.'
-          )}
+          </Link>.
         </p>
       )}
     </div>

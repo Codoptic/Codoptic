@@ -3,9 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, ChevronDown, HeartPulse, Info, KeyRound, type LucideIcon } from 'lucide-react';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
-// Health checks: when components/health/HealthPanel.tsx lands, uncomment this import and render
-// <HealthPanel /> in the 'health' branch below in place of the note.
-// import { HealthPanel } from '@/components/health/HealthPanel';
+import { HealthPanel } from '@/components/health/HealthPanel';
 import { ModelsSettings } from './ModelsSettings';
 
 export const SETTINGS_SECTIONS = ['models', 'alerts', 'health', 'about'] as const;
@@ -102,7 +100,7 @@ export function SettingsPage() {
             </div>
             {section === 'models' && <ModelsSettings />}
             {section === 'alerts' && <AlertsSection />}
-            {section === 'health' && <HealthSection />}
+            {section === 'health' && <HealthPanel />}
             {section === 'about' && <AboutSection />}
           </section>
         </main>
@@ -114,10 +112,6 @@ export function SettingsPage() {
 function AlertsSection() {
   // AlertSettingsPage owns its own content; this only places it in the section.
   return <AlertSettingsPage />;
-}
-
-function HealthSection() {
-  return <p className="rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-300">Health checks are not available in this build yet.</p>;
 }
 
 function AboutSection() {

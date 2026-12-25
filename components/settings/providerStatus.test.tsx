@@ -16,8 +16,10 @@ const local: ProviderConfig = {
 };
 
 describe('providerStatus', () => {
-  it('needs a key when none is typed and nothing was checked', () => {
-    expect(providerStatus(cloud)).toBe('needs-key');
+  it('says a key is missing only when the server has said it holds none', () => {
+    expect(providerStatus(cloud)).toBe('untested');
+    expect(providerStatus(cloud, undefined, new Set())).toBe('needs-key');
+    expect(providerStatus(cloud, undefined, new Set(['openai']))).toBe('key-set');
   });
 
   it('is not checked yet when a key is typed but not checked', () => {

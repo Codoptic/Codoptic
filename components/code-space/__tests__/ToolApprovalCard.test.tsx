@@ -99,22 +99,23 @@ describe('ToolApprovalCard keyboard and focus', () => {
     vi.stubGlobal('fetch', fetchMock);
     mount([approval('a'), approval('b')], () => undefined);
 
-    const field = document.querySelector<HTMLInputElement>('input[aria-label="Why you are rejecting run_command (optional)"]')!;
-    const typeInto = (input: HTMLInputElement, value: string) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      act(() => {
-        setter.call(input, value);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-    };
-    typeInto(field, '  Keep the old helper; do not rename it.  ');
-    const rejectA = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Reject')!;
-    act(() => rejectA.click());
+    const press = (find: (button: HTMLButtonElement) => boolean, index = 0) => act(() => Array.from(document.querySelectorAll('button')).filter(find)[index]!.click());
+    const decline = (button: HTMLButtonElement) => button.getAttribute('aria-label') === 'Decline';
+    const send = (button: HTMLButtonElement) => button.textContent === 'Decline';
+    press(decline);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const field = document.querySelector<HTMLInputElement>('input[aria-label^="Why not?"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      setter.call(field, '  Keep the old helper; do not rename it.  ');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    press(send);
     await flush();
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).toEqual({ reason: 'Keep the old helper; do not rename it.' });
 
-    const rejectB = Array.from(document.querySelectorAll('button')).filter((b) => b.textContent === 'Reject')[1]!;
-    act(() => rejectB.click());
+    press(decline);
+    press(send, 1);
     await flush();
     expect(JSON.parse(String(fetchMock.mock.calls[1]![1].body))).toEqual({});
   });
@@ -123,7 +124,7 @@ describe('ToolApprovalCard keyboard and focus', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
     vi.stubGlobal('fetch', fetchMock);
     mount([approval('a')], () => undefined);
-    const rejectButton = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Reject')!;
+    const rejectButton = Array.from(document.querySelectorAll('button')).find((b) => b.getAttribute('aria-label') === 'Decline')!;
     act(() => {
       rejectButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
@@ -135,7 +136,7 @@ describe('ToolApprovalCard keyboard and focus', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'Already resolved' }) }));
     const resolved: string[] = [];
     mount([approval('a')], (id) => resolved.push(id));
-    const approve = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Approve')!;
+    const approve = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Allow once')!;
     act(() => approve.click());
     await flush();
     expect(resolved).toEqual([]);
@@ -180,7 +181,7 @@ describe('ToolApprovalCard shows what will run (audit API-H2)', () => {
     const li = document.querySelector<HTMLLIElement>('li[tabindex="0"]')!;
     expect(li.hasAttribute('aria-label')).toBe(false);
     const title = document.getElementById(li.getAttribute('aria-labelledby')!);
-    expect(title?.textContent).toBe('run_command');
+    expect(title?.textContent).toBe('Run this command?');
     const body = document.getElementById(li.getAttribute('aria-describedby')!);
     expect(body?.textContent).toBe('cmd a');
   });
@@ -210,7 +211,7 @@ describe('ToolApprovalCard shows what will run (audit API-H2)', () => {
     const fetchMock = vi.fn().mockReturnValue(new Promise((resolve) => (finish = resolve)));
     vi.stubGlobal('fetch', fetchMock);
     mount([approval('a'), approval('b')], () => undefined);
-    const approve = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Approve')!;
+    const approve = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Allow once')!;
     act(() => approve.click());
     const card = document.querySelectorAll<HTMLLIElement>('li[tabindex="0"]')[1]!;
     act(() => {

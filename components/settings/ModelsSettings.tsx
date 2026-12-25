@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Eye, EyeOff, ShieldCheck, Wifi } from 'lucide-react';
-import { IconButton } from '@/components/ui';
+import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Wifi } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
+import { useServerKeys } from './useServerKeys';
 import { getProviderDefaultModel, providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useDiagramStore, type ProviderCheck, type ProviderConfig } from '@/lib/state/store';
 import {
@@ -21,6 +22,7 @@ const HELP = 'mt-1 text-[13px] leading-5 text-ink-400';
 
 const DOT: Record<ProviderStatus, string> = {
   ready: 'bg-accent-cool',
+  'key-set': 'bg-accent-cool',
   'needs-key': 'bg-warn',
   unreachable: 'bg-danger',
   untested: 'bg-ink-500',
@@ -44,12 +46,18 @@ export function ModelsSettings() {
   const id = provider.provider;
   const info = providerInfo(id);
   const check = checks[id];
-  const status = providerStatus(provider, check);
+  const onServer = useServerKeys();
+  const status = providerStatus(provider, check, onServer);
   const isLocal = id === 'local';
   const usesCustomModel = providerUsesCustomModel(id);
   const hasEndpoint = CUSTOM_ENDPOINT_PROVIDERS.includes(id);
   const needle = query.trim().toLowerCase();
-  const shown = PROVIDERS.filter((p) => !needle || `${p.label} ${p.envVar}`.toLowerCase().includes(needle));
+  const matching = PROVIDERS.filter((p) => !needle || `${p.label} ${p.envVar}`.toLowerCase().includes(needle));
+  // The ones that can answer come first; the rest are a list to open, not a wall to read past.
+  const usable = matching.filter((p) => p.id === id || p.id === 'local' || onServer?.has(p.id) || checks[p.id]?.ok);
+  const others = matching.filter((p) => !usable.includes(p));
+  const [showOthers, setShowOthers] = useState(false);
+  const shown = needle || showOthers || !onServer ? [...usable, ...others] : usable;
 
   const choose = (next: typeof id) => {
     setProvider({ provider: next, model: getProviderDefaultModel(next) });
@@ -117,7 +125,7 @@ export function ModelsSettings() {
         <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((p) => {
             const on = p.id === id;
-            const s = providerStatus({ ...provider, provider: p.id }, checks[p.id]);
+            const s = providerStatus({ ...provider, provider: p.id, apiKey: on ? provider.apiKey : '' }, checks[p.id], onServer);
             return (
               <li key={p.id}>
                 <button
@@ -140,11 +148,16 @@ export function ModelsSettings() {
           })}
           {shown.length === 0 && <li className="text-sm text-ink-400">No provider matches “{query}”.</li>}
         </ul>
+        {!needle && onServer && others.length > 0 && (
+          <Button icon={showOthers ? ChevronUp : ChevronDown} aria-expanded={showOthers} onClick={() => setShowOthers((value) => !value)}>
+            {showOthers ? 'Show fewer' : `${others.length} more providers`}
+          </Button>
+        )}
       </section>
 
       <section aria-labelledby="default-heading" className="space-y-4 rounded-xl border border-ink-700 bg-ink-850 p-4">
         <div>
-          <h3 id="default-heading" className="text-base font-medium text-ink-100">Default model</h3>
+          <h3 id="default-heading" className="text-base font-medium text-ink-100">{info.label}</h3>
           <p className={HELP}>{info.note}</p>
         </div>
 
@@ -256,7 +269,8 @@ export function ModelsSettings() {
 function KeyNote({ status, checkedWhen, error, ok }: { status: ProviderStatus; checkedWhen: string; error?: string; ok: boolean }) {
   if (ok) return <p className="mt-1 text-[13px] text-accent-cool" role="status">Provider accepted the key · checked at {checkedWhen}</p>;
   if (error) return <p className="mt-1 break-words text-[13px] text-danger" role="status">Not ready at {checkedWhen}: {error}</p>;
-  if (status === 'needs-key') return <p className="mt-1 text-[13px] text-warn">No key typed. Codoptic uses the key in .env.local when there is one. Check key to find out.</p>;
+  if (status === 'key-set') return <p className="mt-1 text-[13px] text-accent-cool">The key in .env.local is used.</p>;
+  if (status === 'needs-key') return <p className="mt-1 text-[13px] text-warn">There is no key in .env.local, so type one here.</p>;
   return null;
 }
 

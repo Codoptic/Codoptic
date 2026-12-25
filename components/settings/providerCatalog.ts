@@ -72,24 +72,25 @@ export function modelInUse(provider: ProviderConfig): string {
   return provider.model;
 }
 
-export type ProviderStatus = 'ready' | 'needs-key' | 'unreachable' | 'untested';
+export type ProviderStatus = 'ready' | 'key-set' | 'needs-key' | 'unreachable' | 'untested';
 
 export const STATUS_WORDS: Record<ProviderStatus, string> = {
   ready: 'Ready',
+  'key-set': 'Key set',
   'needs-key': 'Needs a key',
   unreachable: 'Unreachable',
   untested: 'Not checked yet',
 };
 
 /**
- * What the status means for the next run. A check in this session wins. Without one, a typed key is
- * "not checked yet" and no typed key is "needs a key" (the server may still hold one in .env.local,
- * which the page cannot see, so the copy says to check it).
+ * What the status means for the next run. A check in this session wins. Without one, a typed key is "not checked yet", a key
+ * in .env.local is "key set", and neither is "needs a key". Until the server has said which it holds, nothing is claimed.
  */
-export function providerStatus(provider: ProviderConfig, check?: ProviderCheck): ProviderStatus {
+export function providerStatus(provider: ProviderConfig, check?: ProviderCheck, onServer: ReadonlySet<string> | null = null): ProviderStatus {
   if (check) return check.ok ? 'ready' : 'unreachable';
   if (provider.provider === 'local') return 'untested';
-  return provider.apiKey.trim() ? 'untested' : 'needs-key';
+  if (provider.apiKey.trim() || !onServer) return 'untested';
+  return onServer.has(provider.provider) ? 'key-set' : 'needs-key';
 }
 
 /**
