@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
 import { processShared } from '@/lib/processShared';
+import { redactSecretText } from '@/lib/security/secrets';
 
 export interface BackgroundJob {
   jobId: string;
@@ -21,6 +22,8 @@ export interface BackgroundJob {
   finishedAt?: number;
   /** Still running when the server restarted: its process was not re-attached (audit E2). */
   lost?: boolean;
+  /** The model has been told this job was lost, so the report is not repeated on every later run. */
+  lostReported?: boolean;
 }
 
 const jobs = processShared('backgroundJobs.jobs', () => new Map<string, BackgroundJob>());
@@ -30,6 +33,8 @@ const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;
 const MAX_FINISHED_JOBS = 50;
 /** Output kept on disk per job; the live record keeps more. */
 const OUTPUT_KEPT_ON_DISK = 8_000;
+/** How much of a lost job's output the model is shown: its tail, which is where the job had got to. */
+const LOST_OUTPUT_CHARS = 2_000;
 
 function jobsFile(): string {
   const base = process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic');
@@ -181,6 +186,22 @@ export function completeJob(jobId: string): BackgroundJob | undefined {
   job.finishedAt = Date.now();
   persistJobs();
   return job;
+}
+
+/**
+ * What a restarted server tells the model about the jobs it lost: each command, and the output saved before the restart.
+ * Each lost job is reported once. Null when there is nothing new to report.
+ */
+export function takeLostJobsReport(): string | null {
+  const lost = [...jobs.values()].filter((job) => job.lost && !job.lostReported);
+  if (!lost.length) return null;
+  for (const job of lost) job.lostReported = true;
+  persistJobs();
+  const items = lost.map((job) => {
+    const tail = redactSecretText(job.output).slice(-LOST_OUTPUT_CHARS).trim();
+    return `- ${redactSecretText(job.command)}\n${tail ? `Output saved before the restart:\n${tail}` : 'No output was saved before the restart.'}`;
+  });
+  return `These background jobs were running when the server stopped. Their processes were not re-attached, so they are lost and may have finished or failed without a record. Check what they did before you rely on them, and start them again if their result matters:\n${items.join('\n')}`;
 }
 
 export function matchNotifyPattern(output: string, pattern?: string): boolean {

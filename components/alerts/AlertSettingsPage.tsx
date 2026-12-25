@@ -13,6 +13,7 @@ const EVENTS: Array<{ id: AlertEvent; label: string }> = [
   { id: 'needsYou', label: 'It needs an answer or approval' },
   { id: 'finished', label: 'It finished or failed' },
   { id: 'stuck', label: 'The model has not answered for 5 minutes' },
+  { id: 'scheduleFailing', label: 'A scheduled run has failed 3 times in a row' },
 ];
 
 async function call(url: string, init?: RequestInit): Promise<{ ok: true; value: unknown } | { ok: false; error: string }> {

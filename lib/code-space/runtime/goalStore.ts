@@ -17,7 +17,10 @@ import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from './run/schem
  * active: a run is working on it. waiting: the run stopped for the person (a question, an approval, a missing key).
  * met: the check passed. stopped: the person pressed Stop. out_of_time, stalled and failed say why it ended without being met.
  */
-export type GoalStatus = 'active' | 'waiting' | 'met' | 'stopped' | 'out_of_time' | 'stalled' | 'failed';
+/**
+ * done: an ordinary run ended on its own (a run has no goal to meet). Only a run's record uses it.
+ */
+export type GoalStatus = 'active' | 'waiting' | 'met' | 'stopped' | 'out_of_time' | 'stalled' | 'failed' | 'done';
 
 export interface GoalCheck {
   at: number;
@@ -28,6 +31,11 @@ export interface GoalCheck {
 
 export interface GoalRecord {
   version: 1;
+  /**
+   * goal: a finish condition the separate judge checks. run: an ordinary Code-mode run, kept only so a server that stops part-way
+   * can start it again from its saved conversation. A run has no condition and no judge.
+   */
+  kind: 'goal' | 'run';
   sessionId: string;
   projectRoot: string;
   condition: string;
@@ -58,10 +66,12 @@ const CONDITION_CHARS = 8_000;
 
 const RecordSchema = z.object({
   version: z.literal(1),
+  /** Records written before runs were kept are goals. */
+  kind: z.enum(['goal', 'run']).default('goal'),
   sessionId: z.string(),
   projectRoot: z.string(),
   condition: z.string(),
-  status: z.enum(['active', 'waiting', 'met', 'stopped', 'out_of_time', 'stalled', 'failed']),
+  status: z.enum(['active', 'waiting', 'met', 'stopped', 'out_of_time', 'stalled', 'failed', 'done']),
   note: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -79,8 +89,22 @@ export function goalDir(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_goals');
 }
 
+function fileNamed(key: string): string {
+  return path.join(goalDir(), `${createHash('sha256').update(key).digest('hex').slice(0, 32)}.json`);
+}
+
+/** A session's goal. One per session. */
 function goalFile(sessionId: string): string {
-  return path.join(goalDir(), `${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}.json`);
+  return fileNamed(sessionId);
+}
+
+/** A session's ordinary run, kept apart from its goal so a plain run never replaces the record the page reads for a goal. */
+function runFile(sessionId: string): string {
+  return fileNamed(`run:${sessionId}`);
+}
+
+function fileFor(record: Pick<GoalRecord, 'kind' | 'sessionId'>): string {
+  return record.kind === 'run' ? runFile(record.sessionId) : goalFile(record.sessionId);
 }
 
 /** The goal a request sets: its goal field, or a message that starts with `/goal`. */
@@ -99,13 +123,22 @@ export function goalCommand(text: string): string | null {
   return match ? (match[1] ?? '').trim() : null;
 }
 
-export async function loadGoal(sessionId: string): Promise<GoalRecord | null> {
+async function readRecord(file: string, sessionId: string): Promise<GoalRecord | null> {
   try {
-    const parsed = RecordSchema.safeParse(JSON.parse(await fs.readFile(goalFile(sessionId), 'utf8')));
+    const parsed = RecordSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')));
     return parsed.success && parsed.data.sessionId === sessionId ? (parsed.data as GoalRecord) : null;
   } catch {
     return null;
   }
+}
+
+export async function loadGoal(sessionId: string): Promise<GoalRecord | null> {
+  return readRecord(goalFile(sessionId), sessionId);
+}
+
+/** The session's ordinary run record, if it has one. */
+export async function loadRun(sessionId: string): Promise<GoalRecord | null> {
+  return readRecord(runFile(sessionId), sessionId);
 }
 
 export async function listGoals(): Promise<GoalRecord[]> {
@@ -126,8 +159,8 @@ export async function listGoals(): Promise<GoalRecord[]> {
 async function write(goal: GoalRecord): Promise<GoalRecord> {
   const next = { ...goal, checks: goal.checks.slice(-CHECKS_KEPT), updatedAt: Date.now() };
   await fs.mkdir(goalDir(), { recursive: true });
-  await writeFileAtomic(goalFile(goal.sessionId), `${JSON.stringify(next, null, 2)}\n`);
-  await fs.chmod(goalFile(goal.sessionId), 0o600).catch(() => undefined);
+  await writeFileAtomic(fileFor(goal), `${JSON.stringify(next, null, 2)}\n`);
+  await fs.chmod(fileFor(goal), 0o600).catch(() => undefined);
   return next;
 }
 
@@ -135,20 +168,48 @@ export async function createGoal(input: { condition: string; maxMs: number; root
   const { apiKey: _key, ...request } = input.request;
   const now = Date.now();
   return write({
-    version: 1, sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: now, updatedAt: now,
+    version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: now, updatedAt: now,
     maxMs: input.maxMs, usedMs: 0, checks: [], checkCount: 0, restartsWithoutProgress: 0, request,
+  });
+}
+
+/**
+ * An ordinary Code-mode run, active from now. It is kept only so a server that stops part-way can start it again from its
+ * saved conversation: no condition, no judge. It replaces the session's previous run record, never its goal.
+ */
+export async function createRun(input: { runId: string; root: string; request: AgentRuntimeRequest }): Promise<GoalRecord> {
+  // Pictures are not kept: a resumed run reads its text, and picture data would otherwise sit on disk in this record.
+  const { apiKey: _key, images: _images, ...request } = input.request;
+  const now = Date.now();
+  return write({
+    version: 1, kind: 'run', sessionId: request.sessionId, projectRoot: input.root, condition: '', status: 'active', createdAt: now, updatedAt: now,
+    maxMs: DEFAULT_GOAL_HOURS * HOUR, usedMs: 0, runId: input.runId, runStartedAt: now, checks: [], checkCount: 0, restartsWithoutProgress: 0, request,
+  });
+}
+
+async function changeRecord(file: string, sessionId: string, change: (goal: GoalRecord) => void): Promise<GoalRecord | null> {
+  await fs.mkdir(goalDir(), { recursive: true });
+  return withFileLock(file, async () => {
+    const goal = await readRecord(file, sessionId);
+    if (!goal) return null;
+    change(goal);
+    return write(goal);
   });
 }
 
 /** Applies one change to the session's goal. Null when there is none. */
 export async function updateGoal(sessionId: string, change: (goal: GoalRecord) => void): Promise<GoalRecord | null> {
-  await fs.mkdir(goalDir(), { recursive: true });
-  return withFileLock(goalFile(sessionId), async () => {
-    const goal = await loadGoal(sessionId);
-    if (!goal) return null;
-    change(goal);
-    return write(goal);
-  });
+  return changeRecord(goalFile(sessionId), sessionId, change);
+}
+
+/** Applies one change to the session's ordinary run record. Null when there is none. */
+export async function updateRun(sessionId: string, change: (goal: GoalRecord) => void): Promise<GoalRecord | null> {
+  return changeRecord(runFile(sessionId), sessionId, change);
+}
+
+/** Applies a change to whichever record this run keeps: its goal, or its ordinary run record. */
+export function updateOwnRecord(record: Pick<GoalRecord, 'kind' | 'sessionId'>, change: (goal: GoalRecord) => void): Promise<GoalRecord | null> {
+  return record.kind === 'run' ? updateRun(record.sessionId, change) : updateGoal(record.sessionId, change);
 }
 
 /** Working time left, counting the current run up to `now`. */

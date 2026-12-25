@@ -79,6 +79,10 @@ export const ScheduleRecordSchema = z
     lastRunId: z.string().optional(),
     lastResult: z.enum(RUN_RESULTS).optional(),
     lastMessage: z.string().max(2_000).optional(),
+    /** Occurrences in a row that failed after their retries. A finished or stopped run resets it. */
+    failureStreak: z.number().int().min(0).optional(),
+    /** Tries made for the occurrence that found no model reachable. Zero when the occurrence is not being retried. */
+    retryAttempt: z.number().int().min(0).optional(),
     /** Set while a run is going: the process and token that claimed it, so a second server does not start it again. */
     activeOwner: z.string().optional(),
     activeRunId: z.string().optional(),

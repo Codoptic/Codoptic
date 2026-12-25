@@ -102,7 +102,12 @@ function later(key: string, ms: number, action: () => Promise<void> | undefined)
   state.timers.set(key, timer);
 }
 
-const HEADLINES: Record<AlertEvent, string> = { needsYou: 'Codoptic needs you', finished: 'A Codoptic run finished', stuck: 'A Codoptic run is stuck' };
+const HEADLINES: Record<AlertEvent, string> = {
+  needsYou: 'Codoptic needs you',
+  finished: 'A Codoptic run finished',
+  stuck: 'A Codoptic run is stuck',
+  scheduleFailing: 'A scheduled Codoptic run keeps failing',
+};
 
 function headline({ event, run }: Alert): string {
   return event === 'finished' && run.state === 'failed' ? 'A Codoptic run failed' : HEADLINES[event];
@@ -137,6 +142,31 @@ async function sendAway(alert: Alert): Promise<void> {
   const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
   if (failed) throw failed.reason;
   if (sends.length) state.lastProblem = null;
+}
+
+/**
+ * Tells the person a schedule has failed several runs in a row. It goes through the same channels and settings as the other
+ * alerts (Mac, ntfy, email), and the caller sends it once per run of failures. Nothing here names a model's answer or a key.
+ */
+export async function alertScheduleFailing(detail: { projectName: string; name: string; streak: number }): Promise<void> {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const title = HEADLINES.scheduleFailing;
+  const text = redactSecretText(`${detail.projectName}: ${detail.name} failed ${detail.streak} runs in a row. Open Codoptic to see why.`).slice(0, 180);
+  const sends: Array<Promise<void>> = [];
+  if (settings.mac.enabled && settings.mac.events.scheduleFailing) {
+    for (const tab of state.tabs) tab.send({ event: 'scheduleFailing', title, text });
+    if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
+  }
+  if (settings.ntfy.enabled && settings.ntfy.events.scheduleFailing) {
+    sends.push(sendNtfy(settings, secrets, { title, text: 'Open Codoptic on your Mac to see it.', urgent: false }));
+  }
+  if (settings.email.enabled && settings.email.events.scheduleFailing) {
+    sends.push(sendEmail(settings, secrets, { subject: title, text: `${text}
+
+Open Codoptic on your Mac to see the last error and the schedule's next try.` }));
+  }
+  const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 /** A reply can reach a run only while it is live. One that paused on a question has ended, and is answered in Codoptic. */

@@ -60,6 +60,11 @@ export const AgentRuntimeRequestSchema = z.object({
   images: PicturesSchema.optional(),
   /** Work until this condition holds (goal mode), for at most this many hours of working time. */
   goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(168).optional() }).optional(),
+  /**
+   * Nobody is watching the run (a scheduled run). An approval nobody answers is declined after the goal's approval time, and a
+   * provider's stated wait is kept in full. Set by the scheduler, never inferred from the session id.
+   */
+  unattended: z.boolean().optional(),
   /** Plan mode only: revise this plan version with the person's comments (see planVersions.ts). */
   planRevision: z
     .object({

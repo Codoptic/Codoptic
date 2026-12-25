@@ -176,8 +176,9 @@ describe('a goal whose server stopped', () => {
     expect(await resumeGoals(Date.now() + 1000, run)).toEqual([]);
     expect((await loadGoal('s-goal'))!.status).toBe('out_of_time');
     await updateGoal('s-goal', (goal) => { goal.status = 'active'; goal.usedMs = 0; goal.restartsWithoutProgress = 0; });
+    // Two tries without progress, then the person is asked (MAX_RESTARTS_WITHOUT_PROGRESS).
     for (let index = 0; index < 4; index += 1) await resumeGoals(Date.now() + 1000, run);
-    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenCalledTimes(2);
     expect((await loadGoal('s-goal'))!).toMatchObject({ status: 'waiting' });
   }, 20_000);
 });

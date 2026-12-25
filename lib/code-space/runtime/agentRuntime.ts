@@ -1,7 +1,8 @@
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
-import { closeGoalRun } from './run/goalDriver';
+import { closeGoalRun, closeRunRecord } from './run/goalDriver';
+import { isOutage } from './goalJudge';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
-import { createGoal, goalCommand, goalFromRequest, goalView, loadGoal, updateGoal, type GoalRecord } from './goalStore';
+import { createGoal, createRun, goalCommand, goalFromRequest, goalView, loadGoal, loadRun, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -89,7 +90,7 @@ async function openGoal(request: AgentRuntimeRequest, root: string, runId: strin
   if (asked) await createGoal({ ...asked, root, request });
   else {
     const existing = await loadGoal(request.sessionId);
-    if (!existing || existing.projectRoot !== root || !(resuming ? existing.status === 'active' : existing.status === 'waiting')) return null;
+    if (!existing || existing.kind !== 'goal' || existing.projectRoot !== root || !(resuming ? existing.status === 'active' : existing.status === 'waiting')) return null;
   }
   return updateGoal(request.sessionId, (goal) => {
     goal.status = 'active';
@@ -99,17 +100,40 @@ async function openGoal(request: AgentRuntimeRequest, root: string, runId: strin
   });
 }
 
-/** Marks the goal's run as alive, at most every 20 s: a restart counts the time worked up to the last mark. */
-function goalHeartbeat(sessionId: string): () => void {
+/**
+ * An ordinary Code-mode run is kept on disk while it works, so a server that stops part-way can start it again from its saved
+ * conversation (goalResume.ts). Goals keep their own record instead. Null when this run is not kept.
+ */
+async function openRun(request: AgentRuntimeRequest, root: string, runId: string, mode: string, resuming: boolean): Promise<GoalRecord | null> {
+  if (mode !== 'code' || !request.sessionId || request.autonomy === 'suggest_only') return null;
+  const existing = await loadRun(request.sessionId);
+  if (resuming) {
+    if (!existing || existing.projectRoot !== root || existing.status !== 'active') return null;
+    return updateRun(request.sessionId, (record) => {
+      record.runId = runId;
+      record.runStartedAt = Date.now();
+      record.note = undefined;
+    });
+  }
+  // A goal owns its session: a plain message that did not reopen it is not kept as a run.
+  const goal = await loadGoal(request.sessionId);
+  if (goal && (goal.status === 'active' || goal.status === 'waiting')) return null;
+  // Another run of this session is still going in this process: its record is left as it is.
+  if (existing?.status === 'active' && existing.runId && getRunAbortSignal(existing.runId)?.aborted === false) return null;
+  return createRun({ runId, root, request });
+}
+
+/** Marks the run's record as alive, at most every 20 s: a restart counts the time worked up to the last mark. */
+function goalHeartbeat(record: GoalRecord): () => void {
   let last = 0;
   let turns = 0;
   return () => {
     turns += 1;
     if (Date.now() - last < 20_000 && turns !== 2) return;
     last = Date.now();
-    void updateGoal(sessionId, (goal) => {
+    void updateOwnRecord(record, (current) => {
       // The second turn starting means the first one finished: this run is getting somewhere.
-      if (turns >= 2) goal.restartsWithoutProgress = 0;
+      if (turns >= 2) current.restartsWithoutProgress = 0;
     }).catch(() => undefined);
   };
 }
@@ -291,6 +315,8 @@ export class AgentRuntime implements RuntimeHost {
 
     await ensureAgentStateExcluded(root);
     let goal: GoalRecord | null = null;
+    // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
+    let runRecord: GoalRecord | null = null;
     const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: latestUserMessage.content, comparisonId: options.comparisonId });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
@@ -318,7 +344,8 @@ export class AgentRuntime implements RuntimeHost {
       await emitRuntime('run.started', { projectName: request.projectName });
       goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
       if (goal) await emitRuntime('goal.updated', goalView(goal));
-      else if (mode === 'code' && request.autonomy === 'suggest_only' && goalFromRequest(request)) {
+      runRecord = goal ? null : await openRun(request, root, runId, mode, options.resumeGoal === true);
+      if (!goal && mode === 'code' && request.autonomy === 'suggest_only' && goalFromRequest(request)) {
         await emit({
           type: 'agent_status',
           status: {
@@ -501,7 +528,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, resumed: options.resumeGoal === true, onTurn: goal ? goalHeartbeat(goal.sessionId) : undefined },
+        { goal: goal ?? undefined, resumed: options.resumeGoal === true, onTurn: goal ? goalHeartbeat(goal) : runRecord ? goalHeartbeat(runRecord) : undefined },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -509,7 +536,8 @@ export class AgentRuntime implements RuntimeHost {
       const display = sandbox ? formatSandboxDenied(sandbox, message) : describeProviderFailure(message, request.model);
       await setPhase('failed', { message: display });
       await emitRuntime('run.failed', { message: display });
-      await emit({ type: 'agent_error', message: display, recoverable: true });
+      // A model that cannot be reached at all is said so structurally, so a scheduled run can wait and try again.
+      await emit({ type: 'agent_error', message: display, recoverable: true, ...(isOutage(error) ? { refusal: 'model_unreachable' as const } : {}) });
     } finally {
       // A run that ends mid-phase (Stop, an error, a crash) must not leave the coworking view on 'executing' or
       // 'validating' forever (audit CL-5). Terminal phases are left alone.
@@ -520,6 +548,7 @@ export class AgentRuntime implements RuntimeHost {
           .catch(() => undefined);
       }
       if (goal) await closeGoalRun(goal.sessionId, runId, combinedSignal, emitRuntime).catch(() => undefined);
+      if (runRecord) await closeRunRecord(runRecord.sessionId, runId, combinedSignal?.aborted === true);
       releaseWorkspaceLock(root, runId);
       releaseRunSlot(runId);
       clearRunAbort(runId);

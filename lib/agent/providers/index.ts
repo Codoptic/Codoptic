@@ -203,6 +203,8 @@ export async function chatTurnWithTools(
     toolChoice?: 'auto' | 'none' | 'required';
     maxTokens?: number;
     retryBudget?: RetryBudget;
+    /** See RetryOptions.maxStatedWaitMs. */
+    maxStatedWaitMs?: number;
   } = {},
 ): Promise<AssistantTurn> {
   const provider = makeProvider(session.id, {
@@ -225,7 +227,7 @@ export async function chatTurnWithTools(
         maxTokens: opts.maxTokens ?? session.maxTokens,
         signal: opts.signal,
       }),
-    { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session), retryBudget: opts.retryBudget },
+    { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session), retryBudget: opts.retryBudget, maxStatedWaitMs: opts.maxStatedWaitMs },
   );
   return names.decodeTurn(turn);
 }
@@ -235,6 +237,8 @@ type StreamTurnOptions = {
   onRetry?: RetryListener;
   toolChoice?: 'auto' | 'none' | 'required';
   maxTokens?: number;
+  /** See RetryOptions.maxStatedWaitMs. Set by an unattended run. */
+  maxStatedWaitMs?: number;
   /** See ChatWithToolsParams.thinking. */
   thinking?: 'off';
 };
