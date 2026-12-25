@@ -2,13 +2,13 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { JsonCodeSpaceStore } from '../serverStore';
+import { LegacyJsonCodeSpaceStore } from '../serverStore';
 
 describe('the run store does not grow without end', () => {
   it('keeps the newest records of each kind and, once, a copy of the file from before the first trim', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'store-'));
     const file = path.join(dir, 'server-store.json');
-    const store = new JsonCodeSpaceStore(file, 2);
+    const store = new LegacyJsonCodeSpaceStore(file, 2);
     const add = (id: string) => store.upsert('todos', { id } as never);
     const ids = async (name: string) => (JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')) as { todos: { id: string }[] }).todos.map((todo) => todo.id);
 

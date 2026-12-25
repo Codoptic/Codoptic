@@ -2,17 +2,17 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { JsonCodeSpaceStore } from '../serverStore';
+import { LegacyJsonCodeSpaceStore } from '../serverStore';
 
 let dir = '';
 afterEach(() => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-describe('JsonCodeSpaceStore', () => {
+describe('LegacyJsonCodeSpaceStore', () => {
   it('never shows a reader a half-written file while updates run', async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'store-atomic-'));
-    const store = new JsonCodeSpaceStore(path.join(dir, 'server-store.json'));
+    const store = new LegacyJsonCodeSpaceStore(path.join(dir, 'server-store.json'));
     const big = 'x'.repeat(200_000);
     const updates = Array.from({ length: 30 }, (_, index) =>
       store.update((data) => {
