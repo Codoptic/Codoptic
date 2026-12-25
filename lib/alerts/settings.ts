@@ -1,0 +1,139 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+
+/**
+ * How a person wants to hear from their runs. The choices and the secrets are two files in the user's Codoptic folder;
+ * secrets.json is a name the agent's own file and shell rules already treat as a secret. Nothing here is in a repository.
+ */
+
+const EventsSchema = z.object({
+  /** An approval, a question, or changes waiting for review. */
+  needsYou: z.boolean().default(true),
+  /** A run finished or failed. */
+  finished: z.boolean().default(true),
+  /** The model provider has not answered for five minutes. */
+  stuck: z.boolean().default(true),
+});
+
+const port = z.number().int().min(1).max(65_535);
+const host = z.string().trim().max(253).regex(/^[A-Za-z0-9.-]*$/, 'Enter a server name such as smtp.example.com.');
+const oneLine = (max: number) => z.string().trim().max(max).regex(/^[^\r\n]*$/);
+
+export const AlertSettingsSchema = z.object({
+  /** Email and ntfy wait this long, so an answer given at the desk sends nothing. */
+  delaySeconds: z.number().int().min(0).max(3_600).default(60),
+  /** A finished run shorter than this sends no alert. */
+  minRunMinutes: z.number().min(0).max(1_440).default(2),
+  mac: z.object({ enabled: z.boolean().default(true), events: EventsSchema.prefault({}) }).prefault({}),
+  email: z
+    .object({
+      enabled: z.boolean().default(false),
+      to: z.union([z.literal(''), z.email().max(254)]).default(''),
+      /** Read answers sent back to the mailbox. */
+      replies: z.boolean().default(true),
+      events: EventsSchema.prefault({}),
+      /** Empty host: use the SMTP_* values in .env.local. */
+      server: z.object({ host: host.default(''), port: port.default(465), user: oneLine(254).default(''), imapHost: host.default(''), imapPort: port.default(993) }).prefault({}),
+    })
+    .prefault({}),
+  ntfy: z
+    .object({
+      enabled: z.boolean().default(false),
+      server: z.url().max(300).refine(isSafeNtfyServer, 'Use an https address.').default('https://ntfy.sh'),
+      topic: z.string().trim().max(64).regex(/^[A-Za-z0-9_-]*$/, 'Use letters, digits, - and _ only.').default(''),
+      events: EventsSchema.prefault({}),
+    })
+    .prefault({}),
+});
+export type AlertSettings = z.infer<typeof AlertSettingsSchema>;
+export type AlertEvent = keyof AlertSettings['mac']['events'];
+
+/** Plain http is allowed only to this computer. */
+function isSafeNtfyServer(value: string): boolean {
+  const url = new URL(value);
+  if (url.username || url.password || url.search || url.hash) return false;
+  return url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+}
+
+const SecretsSchema = z.object({ smtpPassword: z.string().max(500).optional(), ntfyToken: z.string().max(500).optional() });
+export type AlertSecrets = z.infer<typeof SecretsSchema>;
+
+function folder(): string {
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'alerts');
+}
+
+async function readJson(name: string): Promise<unknown> {
+  try {
+    return JSON.parse(await fs.readFile(path.join(folder(), name), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+export async function readAlertSettings(): Promise<AlertSettings> {
+  const parsed = AlertSettingsSchema.safeParse(await readJson('settings.json'));
+  return parsed.success ? parsed.data : AlertSettingsSchema.parse({});
+}
+
+export async function readAlertSecrets(): Promise<AlertSecrets> {
+  const parsed = SecretsSchema.safeParse(await readJson('secrets.json'));
+  return parsed.success ? parsed.data : {};
+}
+
+/** Saves the choices. A secret left undefined keeps its value; an empty one is removed. */
+export async function saveAlertSettings(next: AlertSettings, secrets: AlertSecrets = {}): Promise<void> {
+  const [before, stored] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const merged: AlertSecrets = { ...stored };
+  // A stored secret belongs to the server it was typed for. It is never sent to a new one.
+  const mail = (settings: AlertSettings) => JSON.stringify([settings.email.server.host, settings.email.server.user, settings.email.server.imapHost]);
+  if (mail(before) !== mail(next)) delete merged.smtpPassword;
+  if (before.ntfy.server !== next.ntfy.server) delete merged.ntfyToken;
+  for (const key of ['smtpPassword', 'ntfyToken'] as const) {
+    if (secrets[key] === undefined) continue;
+    if (secrets[key]) merged[key] = secrets[key];
+    else delete merged[key];
+  }
+  await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(path.join(folder(), 'secrets.json'), JSON.stringify(merged), 0o600);
+  await writeFileAtomic(path.join(folder(), 'settings.json'), `${JSON.stringify(next, null, 2)}\n`, 0o600);
+}
+
+export interface MailAccount {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  imapHost: string;
+  imapPort: number;
+}
+
+const imapFor = (smtpHost: string) => smtpHost.replace(/^smtp\./i, 'imap.');
+
+/** The mailbox alerts are sent from: the one typed in Settings, otherwise the server's own SMTP_* values. */
+export function mailAccount(settings: AlertSettings, secrets: AlertSecrets, env: Record<string, string | undefined> = process.env): MailAccount | null {
+  const own = settings.email.server;
+  if (own.host) {
+    if (!own.user || !secrets.smtpPassword) return null;
+    return { host: own.host, port: own.port, user: own.user, password: secrets.smtpPassword, imapHost: own.imapHost || imapFor(own.host), imapPort: own.imapPort };
+  }
+  // Google shows an app password in groups of four; the spaces are not part of it.
+  const password = env.SMTP_PASSWORD?.replace(/\s/g, '');
+  if (!env.SMTP_HOST || !env.SMTP_USER || !password) return null;
+  return { host: env.SMTP_HOST, port: Number(env.SMTP_PORT) || 465, user: env.SMTP_USER, password, imapHost: env.IMAP_HOST || imapFor(env.SMTP_HOST), imapPort: Number(env.IMAP_PORT) || 993 };
+}
+
+/** What the page may see: every choice, and only whether each secret is set. */
+export async function alertSettingsView() {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const fromEnv = mailAccount({ ...settings, email: { ...settings.email, server: { ...settings.email.server, host: '' } } }, {});
+  return {
+    settings,
+    has: { smtpPassword: Boolean(secrets.smtpPassword), ntfyToken: Boolean(secrets.ntfyToken) },
+    serverMailbox: fromEnv ? { host: fromEnv.host, user: fromEnv.user } : null,
+    canSendEmail: mailAccount(settings, secrets) !== null,
+  };
+}
+export type AlertSettingsView = Awaited<ReturnType<typeof alertSettingsView>>;

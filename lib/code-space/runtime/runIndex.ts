@@ -8,6 +8,7 @@ import { reduceRunInfo } from '../runInfo';
 import { writeFileAtomic } from './atomicWrite';
 import type { AgentEvent } from './events';
 import { ownerIsAlive } from './recordStore';
+import { sendRunSignal } from './runSignals';
 
 /**
  * One small record per run, for the run board: what it was asked, how it is going, and whether it needs the person. It is
@@ -122,16 +123,20 @@ export class RunRecorder {
     if (this.info) Object.assign(this.record, { model: this.info.model, tokens: this.info.inputTokens + this.info.outputTokens, turns: this.info.turns });
     if (Array.isArray(payload.filesChanged)) this.record.filesChanged = payload.filesChanged.length;
     if (hasEnded(this.record.state)) this.record.endedAt = event.createdAt;
+    const toolCallId = event.type === 'tool.approval.required' && typeof payload.toolCallId === 'string' ? payload.toolCallId : undefined;
+    if (toolCallId || before !== this.record.state) sendRunSignal({ run: { ...this.record }, before, toolCallId });
     if (event.type === 'run.created' || before !== this.record.state || Date.now() - this.writtenAt > FLUSH_MS) this.flush();
   }
 
   /** The run is over. One that ended without saying so (Stop between events, a crash inside it) is closed here. */
   async close(stopped: boolean): Promise<void> {
+    const before = this.record.state;
     if (this.record.state === 'working' || this.record.state === 'queued' || this.record.state === 'blocked') {
       this.record.state = stopped ? 'stopped' : 'failed';
       this.record.note = stopped ? undefined : 'The run ended without a result.';
     }
     this.record.endedAt ??= Date.now();
+    if (before !== this.record.state) sendRunSignal({ run: { ...this.record }, before });
     this.flush();
     await this.writing;
   }

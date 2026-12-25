@@ -1,0 +1,183 @@
+import { randomBytes } from 'node:crypto';
+import { processShared } from '@/lib/processShared';
+
+/**
+ * Answers sent back by email. Each alert that can be answered carries its own code, made for one request of one run. A
+ * code works once, for 24 hours, and lives in memory only: after a restart the request it answers is gone too.
+ */
+export const REPLY_CODE_MS = 24 * 60 * 60_000;
+export const REPLY_MARKER = 'Reply above this line';
+/** Marks Codoptic's own mail, so an alert that lands in the same mailbox is never read as an answer. */
+export const ALERT_HEADER = 'X-Codoptic-Alert';
+const MAX_OPEN = 200;
+
+export interface ReplyTarget {
+  kind: 'run' | 'test';
+  runId: string;
+  /** The one request a yes or no answers. Absent on an alert that can only be stopped or instructed. */
+  toolCallId?: string;
+  expiresAt: number;
+}
+
+const open = processShared('alerts.replyCodes', () => new Map<string, ReplyTarget>());
+
+/** 80 random bits, in letters that survive being read aloud or retyped. */
+function newCode(): string {
+  const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  const bytes = randomBytes(16);
+  return Array.from(bytes, (byte) => alphabet[byte & 31]).join('').replace(/(.{4})(?!$)/g, '$1-');
+}
+
+export function openReplyCode(target: Omit<ReplyTarget, 'expiresAt'>, now = Date.now()): string {
+  dropExpired(now);
+  while (open.size >= MAX_OPEN) open.delete(open.keys().next().value as string);
+  const code = newCode();
+  open.set(code, { ...target, expiresAt: now + REPLY_CODE_MS });
+  return code;
+}
+
+function dropExpired(now: number): void {
+  for (const [code, target] of open) if (target.expiresAt <= now) open.delete(code);
+}
+
+export function openReplyCodes(now = Date.now()): string[] {
+  dropExpired(now);
+  return [...open.keys()];
+}
+
+/** What a code is for, without using it up. */
+export function peekReplyCode(code: string, now = Date.now()): ReplyTarget | null {
+  dropExpired(now);
+  return open.get(code) ?? null;
+}
+
+/** Uses the code up and returns what it was for. A second reply finds nothing. */
+export function takeReplyCode(code: string, now = Date.now()): ReplyTarget | null {
+  dropExpired(now);
+  const target = open.get(code) ?? null;
+  open.delete(code);
+  return target;
+}
+
+export function resetReplyCodes(): void {
+  open.clear();
+}
+
+export interface IncomingMail {
+  /** The raw header block. */
+  headers: string;
+  /** The plain-text part. */
+  text: string;
+  /** Gmail's labels, when the server has them. */
+  labels?: ReadonlySet<string>;
+}
+
+interface Header {
+  name: string;
+  value: string;
+}
+
+export function parseHeaders(raw: string): Header[] {
+  return raw
+    .replace(/\r?\n[ \t]+/g, ' ')
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const at = line.indexOf(':');
+      return at > 0 ? [{ name: line.slice(0, at).trim().toLowerCase(), value: line.slice(at + 1).trim() }] : [];
+    });
+}
+
+/** The one address in a From header, or null when there is none or more than one. */
+export function senderAddress(value: string): string | null {
+  const unquoted = value.replace(/"(?:[^"\\]|\\.)*"/g, '');
+  const angled = [...unquoted.matchAll(/<([^<>]*)>/g)].map((match) => match[1]!.trim());
+  const address = angled.length ? (angled.length === 1 ? angled[0]! : '') : unquoted.trim();
+  return /^[^\s@,<>;:]+@[^\s@,<>;:]+$/.test(address) ? address.toLowerCase() : null;
+}
+
+/** The domains a mailbox's own server signs its checks with. */
+function checkedBy(imapHost: string): string[] {
+  const domain = imapHost.toLowerCase().split('.').slice(-2).join('.');
+  return domain === 'gmail.com' ? ['google.com'] : domain === 'office365.com' ? ['outlook.com', 'office365.com'] : [domain];
+}
+
+/**
+ * Whether this mail really came from the person. The From line alone proves nothing: the receiving server must have
+ * confirmed the sender's domain (DMARC), or, for a person who writes from the same mailbox, the mail must be in that
+ * mailbox's own Sent mail.
+ */
+export function isFromOwner(mail: IncomingMail, owner: string, account: { user: string; imapHost: string }): boolean {
+  const headers = parseHeaders(mail.headers);
+  const from = headers.filter((header) => header.name === 'from');
+  const address = from.length === 1 ? senderAddress(from[0]!.value) : null;
+  if (!address || address !== owner.trim().toLowerCase()) return false;
+  if (address === account.user.trim().toLowerCase() && mail.labels?.has('\\Sent')) return true;
+  const domain = address.split('@')[1]!;
+  const trusted = checkedBy(account.imapHost);
+  const results = headers.find((header) => {
+    if (header.name !== 'authentication-results') return false;
+    const server = header.value.split(';')[0]!.trim().split(/\s/)[0]!.toLowerCase();
+    return trusted.some((name) => server === name || server.endsWith(`.${name}`));
+  });
+  if (!results) return false;
+  const dmarc = results.value.split(';').map((part) => part.trim()).find((part) => /^dmarc=/i.test(part));
+  return Boolean(dmarc && /^dmarc=pass\b/i.test(dmarc) && dmarc.toLowerCase().includes(`header.from=${domain}`));
+}
+
+/** Holiday notices and other automatic mail, and Codoptic's own alerts. None of them is an answer. */
+export function isAutomatic(headersText: string): boolean {
+  return parseHeaders(headersText).some(
+    ({ name, value }) =>
+      name === ALERT_HEADER.toLowerCase() ||
+      (name === 'auto-submitted' && value.toLowerCase() !== 'no') ||
+      name === 'x-autoreply' || name === 'x-autorespond' ||
+      (name === 'precedence' && /^(bulk|junk|list|auto_reply)$/i.test(value)),
+  );
+}
+
+export type ReplyInstruction = { type: 'approve' } | { type: 'decline' } | { type: 'stop' } | { type: 'instruct'; text: string };
+export type ReplyAction = ReplyInstruction | { type: 'empty' } | { type: 'unclear' };
+
+/** Where the quoted alert starts: a `>` line, the alert's own marker, a signature line, or Outlook's header block. */
+function isQuoteStart(lines: string[], index: number): boolean {
+  const line = lines[index]!;
+  if (line.startsWith('>') || line.includes(REPLY_MARKER) || /^-- ?$/.test(line) || /^_{5,}\s*$/.test(line)) return true;
+  return /^\*?From:/.test(line) && lines.slice(index, index + 8).some((next) => next.includes('[Codoptic '));
+}
+
+const dropBlankEnd = (lines: string[]): string[] => {
+  let end = lines.length;
+  while (end > 0 && !lines[end - 1]!.trim()) end -= 1;
+  return lines.slice(0, end);
+};
+
+/** The person's own words: everything above the quoted alert, without the line their mail program adds. */
+export function replyText(text: string): string {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const end = lines.findIndex((_, index) => isQuoteStart(lines, index));
+  let own = dropBlankEnd(end < 0 ? lines : lines.slice(0, end));
+  // "On Friday, Codoptic <me@example.com> wrote:" sits over the quote, sometimes wrapped onto a second line.
+  if (end >= 0 && own.at(-1)?.trim().endsWith(':')) {
+    const wrapped = !own.at(-1)!.includes('@') && Boolean(own.at(-2)?.includes('@'));
+    if (wrapped || own.at(-1)!.includes('@')) own = dropBlankEnd(own.slice(0, wrapped ? -2 : -1));
+  }
+  // Phones sign mail by themselves: "Sent from my iPhone", "Get Outlook for iOS".
+  if (own.length > 1 && /^(Sent from |Get Outlook for )/i.test(own.at(-1)!.trim())) own = dropBlankEnd(own.slice(0, -1));
+  return own.join('\n').trim();
+}
+
+/**
+ * The alert names three one-word answers, and only a reply that is exactly one of them is that answer. "Approve" with more
+ * written under it could mean either thing, so nothing is done and the person is asked. Any other reply is an instruction.
+ */
+export function readAction(own: string): ReplyAction {
+  const answer = (value: string) => {
+    const word = value.replace(/[.!\s]+$/, '').trim().toUpperCase();
+    return word === 'APPROVE' || word === 'DECLINE' || word === 'STOP' ? (word.toLowerCase() as 'approve' | 'decline' | 'stop') : null;
+  };
+  if (!own.trim()) return { type: 'empty' };
+  const whole = answer(own);
+  if (whole) return { type: whole };
+  if (answer(own.trim().split('\n')[0]!)) return { type: 'unclear' };
+  return { type: 'instruct', text: own.slice(0, 8_000) };
+}

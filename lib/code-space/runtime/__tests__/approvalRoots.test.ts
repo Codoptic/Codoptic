@@ -23,7 +23,7 @@ describe('projectRootForRun (audit H2)', () => {
 describe('the memory approval route (audit H2)', () => {
   it('takes the memory root from the project record, not from the parked input', () => {
     const source = readFileSync(
-      path.join(process.cwd(), 'app/api/code-space/tool-calls/[toolCallId]/approve/route.ts'),
+      path.join(process.cwd(), 'lib/code-space/runtime/answerToolCall.ts'),
       'utf8',
     );
     expect(source).toContain('projectRootForRun(');

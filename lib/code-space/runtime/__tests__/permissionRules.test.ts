@@ -327,7 +327,7 @@ describe('the approve route and the rules route', () => {
 
   it('saves the rule the server recorded at park time, never one from the request body', () => {
     const route = read('app/api/code-space/tool-calls/[toolCallId]/approve/route.ts');
-    expect(route).toContain('parked.suggestedRule');
+    expect(read('lib/code-space/runtime/answerToolCall.ts')).toContain('addAllowRule(root, parked.suggestedRule)');
     expect(route).toContain("z.enum(['once', 'session', 'always'])");
     expect(route).not.toMatch(/body\.data\.rule/);
   });

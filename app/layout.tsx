@@ -2,6 +2,7 @@ import './globals.css';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { InlineScript } from '@/components/shell/InlineScript';
+import { AlertListener } from '@/components/alerts/AlertListener';
 import { CommandPaletteProvider } from '@/components/command-palette/CommandPaletteProvider';
 
 export const metadata: Metadata = {
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="bg-ink-950 text-ink-100">
         <CommandPaletteProvider>{children}</CommandPaletteProvider>
+        <AlertListener />
       </body>
     </html>
   );

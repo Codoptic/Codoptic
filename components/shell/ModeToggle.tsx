@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, Code2, GalleryVerticalEnd, Layers3, Moon, Sparkles, Sun } from 'lucide-react';
+import { Activity, Bot, Code2, GalleryVerticalEnd, Layers3, Moon, Settings2, Sparkles, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import logo from '@/public/logo.png';
 import { useDiagramStore, type Mode } from '@/lib/state/store';
@@ -15,6 +15,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideI
   { id: 'multi-layer', label: 'Layers', hint: 'Multi Layer: a repository as layered diagrams', icon: Layers3 },
   { id: 'custom-prompt', label: 'Plan', hint: 'App Planner: describe, answer, get a diagram', icon: Sparkles },
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews and model comparisons', icon: Activity },
+  { id: 'settings', label: 'Settings', hint: 'Settings: how runs reach you', icon: Settings2 },
 ];
 
 export const MODE_ROUTES: Record<Mode, string> = {
@@ -24,6 +25,7 @@ export const MODE_ROUTES: Record<Mode, string> = {
   'multi-layer': '/multi',
   'custom-prompt': '/plan',
   runs: '/runs',
+  settings: '/settings',
 };
 
 /** The app's side rail: where you are, the other places, and the light or dark switch. Every place is named at any width. */

@@ -1,0 +1,88 @@
+import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
+import { projectRootForRun } from './approvalRoots';
+import { answerMcpServerApproval, isMcpApprovalPrompt } from './mcp/approvalPrompt';
+import { applyMemoryProposal } from './memoryManager';
+import { approveForSession, claimApprovalDecision, getParkedToolCall, releaseApprovalDecision, resolveApproval, sessionApprovalKey } from './pendingToolApproval';
+import { addAllowRule } from './permissionRules';
+import { answerWorkspaceTrust, isTrustPrompt } from './trustPrompt';
+
+export type ToolCallAnswer = { decision: 'approved'; scope: 'once' | 'session' | 'always' } | { decision: 'rejected'; reason?: string };
+export interface AnswerResult {
+  status: 200 | 400 | 404 | 409;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Applies a person's answer to one waiting tool call. The page's approve and reject buttons and an answer sent by email
+ * (lib/alerts) all come here, so an answer has the same effect and is taken only once, wherever it was given.
+ */
+export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer): Promise<AnswerResult> {
+  const store = getCodeSpaceStore();
+  const data = await store.read();
+  const toolCall = data.toolCalls.find((item) => item.id === toolCallId);
+  const parked = getParkedToolCall(toolCallId);
+  // Parked calls live only in memory, so one can be answered even when the store has no record of it.
+  if (!toolCall && !parked) return { status: 404, body: { error: 'Tool call not found' } };
+
+  // Claim before any effect: a second answer, or an answer to a call that is no longer waiting, is refused (audit API-5).
+  const claim = claimApprovalDecision(toolCallId);
+  if (!claim.ok) {
+    return { status: 409, body: { error: claim.reason === 'already_answered' ? 'This approval was already answered.' : 'This tool call is no longer waiting for approval.' } };
+  }
+
+  const { decision } = answer;
+  const approved = decision === 'approved';
+  try {
+    // The trust question for a workspace's instruction files is answered here, and runs no tool (audit SK-1).
+    if (isTrustPrompt(parked?.name ?? '')) {
+      const trusted = await answerWorkspaceTrust(toolCallId, decision);
+      return { status: 200, body: { toolCallId, resumed: false, trusted: approved ? trusted : false } };
+    }
+    // An MCP server approval is answered here too, and never runs a tool. It is re-checked against the configuration (MCP audit F24).
+    if (isMcpApprovalPrompt(parked?.name ?? '')) {
+      const result = await answerMcpServerApproval(toolCallId, decision);
+      return { status: 200, body: approved ? { toolCallId, resumed: false, approved: result.ok, reason: result.ok ? undefined : result.reason } : { toolCallId, resumed: false, approved: false } };
+    }
+    const runId = toolCall?.runId ?? parked?.runId ?? '';
+    if (answer.decision === 'rejected') {
+      const updated = toolCall ? { ...toolCall, approvalStatus: 'rejected' as const, error: answer.reason, updatedAt: Date.now() } : null;
+      if (updated) await store.upsert('toolCalls', updated);
+      const resumed = resolveApproval(toolCallId, 'rejected');
+      await getEventStore().emit({ type: 'tool.rejected', runId, payload: { toolCallId, reason: answer.reason, resumed } });
+      return { status: 200, body: { toolCall: updated, toolCallId, resumed } };
+    }
+    if (toolCall) await store.upsert('toolCalls', { ...toolCall, approvalStatus: 'approved' as const, updatedAt: Date.now() });
+    if (parked) {
+      // Only an explicit "approve for this run" covers later identical calls; a plain approve is once.
+      if (answer.scope === 'always') {
+        // The rule comes from the server's own record of the call, never from the request, and only when an allow rule
+        // would lift this approval (it is set at park time).
+        const root = projectRootForRun(data, runId);
+        if (!parked.suggestedRule || !root) {
+          releaseApprovalDecision(toolCallId);
+          return { status: 400, body: { error: 'Always allow is not available for this action. Approve it once instead.' } };
+        }
+        await addAllowRule(root, parked.suggestedRule);
+      }
+      if (answer.scope !== 'once') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
+      if (parked.name === 'propose_memory_update') {
+        // The memory root comes from the server's project record, never from the call's input (audit H2).
+        const root = projectRootForRun(data, runId) ?? '';
+        if (root) {
+          await applyMemoryProposal(root, {
+            path: String(parked.input.path ?? ''),
+            content: String(parked.input.content ?? ''),
+            reason: String(parked.input.reason ?? 'approved memory proposal'),
+          });
+        }
+      }
+    }
+    const resumed = resolveApproval(toolCallId, 'approved');
+    await getEventStore().emit({ type: 'tool.approved', runId, payload: { toolCallId, resumed } });
+    return { status: 200, body: { toolCallId, resumed } };
+  } catch (error) {
+    // The answer did not take effect, so the person may answer again.
+    releaseApprovalDecision(toolCallId);
+    throw error;
+  }
+}
