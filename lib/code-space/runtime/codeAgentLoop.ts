@@ -97,7 +97,7 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
 /** A shorter re-read costs less than a pointer to it. */
 const MIN_REPEATED_READ = 1_500;
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
-const NOT_IN_SCRIPTS = new Set(['run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
+const NOT_IN_SCRIPTS = new Set(['run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 /** Helpers started together from one turn. Each has its own context; writers of the same file still wait for each other. */
 const MAX_PARALLEL_HELPERS = 20;
@@ -666,7 +666,7 @@ export class CodeAgentLoop {
       }
       // A helper shares its parent's run id, but what the user sends is for the main agent: it knows the whole task.
       // An urgent message ends the helper here, so the main agent reads it now and can continue the helper afterwards.
-      if (ctx.isSubagent && hasPendingSteer(ctx.runId)) {
+      if (ctx.isSubagent && !ctx.background && hasPendingSteer(ctx.runId)) {
         return { completed: false, success: false, summary: 'Stopped before finishing: the user sent the main agent a new instruction. This helper can be continued.', stopReason: 'user_message' };
       }
       const steered = ctx.isSubagent ? [] : drainSteerQueue(ctx.runId);
@@ -674,6 +674,9 @@ export class CodeAgentLoop {
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });
       }
+      // Helper reports (main agent) or messages from the main agent (a helper), each handed over once.
+      const notes = ctx.takeHelperNotes?.();
+      if (notes) this.messages.push({ role: 'user', harness: 'note', content: notes });
       const ended = (ctx.finishedJobs ?? []).splice(0);
       if (ended.length) {
         this.messages.push({
@@ -787,8 +790,11 @@ export class CodeAgentLoop {
       // A `steer` message cuts the model reply off at once: nothing has run yet, so dropping it loses no work. A tool
       // that is already running is never cut off; the calls after it are skipped instead (see the batch below).
       const preempt = new AbortController();
-      const stopListening = onSteerArrival(ctx.runId, () => preempt.abort());
-      if (hasPendingSteer(ctx.runId)) preempt.abort();
+      // A background helper is not cut short by a message from the user: the main agent reads it, and the helper goes on.
+      const stopListening = onSteerArrival(ctx.runId, () => {
+        if (!ctx.background) preempt.abort();
+      });
+      if (!ctx.background && hasPendingSteer(ctx.runId)) preempt.abort();
       const turnSignal = opts.signal ? AbortSignal.any([opts.signal, preempt.signal]) : preempt.signal;
       let preempted = false;
       while (turn === undefined) {
@@ -1365,7 +1371,7 @@ export class CodeAgentLoop {
           continue;
         }
         // A `steer` message arrived: do not start another call. What already ran stays; the rest wait for the new instruction.
-        if (hasPendingSteer(ctx.runId) && !(call.name === 'spawn_subagent' && prefetched.has(callIdentity(call)))) {
+        if (!ctx.background && hasPendingSteer(ctx.runId) && !(call.name === 'spawn_subagent' && prefetched.has(callIdentity(call)))) {
           toolResults.push({ toolCallId: call.id, content: 'Not run: the user sent a new instruction first, shown to you next. Re-plan with it, and issue this call again only if it is still needed.', isError: true });
           continue;
         }
@@ -1463,6 +1469,13 @@ export class CodeAgentLoop {
               isError: true,
               content: `Cannot complete yet: your task list still has open items.\n${ctx.todoBoard.format()}\nFinish them, or mark them done or remove them with todo_write if they are finished or no longer apply, then call attempt_completion again. If one cannot be done, say why in the summary.`,
             });
+            continue;
+          }
+          // A run cannot finish successfully while a background helper works. Reports that ended since the last turn reach the
+          // model here, in the refusal, so they are read before it tries again.
+          const helperBlock = success && !ctx.isSubagent ? ctx.helpers?.completionBlock() : '';
+          if (helperBlock) {
+            toolResults.push({ toolCallId: call.id, isError: true, content: `Cannot complete successfully yet.\n${helperBlock}` });
             continue;
           }
           if (success && canMutateSource && opts.evidenceGate !== false) {
@@ -1600,7 +1613,7 @@ export class CodeAgentLoop {
         // A tool that load_tools could add runs from a script without being loaded: only its schema was missing.
         if (!offered.has(name) && (opts.tools?.length || !isLoadableTool(name))) return { ok: false, content: `there is no such tool here. A script can call: ${scriptTools(offered).join(', ')}` };
         if (stuck) return { ok: false, content: 'stopped: the same call was repeated without progress' };
-        if (hasPendingSteer(ctx.runId)) return { ok: false, content: 'not run: the user sent a new instruction, shown to you next' };
+        if (!ctx.background && hasPendingSteer(ctx.runId)) return { ok: false, content: 'not run: the user sent a new instruction, shown to you next' };
         // Without its text, create_files asks for the file in the model's next replies, which a script cannot give.
         if (name === 'create_files' && !(Array.isArray(args.files) && args.files.every((file) => typeof (file as { content?: unknown } | null)?.content === 'string'))) {
           return { ok: false, content: 'in a script every file needs its content; call create_files directly to write a long file' };

@@ -552,6 +552,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
           continue: { type: 'string' },
           readOnly: { type: 'boolean' },
           maxToolCalls: { type: 'number' },
+          background: { type: 'boolean' },
+          timeout_seconds: { type: 'number' },
         },
         ['task'],
       ),
@@ -559,6 +561,37 @@ export function createDefaultToolRegistry(): ToolRegistry {
       permission: 'auto',
       timeoutMs: 180_000,
       observationCompression: 'summarize',
+    }),
+  );
+  // Background helpers: waiting only reads, and a message or a stop changes no file.
+  registry.register(
+    baseTool({
+      name: 'wait_subagents',
+      description: 'Wait for background helpers and collect their reports.',
+      inputSchema: objectSchema({ ids: { type: 'array', items: { type: 'string' } }, mode: { type: 'string' }, timeout_seconds: { type: 'number' } }, []),
+      riskLevel: 'safe',
+      permission: 'auto',
+      observationCompression: 'summarize',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'message_subagent',
+      description: 'Send a running background helper a note.',
+      inputSchema: objectSchema({ id: { type: 'string' }, text: { type: 'string' } }, ['id', 'text']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      observationCompression: 'none',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'stop_subagent',
+      description: 'Stop a running background helper.',
+      inputSchema: objectSchema({ id: { type: 'string' } }, ['id']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      observationCompression: 'none',
     }),
   );
   registry.register(

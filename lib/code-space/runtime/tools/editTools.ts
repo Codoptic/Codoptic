@@ -215,6 +215,15 @@ export function writeThisMode(applyToDisk: boolean, filePath: string): PatchHist
   return applyToDisk ? 'applied' : 'proposed';
 }
 
+/** The refusal for a file a background helper is still writing: the main agent waits for it or stops it, then edits. */
+function heldRefusal(filePath: string, holder: string): ToolExecutionResult {
+  return {
+    content: `${filePath} is being written by ${holder}, so your edit is refused. Collect it with wait_subagents, or stop it with stop_subagent, then edit the file.`,
+    isError: true,
+    recoverable: true,
+  };
+}
+
 export async function editFile(
   host: ToolHost,
   call: ToolCall,
@@ -291,6 +300,8 @@ export async function editFile(
   const currentFiles: Record<string, string> = {};
   const existedBefore: Record<string, boolean> = {};
   for (const filePath of uniquePaths) {
+    const holder = ctx.heldByHelper?.(filePath);
+    if (holder) return heldRefusal(filePath, holder);
     // A governed helper writes only what its package owns; refused here, not only in a plan check (audit M-05).
     if (ctx.ownership && !isOwnedPath(filePath, ctx.ownership)) {
       return {
@@ -897,6 +908,10 @@ export async function createFiles(
     const earlier = files.find((file) => file.path === entry.path);
     if (earlier) earlier.content += entry.content;
     else files.push({ ...entry });
+  }
+  for (const file of files) {
+    const holder = ctx.heldByHelper?.(file.path);
+    if (holder) return heldRefusal(file.path, holder);
   }
   // Text held from plain replies whose file was not named becomes the start of the first file listed without content.
   const heldFor = ctx.heldWrite ? files.find((file) => file.textFollows) : undefined;

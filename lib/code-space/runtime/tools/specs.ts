@@ -519,7 +519,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'spawn_subagent',
     description:
-      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary and its id. To go on with a finished helper, pass continue: its id with a new task; it keeps its conversation and reads. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time (up to 20), so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files.`,
+      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary and its id. To go on with a finished helper, pass continue: its id with a new task; it keeps its conversation and reads. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time (up to 20), so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files. With background: true the helper starts and you get its id at once: keep working, then collect it with wait_subagents. Its report reaches you at your next turn after it ends. Until it ends, you cannot edit the files it owns. A background helper ends at timeout_seconds (default 900) with what it had done, and you cannot finish successfully while one still works.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -533,8 +533,41 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         allowedTools: { type: 'array', items: { type: 'string' } },
         disallowedTools: { type: 'array', items: { type: 'string' }, description: 'Tools this helper may not use, even if its role allows them.' },
         isolation: { type: 'string', enum: ['worktree'], description: 'worktree: the helper works in its own copy of the last commit (without your uncommitted changes), so it cannot clash with you or other helpers. Its changes come back on a branch for you to merge. Ignored for read-only helpers.' },
+        background: { type: 'boolean', description: 'Start the helper and return its id at once. Its report comes to you later, and wait_subagents collects it.' },
+        timeout_seconds: { type: 'number', description: 'For a background helper: its wall-clock limit, 30 to 3600 seconds (default 900). It ends with what it had done.' },
       },
       required: ['task'],
+    },
+  },
+  {
+    name: 'wait_subagents',
+    description:
+      'Wait for background helpers and collect their reports. With no ids, it covers every helper still working and every report not yet delivered. mode "any" returns when one ends; "all" (default) when all do. timeout_seconds (0 to 3600, default 300) caps the wait; 0 only reports where they are. It returns early when the user sends a message, so you can read it. Helpers keep working meanwhile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: { type: 'array', items: { type: 'string' } },
+        mode: { type: 'string', enum: ['all', 'any'] },
+        timeout_seconds: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'message_subagent',
+    description: 'Send a running background helper a note; it reads it at its next step. Use it to correct a helper that drifts. For a helper that has ended, give it a new instruction with spawn_subagent {continue}.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, text: { type: 'string' } },
+      required: ['id', 'text'],
+    },
+  },
+  {
+    name: 'stop_subagent',
+    description: 'Stop a running background helper. It ends at its next step and keeps the changes it has made; its report reaches you at your next turn.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
     },
   },
   {
@@ -751,6 +784,9 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'record_decision',
   'ask_clarifying_questions',
   'spawn_subagent',
+  'wait_subagents',
+  'message_subagent',
+  'stop_subagent',
   'research_web',
   'run_script',
   'load_tools',

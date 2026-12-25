@@ -12,6 +12,7 @@ import {
 } from '@/lib/code-space/core';
 import { type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { type SubagentSpawnRequest, type SubagentResult } from '../subagentRunner';
+import type { HelperControls } from '../helperBoard';
 import { type ContextLedger } from '../contextLedger';
 import { type RuntimeScaleProfile } from '../scaleProfile';
 import { BrowserController } from '../browserController';
@@ -188,6 +189,20 @@ export interface CodeAgentContext {
   stopHookBlocks?: number;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */
   spawnSubagent?: (request: SubagentSpawnRequest) => Promise<SubagentResult>;
+  /**
+   * The run's background helpers (main agent only). Set by the run's SubagentRunner: spawn with background, wait, message and
+   * stop go through it, and the completion gate and the panel read it.
+   */
+  helpers?: HelperControls;
+  /** The file is being written by a background helper, so the main agent's edit must wait; the reason is what to say. */
+  heldByHelper?: (file: string) => string | undefined;
+  /**
+   * Notes for this context's next turn: the main agent gets the reports of helpers that ended, a helper gets the messages the
+   * main agent sent it. Each note is handed over once.
+   */
+  takeHelperNotes?: () => string;
+  /** A background helper: a steer message does not end it or cut its reply short; only the main agent reads those. */
+  background?: boolean;
   /** Durable memory update proposals captured during this run; never written directly. */
   memoryUpdateProposals?: Array<{ path: string; content: string; reason: string }>;
   contextLedger?: ContextLedger;

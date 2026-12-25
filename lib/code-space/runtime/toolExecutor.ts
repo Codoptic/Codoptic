@@ -67,10 +67,13 @@ import {
   askClarifyingQuestions,
   consultAdvisor,
   proposeWorkGraph,
+  messageSubagentTool,
   readSkill,
   spawnSubagentTool,
+  stopSubagentTool,
   todoUpdate,
   todoWrite,
+  waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
 import { createPullRequest, gitCommit } from './tools/vcsTools';
@@ -392,6 +395,12 @@ export class ToolExecutor implements ToolHost {
           return await restoreCheckpoint(this, call, ctx);
         case 'spawn_subagent':
           return await spawnSubagentTool(this, call, ctx);
+        case 'wait_subagents':
+          return await waitSubagentsTool(this, call, ctx);
+        case 'message_subagent':
+          return messageSubagentTool(this, call, ctx);
+        case 'stop_subagent':
+          return stopSubagentTool(this, call, ctx);
         case 'ask_clarifying_questions':
           return askClarifyingQuestions(this, call, ctx);
         case 'load_tools':
