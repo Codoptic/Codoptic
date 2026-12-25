@@ -243,7 +243,7 @@ export function wrapSandboxedCommand(
   command: string,
   args: string[],
   root: string,
-  options: { disabled?: boolean; protectProject?: boolean; readOnlyProject?: boolean } = {},
+  options: { disabled?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean } = {},
 ): { command: string; args: string[] } {
   const status = sandboxStatus();
   if (options.readOnlyProject) {
@@ -253,11 +253,13 @@ export function wrapSandboxedCommand(
     if (process.platform === 'linux') return linuxInvocation(command, args, root, false, extra);
     return sandboxInvocation(command, args, root, false, extra);
   }
+  if (options.offline && !readOnlyShellAvailable()) return { command: 'sh', args: ['-c', 'echo "The sandbox cannot turn the network off here, so nothing ran." >&2; exit 126'] };
   if (!status.active) return { command, args };
+  const network = status.mode !== 'strict' && !options.offline;
   // `disabled` is an approved escalation. It leaves the sandbox's confinement but keeps Codoptic's own state denials (X-02).
   const extra = { minimal: options.disabled === true, protectProject: options.protectProject ?? true };
-  if (process.platform === 'linux') return linuxInvocation(command, args, root, status.mode !== 'strict', extra);
-  return sandboxInvocation(command, args, root, status.mode !== 'strict', extra);
+  if (process.platform === 'linux') return linuxInvocation(command, args, root, network, extra);
+  return sandboxInvocation(command, args, root, network, extra);
 }
 
 /**

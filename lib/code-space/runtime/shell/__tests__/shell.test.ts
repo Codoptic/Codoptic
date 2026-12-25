@@ -122,6 +122,34 @@ describe('decideShellCommand', () => {
   });
 });
 
+describe('code written on the command line', () => {
+  it('may run offline in the sandbox only when nothing else about the line needs a person', () => {
+    for (const line of ['node -e "console.log(1)"', 'npm test && python3 -c "print(1)"', 'node -e "const item = {}; console.log(item.key)"']) {
+      expect(decide(line), line).toMatchObject({ verdict: 'ask', offlineInstead: true });
+    }
+    for (const line of [
+      'node -e "1" && npm publish', 'perl -pi -e "s/a/b/" x.js', 'node -e "1" > ../out.txt', 'cd .. && node -e "1"',
+      'node -e "require(\'child_process\').execSync(\'open -a Calculator\')"', 'bash -c "node -e 1; git push"',
+    ]) {
+      const judged = decide(line);
+      expect(judged.verdict, line).toBe('ask');
+      expect(judged.offlineInstead, line).toBeUndefined();
+    }
+  });
+
+  it('sees a secret the code names, and asks at every autonomy', () => {
+    for (const line of [
+      'node -e "console.log(require(\'fs\').readFileSync(\'.env\', \'utf8\'))"',
+      'python3 -c "print(open(\'/Users/x/.ssh/id_rsa\').read())"',
+      'node --eval "require(\'fs\').readFileSync(\'./certs/server.key\')"',
+    ]) {
+      const judged = decide(line);
+      expect(judged.secrets?.length, line).toBeGreaterThan(0);
+      expect(judged.offlineInstead, line).toBeUndefined();
+    }
+  });
+});
+
 describe('isReadOnlyShellLine', () => {
   it('accepts commands that only read, with pipes and harmless redirects', () => {
     for (const line of [

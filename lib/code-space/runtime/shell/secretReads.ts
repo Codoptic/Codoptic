@@ -106,11 +106,19 @@ export function secretReads(cmd: SimpleCommand, argv: string[], root: string, cw
   const skip = new Set<number>();
   const patternGiven = words.some((word) => /^-(e|f)$/.test(word) || /^--(regexp|file|expression)/.test(word));
   if ((PATTERN_FIRST.has(name) || (name === 'git' && argv.includes('grep'))) && !patternGiven && plain[0]) skip.add(plain[0].index);
+  // After `-e` comes a pattern for grep and sed, but code for node, python, ruby and perl: that is read for the files it names.
+  const inlineCode = /^(python[0-9.]*|node|deno|ruby|perl|php)$/.test(name);
   words.forEach((word, index) => {
+    if (inlineCode) return;
     if (word === '-e' || word === '--regexp' || word === '--expression') skip.add(index + 1);
   });
   if (WRITES_LAST.has(name) && plain.length > 1 && !words.some((word) => word === '-t' || word.startsWith('--target-directory'))) skip.add(plain[plain.length - 1]!.index);
   words.forEach((word, index) => {
+    if (inlineCode && /\s|[('"`]/.test(word)) {
+      // Only the text in quotes: `item.key` is a property, './server.key' a file.
+      for (const literal of word.matchAll(/(['"`])((?:(?!\1).)*)\1/g)) check(literal[2]!);
+      return;
+    }
     if (skip.has(index)) return;
     check(word);
     // `-d @.env`, `--file=.env`, `HEAD:.env`, `open('.env')`: the path is part of the word.

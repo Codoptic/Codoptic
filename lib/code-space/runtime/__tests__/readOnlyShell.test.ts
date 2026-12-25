@@ -86,3 +86,52 @@ describe.skipIf(process.platform !== 'darwin' || !seatbeltWorks())('a reviewer r
     expect(result.content).toMatch(/foreground only/);
   });
 });
+
+describe.skipIf(process.platform !== 'darwin' || !seatbeltWorks())('code on the command line of a normal run', () => {
+  let dir: string;
+  const asked: string[] = [];
+  beforeEach(async () => {
+    vi.stubEnv('CODE_SPACE_SANDBOX', 'on');
+    resetSandboxProbes();
+    asked.length = 0;
+    dir = await mkdtemp(path.join(process.cwd(), '.tmp-inline-'));
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const run = (input: Record<string, unknown>) =>
+    runCommand(
+      {
+        decide: () => ({ permission: 'allowed' as const, approvalRequired: false, reason: '' }),
+        parkApproval: async (_call: unknown, _ctx: unknown, _tool: string, reason: string) => { asked.push(reason); return { content: 'parked', isError: true }; },
+      } as never,
+      { id: 'c', name: 'run_command', input },
+      {
+        root: dir, runId: 'run-inline', projectId: 'p', sessionId: 's', autonomy: 'auto_safe_tools',
+        emit: () => {}, emitRuntime: async () => {},
+        ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+        registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
+      } as unknown as CodeAgentContext,
+    );
+
+  it('runs without a question', async () => {
+    const result = await run({ command: 'node -e "console.log(6 * 7)"' });
+    expect(asked).toEqual([]);
+    expect(result.content).toContain('42');
+  });
+
+  it('has no network, and says how to get one', async () => {
+    const listen = "const s = require('net').createServer().listen(0, '127.0.0.1', () => { console.log('LISTENING'); s.close(); }); s.on('error', (e) => { console.log(e.code); process.exit(1); });";
+    const result = await run({ command: `node -e "${listen}"` });
+    expect(result.content).not.toContain('\nLISTENING');
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('runs with no network');
+  });
+
+  it('still asks to leave the sandbox, or to run in the background', async () => {
+    await run({ command: 'node -e "console.log(1)"', escalateSandbox: true });
+    await run({ command: 'node -e "console.log(1)"', background: true });
+    expect(asked).toHaveLength(2);
+  });
+});

@@ -69,6 +69,16 @@ function hasFlag(args: string[], short: string, long?: string): boolean {
   return args.some((arg) => (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes(short)) || (long ? arg === long || arg.startsWith(`${long}=`) : false));
 }
 
+const carriesInlineCode = (args: string[]): boolean => args.some((arg) => arg === '--eval' || arg === '--print' || /^-[a-zA-Z]*[cepr]/.test(arg));
+
+/** True when the only thing risky about a command is that its code is written on the line (`node -e "..."`). `perl -i` edits files in place, so it is not. */
+export function isOnlyInlineCode(command: TerminalCommand): boolean {
+  const name = baseName(command.command);
+  if (!/^(python[0-9.]*|node|ruby|perl|php)$/.test(name) || !carriesInlineCode(command.args)) return false;
+  if (name === 'perl' && command.args.some((arg) => /^-[a-zA-Z]*i/.test(arg))) return false;
+  return !isRiskyTerminalCommand(command);
+}
+
 /**
  * Root Cause vs Logic (H6): gating was one regex over the joined command, so `rm -fr`, `rm -r -f`,
  * `git -C . push`, `pnpm i`, `bash -c "…"` and `sudo …` all ran without approval. Commands are now
@@ -90,7 +100,7 @@ export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIs
     // Inline code also comes in clusters (`perl -pe`, `ruby -ne`), and `perl -i` edits files in place
     // (audit TM-11): an exact-match list let those through unasked.
     if (/^(python[0-9.]*|node|deno|ruby|perl|php)$/.test(name)) {
-      if (args.some((arg) => arg === '--eval' || arg === '--print' || /^-[a-zA-Z]*[cepr]/.test(arg))) return true;
+      if (carriesInlineCode(args)) return true;
       if (name === 'perl' && args.some((arg) => /^-[a-zA-Z]*i/.test(arg))) return true;
     }
   }

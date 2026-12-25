@@ -1,6 +1,6 @@
 import { ensureRunTempDir } from '../runTempDir';
 import { recordShellChanges, snapshotBeforeShell } from '../shellChanges';
-import { formatSandboxDenied, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
+import { formatSandboxDenied, readOnlyShellAvailable, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
@@ -234,9 +234,12 @@ export async function runCommand(
   // folder, needs approval below full access (audit TM-14). The lexical policy cannot see the symlink.
   const escapes = ctx.autonomy === 'full_access_local' ? [] : await symlinkEscapes(line, cwd, ctx.root);
   const unresolved = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
+  // Code on the line runs unasked, in the sandbox and with no network, unless the agent asks to leave it (QA B: runs waited for a person over `node -e`).
+  const background = call.input.background === true || call.input.run_in_background === true;
+  const offline = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && !background && call.input.escalateSandbox !== true && readOnlyShellAvailable();
   const needsApproval =
     decision.permission === 'approval_required' ||
-    (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local') ||
+    (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local' && !offline) ||
     // A secret needs the person at every level, full access included (decided with the user).
     Boolean(shellDecision.secrets) ||
     escapes.length > 0 ||
@@ -287,7 +290,7 @@ export async function runCommand(
     display: line,
   };
 
-  if (call.input.background === true || call.input.run_in_background === true) {
+  if (background) {
     const job = startBackgroundJob(line);
     const controller = new AbortController();
     // The owning run is recorded: a job_kill from another run must not stop this job (audit TL-5).
@@ -347,7 +350,7 @@ export async function runCommand(
   const shellSnapshot = ctx.autonomy === 'suggest_only' ? null : await snapshotBeforeShell(ctx);
   let ran;
   try {
-    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, protectProject: ctx.autonomy !== 'full_access_local', ...(tempDir ? { tempDir } : {}) });
+    ran = await ctx.terminal.runStreaming(tracked, ctx.root, (piece) => live.push(piece.stream, piece.chunk), ctx.signal, { allowRisky: true, sandbox: escalate ? false : undefined, ...(offline ? { offline } : {}), protectProject: ctx.autonomy !== 'full_access_local', ...(tempDir ? { tempDir } : {}) });
   } finally {
     live.finish();
   }
@@ -392,8 +395,9 @@ export async function runCommand(
   const sandboxNote = denied
     ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person approves it, except at full access when it only creates something outside the project. Otherwise change it to write inside the project.`
     : '';
+  const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed',
     recoverable:

@@ -20,7 +20,7 @@ import { extraWriteTargets, sedScriptTargets, serverChoosesFileName } from './ex
 import { globReach, hasPattern } from './globReach';
 import { secretReads } from './secretReads';
 import { isInsideReal, resolveReal } from '../realPath';
-import { isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
+import { isCircuitBreakerTerminalCommand, isOnlyInlineCode, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
 import { referencesTokenLocation } from '@/lib/security/tokenReference';
 import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
 
@@ -33,6 +33,11 @@ export interface ShellDecision {
   commands: string[];
   /** Keys, credentials and .env files the line would read or copy. These need the person's approval at every autonomy level. */
   secrets?: string[];
+  /**
+   * The only thing asked about is code written on the line (`node -e "..."`). The agent may write the same code to a file and run it
+   * unasked, so a sandbox that also takes the network away holds it better than an approval, which runs it outside the sandbox.
+   */
+  offlineInstead?: boolean;
 }
 
 // A self-piping function that re-spawns itself, under any name ("bomb(){ bomb|bomb& };bomb", ":(){ :|:& };:").
@@ -245,6 +250,8 @@ interface Judgement {
    * the command writes cannot be read from its words. With a sandbox running the sandbox contains it, so it runs; with none, it asks.
    */
   unjudged: string[];
+  /** Inline code, and nothing else risky about the command. */
+  inline: string[];
   /** Project-relative folders the caller may delete inside (a helper's write area). Never the folder itself. */
   deletable?: string[];
   /** When given, a delete must also name one of these project-relative paths: what the caller itself created. */
@@ -356,7 +363,8 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   // A helper clears its own scratch folder: a delete (a file or a folder tree, with -r and -f as it likes) strictly inside
   // the folders it may write needs no one's approval. Without this a headless run parked on `rm -rf .agent/tests/run-x` and waited for nobody.
   if (name === 'rm' && removesOnlyInside(argv, root, cwd.value, reasons.deletable, reasons.created)) return;
-  if (isRiskyTerminalCommand(command, { modelIssued: true })) reasons.ask.push(`needs approval: ${display.slice(0, 100)}`);
+  if (isOnlyInlineCode(command)) reasons.inline.push(`needs approval: ${display.slice(0, 100)}`);
+  else if (isRiskyTerminalCommand(command, { modelIssued: true })) reasons.ask.push(`needs approval: ${display.slice(0, 100)}`);
 }
 
 function analyse(line: string, root: string, cwd: { value: string }, reasons: Judgement, commands: string[], depth: number): void {
@@ -402,7 +410,7 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
   const original = line;
   // `$'cp'` is `cp`. Judge the line as the shell will read it (QA3-01).
   line = decodeAnsiCQuotes(line);
-  const reasons: Judgement = { deny: [], ask: [], unjudged: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.tempDir ? { tempDir: opts.tempDir } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
+  const reasons: Judgement = { deny: [], ask: [], unjudged: [], inline: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.tempDir ? { tempDir: opts.tempDir } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (hasAnsiCQuoting(original)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
@@ -420,12 +428,14 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
     if (!opts.sandboxActive) reasons.ask.push(...reasons.unjudged.map((reason) => `cannot be judged from its words (${reason})`));
     else if (LAUNCHERS.test(line)) reasons.ask.push(`starts a program outside the shell (${reasons.unjudged[0]})`);
   }
+  const offlineInstead = reasons.inline.length > 0 && !reasons.ask.length && !reasons.secrets?.size && !LAUNCHERS.test(line);
+  reasons.ask.push(...reasons.inline);
   if (reasons.deny.length) return { verdict: 'deny', reasons: reasons.deny, commands };
   if (reasons.secrets?.size) {
     const secrets = [...reasons.secrets];
     return { verdict: 'ask', reasons: Array.from(new Set([`reads or copies a secret (${secrets.slice(0, 4).join(', ')})`, ...reasons.ask])), commands, secrets };
   }
-  if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands };
+  if (reasons.ask.length) return { verdict: 'ask', reasons: Array.from(new Set(reasons.ask)), commands, ...(offlineInstead ? { offlineInstead } : {}) };
   return { verdict: 'allow', reasons: [], commands };
 }
 
