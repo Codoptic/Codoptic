@@ -537,6 +537,11 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
           description:
             'Required true when success=true after checking the final diff against the complete original user request.',
         },
+        leftAsIs: {
+          type: 'array',
+          description: 'Only after being told an item is open: the ones that are right as they are, each with the reason.',
+          items: { type: 'object', properties: { path: { type: 'string' }, reason: { type: 'string' } }, required: ['path', 'reason'] },
+        },
       },
       required: ['success', 'summary'],
     },

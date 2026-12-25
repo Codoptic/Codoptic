@@ -107,7 +107,7 @@ describe('Code-mode run replayed from a cassette', () => {
     });
 
     const events: AgentSSEEvent[] = [];
-    await withCassette({ replay: FIXTURE }, () =>
+    await withCassette({ replay: FIXTURE, match: 'path' }, () =>
       new AgentRuntime().run(request(TASK), (event) => {
         events.push(event);
       }),
@@ -139,6 +139,6 @@ describe('Code-mode run replayed from a cassette', () => {
     expect(await readFile(path.join(PROJECT, 'src.ts'), 'utf8')).toBe('export const answer = 1;\n');
     const failure = JSON.stringify(events.filter((event) => event.type === 'agent_error'));
     expect(failure).toContain('Replay turn 1');
-    expect(failure).toMatch(/messages\[\d+\] \(user\) text differs/);
+    expect(failure).toMatch(/First difference: .*differs/);
   });
 });

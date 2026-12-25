@@ -74,6 +74,7 @@ import {
 } from './shared';
 import type { RuntimeHost } from './host';
 import { driveToGoal } from './goalDriver';
+import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import type { GoalRecord } from '../goalStore';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
@@ -339,6 +340,7 @@ async function runCode(
   );
   const budget = newBudget();
   const goal = options.goal;
+  if (goal) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,

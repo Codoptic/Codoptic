@@ -42,12 +42,12 @@ describe('work the run was refused', () => {
     expect(refused.footnote()).toBe('');
   });
 
-  it('lists at most four, and says how many more', () => {
+  it('lists at most twenty, and says how many more', () => {
     const refused = new RefusedWork();
-    for (let i = 0; i < 6; i += 1) refused.note({ name: 'run_command', input: { command: `cmd-${i}` } }, blocked);
+    for (let i = 0; i < 22; i += 1) refused.note({ name: 'run_command', input: { command: `cmd-${i}` } }, blocked);
     const note = refused.footnote();
     expect(note).toContain('cmd-0');
-    expect(note).not.toContain('cmd-5');
+    expect(note).not.toContain('cmd-20');
     expect(note).toMatch(/2 more/);
   });
 

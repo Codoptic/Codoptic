@@ -231,6 +231,22 @@ describe('replaying', () => {
     expect(live.calls).toBe(0);
   });
 
+  it('matching by path accepts a reworded prompt, but not a run that did something else', async () => {
+    const file = path.join(dir, 'path.jsonl');
+    scriptedLive([finalTurn('one'), finalTurn('two')]);
+    const did = (text: string): ChatMessage[] => [user('q'), { role: 'assistant', content: text }];
+    await withCassette({ record: file }, async () => {
+      await collect(chatTurnWithToolsStream(SESSION, [user('q')], TOOLS));
+      await collect(chatTurnWithToolsStream(SESSION, did('first step'), TOOLS));
+    });
+    setLiveTurnForTests(null);
+    await withCassette({ replay: file, match: 'path' }, async () => {
+      await collect(chatTurnWithToolsStream(SESSION, [user('q, worded differently')], TOOLS));
+      await expect(collect(chatTurnWithToolsStream(SESSION, did('another step'), TOOLS))).rejects.toThrow(/does not match/);
+      await collect(chatTurnWithToolsStream(SESSION, did('first step'), TOOLS));
+    });
+  });
+
   it('fails when the run asks for more turns than were recorded', async () => {
     const file = path.join(dir, 'short.jsonl');
     scriptedLive([finalTurn('only one')]);
@@ -253,7 +269,7 @@ describe('replaying', () => {
     const entry: CassetteEntry = { v: 1, seq: 1, fingerprint: 'abc', shape: { model: 'm', toolChoice: null, thinking: null, tools: [], messages: [] }, events: [] };
     const replayer = new CassetteReplayer('x.jsonl', [entry]);
     expect(replayer.unused()).toBe(1);
-    replayer.take({ fingerprint: 'abc', shape: entry.shape });
+    replayer.take({ fingerprint: 'abc', path: 'p', shape: entry.shape });
     expect(replayer.unused()).toBe(0);
   });
 });

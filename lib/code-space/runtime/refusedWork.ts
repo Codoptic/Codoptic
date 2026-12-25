@@ -22,7 +22,7 @@ const WHY: Record<ToolRefusal, string> = {
   needs_approval: 'it needs approval at this autonomy level',
   always_blocked: 'it is blocked at every autonomy level',
 };
-const MAX_LISTED = 4;
+const MAX_LISTED = 20;
 const MAX_LABEL = 120;
 
 function labelOf(call: RefusedCall): string {

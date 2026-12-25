@@ -26,6 +26,8 @@ export interface SupervisorInput {
   ledgerSize: number;
   coherence: CoherenceFinding[];
   validationRuns: ValidationRunResult[];
+  /** Items the run was asked about twice and left without a reason (proofChecks). */
+  openProof?: string[];
   unresolvedEditFailures: string;
   subagentResults?: SubagentResult[];
   /** Why the independent review gave no verdict (it threw, or it recorded no verdict). Always blocks (audit GM-6). */
@@ -73,6 +75,10 @@ export class Supervisor {
     if (input.coherence.length) {
       const preview = input.coherence.slice(0, 5).map((finding) => `${finding.path} (${finding.kind})`).join(', ');
       blockers.push(`Integration review found ${input.coherence.length} issue(s): ${preview}.`);
+    }
+
+    if (input.openProof?.length) {
+      blockers.push(`Left open: ${input.openProof.slice(0, 3).join('; ')}${input.openProof.length > 3 ? `; and ${input.openProof.length - 3} more` : ''}.`);
     }
 
     if (input.unresolvedEditFailures.trim()) {

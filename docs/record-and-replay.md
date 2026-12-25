@@ -48,7 +48,10 @@ The shipped cassette is `lib/code-space/runtime/__tests__/fixtures/code-run-chec
 recorded from scripted turns for a Code-mode run that reads `src.ts`, edits it, runs `npm test` and completes.
 `cassetteCodeRun.test.ts` replays it through the real `AgentRuntime` with no live call and no `fetch`.
 
-To re-record after an intended change to prompts or tools:
+That test passes `match: 'path'`: a turn also matches when the model has done the same things so far with the same
+tools, so rewording a prompt does not break it. Adding or removing a tool still does.
+
+To re-record after an intended change to the tools:
 
 ```
 CODOPTIC_RERECORD_CASSETTE=1 npx vitest run lib/code-space/runtime/__tests__/cassetteCodeRun.test.ts -t "re-records"

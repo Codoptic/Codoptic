@@ -13,6 +13,7 @@ import {
 } from '../toolExecutor';
 import {
   CodeAgentLoop,
+  openProof,
   buildCodeSystemPrompt,
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
@@ -86,6 +87,9 @@ export function resumeLoopOptions(input: {
   return { session: input.session, budget: input.budget, signal: input.signal, spend: input.spend, mission };
 }
 
+
+const MAX_LISTED = 20;
+const bulletList = (items: string[]) => [...items.slice(0, MAX_LISTED).map((item) => `- ${item}`), ...(items.length > MAX_LISTED ? [`- and ${items.length - MAX_LISTED} more`] : [])].join('\n');
 
 /**
  * Validation + repair + supervisor phase. Extracted from finishCode so it can be invoked both
@@ -378,6 +382,10 @@ export async function runValidationPhase(
     await finishCancelled(ctx, emit, emitRuntime);
     return;
   }
+  // Read again here: the repairs and the review above may have closed an item or opened one.
+  const proof = documentationOnly || ctx.autonomy === 'suggest_only' ? [] : await openProof(ctx, prompt);
+  const openItems = proof.filter((item) => !ctx.leftAsIs?.has(item.path)).map((item) => item.text);
+  const reasoned = proof.filter((item) => ctx.leftAsIs?.has(item.path)).map((item) => `${item.text}. The agent's reason: ${ctx.leftAsIs!.get(item.path)}`);
   // Supervisor reconciles every gate before confirmation — verified only when all pass.
   const verdict = new Supervisor().reconcile({
     // Directories are not in the ledger, so a folder-only run already has ledgerSize 0 and is blocked (audit GM-8, not reproduced).
@@ -388,6 +396,7 @@ export async function runValidationPhase(
     // Root Cause vs Logic: blocked completion hooks were added here, and the completion hook repeats the
     // integration findings, so every integration finding also appeared as "Unresolved edit_file
     // failures". Each hook condition already has its own supervisor gate.
+    openProof: openItems,
     unresolvedEditFailures: formatUnresolvedEditFailures(ctx),
     subagentResults: [
       ...(params.delegationReport?.results ?? []),
@@ -430,6 +439,8 @@ export async function runValidationPhase(
       summary,
       checkpointRef: revertCheckpoint?.id,
     }),
+    openItems.length ? `Still open after two reminders:\n${bulletList(openItems)}` : '',
+    reasoned.length ? `Left as it is, for you to check:\n${bulletList(reasoned)}` : '',
     // One blocker at most, in the user's terms (the rest are in the run details); helper test scripts
     // are removed when the run ends, so their folder is not worth naming.
     verdict.status === 'needs_review' && sanitizedVerdictBlockers.length

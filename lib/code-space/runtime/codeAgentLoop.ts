@@ -47,6 +47,7 @@ import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOut
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
+import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
 import { clip } from './tools/shared';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
@@ -86,6 +87,12 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'load_tools',
 ]);
 const MAX_PARALLEL_READS = 8;
+const MAX_PROOF_TURN_BACKS = 2;
+/** What the run's changes still owe, from the files as they are now. */
+export async function openProof(ctx: CodeAgentContext, task: string): Promise<ProofItem[]> {
+  const files = await listRepositoryFiles(ctx.root).catch(() => [] as string[]);
+  return findOpenProof({ root: ctx.root, task, ledger: ctx.ledger, files }).catch(() => []);
+}
 /** A shorter re-read costs less than a pointer to it. */
 const MIN_REPEATED_READ = 1_500;
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
@@ -213,6 +220,7 @@ export class CodeAgentLoop {
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
+  private proofTurnBacks = 0;
   private readonly repeatedReadsNoted = new Set<string>();
   private overBudgetTurns = 0;
   /** Model turns retried in a row after a transient failure (rate limit, upstream error, stall); reset by a good turn. */
@@ -1420,6 +1428,17 @@ export class CodeAgentLoop {
             const unverified = await this.evidence.check(ctx.root);
             if (unverified) {
               toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
+              continue;
+            }
+          }
+          if (success && canMutateSource && !ctx.isSubagent && opts.evidenceGate !== false && ctx.ledger.size) {
+            ctx.leftAsIs = new Map([...(ctx.leftAsIs ?? []), ...reasonsGiven(call.input?.leftAsIs)]);
+            const open = (await openProof(ctx, opts.task ?? '')).filter((item) => !ctx.leftAsIs?.has(item.path));
+            // Twice at most; what is still open then goes to the person as "needs review" (validationPhase).
+            if (open.length && this.proofTurnBacks < MAX_PROOF_TURN_BACKS && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+              this.proofTurnBacks += 1;
+              await ctx.emitRuntime('review.started', { proof: open.map((item) => item.text) });
+              toolResults.push({ toolCallId: call.id, isError: true, content: proofRequest(open) });
               continue;
             }
           }

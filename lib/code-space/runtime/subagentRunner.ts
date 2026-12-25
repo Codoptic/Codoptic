@@ -371,6 +371,7 @@ export class SubagentRunner {
       signal,
       // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
       spendMeter: this.parentCtx.spendMeter,
+      approvalTimeoutMs: this.parentCtx.approvalTimeoutMs,
       writeAllowlist: ownedFiles ?? (role === 'test-writer' ? ['.agent/tests/'] : undefined),
       // Every helper inherits the frozen test roots; the edit check decides what each may do in them (audit H-04).
       frozenTestRoots: this.parentCtx.frozenTestRoots,

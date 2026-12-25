@@ -120,6 +120,10 @@ export interface CodeAgentContext {
   ledger: Map<string, LedgerEntry>;
   /** Validation commands the agent ran itself with run_command that passed (audit GM-2). Counted by the verdict. */
   passedChecks?: string[];
+  /** How long an approval waits for the person. Set for goal runs, which nobody may be watching; otherwise it waits for an answer. */
+  approvalTimeoutMs?: number;
+  /** Why the agent left an open item (a module without a test, a file outside the task) as it is, by path. */
+  leftAsIs?: Map<string, string>;
   /** Runs a script the model wrote; set by the loop, which puts each call the script makes through its own gates. */
   runScript?: (call: import('@/lib/agent/providers').ToolCall) => Promise<ToolExecutionResult>;
   /** Background jobs that ended since the last turn, told to the model at the start of the next one. */

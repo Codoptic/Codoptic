@@ -21,6 +21,8 @@ export interface PendingToolApproval {
   /** How many control, bidi or zero-width characters were escaped. The card warns when this is above zero. */
   hiddenCharacters: number;
   requestedAt: number;
+  /** When it is declined by itself (goal runs). */
+  expiresAt?: number;
   /** The rule "Always allow" would save, when the server offers it. */
   suggestedRule?: string;
 }
@@ -126,7 +128,7 @@ function visible(text: string): { text: string; count: number } {
 }
 
 export function reduceToolApprovals(state: PendingToolApproval[], event: ApprovalStructuredEvent): PendingToolApproval[] {
-  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown>; suggestedRule?: string };
+  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown>; suggestedRule?: string; expiresAt?: number };
   switch (event.type) {
     case 'tool.approval.required': {
       if (!payload.toolCallId) return state; // propose-only notices carry no call to approve
@@ -152,6 +154,7 @@ export function reduceToolApprovals(state: PendingToolApproval[], event: Approva
           cwd: cwd.text || undefined,
           hiddenCharacters: hidden,
           requestedAt: Date.now(),
+          expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : undefined,
           suggestedRule: typeof payload.suggestedRule === 'string' ? visible(payload.suggestedRule).text : undefined,
         },
       ];

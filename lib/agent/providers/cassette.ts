@@ -48,6 +48,8 @@ export interface TurnInput {
 
 export interface DescribedTurn {
   fingerprint: string;
+  /** What the model has done so far in this conversation and which tools it has: unchanged by an edit to a prompt or a tool's description. */
+  path: string;
   shape: RequestShape;
 }
 
@@ -55,6 +57,7 @@ export interface CassetteEntry {
   v: number;
   seq: number;
   fingerprint: string;
+  path?: string;
   shape: RequestShape;
   events?: ChatWithToolsStreamEvent[];
   error?: { name: string; message: string; props: Record<string, string | number | boolean> };
@@ -158,7 +161,15 @@ export function describeTurn(input: TurnInput, env: NodeJS.ProcessEnv = process.
       messages: shape.messages.map((message) => message.sha),
     }),
   );
-  return { fingerprint, shape };
+  const path = sha256(
+    stableStringify({
+      tools: input.tools.map((tool) => tool.name).sort(),
+      done: input.messages
+        .filter((message) => message.role === 'assistant')
+        .map((message) => ({ text: normaliseText(message.content ?? '', env), calls: (message.toolCalls ?? []).map((call) => [call.name, normaliseText(stableStringify(call.input), env)]) })),
+    }),
+  );
+  return { fingerprint, path, shape };
 }
 
 /** The first way two request shapes differ, in words a person can act on. Null when they do not differ. */
@@ -246,6 +257,7 @@ export async function* recordTurn(
         v: CASSETTE_VERSION,
         seq: nextSeq(file),
         fingerprint: described.fingerprint,
+        path: described.path,
         shape: described.shape,
         error: {
           name: typeof name === 'string' ? name : 'Error',
@@ -260,6 +272,7 @@ export async function* recordTurn(
     v: CASSETTE_VERSION,
     seq: nextSeq(file),
     fingerprint: described.fingerprint,
+        path: described.path,
     shape: described.shape,
     events,
   });
@@ -294,6 +307,8 @@ export class CassetteReplayer {
   constructor(
     readonly file: string,
     entries: CassetteEntry[],
+    /** 'path' also accepts a turn at the same point of the same conversation whose prompts were reworded since. */
+    private readonly match: 'exact' | 'path' = 'exact',
   ) {
     this.pending = [...entries];
     this.total = entries.length;
@@ -309,6 +324,8 @@ export class CassetteReplayer {
     const label = `Replay turn ${this.turn} (${path.basename(this.file)})`;
     const index = this.pending.findIndex((entry) => entry.fingerprint === described.fingerprint);
     if (index >= 0) return this.pending.splice(index, 1)[0] as CassetteEntry;
+    const samePath = this.match === 'path' ? this.pending.findIndex((entry) => entry.path === described.path) : -1;
+    if (samePath >= 0) return this.pending.splice(samePath, 1)[0] as CassetteEntry;
     const nearest = this.pending.find(sameTools(described)) ?? this.pending[0];
     if (!nearest) {
       throw new Error(`${label} has no recorded answer: the cassette holds ${this.total} turns and all are used.`);
@@ -345,7 +362,7 @@ export type TurnTransport =
   | { kind: 'record'; file: string }
   | { kind: 'replay'; replayer: CassetteReplayer };
 
-export type CassetteScope = { record: string } | { replay: string };
+export type CassetteScope = { record: string } | { replay: string; match?: 'exact' | 'path' };
 
 interface ScopeState {
   record?: string;
@@ -363,7 +380,7 @@ let envRecordFile: string | undefined;
 export function withCassette<T>(scope: CassetteScope, fn: () => Promise<T>): Promise<T> {
   if ('record' in scope) return scopeStore.run({ record: path.resolve(scope.record) }, fn);
   const file = path.resolve(scope.replay);
-  return scopeStore.run({ replayer: new CassetteReplayer(file, loadCassette(file)) }, fn);
+  return scopeStore.run({ replayer: new CassetteReplayer(file, loadCassette(file), scope.match) }, fn);
 }
 
 /** Which transport a turn uses. Reads the environment on every call, so an unset variable costs nothing. */

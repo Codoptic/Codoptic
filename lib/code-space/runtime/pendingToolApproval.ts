@@ -19,6 +19,8 @@ export interface ParkedToolCall {
   input: Record<string, unknown>;
   cwd?: string;
   createdAt: number;
+  /** When it is declined by itself, for a run with a limit. */
+  expiresAt?: number;
   /** The permission rule "always allow" would save for this call. Set only when an allow rule would lift this approval. */
   suggestedRule?: string;
 }
@@ -32,6 +34,16 @@ export type ApprovalOutcome = ApprovalDecision | 'timeout';
  * does not time out). CODE_SPACE_APPROVAL_TIMEOUT_MS sets a limit, at least one second, for an operator who wants one.
  */
 export const APPROVAL_TIMEOUT_MS = 0;
+
+/**
+ * A goal run goes on without the person, so a question nobody answers is declined after this long and the agent finds other work
+ * (confirmed by the owner, 25 December). CODE_SPACE_APPROVAL_TIMEOUT_MS overrides it.
+ */
+export const GOAL_APPROVAL_TIMEOUT_MS = 10 * 60_000;
+
+export function goalApprovalTimeoutMs(env: Record<string, string | undefined> = process.env): number {
+  return approvalTimeoutMs(env) || GOAL_APPROVAL_TIMEOUT_MS;
+}
 
 export function approvalTimeoutMs(env: Record<string, string | undefined> = process.env): number {
   const value = Number(env.CODE_SPACE_APPROVAL_TIMEOUT_MS);
@@ -70,7 +82,7 @@ function persistParked(now = Date.now()): void {
   const entries = [
     // A live call expires by the current setting. A restored one keeps the expiry it was written with: a changed timeout
     // setting after a restart must neither drop nor extend a record whose run is gone (QA2 F6).
-    ...[...parked.values()].map((call) => ({ call, expiresAt: call.createdAt + (approvalTimeoutMs() || RESTORED_RETENTION_MS) })),
+    ...[...parked.values()].map((call) => ({ call, expiresAt: call.expiresAt ?? call.createdAt + (approvalTimeoutMs() || RESTORED_RETENTION_MS) })),
     ...[...restored.values()].map((call) => ({ call, expiresAt: restoredExpiry.get(call.toolCallId) ?? call.createdAt + RESTORED_RETENTION_MS })),
   ]
     // The file is a record, never executed, so secret-shaped values are scrubbed before it is written (audit E1).

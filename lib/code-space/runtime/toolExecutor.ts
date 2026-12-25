@@ -487,15 +487,17 @@ export class ToolExecutor implements ToolHost {
     name: string,
     reason: string,
   ): Promise<ToolExecutionResult | null> {
-    const { isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, waitForApproval } =
+    const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
     if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
     // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
     // a protected file or a sandbox escalation is not something a saved rule answers.
     const suggestedRule = isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
+    const timeoutMs = ctx.approvalTimeoutMs ?? approvalTimeoutMs();
+    const expiresAt = timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
     // Park first so a decision arriving during the emits below is buffered, not lost.
-    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), suggestedRule })) {
+    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), expiresAt, suggestedRule })) {
       return { content: `${name} was not run: another call with the id ${call.id} is still waiting for an answer.`, isError: true, recoverable: true };
     }
     try {
@@ -507,6 +509,7 @@ export class ToolExecutor implements ToolHost {
         toolCallId: call.id,
         input,
         suggestedRule,
+        expiresAt,
         // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
         cwd: ctx.shellCwd ?? ctx.root,
       });
@@ -520,7 +523,7 @@ export class ToolExecutor implements ToolHost {
     if (gaveUpSlot) releaseRunSlot(ctx.runId);
     let verdict: Awaited<ReturnType<typeof waitForApproval>>;
     try {
-      verdict = await waitForApproval(call.id, ctx.signal);
+      verdict = await waitForApproval(call.id, ctx.signal, timeoutMs);
     } catch (error) {
       // Stopped while waiting: the run's own cleanup releases the slot, which it no longer holds.
       throw error;
@@ -535,7 +538,7 @@ export class ToolExecutor implements ToolHost {
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
       return {
         refused: 'unanswered',
-        content: `${name} was not approved in time, so it did not run. Continue without it or ask the user.`,
+        content: `${name} did not run: nobody answered within ${Math.max(1, Math.round(timeoutMs / 60_000))} minute(s), so it counts as declined. Do not ask for it again. Reach the result another way, or go on with work that does not need it; the user is shown a list of what was declined.`,
         isError: true,
         recoverable: true,
       };

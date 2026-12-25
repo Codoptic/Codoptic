@@ -29,7 +29,8 @@ export interface ImportGraph {
   externals: Map<string, number>; // module → import count
 }
 
-const JS_IMPORT_RE = /(?:^|\n)\s*(?:import\s+(?:[\s\S]*?)\s+from\s+|export\s+\*?\s+from\s+|import\s*\(|require\s*\()\s*["'`]([^"'`]+)["'`]/g;
+/** `import x from 'a'`, `import 'a'`, `export { x } from 'a'`, and `require('a')` or `import('a')` anywhere in a line. */
+const JS_IMPORT_RE = /(?:^|[\n;])\s*(?:import\s+(?:[^"'`;]*?\bfrom\s*)?|export\s+[^"'`;]*?\bfrom\s*)["']([^"'\n]+)["']|\b(?:import|require)\s*\(\s*["'`]([^"'`$\n]+)["'`]/g;
 const PY_IMPORT_RE = /(?:^|\n)\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/g;
 const GO_IMPORT_RE = /(?:^|\n)\s*import\s+(?:"([^"]+)"|\(([\s\S]*?)\))/g;
 const RUST_USE_RE = /(?:^|\n)\s*use\s+([\w:]+)\s*(?:[;,{])/g;
@@ -48,6 +49,15 @@ async function tryResolve(root: string, importerRel: string, spec: string, extCa
       if (st.isFile()) return path.relative(root, candidate).replace(/\\/g, '/');
     } catch {
       /* miss */
+    }
+  }
+  // TypeScript written for ES modules names the file it compiles to: './a.js' is a.ts on disk.
+  const compiled = /\.([cm]?)js(x?)$/.exec(baseAbs);
+  if (compiled) {
+    for (const ext of [`.${compiled[1]}ts${compiled[2]}`, '.tsx']) {
+      const candidate = `${baseAbs.slice(0, compiled.index)}${ext}`;
+      const st = await fs.stat(candidate).catch(() => null);
+      if (st?.isFile()) return path.relative(root, candidate).replace(/\\/g, '/');
     }
   }
   // Try directory + index
@@ -113,7 +123,7 @@ export async function extractImportGraph(
       let m: RegExpExecArray | null;
       JS_IMPORT_RE.lastIndex = 0;
       while ((m = JS_IMPORT_RE.exec(content)) !== null) {
-        const spec = m[1];
+        const spec = m[1] ?? m[2];
         if (!spec) continue;
         if (isResolvableLocal(spec)) {
           const resolved = await tryResolve(root, rel, spec, jsExtensions());
