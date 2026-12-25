@@ -66,7 +66,7 @@ export function RunBoard() {
   useEffect(() => {
     let cancelled = false;
     void readProjects().then((read) => {
-      if (!cancelled && read.ok) setProjects(read.value.projects);
+      if (!cancelled) setProjects(read);
     });
     return () => {
       cancelled = true;

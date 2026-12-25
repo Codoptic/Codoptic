@@ -16,6 +16,7 @@ function input(overrides: Partial<CodeSpacePaletteInput> = {}): CodeSpacePalette
     onChangeMode: noop,
     onStopRun: noop,
     onOpenModelSettings: noop,
+    onImportSetup: noop,
     onOpenFile: noop,
     ...overrides,
   };
@@ -54,6 +55,13 @@ describe('codeSpacePaletteCommands', () => {
     const commands = codeSpacePaletteCommands(input({ agentMode: 'code' }));
     expect(byId(commands, 'code:mode:code')?.disabledReason).toBe('Already in Code mode');
     expect(byId(commands, 'code:mode:ask')?.disabledReason).toBeUndefined();
+  });
+
+  it('offers the import of another agent setup, only with a project open', () => {
+    const onImportSetup = vi.fn();
+    byId(codeSpacePaletteCommands(input({ onImportSetup })), 'code:import-setup')?.run();
+    expect(onImportSetup).toHaveBeenCalledTimes(1);
+    expect(byId(codeSpacePaletteCommands(input({ hasProject: false })), 'code:import-setup')?.disabledReason).toBe('Open a project first');
   });
 
   it('lists files only when a project is open, and opens the chosen one', () => {

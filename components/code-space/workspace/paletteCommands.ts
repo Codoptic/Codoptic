@@ -14,6 +14,7 @@ export interface CodeSpacePaletteInput {
   onChangeMode: (mode: CodeSpaceAgentMode) => void;
   onStopRun: () => void;
   onOpenModelSettings: () => void;
+  onImportSetup: () => void;
   onOpenFile: (filePath: string) => void;
 }
 
@@ -74,6 +75,15 @@ export function codeSpacePaletteCommands(input: CodeSpacePaletteInput): PaletteC
     group: 'Code Space',
     keywords: ['settings', 'provider', 'api key', 'model', 'endpoint', 'configure'],
     run: input.onOpenModelSettings,
+  });
+
+  commands.push({
+    id: 'code:import-setup',
+    title: 'Import setup from other agents',
+    group: 'Code Space',
+    keywords: ['import', 'claude', 'codex', 'cursor', 'skills', 'agents', 'commands', 'mcp', 'tool servers'],
+    disabledReason: input.hasProject ? undefined : 'Open a project first',
+    run: input.onImportSetup,
   });
 
   if (input.hasProject) {

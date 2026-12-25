@@ -7,6 +7,8 @@ import { getEventStore } from '@/lib/code-space/runtime/eventStore';
 import { getCodeSpaceStore } from '@/lib/code-space/runtime/serverStore';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from '@/lib/code-space/runtime/workspaceLock';
 import { captureSnapshot } from '@/lib/code-space/runtime/snapshots/shadowGit';
+import { createFileCheckpoint } from '@/lib/code-space/runtime/checkpointManager';
+import { RunRecorder } from '@/lib/code-space/runtime/runIndex';
 import { GET, POST } from '../route';
 
 // Rewinding a prompt restores the whole tree as it was when the run started, shell changes included.
@@ -155,5 +157,18 @@ describe('a restore holds the workspace lock (QA2-7)', () => {
     // The lock is released once the restore ends, so a run (or a later restore) can start.
     expect(() => acquireWorkspaceLock(project, 'run-next')).not.toThrow();
     releaseWorkspaceLock(project, 'run-next');
+  });
+});
+
+describe('a run with file checkpoints and no snapshot', () => {
+  it('is restored in the folder the run recorded, though the project was only ever opened in the browser', async () => {
+    await writeFile(path.join(project, 'a.txt'), 'before');
+    await new RunRecorder({ runId: 'run-files', sessionId: 's', projectRoot: project, projectName: 'p', mode: 'code', request: 'x' }).close(false);
+    const saved = await createFileCheckpoint({ projectId: 'project:opened-in-browser', runId: 'run-files', projectRoot: project, reason: 'edit', files: ['a.txt'] });
+    await getCodeSpaceStore().upsert('checkpoints', { id: saved.id, projectId: saved.projectId, runId: 'run-files', reason: 'edit', snapshotRef: saved.snapshotRef, createdAt: saved.createdAt } as never);
+    await writeFile(path.join(project, 'a.txt'), 'after');
+    const response = await post('run-files');
+    expect(await response.json()).toMatchObject({ restored: true });
+    expect(await readFile(path.join(project, 'a.txt'), 'utf8')).toBe('before');
   });
 });

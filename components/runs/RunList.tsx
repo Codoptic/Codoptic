@@ -17,7 +17,7 @@ export function isWorking(run: BoardRun): boolean {
 
 function RunRow({ run, now, busy, act }: { run: BoardRun; now: number; busy: string | null; act: Act }) {
   const elapsed = (run.endedAt ?? now) - run.startedAt;
-  const facts = [run.projectName, run.model, span(elapsed), run.turns ? `${run.turns} turns` : '', run.tokens ? `${count(run.tokens)} tokens` : '', run.filesChanged ? `${run.filesChanged} files changed` : ''].filter(Boolean);
+  const facts = [run.projectName, run.model, span(elapsed), run.turns ? `${run.turns} turns` : '', run.tokens ? `${count(run.tokens)} tokens` : '', run.filesChanged ? `${run.filesChanged} ${run.filesChanged === 1 ? 'file' : 'files'} changed` : ''].filter(Boolean);
   return (
     <li className="border-t border-[var(--rl-rule)] py-3">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">

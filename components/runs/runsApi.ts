@@ -1,4 +1,5 @@
 /** What the Runs page reads and sends. The shapes are the server records, less what only the server needs. */
+import { readCodeSpaceProjects } from '@/lib/code-space/persistence';
 import type { ProviderId } from '@/lib/agent/providers/types';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -109,7 +110,18 @@ const post = (body?: unknown): RequestInit => ({
 const id = encodeURIComponent;
 
 export const readBoard = () => call<Board>('/api/code-space/board');
-export const readProjects = () => call<{ projects: ProjectChoice[] }>('/api/code-space/projects');
+/**
+ * The projects a person can pick here. Opening one in Code Space keeps it in this browser, so those come first; the server
+ * lists the ones added through the API. Asking only the server left this page empty for everyone who opened a folder.
+ */
+export async function readProjects(): Promise<ProjectChoice[]> {
+  const [opened, listed] = await Promise.all([readCodeSpaceProjects(), call<{ projects: ProjectChoice[] }>('/api/code-space/projects')]);
+  const byRoot = new Map<string, ProjectChoice>();
+  for (const { id, name, rootPath } of [...opened.sort((a, b) => b.updatedAt - a.updatedAt), ...(listed.ok ? listed.value.projects : [])]) {
+    if (rootPath && !byRoot.has(rootPath)) byRoot.set(rootPath, { id, name, rootPath });
+  }
+  return [...byRoot.values()];
+}
 export const approveCall = (callId: string, scope: 'once' | 'session') => call(`/api/code-space/tool-calls/${id(callId)}/approve`, post({ scope }));
 export const refuseCall = (callId: string) => call(`/api/code-space/tool-calls/${id(callId)}/reject`, post({ reason: 'Refused on the Runs page' }));
 export const stopRun = (runId: string) => call(`/api/code-space/runs/${id(runId)}/cancel`, post());
