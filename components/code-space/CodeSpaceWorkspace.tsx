@@ -48,6 +48,7 @@ import { EditorBreadcrumbs, EditorTabStrip } from './workspace/EditorChrome';
 import { EditorSurface } from './workspace/EditorSurface';
 import { ExplorerSidebar } from './workspace/ExplorerSidebar';
 import { useAddMcpPlugin } from './workspace/useAddMcpPlugin';
+import { ImportAgentSetupDialog } from './workspace/ImportAgentSetupDialog';
 import { useAgentRun } from './workspace/useAgentRun';
 import { useEditorFiles } from './workspace/useEditorFiles';
 import { useFolderBrowser } from './workspace/useFolderBrowser';
@@ -120,6 +121,7 @@ export function CodeSpaceWorkspace() {
   const [projectSearch, setProjectSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [providerConfigOpen, setProviderConfigOpen] = useState(false);
+  const [importSetupOpen, setImportSetupOpen] = useState(false);
   const [knowledgeGraphModalOpen, setKnowledgeGraphModalOpen] = useState(false);
   const [codeSpaceInstruction, setCodeSpaceInstruction] = useState(() => readCodeSpacePreferences().instruction ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -850,7 +852,14 @@ export function CodeSpaceWorkspace() {
           onInstructionChange={setCodeSpaceInstruction}
           onClose={() => setProviderConfigOpen(false)}
           onAddPlugin={() => void handleAddPlugin()}
+          onImportSetup={() => {
+            setProviderConfigOpen(false);
+            setImportSetupOpen(true);
+          }}
         />
+      )}
+      {importSetupOpen && activeProject?.rootPath && (
+        <ImportAgentSetupDialog rootPath={activeProject.rootPath} onClose={() => setImportSetupOpen(false)} />
       )}
     </main>
   );

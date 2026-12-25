@@ -417,11 +417,13 @@ export function ProviderConfigDialog({
   onInstructionChange,
   onClose,
   onAddPlugin,
+  onImportSetup,
 }: {
   codeSpaceInstruction: string;
   onInstructionChange: (value: string) => void;
   onClose: () => void;
   onAddPlugin: () => void;
+  onImportSetup: () => void;
 }) {
   useEscapeKey(onClose);
   return (
@@ -444,11 +446,18 @@ export function ProviderConfigDialog({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">
           <ProviderConfig />
-          <div className="mt-4 flex justify-end">
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onImportSetup()}
+              className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              Import from other agents
+            </button>
             <button
               type="button"
               onClick={() => onAddPlugin()}
-              className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-ink-200 hover:bg-ink-800"
+              className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               <Plus size={14} />
               Add Plugin
