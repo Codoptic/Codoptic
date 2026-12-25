@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenText } from 'lucide-react';
+import { ArrowUp, ChevronRight, Download, EyeOff, File, Folder, FolderOpen, GitBranch, RefreshCw, ScanSearch, X } from 'lucide-react';
+import { Button, IconButton, Segmented } from '@/components/ui';
 import { readUiPreference, writeUiPreference } from '@/lib/state/uiPreferences';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
 
@@ -54,7 +55,6 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [browseError, setBrowseError] = useState<string | null>(null);
-  const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<{
     kind: 'loading' | 'success' | 'error';
@@ -197,17 +197,6 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
   }, [hasLocalCheckout, loadEntries, path]);
 
   // Close the kebab menu on outside click.
-  useEffect(() => {
-    if (!activeMenu) return;
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (target && browserRef.current && !browserRef.current.contains(target)) {
-        setActiveMenu(null);
-      }
-    };
-    window.addEventListener('mousedown', onClick);
-    return () => window.removeEventListener('mousedown', onClick);
-  }, [activeMenu]);
 
   const onPathChange = (value: string) => {
     writeUiPreference('repoPath', value);
@@ -303,14 +292,12 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
   const hiddenCount = entries.length - visibleEntries.length;
 
   const onIgnoreEntry = (entry: BrowseEntry) => {
-    setActiveMenu(null);
     if (ignoredSet.has(entry.path)) return;
     updateIgnoredFolders([...ignoredFolders, entry.path]);
   };
 
   const onOpenEntry = (entry: BrowseEntry) => {
     if (entry.type !== 'dir') return;
-    setActiveMenu(null);
     void loadEntries(entry.path);
   };
 
@@ -393,362 +380,183 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
 
   const previewDisabled = scanning || (sourceType === 'github' ? !repoUrl.trim() : !path.trim());
 
-  return (
-    <div className="space-y-3 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
-      <div className="text-[13px] text-ink-400">Repository</div>
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => onSourceTypeChange('local')}
-          className={`rounded-md border px-2.5 py-1 text-[13px] ${sourceType === 'local' ? 'border-accent/60 bg-accent/20 text-accent' : 'border-ink-700 bg-ink-800 text-ink-300'}`}
-        >
-          Local Path
-        </button>
-        <button
-          type="button"
-          onClick={() => onSourceTypeChange('github')}
-          className={`rounded-md border px-2.5 py-1 text-[13px] ${sourceType === 'github' ? 'border-accent/60 bg-accent/20 text-accent' : 'border-ink-700 bg-ink-800 text-ink-300'}`}
-        >
-          GitHub URL
-        </button>
-      </div>
+  const crumbs = browserParent ? browserParent.split('/') : [];
 
-      {sourceType === 'github' && (
-        <div className="space-y-2 rounded-md border border-ink-800 bg-ink-950/70 p-2">
-          <div>
-            <div className="mb-1 text-[13px] text-ink-400">Repository URL</div>
-          <input
-            aria-label="GitHub repository URL" value={repoUrl}
-            onChange={(e) => {
-              const value = e.target.value;
-              setRepoUrl(value);
-              writeUiPreference('repoUrl', value);
-              setResult(null);
-              setPreviewStatus(null);
-              emitConfigChange(path, ignoredFolders, {
-                sourceType,
-                repoPath: path,
-                  repoUrl: value,
-                });
+  return (
+    <div className="space-y-5 text-sm">
+      <Segmented
+        label="Where the repository is"
+        value={sourceType}
+        onChange={onSourceTypeChange}
+        options={[
+          { id: 'local', label: 'On this Mac', icon: FolderOpen },
+          { id: 'github', label: 'GitHub', icon: GitBranch },
+        ]}
+      />
+
+      {sourceType === 'github' ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block font-medium text-ink-100">Repository address</span>
+            <input
+              value={repoUrl}
+              onChange={(e) => {
+                const value = e.target.value;
+                setRepoUrl(value);
+                writeUiPreference('repoUrl', value);
+                setResult(null);
+                setPreviewStatus(null);
+                emitConfigChange(path, ignoredFolders, { sourceType, repoPath: path, repoUrl: value });
               }}
-              placeholder="https://github.com/org/repo or .../repo.git"
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[13px]"
+              placeholder="https://github.com/org/repo"
+              className={INPUT}
             />
-          </div>
-          <div>
-            <div className="mb-1 text-[13px] text-ink-400">Personal access token (optional)</div>
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-medium text-ink-100">Access token, for a private repository</span>
             <input
               type="password"
               autoComplete="off"
-              aria-label="GitHub access token (optional)" value={pat}
-            onChange={(e) => {
-              const value = e.target.value;
-              setPat(value);
-              setResult(null);
-              setPreviewStatus(null);
-              emitConfigChange(path, ignoredFolders, {
-                sourceType,
-                repoPath: path,
-                  repoUrl,
-                  pat: value.trim() || undefined,
-                });
+              value={pat}
+              onChange={(e) => {
+                const value = e.target.value;
+                setPat(value);
+                setResult(null);
+                setPreviewStatus(null);
+                emitConfigChange(path, ignoredFolders, { sourceType, repoPath: path, repoUrl, pat: value.trim() || undefined });
               }}
-              placeholder="ghp_…"
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[13px]"
+              placeholder="Leave blank when it is public"
+              className={INPUT}
             />
-            <div className="mt-1 text-[13px] text-ink-400">PAT is optional for public repositories.</div>
-            <div className="text-[13px] text-ink-400">If clone fails with auth/permission errors, provide a PAT and retry.</div>
+          </label>
+        </div>
+      ) : (
+        <div>
+          <label htmlFor="repo-path" className="mb-1 block font-medium text-ink-100">Folder</label>
+          <div className="flex gap-1">
+            <input id="repo-path" value={path} onChange={(e) => onPathChange(e.target.value)} aria-describedby="repo-path-hint" placeholder="/Users/you/projects/your-repo" className={INPUT} />
+            <IconButton icon={RefreshCw} label="Read the folder again" busy={loadingEntries} disabled={!path} onClick={() => void loadEntries('')} />
           </div>
+          <p id="repo-path-hint" className="mt-1 text-[13px] text-ink-400">
+            End a name with <code>~</code> to take in folders that start the same way: <code>Back~</code> covers Backend and Backend.API.
+          </p>
         </div>
       )}
 
-      <div>
-        <div className="mb-1 text-[13px] text-ink-400">
-          {sourceType === 'github' ? 'Resolved checkout path' : 'Absolute path'}
-        </div>
-        <div className="flex gap-2">
-          <input
-            aria-label="Local folder path" value={path}
-            onChange={(e) => onPathChange(e.target.value)}
-            readOnly={sourceType === 'github'}
-            placeholder={sourceType === 'github' ? 'Will populate after clone completes' : '/Users/you/projects/your-repo'}
-            className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 font-mono text-[13px]"
-          />
-          <button
-            type="button"
-            onClick={() => void loadEntries('')}
-            disabled={!path || loadingEntries}
-            title="Refresh folder listing"
-            className="rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 font-semibold hover:bg-ink-700 disabled:opacity-50"
-          >
-            ↻
-          </button>
-        </div>
-        <div className="mt-1 text-[13px] text-ink-400">
-          {sourceType === 'github' ? (
-            'This checkout path is created automatically after clone and then used for browsing and scanning.'
-          ) : (
-            <>
-              Default is the parent of <code>Codoptic/</code> - i.e. the project you cloned this into.
-            </>
-          )}
-        </div>
-        {sourceType === 'local' && (
-          <div className="mt-1 text-[13px] text-ink-400">
-            Tip: end a folder name with <code>~</code> to list sibling directories from the same parent, like{' '}
-            <code>Back~</code> can relate to <code>Backend</code> or <code>Backend.API</code> and etc.
-          </div>
-        )}
-      </div>
-
-      <div className="space-y-2 rounded-md border border-ink-800 bg-ink-950/70 p-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[13px] text-ink-400">Ignored paths</div>
-          {ignoredFolders.length > 0 && (
-            <button
-              type="button"
-              onClick={() => updateIgnoredFolders([])}
-              className="text-[13px] text-ink-400 hover:text-ink-100"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        {ignoredFolders.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {ignoredFolders.map((folder) => (
-              <button
-                key={folder}
-                type="button"
-                onClick={() => updateIgnoredFolders(ignoredFolders.filter((item) => item !== folder))}
-                className="rounded-full border border-ink-700 bg-ink-800 px-2 py-0.5 font-mono text-[13px] text-ink-200 hover:border-coral/60"
-                title="Remove from ignore list"
-              >
-                {folder} ×
+      {hasLocalCheckout && (
+        <div ref={browserRef}>
+          <div className="flex min-h-9 items-center gap-1">
+            <nav aria-label="Folder" className="flex min-w-0 flex-1 flex-wrap items-center text-[13px]">
+              <button type="button" onClick={() => void loadEntries('')} disabled={loadingEntries || !crumbs.length} className="ui-target rounded px-1 py-1 text-ink-300 enabled:hover:text-ink-100 enabled:hover:underline">
+                {path.split('/').filter(Boolean).at(-1) ?? 'Top folder'}
               </button>
-            ))}
+              {crumbs.map((name, index) => (
+                <span key={index} className="flex min-w-0 items-center">
+                  <ChevronRight size={14} aria-hidden className="shrink-0 text-ink-500" />
+                  <button type="button" onClick={() => void loadEntries(crumbs.slice(0, index + 1).join('/'))} disabled={loadingEntries || index === crumbs.length - 1} className="ui-target truncate rounded px-1 py-1 text-ink-300 enabled:hover:text-ink-100 enabled:hover:underline">
+                    {name}
+                  </button>
+                </span>
+              ))}
+            </nav>
+            <IconButton icon={ArrowUp} label="Up one folder" disabled={!browserParent || loadingEntries} onClick={() => void loadEntries(parentFolder)} />
           </div>
-        ) : (
-          <div className="text-[13px] text-ink-500">No extra folders ignored.</div>
-        )}
-      </div>
-
-      {/* Motivation vs Logic: preview is the source-resolution step, so the user needs immediate feedback
-          that a clone/scan is happening and when the GitHub checkout becomes available. */}
-      {previewStatus && (
-        <div
-          className={`flex items-center gap-2 rounded-md border px-3 py-2 text-[13px] ${
-            previewStatus.kind === 'loading'
-              ? 'border-accent/40 bg-accent/10 text-accent'
-              : previewStatus.kind === 'success'
-                ? 'border-accent-cool/40 bg-accent-cool/10 text-accent-cool'
-                : 'border-danger/40 bg-danger/10 text-danger'
-          }`}
-        >
-          {previewStatus.kind === 'loading' ? (
-            <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent" />
-          ) : previewStatus.kind === 'success' ? (
-            <span className="text-accent-cool">✓</span>
-          ) : (
-            <span className="text-danger">!</span>
-          )}
-          <span>{previewStatus.message}</span>
+          {browseError && <p role="alert" className="py-2 text-[13px] text-danger">{browseError}</p>}
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-ink-700">
+            {loadingEntries ? (
+              <p role="status" className="p-3 text-[13px] text-ink-400">Loading…</p>
+            ) : visibleEntries.length ? (
+              <ul className="p-1">
+                {visibleEntries.map((entry) => (
+                  <li key={entry.path} className="flex items-center rounded-md hover:bg-ink-800">
+                    {entry.type === 'dir' ? (
+                      <button type="button" onClick={() => onOpenEntry(entry)} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] text-ink-200 hover:text-ink-100">
+                        <Folder size={16} aria-hidden className="shrink-0 text-accent-warm" />
+                        <span className="min-w-0 truncate">{entry.name}</span>
+                      </button>
+                    ) : (
+                      <span className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-[13px] text-ink-400">
+                        <File size={16} aria-hidden className="shrink-0" />
+                        <span className="min-w-0 truncate">{entry.name}</span>
+                      </span>
+                    )}
+                    <IconButton icon={EyeOff} label={`Leave out ${entry.name}`} tip="Leave out" size="sm" onClick={() => onIgnoreEntry(entry)} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="p-3 text-[13px] text-ink-400">{entries.length ? 'Everything here is left out.' : 'This folder is empty.'}</p>
+            )}
+          </div>
+          <p className="mt-1 text-[13px] text-ink-400">
+            Build output and caches are always left out{hiddenCount > 0 ? `, and ${hiddenCount} more here by your choice` : ''}.
+          </p>
         </div>
       )}
 
-      <div ref={browserRef} className="space-y-2 rounded-md border border-ink-700 bg-ink-950 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[13px] text-ink-400">Folder browser</div>
-            <div className="mt-0.5 truncate font-mono text-[13px] text-ink-500" title={browserParent || '.'}>
-              {browserParent || '.'}
-            </div>
+      {ignoredFolders.length > 0 && (
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-ink-100">Left out</span>
+            <Button onClick={() => updateIgnoredFolders([])}>Put all back</Button>
           </div>
-          <div className="flex shrink-0 gap-2">
-            <button
-              type="button"
-              onClick={() => void loadEntries(parentFolder)}
-              disabled={!hasLocalCheckout || !browserParent || loadingEntries}
-              className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[13px] hover:bg-ink-700 disabled:opacity-50"
-            >
-              Up
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadEntries('')}
-              disabled={!hasLocalCheckout || !path || loadingEntries}
-              className="rounded border border-ink-700 bg-ink-800 px-2 py-1 text-[13px] hover:bg-ink-700 disabled:opacity-50"
-            >
-              Root
-            </button>
-          </div>
+          <ul className="mt-1 flex flex-wrap gap-2">
+            {ignoredFolders.map((folder) => (
+              <li key={folder}>
+                <button type="button" aria-label={`Put ${folder} back`} onClick={() => updateIgnoredFolders(ignoredFolders.filter((item) => item !== folder))} className="ui-target inline-flex min-h-8 items-center gap-1.5 rounded-md border border-ink-700 bg-ink-800 px-2 text-[13px] text-ink-200 hover:border-ink-500">
+                  <span className="break-all">{folder}</span>
+                  <X size={14} aria-hidden className="shrink-0" />
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
+      )}
 
-        {browseError && (
-          <div className="rounded border border-danger/50 bg-danger/10 p-2 text-danger">{browseError}</div>
+      <div className="grid gap-3">
+        <Choice checked={maxMode} onChange={onMaxModeChange} label="Read every relevant file" hint="Slower. Without it, reading stops at a set number of files." />
+        <Choice checked={instructionMode} onChange={onInstructionModeChange} label="Also write a guide" hint="A written explanation of the system beside the diagram." />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button icon={sourceType === 'github' ? Download : ScanSearch} busy={scanning} disabled={previewDisabled} onClick={() => void onPreview()}>
+          {sourceType === 'github' ? 'Copy and scan it' : 'Scan it first'}
+        </Button>
+        {previewStatus && (
+          <p role={previewStatus.kind === 'error' ? 'alert' : 'status'} className={`min-w-0 break-words text-[13px] ${previewStatus.kind === 'success' ? 'text-accent-cool' : previewStatus.kind === 'error' ? 'text-danger' : 'text-ink-400'}`}>
+            {previewStatus.message}
+          </p>
         )}
-
-        <div className="max-h-72 space-y-0.5 overflow-y-auto rounded border border-ink-800 bg-ink-900/70 p-1">
-          {!hasLocalCheckout ? (
-            <div className="p-2 text-ink-500">Directory browsing unlocks after clone completes and a local checkout path exists.</div>
-          ) : loadingEntries ? (
-            <div className="p-2 text-ink-400">Loading…</div>
-          ) : visibleEntries.length ? (
-            visibleEntries.map((entry) => {
-              const menuOpen = activeMenu === entry.path;
-              const isDir = entry.type === 'dir';
-              return (
-                <div
-                  key={entry.path}
-                  className="group relative flex items-center gap-2 rounded px-2 py-1 hover:bg-ink-800"
-                >
-                  <span className="w-4 shrink-0 text-center text-[13px] text-ink-500">
-                    {isDir ? '📁' : '📄'}
-                  </span>
-                  {isDir ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenEntry(entry)}
-                      className="min-w-0 flex-1 truncate text-left font-mono text-[13px] text-ink-200 hover:text-accent"
-                      title={`Open ${entry.path}`}
-                    >
-                      {entry.name}
-                    </button>
-                  ) : (
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink-300"
-                      title={entry.path}
-                    >
-                      {entry.name}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setActiveMenu((current) => (current === entry.path ? null : entry.path))}
-                    className="shrink-0 rounded px-2 py-0.5 text-[13px] text-ink-400 hover:bg-ink-700 hover:text-ink-100"
-                    title="Actions"
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen}
-                  >
-                    …
-                  </button>
-                  {menuOpen && (
-                    <div
-                      role="menu"
-                      className="absolute right-2 top-full z-10 mt-1 flex w-44 flex-col gap-1 rounded-md border border-ink-700 bg-ink-900 p-1 shadow-xl"
-                    >
-                      {isDir && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => onOpenEntry(entry)}
-                          className="rounded px-2 py-1 text-left text-[13px] text-ink-200 hover:bg-ink-800"
-                        >
-                          Open folder
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => onIgnoreEntry(entry)}
-                        className="rounded border border-coral/40 bg-coral/10 px-2 py-1 text-left text-[13px] text-coral hover:bg-coral/20"
-                      >
-                        Ignore
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => setActiveMenu(null)}
-                        className="rounded px-2 py-1 text-left text-[13px] text-ink-400 hover:bg-ink-800"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          ) : (
-            <div className="p-2 text-ink-500">
-              {entries.length ? 'All entries here are ignored.' : 'Empty folder.'}
-            </div>
-          )}
-        </div>
-        <div className="text-[13px] text-ink-500">
-          Codoptic’s own folder, common build/cache directories
-          {hiddenCount > 0 ? `, and ${hiddenCount} ignored entr${hiddenCount === 1 ? 'y' : 'ies'}` : ''} are hidden automatically.
-        </div>
       </div>
 
-      {/* Motivation vs Logic: keep the analysis budget control beside the preview action so the
-          repo-selection flow and the "scan everything" choice stay visible in one place. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <label
-          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] transition-colors ${
-            maxMode
-              ? 'border-coral/60 bg-coral/10 text-coral'
-              : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
-          }`}
-          title="MAX mode scans all relevant files instead of stopping at the default cap."
-        >
-          <input
-            type="checkbox"
-            checked={maxMode}
-            onChange={(e) => onMaxModeChange(e.target.checked)}
-            className="h-4 w-4 rounded border-ink-600 bg-ink-800"
-            aria-label="Enable MAX mode"
-          />
-          <span className="font-semibold">MAX mode</span>
-        </label>
-        <label
-          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] transition-colors ${
-            instructionMode
-              ? 'border-accent/60 bg-accent/10 text-accent'
-              : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-ink-700'
-          }`}
-          title="Document Mode generates a Markdown guide alongside the diagram."
-        >
-          <input
-            type="checkbox"
-            checked={instructionMode}
-            onChange={(e) => onInstructionModeChange(e.target.checked)}
-            className="h-4 w-4 rounded border-ink-600 bg-ink-800 accent-[rgb(var(--accent))]"
-            aria-label="Enable Document Mode"
-          />
-          <BookOpenText size={14} />
-          <span className="font-semibold">Document Mode</span>
-        </label>
-        <button
-          type="button"
-          onClick={onPreview}
-          disabled={previewDisabled}
-          className="rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 hover:bg-ink-700 disabled:opacity-50"
-        >
-          {scanning ? 'Scanning…' : sourceType === 'github' ? 'Clone & scan' : 'Preview repo'}
-        </button>
-      </div>
-
-      {error && <div className="rounded border border-danger/50 bg-danger/10 p-2 text-danger">{error}</div>}
+      {error && previewStatus?.kind !== 'error' && <p role="alert" className="text-[13px] text-danger">{error}</p>}
 
       {result && (
-        <div className="space-y-1 rounded border border-ink-700 bg-ink-950 p-2 text-[13px] text-ink-300">
-          <div>
-            <span className="text-ink-400">Files:</span> {result.fileCount.toLocaleString()} ·{' '}
-            <span className="text-ink-400">Size:</span> {Math.round(result.totalBytes / 1024).toLocaleString()} KB
-          </div>
-          <div>
-            <span className="text-ink-400">Stack:</span> {result.likelyStack.join(', ') || 'unknown'}
-          </div>
-          <div>
-            <span className="text-ink-400">Entrypoints:</span> {result.entrypoints.slice(0, 4).join(', ') || '—'}
-          </div>
-          <div>
-            <span className="text-ink-400">API routes:</span> {result.apiRoutes.length} ·{' '}
-            <span className="text-ink-400">Components:</span> {result.components.length} ·{' '}
-            <span className="text-ink-400">Schemas:</span> {result.schemas.length}
-          </div>
-        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-ink-700 pt-4 text-[13px]">
+          <dt className="text-ink-400">Size</dt>
+          <dd>{result.fileCount.toLocaleString()} files, {Math.round(result.totalBytes / 1024).toLocaleString()} KB</dd>
+          <dt className="text-ink-400">Built with</dt>
+          <dd className="break-words">{result.likelyStack.join(', ') || 'Not recognised'}</dd>
+          <dt className="text-ink-400">Starts at</dt>
+          <dd className="break-words">{result.entrypoints.slice(0, 4).join(', ') || 'Not found'}</dd>
+          <dt className="text-ink-400">Found</dt>
+          <dd>{result.apiRoutes.length} API routes, {result.components.length} components, {result.schemas.length} schemas</dd>
+        </dl>
       )}
     </div>
+  );
+}
+
+const INPUT = 'h-9 w-full min-w-0 rounded-md border border-ink-700 bg-ink-950 px-3 font-mono text-[13px] text-ink-100 placeholder:text-ink-500';
+
+function Choice({ checked, onChange, label, hint }: { checked: boolean; onChange: (next: boolean) => void; label: string; hint: string }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5" />
+      <span>
+        <span className="block font-medium text-ink-100">{label}</span>
+        <span className="block text-[13px] text-ink-400">{hint}</span>
+      </span>
+    </label>
   );
 }

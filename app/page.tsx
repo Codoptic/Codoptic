@@ -22,7 +22,7 @@ import { hydrateProjectsFromCatalog } from '@/lib/state/projectStorage';
 import { readUiPreferences } from '@/lib/state/uiPreferences';
 import { printSvgDiagram } from '@/lib/export/print';
 import logo from '@/public/logo.png';
-import flowExample from '../examples/flow.txt';
+import openingExample from '../examples/tiny-flow.txt';
 
 /** The four places, in the order the shell's menu lists them. The landing page links to the same places. */
 const PLACES: Array<{ href: string; title: string; description: string; icon: LucideIcon }> = [
@@ -182,7 +182,7 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
     const preferences = readUiPreferences();
     const state = useDiagramStore.getState();
     if (preferences.dslText || state.dslText) return;
-    setDsl(flowExample as unknown as string);
+    setDsl(openingExample as unknown as string);
   }, [draftHydrated, setDsl]);
 
   useEffect(() => {

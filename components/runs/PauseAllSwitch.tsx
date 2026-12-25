@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Pause, Play } from 'lucide-react';
+import { Button } from '@/components/ui';
 
-/** Pause all Code runs: one switch that holds every schedule and run at a safe point, and carries on where each was when turned off. */
+/** Holds every run and schedule at a safe point. While it is on it says so in words, because nothing will move until it is off. */
 export function PauseAllSwitch() {
   const [paused, setPaused] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -10,7 +12,7 @@ export function PauseAllSwitch() {
 
   useEffect(() => {
     fetch('/api/code-space/pause')
-      .then((response) => response.json() as Promise<{ paused: boolean }>)
+      .then((response) => (response.ok ? (response.json() as Promise<{ paused: boolean }>) : Promise.reject(new Error())))
       .then((state) => setPaused(state.paused))
       .catch(() => setProblem('Could not read whether runs are paused. Refresh the page to try again.'));
   }, []);
@@ -19,41 +21,24 @@ export function PauseAllSwitch() {
     setBusy(true);
     setProblem(null);
     try {
-      const response = await fetch('/api/code-space/pause', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ paused: next }),
-      });
+      const response = await fetch('/api/code-space/pause', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ paused: next }) });
       const data = (await response.json().catch(() => null)) as { paused?: boolean; error?: string } | null;
-      if (!response.ok || typeof data?.paused !== 'boolean') setProblem(data?.error ?? 'The change did not save. Try again.');
+      if (!response.ok || typeof data?.paused !== 'boolean') setProblem(data?.error ?? 'The change was not saved. Try again.');
       else setPaused(data.paused);
     } catch {
-      setProblem('The change did not reach Codoptic. Check that it is running, then try again.');
+      setProblem('Codoptic could not be reached. Check that it is running, then try again.');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="grid gap-1 text-[13px]">
-      <label className="flex items-center gap-2 font-medium">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={paused === true}
-          disabled={paused === null || busy}
-          onChange={(event) => void change(event.currentTarget.checked)}
-        />
-        Pause all Code runs
-      </label>
-      <p className="text-[var(--rl-muted)]">
-        {paused === null
-          ? 'Checking…'
-          : paused
-            ? 'On. No schedule starts, no run resumes by itself, and new model turns wait. Commands already running finish. Turn this off to carry on where each run was.'
-            : 'Off. Runs and schedules carry on as usual.'}
-      </p>
-      {problem ? <p role="alert" className="text-[var(--rl-muted)]">{problem}</p> : null}
+    <div className="flex max-w-md flex-col items-start gap-1 text-[13px] sm:items-end sm:text-right">
+      <Button icon={paused ? Play : Pause} tone={paused ? 'go' : 'change'} filled={paused === true} busy={busy} disabled={paused === null} onClick={() => void change(!paused)}>
+        {paused ? 'Carry on' : 'Pause all'}
+      </Button>
+      {paused ? <p role="status" className="text-warn">Everything is paused. Commands already running will finish; nothing new starts.</p> : null}
+      {problem ? <p role="alert" className="text-danger">{problem}</p> : null}
     </div>
   );
 }

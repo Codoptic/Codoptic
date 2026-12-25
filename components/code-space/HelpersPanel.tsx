@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, MessageSquare, Square } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Bot, FileText, MessageSquare, Square } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
+import { RunFold } from './RunFold';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
 
 /** One background helper as the helpers route returns it. */
@@ -17,11 +18,6 @@ export interface HelperRow {
   files?: string[];
   reported: boolean;
   report?: string;
-}
-
-/** A run's event, as far as the panel needs it: only its type is read. */
-export interface RunEventLike {
-  type: string;
 }
 
 /** Each state has a word beside its colour, so the colour is never the only sign. */
@@ -45,7 +41,7 @@ function elapsed(helper: HelperRow, now: number): string {
  * The background helpers of a run: each one's name, task, state, time and last step, with its report, a note to it and a stop.
  * It reloads when the run's subagent events change, and every few seconds while a helper still works.
  */
-export function HelpersPanel({ runId, events }: { runId: string; events?: ReadonlyArray<RunEventLike> }) {
+export function HelpersPanel({ runId, revision }: { runId: string; /** Changes as the run goes on, which is when to read again. */ revision: number }) {
   const [helpers, setHelpers] = useState<HelperRow[] | null>(null);
   const [live, setLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,9 +51,6 @@ export function HelpersPanel({ runId, events }: { runId: string; events?: Readon
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-
-  // Changes in the run's events are the signal to reload; the count of subagent events is what changes.
-  const subagentEvents = useMemo(() => (events ?? []).filter((event) => event.type.startsWith('subagent.')).length, [events]);
 
   const load = useCallback(async () => {
     try {
@@ -74,9 +67,10 @@ export function HelpersPanel({ runId, events }: { runId: string; events?: Readon
 
   useEffect(() => {
     void load();
-  }, [load, subagentEvents]);
+  }, [load, revision]);
 
-  const working = helpers?.some((helper) => helper.state === 'running') ?? false;
+  const running = helpers?.filter((helper) => helper.state === 'running').length ?? 0;
+  const working = running > 0;
   useEffect(() => {
     if (!working) return;
     const timer = setInterval(() => {
@@ -109,16 +103,14 @@ export function HelpersPanel({ runId, events }: { runId: string; events?: Readon
     }
   }
 
-  if (error && !helpers) return <p role="alert" className="text-sm text-danger">{error}</p>;
-  if (!helpers) return <p className="text-sm text-ink-400">Reading the helpers...</p>;
-  if (!helpers.length) return <p className="text-sm text-ink-400">No background helpers in this run.</p>;
+  if (!helpers?.length) return null;
+  const finished = helpers.length - running;
 
   return (
-    <section aria-label="Background helpers" className="text-sm text-ink-100">
-      <p className="mb-2 text-ink-400">{live ? 'This run is live.' : 'This run is not live. Helpers still working when it stopped are cut off.'}</p>
+    <RunFold icon={Bot} tone={working ? 'text-accent-warm' : 'text-ink-400'} title={working ? `${running} ${running === 1 ? 'helper' : 'helpers'} working` : `${finished} ${finished === 1 ? 'helper' : 'helpers'} finished`} note={working && finished ? `${finished} finished` : undefined}>
       {error ? <p role="alert" className="mb-2 text-danger">{error}</p> : null}
       {notice ? <p role="status" className="mb-2 text-ink-400">{notice}</p> : null}
-      <ul className="divide-y divide-ink-700 border-y border-ink-700">
+      <ul className="divide-y divide-ink-700">
         {helpers.map((helper) => {
           const state = STATES[helper.state];
           const reportOpen = open === helper.id;
@@ -128,17 +120,17 @@ export function HelpersPanel({ runId, events }: { runId: string; events?: Readon
             <li key={helper.id} className="py-2">
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">
-                    {helper.id} · {helper.role}
+                  <p className="font-medium text-ink-100">
+                    {helper.role}
                   </p>
                   <p className="truncate text-ink-400" title={helper.task}>{helper.task}</p>
                   <p className="mt-1">
                     <span className={state.tone}>{state.word}</span>
                     <span className="text-ink-400"> · {elapsed(helper, now)}</span>
                     {helper.lastStep ? <span className="text-ink-400"> · last step {helper.lastStep}</span> : null}
-                    {!helper.reported && helper.state !== 'running' ? <span className="text-warn"> · report not yet read</span> : null}
+                    {!helper.reported && helper.state !== 'running' ? <span className="text-warn"> · the agent has not read its report yet</span> : null}
                   </p>
-                  {helper.files?.length ? <p className="truncate font-mono text-xs text-ink-400">Owns {helper.files.join(', ')}</p> : null}
+                  {helper.files?.length ? <p className="truncate font-mono text-[13px] text-ink-400">Owns {helper.files.join(', ')}</p> : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {helper.report ? (
@@ -153,7 +145,7 @@ export function HelpersPanel({ runId, events }: { runId: string; events?: Readon
                 </div>
               </div>
               {reportOpen && helper.report ? (
-                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-ink-900 p-2 font-mono text-xs text-ink-100">{helper.report}</pre>
+                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 p-3 font-mono text-[13px] text-ink-100">{helper.report}</pre>
               ) : null}
               {noteOpen ? (
                 <form
@@ -181,6 +173,6 @@ export function HelpersPanel({ runId, events }: { runId: string; events?: Readon
           );
         })}
       </ul>
-    </section>
+    </RunFold>
   );
 }

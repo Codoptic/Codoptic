@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, BookOpen, CalendarClock, CircleAlert, GitCompare, ListChecks, Search, WifiOff } from 'lucide-react';
-// PauseAllSwitch is built by another piece of work (components/runs/PauseAllSwitch.tsx). Enable this import and the slot below when it lands.
-// import { PauseAllSwitch } from './PauseAllSwitch';
+import { PauseAllSwitch } from './PauseAllSwitch';
 import { Button, Segmented, field } from '@/components/ui';
 import { ComparisonsPanel } from './Comparisons';
 import { FinishedRuns, RunGroup, type Act } from './RunList';
@@ -196,7 +195,7 @@ export function RunBoard() {
             <h1 className="text-[22px] font-semibold leading-8">Runs</h1>
             <p className="text-[13px] text-ink-400">{board ? `${board.slots.used} of ${board.slots.limit} run slots in use` : reading ? 'Reading the board…' : 'The board is not available'}</p>
           </div>
-          {/* <PauseAllSwitch /> goes here, top right, once components/runs/PauseAllSwitch.tsx exists. */}
+          <PauseAllSwitch />
         </header>
 
         <Segmented

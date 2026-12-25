@@ -189,6 +189,56 @@ async function tryElkLayout(elkGraph: ElkNode): Promise<ElkLayoutNode> {
   return laid;
 }
 
+interface Grid {
+  width: number;
+  height: number;
+  /** Where each box sits, from the group's corner. */
+  cells: Map<string, LayoutRect>;
+}
+
+/** More unconnected boxes than this in one group are set out in rows. */
+const MOST_IN_A_ROW = 4;
+
+/**
+ * Groups whose boxes have few lines between them, or none. A layered layout gives all of those the same layer, so twelve boxes made
+ * one row 3,000 units wide and the whole drawing had to be shown at 5%. They are set out as a grid, and the layout sees
+ * the group as one box.
+ */
+function gridGroups(diagram: Diagram, gap: number): Map<string, Grid> {
+  const nodes = new Map(diagram.nodes.map((node) => [node.id, node]));
+  const grids = new Map<string, Grid>();
+  for (const group of diagram.groups) {
+    const members = new Set(group.children);
+    if (group.children.length <= MOST_IN_A_ROW || !group.children.every((id) => nodes.has(id))) continue;
+    // A few lines inside do not make a flow: most of the boxes would still share one row.
+    if (diagram.edges.filter((edge) => members.has(edge.source) && members.has(edge.target)).length > group.children.length / 2) continue;
+    const sizes = group.children.map((id) => {
+      const node = nodes.get(id)!;
+      const size = shapeSize(node);
+      return { id, width: node.width ?? size.width, height: node.height ?? size.height };
+    });
+    const cellWidth = Math.max(...sizes.map((size) => size.width));
+    const cellHeight = Math.max(...sizes.map((size) => size.height));
+    // Boxes are wider than they are tall, so this many columns comes out about one and a half times as wide as high.
+    const columns = Math.min(sizes.length, Math.max(2, Math.round(Math.sqrt((sizes.length * 1.5 * (cellHeight + gap)) / (cellWidth + gap)))));
+    const rows = Math.ceil(sizes.length / columns);
+    const top = group.padding + 18;
+    const cells = new Map(
+      sizes.map(({ id, width, height }, index) => [
+        id,
+        {
+          x: group.padding + (index % columns) * (cellWidth + gap) + (cellWidth - width) / 2,
+          y: top + Math.floor(index / columns) * (cellHeight + gap) + (cellHeight - height) / 2,
+          width,
+          height,
+        },
+      ]),
+    );
+    grids.set(group.id, { width: group.padding * 2 + columns * cellWidth + (columns - 1) * gap, height: top + group.padding + rows * cellHeight + (rows - 1) * gap, cells });
+  }
+  return grids;
+}
+
 export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promise<LayoutResult> {
   if (diagram.sequence) return layoutSequence(diagram);
   const o = { ...DEFAULT_OPTS, ...opts };
@@ -203,6 +253,8 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
   const groupsById = new Map(diagram.groups.map((g) => [g.id, g]));
   const nodesById = new Map(diagram.nodes.map((n) => [n.id, n]));
 
+  const grids = gridGroups(diagram, o.nodeNodeSpacing);
+
   function buildChildren(parentChildren: string[]): ElkNode[] {
     const out: ElkNode[] = [];
     for (const id of parentChildren) {
@@ -210,6 +262,11 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
       if (grp) {
         const title = (grp.label ?? grp.name).toUpperCase();
         const titleSize = groupTitleSize(title);
+        const grid = grids.get(grp.id);
+        if (grid) {
+          out.push({ id: grp.id, width: Math.max(grid.width, titleSize.width + grp.padding * 2), height: grid.height });
+          continue;
+        }
         out.push({
           id: grp.id,
           children: buildChildren(grp.children),
@@ -246,13 +303,15 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
   // ELK. This reduces the cross-group edge count — the primary driver of ELK's
   // NETWORK_SIMPLEX memory usage — without losing any edges in the final render
   // (bundled siblings get routes via routeEdgePath's automaticRoute fallback).
+  const parentOf = new Map(diagram.groups.flatMap((group) => group.children.map((child) => [child, group.id] as const)));
   const { elkEdges: bundledEdgeList } = bundleEdges(diagram);
-  const elkEdges: ElkEdge[] = bundledEdgeList.map((e) => {
+  const inGrid = (e: { source: string; target: string }) => parentOf.get(e.source) === parentOf.get(e.target) && grids.has(parentOf.get(e.source) ?? '');
+  const elkEdges: ElkEdge[] = bundledEdgeList.filter((e) => !inGrid(e)).map((e) => {
     const labelSize = e.label ? edgeLabelSize(e.label) : null;
     return {
       id: e.id,
-      sources: [e.source],
-      targets: [e.target],
+      sources: [grids.has(parentOf.get(e.source) ?? '') ? parentOf.get(e.source)! : e.source],
+      targets: [grids.has(parentOf.get(e.target) ?? '') ? parentOf.get(e.target)! : e.target],
       labels:
         e.label && labelSize
           ? [{ text: e.label, width: labelSize.width, height: labelSize.height }]
@@ -346,9 +405,11 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
       maxY = Math.max(maxY, y + h);
     }
     for (const child of node.children ?? []) walk(child, x, y);
+    for (const [id, cell] of grids.get(node.id)?.cells ?? []) result.nodes.set(id, { ...cell, x: cell.x + x, y: cell.y + y });
     for (const edge of node.edges ?? []) {
       const sec = edge.sections?.[0];
-      if (!sec) continue;
+      // An edge routed to a grid's border does not reach its box, so the renderer draws the whole line instead.
+      if (!sec || grids.has(edge.sources[0] ?? '') || grids.has(edge.targets[0] ?? '')) continue;
       result.edges.set(edge.id, {
         id: edge.id,
         source: edge.sources[0] ?? '',

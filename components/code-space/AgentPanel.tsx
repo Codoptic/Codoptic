@@ -16,6 +16,8 @@ import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
+import { HelpersPanel } from './HelpersPanel';
+import { RequirementChecklist } from './RequirementChecklist';
 import { RunHeader } from './RunHeader';
 import { FileMentionInput } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
@@ -887,6 +889,8 @@ export function AgentPanel({
       </header>
 
       {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} /> : null}
+      <RequirementChecklist contract={session?.coverageLedger} />
+      {session?.runCursor?.runId ? <HelpersPanel key={session.runCursor.runId} runId={session.runCursor.runId} revision={session.runFeed?.length ?? 0} /> : null}
       {!isRunning && projectRootPath && appliedDiffs.length > 0 ? (
         <ChangeDiagramEntry projectRoot={projectRootPath} projectName={activeProjectName} changes={appliedDiffs} />
       ) : null}
