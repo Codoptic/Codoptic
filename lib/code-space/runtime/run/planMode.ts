@@ -129,6 +129,10 @@ export async function finishPlan(
     : null;
   if (paused) {
     loop.importThread(paused.messages);
+    // Answers to the plan's questions go on the paused thread, which already holds the earlier prompt: its pictures stay there.
+    if (request.images?.length) {
+      await emitRuntime('plan.updated', { phase: 'pictures_not_sent', note: 'Pictures are not sent with answers to plan questions. Send them with a new plan request.' });
+    }
     await emitRuntime('plan.updated', {
       phase: 'resumed_after_clarification',
       restoredMessages: paused.messages.length,
@@ -167,6 +171,7 @@ export async function finishPlan(
         memoryContext,
       ),
     );
+    loop.attachUserImages(request.images ?? []);
     await loop.run(ctx, loopOptions);
   }
 

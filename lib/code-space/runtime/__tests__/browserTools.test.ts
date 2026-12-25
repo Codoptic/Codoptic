@@ -28,6 +28,7 @@ const ctrl = vi.hoisted(() => ({
   screenshot: vi.fn(),
   eval: vi.fn(),
   console: vi.fn(),
+  takeNewConsole: vi.fn(),
   close: vi.fn(),
 }));
 
@@ -40,6 +41,7 @@ vi.mock('../browserController', () => ({
     screenshot = ctrl.screenshot;
     eval = ctrl.eval;
     console = ctrl.console;
+    takeNewConsole = ctrl.takeNewConsole;
     close = ctrl.close;
   },
 }));
@@ -114,6 +116,7 @@ beforeEach(() => {
   ctrl.screenshot.mockResolvedValue(snapshot());
   ctrl.eval.mockResolvedValue('"42"');
   ctrl.console.mockReturnValue({ consoleMessages: [], networkErrors: [] });
+  ctrl.takeNewConsole.mockReturnValue([]);
   ctrl.close.mockResolvedValue(true);
 });
 
@@ -364,17 +367,21 @@ describe('session-based tools', () => {
 });
 
 describe('browserConsole and browserClose', () => {
-  it('emits only the last 20 console and network entries as runtime events', async () => {
+  it('emits the new console lines as one event with their levels, capped at 50, and the last 20 network entries', async () => {
     const consoleMessages = Array.from({ length: 25 }, (_, i) => `m${i}`);
     const networkErrors = Array.from({ length: 3 }, (_, i) => `n${i}`);
     ctrl.console.mockReturnValue({ consoleMessages, networkErrors });
+    ctrl.takeNewConsole.mockReturnValue(Array.from({ length: 60 }, (_, i) => ({ level: 'log', text: `m${i}` })));
 
     const result = await browserConsole(makeHost(), call('browser_console', { sessionId: SESSION }), makeCtx());
 
     const consoleEvents = emitted.filter((event) => event.type === 'browser.console.message');
     const networkEvents = emitted.filter((event) => event.type === 'browser.network.error');
-    expect(consoleEvents).toHaveLength(20);
-    expect(consoleEvents[0]?.payload).toEqual({ message: 'm5' });
+    expect(consoleEvents).toHaveLength(1);
+    const payload = consoleEvents[0]?.payload as { messages: Array<{ level: string; text: string }>; omitted: number };
+    expect(payload.messages).toHaveLength(50);
+    expect(payload.messages[0]).toEqual({ level: 'log', text: 'm10' });
+    expect(payload.omitted).toBe(10);
     expect(networkEvents).toHaveLength(3);
     expect(result.content).toContain('consoleMessages: 25');
     expect(result.content).toContain('networkErrors: 3');

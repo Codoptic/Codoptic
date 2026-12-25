@@ -1,3 +1,4 @@
+import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 import type { RunInfo } from './runInfo';
 import { isBrowserHiddenByDefault } from '@/lib/agent/repo/ignoreDefaults';
 import type { CodeSpaceAgentMode } from './agentModes';
@@ -89,7 +90,8 @@ export type AgentRunFeedEntryKind =
   | 'subagent'
   | 'approval'
   | 'error'
-  | 'done';
+  | 'done'
+  | 'evidence';
 
 export interface AgentRunFeedEntry {
   id: string;
@@ -103,6 +105,8 @@ export interface AgentRunFeedEntry {
   removed?: number;
   hunks?: number;
   diff?: string;
+  /** Browser evidence (a screenshot or console lines) the run view shows with its own card. */
+  evidence?: RunEvidence;
   createdAt: number;
   updatedAt?: number;
 }

@@ -343,6 +343,19 @@ export function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageP
       out.push({ role: 'assistant', content: blocks });
       continue;
     }
+    if (message.role === 'user' && message.images?.length) {
+      out.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: message.content },
+          ...message.images.map((image) => ({
+            type: 'image' as const,
+            source: { type: 'base64' as const, media_type: image.mediaType as 'image/png', data: image.data },
+          })),
+        ],
+      });
+      continue;
+    }
     out.push({ role: message.role as 'user' | 'assistant', content: message.content });
   }
   return out;

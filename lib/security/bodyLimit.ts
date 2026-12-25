@@ -9,6 +9,8 @@
 export const BODY_LIMITS = {
   /** Agent requests carry the conversation history, so they get the largest allowance. */
   agent: 8 * 1024 * 1024,
+  /** A run prompt with up to five pictures (about 2 MiB each after shrinking, base64 adds a third) and the history. */
+  agentRun: 24 * 1024 * 1024,
   /** Files, patches and project saves carry file contents. */
   content: 8 * 1024 * 1024,
   /** Steering text, run control and small metadata. */

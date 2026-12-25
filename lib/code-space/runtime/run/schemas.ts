@@ -3,6 +3,7 @@ import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { DIAGRAM_ATTACHMENT_MAX_CHARS } from '@/lib/code-space/mentions/diagramMentions';
+import { PicturesSchema } from '@/lib/code-space/images/pictures';
 
 /** Upper bound on one run's tool calls (audit API-6): a larger budget is refused, not clamped. */
 export const MAX_TOOL_BUDGET = 200;
@@ -55,6 +56,8 @@ export const AgentRuntimeRequestSchema = z.object({
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
   scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),
+  /** Pictures the person attached to this prompt (up to five). The server sniffs each one; see lib/code-space/images/pictures.ts. */
+  images: PicturesSchema.optional(),
   /** Work until this condition holds (goal mode), for at most this many hours of working time. */
   goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(168).optional() }).optional(),
 });

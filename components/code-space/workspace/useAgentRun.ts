@@ -282,6 +282,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               projectRoot: project.rootPath,
               projectName: project.name,
               messages: latestHistory,
+              images: options.images ?? [],
               model,
               providerId: provider.provider,
               apiKey,

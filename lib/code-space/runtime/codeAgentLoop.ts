@@ -1,4 +1,5 @@
-import type { ModelAttempt } from '@/lib/agent/providers/types';
+import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
+import { withoutUserPictures } from '@/lib/code-space/images/pictures';
 import { readFile } from 'node:fs/promises';
 import { LONG_WRITE_END, LONG_WRITE_START, longWriteStartNote, longWriteText } from './tools/editTools';
 import nodePath from 'node:path';
@@ -426,16 +427,43 @@ export class CodeAgentLoop {
   exportThread(): ChatMessage[] {
     // Picture bytes are not saved: a thread would grow by megabytes, and the text of each result already says what it showed.
     return this.messages.map((message) => {
-      if (!message.toolResults?.some((result) => result.images)) return { ...message };
-      return { ...message, toolResults: message.toolResults.map(({ images: _images, ...result }) => result) };
+      const withoutUserBytes = withoutUserPictures(message);
+      if (!withoutUserBytes.toolResults?.some((result) => result.images)) return { ...withoutUserBytes };
+      return { ...withoutUserBytes, toolResults: withoutUserBytes.toolResults.map(({ images: _images, ...result }) => result) };
     });
   }
 
-  /** Only the latest few pictures stay in the thread, so a long session of screenshots does not grow without bound. */
+  /** Pictures a person attached to the message being sent (the run's first prompt, or a follow-up turn). */
+  attachUserImages(images: ToolImage[]): void {
+    if (!images.length) return;
+    const latest = this.latestPersonMessage();
+    if (latest) latest.images = images;
+  }
+
+  /** The newest message a person wrote (harness notes are user-role too, but are not the person's). */
+  private latestPersonMessage(): ChatMessage | undefined {
+    for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+      const message = this.messages[index]!;
+      if (message.role === 'user' && !message.harness) return message;
+    }
+    return undefined;
+  }
+
+  /**
+   * Only the latest few tool pictures and the newest person's pictures stay in the thread, so a long session of
+   * screenshots or re-sent photos does not grow without bound. A dropped picture leaves a note in its message's text.
+   */
   private keepLatestImages(limit: number): void {
+    const newestPerson = this.latestPersonMessage();
     let kept = 0;
     for (let index = this.messages.length - 1; index >= 0; index -= 1) {
-      for (const result of [...(this.messages[index]!.toolResults ?? [])].reverse()) {
+      const message = this.messages[index]!;
+      if (message.images?.length && message !== newestPerson) {
+        const dropped = withoutUserPictures(message);
+        message.content = dropped.content;
+        message.images = undefined;
+      }
+      for (const result of [...(message.toolResults ?? [])].reverse()) {
         if (!result.images) continue;
         if (kept < limit) kept += result.images.length;
         else result.images = undefined;

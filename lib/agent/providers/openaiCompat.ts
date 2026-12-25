@@ -145,6 +145,16 @@ export function buildOpenAIToolMessages(messages: ChatMessage[]): OpenAIMessageO
       });
       continue;
     }
+    if (message.role === 'user' && message.images?.length) {
+      out.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: message.content },
+          ...message.images.map((image): OpenAIContentPart => ({ type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.data}` } })),
+        ],
+      });
+      continue;
+    }
     out.push({ role: message.role, content: message.content });
   }
   return out;

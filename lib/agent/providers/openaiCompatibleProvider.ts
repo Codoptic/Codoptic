@@ -131,7 +131,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
 
   /** The ladder for `model`, deduplicated, in the ladder's order; the requested model is kept (last, if the ladder leaves it out). */
   protected modelsFor(model: string, messages: ChatMessage[] = []): string[] {
-    const pictures = messages.some((message) => message.toolResults?.some((result) => result.images?.length));
+    const pictures = messages.some((message) => message.images?.length || message.toolResults?.some((result) => result.images?.length));
     const ladder = this.options.modelLadder?.(model, pictures) ?? [model];
     const models = Array.from(new Set([...ladder, model].map((m) => m.trim()).filter(Boolean)));
     // With no model named the call still goes out, so the provider says what is wrong; an empty list called nothing.

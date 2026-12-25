@@ -4,6 +4,7 @@ import type { CodeSpacePendingDiff } from './diffHunks';
 import { countDiffLines } from './diffHunks';
 import { agentDisplayDedupeKey, conciseValidationOutput, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
+import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 
 export type AgentTimelineItem =
   | { id: string; kind: 'user_prompt'; content: string; messageId: string; createdAt: number }
@@ -37,7 +38,9 @@ export type AgentTimelineItem =
   | { id: string; kind: 'file_group'; count: number; files: string[]; createdAt: number }
   | { id: string; kind: 'review_gate'; count: number; createdAt: number }
   | { id: string; kind: 'validation_summary'; command: string; status: 'passed' | 'failed' | 'skipped'; output?: string; createdAt: number }
-  | { id: string; kind: 'error'; text: string; createdAt: number };
+  | { id: string; kind: 'error'; text: string; createdAt: number }
+  /** A screenshot or console lines from the agent's browser, shown with its own card. */
+  | { id: string; kind: 'evidence'; title: string; evidence: RunEvidence; createdAt: number };
 
 export interface AgentToolLine {
   id: string;
@@ -162,6 +165,8 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       previousProgressTitle = normalizedTitle;
       details.push({ id: `feed:${entry.id}`, text: cleanTitle, status: entry.status, at: entry.createdAt });
       lastDetailAt = Math.max(lastDetailAt, entry.createdAt);
+    } else if (entry.kind === 'evidence' && entry.evidence) {
+      items.push({ id: `evidence:${entry.id}`, kind: 'evidence', title: entry.title, evidence: entry.evidence, createdAt: entry.createdAt });
     } else if (entry.kind === 'review' && entry.status && entry.status !== 'success') {
       pushStatusSummary(`feed:${entry.id}`, entry.detail ? `${entry.title}: ${entry.detail}` : entry.title, entry.status, entry.createdAt);
     }
@@ -414,6 +419,7 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
       return 1;
     case 'status_summary':
     case 'tool_group':
+    case 'evidence':
       return 2;
     case 'patch_card':
       return 3;

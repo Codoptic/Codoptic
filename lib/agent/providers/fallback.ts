@@ -11,6 +11,7 @@
  */
 import type {
   AssistantTurn,
+  ChatMessage,
   ChatParams,
   ChatWithToolsParams,
   ChatWithToolsStreamEvent,
@@ -253,14 +254,17 @@ export class FallbackProvider implements Provider {
 /** The call for one link: its own model, and no pictures when that model cannot take them (it would reject the request). */
 function forLink(link: FallbackLink, params: ChatWithToolsParams): ChatWithToolsParams {
   const model = link.mapModel(params.model);
-  if (modelAcceptsImages(link.provider.id, model) || !params.messages.some((message) => message.toolResults?.some((result) => result.images))) {
+  const hasPictures = (message: ChatMessage) => Boolean(message.images?.length) || Boolean(message.toolResults?.some((result) => result.images));
+  if (modelAcceptsImages(link.provider.id, model) || !params.messages.some(hasPictures)) {
     return { ...params, model };
   }
-  const messages = params.messages.map((message) =>
-    message.toolResults?.some((result) => result.images)
-      ? { ...message, toolResults: message.toolResults.map(({ images: _images, ...result }) => result) }
-      : message,
-  );
+  const messages = params.messages.map((message) => {
+    if (!hasPictures(message)) return message;
+    const { images: _pictures, ...rest } = message;
+    return message.toolResults?.some((result) => result.images)
+      ? { ...rest, toolResults: message.toolResults.map(({ images: _images, ...result }) => result) }
+      : rest;
+  });
   return { ...params, model, messages };
 }
 

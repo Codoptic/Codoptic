@@ -186,7 +186,10 @@ export function toGeminiContents(messages: ChatMessage[]): Array<Record<string, 
     }
     contents.push({
       role: message.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: message.content }],
+      parts: [
+        { text: message.content },
+        ...(message.role === 'user' ? (message.images ?? []).map((image) => ({ inlineData: { mimeType: image.mediaType, data: image.data } })) : []),
+      ],
     });
   }
   return contents;
