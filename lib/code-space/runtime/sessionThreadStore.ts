@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
@@ -12,6 +13,23 @@ import { fitThreadToBudget, wipeOldToolResults } from './compactionEngine';
  * restored when the next message in the same session (and project) arrives. Old tool output is
  * shortened before saving; the in-run compaction keeps the thread inside the model's window.
  */
+/**
+ * Where a user turn starts in the saved thread. A conversation fork cuts the thread at these points,
+ * so the fork keeps the history up to its message and none of the original's later turns.
+ * `ordinal` is the user message's position among the user messages the page sent (1-based), the same
+ * count `userMessageCount` uses. `digest` checks the message is still there after compaction.
+ */
+export interface TurnMark {
+  ordinal: number;
+  index: number;
+  digest: string;
+}
+
+export function threadDigest(content: string): string {
+  // Only the head is hashed: saving may clip the tail of a long seed message, never its start.
+  return createHash('sha256').update(content.slice(0, 256)).digest('hex').slice(0, 16);
+}
+
 export interface SessionThread {
   sessionId: string;
   root: string;
@@ -29,6 +47,8 @@ export interface SessionThread {
    * them so its changed-file list and completion checks still cover them.
    */
   pendingChanges?: Array<{ path: string; beforeContent: string; existedBefore: boolean }>;
+  /** Where each user turn starts in `messages`; see TurnMark. */
+  turnMarks?: TurnMark[];
 }
 
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -98,4 +118,66 @@ export async function loadSessionThread(sessionId: string, root: string, userMes
 
 export async function clearSessionThread(sessionId: string): Promise<void> {
   await fs.rm(threadPath(sessionId), { force: true });
+}
+
+export interface ForkThreadResult {
+  carried: boolean;
+  /** Why no thread came across; the fork still opens, but its next run starts from the new message only. */
+  reason?: string;
+}
+
+/**
+ * Copy the saved thread of `sourceSessionId` into `targetSessionId`, cut at one turn. The source is only
+ * read. `includeReply` keeps the turn's answer too; without it the cut stops at the user's message.
+ */
+export async function forkSessionThread(args: {
+  sourceSessionId: string;
+  targetSessionId: string;
+  ordinal: number;
+  includeReply: boolean;
+  now?: number;
+}): Promise<ForkThreadResult> {
+  let source: SessionThread;
+  try {
+    source = JSON.parse(await fs.readFile(threadPath(args.sourceSessionId), 'utf8')) as SessionThread;
+  } catch {
+    return { carried: false, reason: 'The original conversation has no saved memory yet.' };
+  }
+  if (!Array.isArray(source.messages) || source.sessionId !== args.sourceSessionId) {
+    return { carried: false, reason: 'The original conversation memory could not be read.' };
+  }
+  const marks = source.turnMarks ?? [];
+  const start = marks.find((mark) => mark.ordinal === args.ordinal);
+  if (!start || !isMarkIntact(source.messages, start)) {
+    return { carried: false, reason: 'The original conversation memory no longer lines up with this message.' };
+  }
+  let end = start.index + 1;
+  if (args.includeReply) {
+    const next = marks.find((mark) => mark.ordinal === args.ordinal + 1);
+    if (next) {
+      if (!isMarkIntact(source.messages, next) || next.index <= start.index) {
+        return { carried: false, reason: 'The original conversation memory no longer lines up with this reply.' };
+      }
+      end = next.index;
+    } else {
+      end = source.messages.length;
+    }
+    if (end <= start.index + 1) return { carried: false, reason: 'This reply was not saved yet.' };
+  }
+  const messages = source.messages.slice(0, end);
+  await saveSessionThread({
+    sessionId: args.targetSessionId,
+    root: source.root,
+    messages,
+    savedAt: args.now ?? Date.now(),
+    turns: marks.filter((mark) => mark.ordinal <= args.ordinal && mark.index < end).length,
+    userMessageCount: args.ordinal,
+    turnMarks: marks.filter((mark) => mark.ordinal <= args.ordinal && mark.index < end),
+  });
+  return { carried: true };
+}
+
+function isMarkIntact(messages: ChatMessage[], mark: TurnMark): boolean {
+  const message = messages[mark.index];
+  return message?.role === 'user' && threadDigest(message.content) === mark.digest;
 }

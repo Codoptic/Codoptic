@@ -282,6 +282,8 @@ export interface CodeSpaceAgentSession {
   queuedMessages?: Array<{ id: string; text: string }>;
   runtimePhase?: string;
   runtimeStatus?: 'running' | 'verified' | 'needs_review' | 'failed' | 'cancelled';
+  /** Set on a branch made with "Branch from here": the conversation it was cut from, and whether the agent's memory came across. */
+  forkedFrom?: { sessionId: string; title: string; carriedMemory: boolean };
   knowledgeGraph?: {
     projectId: string;
     nodeCount: number;

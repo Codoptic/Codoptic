@@ -8,7 +8,7 @@ import type { LucideIcon } from 'lucide-react';
 import logo from '@/public/logo.png';
 import { useDiagramStore, type Mode } from '@/lib/state/store';
 
-const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon }> = [
+export const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon }> = [
   { id: 'code-space', label: 'Code', hint: 'Code Space: the agentic coding workspace', icon: GalleryVerticalEnd },
   { id: 'editor', label: 'Diagrams', hint: 'Diagram editor: text to diagram', icon: Code2 },
   { id: 'agent', label: 'Layer', hint: 'Single Layer: a repository as one diagram', icon: Bot },
@@ -17,7 +17,7 @@ const MODES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon }> 
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews and model comparisons', icon: Activity },
 ];
 
-const MODE_ROUTES: Record<Mode, string> = {
+export const MODE_ROUTES: Record<Mode, string> = {
   editor: '/diagram',
   'code-space': '/code',
   agent: '/single',

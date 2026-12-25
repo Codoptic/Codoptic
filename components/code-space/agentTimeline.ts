@@ -7,7 +7,7 @@ import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 
 export type AgentTimelineItem =
   | { id: string; kind: 'user_prompt'; content: string; messageId: string; createdAt: number }
-  | { id: string; kind: 'assistant_text'; content: string; createdAt: number }
+  | { id: string; kind: 'assistant_text'; content: string; createdAt: number; /** The chat message this text came from, when it is one (used by Branch from here). */ messageId?: string }
   | { id: string; kind: 'status_summary'; text: string; status?: AgentRunFeedEntry['status']; createdAt: number }
   | {
       /** Consecutive tool calls between two messages, shown as one compact, expandable line. */
@@ -95,7 +95,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
   // The model's own messages are all shown; only an exact repeat of the message just before it is
   // dropped. A session-wide key that maps digits to # hid "Found 5 issues" after "Found 3 issues".
   let previousAssistantText = '';
-  const pushAssistantText = (id: string, content: string, createdAt: number) => {
+  const pushAssistantText = (id: string, content: string, createdAt: number, messageId?: string) => {
     const clean = sanitizeAgentDisplayText(content);
     if (!clean || clean === previousAssistantText) return;
     // Repeated "the run is blocked" catch-ups collapse to one, across the whole session.
@@ -105,7 +105,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       seenDisplay.add(key);
     }
     previousAssistantText = clean;
-    items.push({ id, kind: 'assistant_text', content: clean, createdAt });
+    items.push({ id, kind: 'assistant_text', content: clean, createdAt, messageId });
   };
 
   const pushStatusSummary = (id: string, text: string, status: AgentRunFeedEntry['status'] | undefined, createdAt: number) => {
@@ -138,7 +138,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       items.push({ id: `message:${message.id}`, kind: 'user_prompt', content: message.content, messageId: message.id, createdAt: message.createdAt });
       continue;
     }
-    pushAssistantText(`message:${message.id}`, message.content, message.createdAt);
+    pushAssistantText(`message:${message.id}`, message.content, message.createdAt, message.id);
   }
 
   items.push(...buildToolGroups(session));

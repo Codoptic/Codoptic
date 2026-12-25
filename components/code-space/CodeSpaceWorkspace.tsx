@@ -35,7 +35,10 @@ import { createCodeSpaceProject, type CodeSpaceAgentSession, type CodeSpaceTreeN
 import { readCodeSpaceSourceTarget } from '@/lib/code-space/sourceLink';
 import { clearPendingReveal, getPendingReveal, requestReveal } from '@/lib/code-space/sourceReveal';
 import { performEditPromptRewind } from './workspace/editPromptRewind';
-import { createSession, extractChangedLineNumbers, mergeById, projectNameFromPath } from './workspace/helpers';
+import { createSession, extractChangedLineNumbers, mergeById, nowId, projectNameFromPath } from './workspace/helpers';
+import { buildBranchSession, planBranch } from './workspace/branchConversation';
+import { codeSpacePaletteCommands } from './workspace/paletteCommands';
+import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import {
   DeleteProjectDialog,
   DiffConfirmationDialog,
@@ -491,6 +494,67 @@ export function CodeSpaceWorkspace() {
     [activeProject, activeSession, agentRun, agentRunning, refreshGitStatus, sessionStore, setAgentChangesets, setDiffConfirmation, setPendingDiffs, updateSession],
   );
 
+  // Branch from here: a new conversation with the messages up to the chosen one, and the agent's saved memory cut
+  // at the same point. Project files are not touched and the original conversation is left as it was.
+  const handleBranchFromMessage = useCallback(
+    async (messageId: string) => {
+      const original = activeSession ? sessionStore.sessionsRef.current.find((item) => item.id === activeSession.id) ?? activeSession : null;
+      if (!original) return;
+      const plan = planBranch(original, messageId);
+      if (!plan.ok) {
+        setError(plan.reason);
+        return;
+      }
+      const id = nowId('session');
+      let carriedMemory = false;
+      try {
+        const response = await fetch(`/api/code-space/sessions/${encodeURIComponent(original.id)}/fork`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetSessionId: id, ordinal: plan.ordinal, includeReply: plan.includeReply }),
+        });
+        const body = (await response.json().catch(() => null)) as { carried?: boolean; error?: string } | null;
+        if (!response.ok) {
+          setError(body?.error ?? 'The branch could not be created.');
+          return;
+        }
+        carriedMemory = body?.carried === true;
+      } catch {
+        setError('The branch could not be created. Check the connection and try again.');
+        return;
+      }
+      const branch = buildBranchSession({ original, cutIndex: plan.cutIndex, id, now: Date.now(), carriedMemory });
+      sessionStore.updateSession(branch);
+      setActiveSessionId(branch.id);
+    },
+    [activeSession, sessionStore, setActiveSessionId],
+  );
+
+  // Command palette actions for this page. They are read when the palette opens, so they reflect the current state.
+  useRegisterPaletteCommands(() =>
+    codeSpacePaletteCommands({
+      sessions,
+      activeSessionId,
+      hasProject: !!activeProject,
+      isRunning: agentRunning,
+      agentMode,
+      filePaths: flatFilePaths,
+      onNewConversation: () => {
+        if (!activeProjectId) return;
+        const session = createSession(activeProjectId);
+        updateSession(session);
+        setActiveSessionId(session.id);
+      },
+      onSwitchConversation: (sessionId) => setActiveSessionId(sessionId),
+      onChangeMode: (mode) => handleAgentModeChange(mode),
+      onStopRun: () => void agentRun.handleCancelRun(),
+      onOpenModelSettings: () => setProviderConfigOpen(true),
+      onOpenFile: (filePath) => {
+        if (activeProject) void editor.openFile(activeProject, filePath);
+      },
+    }),
+  );
+
   const handleAgentModeChange = useCallback(
     (nextMode: CodeSpaceAgentMode) => {
       setAgentMode(nextMode);
@@ -779,6 +843,7 @@ export function CodeSpaceWorkspace() {
             onRemoveQueued={agentRun.handleRemoveQueued}
             onClarifyingAnswersChange={handleClarifyingAnswersChange}
             onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
+            onBranchFromMessage={(messageId) => void handleBranchFromMessage(messageId)}
             onCancelRun={() => void agentRun.handleCancelRun()}
             onReconnect={() => (activeSession ? agentRun.reconnectSession(activeSession.id) : undefined)}
             onAcceptDiff={(diffId) => void patchReview.acceptAllPendingHunks(diffId)}

@@ -50,7 +50,7 @@ import { clipGoal, updateMission } from '../missionStore';
 import { stopRunJobs } from '../tools/terminalTools';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
-import { loadSessionThread, saveSessionThread } from '../sessionThreadStore';
+import { loadSessionThread, saveSessionThread, threadDigest, type TurnMark } from '../sessionThreadStore';
 import { CoalescedSave } from '../coalescedSave';
 import { RunWorker } from '../runWorker';
 import { addWorktree, removeWorktree } from '../worktreeManager';
@@ -78,6 +78,19 @@ import type { GoalRecord } from '../goalStore';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 /**
+ * Note where the user turn just appended starts in the thread, so a fork can cut the thread there. A restarted goal
+ * is not a turn the person sent, so it gets no mark (its ordinal would not match the page's messages).
+ */
+export function recordTurnMark(holder: CodeRunHolder, loop: CodeAgentLoop, resumed: boolean | undefined, ordinal: number): void {
+  if (resumed) return;
+  const thread = loop.exportThread();
+  const index = thread.length - 1;
+  const last = thread[index];
+  if (last?.role !== 'user') return;
+  holder.turnMarks = [...(holder.turnMarks ?? []).filter((mark) => mark.ordinal < ordinal && mark.index < index), { ordinal, index, digest: threadDigest(last.content) }];
+}
+
+/**
  * Code mode keeps one conversation per session: the thread a run ends with is saved, and the next
  * message in the same session continues it instead of starting a model that never saw the earlier turns.
  */
@@ -102,7 +115,7 @@ export async function finishCode(...args: CodeRunArgs) {
   const saveThread = async (pendingChanges: CodeRunHolder['pendingChanges']) => {
     const messages = holder.loop?.exportThread() ?? [];
     if (!request.sessionId || messages.length < 2) return;
-    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount, pendingChanges });
+    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount, pendingChanges, turnMarks: holder.turnMarks });
   };
   // The thread used to be saved only when the run ended, so a server that stopped mid-run lost the user's message and hours
   // of work, while the run's record said the conversation was saved. It is saved at the start of every turn, with the files
@@ -143,6 +156,7 @@ export async function finishCode(...args: CodeRunArgs) {
           turns: previous.turns + 1,
           userMessageCount,
           pendingChanges: previous.pendingChanges,
+          turnMarks: previous.turnMarks,
         }).catch(reportSaveFailure);
       }
     }
@@ -184,6 +198,8 @@ interface CodeRunHolder {
   onTurn?: () => void;
   /** User turns the thread had absorbed before this run. */
   turnsBefore?: number;
+  /** Where each user turn starts in the thread, so a fork can cut it there (see TurnMark). */
+  turnMarks?: TurnMark[];
   /** The files this run has changed so far. */
   changes?: () => NonNullable<CodeRunHolder['pendingChanges']>;
   /** Removes what this run left in the repository (the helper test scripts). */
@@ -464,6 +480,7 @@ async function runCode(
       ).catch(() => null)
     : null;
   holder.turnsBefore = priorThread?.turns ?? 0;
+  holder.turnMarks = priorThread?.turnMarks ?? [];
   // Set once the prior thread is loaded: a failure before that must not save an empty thread over it.
   holder.loop = loop;
   if (priorThread) {
@@ -478,6 +495,7 @@ async function runCode(
     loop.appendUserMessage(
       `${prompt}\n\n(Next message in the same conversation. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)`,
     );
+    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);
     await emitRuntime('plan.updated', {
       phase: 'conversation_resumed',
       restoredMessages: priorThread.messages.length,
@@ -505,6 +523,7 @@ async function runCode(
       ),
       prompt,
     );
+    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);
   }
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
