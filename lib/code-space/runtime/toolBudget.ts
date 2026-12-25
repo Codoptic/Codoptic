@@ -6,6 +6,7 @@
  * separate hard turn cap stops runaway read-only loops from spinning forever.
  */
 const READ_ONLY_TOOLS = new Set([
+  'wait_subagents',
   'compile_diagram',
   'record_verdict',
   'report_findings',

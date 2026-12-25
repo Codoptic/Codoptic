@@ -53,6 +53,7 @@ import { clipGoal, updateMission } from '../missionStore';
 import { stopRunJobs } from '../tools/terminalTools';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
+import { getEventStore } from '../eventStore';
 import { loadSessionThread, saveSessionThread, threadDigest, type TurnMark } from '../sessionThreadStore';
 import { CoalescedSave } from '../coalescedSave';
 import { RunWorker } from '../runWorker';
@@ -399,7 +400,8 @@ async function runCode(
     .then((resolved) => resolved.agents)
     .catch(() => []);
   ctx.customAgents = customAgents;
-  const subagentRunner = new SubagentRunner(ctx, session, request.projectName);
+  // Helpers that an earlier process of this run started are read from its events, so their ids are not reused.
+  const subagentRunner = new SubagentRunner(ctx, session, request.projectName, { loadEvents: (id) => getEventStore().list(id, 0) });
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
   ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {
@@ -473,6 +475,8 @@ async function runCode(
   holder.changes = () => Array.from(ledger.entries()).map(([path, entry]) => ({ path, beforeContent: entry.beforeContent, existedBefore: entry.existedBefore }));
   // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
   holder.cleanup = async () => {
+    // The run has ended: its background helpers stop with it.
+    subagentRunner.dispose();
     await removeRunTestScripts(root, runId);
     await removeScratchFiles(root, ctx.scratchFiles ?? []);
     await runMcp.manager.close();
