@@ -69,8 +69,10 @@ globalThis.__codopticPage ??= (() => {
     const box = el.closest('tr,li,[role=row],[role=listitem],article,dialog,[role=dialog],fieldset,section,form');
     if (!box) return '';
     const head = box.querySelector('h1,h2,h3,h4,h5,h6,legend,th');
+    // Its own name is left out: "Rooibos $9.75", not "Rooibos $9.75 Order".
+    const own = nameOf(el);
     const text = clean(/^(tr|li)$/i.test(box.tagName) || !head ? box.innerText : head.innerText, 90);
-    return text === nameOf(el) ? '' : text;
+    return clean(own && text.endsWith(own) ? text.slice(0, -own.length) : text);
   };
   const describe = (el, role) => {
     let line = `[${refOf(el)}] ${role} "${nameOf(el)}"`;

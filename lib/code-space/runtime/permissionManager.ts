@@ -38,6 +38,8 @@ export class PermissionManager {
         reason: 'This tool sends a query or workspace content outside this machine, so it needs approval.',
       };
     }
+    // These two ask the person themselves: the browser before every click, a Mac app before its first use. The tool decides what may only be looked at.
+    if (tool.name === 'user_browser' || tool.name === 'computer') return { permission: 'auto', approvalRequired: false, reason: 'The tool asks before it acts.' };
     if (autonomy === 'suggest_only') {
       // Root Cause vs Logic: suggest_only blocked every tool, including safe read-only helpers like
       // harness_context, so Confirm-mode runs could not inspect the repo and falsely reported an

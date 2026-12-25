@@ -7,6 +7,9 @@ const GROUP = 'Codoptic';
 const MAX_TABS = 12;
 let port = null;
 let status = 'offline';
+/** Why the helper last went away, and how long to wait before the next try. */
+let why = '';
+let wait = 500;
 const attached = new Set();
 const dialogs = new Map();
 
@@ -27,6 +30,8 @@ function connect() {
   try { port = chrome.runtime.connectNative(HOST); } catch { return; }
   port.onMessage.addListener(async (message) => {
     if (message.host) {
+      wait = 500;
+      why = '';
       status = message.host;
       badge();
       if (status === 'online') port?.postMessage(await hello());
@@ -37,9 +42,11 @@ function connect() {
     catch (error) { reply({ error: { code: error.code ?? 'failed', message: String(error.message ?? error).slice(0, 300) } }); }
   });
   port.onDisconnect.addListener(() => {
-    // Not set up yet, or Codoptic was removed. The alarm tries again.
-    void chrome.runtime.lastError;
+    // Not set up yet, or the browser is still starting. Tried again soon, then less often; the alarm goes on once this worker sleeps.
+    why = chrome.runtime.lastError?.message ?? '';
     port = null;
+    setTimeout(connect, wait);
+    wait = Math.min(wait * 2, 30_000);
     status = 'offline';
     badge();
   });
@@ -258,7 +265,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     connect();
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const list = await ours();
-    reply({ status, paused: await paused(), tabs: list.length, shareable: /^https?:/.test(tab?.url ?? ''), shared: list.some((t) => t.id === tab?.id) });
+    reply({ status, why, paused: await paused(), tabs: list.length, shareable: /^https?:/.test(tab?.url ?? ''), shared: list.some((t) => t.id === tab?.id) });
   })();
   return true;
 });

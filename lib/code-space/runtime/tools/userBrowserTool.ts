@@ -38,7 +38,7 @@ function pageText(view: PageView, input: Record<string, unknown>): string {
   return left > 0 ? `${part}\n(${left} more characters: read again with offset ${from + part.length}, or use query)` : part;
 }
 
-const named = (at: Located) => (at.name ? `"${at.name}"${at.role ? ` ${at.role}` : ''}` : `the unnamed ${at.role || 'control'}`) + (at.near ? ` in "${at.near}"` : '');
+const named = (at: Located) => (at.name ? `the ${at.role || 'part'} "${at.name}"` : `the unnamed ${at.role || 'control'}`) + (at.near ? ` in "${at.near}"` : '');
 
 export async function userBrowser(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const input = (call.input ?? {}) as Record<string, unknown>;
@@ -97,7 +97,7 @@ async function tabFrom(driver: BrowserDriver, input: Record<string, unknown>, si
 }
 
 async function act(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, driver: BrowserDriver, tabId: number, action: string, input: Record<string, unknown>): Promise<ToolExecutionResult> {
-  if (ctx.permissionMode === 'ask' || ctx.permissionMode === 'plan' || ctx.autonomy === 'suggest_only')
+  if (ctx.permissionMode === 'ask' || ctx.permissionMode === 'plan')
     return { content: 'This run may only read. Say what you would have clicked or typed, and let the person do it.', isError: true, recoverable: true, refused: 'mode' };
   const ref = str(input.ref).trim().replace(/^\[|\]$/g, '');
   const text = typeof input.text === 'string' ? input.text : '';

@@ -968,7 +968,7 @@ export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new
 
 const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }> = [
   { label: 'Git and pull requests', match: (name) => name.startsWith('git_') || name === 'create_pull_request' },
-  { label: 'Browser preview (Playwright)', match: (name) => name.startsWith('browser_') },
+  { label: 'Test browser, for checking a page you are building', match: (name) => name.startsWith('browser_') },
   { label: 'Interactive PTY terminal (prompts, REPLs)', match: (name) => name.startsWith('terminal_') },
   { label: 'Project memory', match: (name) => /memor/.test(name) },
   { label: 'Saved tool output', match: (name) => name.endsWith('_artifact') },

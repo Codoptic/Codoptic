@@ -1,3 +1,5 @@
+import { readBrowserSettings } from '@/lib/browser-bridge/install';
+import { isMacControlOn } from '@/lib/mac-control/helper';
 import { restoreProposals, savedProposals } from '../savedProposals';
 import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import { safeReadTextFile } from '../repoMap';
@@ -490,7 +492,10 @@ async function runCode(
   };
   const mcpNames = runMcp.manager.toolSpecs().map((spec) => spec.name);
   const preloaded = preloadedMcpNames(mcpNames);
-  ctx.loadedTools = new Set([...(ctx.loadedTools ?? []), ...preloaded]);
+  // A browser or Mac apps the person set up are offered from the start: a model that has to guess such a tool guesses its inputs too.
+  const browsers = readBrowserSettings();
+  const own = [...(browsers.connected.length || browsers.safari ? ['user_browser'] : []), ...(isMacControlOn() ? ['computer'] : [])];
+  ctx.loadedTools = new Set([...(ctx.loadedTools ?? []), ...own, ...preloaded]);
   const systemPrompt = buildCodeSystemPrompt(
     request.projectName,
     instructionPaths(loadedInstructions),

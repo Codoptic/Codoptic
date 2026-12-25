@@ -154,10 +154,10 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   <span className="block text-ink-400">{item.reason}</span>
                 </span>
               </p>
-              <pre id={bodyId} role="region" aria-label="Full command or change" tabIndex={0} className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-ink-950 px-3 py-2 font-mono text-ink-100">
+              <pre id={bodyId} role="region" aria-label="Full command or change" tabIndex={0} className={`max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 px-3 py-2 text-ink-100 ${PLAIN_WORDS.has(item.tool) ? 'break-words font-sans text-sm' : 'break-all font-mono'}`}>
                 {item.target}
               </pre>
-              {item.cwd && <p className="break-all text-ink-400">In {item.cwd}</p>}
+              {item.cwd && !PLAIN_WORDS.has(item.tool) && <p className="break-all text-ink-400">In {item.cwd}</p>}
               {item.hiddenCharacters > 0 && (
                 <p role="note" className="text-warn">
                   {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.
@@ -225,6 +225,8 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
 }
 
 /** The question in words, for the actions people are asked about most. */
+/** Actions outside the project, asked in words: no command to show, and the project's folder says nothing. */
+const PLAIN_WORDS = new Set(['user_browser', 'computer']);
 const QUESTION: Record<string, string> = {
   run_command: 'Run this command?',
   edit_file: 'Change this file?',

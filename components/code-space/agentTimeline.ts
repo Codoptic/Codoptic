@@ -273,6 +273,18 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     case 'web_search':
       label = `Web search "${short(str(input.query) || (Array.isArray(input.queries) ? String(input.queries[0] ?? '') : ''), 60)}"`;
       break;
+    case 'user_browser': {
+      const action = str(input.action);
+      const said = { tabs: 'Listed browser tabs', open: `Opened ${short(str(input.url).replace(/^https?:\/\/(www\.)?/, ''), 60)}`, read: str(input.query) ? `Looked for "${short(str(input.query), 50)}" on the page` : 'Read the page', click: 'Click on the page', type: `Type "${short(str(input.text), 50)}"`, select: `Choose "${short(str(input.text), 50)}"`, press: `Press ${str(input.key)}`, scroll: 'Scrolled the page', screenshot: 'Took a picture of the page', close: 'Closed the tab' }[action];
+      label = said ?? 'Used the browser';
+      break;
+    }
+    case 'computer': {
+      const app = str(input.app) || 'an app';
+      const said = { apps: 'Listed Mac apps', open: `Opened ${app}`, read: `Read ${app}`, screenshot: `Took a picture of ${app}`, press: `Pressed a button in ${app}`, type: `Typed "${short(str(input.text), 50)}" in ${app}`, key: `Pressed ${str(input.key)} in ${app}`, menu: `Chose ${short(str(input.path), 60)} in ${app}`, scroll: `Scrolled in ${app}`, click: `Clicked in ${app}` }[str(input.action)];
+      label = said ?? `Used ${app}`;
+      break;
+    }
     default:
       label = call.name.replace(/_/g, ' ') + (path ? ` ${path}` : '');
   }

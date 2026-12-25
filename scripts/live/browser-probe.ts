@@ -112,7 +112,7 @@ async function main(): Promise<void> {
     const count = asked.length;
     check('reading asked nothing', count === 0);
     let out = await act({ action: 'type', ref: refIn(page, 'Name'), text: 'Søren 你好' });
-    check('types, and shows the effect', out.includes('Søren 你好') && asked.at(-1)!.includes('Type into "Name"') && asked.at(-1)!.includes('Søren'), out);
+    check('types, and shows the effect', out.includes('Søren 你好') && asked.at(-1)!.includes('Type into the textbox "Name"') && asked.at(-1)!.includes('Søren'), out);
     out = await act({ action: 'type', ref: refIn(page, 'Name'), text: 'Mia' });
     check('replaces what was there', out.includes('= "Mia"'), out);
     out = await act({ action: 'type', ref: refIn(page, 'Password'), text: 'x' });
@@ -168,7 +168,7 @@ async function main(): Promise<void> {
     check('waits for a page that says it is loading', page.includes('Ready now'), page);
     await go('/rows');
     out = await act({ action: 'click', ref: [...page.matchAll(/\[(e\d+)\] button "trash icon"/g)][1]?.[1] });
-    check('the question says which row an icon button is in', asked.at(-1)!.includes('Click "trash icon" button in "Invoice 1042"') && out.includes('- Invoice 1042'), `${asked.at(-1)}\n${page}\n${out}`);
+    check('the question says which row an icon button is in', asked.at(-1)!.includes('Click the button "trash icon" in "Invoice 1042"') && out.includes('- Invoice 1042'), `${asked.at(-1)}\n${page}\n${out}`);
     const questions = asked.length;
     out = await act({ action: 'select', ref: refIn(page, 'Pick'), text: 'A' });
     check('refuses select on a home-made dropdown before asking', out.includes('Click it') && asked.length === questions, out);
@@ -212,7 +212,7 @@ async function main(): Promise<void> {
     check('closes its tab', out.includes('Closed'), out);
     await restBrowsers();
   } finally {
-    child.kill();
+    child.kill('SIGKILL');
     site.close();
     await new Promise((resolve) => setTimeout(resolve, 600));
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });

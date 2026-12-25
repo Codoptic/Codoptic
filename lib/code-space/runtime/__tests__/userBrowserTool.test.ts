@@ -58,7 +58,7 @@ describe("the agent in the person's own browser", () => {
       const { id, result } = use({ action: 'click', ref: 'e1' });
       await vi.waitFor(() => expect(asks().length).toBeGreaterThan(before));
       expect(acted()).toHaveLength(i);
-      expect(JSON.stringify(asks().at(-1))).toMatch(/Click \\"Buy\\".*shop\.example/);
+      expect(JSON.stringify(asks().at(-1))).toMatch(/Click the button \\"Buy\\".*shop\.example/);
       expect(JSON.stringify(asks())).toContain('"everyTime":true');
       // As if the same call had been allowed for the whole run.
       const { input } = (asks().at(-1) as unknown as { payload: { input: Record<string, unknown> } }).payload;
@@ -91,8 +91,9 @@ describe("the agent in the person's own browser", () => {
     expect(acted()).toEqual([]);
   });
 
-  it('may only read in Ask mode, Plan mode and when it may only suggest', async () => {
-    for (const over of [{ permissionMode: 'ask' }, { permissionMode: 'plan' }, { autonomy: 'suggest_only' }] as Array<Partial<CodeAgentContext>>) {
+  it('may read, but not act, in Ask mode and Plan mode', async () => {
+    for (const over of [{ permissionMode: 'ask' }, { permissionMode: 'plan' }] as Array<Partial<CodeAgentContext>>) {
+      if (over.permissionMode === 'ask') expect((await use({ action: 'read' }, { ...over, autonomy: 'suggest_only' }).result).content).toContain('Buy');
       expect((await use({ action: 'click', ref: 'e1' }, over).result).isError).toBe(true);
     }
     expect(asks()).toEqual([]);

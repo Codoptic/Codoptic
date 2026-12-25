@@ -160,7 +160,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
       message: {
         ...base,
         headline: 'May the agent do this?',
-        body: `It wants to use ${call.name.replace(/_/g, ' ')}.`,
+        body: call.name === 'user_browser' ? 'It wants to do this in your browser, signed in as you.' : call.name === 'computer' ? 'It wants to do this on your Mac.' : `It wants to use ${call.name.replace(/_/g, ' ')}.`,
         detail: command,
         choices: [
           { label: 'Approve once', say: 'APPROVE', tone: 'go' },
