@@ -29,7 +29,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
       settled = true;
       resolve(result);
     };
-    void (async () => {
+    (async () => {
       const [{ AgentRuntime }, { AgentRuntimeRequestSchema }, { trackRun, untrackRun }, { clampAutonomy }, { runTimeMs }] = await Promise.all([
         import('@/lib/code-space/runtime/agentRuntime'),
         import('@/lib/code-space/runtime/run/schemas'),
@@ -66,6 +66,9 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         if (runId) untrackRun(runId);
         settle({ ok: false, error: 'The run ended before it started.' });
       }
-    })();
+    })().catch((error: unknown) => {
+      // Setup can fail before the run's own try (a refused request, a module that will not load): the caller still gets an answer.
+      settle({ ok: false, error: redactSecretText(error instanceof Error ? error.message : 'The run could not be started.').slice(0, MESSAGE_CHARS) });
+    });
   });
 }

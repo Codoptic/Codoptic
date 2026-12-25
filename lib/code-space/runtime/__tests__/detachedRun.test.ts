@@ -48,4 +48,9 @@ describe('startDetachedRun', () => {
     const started = await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Add a test', mode: 'ask' });
     expect(started).toEqual({ ok: false, error: 'The model key is missing.' });
   });
+
+  it('answers when the request itself is refused, instead of leaving the caller waiting', async () => {
+    const started = await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Add a test', mode: 'nonsense' as 'ask' });
+    expect(started.ok).toBe(false);
+  });
 });
