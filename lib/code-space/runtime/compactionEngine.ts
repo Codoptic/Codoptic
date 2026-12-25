@@ -13,20 +13,18 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targ
   // Every tool turn but the newest keepRecent may be wiped, oldest first.
   const toolTurns = next.map((message, index) => (message.role === 'tool' && message.toolResults ? index : -1)).filter((index) => index >= 0);
   const wipeable = toolTurns.slice(0, Math.max(0, toolTurns.length - keepRecent));
-  const calls = new Map<string, { name: string; key: string; path?: string }>();
+  const calls = new Map<string, { name: string; key: string; input: Record<string, unknown>; path?: string }>();
   for (const message of next)
     for (const call of message.toolCalls ?? []) {
       const input = (call.input ?? {}) as Record<string, unknown>;
-      calls.set(call.id, { name: call.name, key: `${call.name}:${JSON.stringify(input)}`, path: typeof input.path === 'string' ? input.path : undefined });
+      calls.set(call.id, { name: call.name, key: `${call.name}:${JSON.stringify(input)}`, input, path: typeof input.path === 'string' ? input.path : undefined });
     }
   const wipe = (result: { content: string; toolCallId: string }) => {
-    const call = calls.get(result.toolCallId);
-    const again = call?.path && call.name === 'read_file' ? `read_file ${call.path} again` : 'read_artifact/read_file';
     const saved = result.content.length;
-    result.content = `${result.content.slice(0, 120)}\n[prior tool result wiped; re-fetch via ${again}]`;
+    result.content = wipedStub(result.content, calls.get(result.toolCallId));
     return saved - result.content.length;
   };
-  const candidates = wipeable.flatMap((index) => next[index]!.toolResults!.filter((result) => !result.isError && result.content.length > 160));
+  const candidates = wipeable.flatMap((index) => next[index]!.toolResults!.filter((result) => !result.isError && result.content.length > 160 && !result.content.includes(WIPED_MARK)));
   // Without a target, every wipeable result goes (the thread store's use).
   if (targetTokens === undefined) {
     for (const result of candidates) wipe(result);
@@ -50,9 +48,28 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targ
   // exports from files no longer in view (re-bench sys10).
   for (const result of candidates) {
     if (excess <= 0) break;
-    if (!result.content.includes('\n[prior tool result wiped;')) excess -= wipe(result);
+    if (!result.content.includes(WIPED_MARK)) excess -= wipe(result);
   }
   return next;
+}
+
+/** The marker a wiped result carries: kept first, so a wiped result is never wiped twice. */
+export const WIPED_MARK = '\n[prior tool result wiped';
+
+/**
+ * What a wiped result leaves in the thread: its first line and the exact way to get the whole of it back (the stored
+ * artifact when the result named one, else the same read_file call). A result that cannot be fetched again says so, so
+ * the model does not spend a turn looking for it.
+ */
+function wipedStub(content: string, call: { name: string; input: Record<string, unknown> } | undefined): string {
+  const head = content.slice(0, 120);
+  const artifact = /artifact:[A-Za-z0-9_.:-]+/.exec(content)?.[0];
+  const what = call ? `${call.name}${typeof call.input.path === 'string' ? ` ${call.input.path}` : ''}` : 'tool result';
+  let how: string;
+  if (artifact) how = `read_artifact id=${artifact}`;
+  else if (call?.name === 'read_file') how = `read_file ${JSON.stringify(call.input)}`;
+  else how = 'nothing stored, so run the call again only if you need its output';
+  return `${head}\n[prior tool result wiped: ${what}, ${content.length} characters. Get it back exactly with ${how}.]`;
 }
 
 function clip(text: string, max: number): string {
