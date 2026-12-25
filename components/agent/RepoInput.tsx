@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, ChevronRight, Download, EyeOff, File, Folder, FolderOpen, GitBranch, RefreshCw, ScanSearch, X } from 'lucide-react';
-import { Button, IconButton, Segmented } from '@/components/ui';
+import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { readUiPreference, writeUiPreference } from '@/lib/state/uiPreferences';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
 
@@ -514,8 +514,8 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
       )}
 
       <div className="grid gap-3">
-        <Choice checked={maxMode} onChange={onMaxModeChange} label="Read every relevant file" hint="Slower. Without it, reading stops at a set number of files." />
-        <Choice checked={instructionMode} onChange={onInstructionModeChange} label="Also write a guide" hint="A written explanation of the system beside the diagram." />
+        <Switch checked={maxMode} onChange={onMaxModeChange} label="Read every relevant file" hint="Slower. Without it, reading stops at a set number of files." />
+        <Switch checked={instructionMode} onChange={onInstructionModeChange} label="Also write a guide" hint="A written explanation of the system beside the diagram." />
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -548,15 +548,3 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
 }
 
 const INPUT = 'h-9 w-full min-w-0 rounded-md border border-ink-700 bg-ink-950 px-3 font-mono text-[13px] text-ink-100 placeholder:text-ink-500';
-
-function Choice({ checked, onChange, label, hint }: { checked: boolean; onChange: (next: boolean) => void; label: string; hint: string }) {
-  return (
-    <label className="flex cursor-pointer items-start gap-3">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5" />
-      <span>
-        <span className="block font-medium text-ink-100">{label}</span>
-        <span className="block text-[13px] text-ink-400">{hint}</span>
-      </span>
-    </label>
-  );
-}

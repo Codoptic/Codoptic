@@ -28,11 +28,11 @@ export function ModelRow() {
   const blocked = status === 'needs-key' || status === 'unreachable';
 
   return (
-    <div className="rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-[13px]" role="group" aria-label="Model for this run">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+    <div className="border-y border-ink-700 py-2 text-[13px]" role="group" aria-label="Model for this run">
+      <div className="flex min-w-0 items-center gap-x-2">
         <span className="shrink-0 text-ink-400">Model</span>
-        <span className="min-w-[9rem] flex-1 truncate text-ink-100">
-          {info.label} · <span className="font-mono">{model}</span>
+        <span className="min-w-0 flex-1 truncate text-ink-100">
+          {info.label}<span className="text-ink-400">, </span>{model}
         </span>
         <span className={`shrink-0 ${TONE[status]}`}>{STATUS_WORDS[status]}</span>
         <Tooltip text="Change model in Settings">

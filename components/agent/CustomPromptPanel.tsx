@@ -540,7 +540,7 @@ export function CustomPromptPanel({
 
         {/* ---- Step 1: prompt ---- */}
         {step === 'prompt' && (
-          <section className="space-y-4 rounded-xl border border-accent/15 bg-ink-850 p-4">
+          <section className="space-y-4">
             <label className="block text-[13px] text-ink-300" htmlFor="idea-prompt">
               What should the diagram show?
             </label>
@@ -644,7 +644,7 @@ export function CustomPromptPanel({
               );
             })}
 
-            <div className="space-y-3 rounded-xl border border-accent/15 bg-ink-850 p-4">
+            <div className="space-y-3">
               {/* Motivation vs Logic: Instruction Mode is a workflow preference layered on top of the diagram shape, so it is its own switch and sends an explicit flag to the agent. */}
               <label className="flex cursor-pointer items-start gap-3">
                 <input

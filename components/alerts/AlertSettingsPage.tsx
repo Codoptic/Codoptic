@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { AlertEvent, AlertSettings, AlertSettingsView } from '@/lib/alerts/settings';
-import { Button, Field, field } from '@/components/runs/ui';
+import { Send, Shuffle } from 'lucide-react';
+import { Button, Field, Switch, field } from '@/components/ui';
 import { PERMISSION_EVENT } from './AlertListener';
 
 type View = AlertSettingsView & { problem: string | null };
@@ -27,22 +28,9 @@ async function call(url: string, init?: RequestInit): Promise<{ ok: true; value:
   }
 }
 
-function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (next: boolean) => void }) {
-  const id = useId();
-  return (
-    <div className="flex gap-3">
-      <input id={id} type="checkbox" checked={checked} aria-describedby={hint ? `${id}-hint` : undefined} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--rl-accent)]" />
-      <div>
-        <label htmlFor={id} className="text-[13px]">{label}</label>
-        {hint && <p id={`${id}-hint`} className="text-[13px] text-[var(--rl-muted)]">{hint}</p>}
-      </div>
-    </div>
-  );
-}
-
 function Say({ result }: { result: Result | null }) {
   return (
-    <p role="status" className="min-h-5 text-[13px]" style={{ color: result && !result.ok ? 'var(--rl-edit)' : 'var(--rl-muted)' }}>
+    <p role="status" className={`min-h-5 text-[13px] ${result && !result.ok ? 'text-danger' : 'text-ink-400'}`}>
       {result?.text}
     </p>
   );
@@ -78,7 +66,7 @@ export function AlertSettingsPage() {
   }, []);
 
   if (!view || !draft) {
-    return <div className="p-6 text-[13px] text-[var(--rl-text)]">{result ? <Say result={result} /> : 'Loading…'}</div>;
+    return <div className="p-6 text-[13px] text-ink-100">{result ? <Say result={result} /> : 'Loading…'}</div>;
   }
 
   const changed = password !== '' || token !== '' || JSON.stringify(draft) !== JSON.stringify(view.settings);
@@ -114,26 +102,22 @@ export function AlertSettingsPage() {
   // Called as plain functions, not as components, so typing in a field does not remount it.
   const events = (channel: Channel) => (
     <fieldset className="space-y-2">
-      <legend className="mb-2 text-[13px] text-[var(--rl-muted)]">Tell me when</legend>
+      <legend className="mb-2 text-[13px] text-ink-400">Tell me when</legend>
       {EVENTS.map(({ id, label }) => (
-        <Check key={id} label={label} checked={draft[channel].events[id]} onChange={(on) => edit(channel, { events: { ...draft[channel].events, [id]: on } })} />
+        <Switch key={id} label={label} checked={draft[channel].events[id]} onChange={(on) => edit(channel, { events: { ...draft[channel].events, [id]: on } })} />
       ))}
     </fieldset>
   );
   const section = (channel: Channel, title: string, about: string, children: ReactNode) => (
-    <section aria-label={title} className="space-y-4 border-t border-[var(--rl-rule)] pt-6">
-      <div>
-        <h2 className="text-[15px] font-semibold">{title}</h2>
-        <p className="text-[13px] text-[var(--rl-muted)]">{about}</p>
-      </div>
-      <Check label={`Send alerts ${channel === 'mac' ? 'on this Mac' : channel === 'email' ? 'by email' : 'through ntfy'}`} checked={draft[channel].enabled} onChange={(enabled) => edit(channel, { enabled })} />
+    <section aria-label={title} className="space-y-5 border-t border-ink-700 pt-5 first:border-0 first:pt-0">
+      <Switch label={title} hint={about} checked={draft[channel].enabled} onChange={(enabled) => edit(channel, { enabled })} />
       {draft[channel].enabled && (
-        <div className="space-y-4 pl-7">
+        <div className="space-y-5">
           {children}
           {events(channel)}
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={busy || changed} onClick={() => void test(channel)}>Send a test</Button>
-            {changed && <span className="text-[13px] text-[var(--rl-muted)]">Save first, then test.</span>}
+            <Button icon={Send} disabled={busy || changed} onClick={() => void test(channel)}>Send a test</Button>
+            {changed && <span className="text-[13px] text-ink-400">Save first, then test.</span>}
             <Say result={tests[channel] ?? null} />
           </div>
         </div>
@@ -142,20 +126,16 @@ export function AlertSettingsPage() {
   );
 
   return (
-    <div className="h-full overflow-y-auto bg-[var(--rl-ground)] text-[var(--rl-text)]">
+    <div className="text-ink-100">
       <form
-        className="mx-auto w-full max-w-2xl space-y-8 px-4 py-6"
+        className="space-y-8"
         onSubmit={(event) => {
           event.preventDefault();
           void save();
         }}
       >
-        <header>
-          <h1 className="text-[22px] font-semibold">Settings</h1>
-          <p className="text-[13px] text-[var(--rl-muted)]">How your runs reach you when you are not looking at them.</p>
-        </header>
 
-        {view.problem && <p role="alert" className="rounded-md border border-[var(--rl-edit)] px-3 py-2 text-[13px]">{view.problem}</p>}
+        {view.problem && <p role="alert" className="rounded-md border border-warn px-3 py-2 text-[13px]">{view.problem}</p>}
 
         {section('mac', 'This Mac', 'A notification, and a mark on the Codoptic tab. Shows the project and task name.', null)}
 
@@ -167,13 +147,13 @@ export function AlertSettingsPage() {
             <Field label="Send alerts to">
               <input type="email" required autoComplete="email" className={field} value={draft.email.to} onChange={(event) => edit('email', { to: event.target.value })} />
             </Field>
-            <Check
+            <Switch
               label="Let me answer by replying"
               hint="Each alert has links that open a reply with the answer already written, or write your own words: an answer, an instruction, or what to do next after a run finishes. A reply can approve anything a run asks for, including risky commands, so anyone who can use your mailbox could too. Each reply works once, for one request, within 24 hours."
               checked={draft.email.replies}
               onChange={(replies) => edit('email', { replies })}
             />
-            <Check
+            <Switch
               label="Send from a different mailbox"
               hint={view.serverMailbox ? `Off: alerts are sent from ${view.serverMailbox.user}, set in .env.local.` : 'No mailbox is set in .env.local, so enter one here.'}
               checked={ownServer}
@@ -207,10 +187,10 @@ export function AlertSettingsPage() {
               <input required className={field} value={draft.ntfy.topic} onChange={(event) => edit('ntfy', { topic: event.target.value })} />
             </Field>
             <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={() => edit('ntfy', { topic: newTopic() })}>Make a private topic</Button>
-              <span className="text-[13px] text-[var(--rl-muted)]">Anyone who knows the topic can read it, and answer for you.</span>
+              <Button icon={Shuffle} onClick={() => edit('ntfy', { topic: newTopic() })}>Make a private topic</Button>
+              <span className="text-[13px] text-ink-400">Anyone who knows the topic can read it, and answer for you.</span>
             </div>
-            <Check
+            <Switch
               label="Let me answer from the phone"
               hint="Buttons approve, decline, stop or pick an answer, including for risky commands. Tap a message to write your own words. Each answer works once, within 24 hours."
               checked={draft.ntfy.replies}
@@ -225,8 +205,8 @@ export function AlertSettingsPage() {
           </>,
         )}
 
-        <section aria-label="Timing" className="space-y-4 border-t border-[var(--rl-rule)] pt-6">
-          <h2 className="text-[15px] font-semibold">Timing</h2>
+        <section aria-label="Timing" className="space-y-5 border-t border-ink-700 pt-5 first:border-0 first:pt-0">
+          <h3 className="text-[15px] font-semibold">Timing</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Wait before email and ntfy (seconds)">
               <input type="number" min={0} max={3600} required className={field} value={draft.delaySeconds} onChange={(event) => setDraft({ ...draft, delaySeconds: Number(event.target.value) })} />
@@ -237,10 +217,12 @@ export function AlertSettingsPage() {
           </div>
         </section>
 
-        <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-[var(--rl-rule)] bg-[var(--rl-ground)] py-4">
-          <Button type="submit" primary disabled={busy || !changed}>Save</Button>
-          <Say result={result} />
-        </div>
+        {(changed || result) && (
+          <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-ink-700 bg-ink-850 px-1 py-3">
+            <Button type="submit" tone="go" filled disabled={busy || !changed}>Save</Button>
+            <Say result={result} />
+          </div>
+        )}
       </form>
     </div>
   );

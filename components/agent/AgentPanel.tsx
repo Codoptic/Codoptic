@@ -188,7 +188,7 @@ export function AgentPanel() {
           }}
         />
 
-        <details className="group rounded-xl border border-accent/15 bg-ink-850 p-4">
+        <details className="group border-t border-ink-700 pt-4">
           <summary className="ui-target flex min-h-9 cursor-pointer list-none items-center justify-between text-sm text-ink-200">
             More options
             <span className="text-[13px] text-ink-400 group-open:hidden">{kind} · {focus ? 'focus set' : 'no focus'}</span>

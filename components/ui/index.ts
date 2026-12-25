@@ -4,3 +4,4 @@ export { Field, field } from './Field';
 export { Menu, type MenuItem } from './Menu';
 export { Segmented } from './Segmented';
 export { Tooltip } from './Tooltip';
+export { Switch } from './Switch';

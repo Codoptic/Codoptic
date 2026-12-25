@@ -30,12 +30,9 @@ export function HealthPanel() {
   }
 
   return (
-    <section aria-labelledby="health-heading" className="flex flex-col gap-4">
+    <section aria-label="Health checks" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="health-heading" className="text-base font-semibold text-ink-100">
-            Health checks
-          </h2>
           <p role="status" aria-live="polite" className="text-sm text-ink-400">
             {running ? 'Checking. Model providers are sent one short request each.' : summary(report)}
           </p>

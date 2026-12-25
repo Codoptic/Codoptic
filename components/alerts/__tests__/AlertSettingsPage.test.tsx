@@ -45,7 +45,7 @@ const type = (input: HTMLInputElement, value: string) =>
   });
 
 it('turns email on, saves it, and only then offers a test', async () => {
-  await click(labelled('Send alerts by email'));
+  await click(labelled('Email'));
   await type(labelled('Send alerts to'), 'me@x.test');
   expect(labelled('Let me answer by replying').checked).toBe(true);
   const email = container.querySelector('section[aria-label="Email"]')!;
@@ -59,7 +59,7 @@ it('turns email on, saves it, and only then offers a test', async () => {
 });
 
 it('makes a topic nobody can guess', async () => {
-  await click(labelled('Send alerts through ntfy'));
+  await click(labelled('Phone, through ntfy'));
   await click(button('Make a private topic'));
   expect(labelled('Topic').value).toMatch(/^codoptic-[0-9a-f]{24}$/);
 });
