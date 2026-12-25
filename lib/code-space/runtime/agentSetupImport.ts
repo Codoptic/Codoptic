@@ -9,7 +9,8 @@ import { PROJECT_AGENT_DIR, parseAgentFile } from './customAgents';
 import { COMMAND_NAME_PATTERN, MAX_COMMANDS_PER_ORIGIN, PROJECT_COMMAND_DIR, parseCommandFile } from './customCommands';
 import { parseMcpConfig } from './mcp/configFile';
 import { MCP_SERVER_NAME_PATTERN } from './mcpApproval';
-import { MAX_SKILLS_PER_ORIGIN, PROJECT_SKILL_DIR, readSkillFileBounded } from './skillLoader';
+import { MAX_SKILLS_PER_ORIGIN, MAX_SKILL_FOLDER_ENTRIES, PROJECT_SKILL_DIR, readSkillFileBounded } from './skillLoader';
+import { isSecretFilePath } from './repoMap';
 import { SKILL_NAME_PATTERN, indexDescription, parseSkillDocument } from './skillFormat';
 
 /**
@@ -58,6 +59,8 @@ interface ScannedItem {
   candidate: ImportCandidate;
   /** Text to write for a skill, agent or command. Never sent to the browser. */
   content?: string;
+  /** A skill's other text files, copied beside its SKILL.md. Never sent to the browser. */
+  extraFiles?: Array<{ name: string; content: string }>;
   /** The MCP entry to write, with every value blanked. Never sent to the browser. */
   mcpEntry?: Record<string, unknown>;
 }
@@ -341,6 +344,69 @@ async function readMcpObject(file: string): Promise<{ ok: true; doc: Record<stri
   return { ok: true, doc, servers: doc.mcpServers };
 }
 
+/** Other text files a skill may carry. The loader reads a skill folder only when it is flat, so subfolders are not copied. */
+const MAX_EXTRA_SKILL_BYTES = 256 * 1024;
+const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/**
+ * The other files in a skill folder that are copied with it: flat, plain text, within the loader's entry limit and a total
+ * size limit. Symlinks, hard links, hidden files, secret-looking names and binary files are not copied, and each is named in
+ * the notes. Nothing is made executable (the copy is written without an execute bit).
+ */
+async function scanSkillExtras(folder: string, skillName: string): Promise<{ files: Array<{ name: string; content: string }>; notes: string[] }> {
+  const files: Array<{ name: string; content: string }> = [];
+  const skipped: string[] = [];
+  let subfolders = 0;
+  let bytes = 0;
+  for (const entry of await readdirSorted(folder)) {
+    if (entry.name === 'SKILL.md') continue;
+    const full = path.join(folder, entry.name);
+    const stat = await fs.lstat(full).catch(() => null);
+    if (!stat) continue;
+    if (stat.isDirectory()) {
+      subfolders += 1;
+      continue;
+    }
+    if (isSecretFilePath(`${skillName}/${entry.name}`)) {
+      skipped.push(`${entry.name} (looks like a secret, so it is refused)`);
+      continue;
+    }
+    if (!SAFE_FILE_NAME.test(entry.name) || entry.name.startsWith('.')) {
+      skipped.push(`${entry.name} (not a plain file name)`);
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      skipped.push(`${entry.name} (a symlink, not followed)`);
+      continue;
+    }
+    if (!stat.isFile() || stat.nlink > 1) {
+      skipped.push(`${entry.name} (not a plain file)`);
+      continue;
+    }
+    if (files.length >= MAX_SKILL_FOLDER_ENTRIES - 1) {
+      skipped.push(`${entry.name} (over the ${MAX_SKILL_FOLDER_ENTRIES - 1}-file limit)`);
+      continue;
+    }
+    const read = await readSkillFileBounded(full);
+    if (!read.ok) {
+      skipped.push(`${entry.name} (${read.reason})`);
+      continue;
+    }
+    const size = Buffer.byteLength(read.text, 'utf8');
+    if (bytes + size > MAX_EXTRA_SKILL_BYTES) {
+      skipped.push(`${entry.name} (over the ${MAX_EXTRA_SKILL_BYTES / 1024} KB total limit)`);
+      continue;
+    }
+    bytes += size;
+    files.push({ name: entry.name, content: read.text });
+  }
+  const notes: string[] = [];
+  if (files.length) notes.push(`Also copied: ${files.map((file) => file.name).join(', ')}, as plain text and not executable.`);
+  if (subfolders) notes.push(`${subfolders} subfolder${subfolders === 1 ? ' is' : 's are'} not copied: Codoptic loads a skill only when its folder is flat.`);
+  if (skipped.length) notes.push(`Not copied: ${skipped.join('; ')}.`);
+  return { files, notes };
+}
+
 async function scanSkillFolder(dir: string, display: string, scope: ImportScope, tool: SourceTool, targets: Targets, findings: string[], items: ScannedItem[]) {
   const kind = await entryKind(dir);
   if (kind === 'missing') return;
@@ -362,8 +428,7 @@ async function scanSkillFolder(dir: string, display: string, scope: ImportScope,
     }
     taken += 1;
     const folder = path.join(dir, entry.name);
-    const otherFiles = (await readdirSorted(folder)).length - 1;
-    const notes = otherFiles > 0 ? [`Only SKILL.md is copied. The ${otherFiles} other file${otherFiles === 1 ? '' : 's'} in this skill folder ${otherFiles === 1 ? 'is' : 'are'} not.`] : [];
+    const extra = await scanSkillExtras(folder, entry.name);
     const fail = async (problem: string) => {
       items.push({ candidate: makeCandidate({ scope, kind: 'skill', name: entry.name, sourceTool: tool, sourcePath, problem }, await skillExists(targets, entry.name)) });
     };
@@ -386,14 +451,125 @@ async function scanSkillFolder(dir: string, display: string, scope: ImportScope,
       continue;
     }
     items.push({
-      candidate: makeCandidate({ scope, kind: 'skill', name: entry.name, sourceTool: tool, sourcePath, description: indexDescription(parsed.description), notes }, await skillExists(targets, entry.name)),
+      candidate: makeCandidate({ scope, kind: 'skill', name: entry.name, sourceTool: tool, sourcePath, description: indexDescription(parsed.description), notes: extra.notes }, await skillExists(targets, entry.name)),
       content: read.text,
+      extraFiles: extra.files,
     });
   }
 }
 
 async function skillExists(targets: Targets, name: string): Promise<boolean> {
   return (await entryKind(path.join(targets.skills, name))) !== 'missing';
+}
+
+/**
+ * Claude Code's tool names and the Codoptic tools that do the same job. A name with a limit, such as Bash(git:*), has no
+ * equivalent here: Codoptic cannot keep the limit, so the tool is left out rather than granted whole.
+ */
+const CLAUDE_TOOL_EQUIVALENTS = new Map<string, string[]>([
+  ['Read', ['read_file']],
+  ['Grep', ['search_text']],
+  ['Glob', ['glob']],
+  ['LS', ['list_files']],
+  ['Edit', ['edit_file']],
+  ['MultiEdit', ['edit_file']],
+  ['Write', ['create_files']],
+  ['Bash', ['run_command']],
+  ['WebSearch', ['web_search']],
+  ['WebFetch', ['fetch_url']],
+  ['TodoWrite', ['todo_write']],
+]);
+const CODOPTIC_WRITE_TOOLS = new Set(['edit_file', 'create_files', 'run_command']);
+/** Claude Code's model aliases. Codoptic has no such names, so the helper uses the run's own model instead. */
+const CLAUDE_MODEL_ALIASES = new Set(['sonnet', 'opus', 'haiku', 'inherit']);
+
+function unquoteValue(value: string): string {
+  const quote = value[0];
+  return (quote === '"' || quote === "'") && value.length >= 2 && value.endsWith(quote) ? value.slice(1, -1) : value;
+}
+
+/** Splits a tools value on commas that are not inside a limit such as Bash(git:*, npm:*). */
+function splitToolNames(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      parts.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts.map((part) => unquoteValue(part.trim())).filter(Boolean);
+}
+
+/**
+ * Rewrites a Claude Code agent's frontmatter so Codoptic can read it: its tools become Codoptic tool names (or none), and a
+ * Claude model alias is dropped. An agent is never given more than its tools allowed: a tool with no equivalent is left out and
+ * named in the notes, and an agent with no equivalent at all gets no tools. Files without a tools list are returned unchanged.
+ */
+export function convertClaudeAgentFile(text: string): { text: string; notes: string[] } {
+  const normalised = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (!normalised.startsWith('---\n')) return { text, notes: [] };
+  const lines = normalised.split('\n');
+  const close = lines.indexOf('---', 1);
+  if (close < 0) return { text, notes: [] };
+  const out: string[] = [lines[0] as string];
+  const notes: string[] = [];
+  let rewritten = false;
+  for (let index = 1; index < close; index += 1) {
+    const line = lines[index] ?? '';
+    const tools = /^tools:\s*(.*)$/.exec(line);
+    if (tools) {
+      // Either inline ("tools: Read, Grep" or "[Read, Grep]") or a block list of "  - Read" lines below it.
+      let names: string[];
+      const inline = (tools[1] ?? '').trim();
+      if (inline) {
+        names = splitToolNames(inline.replace(/^\[/, '').replace(/\]$/, ''));
+      } else {
+        names = [];
+        while (index + 1 < close) {
+          const item = /^\s+-\s*(.*)$/.exec(lines[index + 1] ?? '');
+          if (!item) break;
+          names.push(unquoteValue((item[1] ?? '').trim()));
+          index += 1;
+        }
+      }
+      const mapped: string[] = [];
+      const pairs: string[] = [];
+      const left: string[] = [];
+      for (const name of names) {
+        const equivalents = /^[A-Za-z]+$/.test(name) ? CLAUDE_TOOL_EQUIVALENTS.get(name) : undefined;
+        if (!equivalents) {
+          left.push(name);
+          continue;
+        }
+        pairs.push(`${name} to ${equivalents.join(', ')}`);
+        for (const equivalent of equivalents) if (!mapped.includes(equivalent)) mapped.push(equivalent);
+      }
+      out.push(`tools: ${mapped.length ? mapped.join(', ') : 'none'}`);
+      rewritten = true;
+      if (pairs.length) notes.push(`Tools mapped to Codoptic: ${pairs.join('; ')}.`);
+      if (left.length) notes.push(`Left out, with no Codoptic equivalent: ${left.join(', ')}.`);
+      if (!mapped.length) notes.push('None of its tools has a Codoptic equivalent, so it is imported with no tools: it can only report back. Give it tools by hand if it needs them.');
+      else if (!mapped.some((tool) => CODOPTIC_WRITE_TOOLS.has(tool))) notes.push('Imported read-only.');
+      else notes.push('It can change files only in its own worktree, and its changes come back on a branch.');
+      continue;
+    }
+    const model = /^model:\s*(.*)$/.exec(line);
+    if (model && CLAUDE_MODEL_ALIASES.has(unquoteValue((model[1] ?? '').trim()))) {
+      notes.push(`Model "${unquoteValue((model[1] ?? '').trim())}" is a Claude model name, so the helper uses the run's model.`);
+      continue;
+    }
+    out.push(line);
+  }
+  if (!rewritten && notes.length === 0) return { text, notes };
+  out.push(...lines.slice(close));
+  return { text: out.join('\n'), notes };
 }
 
 async function scanMarkdownFolder(
@@ -438,14 +614,16 @@ async function scanMarkdownFolder(
       fail(read.reason);
       continue;
     }
-    const parsed = kind === 'agent' ? parseAgentFile(read.text) : parseCommandFile(read.text);
+    // A Claude Code agent names its tools in its own words (Read, Bash(git:*)); they are mapped before the file is read.
+    const converted = kind === 'agent' ? convertClaudeAgentFile(read.text) : { text: read.text, notes: [] as string[] };
+    const parsed = kind === 'agent' ? parseAgentFile(converted.text) : parseCommandFile(read.text);
     if (!parsed.ok) {
       fail(kind === 'agent' ? `Codoptic cannot read this agent file: ${parsed.reason}` : parsed.reason);
       continue;
     }
     items.push({
-      candidate: makeCandidate({ scope, kind, name, sourceTool: tool, sourcePath, description: parsed.description }, exists),
-      content: read.text,
+      candidate: makeCandidate({ scope, kind, name, sourceTool: tool, sourcePath, description: parsed.description, notes: converted.notes }, exists),
+      content: converted.text,
     });
   }
 }
@@ -590,15 +768,22 @@ async function importOne(item: ScannedItem, replace: boolean, root: string, home
   if (!(await parentIsSafe(destination))) return { ...base, status: 'skipped', reason: 'a Codoptic folder is a symlink or not a folder; refused' };
 
   const scrubbed = scrubSecrets(item.content ?? '');
+  const extras = (item.extraFiles ?? []).map((file) => ({ name: file.name, ...scrubSecrets(file.content) }));
+  const removed = scrubbed.removed + extras.reduce((sum, file) => sum + file.removed, 0);
   const notes = [...c.notes];
-  if (scrubbed.removed > 0) notes.push(`${scrubbed.removed} secret-looking value${scrubbed.removed === 1 ? ' was' : 's were'} removed from the copy. Check the file before you use it.`);
+  if (removed > 0) notes.push(`${removed} secret-looking value${removed === 1 ? ' was' : 's were'} removed from the copy. Check the file before you use it.`);
   let backup: string | undefined;
   if (existing !== 'missing') {
     backup = path.join(backupDir, isSkill ? 'skills' : c.kind === 'agent' ? 'agents' : 'commands', isSkill ? c.name : `${c.name}.md`);
     await moveToBackup(destination, backup);
   }
-  if (isSkill) await writeFileAtomic(path.join(destination, 'SKILL.md'), scrubbed.text);
-  else await writeFileAtomic(destination, scrubbed.text);
+  if (isSkill) {
+    await writeFileAtomic(path.join(destination, 'SKILL.md'), scrubbed.text);
+    // 0o644: plain files, never executable, whatever the source file's mode was.
+    for (const file of extras) await writeFileAtomic(path.join(destination, file.name), file.text, 0o644);
+  } else {
+    await writeFileAtomic(destination, scrubbed.text);
+  }
   return { ...base, notes, status: existing === 'missing' ? 'imported' : 'replaced', ...(backup ? { backup } : {}) };
 }
 

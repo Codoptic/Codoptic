@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { WriterSlots } from './writerSchedule';
-import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
+import type { ChatMessage, ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
 import { ROLE_DEFINITIONS, SUBAGENT_ROLES, parseSubagentRole, roleDefinition, type SubagentRole } from './subagentRoles';
@@ -43,6 +43,8 @@ import { PermissionManager } from './permissionManager';
 import { TerminalRunner } from './terminalRunner';
 import { readOnlyShellAvailable } from './sandboxRuntime';
 import { ToolBudget, isReadOnlyTool } from './toolBudget';
+import { safeReadTextFile } from './repoMap';
+import { hashContent } from './patchReview';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
 import { addWorktree, handOffWorktree, removeWorktree } from './worktreeManager';
@@ -94,6 +96,13 @@ export interface SubagentSpawnRequest {
   reference?: string;
   /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
   signal?: AbortSignal;
+  /**
+   * The id of a finished helper of this run to go on with (spawn_subagent continue). Only task, maxToolCalls and signal apply:
+   * its role, tools, files and write access are fixed when it started and are never widened here.
+   */
+  continueFrom?: string;
+  /** Who asks: a helper's id, or undefined for the main agent. Only the owner of a helper may continue it. */
+  callerId?: string;
 }
 
 export interface SubagentResult {
@@ -109,6 +118,8 @@ export interface SubagentResult {
   /** An isolated helper's work: the branch that holds it and the files it changed. */
   branch?: string;
   changedFiles?: string[];
+  /** The helper's id in this run, when its conversation was kept: continue it with spawn_subagent {continue: id}. */
+  helperId?: string;
 }
 
 const AUTONOMY_RANK: Record<string, number> = {
@@ -253,6 +264,91 @@ export const MAX_WRITERS_PER_RUN = 60;
 /** Turns a writer may spend reading before the files it owns must exist. */
 export const WRITER_TURNS_BEFORE_WRITING = 3;
 
+/**
+ * Finished helpers whose conversation is kept, so the main agent can go on with one (spawn_subagent continue). Kept in memory
+ * for this run only. Past either bound the oldest go first, and a dropped one is named as dropped when asked for.
+ */
+export const MAX_RETAINED_HELPERS = 8;
+export const MAX_RETAINED_CHARS = 1_500_000;
+
+/** The owner of helpers the main agent started. A helper cannot start one (it has no spawn tool), so only this owner continues them. */
+const MAIN_OWNER = 'main';
+
+/** A helper between runs: what it may do (fixed when it started), what it has read, and its conversation. */
+interface RetainedHelper {
+  id: string;
+  role: SubagentRole;
+  owner: string;
+  readOnly: boolean;
+  ownedFiles?: string[];
+  tools: ToolSpec[];
+  root: string;
+  ownership?: SubagentSpawnRequest['ownership'];
+  autonomy: AutonomyLevel;
+  writeAllowlist?: string[];
+  verdictEvidence?: SubagentSpawnRequest['verdictEvidence'];
+  model: string;
+  maxToolCalls: number;
+  maxTurns?: number;
+  /** Shared with each run's context, so a continued helper still knows what it read and from which text. */
+  readFiles: Set<string>;
+  readHashes: Map<string, string>;
+  thread: ChatMessage[];
+  /** Characters the saved thread takes, measured when it was saved. */
+  size: number;
+  /** Running now, or being continued: it cannot be continued again until this clears. */
+  busy: boolean;
+}
+
+interface HelperRunOptions {
+  task: string;
+  /** A new helper's system prompt and the material it starts with; a continued helper keeps its own. */
+  system?: string;
+  reference?: string;
+  continued: boolean;
+  isolation?: { id: string; path: string } | null;
+  maxToolCalls: number;
+  signal?: AbortSignal;
+  /** For a continued helper: what changed on disk among the files it read, said before its new task. */
+  changedNote?: string;
+}
+
+function helperLimitSummary(writer: boolean): string {
+  return `Helper limit reached for this run (${writer ? MAX_WRITERS_PER_RUN : MAX_HELPERS_PER_RUN}${writer ? ' writers' : ''}). Finish the remaining work yourself or with the helpers already run.`;
+}
+
+function listNames(names: string[]): string {
+  return names.length > 20 ? `${names.slice(0, 20).join(', ')} and ${names.length - 20} more` : names.join(', ');
+}
+
+/**
+ * What a continued helper is told first: which files it read have changed on disk, or gone, since its last turn. Its readHashes
+ * are kept as they were, so an edit or rewrite made from its old read is still refused until it reads the file again.
+ */
+async function changedReadsNote(helper: RetainedHelper): Promise<string> {
+  const changed: string[] = [];
+  const gone: string[] = [];
+  for (const [file, hash] of helper.readHashes) {
+    const text = await safeReadTextFile(helper.root, file);
+    if (text == null) {
+      if (existsSync(path.join(helper.root, file))) changed.push(file);
+      else gone.push(file);
+    } else if (hashContent(text) !== hash) {
+      changed.push(file);
+    }
+  }
+  if (!changed.length && !gone.length) return 'None of the files you read has changed on disk since your last turn.';
+  const lines = ['Since your last turn, files you read have changed on disk.'];
+  if (changed.length) lines.push(`Changed: ${listNames(changed)}.`);
+  if (gone.length) lines.push(`No longer on disk: ${listNames(gone)}.`);
+  lines.push('Read a changed file again with read_file before you edit or replace it: an edit or rewrite made from your old read is refused.');
+  return lines.join('\n');
+}
+
+/** Spawns isolated subagents that share the workspace root and parent event stream but run on a
+ * fresh conversation thread + budget partition. Mutating subagents' ledger/proposals/artifacts are
+ * merged back into the parent context after completion so the supervisor can reconcile them.
+ */
 export class SubagentRunner {
   constructor(
     private readonly parentCtx: CodeAgentContext,
@@ -262,8 +358,13 @@ export class SubagentRunner {
 
   private spawned = 0;
   private writers = 0;
+  private helperSeq = 0;
   /** Writers that own files work in the parent's tree together; no two own the same file at once. */
   private readonly slots = new WriterSlots();
+  /** Finished helpers by id, oldest first. A continued one moves to the end, so it is the last to go. */
+  private readonly helpers = new Map<string, RetainedHelper>();
+  /** Ids whose conversation was dropped to keep memory bounded, so asking for one says why. */
+  private readonly dropped = new Set<string>();
 
   /** Merges a helper's contributions into the parent context for supervisor reconciliation. */
   private mergeChild(childCtx: CodeAgentContext): void {
@@ -283,6 +384,13 @@ export class SubagentRunner {
   }
 
   async spawn(request: SubagentSpawnRequest): Promise<SubagentResult> {
+    if (request.continueFrom !== undefined) {
+      // The claim (checks and busy flag) is made before any await, so a second continuation of the same id is refused, not run.
+      const claim = this.claimContinuation(request);
+      if ('summary' in claim) return claim;
+      const owned = claim.ownedFiles;
+      return owned?.length ? this.slots.run(owned, () => this.continueHelper(claim, request)) : this.continueHelper(claim, request);
+    }
     if (request.ownedFiles?.length && request.isolation !== 'worktree' && !request.root) {
       const owned = request.ownedFiles.map((file) => file.trim().replace(/^\.\//, ''));
       return this.slots.run(owned, () => this.run(request));
@@ -290,17 +398,118 @@ export class SubagentRunner {
     return this.run(request);
   }
 
+  private signalFor(request: SubagentSpawnRequest): AbortSignal | undefined {
+    return request.signal && this.parentCtx.signal ? AbortSignal.any([this.parentCtx.signal, request.signal]) : request.signal ?? this.parentCtx.signal;
+  }
+
+  /** Checks a continuation and, when it may run, claims the helper and its helper-limit slot. Synchronous on purpose. */
+  private claimContinuation(request: SubagentSpawnRequest): RetainedHelper | SubagentResult {
+    const id = (request.continueFrom ?? '').trim();
+    const helper = this.helpers.get(id);
+    const refuse = (summary: string): SubagentResult => ({ role: helper?.role ?? 'helper', summary, success: false, toolCalls: 0 });
+    if (this.parentCtx.signal?.aborted) return refuse('The run was stopped, so this helper cannot be continued.');
+    if (!helper) {
+      return refuse(this.dropped.has(id)
+        ? `Helper ${id.slice(0, 40)} was dropped to keep this run's memory bounded (the oldest conversations go first). Start a new helper with the task instead.`
+        : `No helper "${id.slice(0, 40)}" in this run. Use the id from an earlier helper's result.`);
+    }
+    if (helper.owner !== (request.callerId ?? MAIN_OWNER)) return refuse(`Helper ${id} was started by another agent, so you cannot continue it.`);
+    if (helper.busy) return refuse(`Helper ${id} is still running or already being continued. Wait for its result, then continue it once.`);
+    if (!request.task.trim()) return refuse(`Continuing helper ${id} needs a "task": the new instruction.`);
+    // A continued helper uses one of the run's helper slots, like a new one: it is not a way round the limit.
+    const writer = Boolean(helper.ownedFiles?.length);
+    if (writer ? this.writers >= MAX_WRITERS_PER_RUN : this.spawned >= MAX_HELPERS_PER_RUN) return refuse(helperLimitSummary(writer));
+    if (writer) this.writers += 1;
+    else this.spawned += 1;
+    helper.busy = true;
+    this.helpers.delete(id);
+    this.helpers.set(id, helper);
+    return helper;
+  }
+
+  /**
+   * Saves a finished helper's conversation, dropping the oldest (not one that is busy) until both bounds hold. Returns whether
+   * the helper is still there afterwards: one too big to keep on its own is dropped too, and then it cannot be continued.
+   */
+  private retain(helper: RetainedHelper): boolean {
+    helper.size = JSON.stringify(helper.thread).length;
+    this.helpers.delete(helper.id);
+    this.helpers.set(helper.id, helper);
+    let total = 0;
+    for (const kept of this.helpers.values()) total += kept.size;
+    for (const [id, other] of this.helpers) {
+      if (this.helpers.size <= MAX_RETAINED_HELPERS && total <= MAX_RETAINED_CHARS) break;
+      if (other.busy) continue;
+      this.helpers.delete(id);
+      this.dropped.add(id);
+      total -= other.size;
+    }
+    return this.helpers.has(helper.id);
+  }
+
+  private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
+    return {
+      root: helper.root,
+      ownership: helper.ownership,
+      runId: this.parentCtx.runId,
+      projectId: this.parentCtx.projectId,
+      sessionId: this.parentCtx.sessionId,
+      autonomy: helper.autonomy,
+      emit: this.parentCtx.emit,
+      emitRuntime: this.parentCtx.emitRuntime,
+      isSubagent: true,
+      ledger: new Map<string, LedgerEntry>(),
+      patchHistory: [],
+      implementationContract: this.parentCtx.implementationContract,
+      proposedFiles: new Set<string>(),
+      proposedLedger: new Map(),
+      editFailures: new Map(),
+      // The helper's own reads persist across its runs (see RetainedHelper); a new helper starts from the parent's.
+      readFiles: helper.readFiles,
+      // M5: the read hashes gate edits and whole-file rewrites, so a continued helper's stale reads are refused.
+      readHashes: helper.readHashes,
+      artifacts: new Map(),
+      checkpoints: [],
+      registry: createDefaultToolRegistry(),
+      permission: new PermissionManager(),
+      terminal: new TerminalRunner(),
+      onCheckpoint: this.parentCtx.onCheckpoint,
+      signal,
+      // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
+      spendMeter: this.parentCtx.spendMeter,
+      approvalTimeoutMs: this.parentCtx.approvalTimeoutMs,
+      writeAllowlist: helper.writeAllowlist,
+      // Every helper inherits the frozen test roots; the edit check decides what each may do in them (audit H-04).
+      frozenTestRoots: this.parentCtx.frozenTestRoots,
+      // A helper's scratch files are the run's, so the run's cleanup deletes them; the request decides what counts as asked for.
+      userRequest: this.parentCtx.userRequest,
+      scratchFiles: this.parentCtx.scratchFiles,
+      // The role's tool list is enforced at dispatch, not only offered to the model (audit M1, T-S4).
+      allowedToolNames: new Set(helper.tools.map((spec) => spec.name)),
+      // Helpers' mutations count against the parent's budget as they happen, not when the helper returns (audit M2).
+      parentMutationBudgetExhausted: () => this.parentCtx.mutationBudgetExhausted?.() ?? false,
+      onMutationCharged: () => this.parentCtx.chargeMutations?.(1),
+      // Children get the user's command hooks, so a block hook covers a helper's edits too (audit M-03, T-S7).
+      userHooks: this.parentCtx.userHooks,
+      verdictEvidence: helper.verdictEvidence,
+      readOnlyShell: (helper.readOnly || helper.ownedFiles?.length) && helper.tools.some((spec) => spec.name === 'run_command') ? true : undefined,
+      // A writer's turns carry decided work (its spec part, the files it calls into): no thinking before each answer.
+      ...(helper.ownedFiles?.length ? { thinking: 'off' as const } : {}),
+      // No nested spawning — subagents cannot recursively spawn.
+    };
+  }
+
   private async run(request: SubagentSpawnRequest): Promise<SubagentResult> {
     // An unknown role is refused before anything runs (audit M-01, T-S2). It used to fall back to explorer.
     const role = parseSubagentRole(request.role);
-    const signal = request.signal && this.parentCtx.signal ? AbortSignal.any([this.parentCtx.signal, request.signal]) : request.signal ?? this.parentCtx.signal;
+    const signal = this.signalFor(request);
     // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
     // so calls made together in one turn still count one by one.
     const writer = Boolean(request.ownedFiles?.length) && request.isolation !== 'worktree' && !request.root;
     if (writer ? this.writers >= MAX_WRITERS_PER_RUN : this.spawned >= MAX_HELPERS_PER_RUN) {
       return {
         role: request.role,
-        summary: `Helper limit reached for this run (${writer ? MAX_WRITERS_PER_RUN : MAX_HELPERS_PER_RUN}${writer ? ' writers' : ''}). Finish the remaining work yourself or with the helpers already run.`,
+        summary: helperLimitSummary(writer),
         success: false,
         toolCalls: 0,
       };
@@ -342,69 +551,65 @@ export class SubagentRunner {
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
     const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
-
-    const childCtx: CodeAgentContext = {
+    // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
+    // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
+    // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
+    const model = request.model ?? modelForRole(roleDefinition(role).lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session));
+    this.helperSeq += 1;
+    const helper: RetainedHelper = {
+      id: `h${this.helperSeq}`,
+      role,
+      owner: request.callerId ?? MAIN_OWNER,
+      readOnly,
+      ownedFiles,
+      tools,
       root: isolation?.path ?? request.root ?? this.parentCtx.root,
       ownership: request.ownership,
-      runId: this.parentCtx.runId,
-      projectId: this.parentCtx.projectId,
-      sessionId: this.parentCtx.sessionId,
       autonomy,
-      emit: this.parentCtx.emit,
-      emitRuntime: this.parentCtx.emitRuntime,
-      isSubagent: true,
-      ledger: new Map<string, LedgerEntry>(),
-      patchHistory: [],
-      implementationContract: this.parentCtx.implementationContract,
-      proposedFiles: new Set<string>(),
-      proposedLedger: new Map(),
-      editFailures: new Map(),
+      // The role's own write scope: a writer's files, or a test-writer's test folder.
+      writeAllowlist: ownedFiles ?? (role === 'test-writer' ? ['.agent/tests/'] : undefined),
+      verdictEvidence: request.verdictEvidence,
+      model,
+      maxToolCalls,
+      maxTurns: request.maxTurns,
       readFiles: new Set<string>(this.parentCtx.readFiles),
       // M5: inherit the parent's read hashes so a child's edits still get the stale-file check.
       readHashes: new Map(this.parentCtx.readHashes ?? []),
-      artifacts: new Map(),
-      checkpoints: [],
-      registry: createDefaultToolRegistry(),
-      permission: new PermissionManager(),
-      terminal: new TerminalRunner(),
-      onCheckpoint: this.parentCtx.onCheckpoint,
-      signal,
-      // Helpers spend from the same run budget; otherwise a swarm of subagents is unmetered.
-      spendMeter: this.parentCtx.spendMeter,
-      approvalTimeoutMs: this.parentCtx.approvalTimeoutMs,
-      writeAllowlist: ownedFiles ?? (role === 'test-writer' ? ['.agent/tests/'] : undefined),
-      // Every helper inherits the frozen test roots; the edit check decides what each may do in them (audit H-04).
-      frozenTestRoots: this.parentCtx.frozenTestRoots,
-      // A helper's scratch files are the run's, so the run's cleanup deletes them; the request decides what counts as asked for.
-      userRequest: this.parentCtx.userRequest,
-      scratchFiles: this.parentCtx.scratchFiles,
-      // The role's tool list is enforced at dispatch, not only offered to the model (audit M1, T-S4).
-      allowedToolNames: new Set(tools.map((spec) => spec.name)),
-      // Helpers' mutations count against the parent's budget as they happen, not when the helper returns (audit M2).
-      parentMutationBudgetExhausted: () => this.parentCtx.mutationBudgetExhausted?.() ?? false,
-      onMutationCharged: () => this.parentCtx.chargeMutations?.(1),
-      // Children get the user's command hooks, so a block hook covers a helper's edits too (audit M-03, T-S7).
-      userHooks: this.parentCtx.userHooks,
-      verdictEvidence: request.verdictEvidence,
-      readOnlyShell: (readOnly || ownedFiles) && tools.some((spec) => spec.name === 'run_command') ? true : undefined,
-      // A writer's turns carry decided work (its spec part, the files it calls into): no thinking before each answer.
-      ...(ownedFiles?.length ? { thinking: 'off' as const } : {}),
-      // No nested spawning — subagents cannot recursively spawn.
+      thread: [],
+      size: 0,
+      busy: true,
     };
+    const system = buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles);
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, maxToolCalls, signal });
+  }
 
-    const budget = new ToolBudget(maxToolCalls, Math.max(2, request.maxTurns ?? maxToolCalls * 2 + 4));
+  /** A finished helper goes on with a new instruction. Only its task applies: role, tools, files and write access stay as they were. */
+  private async continueHelper(helper: RetainedHelper, request: SubagentSpawnRequest): Promise<SubagentResult> {
+    const signal = this.signalFor(request);
+    const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? helper.maxToolCalls));
+    // The changed-files note is worked out before the helper's context is built, so it reflects the disk at this moment.
+    const note = await changedReadsNote(helper);
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: note, isolation: null, maxToolCalls, signal });
+  }
+
+  /**
+   * Runs one turn-set of a helper: a new one from its system prompt and seed, or a continued one from its saved conversation
+   * with the changed-files note first. The helper's edits are merged into the parent in a finally (audit F6).
+   */
+  private async execute(helper: RetainedHelper, childCtx: CodeAgentContext, opts: HelperRunOptions): Promise<SubagentResult> {
+    const { role, readOnly, ownedFiles, tools } = helper;
+    const budget = new ToolBudget(opts.maxToolCalls, Math.max(2, helper.maxTurns ?? opts.maxToolCalls * 2 + 4));
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
-    loop.seed(buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles), buildSubagentSeedMessage(request.task, request.reference, ownedFiles));
+    const finishTool = roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion';
+    if (opts.continued) {
+      loop.importThread(helper.thread);
+      loop.appendUserMessage([opts.changedNote ?? '', '', 'New subtask (your earlier conversation and reads still hold):', opts.task, '', `Use your tools to complete this subtask, then call ${finishTool}.`].join('\n'));
+    } else {
+      loop.seed(opts.system ?? '', buildSubagentSeedMessage(opts.task, opts.reference, ownedFiles));
+    }
 
-    await this.parentCtx.emitRuntime('subagent.started', { role, task: request.task, readOnly, ...(ownedFiles ? { files: ownedFiles } : {}) });
-    const lane = roleDefinition(role).lane;
-    const session = {
-      ...this.session,
-      // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
-      // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
-      // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
-      model: request.model ?? modelForRole(lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session)),
-    };
+    await this.parentCtx.emitRuntime('subagent.started', { role, task: opts.task, readOnly, ...(ownedFiles ? { files: ownedFiles } : {}), ...(opts.continued ? { continued: helper.id } : {}) });
+    const session = { ...this.session, model: helper.model };
     // The child's edits are on disk whether or not its run finishes, so they are merged in a finally (audit F6).
     let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
     let handoff: ReturnType<typeof handOffWorktree> | null = null;
@@ -413,7 +618,7 @@ export class SubagentRunner {
         ? {
             name: CRITIC_VERDICT_SPEC.name,
             done: () => childCtx.recordedVerdict !== undefined,
-            note: `This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found${request.verdictEvidence ? `, and the checks you made (at least ${request.verdictEvidence.minChecks}, each with its quoted source line)` : ''}. A verdict on part of the work is worth more than none.`,
+            note: `This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found${helper.verdictEvidence ? `, and the checks you made (at least ${helper.verdictEvidence.minChecks}, each with its quoted source line)` : ''}. A verdict on part of the work is worth more than none.`,
           }
         : undefined;
       // A writer with a file still to make looks for a few turns and then writes; reading opens again once each exists.
@@ -426,15 +631,17 @@ export class SubagentRunner {
             note: `Write now: ${toWrite.join(', ')}. Only create_files, edit_file and attempt_completion work until each exists; reading and checking open again afterwards.`,
           }
         : undefined;
-      result = await loop.run(childCtx, { session, budget, signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      result = await loop.run(childCtx, { session, budget, signal: opts.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
     } finally {
+      helper.busy = false;
+      helper.thread = loop.exportThread();
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
-      if (isolation) {
+      if (opts.isolation) {
         try {
-          handoff = handOffWorktree(this.parentCtx.root, isolation.id, `codoptic/${isolation.id}`, `Helper ${role}: ${request.task.split('\n')[0] ?? ''}`);
+          handoff = handOffWorktree(this.parentCtx.root, opts.isolation.id, `codoptic/${opts.isolation.id}`, `Helper ${role}: ${opts.task.split('\n')[0] ?? ''}`);
         } catch {
-          removeWorktree(this.parentCtx.root, isolation.id);
+          removeWorktree(this.parentCtx.root, opts.isolation.id);
         }
       } else {
         this.mergeChild(childCtx);
@@ -444,7 +651,7 @@ export class SubagentRunner {
     let summary = success
       ? sanitizeAgentDisplayText(result.summary) || result.summary
       : sanitizeAgentDisplayText(`Subagent failed: ${role}: ${result.summary}`) || sanitizeAgentDisplayText(result.summary) || result.summary;
-    if (isolation) {
+    if (opts.isolation) {
       if (handoff?.branch) {
         summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
       } else if (handoff?.problem) {
@@ -455,6 +662,8 @@ export class SubagentRunner {
     }
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary });
 
+    // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.
+    const continuable = !opts.isolation && this.retain(helper);
     return {
       role,
       summary,
@@ -464,6 +673,7 @@ export class SubagentRunner {
       limitReached: result.stopReason === 'turns_exhausted',
       verdict: childCtx.recordedVerdict,
       ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
+      ...(continuable ? { helperId: helper.id } : {}),
     };
   }
 }

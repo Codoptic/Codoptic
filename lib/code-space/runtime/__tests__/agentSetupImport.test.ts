@@ -1,9 +1,11 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { importAgentSetup, planMcpServer, scanAgentSetup, scrubSecrets, SECRET_REMOVED, type ImportCandidate } from '../agentSetupImport';
+import { convertClaudeAgentFile, importAgentSetup, planMcpServer, scanAgentSetup, scrubSecrets, SECRET_REMOVED, type ImportCandidate } from '../agentSetupImport';
+import { parseAgentFile } from '../customAgents';
+
 import { parseMcpConfig } from '../mcp/configFile';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { isMcpServerApproved } from '../workspaceTrust';
@@ -82,7 +84,8 @@ describe('scanAgentSetup', () => {
 
   it('refuses what it cannot read, with a reason, and says why in the findings', async () => {
     const scan = await scanAgentSetup({ root, includeHome: false, homeDir: home });
-    expect(byName(scan.items, 'reviewer')?.problem).toContain('Codoptic cannot read this agent file');
+    expect(byName(scan.items, 'reviewer')?.problem).toBeUndefined();
+    expect(byName(scan.items, 'planner')?.problem).toBeUndefined();
     expect(byName(scan.items, 'bad')?.problem).toContain('does not match the folder name');
     expect(byName(scan.items, 'bad_name')?.problem).toContain('underscores');
     expect(byName(scan.items, 'linked')?.problem).toContain('symlink');
@@ -159,15 +162,15 @@ describe('importAgentSetup', () => {
       root,
       includeHome: false,
       homeDir: home,
-      selections: [{ id: await idOf('reviewer').catch(() => '') }, { id: 'a'.repeat(24) }],
+      selections: [{ id: await idOf('bad').catch(() => '') }, { id: 'a'.repeat(24) }],
     });
     expect(result.outcomes[1]).toMatchObject({ status: 'skipped' });
     expect(result.outcomes[1]?.reason).toContain('no longer found');
     const scan = await scanAgentSetup({ root, includeHome: false, homeDir: home });
-    const reviewerId = byName(scan.items, 'reviewer')?.id as string;
-    const again = await importAgentSetup({ root, includeHome: false, homeDir: home, selections: [{ id: reviewerId }] });
+    const badId = byName(scan.items, 'bad')?.id as string;
+    const again = await importAgentSetup({ root, includeHome: false, homeDir: home, selections: [{ id: badId }] });
     expect(again.outcomes[0]?.status).toBe('skipped');
-    await expect(readFile(path.join(root, '.codoptic/agents/reviewer.md'), 'utf8')).rejects.toThrow();
+    await expect(readFile(path.join(root, '.codoptic/skills/bad/SKILL.md'), 'utf8')).rejects.toThrow();
   });
 
   it('refuses to edit an mcp.json that is not valid, and leaves it unchanged', async () => {
@@ -207,3 +210,86 @@ describe('scrubSecrets and planMcpServer', () => {
     expect(planMcpServer('ok-three', {})).toMatchObject({ ok: false });
   });
 });
+
+describe('Claude Code agents with a tools list', () => {
+  it('maps the tools it has an equivalent for, and imports the agent with them', async () => {
+    const scan = await scanAgentSetup({ root, includeHome: false, homeDir: home });
+    const reviewer = byName(scan.items, 'reviewer');
+    expect(reviewer?.notes.join(' ')).toContain('Read to read_file');
+    expect(reviewer?.notes.join(' ')).toContain('Imported read-only.');
+    await importAgentSetup({ root, includeHome: false, homeDir: home, selections: [{ id: reviewer?.id as string }] });
+    const written = await readFile(path.join(root, '.codoptic/agents/reviewer.md'), 'utf8');
+    expect(written).toContain('tools: read_file, search_text');
+    expect(parseAgentFile(written).ok).toBe(true);
+  });
+
+  it('leaves out a tool with a limit or no equivalent, and never grants it', () => {
+    const result = convertClaudeAgentFile('---\ndescription: Checks\ntools: Read, Bash(git:*), Task, mcp__x__y\n---\nCheck it.');
+    expect(result.text).toContain('tools: read_file');
+    expect(result.text).not.toContain('run_command');
+    expect(result.notes.join(' ')).toContain('Left out, with no Codoptic equivalent: Bash(git:*), Task, mcp__x__y');
+  });
+
+  it('imports with no tools when none of its tools has an equivalent', () => {
+    const result = convertClaudeAgentFile('---\ndescription: Plans\ntools: Task, NotebookEdit\n---\nPlan.');
+    expect(result.text).toContain('tools: none');
+    expect(parseAgentFile(result.text).ok).toBe(true);
+    expect(result.notes.join(' ')).toContain('no tools');
+  });
+
+  it('reads a block list of tools and drops a Claude model alias', () => {
+    const result = convertClaudeAgentFile('---\ndescription: Edits\nmodel: sonnet\ntools:\n  - Edit\n  - Write\n---\nEdit it.');
+    expect(result.text).toContain('tools: edit_file, create_files');
+    expect(result.text).not.toContain('model:');
+    expect(result.notes.join(' ')).toContain('run\'s model');
+    expect(result.notes.join(' ')).toContain('in its own worktree');
+    expect(parseAgentFile(result.text).ok).toBe(true);
+  });
+
+  it('leaves a file with no tools list as it was', () => {
+    const text = '---\ndescription: Plans work\n---\nPlan it.';
+    expect(convertClaudeAgentFile(text)).toEqual({ text, notes: [] });
+  });
+});
+
+describe('a skill\'s other text files', () => {
+  it('copies the plain text files beside SKILL.md, refuses secrets, links and binaries, and makes nothing executable', async () => {
+    const skill = path.join(root, '.claude/skills/ops');
+    await put(path.join(skill, 'SKILL.md'), '---\nname: ops\ndescription: Run ops\n---\nRun scripts/check.py.');
+    await put(path.join(skill, 'check.py'), 'print("ok") # sk-ant-abcdefghijklmnop1234\n');
+    await put(path.join(skill, 'notes.md'), 'Reference notes.');
+    await put(path.join(skill, '.env'), 'TOKEN=SECRET_ENV_VALUE');
+    await put(path.join(skill, 'key.pem'), 'PRIVATE KEY');
+    await mkdir(skill, { recursive: true });
+    await writeFile(path.join(skill, 'blob.bin'), Buffer.from([0, 1, 2, 3]));
+    await put(path.join(skill, 'scripts/run.sh'), 'echo hi');
+    await writeFile(path.join(work, 'elsewhere.md'), 'OUTSIDE TEXT');
+    await symlink(path.join(work, 'elsewhere.md'), path.join(skill, 'linked.md'));
+    await chmod(path.join(skill, 'check.py'), 0o755);
+
+    const scan = await scanAgentSetup({ root, includeHome: false, homeDir: home });
+    const ops = byName(scan.items, 'ops');
+    expect(ops?.problem).toBeUndefined();
+    const notes = ops?.notes.join(' ') ?? '';
+    expect(notes).toContain('Also copied: check.py, notes.md');
+    expect(notes).toContain('.env (looks like a secret');
+    expect(notes).toContain('key.pem (looks like a secret');
+    expect(notes).toContain('blob.bin');
+    expect(notes).toContain('linked.md (a symlink');
+    expect(notes).toContain('1 subfolder is not copied');
+    expect(JSON.stringify(scan.items.map((item) => item.candidate))).not.toContain('SECRET_ENV_VALUE');
+    expect(JSON.stringify(scan.items.map((item) => item.candidate))).not.toContain('OUTSIDE TEXT');
+
+    const result = await importAgentSetup({ root, includeHome: false, homeDir: home, selections: [{ id: ops?.id as string }] });
+    expect(result.outcomes[0]?.status).toBe('imported');
+    const dest = path.join(root, '.codoptic/skills/ops');
+    expect(await readFile(path.join(dest, 'notes.md'), 'utf8')).toBe('Reference notes.');
+    const copied = await readFile(path.join(dest, 'check.py'), 'utf8');
+    expect(copied).not.toContain('sk-ant-abcdefghijklmnop1234');
+    expect(copied).toContain(SECRET_REMOVED);
+    expect((await stat(path.join(dest, 'check.py'))).mode & 0o111).toBe(0);
+    await expect(readFile(path.join(dest, '.env'), 'utf8')).rejects.toThrow();
+    await expect(readFile(path.join(dest, 'linked.md'), 'utf8')).rejects.toThrow();
+  });
+});
+
