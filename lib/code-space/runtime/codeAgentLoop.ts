@@ -1233,6 +1233,8 @@ export class CodeAgentLoop {
     for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
           signal,
           toolChoice: 'auto',
+          // One key for the whole session: its requests share a prefix, which a provider's prompt cache can reuse.
+          promptCacheKey: ctx.sessionId,
           maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
           // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
           // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.

@@ -237,6 +237,8 @@ type StreamTurnOptions = {
   maxTokens?: number;
   /** See ChatWithToolsParams.thinking. */
   thinking?: 'off';
+  /** See ChatWithToolsParams.promptCacheKey. */
+  promptCacheKey?: string;
 };
 
 let liveTurnForTests: ((session: ProviderSession, messages: ChatMessage[], tools: ToolSpec[], opts: StreamTurnOptions) => AsyncGenerator<ChatWithToolsStreamEvent>) | null = null;
@@ -293,6 +295,7 @@ async function* liveChatTurnWithToolsStream(
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
     ...(opts.thinking ? { thinking: opts.thinking } : {}),
+    ...(opts.promptCacheKey ? { promptCacheKey: opts.promptCacheKey } : {}),
   };
   // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).
   const retryBudget = new RetryBudget(MODEL_CALL_ATTEMPTS);

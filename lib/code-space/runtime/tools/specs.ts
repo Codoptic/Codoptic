@@ -825,12 +825,16 @@ const ALL_CODE_SPECS = (): ToolSpec[] => [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL
 
 /** The specs a Code-mode turn offers: the core set plus any tools loaded so far, in a stable order. */
 export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set(), mcp: ToolSpec[] = []): ToolSpec[] {
-  const wanted = new Set([...CODE_CORE_TOOL_NAMES, ...loaded]);
+  // The offered list is part of the cached prompt prefix. The core tools keep their fixed order, and a tool loaded later
+  // is appended after those already offered, in the order it was loaded, so a load never moves a tool the model has seen.
+  const all = ALL_CODE_SPECS();
+  const core = all.filter((spec) => CODE_CORE_TOOL_NAMES.includes(spec.name));
+  const byName = new Map(all.map((spec) => [spec.name, spec]));
+  const added = [...loaded].filter((name) => !CODE_CORE_TOOL_NAMES.includes(name)).flatMap((name) => byName.get(name) ?? []);
   // MCP tools are offered only once loaded: a deferred server tool is listed by name and loaded with load_tools.
-  // MCP specs come in by name. The server's own listing order is not stable, and the offered list is part of the
-  // cached prompt prefix (audit H2).
+  // MCP specs come in by name. The server's own listing order is not stable (audit H2), so they are sorted.
   const loadedMcp = mcp.filter((spec) => loaded.has(spec.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return [...ALL_CODE_SPECS().filter((spec) => wanted.has(spec.name)), ...loadedMcp];
+  return [...core, ...added, ...loadedMcp];
 }
 
 /** True when `name` is a Code-mode tool that load_tools can add. */
