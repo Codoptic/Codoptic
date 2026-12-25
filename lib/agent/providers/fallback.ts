@@ -261,7 +261,9 @@ function forLink(link: FallbackLink, params: ChatWithToolsParams): ChatWithTools
   }
   const messages = params.messages.map((message) => {
     if (!hasPictures(message)) return message;
-    const { images: _pictures, ...rest } = message;
+    const { images: pictures, ...rest } = message;
+    // Said in the message itself, so a stand-in model that cannot see tells the person instead of guessing.
+    if (pictures?.length) rest.content = `${message.content}\n\n[${pictures.length === 1 ? 'A picture' : `${pictures.length} pictures`} came with this message, but you cannot see pictures. If the task needs ${pictures.length === 1 ? 'it' : 'them'}, say so and do not guess what ${pictures.length === 1 ? 'it shows' : 'they show'}.]`;
     return message.toolResults?.some((result) => result.images)
       ? { ...rest, toolResults: message.toolResults.map(({ images: _images, ...result }) => result) }
       : rest;

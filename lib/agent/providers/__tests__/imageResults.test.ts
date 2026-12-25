@@ -108,6 +108,20 @@ describe('a fallback to a model that cannot take images', () => {
     expect(sent[2]!.toolResults![0]!.content).toBe('a.png is a PNG, 1 x 1.');
   });
 
+  it('is told when a picture the person attached is missing, so it does not guess', async () => {
+    const received = vi.fn(async (_params: { messages: ChatMessage[] }) => ({ text: 'ok', toolCalls: [], stopReason: 'end_turn' as const }));
+    const chain = new FallbackProvider(
+      { provider: stub('nvidia', { chatWithTools: async () => Promise.reject(down) }), mapModel: (m) => m },
+      { provider: stub('freerouter', { chatWithTools: received }), mapModel: () => 'fr-fast' },
+    );
+    const original: ChatMessage[] = [{ role: 'user', content: 'Match this design', images: [PIXEL] }];
+    await chain.chatWithTools({ model: 'meta/llama-3.2-90b-vision-instruct', messages: original, tools: [] });
+    const [sent] = received.mock.calls[0]![0].messages;
+    expect(sent!.images).toBeUndefined();
+    expect(sent!.content).toMatch(/^Match this design\n\n\[A picture came with this message, but you cannot see pictures/);
+    expect(original[0]!.content).toBe('Match this design');
+  });
+
   it('keeps the pictures when the fallback model takes images', async () => {
     const received = vi.fn(async (_params: { messages: ChatMessage[] }) => ({ text: 'ok', toolCalls: [], stopReason: 'end_turn' as const }));
     const chain = new FallbackProvider(
