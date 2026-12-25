@@ -4,7 +4,7 @@
 // compact chip display, full-path tooltip/copy text, and a `kind` discriminator that survives
 // all the way to `/api/code-space/agent` as `attachments[]`.
 
-export type MentionEntryType = 'file' | 'folder';
+export type MentionEntryType = 'file' | 'folder' | 'diagram';
 
 export type MentionMode =
   | 'rootBrowse'

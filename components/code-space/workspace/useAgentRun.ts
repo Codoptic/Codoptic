@@ -7,6 +7,8 @@ import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import type { CodeSpaceAgentSession, CodeSpaceEditorTab, CodeSpaceMessage, CodeSpaceProject } from '@/lib/code-space/core';
 import { shouldAutoApplyCodeSpaceDiffs, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import type { SelectedMention } from '@/lib/code-space/mentions/types';
+import { runtimeAttachmentFor } from '@/lib/code-space/mentions/diagramMentions';
+import { readSavedDiagramRefs } from '@/lib/code-space/mentions/savedDiagrams';
 import { nameSessionAsync } from '@/lib/code-space/sessionNaming';
 import { extractBuildPlanPath, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
@@ -300,11 +302,11 @@ export function useAgentRun(params: UseAgentRunParams) {
                     ? 'auto_safe_tools'
                     : 'suggest_only',
               enableThinking,
-              attachments: attachments.map((mention) => ({
-                kind: mention.type,
-                relativePath: mention.relativePath,
-                displayName: mention.displayName,
-              })),
+              // A saved diagram is sent as its DSL text, read now; a deleted or oversized one is dropped.
+              attachments: attachments.flatMap((mention) => {
+                const attachment = runtimeAttachmentFor(mention, readSavedDiagramRefs());
+                return attachment ? [attachment] : [];
+              }),
             }),
             signal,
           }),

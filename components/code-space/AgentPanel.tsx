@@ -46,6 +46,7 @@ import { useDiagramStore } from '@/lib/state/store';
 import { parseReviewCommand, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
 import { startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
+import { ChangeDiagramEntry } from './ChangeDiagram';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
@@ -842,6 +843,9 @@ export function AgentPanel({
       </div>
 
       {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} onStop={onCancelRun} /> : null}
+      {!isRunning && projectRootPath && appliedDiffs.length > 0 ? (
+        <ChangeDiagramEntry projectRoot={projectRootPath} projectName={activeProjectName} changes={appliedDiffs} />
+      ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
@@ -977,7 +981,7 @@ export function AgentPanel({
           />
         ) : null}
         <div className="rounded-xl border border-ink-700 bg-ink-850 px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
-          <FileMentionInput value={prompt} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
+          <FileMentionInput value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Steer the live run…' : 'Plan, Build, / for skills, @ for context'} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
             <div className="flex shrink-0 items-center gap-1">
               <ExecutionPolicySelector policy={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
