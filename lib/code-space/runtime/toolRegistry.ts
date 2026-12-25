@@ -528,6 +528,16 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'search_sessions',
+      description: 'Search earlier runs of this project for how something was solved. Read-only; returns dated excerpts with session and run ids, marked as past records.',
+      inputSchema: objectSchema({ query: { type: 'string' }, limit: { type: 'number' } }, ['query']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      observationCompression: 'none',
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'spawn_subagent',
       description: `Spawn an isolated temporary subagent with a blank context window for ${MODEL_SPAWN_ROLES.join(', ')} roles.`,
       inputSchema: objectSchema(

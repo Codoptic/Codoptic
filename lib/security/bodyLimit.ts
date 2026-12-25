@@ -15,6 +15,8 @@ export const BODY_LIMITS = {
   small: 64 * 1024,
   /** An approve or reject answer: a scope or a short reason (audit API-5). */
   decision: 4 * 1024,
+  /** A lesson or a skill draft the person edits: up to 8,000 characters of text, which is more than an approve answer. */
+  learning: 16 * 1024,
 } as const;
 
 export type JsonBodyResult = { ok: true; value: unknown } | { ok: false; response: Response };

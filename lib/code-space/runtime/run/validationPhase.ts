@@ -36,7 +36,7 @@ import { assertWritableTarget } from '../patchApply';
 import { finishCancelled } from './shared';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { buildCodeFinalResponse } from '../responsePolicy';
-import { buildSessionNoteProposal } from '../sessionNotes';
+import { didRealWork, proposeRunLearning } from '../learning/proposeLessons';
 import { guardPath } from '@/lib/security/pathGuard';
 import {
   loadPendingValidation,
@@ -314,10 +314,14 @@ export async function runValidationPhase(
   // to check it, fix it if it holds or say why not, and validation runs again.
   let summary = params.loopSummary ?? '';
   let concernSentBack = false;
+  // Structure for the learning step after the run (learning/proposeLessons.ts): corrections made, and a failed check that later passed.
+  const failedBeforeRepair = validationRuns.some((run) => run.status === 'failed');
+  let corrections = 0;
   if (!host.repairLoop.shouldRepair(validationRuns)) {
     const followUp = await followUpOnReviewerConcern({ concern: criticConcern, ctx, loop, loopOptions, signal, emitRuntime });
     if (followUp) {
       concernSentBack = true;
+      corrections += 1;
       if (followUp.summary.trim()) summary = followUp.summary;
       // Still prose only after the fix: nothing to build or test (the follow-up may have touched code, then it does).
       if (!(await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()))))
@@ -345,6 +349,7 @@ export async function runValidationPhase(
         : undefined,
       reviewerNote: criticConcern && !concernSentBack ? criticConcern : undefined,
     });
+    corrections += repair.attempts;
     if (repair.attempts && criticConcern) concernSentBack = true;
     validationRuns = repair.results;
   }
@@ -468,18 +473,6 @@ export async function runValidationPhase(
     phase: verdict.status === 'verified' ? 'complete' : 'syncing',
     blockers: sanitizedVerdictBlockers,
   });
-  try {
-    const note = buildSessionNoteProposal({
-      runId,
-      decisions: ctx.contextLedger?.list('decision').map((entry) => entry.summary) ?? [],
-      pitfalls: sanitizedVerdictBlockers,
-      commands: validationRuns.map((run) => run.command),
-    });
-    ctx.memoryUpdateProposals = [...(ctx.memoryUpdateProposals ?? []), note];
-    await emitRuntime('memory.update.proposed', { path: note.path, reason: note.reason });
-  } catch {
-    /* session notes are advisory */
-  }
   await streamAnswer(answer, emit, emitRuntime);
   await emitRuntime('run.completed', {
     status: terminalPhase,
@@ -488,6 +481,26 @@ export async function runValidationPhase(
     checkpointId: revertCheckpoint?.id,
   });
   emit({ type: 'agent_done', summary: answer, filesChanged });
+  // The learning step runs after the result is reported, in the background: it never delays the run or fails it, and an empty
+  // answer stores nothing. Its proposals wait for a person (learning/learningDecisions.ts).
+  const failedThenPassed = failedBeforeRepair && validationRuns.some((run) => run.status === 'passed') && validationRuns.every((run) => run.status !== 'failed');
+  const learningSignals = { filesChanged: filesChanged.length, corrections, failedThenPassed };
+  if (didRealWork(learningSignals) && loopOptions.session) {
+    void proposeRunLearning({
+      root,
+      session: loopOptions.session,
+      input: {
+        runId,
+        request: prompt,
+        answer,
+        files: filesChanged,
+        checks: validationRuns.map((run) => ({ command: run.command, status: run.status, output: run.status === 'failed' ? run.output : undefined })),
+        decisions: ctx.contextLedger?.list('decision').map((entry) => entry.summary) ?? [],
+        corrections,
+        failedThenPassed,
+      },
+    }).catch(() => undefined);
+  }
 }
 
 /**

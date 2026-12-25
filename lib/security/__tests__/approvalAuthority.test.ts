@@ -57,6 +57,9 @@ describe('approval nonce (audit API-H1)', () => {
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/approve')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/reject')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/skills/pending/decision')).toBe(true);
+    // A lesson approved by the agent's own shell would teach every later run; the decision needs the approval cookie.
+    expect(requiresApprovalAuthority('/api/code-space/learning/decision')).toBe(true);
+    expect(requiresApprovalAuthority('/api/code-space/learning')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/skills/pending')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/runs/run-1/cancel')).toBe(false);

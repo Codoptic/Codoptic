@@ -35,6 +35,7 @@ import {
   globFiles,
 } from './tools/readTools';
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
+import { searchSessionsTool } from './tools/sessionSearchTool';
 import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
 import { recordVerdict } from './tools/verdictTools';
@@ -321,6 +322,8 @@ export class ToolExecutor implements ToolHost {
           return await readMemory(this, call, ctx);
         case 'propose_memory_update':
           return await proposeMemoryUpdate(this, call, ctx);
+        case 'search_sessions':
+          return await searchSessionsTool(this, call, ctx);
         case 'edit_file':
           return await editFile(this, call, ctx);
         case 'create_files':

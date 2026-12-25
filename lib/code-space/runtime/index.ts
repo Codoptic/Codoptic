@@ -51,7 +51,6 @@ export * from './contextAssembler';
 export * from './pendingToolApproval';
 export * from './rewindStore';
 export * from './environmentContract';
-export * from './sessionNotes';
 export * from './roleRouting';
 export * from './cleanCritic';
 export * from './lintService';
