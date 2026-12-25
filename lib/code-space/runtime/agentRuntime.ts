@@ -1,4 +1,5 @@
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
+import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { closeGoalRun } from './run/goalDriver';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { createGoal, goalCommand, goalFromRequest, goalView, loadGoal, updateGoal, type GoalRecord } from './goalStore';
@@ -508,7 +509,8 @@ export class AgentRuntime implements RuntimeHost {
       const sandbox = classifySandboxError(message);
       const display = sandbox ? formatSandboxDenied(sandbox, message) : describeProviderFailure(message, request.model);
       await setPhase('failed', { message: display });
-      await emitRuntime('run.failed', { message: display });
+      // kind is set only for a provider outage, read from the error's fields (see providerFailureKind).
+      await emitRuntime('run.failed', { message: display, kind: providerFailureKind(error) });
       await emit({ type: 'agent_error', message: display, recoverable: true });
     } finally {
       // A run that ends mid-phase (Stop, an error, a crash) must not leave the coworking view on 'executing' or

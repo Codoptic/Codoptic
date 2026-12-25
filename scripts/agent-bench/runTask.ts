@@ -1,23 +1,26 @@
 /**
  * One bench run of one task against a running Codoptic server: build the fixture, drive every turn in one session,
  * grade the end state. Shared by the outcome bench (run.ts) and the live probes (scripts/agent-probes).
+ *
+ * The counts come from the recorded frames through metrics.ts, the same reader the offline replay uses.
  */
-import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveEvalCreds } from '../agent-eval/lib/env';
 import { runAgent, type AgentRequestBody } from '../agent-eval/lib/sse';
 import type { BenchRun, BenchTask, Grade } from './tasks';
-import { isAskTool, isEditTool, shouldNudge, toolFailure } from './classify';
+import { shouldNudge } from './classify';
 import { changedFiles, createTaskFixture } from './fixture';
+import { INTERNAL_STEPS, summariseFrames, type Frame, type TimeSplit } from './metrics';
+import type { ProviderFailureKind } from '../../lib/agent/providers/retry';
 
 export const FIXTURE_BASE = path.join(os.homedir(), 'Downloads', 'codoptic-agent-bench');
-/** Steps the runtime emits as tool events before the model's first turn; not model tool calls. */
-const INTERNAL_STEPS = new Set(['classify_task', 'load_project_rules', 'load_project_memories', 'context_graph', 'validation_strategy', 'knowledge_graph', 'build_context', 'plan_validation']);
 
 export interface TaskResult {
   task: string;
   attempt: number;
+  /** Which try at this attempt this is: 0 for the first, more after a provider outage. Set by run.ts. */
+  retry?: number;
   grade: Grade;
   seconds: number;
   toolCalls: number;
@@ -33,6 +36,16 @@ export interface TaskResult {
   costUsd?: number;
   tokensIn?: number;
   tokensOut?: number;
+  /** The model that answered each turn. */
+  modelsByTurn?: string[];
+  /** Set when the run ended on a provider outage. Such an attempt is reported apart and is not a pass or a fail. */
+  outage?: ProviderFailureKind;
+  /** Turns the provider failed on and the run recovered from. */
+  outageRetries?: number;
+  outageKinds?: ProviderFailureKind[];
+  timeSplit?: TimeSplit | null;
+  repeatedReads?: number;
+  writeCalls?: number;
   answer: string;
 }
 
@@ -43,8 +56,8 @@ export interface RunTaskOptions {
   root?: string;
   /** Called with the project folder after the fixture is built and before the first turn (extra setup, such as a sibling folder). */
   setup?: (root: string) => void;
-  /** Every SSE event, with the client time in ms after the first request. */
-  onFrame?: (frame: { t: number; event: { type: string; [key: string]: unknown } }) => void;
+  /** Every SSE event, with the client time in ms after its turn's request and the turn index. */
+  onFrame?: (frame: Frame) => void;
   /** Grade the end state with this instead of the task's own grader. */
   grade?: (root: string, run: BenchRun) => Grade;
   /** Autonomy level for the run instead of BENCH_AUTONOMY (a probe on approvals uses `approval_required`). */
@@ -67,16 +80,11 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
   let sessionId = sessionBase;
   const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   const started = Date.now();
-  const tools: string[] = [];
+  const frames: Frame[] = [];
   const texts: string[] = [];
-  let toolErrors = 0;
-  let recoverableErrors = 0;
-  let editFailures = 0;
-  let turns = 0;
   let stop = '';
-  let spend: Record<string, unknown> = {};
   let askedUser = false;
-  let verdict: string | undefined;
+  let clientError: string | undefined;
   const trace = Boolean(process.env.BENCH_TRACE);
   const turnList: Array<{ mode: 'ask' | 'plan' | 'code'; prompt: string; newSession?: boolean }> = [
     { mode: task.mode, prompt: task.prompt },
@@ -112,61 +120,45 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
       toolBudget: 60,
       autonomy: options.autonomy ?? (process.env.BENCH_AUTONOMY || 'full_access_local'),
     };
-    stop = '';
-    // Frame times count from the request, not from the first turn, so a late turn is not measured against the first.
+    // Frame times count from this turn's request, not from the first turn, so a late turn is not measured against the first.
     const turnStarted = Date.now();
     options.onTurnStart?.(index, turn.prompt);
     let result: Awaited<ReturnType<typeof runAgent>>;
     try {
       result = await runAgent(body, {
-      baseUrl,
-      // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
-      timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
-      // Nobody answers an approval card in a bench run: fail at once with the reason, not after the timeout.
-      failOnApproval: !options.answersApprovals,
-      confirmDiff: !options.ownsDiffGate,
-      onEvent: (event) => {
-        options.onFrame?.({ t: Date.now() - turnStarted, event });
-        const t = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
-        if (event.type === 'tool_start') {
-          const name = String(event.tool);
-          if (INTERNAL_STEPS.has(name)) return;
-          tools.push(name);
-          if (isAskTool(name)) askedUser = true;
-          if (trace) console.log(`   ${t}s ${name} ${JSON.stringify(event.input ?? {}).slice(0, 140)}`);
-        } else if (event.type === 'tool_result') {
-          if (INTERNAL_STEPS.has(String(event.tool))) return;
-          const failure = toolFailure(event as { error?: unknown; recoverable?: unknown });
-          if (failure === 'hard') toolErrors += 1;
-          if (failure === 'recoverable') recoverableErrors += 1;
-          if (failure && isEditTool(String(event.tool))) editFailures += 1;
-          const failed = failure !== null;
-          if (trace) console.log(`   ${t}s   ${failed ? 'ERR' : '-> '} ${String(event.output ?? '').replace(/\s+/g, ' ').slice(0, 140)}`);
-        } else if (event.type === 'structured_event') {
-          const inner = event.event as { type?: string; payload?: Record<string, unknown> } | undefined;
-          if (inner?.type === 'spend.updated' && inner.payload) spend = inner.payload;
-          if (inner?.type === 'model.turn' || inner?.type === 'model.request') turns += 1;
-          if (inner?.type && /clarif|question|awaiting_user/.test(inner.type)) askedUser = true;
-          if (inner?.type === 'run.completed' || inner?.type === 'run.failed' || inner?.type === 'run.cancelled') stop = inner.type;
-          if (inner?.type === 'supervisor.verdict') {
-            const status = inner.payload?.status ?? (inner as { status?: unknown }).status;
-            if (typeof status === 'string') verdict = status;
+        baseUrl,
+        // The slowest baseline pass took 892 s; a slow correct run should not be recorded as a crash.
+        timeoutMs: Number(process.env.BENCH_TIMEOUT_MS) || 1_800_000,
+        // Nobody answers an approval card in a bench run: fail at once with the reason, not after the timeout.
+        failOnApproval: !options.answersApprovals,
+        confirmDiff: !options.ownsDiffGate,
+        onEvent: (event) => {
+          const frame: Frame = { t: Date.now() - turnStarted, turn: index, event };
+          frames.push(frame);
+          options.onFrame?.(frame);
+          if (!trace) return;
+          const elapsed = ((Date.now() - started) / 1000).toFixed(0).padStart(4);
+          if (event.type === 'tool_start' && !isInternal(event.tool)) {
+            console.log(`   ${elapsed}s ${String(event.tool)} ${JSON.stringify(event.input ?? {}).slice(0, 140)}`);
+          } else if (event.type === 'tool_result' && !isInternal(event.tool)) {
+            const failed = event.error || event.recoverable;
+            console.log(`   ${elapsed}s   ${failed ? 'ERR' : '-> '} ${String(event.output ?? '').replace(/\s+/g, ' ').slice(0, 140)}`);
           }
-        } else if (event.type === 'agent_error') {
-          stop = `agent_error: ${String(event.message).slice(0, 120)}`;
-        }
-      },
+        },
       });
     } catch (error) {
       // A timeout or a dropped stream ends this task, not the whole round: what is on disk is still graded (re-bench cmp1).
       // A request for approval is the harness set up wrongly, and still fails the call.
       if ((error as Error).name !== 'AbortError' && !(error instanceof TypeError)) throw error;
-      stop = `client error: ${(error as Error).message.slice(0, 120)}`;
+      clientError = `client error: ${(error as Error).message.slice(0, 120)}`;
       break;
     }
-    if (/awaiting|clarif/i.test(JSON.stringify(result.structured.slice(-5)))) askedUser = true;
+    const turnFrames = frames.filter((frame) => frame.turn === index);
+    // This turn's stop, as the loop above has always read it: empty until the turn's own run event.
+    stop = summariseFrames(turnFrames).stop;
     texts.push(result.text);
     history.push({ role: 'assistant', content: result.text.slice(-4_000) || '(no reply)' });
+    askedUser = summariseFrames(frames).askedUser || askedUser;
     // A failed turn ends the session: a later turn cannot build on work that never finished. Grading decides.
     if (stop.startsWith('agent_error') || stop === 'run.failed' || stop === 'run.cancelled') break;
     if (shouldNudge({ expectsAsk: task.expectsAsk, askedUser, askedAtStart, alreadyNudged: nudged, isLastTurn: index === turnList.length - 1 })) {
@@ -177,31 +169,43 @@ export async function runTask(task: BenchTask, attempt: number, baseUrl: string,
       });
     }
   }
-  const run: BenchRun = { text: texts.join('\n'), tools, changedFiles: changedFiles(root), askedUser, verdict };
+  const metrics = summariseFrames(frames);
+  if (clientError) metrics.stop = clientError;
+  const run: BenchRun = { text: texts.join('\n'), tools: metrics.tools, changedFiles: changedFiles(root), askedUser, verdict: metrics.verdict };
   let grade: Grade;
   try {
     grade = (options.grade ?? task.grade)(root, run);
   } catch (error) {
     grade = { ok: false, detail: `grader crashed: ${(error as Error).message.slice(0, 200)}` };
   }
-  const toolCounts: Record<string, number> = {};
-  for (const name of tools) toolCounts[name] = (toolCounts[name] ?? 0) + 1;
+  const spend = metrics.spend;
   return {
     task: task.id,
     attempt,
     grade,
     seconds: Math.round((Date.now() - started) / 1000),
-    toolCalls: tools.length,
-    toolErrors,
-    recoverableErrors,
-    editFailures,
-    turns,
-    tools: toolCounts,
-    stop,
-    verdict,
+    toolCalls: metrics.tools.length,
+    toolErrors: metrics.toolErrors,
+    recoverableErrors: metrics.recoverableErrors,
+    editFailures: metrics.editFailures,
+    turns: metrics.turns,
+    tools: metrics.toolCounts,
+    stop: metrics.stop,
+    verdict: metrics.verdict,
     costUsd: typeof spend.costUsd === 'number' ? spend.costUsd : undefined,
     tokensIn: typeof spend.inputTokens === 'number' ? spend.inputTokens : undefined,
     tokensOut: typeof spend.outputTokens === 'number' ? spend.outputTokens : undefined,
+    modelsByTurn: metrics.modelsByTurn,
+    outage: metrics.outage,
+    outageRetries: metrics.outageRetries,
+    outageKinds: metrics.outageKinds,
+    timeSplit: metrics.timeSplit,
+    repeatedReads: metrics.repeatedReads,
+    writeCalls: metrics.writeCalls,
     answer: (texts.at(-1) ?? '').slice(-600),
   };
+}
+
+function isInternal(tool: unknown): boolean {
+  return INTERNAL_STEPS.has(String(tool));
 }

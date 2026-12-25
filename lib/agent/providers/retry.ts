@@ -122,6 +122,24 @@ export function defaultIsRetryable(err: unknown): boolean {
   return TRANSIENT_MESSAGE_RE.test(message);
 }
 
+/** A provider outage, named by what it was. The bench reads these from events, so an outage is never graded as the agent failing. */
+export type ProviderFailureKind = 'rate_limit' | 'upstream' | 'model_missing' | 'no_first_token' | 'gateway_limit';
+
+/**
+ * Which provider outage an error is, read from its fields only (timedOut, status, code), never from its message. Undefined for
+ * anything else, so an agent or programming error is not labelled an outage. A 404 is taken as a missing model or endpoint.
+ */
+export function providerFailureKind(err: unknown): ProviderFailureKind | undefined {
+  const e = err as (RetryError & { timedOut?: boolean }) | undefined;
+  if (!e || typeof e !== 'object') return undefined;
+  if (e.timedOut === true) return 'no_first_token';
+  if (e.code === 'key_pool_exhausted' || e.status === 402 || e.status === 413) return 'gateway_limit';
+  if (e.code === 'model_not_entitled' || e.status === 404) return 'model_missing';
+  if (e.status === 429) return 'rate_limit';
+  if (typeof e.status === 'number' && e.status >= 500 && e.status < 600) return 'upstream';
+  return undefined;
+}
+
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
