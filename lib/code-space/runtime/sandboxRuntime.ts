@@ -3,13 +3,15 @@ import { existsSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
+import { ownPort } from '@/lib/security/ownServer';
 import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
 
 /**
  * The shell sandbox (parity audit, Codex and Claude Code; decided with the user).
  *
  * On macOS every command the agent runs goes through Seatbelt. Writes are limited to the project folder, temporary
- * folders and the usual tool caches; reads and the network stay open, so installs, tests and git keep working. Git's
+ * folders and the usual tool caches; reads and the network stay open, so installs, tests and git keep working, except
+ * for Codoptic's own port, where a command could approve itself (macOS only: bubblewrap cannot block one port). Git's
  * hooks and config are read-only, because a hook is code that runs later outside the sandbox. Linux has no sandbox
  * yet and says so. A command the sandbox stops is reported as SANDBOX_DENIED and the agent may ask to run it
  * outside the sandbox, which needs an approval below full access.
@@ -169,13 +171,16 @@ function anyCase(word: string): string {
   return word.replace(/[A-Za-z]/g, (letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`);
 }
 
-/** The files and folders that hold Codoptic's own trust, rules, approvals and token. Nothing a command does may change them. */
+/** The files and folders that hold Codoptic's own trust, rules, approvals and token, and its own port. No command may change or reach them. */
 function stateDenials(home: string, stateFiles: string[]): string[] {
   const rules: string[] = [];
   for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
   // The per-launch token and the approval cookies live in a .codoptic-cache folder wherever the server runs.
   rules.push('(deny file-write* (regex #"/\\.codoptic-cache(/|$)"))');
+  // Codoptic itself: a page load there gives out the approval cookie (ownServer.ts). Other local ports stay open.
+  const port = ownPort();
+  if (port !== null) rules.push(`(deny network-outbound (remote ip "localhost:${port}"))`);
   return rules;
 }
 

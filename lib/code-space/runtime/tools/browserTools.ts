@@ -1,6 +1,7 @@
 import { BrowserController } from '../browserController';
 import { type ToolCall } from '@/lib/agent/providers';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { isOwnServerUrl } from '@/lib/security/ownServer';
 import { type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { clip, str } from './shared';
@@ -88,6 +89,7 @@ export async function browserOpen(
   // script, and link-local / cloud-metadata hosts are the usual SSRF target. Loopback stays for dev previews.
   const allowed = checkOutboundModelUrl(url);
   if (!allowed.ok) return { content: `${toolName} refused ${url}: ${allowed.error}`, isError: true, recoverable: true };
+  if (isOwnServerUrl(url)) return { content: `${toolName} refused ${url}: that is Codoptic itself, which the agent may not open. Preview the project on its own port.`, isError: true, recoverable: true };
   await ctx.emitRuntime('browser.preview.started', { url, scenario: str(call.input.scenario) });
   const snapshot = await browser(host, ctx).open({
     root: ctx.root,

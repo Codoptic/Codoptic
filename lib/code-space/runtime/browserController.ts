@@ -1,4 +1,5 @@
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { isOwnServerUrl, ownServerBrowserArgs } from '@/lib/security/ownServer';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/artifacts';
@@ -33,12 +34,29 @@ interface BrowserSession {
   lastActiveAt: number;
 }
 
+type Launcher = Pick<import('@playwright/test').BrowserType, 'launch'>;
+
+/** Playwright's own Chromium, or the Chrome already on this machine (in a throwaway profile) when that was never downloaded. */
+export async function launchBrowser(chromium: Launcher): Promise<import('@playwright/test').Browser> {
+  const options = { headless: true, args: ownServerBrowserArgs() };
+  try {
+    return await chromium.launch(options);
+  } catch (error) {
+    if (!/Executable doesn't exist/i.test(error instanceof Error ? error.message : '')) throw error;
+  }
+  try {
+    return await chromium.launch({ ...options, channel: 'chrome' });
+  } catch {
+    throw new Error('No browser is available for the browser tools. Install Google Chrome, or run "npx playwright install chromium" in the Codoptic folder.');
+  }
+}
+
 export class BrowserController {
   private readonly sessions = new Map<string, BrowserSession>();
 
   async open(input: { root: string; runId: string; url: string; viewport?: { width: number; height: number } }): Promise<BrowserSessionSnapshot> {
     const { chromium } = await import('@playwright/test');
-    const browser = await chromium.launch({ headless: true });
+    const browser = await launchBrowser(chromium);
     const page = await browser.newPage({
       viewport: input.viewport ?? { width: 1440, height: 1000 },
     });
@@ -67,7 +85,7 @@ export class BrowserController {
     // file: or a cloud-metadata address. data:, blob: and about: carry no network or disk access.
     await page.route('**/*', async (route) => {
       const target = route.request().url();
-      if (/^(data|blob|about):/i.test(target) || checkOutboundModelUrl(target).ok) return route.continue();
+      if (/^(data|blob|about):/i.test(target) || (checkOutboundModelUrl(target).ok && !isOwnServerUrl(target))) return route.continue();
       session.networkErrors.push(`BLOCKED ${target}`);
       return route.abort('blockedbyclient');
     });

@@ -40,6 +40,19 @@ describe('redactSecretText', () => {
   });
 });
 
+describe('secrets written as JSON', () => {
+  it('removes the value and keeps the shape', () => {
+    expect(redactSecretText('{"smtp":{"user":"me","pass":"hunter2hunter2"},"client_secret": "abc def ghi"}', {} as never))
+      .toBe('{"smtp":{"user":"me","pass":"[REDACTED]"},"client_secret": "[REDACTED]"}');
+    expect(redactSecretText('DB_PASS=hunter2hunter2', {} as never)).toBe('DB_PASS=[REDACTED]');
+  });
+  it('leaves versions, counts and test results alone', () => {
+    for (const text of ['"generate-password": "^1.7.1"', '"js-token": "10.0.21"', '"max_tokens": 4096', '"tokens": "12"', '42 pass, 0 fail', 'pass: 42']) {
+      expect(redactSecretText(text, {} as never)).toBe(text);
+    }
+  });
+});
+
 describe('scrubbedChildEnv by value and by *_KEY names (audit T8)', () => {
   it('drops a credential stored under an innocuous name, and FOO_KEY style names', async () => {
     const { scrubbedChildEnv } = await import('../secrets');

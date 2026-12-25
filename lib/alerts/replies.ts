@@ -114,12 +114,11 @@ export function isFromOwner(mail: IncomingMail, owner: string, account: { user: 
   if (address === account.user.trim().toLowerCase() && mail.labels?.has('\\Sent')) return true;
   const domain = address.split('@')[1]!;
   const trusted = checkedBy(account.imapHost);
-  const results = headers.find((header) => {
-    if (header.name !== 'authentication-results') return false;
-    const server = header.value.split(';')[0]!.trim().split(/\s/)[0]!.toLowerCase();
-    return trusted.some((name) => server === name || server.endsWith(`.${name}`));
-  });
-  if (!results) return false;
+  // Only the newest stamp counts. The mailbox's own server adds its result on top, so one further down came with the mail
+  // and may have been written by the sender.
+  const results = headers.find((header) => header.name === 'authentication-results');
+  const server = results?.value.split(';')[0]!.trim().split(/\s/)[0]!.toLowerCase();
+  if (!results || !trusted.some((name) => server === name || server!.endsWith(`.${name}`))) return false;
   const dmarc = results.value.split(';').map((part) => part.trim()).find((part) => /^dmarc=/i.test(part));
   return Boolean(dmarc && /^dmarc=pass\b/i.test(dmarc) && dmarc.toLowerCase().includes(`header.from=${domain}`));
 }

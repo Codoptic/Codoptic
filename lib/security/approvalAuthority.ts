@@ -11,8 +11,8 @@
  *   browser sets on its own page's fetches and which the guard refuses from other sites).
  *
  * This is not a sandbox. A process running as the same user could forge the headers and fetch a page to get the
- * cookie; the shell policy (lib/code-space/runtime/terminalPolicy.ts) refuses that request shape, so an approval
- * forged that way needs a command the policy already asks about.
+ * cookie. So nothing the agent runs may reach this server: the shell sandbox denies its port and the agent's browser
+ * cannot resolve it (ownServer.ts), and the shell policy (lib/code-space/runtime/terminalPolicy.ts) refuses the request shape.
  */
 import { randomBytes } from 'node:crypto';
 import { safeEqual } from './apiToken';
@@ -31,8 +31,9 @@ export function getApprovalNonce(): string {
 
 /** Routes that decide a parked tool call. Any future trust or enablement decision goes here too. */
 // The permission rules decide what runs without asking, so changing them is an approval decision too.
+// Schedules too: one is saved with the access it runs with, and starts with nobody watching.
 // Alert settings too: whoever sets the alert address can approve by email.
-const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|skills\/pending\/decision|learning\/decision)|alerts\/(settings|test))$/;
+const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?)|alerts\/(settings|test))$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);

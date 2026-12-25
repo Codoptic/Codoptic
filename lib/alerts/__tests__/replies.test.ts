@@ -16,6 +16,7 @@ describe('who a reply is from', () => {
     ['a failed check', `Authentication-Results: mx.google.com; dmarc=fail header.from=example.com\r\nFrom: me@example.com`],
     ['a check added by the sender', `Authentication-Results: mail.evil.test; dmarc=pass header.from=example.com\r\nFrom: me@example.com`],
     ['a server name that only ends the same', `Authentication-Results: notgoogle.com; dmarc=pass header.from=example.com\r\nFrom: me@example.com`],
+    ['a trusted name below the newest stamp', `Authentication-Results: other-relay.test; dmarc=fail header.from=example.com\r\n${passed}\r\nFrom: me@example.com`],
     ['a pass for another domain', `Authentication-Results: mx.google.com; dmarc=pass header.from=evil.test\r\nFrom: me@example.com`],
     ['the words in a comment', `Authentication-Results: mx.google.com; spf=fail reason="dmarc=pass header.from=example.com"\r\nFrom: me@example.com`],
     ['the address only in the name', `${passed}\r\nFrom: "me@example.com" <x@evil.test>`],

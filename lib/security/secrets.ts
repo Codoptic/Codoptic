@@ -58,7 +58,9 @@ const KEY_SHAPES: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
-const ASSIGNMENT = /\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|authorization|cookie|private[_-]?key)[A-Za-z0-9_]*)(\s*[=:]\s*)("?)(?!(?:Bearer|Basic)\s)[^\s"',;]+\3/gi;
+const ASSIGNMENT = /\b([A-Za-z0-9]+_pass|[A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|authorization|cookie|private[_-]?key)[A-Za-z0-9_]*)(\s*[=:]\s*)("?)(?!(?:Bearer|Basic)\s)[^\s"',;]+\3/gi;
+/** The same in JSON, `"password": "..."`. A version such as "^1.2.3" under a package named like a secret is left alone. */
+const JSON_ASSIGNMENT = /("(?:[A-Za-z0-9_-]*(?:api[_-]?key|token|secret|password|passwd|private[_-]?key)|pass)"\s*:\s*")(?![~^<>=*]*\d+(?:\.|"))(?!(?:Bearer|Basic)\s)[^"\n]{6,}(")/gi;
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/g;
 
 /**
@@ -86,6 +88,7 @@ export function redactSecretText(text: string, env: NodeJS.ProcessEnv = process.
   for (const shape of KEY_SHAPES) out = out.replace(shape, '[REDACTED]');
   out = out.replace(BEARER, '$1 [REDACTED]');
   out = out.replace(ASSIGNMENT, '$1$2$3[REDACTED]$3');
+  out = out.replace(JSON_ASSIGNMENT, '$1[REDACTED]$2');
   return out;
 }
 
