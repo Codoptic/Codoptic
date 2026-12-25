@@ -281,6 +281,20 @@ describe('buildAgentTimeline', () => {
 });
 
 describe('run failure notices', () => {
+  it('ends the steps of a run that stopped, also after the conversation went on, and not the steps of the run after it', () => {
+    const session = createSession();
+    const t = session.createdAt;
+    const open = { ...session.toolCalls[0]!, status: 'running' as const };
+    session.toolCalls = [{ ...open, id: 'old', createdAt: t + 20 }, { ...open, id: 'new', createdAt: t + 50 }];
+    session.messages = [
+      ...session.messages,
+      { id: 'sys-stop', role: 'system', content: '⚠ Interrupted: the server stopped before this run finished.', createdAt: t + 30 },
+      { id: 'user-2', role: 'user', content: 'Go on.', createdAt: t + 40 },
+    ];
+    const groups = buildAgentTimeline({ session, pendingDiffs: [], appliedDiffs: [] }).filter((item) => item.kind === 'tool_group');
+    expect(groups.map((group) => group.kind === 'tool_group' && [group.running, group.failed])).toEqual([[false, 1], [true, 0]]);
+  });
+
   it('shows the reason a run stopped (the "⚠" notice failRun adds), not just "Run stopped with an error"', () => {
     const session = createSession();
     const t = session.createdAt;

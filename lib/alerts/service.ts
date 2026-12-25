@@ -12,6 +12,7 @@ import { processShared } from '@/lib/processShared';
 import { redactSecretText, redactSecretsDeep } from '@/lib/security/secrets';
 import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { questionLabels, readClarificationAnswer } from '@/lib/code-space/clarificationAnswers';
+import { noteSent } from './sentLog';
 import { notifyMac, sendEmail, sendNtfy } from './channels';
 import { brief, mailMessage, ntfyMessage, questionMessage, type AlertMessage } from './message';
 import { NtfyReplies } from './ntfyReplies';
@@ -181,11 +182,11 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
         detail: command,
         choices: [
           // A permission of macOS can only be given at the Mac.
-          ...(call.setup ? [] : [{ label: 'Approve once', say: 'APPROVE', tone: 'go' as const }]),
+          ...(call.setup ? [] : [{ label: 'Approve', say: 'APPROVE', tone: 'go' as const }]),
           { label: 'Decline', say: 'DECLINE', tone: 'stop' },
-          { label: 'Stop the run', say: 'STOP', tone: 'stop' },
+          { label: 'Stop', say: 'STOP', tone: 'stop' },
         ],
-        ownWords: 'Any other words decline this and go to the agent as an instruction.',
+        ownWords: 'Approve covers this one request. Stop ends the run. Other declines this and gives the agent your words as an instruction.',
         otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the run carries on without it.` : 'The run waits until you answer.',
         urgent: true,
       },
@@ -194,7 +195,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   }
   if (event === 'stillGoing') {
     return {
-      message: { ...base, headline: 'Still working', body: `It has been going for ${minutes(Date.now() - run.startedAt)}. Nothing is wrong.`, choices: [{ label: 'Stop the run', say: 'STOP', tone: 'stop' }], ownWords: 'Any other words go to the agent as an instruction.', urgent: false },
+      message: { ...base, headline: 'Still working', body: `It has been going for ${minutes(Date.now() - run.startedAt)}. Nothing is wrong.`, choices: [{ label: 'Stop', say: 'STOP', tone: 'stop' }], ownWords: 'Stop ends the run. Other gives the agent your words as an instruction.', urgent: false },
       target: live ? { kind: 'run', runId: run.runId } : null,
     };
   }
@@ -203,7 +204,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   if (asked) return { message: questionMessage(base, asked), target: { kind: 'question', runId: run.runId, sessionId: run.sessionId, questionId: asked.question.id, waiting: true } };
   if (event === 'stuck') {
     return {
-      message: { ...base, headline: 'The model is not answering', body: run.note, choices: [{ label: 'Stop the run', say: 'STOP', tone: 'stop' }], ownWords: 'Codoptic keeps trying. Any other words go to the agent as an instruction.', urgent: false },
+      message: { ...base, headline: 'The model is not answering', body: run.note, choices: [{ label: 'Stop', say: 'STOP', tone: 'stop' }], ownWords: 'Codoptic keeps trying. Stop ends the run. Other gives the agent your words as an instruction.', urgent: false },
       target: live ? { kind: 'run', runId: run.runId } : null,
     };
   }
@@ -223,7 +224,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
           { label: 'Keep and check', say: 'KEEP', tone: 'go' },
           { label: 'Drop them', say: 'UNDO', tone: 'stop' },
         ],
-        ownWords: 'Or write what to change.',
+        ownWords: 'Choose Other to write what to change.',
         otherwise: 'Nothing is lost if you wait.',
         urgent: true,
       },
@@ -238,7 +239,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
       headline: run.state === 'failed' ? 'The run failed' : run.state === 'waiting' ? 'Changes to review' : plan ? 'The plan is ready' : 'The run finished',
       body: [run.note, run.state === 'failed' ? '' : run.answer, facts && !plan && `${facts}.`].filter(Boolean).join('\n\n') || undefined,
       choices: plan ? [{ label: 'Build it', say: 'BUILD', tone: 'go' }] : [],
-      ownWords: plan ? 'Or write what to change in the plan.' : saved ? 'Write what to do next, and the agent carries on in the same conversation.' : undefined,
+      ownWords: plan ? 'Choose Other to write what to change in the plan.' : saved ? 'Write what to do next, and the agent carries on in the same conversation.' : undefined,
       urgent: event === 'needsYou',
     },
     target: saved ? { kind: 'followUp', runId: run.runId, sessionId: run.sessionId } : null,
@@ -363,6 +364,7 @@ export function watcher(): ReplyWatcher {
       return account && settings.email.enabled && settings.email.replies && settings.email.to ? { account, owner: settings.email.to } : null;
     },
     onReply: async (reply) => {
+      if (peekReplyCode(reply.code)) await noteSent({ by: 'email', what: 'Your reply arrived', ok: reply.text !== null, answer: reply.text === null ? 'Ignored: the mail server could not confirm it came from you.' : '' });
       const answer = await applyReply(reply).catch((error: unknown) => {
         report(error);
         return 'Your reply arrived but could not be applied. Open Codoptic to answer.';

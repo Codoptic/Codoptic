@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import type { NtfyMessage } from './message';
 import { ALERT_HEADER } from './replies';
+import { recorded } from './sentLog';
 import { mailAccount, type AlertSecrets, type AlertSettings } from './settings';
 
 const SEND_TIMEOUT_MS = 20_000;
@@ -11,7 +12,10 @@ export interface Mail {
   html?: string;
 }
 
-export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<void> {
+export const sendEmail = (settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<void> => recorded('email', mail.subject, () => email(settings, secrets, mail));
+
+/** Resolves with what the mail server said. */
+async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<string> {
   const account = mailAccount(settings, secrets);
   if (!account) throw new Error('No mailbox is set up to send from.');
   if (!settings.email.to) throw new Error('Enter the address to send alerts to.');
@@ -29,7 +33,7 @@ export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, 
     socketTimeout: SEND_TIMEOUT_MS,
   });
   try {
-    await transport.sendMail({
+    const sent = await transport.sendMail({
       from: { name: 'Codoptic', address: account.user },
       to: settings.email.to,
       subject: mail.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
@@ -37,13 +41,16 @@ export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, 
       ...(mail.html ? { html: mail.html } : {}),
       headers: { [ALERT_HEADER]: '1', 'Auto-Submitted': 'auto-generated' },
     });
+    return `The mail server took it: ${sent.response}`;
   } finally {
     transport.close();
   }
 }
 
 /** `sequence` names a notification: sending the same one again replaces what the phone shows. */
-export async function sendNtfy(settings: AlertSettings, secrets: AlertSecrets, message: NtfyMessage, sequence?: string): Promise<void> {
+export const sendNtfy = (settings: AlertSettings, secrets: AlertSecrets, message: NtfyMessage, sequence?: string): Promise<void> => recorded('ntfy', message.title, () => ntfy(settings, secrets, message, sequence));
+
+async function ntfy(settings: AlertSettings, secrets: AlertSecrets, message: NtfyMessage, sequence?: string): Promise<string> {
   if (!settings.ntfy.topic) throw new Error('Enter a topic.');
   const response = await fetch(settings.ntfy.server, {
     method: 'POST',
@@ -53,6 +60,7 @@ export async function sendNtfy(settings: AlertSettings, secrets: AlertSecrets, m
     signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`The ntfy server answered ${response.status}.`);
+  return `Accepted by ${new URL(settings.ntfy.server).host}`;
 }
 
 /** A macOS notification for when no Codoptic tab can show one. The words are arguments, never part of the script. */

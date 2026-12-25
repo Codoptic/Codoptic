@@ -359,7 +359,7 @@ func scroll(_ id: String, _ amount: Int) throws -> [String: Any] {
 }
 
 func shot(_ id: String) async throws -> [String: Any] {
-  guard CGPreflightScreenCaptureAccess() else { throw fault("notAllowed", "macOS has not allowed Codoptic Helper to take pictures of windows. The person can allow it in Codoptic's Settings, Mac apps. Reading the app as text works without it.") }
+  guard CGPreflightScreenCaptureAccess() else { throw fault("notAllowed", "macOS has not allowed the Codoptic app to take pictures of windows. The person can allow it in Codoptic's Settings, Mac apps. Reading the app as text works without it.") }
   let app = try running(id)
   let title = (try? root(app)).flatMap { element($0, kAXFocusedWindowAttribute) }.map { text($0, kAXTitleAttribute) } ?? ""
   let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -440,10 +440,10 @@ let link = Link()
     close()
     if granted() { return }
     let icon = DragIcon(frame: NSRect(x: 16, y: 18, width: 48, height: 48))
-    let title = NSTextField(labelWithString: "Turn on Codoptic Helper")
+    let title = NSTextField(labelWithString: "Turn on Codoptic")
     title.font = .systemFont(ofSize: 14, weight: .semibold)
     title.frame = NSRect(x: 78, y: 46, width: 290, height: 20)
-    let more = NSTextField(wrappingLabelWithString: "In the \(page) list. Not there? Drag this icon into the list.")
+    let more = NSTextField(wrappingLabelWithString: "In the \(page) list. Not there? Drag this icon into it, or press + and choose Codoptic in Applications.")
     more.font = .systemFont(ofSize: 12)
     more.textColor = .secondaryLabelColor
     more.frame = NSRect(x: 78, y: 10, width: 290, height: 34)
@@ -478,7 +478,7 @@ final class DragIcon: NSImageView, NSDraggingSource {
     image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
     imageScaling = .scaleProportionallyUpOrDown
     toolTip = "Drag into the list"
-    setAccessibilityLabel("Codoptic Helper. Drag into the list, or turn it on there.")
+    setAccessibilityLabel("Codoptic. Drag into the list, or turn it on there.")
   }
   required init?(coder: NSCoder) { nil }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -495,7 +495,7 @@ func status() -> [String: Any] { ["accessibility": AXIsProcessTrusted(), "screen
 func handle(_ method: String, _ p: [String: Any]) async throws -> Any {
   let id = p["app"] as? String ?? "", ref = p["ref"] as? String ?? ""
   if stopped, !["status", "apps", "allow", "again", "quit"].contains(method) { throw fault("stopped", "The person stopped the agent. Ask them before using any app again.") }
-  if !["status", "apps", "allow", "again", "quit", "open", "shot"].contains(method), !AXIsProcessTrusted() { throw fault("notAllowed", "macOS has not allowed Codoptic Helper to use apps yet. The person can allow it in Codoptic's Settings, Mac apps.") }
+  if !["status", "apps", "allow", "again", "quit", "open", "shot"].contains(method), !AXIsProcessTrusted() { throw fault("notAllowed", "macOS has not allowed the Codoptic app to use apps yet. The person can allow it in Codoptic's Settings, Mac apps.") }
   switch method {
   case "status": return status()
   case "apps": return apps()

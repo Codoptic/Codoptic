@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { alertProblem, listen, phone, watcher } from '@/lib/alerts/service';
+import { readSent } from '@/lib/alerts/sentLog';
 import { AlertSettingsSchema, alertSettingsView, saveAlertSettings } from '@/lib/alerts/settings';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
@@ -10,7 +11,7 @@ const Body = z.object({ settings: AlertSettingsSchema, smtpPassword: secret, ntf
 
 /** The choices, and only whether each secret is set. A secret is never sent back. */
 export async function GET() {
-  return Response.json({ ...(await alertSettingsView()), problem: alertProblem() });
+  return Response.json({ ...(await alertSettingsView()), problem: alertProblem(), sent: await readSent() });
 }
 
 export async function PUT(req: Request) {
@@ -29,5 +30,5 @@ export async function PUT(req: Request) {
   watcher().stop();
   phone().stop();
   listen();
-  return Response.json({ ...(await alertSettingsView()), problem: null });
+  return Response.json({ ...(await alertSettingsView()), problem: null, sent: await readSent() });
 }

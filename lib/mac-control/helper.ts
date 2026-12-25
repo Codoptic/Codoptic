@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,13 +10,32 @@ import { BrowserError } from '@/lib/browser-bridge/types';
 import { processShared } from '@/lib/processShared';
 
 /**
- * Codoptic Helper: a small app built on this Mac from extensions/mac-helper, which macOS lists under its own name. It is
- * off until the person turns it on, and opened through macOS (not as our child), so what they allow is allowed to it alone.
+ * The Codoptic app: small, built on this Mac from extensions/mac-helper, and kept in Applications, where System Settings looks
+ * for apps to allow. macOS lists it under its own name and logo. It is off until the person turns it on, and opened through macOS (not as our child), so what they allow is allowed to it alone.
  */
 const run = promisify(execFile);
 const source = () => path.join(/* turbopackIgnore: true */ process.cwd(), 'extensions', 'mac-helper', 'main.swift');
 const macDir = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'mac');
-const appPath = () => path.join(macDir(), 'Codoptic Helper.app');
+const APP_ID = 'com.codoptic.mac';
+const icon = () => path.join(path.dirname(source()), 'Codoptic.icns');
+/** Another state folder is a test, which must not touch the person's own app. */
+const appFolder = () => {
+  if (process.env.CODOPTIC_STATE_DIR) return macDir();
+  try {
+    accessSync('/Applications', constants.W_OK);
+    return '/Applications';
+  } catch {
+    return path.join(os.homedir(), 'Applications');
+  }
+};
+const appPath = () => path.join(appFolder(), 'Codoptic.app');
+const isOurs = (app: string) => {
+  try {
+    return readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8').includes(`<string>${APP_ID}</string>`);
+  } catch {
+    return false;
+  }
+};
 const settingsFile = () => path.join(macDir(), 'settings.json');
 
 export type Access = 'view' | 'control';
@@ -66,7 +85,7 @@ const socketFile = () => path.join(macDir(), 's');
 async function listen(): Promise<void> {
   if (state.server) return;
   state.server = await listenPrivately(socketFile(), (socket) => {
-    const rpc: LineRpc = new LineRpc(socket, 'Codoptic Helper', (message) => {
+    const rpc: LineRpc = new LineRpc(socket, 'The Codoptic app', (message) => {
       if (message.event === 'hello') {
         // A second copy, or one that started after the person turned this off, has nothing to do.
         if (!isMacControlOn() || (state.rpc && state.rpc !== rpc)) return void rpc.send('quit').catch(() => undefined);
@@ -86,19 +105,22 @@ async function listen(): Promise<void> {
 
 /** Builds the app when it is missing or its code changed. macOS asks for its permissions again after a change, so only then. */
 export async function buildHelper(): Promise<void> {
-  const code = readFileSync(source());
-  const version = createHash('sha256').update(code).digest('hex').slice(0, 12);
+  const version = createHash('sha256').update(readFileSync(source())).update(readFileSync(icon())).digest('hex').slice(0, 12);
   const mark = path.join(macDir(), 'built');
+  if (existsSync(appPath()) && !isOurs(appPath())) throw new BrowserError('taken', `There is another app called Codoptic in ${appFolder()}. Move or rename it, then try again.`);
   if (existsSync(appPath()) && existsSync(mark) && readFileSync(mark, 'utf8') === version) return;
   mkdirSync(macDir(), { recursive: true, mode: 0o700 });
   const next = path.join(macDir(), 'next.app');
   rmSync(next, { recursive: true, force: true });
   mkdirSync(path.join(next, 'Contents', 'MacOS'), { recursive: true });
+  mkdirSync(path.join(next, 'Contents', 'Resources'));
+  copyFileSync(icon(), path.join(next, 'Contents', 'Resources', 'Codoptic.icns'));
   writeFileSync(path.join(next, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.codoptic.helper</string>
-<key>CFBundleName</key><string>Codoptic Helper</string>
+<key>CFBundleIdentifier</key><string>${APP_ID}</string>
+<key>CFBundleName</key><string>Codoptic</string>
+<key>CFBundleIconFile</key><string>Codoptic</string>
 <key>CFBundleExecutable</key><string>helper</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
@@ -115,6 +137,13 @@ export async function buildHelper(): Promise<void> {
     console.error('[mac helper]', said.slice(0, 2_000));
     throw new BrowserError('build', /xcode-select|developer tools|unable to find utility/i.test(said) ? "Apple's command line tools are missing. In Terminal, run xcode-select --install, then try again." : 'The helper could not be built on this Mac. The reason is in Codoptic’s log.');
   }
+  // The app this replaces, by its first name, which lived where no one could find it.
+  rmSync(path.join(macDir(), 'Codoptic Helper.app'), { recursive: true, force: true });
+  if (!process.env.CODOPTIC_STATE_DIR) {
+    // macOS keeps showing a rebuilt app as allowed while refusing it, so its own old answers are taken back and asked for again.
+    for (const what of ['Accessibility', 'ScreenCapture']) await run('/usr/bin/tccutil', ['reset', what, APP_ID]).catch(() => undefined);
+  }
+  mkdirSync(appFolder(), { recursive: true });
   rmSync(appPath(), { recursive: true, force: true });
   renameSync(next, appPath());
   writeFileSync(mark, version);
@@ -134,7 +163,7 @@ export async function helper(): Promise<LineRpc> {
       if (state.rpc) return state.rpc;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    throw new BrowserError('noStart', 'Codoptic Helper did not start. Turn it off and on again in Settings, Mac apps.');
+    throw new BrowserError('noStart', 'The Codoptic app did not start. Turn it off and on again in Settings, Mac apps.');
   })().finally(() => { state.starting = null; });
   return state.starting;
 }

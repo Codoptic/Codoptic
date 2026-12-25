@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import type { SentEntry } from '@/lib/alerts/sentLog';
 import type { AlertEvent, AlertSettings, AlertSettingsView } from '@/lib/alerts/settings';
-import { Send, Shuffle } from 'lucide-react';
+import { Check, CircleAlert, Send, Shuffle } from 'lucide-react';
 import { Button, Field, Switch, field } from '@/components/ui';
 import { PERMISSION_EVENT } from './AlertListener';
 
-type View = AlertSettingsView & { problem: string | null };
+type View = AlertSettingsView & { problem: string | null; sent?: SentEntry[] };
 type Channel = 'mac' | 'email' | 'ntfy';
 type Result = { ok: boolean; text: string };
 
@@ -217,6 +218,30 @@ export function AlertSettingsPage() {
             </Field>
           </div>
         </section>
+
+        {Boolean(view.sent?.length) && (
+          <section aria-label="Recently sent" className="border-t border-ink-700 pt-5">
+            <h3 className="text-[15px] font-semibold">Recently sent</h3>
+            <ul className="mt-2 divide-y divide-ink-700">
+              {view.sent!.slice(0, 8).map((item) => {
+                const Icon = item.ok ? Check : CircleAlert;
+                return (
+                  <li key={`${item.at}:${item.what}`} className="flex gap-3 py-2.5 text-[13px] leading-5">
+                    <Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${item.ok ? 'text-accent-cool' : 'text-danger'}`} />
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-ink-100">{item.what}</p>
+                      <p className="break-words text-ink-400">
+                        {item.by === 'email' ? 'Email' : 'ntfy'}, {new Date(item.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+                        {item.answer && `. ${item.answer}`}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2 text-[13px] text-ink-400">Accepted means the server took it. If it is not in your inbox, look in spam.</p>
+          </section>
+        )}
 
         {(changed || result) && (
           <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-ink-700 bg-ink-850 px-1 py-3">

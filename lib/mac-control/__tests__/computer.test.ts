@@ -131,7 +131,7 @@ describe.runIf(process.platform === 'darwin')('the agent in other Mac apps', () 
 
 describe('which apps are off limits', () => {
   it('covers passwords, money, command lines, settings and browsers, with the web apps they save', () => {
-    const blocked = { 'com.1password.1password': '1Password', 'com.bitwarden.desktop': 'Bitwarden', 'com.apple.systempreferences': 'System Settings', 'com.apple.finder': 'Finder', 'com.googlecode.iterm2': 'iTerm', 'com.microsoft.VSCode': 'Code', 'com.google.Chrome.app.abc': 'Gmail', 'com.apple.Safari.WebApp.X': 'X', 'x.y': 'CommBank', 'com.codoptic.helper': 'Codoptic Helper', 'com.anthropic.claudefordesktop': 'Claude' };
+    const blocked = { 'com.1password.1password': '1Password', 'com.bitwarden.desktop': 'Bitwarden', 'com.apple.systempreferences': 'System Settings', 'com.apple.finder': 'Finder', 'com.googlecode.iterm2': 'iTerm', 'com.microsoft.VSCode': 'Code', 'com.google.Chrome.app.abc': 'Gmail', 'com.apple.Safari.WebApp.X': 'X', 'x.y': 'CommBank', 'com.codoptic.mac': 'Codoptic', 'com.anthropic.claudefordesktop': 'Claude' };
     for (const [id, name] of Object.entries(blocked)) expect(blockedReason({ id, name }), name).toBeTruthy();
     for (const [id, name] of [['com.apple.Notes', 'Notes'], ['com.apple.iCal', 'Calendar'], ['com.figma.Desktop', 'Figma'], ['com.apple.mail', 'Mail']]) expect(blockedReason({ id: id!, name: name! }), name).toBeNull();
   });

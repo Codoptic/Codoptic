@@ -98,7 +98,7 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
                 <p className="text-[13px] leading-5 text-ink-400">{item.why}</p>
                 {now && (
                   <div className="mt-2 grid gap-2">
-                    <p className="text-[13px] leading-5 text-ink-200">In System Settings, under {item.page}, turn on <strong>Codoptic Helper</strong>. {item.what === 'screen' ? 'Then press I turned it on: the helper has to start again to notice.' : 'This step then ticks itself.'}</p>
+                    <p className="text-[13px] leading-5 text-ink-200">In System Settings, under {item.page}, turn on <strong>Codoptic</strong>. If it is not in the list, press + and choose Codoptic in Applications. {item.what === 'screen' ? 'Then press I turned it on: it has to start again to notice.' : 'This step then ticks itself.'}</p>
                     <div className="-ml-3.5 flex flex-wrap gap-2">
                       <Button icon={ExternalLink} tone="go" disabled={busy} onClick={() => void act({ do: 'allow', what: item.what })}>Open System Settings again</Button>
                       {item.what === 'screen' && <Button icon={RotateCcw} tone="go" disabled={busy} onClick={() => void act({ do: 'restart' })}>I turned it on</Button>}
@@ -110,7 +110,7 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
           );
         })}
       </ol>
-      {!view && !error && <p className="mt-4 text-[13px] leading-5 text-ink-400">Getting a small helper app ready. The first time takes up to half a minute.</p>}
+      {!view && !error && <p className="mt-4 text-[13px] leading-5 text-ink-400">Adding a small Codoptic app to Applications. The first time takes up to half a minute.</p>}
       {error && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <p role="alert" className="min-w-0 flex-1 text-[13px] leading-5 text-danger">{error}</p>

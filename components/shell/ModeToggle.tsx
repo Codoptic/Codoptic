@@ -74,7 +74,8 @@ export function ModeToggle() {
         <Image alt="" src={logo} className="h-8 w-8 rounded-md bg-black object-contain" priority />
       </Link>
       {PLACES.map((place) => {
-        const active = place.covers.includes(mode);
+        // The address says where you are; the stored mode catches up a moment later.
+        const active = Object.values(MODE_ROUTES).includes(pathname) ? place.covers.some((id) => MODE_ROUTES[id] === pathname) : place.covers.includes(mode);
         return (
           <Tooltip key={place.id} text={place.hint} side="right" className="flex-1 md:flex-none">
             <button

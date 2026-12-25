@@ -45,7 +45,7 @@ export function MacControlSettings() {
     <div className="space-y-6">
       <Switch
         label="Let the agent use apps on this Mac"
-        hint={busy && !view.on ? 'Setting up a small helper app. This takes a few seconds the first time.' : 'It asks you once for each app in a conversation: to look at it, or to use it.'}
+        hint={busy && !view.on ? 'Adding a small Codoptic app to Applications. This takes a few seconds the first time.' : 'It asks you once for each app in a conversation: to look at it, or to use it.'}
         checked={view.on || (busy && !view.on)}
         disabled={busy}
         onChange={(next) => (next ? setSettingUp('all') : void send({ do: 'off' }))}
@@ -54,7 +54,7 @@ export function MacControlSettings() {
       {error && <p role="alert" className="text-[13px] leading-5 text-danger">{error}</p>}
       {view.on && (
         <>
-          {!view.running && <p className="text-[13px] leading-5 text-ink-300">The helper starts by itself when the agent needs it. <button type="button" className="ui-target text-accent underline underline-offset-2" onClick={() => void send({ do: 'on' })}>Start it now</button> to see its permissions.</p>}
+          {!view.running && <p className="text-[13px] leading-5 text-ink-300">The Codoptic app starts by itself when the agent needs it. <button type="button" className="ui-target text-accent underline underline-offset-2" onClick={() => void send({ do: 'on' })}>Start it now</button> to see its permissions.</p>}
           {view.running && (
             <ul className="divide-y divide-ink-700 border-y border-ink-700">
               {PERMISSIONS.map((item) => (

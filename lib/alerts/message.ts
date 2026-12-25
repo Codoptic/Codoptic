@@ -30,7 +30,7 @@ export function questionMessage(base: Pick<AlertMessage, 'project' | 'task'>, as
     body: question.question,
     detail: undefined,
     choices: questionLabels(question).map((label, index) => ({ label, description: about.get(label)?.description, say: String(index + 1), suggested: about.get(label)?.recommended, tone: 'plain' })),
-    ownWords: question.allowMultiple ? 'Pick one, send several numbers such as 1 3, or write your own answer.' : 'Pick one, or write your own answer.',
+    ownWords: question.allowMultiple ? 'Pick one, send several numbers such as 1 3, or choose Other to write your own answer.' : 'Pick one, or choose Other to write your own answer.',
     otherwise: 'The run waits until you answer.',
     urgent: true,
   };
@@ -76,7 +76,7 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
     message.body ?? message.task,
     message.detail && clip(message.detail, NTFY_DETAIL_CHARS),
     list.join('\n'),
-    reply && message.ownWords && `${message.ownWords} Tap this message to write.`,
+    reply && message.ownWords && `${message.ownWords} For Other, tap this message and write.`,
     message.otherwise,
     !reply && message.urgent && 'Answer in Codoptic on your Mac.',
   ].filter(Boolean).join('\n\n');
@@ -134,7 +134,11 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
           const tone = colour[choice.tone];
           return `<tr><td style="padding:0 0 8px"><a href="${escape(link(choice.say))}" style="display:block;padding:12px 16px;border:1px solid ${tone};border-radius:8px;text-decoration:none;font-weight:600;color:${filled ? '#ffffff' : tone};background:${filled ? tone : '#ffffff'}">${escape(clean(choice.label))}${choice.suggested ? ' <span style="font-weight:400">(suggested)</span>' : ''}${choice.description ? `<br><span style="font-weight:400;font-size:14px">${escape(clean(choice.description))}</span>` : ''}</a></td></tr>`;
         })
-        .join('')
+        .join('') +
+      // An empty reply, for the person's own words.
+      (message.choices.length && message.ownWords
+        ? `<tr><td style="padding:0 0 8px"><a href="${escape(link(''))}" style="display:block;padding:12px 16px;border:1px solid #8a90a0;border-radius:8px;text-decoration:none;font-weight:600;color:#1b1e27;background:#ffffff">Other</a></td></tr>`
+        : '')
     : '';
   const small = 'margin:16px 0 0;font-size:14px;line-height:20px;color:#5b6270';
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escape(clean(message.project))}: ${escape(clean(brief(message.task, 140)))}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escape(clean(message.headline))}</h1>${body ? `<p style="margin:12px 0 0;font-size:16px;line-height:24px">${paragraphs(body)}</p>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escape(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escape(answerNote)}</p>` : ''}${message.otherwise ? `<p style="${small}">${escape(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;

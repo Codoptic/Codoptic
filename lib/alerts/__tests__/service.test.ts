@@ -163,7 +163,10 @@ describe('sending', () => {
     const [code] = openReplyCodes();
     expect(openReplyCodes()).toHaveLength(1);
     expect(sent.mail[0]!.subject).toContain(code);
-    expect(sent.ntfy[0]!.actions![0]).toMatchObject({ label: 'Approve once', body: `${code} APPROVE` });
+    expect(sent.ntfy[0]!.actions![0]).toMatchObject({ label: 'Approve', body: `${code} APPROVE` });
+    expect(sent.ntfy[0]!.actions!.map((action) => action.label)).toEqual(['Approve', 'Decline', 'Stop']);
+    expect(sent.ntfy[0]!.message).toContain('For Other, tap this message and write.');
+    expect((sent.mail[0] as unknown as { html: string }).html).toMatch(/Approve<[\s\S]*Decline<[\s\S]*Stop<[\s\S]*>Other</);
     expect(sent.ntfy[0]!.message).toContain('rm -rf build');
     expect(sent.mac).toEqual(['Codoptic needs you']);
   });
