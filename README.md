@@ -1,97 +1,124 @@
-<div align="center">
+<h1 align="center">Codoptic</h1>
 
-# Codoptic
+<p align="center">
+  <b>The coding agent that proves its work, then draws it.</b><br/>
+  An agentic coding workspace and a diagram-as-code studio in one app, running on your machine with the model you choose.
+</p>
 
-### Diagram-as-code, repo-aware AI architect, and agentic coding workspace — all running on your machine.
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3da639" />
+  <img alt="Local first" src="https://img.shields.io/badge/local--first-your%20machine-2b7489" />
+  <img alt="11 model providers" src="https://img.shields.io/badge/model%20providers-11-7c5cff" />
+  <img alt="MCP server and client" src="https://img.shields.io/badge/MCP-server%20%2B%20client-555" />
+  <a href="https://discord.gg/y77MGTJ2v"><img alt="Discord" src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" /></a>
+</p>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Local-first](https://img.shields.io/badge/local--first-yes-brightgreen.svg)](#privacy-first-by-design)
-[![Multi-provider AI](https://img.shields.io/badge/AI-OpenAI%20%7C%20Claude%20%7C%20Gemini%20%7C%20Grok%20%7C%20Mistral%20%7C%20DeepSeek%20%7C%20NVIDIA%20%7C%20Foundry-purple.svg)](docs/providers.md)
-[![Discord](https://img.shields.io/badge/chat-Discord-5865F2.svg)](https://discord.gg/y77MGTJ2v)
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#ask-for-a-change-get-it-proven">Coding agent</a> ·
+  <a href="#diagrams-are-code">Diagrams</a> ·
+  <a href="#use-codoptic-from-another-agent-mcp">MCP</a> ·
+  <a href="#you-stay-in-control">Security</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
-**[Quick Start](#quick-start) · [Documentation](#documentation) · [Discord](https://discord.gg/y77MGTJ2v)**
-
-</div>
+<p align="center">
+  <img src="docs/media/hero.gif" alt="A real Codoptic run: the new code arriving as a live diff, four of four requirements shown to work, then the change drawn as a diagram" width="100%" />
+</p>
+<p align="center"><sub>One real run on Codoptic's own repository: the code lands as a diff, four requirements are shown to work, and the change is drawn as a diagram.</sub></p>
 
 ---
 
-Codoptic is an open-source workspace that turns any repository into **live architecture diagrams**, an **agentic code planner**, and a **reviewable coding agent** — without leaving your machine. Drop it inside the repo you want to understand, point it at the AI provider you trust, and ship faster with full visibility into every step the agent takes.
+Most coding tools hand you a diff and a confident summary. Codoptic keeps a **requirement ledger**, runs your project's own checks, and records what was actually shown to work. Then it turns the same repository, and the change it just made, into **editable architecture diagrams**.
+
+| Area | What you get |
+| --- | --- |
+| **Agent** | Ask, Plan and Code modes · 80+ built-in tools · parallel subagents · terminal, browser and language-server tools |
+| **Verification** | Requirement ledger · reproduce-before-fix · test baselines · repair loop · screen checks at desktop and phone widths |
+| **Diagrams** | A diagram language of its own · flow, sequence and UML · Mermaid import · repository to diagram · drift detection |
+| **Autonomy** | Goals that run until a separate check passes · schedules · crash resume · alerts you can answer from your phone |
+
+## Ask for a change. Get it proven.
 
 <p align="center">
-  <img src="examples/diagram.png" alt="SaaS app architecture diagram rendered by Codoptic" width="92%" />
+  <img src="docs/media/agent-run.png" alt="A finished Codoptic run showing four of four requirements shown to work, the summary of changes, and the new source file open beside it" width="100%" />
 </p>
 
----
+The request above was to add a Mermaid exporter to Codoptic. The agent split it into four checkable requirements, wrote the module, wired it into the export dialog, added seven tests, then ran them with the type checker and linter. The tests and type check passed; lint was clean apart from a warning that was there before.
 
-## Why Codoptic
+- **Requirements, not vibes.** The agent is asked to declare what it must deliver. Open requirements hold the run back from finishing, and if they stay open it ends as *needs review* with the gaps listed.
+- **Reproduce before you fix.** On a bug fix, the agent is asked to show the failure before its first edit, or say why it cannot. A reproduction that still fails is reported, not glossed over.
+- **Your checks, honestly read.** Codoptic finds your test, type, lint and build commands. Failures that existed before the run are reported separately and not blamed on the change.
+- **A repair loop that knows when to stop.** Repeated failures, no-op patches and exhausted budgets end the loop and name the blocker.
+- **Looks at the screen too.** When pages change, it starts your dev server and checks them at 1280 px and 375 px for console errors, failed requests and overflow.
+- **You decide.** In the app, each edit waits by default until you keep it or undo it. Snapshots are kept outside your repository, so you can rewind a whole run.
 
-- **Understand any codebase in minutes.** Scan a repo locally and get a layered architecture diagram you can edit, export, and trust.
-- **Plan before you patch.** A visible plan, TODO list, and clarification gate sit between every prompt and every change.
-- **Review every diff.** Patches are previewed, validated against the project's real test commands, and only applied with your approval.
-- **Local-first by design.** Your code never leaves your machine except for the AI prompts you choose to send.
-- **Bring your own model.** OpenAI, Anthropic, Gemini, Grok, Mistral, DeepSeek, NVIDIA NIM, and Azure AI Foundry — switch at any time.
-
-## What's Inside
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### Diagram Editor
-
-A live diagram-as-code editor backed by a compact DSL. Type or paste, render instantly, inspect nodes and edges, and export to PNG, SVG, JSON, or PDF.
-
-> What you see is exactly what you export — same SVG scene, same theme, same bounding boxes.
-
-</td>
-<td width="50%" valign="top">
-
-### Repo Explorer
-
-Point Codoptic at a folder and it produces single- or multi-layer architecture diagrams from your actual code, complete with subsystem clustering and inferred edges.
-
-> Designed to live alongside your project so the default repo path is always your codebase.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### Code Space — Agentic Coding
-
-A reviewable coding agent with **Ask**, **Plan**, and **Code** modes. Watch the agent inspect the repo, draft a plan, propose patches, and run validation — every step visible.
-
-> Two trust gates: a clarification gate before planning and a pre-validation diff gate before execution.
-
-</td>
-<td width="50%" valign="top">
-
-### Knowledge Graph
-
-On the first plan run, Codoptic builds an offline AST/import knowledge graph and uses its "god nodes" to bias context selection. Open the **Knowledge graph** link to explore your codebase as an interactive map.
-
-> Runs offline. No semantic API call required.
-
-</td>
-</tr>
-</table>
-
-## See It In Action
+## See what changed, not just which lines
 
 <p align="center">
-  <img src="examples/planner.png" alt="Agentic planner mode" width="49%" />
-  <img src="examples/patch.png" alt="Reviewable patches with diffs" width="49%" />
+  <img src="docs/media/change-diagram.png" alt="The agent's change drawn as a diagram: one amber changed file, two green new files and the new import links between them, next to the diagram code that produced it" width="100%" />
 </p>
-<p align="center"><i>Agentic planner with visible reasoning · Approval-gated patches with full diff preview</i></p>
+
+The same run, drawn by Codoptic: **amber** for the file that changed, **green** for the files that are new, and the imports that were added between them. It is ordinary diagram code, so you can edit it, export it or drop it into a pull request.
+
+## Diagrams are code
+
+Write a few lines, get a routed, grouped, iconed architecture diagram.
+
+```text
+Gateway [shape: hexagon, icon: router, color: indigo]
+
+Checkout [color: purple, icon: shopping-cart] {
+  Cart   [icon: shopping-cart]
+  Orders [icon: workflow]
+  Fraud Score [shape: diamond, icon: scan, color: red]
+}
+Orders DB [shape: cylinder, icon: database]
+
+Gateway > Cart
+Gateway => Orders: order
+Gateway > Fraud Score: score
+Orders > Orders DB: save
+```
 
 <p align="center">
-  <img src="examples/kg.png" alt="Codoptic knowledge graph" width="80%" />
+  <img src="docs/media/diagram-editor.png" alt="A payments architecture rendered by Codoptic with grouped customers, checkout, money, state and provider services and labelled connections" width="100%" />
 </p>
-<p align="center"><i>Interactive code knowledge graph — central modules surface as hubs</i></p>
 
-## Quick Start
+- **A real language**, with 10 node shapes plus UML class boxes, 25 colours, 82 icons, UML relations and a sequence-diagram mode. The Monaco editor completes as you type. ([Grammar](docs/dsl-grammar.md))
+- **Layout with fallbacks.** ELK first, then Graphviz compiled to WebAssembly, then a force-directed layout for diagrams of up to 350 elements.
+- **Two-way editing.** Change a node in the inspector and Codoptic rewrites only that property in the code, leaving the rest alone.
+- **From a repository or an idea.** Generate one overview or a set of 3 to 10 layered diagrams from a codebase, or plan a system from a description, with clarifying questions first.
+- **Drift detection.** *Check against code* finds files that are missing or moved, line references that slid and modules the diagram has not caught up with.
+- **In and out.** Import Mermaid flowcharts and sequence diagrams, with a warning for anything that cannot carry over. Export PNG, SVG, print, the source as text or Markdown, a PDF guide or a ZIP of every layer.
 
-Codoptic is designed to live **inside the repo you want to analyze**:
+## Map the whole codebase
+
+<p align="center">
+  <img src="docs/media/knowledge-graph.png" alt="Codoptic's knowledge graph of its own repository, with 1,429 files and 3,115 import edges clustered into communities" width="100%" />
+</p>
+<p align="center"><sub>Codoptic reading itself: 1,429 files, 3,115 import edges, 274 communities.</sub></p>
+
+An offline AST and import graph finds the hub modules and weights the agent's reading towards them. No model call is needed to build it. Open the **Knowledge graph** link to explore your own.
+
+## Built for long work
+
+| Capability | What it does |
+| --- | --- |
+| **Plan, then build** | Plan mode asks multiple-choice questions, writes a versioned plan you can revise, and builds it from one button. |
+| **Subagents** | Explorers, critics, test writers and verifiers work in parallel. Implementers write inside their own git worktrees. |
+| **Scale profiles** | *Quick*, *Deep*, *Large* and *Full access* set how many helpers, tool calls, minutes and repairs a run may use. |
+| **Goals** | `/goal all tests pass` keeps working until a separate model call, reading the tool results, agrees. |
+| **Long memory** | Layered context compaction keeps the brief intact across long sessions. Skills the agent writes wait for your approval, and project memories follow the same permission as file edits. |
+| **Survives restarts** | Unfinished runs and goals pick up again after a server restart, unless you stopped them or they were waiting for you. |
+| **Your own browser** | Connect Chrome, Edge, Brave or Safari and the agent can read pages there. Every click and typed word asks you first, at every autonomy level. |
+| **Runs page** | Watch several runs, pause everything, schedule recurring work, compare attempts and review results. |
+| **Away from the desk** | Mac, email and phone alerts. Reply by email or phone to approve or decline. Or dictate the request by voice. |
+| **Extensible** | Built-in and project skills, an MCP client (stdio and HTTP, with OAuth), and a sandboxed script tool that chains tool calls in one step. |
+
+## Quick start
+
+You need **Node.js 22.13 or newer** and **git**. Codoptic is designed to live **inside the repository you want to work on**.
 
 ```bash
 git clone https://github.com/Codoptic/Codoptic.git path/to/your-project/Codoptic
@@ -101,19 +128,35 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>. The agentic explorer defaults to the parent of `Codoptic/`, so the project you cloned into is the one you'll analyze.
+Open <http://localhost:3000>. The agent starts in the parent of `Codoptic/`, so your project is already selected. `npm run doctor` checks Node, storage, git, the sandbox, disk space, alert channels and each provider you have a key for (one tiny request each).
 
-> Need more detail (env vars, scripts, security notes, repo layout)? See [docs/local-setup.md](docs/local-setup.md).
+Prefer the terminal? With the server running:
 
-## Bring Your Own AI
+```bash
+npm run codoptic -- exec --cwd .. "fix the failing test"
+```
 
-Any single key gets you started. Switch providers in the UI any time.
+`codoptic exec` prints text or JSON and exits with a code your scripts can read. `codoptic sessions` lists earlier runs and `codoptic rewind` undoes one. More in [docs/local-setup.md](docs/local-setup.md).
 
-| OpenAI | Anthropic | Gemini | Grok | Mistral | DeepSeek | NVIDIA NIM | Azure AI Foundry |
-| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| `OPENAI_API_KEY` | `CLAUDE_API_KEY` | `GEMINI_API_KEY` | `GROK_API_KEY` | `MISTRAL_API_KEY` | `DEEPSEEK_API_KEY` | `NVIDIA_API_KEY` | `FOUNDRY_API_KEY` |
+## Bring your own model
 
-Full provider matrix, retry semantics, and validation flow: [docs/providers.md](docs/providers.md).
+Add a key for any one provider, then select it in the app. FreeRouter is selected until you change it, or set `CODOPTIC_DEFAULT_PROVIDER`.
+
+| Provider | Setting |
+| --- | --- |
+| FreeRouter *(default gateway)* | `FREE_ROUTER_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Anthropic | `CLAUDE_API_KEY` |
+| Google Gemini | `GEMINI_API_KEY` |
+| xAI Grok | `GROK_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| NVIDIA NIM | `NVIDIA_NIM_API_KEY` |
+| Azure AI Foundry | `FOUNDRY_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
+| Local model (Ollama, LM Studio, llama.cpp, Jan) | chosen in Settings, no key needed |
+
+Numbered key slots rotate automatically, and a rate-limited key is rested while the others carry on. Details in [docs/providers.md](docs/providers.md).
 
 ## Use Codoptic from another agent (MCP)
 
@@ -122,7 +165,10 @@ Full provider matrix, retry semantics, and validation flow: [docs/providers.md](
 - **Diagrams** (no running server needed): `check_diagram`, `read_diagram`, `write_diagram` and `check_diagram_drift`. They read and write only diagram files (`.codoptic`, `.dsl`, `.diagram`, `.txt`) inside that folder.
 - **Runs** (needs Codoptic running on this Mac, `npm run dev` or `npm start`): `start_run` starts a run on a project and returns its `runId`; `get_run` reads its status, what it waits for, its latest answer, the files it reports changing and its checks; `wait_run` waits, for a bounded time (up to 120 seconds), until the run changes state or finishes; `send_instruction` queues a message to a run; `stop_run` stops it.
 
-Run details:
+<details>
+<summary><b>Run behaviour and setup for Claude Code, Codex and other clients</b></summary>
+
+<br/>
 
 - A run keeps going in Codoptic after the agent that started it disconnects. Watch it in the Codoptic Runs page.
 - `start_run` takes `mode` (`ask`, `plan` or `code`) and an optional `goal` (code mode only). It never takes an autonomy level: a run uses the server's default (`auto_safe_tools`), which the operator's `CODE_SPACE_MAX_AUTONOMY` can only lower.
@@ -150,28 +196,58 @@ Any other MCP client takes the same command in its `mcpServers` entry:
 { "mcpServers": { "codoptic": { "command": "node", "args": ["<Codoptic folder>/bin/codoptic.mjs", "mcp", "--root", "<project folder>"] } } }
 ```
 
-## Privacy First, By Design
+</details>
 
-- Repo scanning happens **server-side on your machine**.
-- The scanner honors `.gitignore` and refuses obviously sensitive paths and file types (`.env*`, `*.pem`, `*.key`, …).
-- AI requests send **selected chunks and per-file summaries**, not your entire repository.
-- Cached summaries live in `.codoptic-cache/` and are git-ignored.
-- API keys entered in the UI live only in server-process memory for the current session.
+## How it fits together
+
+```mermaid
+flowchart LR
+  You([Browser · terminal · MCP client]) --> Server[Local Codoptic server]
+  Server --> Agent[Agent runtime<br/>tools · subagents · checks]
+  Server --> Studio[Diagram pipeline<br/>parser · IR · layout · SVG]
+  Agent --> Repo[(Your repository)]
+  Studio --> Repo
+  Agent --> State[(Run state and snapshots<br/>~/.codoptic)]
+  Agent --> Models[Your model provider<br/>hosted or local]
+  Studio --> Models
+```
+
+## You stay in control
+
+- **Modes are enforced by the server.** Ask mode refuses edits even if the model tries.
+- **Approvals with scope.** Allow once, for this run or always in this project, or decline and tell the agent why.
+- **Sandboxed shell** on macOS (Seatbelt) and Linux (bubblewrap or Landlock), with a command policy that refuses `rm -rf` on your root or home folder.
+- **Local by default.** The server binds to loopback unless you deliberately override it, and its API needs a per-launch token.
+- **Secrets are guarded.** Credential folders are refused, keys are redacted from output, and scans skip `.env*`, `*.pem` and `*.key`.
+
+> [!IMPORTANT]
+> In the app, edits wait for your decision by default. Runs started from the command line, MCP or a schedule use `auto_safe_tools`, which applies safe changes without asking. The server does not cap the autonomy a client may ask for unless you tell it to. Set `CODE_SPACE_MAX_AUTONOMY` (for example to `auto_safe_tools`) to set that ceiling. The **Full access** profile together with **Keep safe changes** runs without asking, even outside the sandbox.
+
+**What leaves your machine** is what you send to a provider. Diagram generation sends selected chunks and per-file summaries; agent runs send the files and command output the agent reads. Web research tools and voice input also call outside services. A local model keeps the model traffic on your machine.
 
 ## Documentation
 
 | Doc | What's inside |
 | --- | --- |
 | [docs/local-setup.md](docs/local-setup.md) | Installation, `.env.local`, scripts, security notes |
-| [docs/code-space.md](docs/code-space.md) | Agentic coding workspace, modes, runtime, review gates, knowledge graph |
-| [docs/dsl-grammar.md](docs/dsl-grammar.md) | DSL syntax, identifier rules, properties, edge kinds, examples |
-| [docs/providers.md](docs/providers.md) | Provider matrix, models, JSON-mode, retry contract |
-| [docs/architecture.md](docs/architecture.md) | System architecture, AI pipeline, design choices |
+| [docs/code-space.md](docs/code-space.md) | Modes, runtime, review gates, knowledge graph |
+| [docs/dsl-grammar.md](docs/dsl-grammar.md) | Diagram language syntax and examples |
+| [docs/providers.md](docs/providers.md) | Providers, models and retry behaviour |
+| [docs/alerts.md](docs/alerts.md) | Mac, email and phone alerts |
+| [docs/architecture.md](docs/architecture.md) | System architecture and design choices |
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open one:
+
+```bash
+npm run typecheck && npm run lint && npm test
+```
 
 ## Community
 
-Building, breaking, or just curious? Come say hi on **[Discord](https://discord.gg/y77MGTJ2v)** — we share roadmap updates, demos, and early features there first.
+Building, breaking, or just curious? Come say hi on **[Discord](https://discord.gg/y77MGTJ2v)**, where we share roadmap updates, demos and early features first.
 
-## License
+## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
