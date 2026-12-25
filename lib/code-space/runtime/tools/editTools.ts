@@ -639,9 +639,10 @@ export async function editFile(
       const originalBefore = existing ? existing.beforeContent : preview.beforeContent;
       const originalExisted = existing ? existing.existedBefore : preview.beforeExists;
       const cumulativeDiff = unifiedDiff(normalized, originalBefore, preview.afterContent);
+      const card = existing?.card ?? `patch:${ctx.runId}:${normalized}`;
       await ctx.emit({
         type: 'diff_proposed',
-        diffId: `patch:${ctx.runId}:${normalized}`,
+        diffId: card,
         patchId: patch.patchId,
         batchId: patch.batchId,
         filePath: normalized,
@@ -659,6 +660,7 @@ export async function editFile(
         beforeContent: originalBefore,
         afterContent: preview.afterContent,
         existedBefore: originalExisted,
+        card,
       });
       clearEditFailures(ctx, normalized);
       if (decision.approvalRequired)

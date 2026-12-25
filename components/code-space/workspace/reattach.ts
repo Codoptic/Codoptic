@@ -81,6 +81,20 @@ export function selectAwayRuns(sessions: CodeSpaceAgentSession[], away: AwayRun[
 
 /** The conversation with what the person sent from away added, following the run it started. */
 export function withAwayRun(session: CodeSpaceAgentSession, run: AwayRun): CodeSpaceAgentSession {
+  if (run.restarted) {
+    // The same work goes on: what it has shown so far stays, and the notices that it stopped are no longer true.
+    const asked = session.messages.findLastIndex((message) => message.role === 'user');
+    const said = session.messages.filter((message, index) => index < asked || message.role !== 'system' || !message.content.startsWith('⚠'));
+    return {
+      ...session,
+      status: 'running',
+      messages: [...said, { id: `away-${run.runId}`, role: 'system', content: run.text, createdAt: run.startedAt, metadata: { notice: true } }],
+      connectionLost: undefined,
+      followRunId: run.runId,
+      runCursor: { runId: run.runId, sequence: 0 },
+      updatedAt: Date.now(),
+    };
+  }
   return {
     ...session,
     status: 'running',

@@ -1,5 +1,6 @@
 'use client';
 
+import { installRenewedAccess, renewAccess } from '@/lib/client/renewAccess';
 import { useEffect } from 'react';
 import type { AlertNotice } from '@/lib/alerts/service';
 
@@ -8,6 +9,9 @@ const MARK = '● ';
 export const PERMISSION_EVENT = 'codoptic:notification-permission';
 
 const mayNotify = () => 'Notification' in window && Notification.permission === 'granted';
+
+// On every page, and before any of them sends a request.
+if (typeof window !== 'undefined') installRenewedAccess();
 
 /**
  * Shows alerts while Codoptic is open: a mark on the tab, and a system notification when the browser allows it. One tab
@@ -19,6 +23,7 @@ export function AlertListener() {
     const channel = new BroadcastChannel('codoptic:alerts');
     const leaving = new AbortController();
     let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
     const mark = () => {
       if (document.visibilityState === 'hidden' && !document.title.startsWith(MARK)) document.title = MARK + document.title;
@@ -43,6 +48,12 @@ export function AlertListener() {
         mark();
         show(notice);
       };
+      // The browser reconnects by itself except when it was refused, which is what a restarted server does.
+      source.onerror = () => {
+        if (source?.readyState !== EventSource.CLOSED) return;
+        clearTimeout(retry);
+        retry = setTimeout(() => void renewAccess().then(() => !leaving.signal.aborted && connect()), 5_000);
+      };
     };
     const onPermission = () => {
       channel.postMessage('permission');
@@ -66,6 +77,7 @@ export function AlertListener() {
 
     return () => {
       leaving.abort();
+      clearTimeout(retry);
       source?.close();
       channel.close();
       document.removeEventListener('visibilitychange', unmark);

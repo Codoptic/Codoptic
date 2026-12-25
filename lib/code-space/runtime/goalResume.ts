@@ -6,6 +6,8 @@ import { isPaused } from './pauseSwitch';
 import { listRestoredApprovals } from './pendingToolApproval';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { resolveProviderCredentials } from './run/shared';
+import { savedProposals } from './savedProposals';
+import { noteAwayRun } from './sessionContinuation';
 import { trackRun, untrackRun } from './runClients';
 
 /** Restarts in a row that never completed a turn before a run is left for the person: whatever stops it is not chance. */
@@ -84,12 +86,16 @@ async function canRunWithoutKey(goal: GoalRecord): Promise<boolean> {
 async function runGoalAgain(goal: GoalRecord): Promise<void> {
   // Background jobs the restart lost are said to the model once, with the output they had written before it.
   const lost = takeLostJobsReport();
-  const message = lost ? `${RESUME_MESSAGE}\n\n${lost}` : RESUME_MESSAGE;
+  const proposed = goal.runId && goal.request.autonomy === 'suggest_only' ? (await savedProposals(goal.runId, goal.projectRoot)).map((item) => item.filePath) : [];
+  const waiting = proposed.length ? `Changes you proposed before the stop still wait for the person to accept them: ${proposed.join(', ')}. They are not on disk; reading one shows your proposed text. Do not propose them again.` : '';
+  const message = [RESUME_MESSAGE, waiting, lost].filter(Boolean).join('\n\n');
   let runId: string | null = null;
   let refused: string | null = null;
   const emit = (event: AgentSSEEvent) => {
     if (!runId && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
       runId = event.event.runId;
+      // An open page follows a goal by its record; an ordinary run it follows from here.
+      if (goal.kind === 'run' && goal.runId) void noteAwayRun({ sessionId: goal.sessionId, fromRunId: goal.runId, runId, text: 'The server restarted, and the run is carrying on from where it was.', startedAt: Date.now(), restarted: true }).catch(() => undefined);
       trackRun(runId, { projectName: goal.request.projectName, headless: false });
     } else if (!runId && event.type === 'agent_error') refused = event.message;
   };
@@ -98,7 +104,7 @@ async function runGoalAgain(goal: GoalRecord): Promise<void> {
       { ...goal.request, goal: undefined, apiKey: '', messages: [...goal.request.messages, { role: 'user', content: message }] },
       emit,
       AbortSignal.timeout(Math.max(1_000, goalTimeLeft(goal))),
-      { resumeGoal: true },
+      { resumeGoal: true, resumedFrom: goal.runId },
     );
   } finally {
     if (runId) untrackRun(runId);

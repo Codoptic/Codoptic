@@ -53,7 +53,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   clearRunAbort('r1');
   clearSteerQueue('r1');
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('a reply', () => {

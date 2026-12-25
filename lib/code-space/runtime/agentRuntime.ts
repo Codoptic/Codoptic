@@ -111,7 +111,7 @@ async function openGoal(request: AgentRuntimeRequest, root: string, runId: strin
  * conversation (goalResume.ts). Goals keep their own record instead. Null when this run is not kept.
  */
 async function openRun(request: AgentRuntimeRequest, root: string, runId: string, mode: string, resuming: boolean): Promise<GoalRecord | null> {
-  if (mode !== 'code' || !request.sessionId || request.autonomy === 'suggest_only') return null;
+  if (mode !== 'code' || !request.sessionId) return null;
   const existing = await loadRun(request.sessionId);
   if (resuming) {
     if (!existing || existing.projectRoot !== root || existing.status !== 'active') return null;
@@ -190,7 +190,7 @@ export class AgentRuntime implements RuntimeHost {
     request: AgentRuntimeRequest,
     emit: AgentRuntimeEmit,
     signal?: AbortSignal,
-    options: { resumeGoal?: boolean; comparisonId?: string } = {},
+    options: { resumeGoal?: boolean; /** The run a stopped server left, when this one starts it again. */ resumedFrom?: string; comparisonId?: string } = {},
   ): Promise<void> {
     // The API accepts a run with no model named; it gets the provider's default.
     if (!request.model.trim()) request = { ...request, model: getProviderDefaultModel(request.providerId) };
@@ -559,7 +559,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, resumed: options.resumeGoal === true, onTurn: goal ? goalHeartbeat(goal) : runRecord ? goalHeartbeat(runRecord) : undefined },
+        { goal: goal ?? undefined, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: goal ? goalHeartbeat(goal) : runRecord ? goalHeartbeat(runRecord) : undefined },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

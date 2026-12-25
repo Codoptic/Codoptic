@@ -149,9 +149,10 @@ export interface AwayRun {
   runId: string;
   text: string;
   startedAt: number;
+  restarted?: boolean;
 }
 
-/** Runs started from a phone or by email. Empty when the server cannot be reached: the page asks again later. */
+/** Runs started from a phone or by email, or by a server that came back. Empty when the server cannot be reached: the page asks again later. */
 export async function fetchAwayRuns(fetcher: Fetcher = fetchWithTimeout): Promise<AwayRun[]> {
   try {
     const response = await fetcher('/api/code-space/runs/away', { timeoutMs: 10_000 });

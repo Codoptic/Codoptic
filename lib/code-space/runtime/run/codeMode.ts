@@ -1,3 +1,4 @@
+import { restoreProposals, savedProposals } from '../savedProposals';
 import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import { safeReadTextFile } from '../repoMap';
 import { registerLiveRunThread } from '../liveRunThreads';
@@ -207,6 +208,8 @@ export interface CodeRunOptions {
   goal?: GoalRecord;
   /** The last message came from the harness (a restart after a server stop), not from the person's conversation. */
   resumed?: boolean;
+  /** The run a stopped server left: its proposed changes are taken over. */
+  resumedFrom?: string;
   /** Called at the start of every turn. */
   onTurn?: () => void;
 }
@@ -354,6 +357,7 @@ async function runCode(
       if (ctx.contextLedger) await host.coworking.persistLedger(runId, ctx.contextLedger);
     },
   };
+  if (options.resumedFrom && request.autonomy === 'suggest_only') await restoreProposals(ctx, await savedProposals(options.resumedFrom, root));
   emit({ type: 'coverage_updated', contract: ctx.implementationContract! });
   emit({
     type: 'agent_status',

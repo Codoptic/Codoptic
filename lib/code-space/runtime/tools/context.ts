@@ -145,7 +145,7 @@ export interface CodeAgentContext {
   /** Latest proposed before/after per path (suggest_only); used for final pre-completion validation. */
   proposedLedger: Map<
     string,
-    Pick<LedgerEntry, 'beforeContent' | 'afterContent' | 'existedBefore'>
+    Pick<LedgerEntry, 'beforeContent' | 'afterContent' | 'existedBefore'> & { /** The review card it is shown on. */ card?: string }
   >;
   /** Recoverable edit_file failures per path — cleared when a working edit lands. */
   editFailures: Map<string, EditFailure[]>;

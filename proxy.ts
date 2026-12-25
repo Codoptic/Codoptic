@@ -56,7 +56,9 @@ export function proxy(req: NextRequest) {
   const response = NextResponse.next();
   const dest = req.headers.get('sec-fetch-dest');
   const isDocument = dest === 'document' || (!dest && (req.headers.get('accept') ?? '').includes('text/html'));
-  if (guard.ok && isDocument) {
+  // A page of this app that outlived a server restart asks for the new token (lib/client/renewAccess.ts). A reload would give it the same.
+  const isRenewal = req.headers.get('x-codoptic-renew') === '1' && req.headers.get('sec-fetch-site') === 'same-origin' && dest === 'empty';
+  if (guard.ok && (isDocument || isRenewal)) {
     const secure = req.nextUrl.protocol === 'https:';
     response.cookies.set(API_TOKEN_COOKIE, getApiToken(), { httpOnly: true, sameSite: 'strict', path: '/', secure });
     response.cookies.set(APPROVAL_COOKIE, getApprovalNonce(), { httpOnly: true, sameSite: 'strict', path: '/', secure });

@@ -123,7 +123,7 @@ const startRun: StartRun = async (request, emit) => {
  * Starts the session's next run with these words, or with the saved answers when there are none. Taken once: the record is
  * removed first, and put back only when the run did not start.
  */
-/** A run started from a phone or by email. An open page reads these, so its conversation shows what was said and follows the run. */
+/** A run started away from the page: from a phone, by email, or by a server that came back. An open page reads these, so its conversation shows what was said and follows the run. */
 export interface AwayRun {
   sessionId: string;
   /** The run it goes on from: a page takes it only when that is the newest run it knows. */
@@ -131,13 +131,15 @@ export interface AwayRun {
   runId: string;
   text: string;
   startedAt: number;
+  /** The server started it again after a stop: nobody said anything, so the text is shown as a notice. */
+  restarted?: boolean;
 }
 
-const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number() }));
+const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number(), restarted: z.boolean().optional() }));
 const AWAY_KEPT = 100;
 const awayFile = () => path.join(folder(), '_away.json');
 
-async function noteAwayRun(run: AwayRun): Promise<void> {
+export async function noteAwayRun(run: AwayRun): Promise<void> {
   await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
   await withFileLock(awayFile(), async () => writeFileAtomic(awayFile(), JSON.stringify([...(await listAwayRuns()), run].slice(-AWAY_KEPT)), 0o600));
 }

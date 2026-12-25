@@ -205,6 +205,8 @@ export async function readRunRecord(runId: string, isLive: (id: string) => boole
 function settleRecord(record: RunIndexRecord, isLive: (runId: string) => boolean): RunIndexRecord {
   // endedAt is set once the run let go: one that ended by asking the person something stays "waiting".
   if (hasEnded(record.state) || record.endedAt !== undefined) return record;
-  const alive = record.pid === process.pid ? isLive(record.runId) : ownerIsAlive(record.pid);
+  // A restart of the Mac hands process numbers out again, so one from before it says nothing.
+  const beforeBoot = record.updatedAt < Date.now() - os.uptime() * 1000;
+  const alive = record.pid === process.pid ? isLive(record.runId) : !beforeBoot && ownerIsAlive(record.pid);
   return alive ? record : { ...record, state: 'interrupted' as const, note: 'The server stopped before this run finished. Its conversation is saved.', endedAt: record.updatedAt };
 }
