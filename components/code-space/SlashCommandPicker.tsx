@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { filterCommands } from '@/lib/code-space/client/slashPicker';
 import type { SlashCommand } from '@/lib/code-space/client/commandRequests';
 
@@ -10,6 +10,8 @@ export interface SlashCommandPickerProps {
   query: string;
   onPick: (name: string) => void;
   onDismiss: () => void;
+  /** False further on in the text, where only names that start with the query are offered. */
+  leading?: boolean;
 }
 
 /**
@@ -17,8 +19,8 @@ export interface SlashCommandPickerProps {
  * picker listens for its keys in the capture phase: ArrowUp/ArrowDown move, Enter or Tab picks, Escape dismisses. Enter
  * and Tab are only taken while there is a match, so an empty list never stops the message from being sent.
  */
-export function SlashCommandPicker({ commands, query, onPick, onDismiss }: SlashCommandPickerProps) {
-  const matches = useMemo(() => filterCommands(commands, query), [commands, query]);
+export function SlashCommandPicker({ commands, query, onPick, onDismiss, leading = true }: SlashCommandPickerProps) {
+  const matches = useMemo(() => filterCommands(commands, query, leading), [commands, query, leading]);
   const [highlight, setHighlight] = useState(0);
 
   useEffect(() => {
@@ -51,8 +53,13 @@ export function SlashCommandPicker({ commands, query, onPick, onDismiss }: Slash
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [matches, index, onDismiss, onPick]);
 
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [index]);
+
   return (
-    <div role="listbox" aria-label="Slash commands" className="mb-2 flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-xl border border-ink-700 bg-ink-850 p-1 font-sans text-[13px] leading-5 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
+    <div ref={list} role="listbox" aria-label="Slash commands" className="mb-2 flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-xl border border-ink-700 bg-ink-850 p-1 font-sans text-[13px] leading-5 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]">
       {matches.length === 0 && commands.length === 0 ? (
         <div className="px-2 py-1.5 text-ink-400">
           No custom commands for this project. Add prompt files in .codoptic/commands/ (commands from the repository load once you trust the workspace).

@@ -18,10 +18,12 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useImperativeHandle,
   useState,
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
 } from 'react';
 import type { FileMentionIndex } from '@/lib/code-space/mentions/index';
 import { queryMentionSuggestions } from '@/lib/code-space/mentions/query';
@@ -30,6 +32,7 @@ import type { MentionIndexStatus } from '@/lib/code-space/mentions/useMentionInd
 import { diagramsForProject, suggestSavedDiagrams } from '@/lib/code-space/mentions/diagramMentions';
 import { readSavedDiagramRefs } from '@/lib/code-space/mentions/savedDiagrams';
 import { MentionSuggestor } from './mentions/MentionSuggestor';
+import { slashToken } from '@/lib/code-space/client/slashPicker';
 import {
   createMentionChipNode,
   mentionChipMarkdown,
@@ -60,7 +63,22 @@ export interface FileMentionInputProps {
   placeholder?: string;
   /** Pictures pasted or dropped into the box. Without it, an image is ignored as before. */
   onPictureFiles?: (files: File[]) => void;
+  /** The command name being typed at the caret, or null. Called when it changes. */
+  onSlash?: (token: { query: string; leading: boolean } | null) => void;
+  /** Names that are shown as commands in the text. */
+  commandNames?: ReadonlyArray<string>;
+  ref?: Ref<MessageBox>;
 }
+
+/** What the composer's other controls may do to the text. */
+export interface MessageBox {
+  /** Puts `/name ` where the slash was typed, or at the caret. */
+  insertCommand: (name: string) => void;
+  /** Puts words at the caret, with a space on either side where one is missing. */
+  insertText: (text: string) => void;
+}
+
+const COMMAND_HIGHLIGHT = 'codoptic-command';
 
 interface ActiveToken {
   rawToken: string;
@@ -213,6 +231,9 @@ export function FileMentionInput({
   disabled = false,
   placeholder = 'Describe a task...',
   onPictureFiles,
+  onSlash,
+  commandNames,
+  ref,
 }: FileMentionInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -240,6 +261,97 @@ export function FileMentionInput({
     lastSerialized.current = { text, mentions };
     onChange(text, mentions);
   }, [onChange]);
+
+  // Where the caret last was: a click on the microphone or in a menu takes the focus away before the words arrive.
+  const caretRef = useRef<Range | null>(null);
+  const slashRef = useRef('');
+  const refreshSlash = useCallback(() => {
+    const root = editorRef.current;
+    const selection = root?.ownerDocument.getSelection?.();
+    if (!root || !selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.startContainer)) return;
+    caretRef.current = range.cloneRange();
+    let token: ReturnType<typeof slashToken> = null;
+    if (range.collapsed) {
+      const before = root.ownerDocument.createRange();
+      before.selectNodeContents(root);
+      before.setEnd(range.startContainer, range.startOffset);
+      token = slashToken(serializeNode(before.cloneContents()));
+    }
+    const key = JSON.stringify(token);
+    if (key === slashRef.current) return;
+    slashRef.current = key;
+    onSlash?.(token);
+  }, [onSlash]);
+
+  /** Puts text at the last caret, after taking `back` characters away before it. */
+  const insertAtCaret = useCallback(
+    (make: (before: string, after: string) => { text: string; back: number }) => {
+      const root = editorRef.current;
+      if (!root) return;
+      const doc = root.ownerDocument;
+      let range = caretRef.current;
+      if (!range || !root.contains(range.startContainer)) {
+        range = doc.createRange();
+        range.selectNodeContents(root);
+        range.collapse(false);
+      }
+      const before = doc.createRange();
+      before.selectNodeContents(root);
+      before.setEnd(range.startContainer, range.startOffset);
+      const after = doc.createRange();
+      after.selectNodeContents(root);
+      after.setStart(range.endContainer, range.endOffset);
+      const { text, back } = make(serializeNode(before.cloneContents()), serializeNode(after.cloneContents()));
+      if (back && range.startContainer.nodeType === Node.TEXT_NODE) range.setStart(range.startContainer, Math.max(0, range.startOffset - back));
+      range.deleteContents();
+      const node = doc.createTextNode(text);
+      range.insertNode(node);
+      root.focus();
+      placeCaretAfter(root, node);
+      emitChange();
+      refreshSlash();
+    },
+    [emitChange, refreshSlash],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertCommand: (name) =>
+        insertAtCaret((before, after) => {
+          const typed = slashToken(before);
+          const gap = !typed && before && !/\s$/.test(before) ? ' ' : '';
+          return { text: `${gap}/${name}${/^\s/.test(after) ? '' : '\u00A0'}`, back: typed ? typed.query.length + 1 : 0 };
+        }),
+      insertText: (text) =>
+        insertAtCaret((before, after) => ({ text: `${before && !/\s$/.test(before) ? ' ' : ''}${/^\s*\p{Ll}/u.test(after) ? text.replace(/\.$/, '') : text}${after && !/^\s/.test(after) ? ' ' : ''}`, back: 0 })),
+    }),
+    [insertAtCaret],
+  );
+
+  // Commands in the text are coloured without touching it, so typing, copying and undo work on plain words.
+  const commandKey = (commandNames ?? []).join(' ');
+  useEffect(() => {
+    const root = editorRef.current;
+    const registry = typeof CSS === 'undefined' ? undefined : CSS.highlights;
+    if (!root || !registry || typeof Highlight === 'undefined') return;
+    const names = new Set(commandKey.split(' '));
+    const ranges: Range[] = [];
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (const match of (node.textContent ?? '').matchAll(/(?<=^|\s)\/([a-z][a-z0-9-]*)(?=$|[\s.,;:!?)])/g)) {
+        if (!names.has(match[1]!)) continue;
+        const range = root.ownerDocument.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        ranges.push(range);
+      }
+    }
+    registry.set(COMMAND_HIGHLIGHT, new Highlight(...ranges));
+    return () => void registry.delete(COMMAND_HIGHLIGHT);
+  }, [value, commandKey]);
 
   // Recompute the suggestor for the current caret + active token.
   const refreshSuggestions = useCallback(() => {
@@ -344,7 +456,8 @@ export function FileMentionInput({
   const handleInput = useCallback(() => {
     refreshSuggestions();
     emitChange();
-  }, [refreshSuggestions, emitChange]);
+    refreshSlash();
+  }, [refreshSuggestions, emitChange, refreshSlash]);
 
   const handleSelectionChange = useCallback(() => {
     const root = editorRef.current;
@@ -355,7 +468,8 @@ export function FileMentionInput({
     if (!selection || selection.rangeCount === 0) return;
     if (!root.contains(selection.anchorNode)) return;
     refreshSuggestions();
-  }, [refreshSuggestions]);
+    refreshSlash();
+  }, [refreshSuggestions, refreshSlash]);
 
   useEffect(() => {
     const doc = editorRef.current?.ownerDocument;

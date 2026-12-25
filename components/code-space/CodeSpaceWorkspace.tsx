@@ -702,6 +702,15 @@ export function CodeSpaceWorkspace() {
     setActiveSessionId(session.id);
     setDrawerOpen(false);
   };
+  /** The files on disk changed underneath the page: list the folders again and read the open files again. */
+  const afterBranchSwitch = async () => {
+    if (!activeProject) return;
+    void refreshGitStatus(activeProject);
+    // A closed folder is read again when it is opened, and one that this branch does not have is not asked for.
+    setExpanded({});
+    void loadTree(activeProject, '');
+    await editor.reloadCleanTabs(activeProject);
+  };
   const sidebar = (width: number | string) => (
     <SessionSidebar
       width={width}
@@ -752,6 +761,7 @@ export function CodeSpaceWorkspace() {
           projectKnowledgeGraph={activeProjectKnowledgeGraph}
           activeProjectName={activeProject?.name}
           projectRootPath={activeProject?.rootPath ?? undefined}
+          projectBar={{ projects, activeProject, onSelectProject: setActiveProjectId, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch() }}
           isRunning={agentRunning}
           reattached={sessionReattached}
           reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}

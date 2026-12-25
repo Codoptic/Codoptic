@@ -291,6 +291,11 @@ input {
   outline-offset: 2px;
 }
 
+/* A field has a border already: the focus ring lies on it, so there is one outline and not two. */
+:is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):focus-visible {
+  outline-offset: -1px;
+}
+
 /* Subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
@@ -504,6 +509,15 @@ input {
   color: inherit;
   background: transparent;
   font-weight: 600;
+}
+
+/* The box around it shows the focus: one outline, not two. */
+.mention-editor:focus-visible {
+  outline: none;
+}
+
+::highlight(codoptic-command) {
+  color: rgb(var(--accent));
 }
 
 .mention-editor:empty:before {

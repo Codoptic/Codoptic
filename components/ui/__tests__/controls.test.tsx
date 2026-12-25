@@ -41,6 +41,25 @@ describe('IconButton', () => {
 });
 
 describe('Menu', () => {
+  it('narrows a searchable list as you type, and offers to make what is missing', async () => {
+    const pick = vi.fn();
+    render(
+      <Menu label="Branch" search="Find a branch" trigger={(props) => <button {...props}>Branch</button>} items={['main', 'fix/total'].map((label) => ({ id: label, label, checked: label === 'main', onSelect: () => pick(label) }))} offer={(typed) => ({ id: 'new', label: `New ${typed}`, onSelect: () => pick(`new:${typed}`) })} />,
+    );
+    act(() => document.querySelector('button')!.click());
+    const box = document.querySelector<HTMLInputElement>('[role="menu"] input')!;
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, text);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    type('TOT');
+    expect([...document.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)).toEqual(['fix/total', 'New TOT']);
+    type('zebra');
+    act(() => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(pick).toHaveBeenCalledWith('new:zebra');
+  });
+
   it('opens on the chosen item, moves with arrows and letters, and gives focus back', () => {
     const pick = vi.fn();
     render(

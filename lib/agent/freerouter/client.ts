@@ -13,6 +13,7 @@
  *   decisions   POST /decisions         fr-decider | jev/jev-latest | perplexity deciders
  *   vision      POST /chat/completions  fr-vision (image_url parts)
  *   images      POST /images/generations cloudflare/flux-*
+ *   speech      POST /audio/transcriptions fish/transcribe-2-pro | elevenlabs/scribe_v2 (see transcribe.ts)
  *   translate   POST /translations      mymemory/translate
  */
 import { codopticEnv, getKeyPool, withKeyRotation } from '@/lib/agent/providers/keyPool';
@@ -306,6 +307,14 @@ async function analyzeImagesWithNim(body: Record<string, unknown>, opts: FreeRou
     },
     { signal: opts.signal },
   );
+}
+
+export async function transcribeWithGateway(model: 'fish/transcribe-2-pro' | 'elevenlabs/scribe_v2', audio: Blob, filename: string, opts: FreeRouterCallOptions = {}): Promise<string> {
+  const form = new FormData();
+  form.append('model', model);
+  form.append('file', audio, filename);
+  const { data } = await call<{ text?: string }>('/audio/transcriptions', { form }, { ...opts, defaultTimeoutMs: 60_000 });
+  return data.text ?? '';
 }
 
 export const IMAGE_MODELS = ['cloudflare/flux-1-schnell', 'cloudflare/flux-2-klein-9b', 'cloudflare/flux-2-dev'] as const;

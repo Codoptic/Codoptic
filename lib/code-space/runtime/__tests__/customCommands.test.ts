@@ -2,7 +2,8 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { expandSlashCommand, listCommandsForRun, parseCommandFile, renderCommand, resolveCommands, scanProjectCommands, splitArguments } from '../customCommands';
+import { expandSlashCommand, expandSlashCommands, listCommandsForRun, parseCommandFile, renderCommand, resolveCommands, scanProjectCommands, splitArguments } from '../customCommands';
+import { goalCommand, withoutGoal } from '../goalStore';
 import { InstructionLoader } from '../instructionLoader';
 import { instructionHash } from '../workspaceTrust';
 
@@ -161,3 +162,43 @@ describe('skills as slash commands', () => {
   });
 });
 
+
+describe('several commands in one message', () => {
+  const skills = ['qa-tester', 'deep-research'].map((id) => ({ id, description: id, origin: 'user' as const }));
+  const expand = (text: string) => expandSlashCommands(text, { projectRoot: root, projectTrusted: true, userRoot, skills });
+
+  it('uses every skill stacked at the start, once each, with the task they share', async () => {
+    const result = await expand('/qa-tester /deep-research /qa-tester compare the two parsers');
+    expect(result).toMatchObject({ command: 'qa-tester, deep-research', origin: 'skill' });
+    expect(result!.expanded).toContain('all of these skills for this request: "qa-tester", "deep-research"');
+    expect(result!.expanded).toContain('Task: compare the two parsers');
+  });
+
+  it('mixes a saved prompt with a skill', async () => {
+    await put('ship', 'Release $ARGUMENTS now.');
+    const result = await expand('/ship /qa-tester version 2');
+    expect(result!.expanded).toContain('Release version 2 now.');
+    expect(result!.expanded).toContain('"qa-tester"');
+  });
+
+  it('only offers a skill named inside a sentence, and keeps the sentence', async () => {
+    const result = await expand('Explain what /qa-tester does, then look at /etc/hosts and /unknown.');
+    expect(result!.expanded).toContain('Task: Explain what /qa-tester does');
+    expect(result!.expanded).toMatch(/If its wording asks for it/);
+    expect(result!.command).toBe('qa-tester');
+  });
+
+  it('leaves a message without a known name as typed, and one command as before', async () => {
+    expect(await expand('open /etc/hosts and /nothing here')).toBeNull();
+    expect(await expand('/qa-tester the parser')).toEqual(await expandSlashCommand('/qa-tester the parser', { projectRoot: root, projectTrusted: true, userRoot, skills }));
+  });
+
+  it('works with /goal on either side', () => {
+    expect(goalCommand('/qa-tester /goal every test passes')).toBe('every test passes');
+    expect(goalCommand('/goal /qa-tester every test passes')).toBe('every test passes');
+    expect(withoutGoal('/qa-tester /goal every test passes')).toBe('/qa-tester every test passes');
+    expect(withoutGoal('/goal /qa-tester every test passes')).toBe('/qa-tester every test passes');
+    expect(goalCommand('Explain what /goal does')).toBeNull();
+    expect(withoutGoal('Explain what /goal does')).toBe('Explain what /goal does');
+  });
+});

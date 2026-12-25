@@ -1,28 +1,24 @@
 import type { SlashCommand } from './commandRequests';
 
-/** The most options the picker lists at once. */
-export const MAX_PICKER_OPTIONS = 8;
+/** The most options the picker holds. It scrolls. */
+export const MAX_PICKER_OPTIONS = 40;
 
 /**
- * The partial command name being typed, or null when the picker should not show. A prompt qualifies only while it is a
- * single line that starts with `/` and has no space yet: once a space appears the command name is settled.
+ * The command name being typed before the caret, or null when there is none. A name starts with `/` at the start of the
+ * message or after a space, so a path or a fraction never opens the list. `leading` says whether only other commands
+ * stand before it: there it runs, further on it is named for the agent to judge.
  */
-export function slashQuery(prompt: string): string | null {
-  if (!prompt.startsWith('/')) return null;
-  if (/[\r\n]/.test(prompt)) return null;
-  if (/\s/.test(prompt)) return null;
-  return prompt.slice(1);
+export function slashToken(beforeCaret: string): { query: string; leading: boolean } | null {
+  const match = /(?:^|\s)\/([A-Za-z0-9-]*)$/.exec(beforeCaret);
+  if (!match) return null;
+  const before = beforeCaret.slice(0, beforeCaret.length - match[1]!.length - 1);
+  return { query: match[1]!, leading: /^\s*(?:\/[a-z][a-z0-9-]*\s+)*$/.test(before) };
 }
 
-/** Commands whose name starts with the query, then those containing it, case-insensitively, at most eight. */
-export function filterCommands(commands: readonly SlashCommand[], query: string): SlashCommand[] {
+/** Commands whose name starts with the query, then, at the start of a message, those containing it. */
+export function filterCommands(commands: readonly SlashCommand[], query: string, leading = true): SlashCommand[] {
   const needle = query.toLowerCase();
-  const prefix: SlashCommand[] = [];
-  const substring: SlashCommand[] = [];
-  for (const command of commands) {
-    const name = command.name.toLowerCase();
-    if (name.startsWith(needle)) prefix.push(command);
-    else if (name.includes(needle)) substring.push(command);
-  }
-  return [...prefix, ...substring].slice(0, MAX_PICKER_OPTIONS);
+  const prefix = commands.filter((command) => command.name.toLowerCase().startsWith(needle));
+  const inside = leading ? commands.filter((command) => !prefix.includes(command) && command.name.toLowerCase().includes(needle)) : [];
+  return [...prefix, ...inside].slice(0, MAX_PICKER_OPTIONS);
 }

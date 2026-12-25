@@ -1,10 +1,10 @@
 'use client';
 
 import { readableAnswers } from '@/lib/code-space/clarificationAnswers';
-import React, { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Loader2, PanelLeftOpen, PanelRightOpen, Pencil, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -20,7 +20,7 @@ import { MissionBoard } from './MissionBoard';
 import { HelpersPanel } from './HelpersPanel';
 import { RequirementChecklist } from './RequirementChecklist';
 import { RunHeader } from './RunHeader';
-import { FileMentionInput } from './FileMentionInput';
+import { FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { usePictureDraft } from './pictures/pictureDraft';
 import { BrowserEvidenceCard } from './BrowserEvidenceCard';
@@ -48,7 +48,10 @@ import { QueuedMessages } from './QueuedMessages';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
-import { filterCommands, slashQuery } from '@/lib/code-space/client/slashPicker';
+import { filterCommands } from '@/lib/code-space/client/slashPicker';
+import { ProjectBar, type ProjectBarProps } from './ProjectBar';
+import { useVoiceInput } from './voice/useVoiceInput';
+import { VoiceBar } from './voice/VoiceBar';
 import Link from 'next/link';
 import { useDiagramStore } from '@/lib/state/store';
 import { parseReviewCommand, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
@@ -139,6 +142,8 @@ interface AgentPanelProps {
   filePaths?: string[];
   /** The open project's root, used to load its custom slash commands for the picker. */
   projectRootPath?: string;
+  /** Folder and branch switching under the message box. */
+  projectBar?: Omit<ProjectBarProps, 'locked'>;
 }
 
 /**
@@ -461,6 +466,7 @@ export function AgentPanel({
   currentEditorFilePath,
   filePaths = [],
   projectRootPath,
+  projectBar,
 }: AgentPanelProps) {
   const [prompt, setPrompt] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -468,9 +474,15 @@ export function AgentPanel({
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
-  const [dismissedSlashPrompt, setDismissedSlashPrompt] = useState<string | null>(null);
+  const [slash, setSlash] = useState<{ query: string; leading: boolean } | null>(null);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const noteSlash = useCallback((token: { query: string; leading: boolean } | null) => {
+    setSlash(token);
+    if (!token) setSlashDismissed(false);
+  }, []);
+  const messageBox = useRef<MessageBox>(null);
+  const voice = useVoiceInput(useCallback((text: string) => messageBox.current?.insertText(text), []));
   const slashRootRequested = useRef<string | null>(null);
-  const slashText = slashQuery(prompt);
   const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : [];
   // Shown once the list has loaded: with matches, or (for a bare "/") to say there are none and why.
   const slashLoaded = slashCatalog !== null && slashCatalog.rootPath === projectRootPath;
@@ -481,24 +493,40 @@ export function AgentPanel({
       title: `Use slash command /${command.name}`,
       group: 'Slash commands',
       keywords: ['slash', 'command', command.description],
-      run: () => {
-        setPrompt(`/${command.name} `);
-        setPromptMentions([]);
-      },
+      run: () => messageBox.current?.insertCommand(command.name),
     })),
   );
-  const showSlashPicker =
-    slashText !== null && dismissedSlashPrompt !== prompt && slashLoaded && (filterCommands(slashCommands, slashText).length > 0 || slashText === '');
-
-  // Load the project's commands once per root, the first time a slash starts the prompt.
+  // Option+V starts speaking and, pressed again, writes it down.
+  const voiceKey = voice.state === 'idle' ? voice.start : voice.state === 'listening' ? voice.finish : null;
   useEffect(() => {
-    if (!projectRootPath || !prompt.startsWith('/')) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== 'KeyV' || !event.altKey || event.metaKey || event.ctrlKey || event.repeat || !voiceKey) return;
+      event.preventDefault();
+      voiceKey();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [voiceKey]);
+  // Only offered where they work: /review is a message of its own, and /goal stands among the commands in front, once.
+  const alone = !/\s/.test(prompt.trim());
+  const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
+  const offeredCommands = useMemo(
+    () => slashCommands.filter((command) => (command === REVIEW_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : true)),
+    [slash?.leading, alone, goalTaken, slashCommands],
+  );
+  const showSlashPicker = slash !== null && !slashDismissed && slashLoaded && (filterCommands(offeredCommands, slash.query, slash.leading).length > 0 || (slash.query === '' && slash.leading));
+  const commandNames = useMemo(() => slashCommands.map((command) => command.name), [slashCommands]);
+
+  const hasSlash = slash !== null || prompt.includes('/');
+  // Load the project's commands once per root, the first time a slash is typed.
+  useEffect(() => {
+    if (!projectRootPath || !hasSlash) return;
     if (slashRootRequested.current === projectRootPath) return;
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
       if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, ...outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name)] });
     });
-  }, [prompt, projectRootPath]);
+  }, [hasSlash, projectRootPath]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const offline = useOffline();
   const [steerError, setSteerError] = useState<string | null>(null);
@@ -638,7 +666,12 @@ export function AgentPanel({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const value = prompt.trim();
+    send(prompt, promptMentions);
+  };
+
+  /** The one way out of the message box, for Enter and for the button. */
+  const send = (text: string, mentions: SelectedMention[], now = false) => {
+    const value = text.trim();
     if (!value) return;
     const review = parseReviewCommand(value);
     if (review && projectRootPath) {
@@ -646,11 +679,11 @@ export function AgentPanel({
       return;
     }
     if (isRunning && onSteer) {
-      sendSteer(value, promptMentions);
+      sendSteer(value, mentions, now ? 'steer' : 'queue');
       return;
     }
     if (isRunning) return;
-    onSubmitPrompt(value, promptMentions, { images: pictures.toRequest() });
+    onSubmitPrompt(value, mentions, { images: pictures.toRequest() });
     pictures.clear();
     setPrompt('');
     setPromptMentions([]);
@@ -1024,19 +1057,19 @@ export function AgentPanel({
         <div className="mx-auto w-full max-w-[780px] px-3 sm:px-6">
         {showSlashPicker ? (
           <SlashCommandPicker
-            commands={slashCommands}
-            query={slashText ?? ''}
-            onPick={(name) => {
-              setPrompt(`/${name} `);
-              setPromptMentions([]);
-            }}
-            onDismiss={() => setDismissedSlashPrompt(prompt)}
+            commands={offeredCommands}
+            query={slash.query}
+            leading={slash.leading}
+            onPick={(name) => messageBox.current?.insertCommand(name)}
+            onDismiss={() => setSlashDismissed(true)}
           />
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => { const trimmed = nextValue.trim(); if (!trimmed) return; if (isRunning && onSteer) { sendSteer(trimmed, nextMentions, options?.now ? 'steer' : 'queue'); return; } if (isRunning) return; onSubmitPrompt(trimmed, nextMentions, { images: pictures.toRequest() }); pictures.clear(); setPrompt(''); setPromptMentions([]); }} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Tell the agent something' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Tell the agent something' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="-mx-1.5 mt-1 flex items-center">
+            {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so on a phone they give their room to Stop and Send now. */}
@@ -1044,17 +1077,20 @@ export function AgentPanel({
               <PolicyPicker value={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
               <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
             </span>
+            </>}
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              <span className="flex max-[374px]:hidden"><TokenUsageSpinbar /></span>
+              {voice.state === 'idle' && <span className="flex max-[374px]:hidden"><TokenUsageSpinbar /></span>}
+              {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service through FreeRouter." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={onCancelRun} />}
-              {isRunning && onSteer && prompt.trim() ? (
-                <IconButton icon={ArrowUp} filled tone="go" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
+              {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
               ) : isRunning ? null : (
-                <IconButton icon={ArrowUp} filled tone="go" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
               )}
             </span>
           </div>
         </div>
+        {projectBar && <ProjectBar {...projectBar} locked={isRunning} />}
         </div>
       </form>
       {rulesOpen && projectRootPath && (

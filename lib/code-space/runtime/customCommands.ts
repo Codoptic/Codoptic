@@ -239,6 +239,70 @@ export async function listCommandsForRun(options: CommandOptions): Promise<Comma
   return [...listed, ...skills];
 }
 
+/** Command names standing at the start of a message, one after another: `/qa-tester /deep-research compare these`. */
+const STACKED = /^\/([a-z][a-z0-9-]{0,63})(?=\s|$)\s*/;
+/** A name further on in the text, as a word of its own. A path such as /etc/hosts is not one. */
+const NAMED_LATER = /(?<=\s)\/([a-z][a-z0-9-]{0,63})(?=\s|$|[.,;:!?)](?:\s|$))/g;
+export const MAX_COMMANDS_PER_MESSAGE = 6;
+
+export interface ExpandedMessage {
+  /** Every command and skill used, in order. */
+  command: string;
+  origin: 'project' | 'user' | 'skill';
+  expanded: string;
+}
+
+/**
+ * Every command and skill a message names. Those stacked at the start are used, as when each is typed alone. One named
+ * later, inside a sentence, is only offered: the words around it say whether it is wanted ("explain what /deploy does").
+ */
+export async function expandSlashCommands(text: string, options: CommandOptions): Promise<ExpandedMessage | null> {
+  const { commands } = await resolveCommands(options);
+  const skills = callableSkills(options, new Set(commands.map((command) => command.name)));
+  const known = (name: string) => commands.some((command) => command.name === name) || skills.some((skill) => skill.id === name);
+  let rest = text.trim();
+  const stacked: string[] = [];
+  for (let match = STACKED.exec(rest); match && known(match[1]!) && stacked.length < MAX_COMMANDS_PER_MESSAGE; match = STACKED.exec(rest)) {
+    if (!stacked.includes(match[1]!)) stacked.push(match[1]!);
+    rest = rest.slice(match[0].length);
+  }
+  const later = [...new Set([...` ${rest}`.matchAll(NAMED_LATER)].map((match) => match[1]!))]
+    .filter((name) => known(name) && !stacked.includes(name))
+    .slice(0, MAX_COMMANDS_PER_MESSAGE - stacked.length);
+  if (!stacked.length && !later.length) return null;
+
+  if (stacked.length === 1 && !later.length) return expandSlashCommand(`/${stacked[0]} ${rest}`, options);
+  const body = (name: string) => commands.find((command) => command.name === name)?.body;
+  const usedSkills = stacked.filter((name) => body(name) === undefined);
+  const parts: string[] = [];
+  if (usedSkills.length) {
+    parts.push(
+      `Use ${usedSkills.length === 1 ? 'this skill' : 'all of these skills'} for this request: ${usedSkills.map((name) => `"${name}"`).join(', ')}. Call read_skill for each one first, then follow ${usedSkills.length === 1 ? 'it' : 'them together'}. Where two disagree, the one named first wins.`,
+    );
+  }
+  for (const name of stacked) {
+    const template = body(name);
+    if (template !== undefined) parts.push(renderCommand(template, rest));
+  }
+  for (const name of later) {
+    const template = body(name);
+    parts.push(
+      template === undefined
+        ? `The message names the skill "${name}". If its wording asks for it to be used, call read_skill with id "${name}" and follow it.`
+        : `The message names the saved prompt /${name}. If its wording asks for it to be used, this is that prompt:\n${renderCommand(template, '')}`,
+    );
+  }
+  // A saved prompt already holds the words typed after it.
+  if (rest && (usedSkills.length || !stacked.length)) parts.unshift(`Task: ${rest}`);
+  const used = [...stacked, ...later];
+  const first = used[0]!;
+  return {
+    command: used.join(', '),
+    origin: commands.find((command) => command.name === first)?.origin ?? 'skill',
+    expanded: parts.join('\n\n').slice(0, MAX_EXPANDED_CHARS),
+  };
+}
+
 /** `/name args` becomes the command's filled template. Anything that is not exactly a known command stays as typed. */
 export async function expandSlashCommand(
   text: string,

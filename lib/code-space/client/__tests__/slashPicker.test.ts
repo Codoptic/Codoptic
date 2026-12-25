@@ -1,36 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { filterCommands, slashQuery } from '../slashPicker';
+import { filterCommands, MAX_PICKER_OPTIONS, slashToken } from '../slashPicker';
 import type { SlashCommand } from '../commandRequests';
 
 function command(name: string, description = `Runs ${name}`): SlashCommand {
   return { name, description, origin: 'user' };
 }
 
-describe('slashQuery', () => {
-  it('returns the empty query for a lone slash', () => {
-    expect(slashQuery('/')).toBe('');
+describe('slashToken', () => {
+  it('reads the name being typed at the start, after a command, and later in the text', () => {
+    expect(slashToken('/')).toEqual({ query: '', leading: true });
+    expect(slashToken('/rev')).toEqual({ query: 'rev', leading: true });
+    expect(slashToken('/goal /')).toEqual({ query: '', leading: true });
+    expect(slashToken('Fix this\nthen /qa')).toEqual({ query: 'qa', leading: false });
   });
 
-  it('returns the text after the leading slash while there is no space yet', () => {
-    expect(slashQuery('/rev')).toBe('rev');
-    expect(slashQuery('/review-pr')).toBe('review-pr');
-  });
-
-  it('returns null once a space ends the command name', () => {
-    expect(slashQuery('/review ')).toBeNull();
-    expect(slashQuery('/review main branch')).toBeNull();
-  });
-
-  it('returns null when the prompt does not start with a slash', () => {
-    expect(slashQuery('')).toBeNull();
-    expect(slashQuery('review')).toBeNull();
-    expect(slashQuery(' /review')).toBeNull();
-  });
-
-  it('returns null for a multi-line prompt', () => {
-    expect(slashQuery('/rev\n')).toBeNull();
-    expect(slashQuery('/rev\nmore text')).toBeNull();
-    expect(slashQuery('/rev\r\n')).toBeNull();
+  it('leaves settled names, paths, fractions and plain text alone', () => {
+    for (const text of ['', 'review', '/review ', 'see src/app', '/etc/hosts', 'about 1/', 'https://']) expect(slashToken(text)).toBeNull();
   });
 });
 
@@ -54,16 +39,15 @@ describe('filterCommands', () => {
     expect(filterCommands(described, 'changelog')).toEqual([]);
   });
 
-  it('returns every command for an empty query, capped at eight', () => {
-    const many = Array.from({ length: 12 }, (_, index) => command(`cmd-${index}`));
+  it('returns every command for an empty query, up to the cap', () => {
+    const many = Array.from({ length: 60 }, (_, index) => command(`cmd-${index}`));
     const result = filterCommands(many, '');
-    expect(result).toHaveLength(8);
+    expect(result).toHaveLength(MAX_PICKER_OPTIONS);
     expect(result[0]?.name).toBe('cmd-0');
   });
 
-  it('caps the result at eight even when more match', () => {
-    const many = Array.from({ length: 20 }, (_, index) => command(`fix-${index}`));
-    expect(filterCommands(many, 'fix')).toHaveLength(8);
+  it('offers only names that start with the query inside a sentence', () => {
+    expect(filterCommands(commands, 'rev', false).map((item) => item.name)).toEqual(['review', 'ReVise-docs']);
   });
 
   it('returns an empty list when nothing matches', () => {

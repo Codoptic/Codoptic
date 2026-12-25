@@ -32,17 +32,42 @@ export interface MenuTriggerProps {
   onKeyDown: (event: KeyboardEvent) => void;
 }
 
+interface MenuProps {
+  label: string;
+  items: MenuItem[];
+  trigger: (props: MenuTriggerProps) => ReactNode;
+  side?: Side;
+  align?: 'start' | 'center' | 'end';
+  width?: number;
+  /** Puts a box on top that narrows the list; this is its label. */
+  search?: string;
+  /** One more item made from the typed words, such as creating what was not found. */
+  offer?: (typed: string) => MenuItem | null;
+  /** One line above the list. */
+  note?: string;
+  onOpen?: () => void;
+}
+
 /** A list of actions or a pick-one list, opened from any button. Arrows move, letters jump, Escape closes and gives focus back. */
-export function Menu({ label, items, trigger, side = 'bottom', align = 'end', width = 240 }: { label: string; items: MenuItem[]; trigger: (props: MenuTriggerProps) => ReactNode; side?: Side; align?: 'start' | 'center' | 'end'; width?: number }) {
+export function Menu({ label, items, trigger, side = 'bottom', align = 'end', width = 240, search, offer, note, onOpen }: MenuProps) {
+  const [typed, setTyped] = useState('');
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
 
+  const words = typed.trim();
+  const shown = words ? items.filter((item) => item.label.toLowerCase().includes(words.toLowerCase())) : [...items];
+  const extra = words ? offer?.(words) : null;
+  if (extra) shown.push({ ...extra, separated: shown.length > 0 });
+  // Its size follows what it lists, so it is placed again whenever that changes.
+  const look = shown.map((item) => item.id).join('\n') + (note ?? '');
+
   const close = useCallback((refocus = true) => {
     setOpen(false);
     setPlace(null);
+    setTyped('');
     if (refocus) button.current?.focus();
   }, []);
 
@@ -51,12 +76,17 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
   useLayoutEffect(() => {
     if (!open || !button.current || !list.current) return;
     setPlace(placeBeside(button.current.getBoundingClientRect(), list.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, side, align));
-  }, [open, side, align, items.length]);
+  }, [open, side, align, look]);
+
+  const show = () => {
+    setOpen(true);
+    onOpen?.();
+  };
 
   const placed = place !== null;
   useEffect(() => {
     if (!open || !placed) return;
-    (list.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? choices()[0])?.focus();
+    (list.current?.querySelector<HTMLElement>('input') ?? list.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? choices()[0])?.focus();
   }, [open, placed]);
 
   useEffect(() => {
@@ -77,12 +107,17 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
   const onListKey = (event: KeyboardEvent) => {
     const all = choices();
     const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const typing = event.target instanceof HTMLInputElement;
     const go = (index: number) => {
       event.preventDefault();
       all[(index + all.length) % all.length]?.focus();
     };
     if (event.key === 'ArrowDown') go(at + 1);
-    else if (event.key === 'ArrowUp') go(at - 1);
+    else if (event.key === 'ArrowUp') go(typing ? -1 : at - 1);
+    else if (typing && event.key === 'Enter') {
+      event.preventDefault();
+      all[0]?.click();
+    } else if (typing && event.key !== 'Tab' && event.key !== 'Escape') return;
     else if (event.key === 'Home') go(0);
     else if (event.key === 'End') go(all.length - 1);
     else if (event.key === 'Tab') close(false);
@@ -104,11 +139,11 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
         'aria-haspopup': 'menu',
         'aria-expanded': open,
         'aria-controls': open ? id : undefined,
-        onClick: () => (open ? close() : setOpen(true)),
+        onClick: () => (open ? close() : show()),
         onKeyDown: (event) => {
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
-          setOpen(true);
+          show();
         },
       })}
       {open &&
@@ -122,13 +157,26 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
             style={{ left: place?.left ?? 0, top: place?.top ?? 0, width: `min(${width}px, calc(100vw - 16px))`, visibility: place ? 'visible' : 'hidden' }}
             className="fixed z-[80] max-h-[min(420px,calc(100dvh-16px))] overflow-y-auto rounded-lg border border-ink-700 bg-ink-900 p-1 text-sm text-ink-200 shadow-xl"
           >
-            {items.map((item) => (
+            {search && (
+              <input
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                aria-label={search}
+                placeholder={search}
+                spellCheck={false}
+                autoComplete="off"
+                className="ui-row sticky top-0 z-10 mb-1 h-9 w-full rounded-md border border-ink-700 bg-ink-950 px-2.5 text-[13px] text-ink-100 placeholder:text-ink-500"
+              />
+            )}
+            {note && <p className="px-2 pb-1.5 pt-1 text-[13px] leading-[18px] text-ink-400">{note}</p>}
+            {shown.length === 0 && <p className="px-2 py-2 text-[13px] text-ink-400">Nothing matches “{words}”.</p>}
+            {shown.map((item) => (
               <Fragment key={item.id}>
                 {item.separated && <div role="separator" className="my-1 h-px bg-ink-700" />}
                 <button
                   type="button"
-                  role={pickOne ? 'menuitemradio' : 'menuitem'}
-                  aria-checked={pickOne ? Boolean(item.checked) : undefined}
+                  role={item.checked !== undefined ? 'menuitemradio' : 'menuitem'}
+                  aria-checked={item.checked}
                   tabIndex={-1}
                   data-label={item.label.toLowerCase()}
                   disabled={item.disabled}
@@ -140,8 +188,8 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
                 >
                   {item.icon && <item.icon size={16} strokeWidth={1.9} aria-hidden className={`mt-0.5 shrink-0 ${TEXT[item.tone ?? 'plain']}`} />}
                   <span className="min-w-0 flex-1">
-                    <span className={`block leading-5 ${item.tone === 'stop' ? 'text-danger' : 'text-ink-100'}`}>{item.label}</span>
-                    {item.hint && <span className="block text-[13px] leading-[18px] text-ink-400">{item.hint}</span>}
+                    <span className={`block break-words leading-5 ${item.tone === 'stop' ? 'text-danger' : 'text-ink-100'}`}>{item.label}</span>
+                    {item.hint && <span className="block break-words text-[13px] leading-[18px] text-ink-400">{item.hint}</span>}
                   </span>
                   {pickOne && <Check size={16} aria-hidden className={`mt-0.5 shrink-0 text-accent ${item.checked ? '' : 'invisible'}`} />}
                 </button>

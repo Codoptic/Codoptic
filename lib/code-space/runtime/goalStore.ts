@@ -120,11 +120,24 @@ export function goalFromRequest(request: Pick<AgentRuntimeRequest, 'goal' | 'mes
   return { condition, maxMs: Math.round(hours * HOUR) };
 }
 
-/** The text after `/goal`, or null when the message is not that command. */
+/**
+ * The finish condition after `/goal`, or null when the message is not that command. Other commands may stand before it
+ * (`/qa-tester /goal every test passes`) or right after it (`/goal /qa-tester every test passes`).
+ */
 export function goalCommand(text: string): string | null {
-  const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
-  return match ? (match[1] ?? '').trim() : null;
+  const match = GOAL.exec(text.trim());
+  return match ? (match[2] ?? '').replace(LEADING_COMMANDS, '').trim() : null;
 }
+
+/** The same message without `/goal`: the commands and the condition, for the agent to work from. */
+export function withoutGoal(text: string): string {
+  const match = GOAL.exec(text.trim());
+  return match ? `${match[1] ?? ''}${(match[2] ?? '').trim()}` : text;
+}
+
+const COMMAND = '\\/[a-z][a-z0-9-]{0,63}\\s+';
+const GOAL = new RegExp(`^((?:${COMMAND})*?)\\/goal(?:\\s+([\\s\\S]*))?$`);
+const LEADING_COMMANDS = new RegExp(`^(?:${COMMAND})+`);
 
 async function readRecord(file: string, sessionId: string): Promise<GoalRecord | null> {
   try {

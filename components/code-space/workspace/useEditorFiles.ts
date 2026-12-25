@@ -131,6 +131,29 @@ export function useEditorFiles(params: UseEditorFilesParams) {
     [ensureFileContent, loadFilePayload, onFileOpened, setActiveTabId, setError, setTabs, tabs],
   );
 
+  /** Reads every open file again except those with unsaved edits. One that is gone is closed. */
+  const reloadCleanTabs = useCallback(
+    async (project: CodeSpaceProject) => {
+      await Promise.all(
+        tabs
+          .filter((tab) => tab.projectId === project.id && !tab.dirty)
+          .map(async (tab) => {
+            const data = await loadFilePayload(project, tab.path).catch(() => null);
+            if (data) {
+              const next = { ...tab, contentHash: data.hash };
+              setFileContents((current) => ({ ...current, [tab.id]: data }));
+              setTabs((current) => current.map((item) => (item.id === tab.id && !item.dirty ? { ...item, contentHash: data.hash } : item)));
+              await saveCodeSpaceTab(next);
+              return;
+            }
+            setTabs((current) => current.filter((item) => item.id !== tab.id));
+            await deleteCodeSpaceTab(tab.id);
+          }),
+      );
+    },
+    [loadFilePayload, setTabs, tabs],
+  );
+
   const openPlanFile = useCallback(
     async (filePath: string) => {
       if (!activeProject) return;
@@ -361,6 +384,7 @@ export function useEditorFiles(params: UseEditorFilesParams) {
     loadFilePayload,
     openFile,
     openPlanFile,
+    reloadCleanTabs,
     writeProjectFile,
     saveActiveFile,
     createFile,

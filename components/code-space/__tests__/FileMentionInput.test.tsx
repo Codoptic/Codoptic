@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { FileMentionInput } from '../FileMentionInput';
+import { FileMentionInput, type MessageBox } from '../FileMentionInput';
 import { buildMentionIndex } from '@/lib/code-space/mentions/index';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
@@ -367,5 +367,36 @@ describe('FileMentionInput (contenteditable)', () => {
       'text/plain',
       '[controlPanel.tsx](app/components/control/controlPanel.tsx)',
     );
+  });
+});
+
+describe('what other controls put into the text', () => {
+  const setup = async (text: string, caret: number) => {
+    const onSlash = vi.fn();
+    const box = React.createRef<MessageBox>();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const mounted = createRoot(host);
+    await act(async () => mounted.render(<FileMentionInput ref={box} value="" onChange={() => undefined} onSubmit={() => undefined} mentionIndex={buildMentionIndex([])} onSlash={onSlash} />));
+    const editor = host.querySelector<HTMLElement>('[data-testid="mention-editor"]')!;
+    editor.textContent = text;
+    document.getSelection()!.collapse(editor.firstChild, caret);
+    await act(async () => void editor.dispatchEvent(new Event('input', { bubbles: true })));
+    return { box: box.current!, onSlash, words: () => editor.textContent!.replace(/\u00a0/g, ' '), done: () => act(() => mounted.unmount()) };
+  };
+
+  it('replaces the typed slash name with the picked one, after another command', async () => {
+    const it = await setup('/goal /te', 9);
+    expect(it.onSlash).toHaveBeenLastCalledWith({ query: 'te', leading: true });
+    await act(async () => it.box.insertCommand('test-first'));
+    expect(it.words()).toBe('/goal /test-first ');
+    it.done();
+  });
+
+  it('puts spoken words at the caret with spaces around them', async () => {
+    const it = await setup('Please now', 6);
+    await act(async () => it.box.insertText('add a switch.'));
+    expect(it.words()).toBe('Please add a switch now');
+    it.done();
   });
 });

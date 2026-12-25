@@ -43,6 +43,7 @@ export const POOL_PREFIXES = {
   local: ['LOCAL_MODEL_API_KEY'],
   matilda: ['MATILDA_API_KEY'],
   groq: ['GROQ_API_KEY'],
+  fish: ['FISH_AUDIO_API_KEY'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type PoolId = keyof typeof POOL_PREFIXES;

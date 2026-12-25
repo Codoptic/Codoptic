@@ -109,13 +109,6 @@ export function SessionSidebar(props: SessionSidebarProps) {
         <IconButton icon={SquarePen} label="New conversation" tone="go" side="bottom" disabled={!activeProject} onClick={props.onNewSession} />
         <IconButton icon={PanelLeftClose} label="Hide conversations" shortcut="⌘B" side="bottom" onClick={props.onClose} />
       </div>
-      {activeProject?.git?.branch && (
-        <p className="flex h-8 shrink-0 items-center gap-1.5 border-b border-ink-700 px-4 text-[13px] text-ink-400">
-          <GitBranch size={14} aria-hidden />
-          <span className="truncate font-mono">{activeProject.git.branch}</span>
-          <span className="ml-auto shrink-0 tabular-nums">{activeProject.git.changedFiles ? `${activeProject.git.changedFiles} changed` : 'no changes'}</span>
-        </p>
-      )}
       {sessions.length > 6 && (
         <label className="relative m-2 mb-0 block shrink-0">
           <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-500" />

@@ -5,7 +5,7 @@ import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { closeGoalRun, closeRunRecord } from './run/goalDriver';
 import { isOutage } from './goalJudge';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
-import { createGoal, createRun, goalCommand, goalFromRequest, goalView, loadGoal, loadRun, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
+import { createGoal, createRun, withoutGoal, goalFromRequest, goalView, loadGoal, loadRun, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -51,7 +51,7 @@ import { checkPlanVersionCurrent, isSafePlanPath } from './planVersions';
 import { unregisterLiveRunThread } from './liveRunThreads';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
-import { expandSlashCommand, userCommandsRoot } from './customCommands';
+import { expandSlashCommands, userCommandsRoot } from './customCommands';
 import { resolveRunSkills } from './skillLoader';
 import { listSkillCatalog } from './skills';
 import { instructionHash } from './workspaceTrust';
@@ -265,13 +265,13 @@ export class AgentRuntime implements RuntimeHost {
         const projectTrusted = loadedForSlash.some((item) => item.trusted === true);
         // A skill can be called by name too (`/systematic-debugging the test is flaky`): the run's own catalogue, so a project skill counts only in a trusted workspace.
         const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const) }));
-        return await expandSlashCommand(latestUserMessage.content, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills });
+        return await expandSlashCommands(withoutGoal(latestUserMessage.content), { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills });
       } catch {
         return null;
       }
     })();
     // `/goal <condition>` is the request and its finish condition in one.
-    const userText = goalCommand(latestUserMessage.content) || (slash ? slash.expanded : latestUserMessage.content);
+    const userText = slash ? slash.expanded : withoutGoal(latestUserMessage.content) || latestUserMessage.content;
     let prompt =
       mode === 'plan'
         ? findOriginalPlanPrompt(request.messages, userText)
