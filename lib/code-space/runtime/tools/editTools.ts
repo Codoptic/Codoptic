@@ -413,6 +413,8 @@ export async function editFile(
   // The project's own formatter reshapes what the model wrote, only in a file that was already formatted (so a small
   // edit never reformats the file). Done before the syntax check and the write, so the checks see what lands on disk.
   const formatNotes: string[] = [];
+  // A SEARCH that matched only nearly is applied, and the result says where and how it differed.
+  for (const preview of grouped.previews) formatNotes.push(...(preview.notes ?? []));
   for (const preview of grouped.previews) {
     const outcome = await formatForProject(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent);
     if (outcome.formatter && outcome.content !== preview.afterContent) {

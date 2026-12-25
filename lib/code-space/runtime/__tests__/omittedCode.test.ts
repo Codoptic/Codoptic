@@ -1,5 +1,4 @@
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findOmittedCodeLine, isPlaceholderLine } from '@/lib/code-space/agent/omittedCode';
@@ -61,7 +60,7 @@ describe('placeholder lines', () => {
 let tmpDir: string;
 
 beforeEach(async () => {
-  tmpDir = await mkdtemp(path.join(os.tmpdir(), 'omit-'));
+  tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-omit-'));
 });
 
 afterEach(async () => {
