@@ -4,6 +4,7 @@ import path from 'node:path';
 import { projectStatePath } from '../projectStateDir';
 import { writeFileAtomic } from './atomicWrite';
 import { withFileLock } from './fileLock';
+import { processShared } from '@/lib/processShared';
 
 /**
  * The durable mission record (long-horizon audit, group A). A mission is the work a session carries across
@@ -185,7 +186,7 @@ export async function loadMission(projectRoot: string, missionId: string): Promi
   return previous;
 }
 
-const queues = new Map<string, Promise<unknown>>();
+const queues = processShared('missionStore.queues', () => new Map<string, Promise<unknown>>());
 
 /** Applies one mutator to the mission and writes it atomically. Updates for one mission run one at a time. */
 export async function updateMission(

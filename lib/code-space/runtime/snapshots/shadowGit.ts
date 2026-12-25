@@ -7,6 +7,7 @@ import { HARDENED_GIT_ARGS } from '@/lib/security/gitSafety';
 import { createHash } from 'node:crypto';
 import { isRealPathInside } from '../filePaths';
 import { isSecretFilePath } from '../repoMap';
+import { processShared } from '@/lib/processShared';
 
 /**
  * Whole-tree snapshots in a shadow git repository (parity: Claude Code checkpoints, OpenCode snapshots).
@@ -212,7 +213,7 @@ async function refreshRepositorySettings(gitDir: string): Promise<void> {
 
 // ---- one capture at a time per project ---------------------------------------------------------------------------
 
-const queues = new Map<string, Promise<unknown>>();
+const queues = processShared('shadowGit.queues', () => new Map<string, Promise<unknown>>());
 
 function serialised<T>(root: string, task: () => Promise<T>): Promise<T> {
   const key = path.resolve(root);

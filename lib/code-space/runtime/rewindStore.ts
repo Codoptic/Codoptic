@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isRealPathInside } from './filePaths';
+import { processShared } from '@/lib/processShared';
 
 export interface RewindSnapshot {
   id: string;
@@ -10,7 +11,7 @@ export interface RewindSnapshot {
   conversationDigest: string;
 }
 
-const snapshots = new Map<string, RewindSnapshot[]>();
+const snapshots = processShared('rewindStore.snapshots', () => new Map<string, RewindSnapshot[]>());
 /** Snapshots kept per run; each holds full file contents, so the list is bounded (audit rewind retention). */
 const MAX_REWINDS_PER_RUN = 20;
 

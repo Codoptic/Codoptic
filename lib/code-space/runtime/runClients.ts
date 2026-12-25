@@ -1,4 +1,5 @@
 import { abortRun } from './runAbortRegistry';
+import { processShared } from '@/lib/processShared';
 
 /**
  * Which clients are watching each active run, and the lease a headless run holds.
@@ -33,7 +34,7 @@ interface Tracked {
   lease: ReturnType<typeof setTimeout> | null;
 }
 
-const tracked = new Map<string, Tracked>();
+const tracked = processShared('runClients.tracked', () => new Map<string, Tracked>());
 
 export interface ActiveRun {
   runId: string;

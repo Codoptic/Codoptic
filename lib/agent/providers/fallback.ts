@@ -23,6 +23,7 @@ import { isRotatableFailure, MODEL_UNAVAILABLE } from './keyPool';
 import { NVIDIA_NIM_DEFAULT_MODEL } from './nvidia';
 import { modelAcceptsImages } from './vision';
 import { getProviderFastModel } from '../utils/provider-models';
+import { processShared } from '@/lib/processShared';
 
 export interface FallbackLink {
   provider: Provider;
@@ -45,7 +46,7 @@ const BREAKER_MAX_MS = 15 * 60_000;
  * - other: the provider as a whole failed; the fallback gets the same model.
  */
 type TripKind = 'stall' | 'unavailable' | 'other';
-const breaker = new Map<string, { until: number; kind: TripKind; strikes: number }>();
+const breaker = processShared('fallback.breaker', () => new Map<string, { until: number; kind: TripKind; strikes: number }>());
 
 export function resetFallbackBreakers(): void {
   breaker.clear();

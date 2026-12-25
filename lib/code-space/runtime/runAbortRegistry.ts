@@ -1,4 +1,6 @@
-const registry = new Map<string, AbortController>();
+import { processShared } from '@/lib/processShared';
+
+const registry = processShared('runAbortRegistry.registry', () => new Map<string, AbortController>());
 
 export function registerRunAbort(runId: string, controller = new AbortController()): AbortController {
   const existing = registry.get(runId);

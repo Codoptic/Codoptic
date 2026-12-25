@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { redactSecretsDeep } from '@/lib/security/secrets';
+import { processShared } from '@/lib/processShared';
 /**
  * Human-in-the-loop approval for parked tool calls.
  *
@@ -53,19 +54,19 @@ export function approvalTimeoutMs(env: Record<string, string | undefined> = proc
 /** How long a restored approval is kept for the record when no timeout applies. Its run is gone, so it cannot be answered. */
 export const RESTORED_RETENTION_MS = 24 * 60 * 60_000;
 
-const parked = new Map<string, ParkedToolCall>();
+const parked = processShared('pendingToolApproval.parked', () => new Map<string, ParkedToolCall>());
 /**
  * Approvals a previous process parked, restored at boot for the record (audit E1). Their run is gone, so they can be
  * listed but never answered: claimApprovalDecision refuses them.
  */
-const restored = new Map<string, ParkedToolCall>();
+const restored = processShared('pendingToolApproval.restored', () => new Map<string, ParkedToolCall>());
 /** The expiry each restored approval was stored with. */
-const restoredExpiry = new Map<string, number>();
-const early = new Map<string, ApprovalDecision>();
-const waiters = new Map<string, (decision: ApprovalOutcome) => void>();
-const sessionApprovals = new Set<string>();
+const restoredExpiry = processShared('pendingToolApproval.restoredExpiry', () => new Map<string, number>());
+const early = processShared('pendingToolApproval.early', () => new Map<string, ApprovalDecision>());
+const waiters = processShared('pendingToolApproval.waiters', () => new Map<string, (decision: ApprovalOutcome) => void>());
+const sessionApprovals = processShared('pendingToolApproval.sessionApprovals', () => new Set<string>());
 /** Calls whose one answer has been taken (audit API-5). Kept until the waiter consumes the decision. */
-const claimed = new Set<string>();
+const claimed = processShared('pendingToolApproval.claimed', () => new Set<string>());
 
 /** Where parked approvals are written. Under CODOPTIC_STATE_DIR when set, otherwise the user's Codoptic folder. */
 function approvalsFile(): string {

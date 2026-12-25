@@ -1,4 +1,6 @@
-const locks = new Map<string, { runId: string; paths: Set<string> }>();
+import { processShared } from '@/lib/processShared';
+
+const locks = processShared('workspaceLock.locks', () => new Map<string, { runId: string; paths: Set<string> }>());
 
 function normalizeRoot(root: string): string {
   return root.replace(/\\/g, '/').replace(/\/+$/, '');

@@ -1,9 +1,11 @@
+import { processShared } from '@/lib/processShared';
+
 /**
  * How many agent runs may be active in this server process at once (audit API-6). Each project has its own
  * workspace lock, so without this a single user could start many runs across projects, each holding a
  * model connection and a tool budget. The app serves one user per launch, so the cap is process-wide.
  */
-const active = new Set<string>();
+const active = processShared('runCapacity.active', () => new Set<string>());
 
 export const DEFAULT_MAX_ACTIVE_RUNS = 4;
 
@@ -24,7 +26,7 @@ export function tryReserveRunSlot(runId: string): RunSlot {
 }
 
 /** Runs waiting for a slot after being answered, oldest first. A freed slot goes to the head of this line. */
-const waiting: Array<{ runId: string; grant: () => void }> = [];
+const waiting = processShared<Array<{ runId: string; grant: () => void }>>('runCapacity.waiting', () => []);
 
 export function releaseRunSlot(runId: string): void {
   active.delete(runId);

@@ -1,4 +1,5 @@
 import type { AgentEventType } from './events';
+import { processShared } from '@/lib/processShared';
 
 export type SteerMode = 'queue' | 'steer' | 'interrupt';
 
@@ -9,8 +10,8 @@ export interface SteerMessage {
   createdAt: number;
 }
 
-const queues = new Map<string, SteerMessage[]>();
-const listeners = new Map<string, Set<() => void>>();
+const queues = processShared('steerQueue.queues', () => new Map<string, SteerMessage[]>());
+const listeners = processShared('steerQueue.listeners', () => new Map<string, Set<() => void>>());
 
 /**
  * Calls `listener` when a `steer` message arrives for this run. The loop uses it to cut off a model reply that is

@@ -3,6 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
+import { processShared } from '@/lib/processShared';
 
 export interface BackgroundJob {
   jobId: string;
@@ -22,7 +23,7 @@ export interface BackgroundJob {
   lost?: boolean;
 }
 
-const jobs = new Map<string, BackgroundJob>();
+const jobs = processShared('backgroundJobs.jobs', () => new Map<string, BackgroundJob>());
 
 /** Finished jobs are kept this long (and at most this many), so a long session does not hold every job's output forever. */
 const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;
