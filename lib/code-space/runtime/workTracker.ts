@@ -217,7 +217,8 @@ export class WorkTracker {
 
     const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string').map(normalizePath) : [];
     const cutoff = this.cutoffFor(files);
-    const citations = Array.isArray(input.evidence) ? input.evidence : [];
+    // One citation is often sent bare, not in a list (qwen3:4b, live): the proof is checked the same either way.
+    const citations = Array.isArray(input.evidence) ? input.evidence : input.evidence && typeof input.evidence === 'object' ? [input.evidence] : [];
     if (!citations.length) return { ok: false, error: `${id} needs evidence to be marked met: cite a command that exited 0 after your last edit, a file you changed, or a browser check you ran.` };
 
     const proven: RequirementEvidence[] = [];

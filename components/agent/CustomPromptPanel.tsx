@@ -199,9 +199,7 @@ export function CustomPromptPanel({
         ? (provider.localBaseUrl ?? undefined)
         : (provider.endpoint || undefined);
     const clarifyTemperature =
-      provider.provider === 'local' ? (provider.localTemperature ?? 0.7) : undefined;
-    const clarifyMaxTokens =
-      provider.provider === 'local' ? (provider.localContextLength ?? 4096) : undefined;
+      provider.provider === 'local' ? provider.localTemperature : undefined;
 
     try {
       const res = await fetch('/api/agent/clarify', {
@@ -213,7 +211,6 @@ export function CustomPromptPanel({
           apiKey: clarifyApiKey,
           endpoint: clarifyEndpoint,
           ...(clarifyTemperature !== undefined ? { temperature: clarifyTemperature } : {}),
-          ...(clarifyMaxTokens !== undefined ? { maxTokens: clarifyMaxTokens } : {}),
           prompt,
         }),
         signal: ac.signal,
@@ -328,9 +325,7 @@ export function CustomPromptPanel({
         ? (provider.localBaseUrl ?? undefined)
         : (provider.endpoint || undefined);
     const genTemperature =
-      provider.provider === 'local' ? (provider.localTemperature ?? 0.7) : undefined;
-    const genMaxTokens =
-      provider.provider === 'local' ? (provider.localContextLength ?? 4096) : undefined;
+      provider.provider === 'local' ? provider.localTemperature : undefined;
 
     const projectName = extractFallbackName(prompt, 2);
     const ac = beginGenerationRun({ id: sessionId, kind: 'planner', projectName });
@@ -346,7 +341,6 @@ export function CustomPromptPanel({
           apiKey: genApiKey,
           endpoint: genEndpoint,
           ...(genTemperature !== undefined ? { temperature: genTemperature } : {}),
-          ...(genMaxTokens !== undefined ? { maxTokens: genMaxTokens } : {}),
           prompt,
           intentSummary: clarify.intent_summary,
           answers: compiledAnswers,

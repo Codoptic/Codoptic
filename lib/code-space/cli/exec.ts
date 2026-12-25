@@ -61,7 +61,8 @@ Options:
   --on-approval <fail|wait>  fail (default) cancels a run that needs an approval and exits 3;
                            wait leaves it parked for you to answer in the browser
   --model <id>             Model id (default: from the environment)
-  --provider <id>          freerouter, nvidia or foundry (default: freerouter)
+  --provider <id>          freerouter, nvidia, foundry or local (default: freerouter)
+                           local takes the server from LOCAL_LLM_BASE_URL (default: Ollama) and needs --model
   --session <id>           Continue a conversation by reusing its session id (--resume <id> is the same)
   --continue, -c           Continue this folder's most recent conversation
   --max-tool-calls <n>     Tool call budget (default: 60)

@@ -157,6 +157,10 @@ export interface ProviderConfig {
   endpoint?: string;
   temperature?: number;
   maxTokens?: number;
+  /** Local models only: the context window the person set, instead of what the server or Codoptic would pick. */
+  contextWindow?: number;
+  /** Local models only: false asks a model that thinks before answering not to. Unset leaves the model's own behaviour. */
+  thinking?: boolean;
 }
 
 export interface Provider {

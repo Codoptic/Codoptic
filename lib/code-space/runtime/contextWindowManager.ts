@@ -160,6 +160,11 @@ export function learnContextWindow(model: string, err: unknown): number | null {
   return value;
 }
 
+/** A window the server itself reported, or was asked for (local models). */
+export function setContextWindow(model: string, tokens: number): void {
+  if (model && Number.isFinite(tokens) && tokens > 0) learnedWindows.set(model.toLowerCase(), Math.floor(tokens));
+}
+
 /** Test hook. */
 export function resetLearnedContextWindows(): void {
   learnedWindows.clear();

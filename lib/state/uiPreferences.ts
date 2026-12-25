@@ -18,7 +18,8 @@ export interface PersistedProviderConfig {
   // Local model address and name are not secrets, so they survive a reload. The local API key never is.
   localBaseUrl?: string;
   localModelName?: string;
-  localContextLength?: number;
+  localContextWindow?: number;
+  localThinking?: boolean;
   localTemperature?: number;
 }
 
@@ -77,7 +78,8 @@ function sanitizeProvider(value: unknown): PersistedProviderConfig | undefined {
   if (typeof value.endpoint === 'string') provider.endpoint = value.endpoint;
   if (typeof value.localBaseUrl === 'string') provider.localBaseUrl = value.localBaseUrl;
   if (typeof value.localModelName === 'string') provider.localModelName = value.localModelName;
-  if (typeof value.localContextLength === 'number') provider.localContextLength = value.localContextLength;
+  if (typeof value.localContextWindow === 'number') provider.localContextWindow = value.localContextWindow;
+  if (typeof value.localThinking === 'boolean') provider.localThinking = value.localThinking;
   if (typeof value.localTemperature === 'number') provider.localTemperature = value.localTemperature;
 
   return Object.keys(provider).length > 0 ? provider : undefined;

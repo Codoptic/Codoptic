@@ -37,10 +37,9 @@ describe('POST /api/local-model/test', () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ data: [{ id: 'llama3' }] })));
     vi.stubGlobal('fetch', fetchMock);
     const res = await call({ baseUrl: 'http://localhost:11434/v1/', apiKey: 'k' });
-    expect(await res.json()).toEqual({ ok: true, models: ['llama3'] });
-    const [calledUrl, init] = fetchMock.mock.calls[0] ?? [];
-    expect(init?.redirect).toBe('error');
-    expect(calledUrl).toBe('http://localhost:11434/v1/models');
+    expect(await res.json()).toMatchObject({ ok: true, models: ['llama3'], server: { runtime: 'openai-compatible' } });
+    expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === 'error')).toBe(true);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain('http://localhost:11434/v1/models');
   });
 
   it('answers 400 for a malformed body instead of throwing', async () => {

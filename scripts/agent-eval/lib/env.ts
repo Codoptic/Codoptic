@@ -57,7 +57,7 @@ export function resolveFoundryCreds(repoRoot: string): FoundryCreds {
 }
 
 export interface EvalCreds {
-  providerId: 'freerouter' | 'nvidia' | 'foundry';
+  providerId: 'freerouter' | 'nvidia' | 'foundry' | 'local';
   /** Empty for gateway providers: the server uses its own key pool. */
   apiKey: string;
   endpoint?: string;
@@ -71,6 +71,8 @@ export interface EvalCreds {
 export function resolveEvalCreds(repoRoot: string, provider = 'freerouter'): EvalCreds {
   const env = loadRepoEnv(repoRoot);
   if (provider === 'foundry') return resolveFoundryCreds(repoRoot);
+  // A local server: its address comes from LOCAL_LLM_BASE_URL on the server, and the model from --model or LOCAL_MODEL.
+  if (provider === 'local') return { providerId: 'local', apiKey: '', model: env.LOCAL_MODEL ?? '' };
   if (provider === 'nvidia') {
     return { providerId: 'nvidia', apiKey: '', model: env.NVIDIA_NIM_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b' };
   }

@@ -42,7 +42,7 @@ export const PROVIDERS: ProviderInfo[] = [
   { id: 'nvidia', label: 'NVIDIA NIM', envVar: 'NVIDIA_NIM_API_KEY', note: 'Direct NIM API; rotates NVIDIA_NIM_API_KEY_1..N.' },
   { id: 'foundry', label: 'Azure Foundry', envVar: 'FOUNDRY_API_KEY', note: 'Provide the deployment name for your custom model.' },
   { id: 'openrouter', label: 'Open Router', envVar: 'OPENROUTER_API_KEY', note: 'Provide an OpenRouter model name and API URL.' },
-  { id: 'local', label: 'Local Model', envVar: '', note: 'OpenAI-compatible API — works with Ollama, LM Studio, llama.cpp, Jan.' },
+  { id: 'local', label: 'Local Model', envVar: '', note: 'Models on your own machine or network: Ollama, vLLM, LM Studio, llama.cpp, SGLang, MLX, Jan, LocalAI.' },
 ];
 
 export const MODELS_BY_PROVIDER: Record<string, readonly string[]> = {
@@ -108,6 +108,6 @@ export function providerRunFields(provider: ProviderConfig) {
         : provider.model,
     apiKey: (local ? provider.localApiKey : provider.apiKey) || undefined,
     endpoint: (local ? provider.localBaseUrl : provider.endpoint) || undefined,
-    ...(local ? { temperature: provider.localTemperature ?? 0.7, maxTokens: provider.localContextLength ?? 4096 } : {}),
+    ...(local && provider.localTemperature !== undefined ? { temperature: provider.localTemperature } : {}),
   };
 }

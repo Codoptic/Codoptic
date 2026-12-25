@@ -127,6 +127,8 @@ export interface ProviderSession {
   apiKey: string;
   temperature?: number;
   maxTokens?: number;
+  contextWindow?: number;
+  thinking?: boolean;
 }
 
 /** Wraps provider validation with the same transient-error retry policy as chat calls. */
@@ -142,6 +144,8 @@ export async function validateWithRetry(
     endpoint: session.endpoint,
     temperature: session.temperature,
     maxTokens: session.maxTokens,
+    contextWindow: session.contextWindow,
+    thinking: session.thinking,
   });
   return withRetry(
     async () => {
@@ -172,6 +176,8 @@ export async function chatWithRetry(
     apiKey: session.apiKey,
     endpoint: session.endpoint,
     maxTokens: session.maxTokens,
+    contextWindow: session.contextWindow,
+    thinking: session.thinking,
   });
   return withRetry(
     () => {
@@ -212,6 +218,8 @@ export async function chatTurnWithTools(
     endpoint: session.endpoint,
     temperature: session.temperature,
     maxTokens: session.maxTokens,
+    contextWindow: session.contextWindow,
+    thinking: session.thinking,
   });
   if (!provider.chatWithTools) {
     throw new Error(`Provider ${session.id} does not support tool-calling.`);
@@ -289,6 +297,8 @@ async function* liveChatTurnWithToolsStream(
     endpoint: session.endpoint,
     temperature: session.temperature,
     maxTokens: session.maxTokens,
+    contextWindow: session.contextWindow,
+    thinking: session.thinking,
   });
   const names = prepareToolNames(tools, messages);
   const params = {

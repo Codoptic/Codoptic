@@ -29,8 +29,6 @@ export const runtime = 'nodejs';
 
 const BodySchema = AgentRuntimeRequestSchema.extend({
   enableThinking: z.boolean().optional(),
-  localTemperature: z.number().min(0).max(2).optional(),
-  localContextLength: z.number().int().positive().optional(),
 });
 
 export type ContextSearchResult = ContextGraphResult;

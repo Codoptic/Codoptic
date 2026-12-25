@@ -60,6 +60,26 @@ Any single provider key is sufficient — switch between them in the UI.
 
 For provider-specific behavior (models, JSON-mode, retry semantics) see [providers.md](providers.md).
 
+## Local Models
+
+Pick **Local Model** in Settings → Models and keys. Codoptic looks for a server on the usual ports and lists its models with their tool support and context size.
+
+| Server | Default address | Start it so tools work |
+| --- | --- | --- |
+| Ollama | `http://localhost:11434/v1` | `ollama serve` |
+| LM Studio | `http://localhost:1234/v1` | `lms server start` |
+| llama.cpp | `http://localhost:8080/v1` | `llama-server -hf <repo>:<quant> --jinja -c 32768` |
+| vLLM | `http://localhost:8000/v1` | `vllm serve <model> --enable-auto-tool-choice --tool-call-parser <parser>` |
+| SGLang | `http://localhost:30000/v1` | `python -m sglang.launch_server --model-path <model> --tool-call-parser <parser>` |
+| MLX, Jan, LocalAI | `8080`, `1337`, `8080` | any OpenAI-compatible `/v1` works |
+
+- **Context window.** Ollama is called through its own `/api/chat`, because its OpenAI-compatible route ignores the context size and silently cuts long prompts. Codoptic asks for 16k, 32k or 64k tokens by this computer's memory; set your own under Advanced options. Other servers set the window when they start, and Codoptic reads it from them.
+- **Tools.** A server or model that refuses tool calls is asked for them as JSON, and the run says which flag is missing.
+- **Model suggestions** come from [llmfit](https://github.com/AlexsJones/llmfit) when it is installed (`brew install llmfit`).
+- **Other machines.** A keyless server on your private network (10.x, 172.16–31.x, 192.168.x, `*.local`) is accepted, unless `LOCAL_MODEL_API_KEY` is set, so that key is never sent elsewhere.
+- **Small models.** A 4B model can fix a small bug but is slow and often stumbles on the agent's bookkeeping; a 14B or larger coding model is far more reliable.
+- **Command line.** `codoptic exec "<task>" --provider local --model <name>` uses the server in `LOCAL_LLM_BASE_URL` (Ollama by default).
+
 ## Scripts
 
 | Script | Purpose |

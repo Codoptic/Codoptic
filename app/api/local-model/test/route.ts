@@ -1,45 +1,34 @@
-import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
-import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { LocalAuthError, inspectServer } from '@/lib/local-models/probe';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { requestProblem } from '@/lib/security/requestProblem';
+
+export const runtime = 'nodejs';
 
 const BodySchema = z.object({
-  baseUrl: z.string().min(1),
-  apiKey: z.string().optional().default(''),
+  baseUrl: z.string().min(1).max(500),
+  apiKey: z.string().max(1_000).optional().default(''),
 });
 
+/** Ask one server what it is and which models it serves. */
 export async function POST(req: NextRequest) {
   const read = await readJsonBody(req, BODY_LIMITS.small);
   if (!read.ok) return read.response;
-  const result = BodySchema.safeParse(read.value);
-  if (!result.success) {
-    return Response.json({ ok: false, error: result.error.message }, { status: 400 });
-  }
+  const body = BodySchema.safeParse(read.value);
+  if (!body.success) return Response.json({ ok: false, error: requestProblem(body.error) }, { status: 400 });
 
-  const { baseUrl, apiKey } = result.data;
+  const { baseUrl, apiKey } = body.data;
   const checked = checkOutboundModelUrl(baseUrl);
   if (!checked.ok) return Response.json({ ok: false, error: checked.error }, { status: 400 });
-  const url = `${baseUrl.replace(/\/$/, '')}/models`;
 
   try {
-    const res = await fetch(url, {
-      // A redirect could carry the Authorization header to a host the user never typed.
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-      headers: {
-        'Content-Type': 'application/json',
-        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-      },
-    });
-    if (!res.ok) {
-      return Response.json({ ok: false, error: `Server returned HTTP ${res.status}` });
-    }
-    const json = (await res.json()) as { data?: Array<{ id: string }> };
-    const models = json.data?.map((m) => m.id) ?? [];
-    return Response.json({ ok: true, models });
-  } catch (err) {
-    const msg = clientMessage(err);
-    return Response.json({ ok: false, error: msg });
+    const server = await inspectServer(baseUrl, { apiKey: apiKey || undefined, signal: req.signal });
+    if (!server) return Response.json({ ok: false, error: 'No model server answered at this address. Check that it is running and the port is right.' });
+    return Response.json({ ok: true, server, models: server.models.map((model) => model.id) });
+  } catch (error) {
+    const message = error instanceof LocalAuthError ? error.message : 'The server could not be checked.';
+    return Response.json({ ok: false, error: message });
   }
 }

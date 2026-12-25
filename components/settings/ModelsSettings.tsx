@@ -1,11 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Wifi } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
 import { useServerKeys } from './useServerKeys';
+import { LocalModelSettings } from './LocalModelSettings';
 import { getProviderDefaultModel, providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
-import { useDiagramStore, type ProviderCheck, type ProviderConfig } from '@/lib/state/store';
+import { useDiagramStore } from '@/lib/state/store';
 import {
   CUSTOM_ENDPOINT_PROVIDERS,
   MODELS_BY_PROVIDER,
@@ -40,8 +41,7 @@ export function ModelsSettings() {
   const setProviderCheck = useDiagramStore((s) => s.setProviderCheck);
   const [query, setQuery] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [showLocalKey, setShowLocalKey] = useState(false);
-  const [busy, setBusy] = useState<'validate' | 'local' | null>(null);
+  const [busy, setBusy] = useState<'validate' | null>(null);
 
   const id = provider.provider;
   const info = providerInfo(id);
@@ -82,27 +82,6 @@ export function ModelsSettings() {
       setProviderCheck(id, { ok: data.ok, error: data.error, checkedAt: Date.now() });
     } catch (err) {
       setProviderCheck(id, { ok: false, error: errorText(err), checkedAt: Date.now() });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function onTestLocal() {
-    setBusy('local');
-    try {
-      const res = await fetch('/api/local-model/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ baseUrl: provider.localBaseUrl ?? '', apiKey: provider.localApiKey ?? '' }),
-      });
-      const data = (await res.json()) as { ok: boolean; models?: string[]; error?: string };
-      setProviderCheck('local', {
-        ok: data.ok,
-        error: data.ok ? `${data.models?.length ?? 0} model(s) listed` : data.error ?? 'Connection failed',
-        checkedAt: Date.now(),
-      });
-    } catch (err) {
-      setProviderCheck('local', { ok: false, error: errorText(err), checkedAt: Date.now() });
     } finally {
       setBusy(null);
     }
@@ -232,19 +211,7 @@ export function ModelsSettings() {
           </div>
         )}
 
-        {isLocal && (
-          <LocalModelFields
-            provider={provider}
-            setProvider={setProvider}
-            showKey={showLocalKey}
-            onToggleKey={() => setShowLocalKey((v) => !v)}
-            busy={busy === 'local'}
-            disabled={busy !== null}
-            onTest={onTestLocal}
-            check={check}
-            checkedWhen={checkedWhen}
-          />
-        )}
+        {isLocal && <LocalModelSettings />}
 
         {hasEndpoint && (
           <details className="rounded-md border border-ink-700 bg-ink-900/60 px-3 py-2">
@@ -272,115 +239,4 @@ function KeyNote({ status, checkedWhen, error, ok }: { status: ProviderStatus; c
   if (status === 'key-set') return <p className="mt-1 text-[13px] text-accent-cool">The key in .env.local is used.</p>;
   if (status === 'needs-key') return <p className="mt-1 text-[13px] text-warn">There is no key in .env.local, so type one here.</p>;
   return null;
-}
-
-function LocalModelFields({
-  provider,
-  setProvider,
-  showKey,
-  onToggleKey,
-  busy,
-  disabled,
-  onTest,
-  check,
-  checkedWhen,
-}: {
-  provider: ProviderConfig;
-  setProvider: (cfg: Partial<ProviderConfig>) => void;
-  showKey: boolean;
-  onToggleKey: () => void;
-  busy: boolean;
-  disabled: boolean;
-  onTest: () => void;
-  check: ProviderCheck | undefined;
-  checkedWhen: string;
-}) {
-  return (
-    <div className="space-y-4">
-      <p className="rounded-md border border-accent-cool/40 bg-accent-cool/10 px-3 py-2 text-[13px] text-accent-cool">
-        OpenAI-compatible server. Works with Ollama, LM Studio, llama.cpp and Jan.
-      </p>
-      <div>
-        <label className={LABEL} htmlFor="local-url">Server address</label>
-        <input
-          id="local-url"
-          value={provider.localBaseUrl ?? 'http://localhost:11434/v1'}
-          onChange={(e) => setProvider({ localBaseUrl: e.target.value })}
-          placeholder="http://localhost:11434/v1"
-          className={INPUT}
-          autoComplete="off"
-        />
-      </div>
-      <div>
-        <label className={LABEL} htmlFor="local-model">Model name</label>
-        <input
-          id="local-model"
-          value={provider.localModelName ?? ''}
-          onChange={(e) => setProvider({ localModelName: e.target.value })}
-          placeholder="llama3.2"
-          className={INPUT}
-          autoComplete="off"
-        />
-        <p className={HELP}>For example llama3.2, mistral, codestral or phi3.</p>
-      </div>
-      <div>
-        <label className={LABEL} htmlFor="local-key">API key (optional)</label>
-        <div className="flex items-center gap-2">
-          <input
-            id="local-key"
-            type={showKey ? 'text' : 'password'}
-            value={provider.localApiKey ?? ''}
-            onChange={(e) => setProvider({ localApiKey: e.target.value })}
-            placeholder="Leave blank if the server needs none"
-            className={INPUT}
-            autoComplete="off"
-          />
-          <IconButton icon={showKey ? EyeOff : Eye} label={showKey ? 'Hide key' : 'Show key'} pressed={showKey} onClick={onToggleKey} />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className={LABEL} htmlFor="local-context">Context length</label>
-          <input
-            id="local-context"
-            type="number"
-            value={provider.localContextLength ?? 4096}
-            onChange={(e) => setProvider({ localContextLength: Number(e.target.value) })}
-            min={256}
-            step={256}
-            className={INPUT}
-          />
-        </div>
-        <div>
-          <label className={LABEL} htmlFor="local-temp">Temperature</label>
-          <input
-            id="local-temp"
-            type="number"
-            value={provider.localTemperature ?? 0.7}
-            onChange={(e) => setProvider({ localTemperature: Number(e.target.value) })}
-            min={0}
-            max={2}
-            step={0.1}
-            className={INPUT}
-          />
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <IconButton
-          icon={Wifi}
-          label="Test local server"
-          tone="go"
-          busy={busy}
-          disabled={disabled || !provider.localBaseUrl}
-          onClick={onTest}
-        />
-        {check && (
-          <span role="status" className={`text-[13px] ${check.ok ? 'text-accent-cool' : 'text-danger'}`}>
-            {check.ok ? `Connected at ${checkedWhen}: ${check.error}` : `Not reachable at ${checkedWhen}: ${check.error}`}
-          </span>
-        )}
-      </div>
-      <p className={HELP}>The server address and model name are remembered in this browser. The API key is not.</p>
-    </div>
-  );
 }

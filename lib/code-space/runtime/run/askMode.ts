@@ -90,6 +90,9 @@ export async function finishAsk(
     model: request.model,
     endpoint: credentials.endpoint,
     apiKey: credentials.apiKey || 'local',
+    temperature: request.providerId === 'local' ? request.localTemperature : undefined,
+    contextWindow: request.localContextWindow,
+    thinking: request.localThinking,
   };
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   loop.seed(

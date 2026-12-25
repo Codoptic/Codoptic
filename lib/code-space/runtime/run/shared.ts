@@ -1,5 +1,6 @@
 import { type AgentEventType } from '../events';
-import { resolveProviderEndpoint, resolveProviderApiKey } from '@/lib/agent/providers/credentials';
+import { resolveProviderEndpoint, resolveProviderApiKey, isLoopbackUrl } from '@/lib/agent/providers/credentials';
+import { prepareLocalModel } from '@/lib/local-models/prepare';
 import { loadWorkspaceEnv, POOL_PREFIXES, collectPoolKeys } from '@/lib/agent/providers/keyPool';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -65,7 +66,7 @@ export async function streamAnswer(
 
 export async function resolveProviderCredentials(
   root: string,
-  request: Pick<AgentRuntimeRequest, 'providerId' | 'apiKey' | 'endpoint'>,
+  request: Pick<AgentRuntimeRequest, 'providerId' | 'apiKey' | 'endpoint'> & Partial<Pick<AgentRuntimeRequest, 'model' | 'localContextWindow'>>,
 ): Promise<{ apiKey: string; endpoint?: string }> {
   // Root Cause vs Logic: OPENAI_BASE_URL used to leak into every provider, sending FreeRouter or
   // NIM traffic to the OpenAI endpoint. Only an explicit request endpoint overrides a provider.
@@ -73,10 +74,16 @@ export async function resolveProviderCredentials(
   const endpointCheck = resolveProviderEndpoint(providerId, request.endpoint, request.apiKey);
   if (!endpointCheck.ok) throw new Error(endpointCheck.error);
   const endpoint = endpointCheck.endpoint;
+  // The loop sizes its first prompt by the model's window, so a local server is asked for it before the run starts.
+  if (providerId === 'local' && request.model) {
+    await prepareLocalModel({ baseUrl: endpoint, model: request.model, apiKey: request.apiKey || undefined, contextWindow: request.localContextWindow }).catch(() => undefined);
+  }
   if (request.apiKey) return { apiKey: request.apiKey, endpoint };
   const fromApp = resolveProviderApiKey(providerId);
   if (fromApp) return { apiKey: fromApp, endpoint };
-  // Last resort: keys stored in the edited workspace's own .env files.
+  // Last resort: keys stored in the edited workspace's own .env files. A workspace's local key is for this computer's
+  // server, never for another machine the request names.
+  if (providerId === 'local' && endpoint && !isLoopbackUrl(endpoint)) return { apiKey: '', endpoint };
   const workspaceEnv = await loadWorkspaceEnv(root);
   const prefixes =
     POOL_PREFIXES[providerId === 'local' ? 'local' : (providerId as keyof typeof POOL_PREFIXES)] ??

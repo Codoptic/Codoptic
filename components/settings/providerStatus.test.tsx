@@ -12,7 +12,7 @@ const local: ProviderConfig = {
   localModelName: 'llama3.2',
   localApiKey: 'secret-local',
   localTemperature: 0.2,
-  localContextLength: 8192,
+  localContextWindow: 8192,
 };
 
 describe('providerStatus', () => {
@@ -45,7 +45,6 @@ describe('providerRunFields', () => {
       apiKey: 'secret-local',
       endpoint: 'http://localhost:11434/v1',
       temperature: 0.2,
-      maxTokens: 8192,
     });
   });
 

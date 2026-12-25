@@ -524,5 +524,6 @@ export function measuredThreadTokens(messages: ChatMessage[], reportedPromptToke
 /** Hard ceiling for a request: the window less room for the reply and the tool schemas. */
 export function hardContextLimitTokens(model: string | undefined, env: Record<string, string | undefined> = process.env): number {
   const window = model ? contextWindowForModel(model, env) : 200_000;
-  return Math.max(2_000, Math.floor(window * 0.9) - 12_000);
+  // Small local windows: the flat reserve would leave a 16k model 2,400 tokens, so half the window is the floor.
+  return Math.max(2_000, Math.floor(window * 0.9) - 12_000, Math.floor(window * 0.5));
 }

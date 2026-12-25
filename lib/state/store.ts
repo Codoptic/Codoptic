@@ -151,8 +151,9 @@ export interface ProviderConfig {
   localBaseUrl?: string;       // e.g. "http://localhost:11434/v1"
   localModelName?: string;     // e.g. "llama3.2"
   localApiKey?: string;        // optional; e.g. "ollama" or blank
-  localContextLength?: number; // default 4096
-  localTemperature?: number;   // default 0.7
+  localContextWindow?: number; // unset: what the server reports, or an automatic size for Ollama
+  localTemperature?: number;   // unset: the server's own default
+  localThinking?: boolean;     // unset: the model's own behaviour
 }
 
 /** Last "Check key" or connection test for one provider. Held in memory only, never written to storage. */
@@ -491,8 +492,9 @@ export const useDiagramStore = create<State>()(
             endpoint: provider.endpoint,
             localBaseUrl: provider.localBaseUrl,
             localModelName: provider.localModelName,
-            localContextLength: provider.localContextLength,
+            localContextWindow: provider.localContextWindow,
             localTemperature: provider.localTemperature,
+            localThinking: provider.localThinking,
           });
           return { provider };
         }),

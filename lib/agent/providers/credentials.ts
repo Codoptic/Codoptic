@@ -1,4 +1,4 @@
-import { firstPoolKey, POOL_PREFIXES, type PoolId } from './keyPool';
+import { codopticEnv, firstPoolKey, POOL_PREFIXES, type PoolId } from './keyPool';
 import type { ProviderId } from './types';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
 
@@ -60,6 +60,20 @@ const PROVIDER_DEFAULT_HOSTS: Partial<Record<ProviderId, string[]>> = {
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
+export function isLoopbackUrl(url: string): boolean {
+  const host = hostOf(url);
+  return host !== null && LOOPBACK.has(host);
+}
+
+/** An address on the person's own network: the private IPv4 ranges, IPv6 unique-local, or an mDNS `.local` name. */
+export function isPrivateLanHost(host: string): boolean {
+  if (/\.local$/.test(host) || /^\[f[cd][0-9a-f]{2}:/.test(host)) return true;
+  const parts = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  if (!parts) return false;
+  const [first, second] = [Number(parts[1]), Number(parts[2])];
+  return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+}
+
 function hostOf(url: string): string | null {
   try {
     const parsed = new URL(url);
@@ -85,7 +99,8 @@ export function resolveProviderEndpoint(
   id: ProviderId,
   clientEndpoint?: string | null,
   clientApiKey?: string | null,
-  env: Record<string, string | undefined> = process.env,
+  // The same files the keys come from: a key only in .env.local must count as held (QA, 25 Dec 2026).
+  env: Record<string, string | undefined> = codopticEnv(),
 ): EndpointResolution {
   const configured = (PROVIDER_ENDPOINT_ENV[id] ?? []).map((name) => env[name]?.trim()).find(Boolean);
   const requested = clientEndpoint?.trim();
@@ -103,6 +118,10 @@ export function resolveProviderEndpoint(
   if (configuredHost) trusted.add(configuredHost);
   if (id === 'local' && LOOPBACK.has(host)) return { ok: true, endpoint: requested };
   if (trusted.has(host)) return { ok: true, endpoint: requested };
+  // A model server elsewhere on the person's network may run without a key. Only while the server holds no local key,
+  // so there is none that could be sent there.
+  const holdsLocalKey = Object.entries(env).some(([name, value]) => /^LOCAL_MODEL_API_KEY(_\d+)?$/.test(name) && value?.trim());
+  if (id === 'local' && isPrivateLanHost(host) && !holdsLocalKey) return { ok: true, endpoint: requested };
   return {
     ok: false,
     error: `A custom ${id} endpoint needs its own API key in the request; server keys are only sent to the configured ${id} endpoint.`,

@@ -52,6 +52,10 @@ export const AgentRuntimeRequestSchema = z.object({
   providerId: ProviderIdSchema.optional().default('freerouter'),
   apiKey: z.string().optional().default(''),
   endpoint: z.string().optional(),
+  /** Local models only: sampling temperature, and a context window to use instead of the automatic one. */
+  localTemperature: z.number().min(0).max(2).optional(),
+  localContextWindow: z.number().int().min(2_048).max(2_000_000).optional(),
+  localThinking: z.boolean().optional(),
   openTabs: z.array(z.string()).default([]),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
   toolBudget: z.number().int().min(1).max(MAX_TOOL_BUDGET).default(50),

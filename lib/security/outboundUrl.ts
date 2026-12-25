@@ -19,7 +19,7 @@ export function checkOutboundModelUrl(raw: string): { ok: true; url: URL } | { o
   if (url.username || url.password) {
     return { ok: false, error: 'Put the API key in the key field, not in the URL.' };
   }
-  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
   if (isLinkLocalOrMetadataHost(host)) {
     return { ok: false, error: 'Link-local and cloud metadata addresses are not allowed.' };
   }
