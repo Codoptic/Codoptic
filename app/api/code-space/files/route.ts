@@ -4,9 +4,10 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isCodeSpaceHiddenPath } from '@/lib/code-space/core';
-import { resolveCodeSpaceChild, isRealPathInside } from '@/lib/code-space/runtime/filePaths';
+import { realPathWithin, resolveCodeSpaceChild } from '@/lib/code-space/runtime/filePaths';
 import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { processShared } from '@/lib/processShared';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 
 export const runtime = 'nodejs';
@@ -118,10 +119,11 @@ export async function POST(req: Request) {
   const mutating = parsed.data.action !== 'read';
   const resolved = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.path, { allowRoot: !mutating });
   if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: 400 });
-  if (!(await isRealPathInside(resolved.root, resolved.child))) {
+  const realRel = await realPathWithin(resolved.root, resolved.child);
+  if (realRel === null) {
     return NextResponse.json({ error: 'File path resolves outside the project root (symlink).' }, { status: 400 });
   }
-  if (mutating && isProtectedWriteTarget(resolved.rel)) {
+  if (mutating && (isProtectedWriteTarget(resolved.rel) || isProtectedWriteTarget(realRel))) {
     return NextResponse.json({ error: `Writes to ${resolved.rel} are refused: it is version-control or credential storage.` }, { status: 403 });
   }
 
@@ -166,11 +168,12 @@ export async function POST(req: Request) {
   if (parsed.data.action === 'rename' || parsed.data.action === 'duplicate') {
     const target = resolveCodeSpaceChild(parsed.data.rootPath, parsed.data.nextPath, { allowRoot: false });
     if (!target.ok) return NextResponse.json({ error: target.error }, { status: 400 });
-    if (isProtectedWriteTarget(target.rel)) {
-      return NextResponse.json({ error: `Writes to ${target.rel} are refused: it is version-control or credential storage.` }, { status: 403 });
-    }
-    if (!(await isRealPathInside(target.root, target.child))) {
+    const realTarget = await realPathWithin(target.root, target.child);
+    if (realTarget === null) {
       return NextResponse.json({ error: 'Target path resolves outside the project root (symlink).' }, { status: 400 });
+    }
+    if (isProtectedWriteTarget(target.rel) || isProtectedWriteTarget(realTarget)) {
+      return NextResponse.json({ error: `Writes to ${target.rel} are refused: it is version-control or credential storage.` }, { status: 403 });
     }
     try {
       await fs.mkdir(path.dirname(target.child), { recursive: true });
@@ -189,6 +192,24 @@ export async function POST(req: Request) {
     }
   }
 
+  return oneSaveAtATime(resolved.child, () => save(resolved, parsed.data as WriteBody));
+}
+
+type WriteBody = Extract<z.infer<typeof Body>, { action: 'write' }>;
+
+/** Saves to one file wait for each other, so the second of two sent together sees the first and is told of the conflict. */
+const saving = processShared('fileSaves', () => new Map<string, Promise<unknown>>());
+async function oneSaveAtATime<T>(file: string, work: () => Promise<T>): Promise<T> {
+  const mine = (saving.get(file) ?? Promise.resolve()).then(work, work);
+  saving.set(file, mine);
+  try {
+    return await mine;
+  } finally {
+    if (saving.get(file) === mine) saving.delete(file);
+  }
+}
+
+async function save(resolved: { child: string; rel: string }, input: WriteBody): Promise<NextResponse> {
   try {
     let currentHash: string | null = null;
     try {
@@ -196,18 +217,18 @@ export async function POST(req: Request) {
     } catch {
       currentHash = null;
     }
-    if (Buffer.byteLength(parsed.data.content) > MAX_EDITOR_FILE_BYTES) {
+    if (Buffer.byteLength(input.content) > MAX_EDITOR_FILE_BYTES) {
       return NextResponse.json({ error: 'Content is too large to save from the editor.' }, { status: 413 });
     }
     // M12: overwriting an existing file needs the hash the editor loaded, so a save can never
     // silently discard changes the agent or another tab made in the meantime.
-    if (currentHash && !parsed.data.expectedHash) {
+    if (currentHash && !input.expectedHash) {
       return NextResponse.json(
         { error: 'This file already exists. Reload it before saving so changes made elsewhere are not lost.', code: 'CONFLICT', currentHash },
         { status: 409 },
       );
     }
-    if (parsed.data.expectedHash && currentHash && parsed.data.expectedHash !== currentHash) {
+    if (input.expectedHash && currentHash && input.expectedHash !== currentHash) {
       return NextResponse.json(
         {
           error: 'File changed externally. Review the latest content before overwriting.',
@@ -220,13 +241,13 @@ export async function POST(req: Request) {
     await fs.mkdir(path.dirname(resolved.child), { recursive: true });
     const temp = `${resolved.child}.codoptic-${process.pid}-${Date.now()}.tmp`;
     try {
-      await fs.writeFile(temp, parsed.data.content, 'utf8');
+      await fs.writeFile(temp, input.content, 'utf8');
       await fs.rename(temp, resolved.child);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => undefined);
       throw error;
     }
-    return NextResponse.json({ path: resolved.rel, hash: sha256(parsed.data.content), savedAt: Date.now() });
+    return NextResponse.json({ path: resolved.rel, hash: sha256(input.content), savedAt: Date.now() });
   } catch (err) {
     return publicErrorResponse(err);
   }

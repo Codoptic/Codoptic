@@ -43,7 +43,7 @@ describe('BrowserEvidenceCard screenshot', () => {
     expect(dialog).not.toBeNull();
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe('/api/code-space/runs/run-1/screenshots/artifact%3A1');
-    expect(document.activeElement?.textContent).toBe('Close');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close');
 
     act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(document.querySelector('[role="dialog"]')).toBeNull();

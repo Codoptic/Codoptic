@@ -1,5 +1,6 @@
 'use client';
 
+import { FileCode2 } from 'lucide-react';
 import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
 import { parseSourceRef } from '@/lib/dsl/sourceRef';
 import type { IRNode } from '@/lib/ir/types';
@@ -20,8 +21,9 @@ export function NodeSourceLink({ node }: { node: IRNode }) {
   return (
     <a
       href={href}
-      className="inline-flex h-8 items-center rounded-md border border-ink-700 bg-ink-900 px-3 text-[13px] text-ink-100 hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+      className="ui-target inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-accent hover:bg-accent/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
     >
+      <FileCode2 size={16} aria-hidden />
       Open source
       <span className="sr-only"> for {node.name}</span>
     </a>

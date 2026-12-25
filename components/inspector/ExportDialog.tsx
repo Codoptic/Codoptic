@@ -2,11 +2,11 @@
 
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenText, Download, FileCode2, ImageIcon, Layers3 } from 'lucide-react';
-import type { RefObject } from 'react';
+import { Download } from 'lucide-react';
+import type { ReactNode, RefObject } from 'react';
 import { type DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
-import { Button, Dialog } from '@/components/ui';
+import { Button, Dialog, Segmented, Switch } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { serializeSvg } from '@/lib/export/svg';
 import { svgMarkupToPngBlob } from '@/lib/export/png';
@@ -39,41 +39,6 @@ function slugify(value: string): string {
 
 function markdownCodeFence(title: string, dslText: string): string {
   return `# ${title}\n\n\`\`\`dsl\n${dslText.trimEnd()}\n\`\`\`\n`;
-}
-
-function RadioChoice({
-  name,
-  value,
-  checked,
-  label,
-  onChange,
-}: {
-  name: string;
-  value: string;
-  checked: boolean;
-  label: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label
-      className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm transition ${
-        checked
-          ? 'border-accent/60 bg-accent/10 text-ink-100'
-          : 'border-ink-700 bg-ink-850 text-ink-300 hover:border-accent/40 hover:text-ink-100'
-      }`}
-    >
-      <input
-        checked={checked}
-        className="h-4 w-4 accent-[rgb(var(--accent))]"
-        name={name}
-        onChange={() => onChange(value)}
-        type="radio"
-        value={value}
-        aria-label={label}
-      />
-      <span>{label}</span>
-    </label>
-  );
 }
 
 export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMarkdown, theme }: ExportDialogProps) {
@@ -234,14 +199,14 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
     <>
       <Dialog
         title="Export"
-        description="Choose the artifacts to download"
+        description="What should the download hold?"
         onClose={onClose}
-        width={672}
+        width={480}
         actions={
           <>
-            <span className="mr-auto text-xs text-ink-400">
-              {selectedCount} file{selectedCount === 1 ? '' : 's'} selected
-              {selectedCount > 1 ? ' · zip bundle' : ''}
+            <span className="mr-auto text-[13px] text-ink-400">
+              {selectedCount} file{selectedCount === 1 ? '' : 's'}
+              {selectedCount > 1 ? ', in one zip' : ''}
             </span>
             <Button onClick={onClose}>Cancel</Button>
             <Button tone="go" filled icon={Download} busy={isExporting} onClick={exportSelected}>
@@ -250,132 +215,26 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
           </>
         }
       >
-        <div className="space-y-4">
+        <div className="divide-y divide-ink-700">
           {hasMultiLayer && (
-            <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-              <div className="mb-3 flex items-center gap-2 text-[13px] text-ink-400">
-                <Layers3 size={13} />
-                Layer scope
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <RadioChoice
-                  name="diagram-scope"
-                  value="current"
-                  checked={diagramScope === 'current'}
-                  label="This layer"
-                  onChange={(value) => setDiagramScope(value as DiagramScope)}
-                />
-                <RadioChoice
-                  name="diagram-scope"
-                  value="all"
-                  checked={diagramScope === 'all'}
-                  label="All layers"
-                  onChange={(value) => setDiagramScope(value as DiagramScope)}
-                />
-              </div>
-              <p className="mt-2 text-[13px] leading-5 text-ink-400">
-                This layer exports the diagram you are actively viewing. All layers exports the overview and every
-                layer together.
-              </p>
-            </section>
+            <Choice title="Layers" hint={diagramScope === 'all' ? 'The overview and every layer' : 'The layer you are looking at'}>
+              <Segmented label="Layers" value={diagramScope} onChange={setDiagramScope} options={[{ id: 'current', label: 'This one' }, { id: 'all', label: 'All' }]} />
+            </Choice>
           )}
-
-          <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-            <div className="mb-3 flex items-center gap-2 text-[13px] text-ink-400">
-              <ImageIcon size={13} />
-              Diagram
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <RadioChoice
-                name="diagram-format"
-                value="png"
-                checked={diagramFormat === 'png'}
-                label="PNG"
-                onChange={(value) => setDiagramFormat(value as DiagramExportFormat)}
-              />
-              <RadioChoice
-                name="diagram-format"
-                value="svg"
-                checked={diagramFormat === 'svg'}
-                label="SVG"
-                onChange={(value) => setDiagramFormat(value as DiagramExportFormat)}
-              />
-            </div>
-          </section>
-
-          <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-            <div className="flex items-center gap-2 text-[13px] text-ink-400">
-              <input
-                aria-label="Export code"
-                checked={includeCode}
-                className="h-4 w-4 rounded border-ink-600 accent-[rgb(var(--accent))]"
-                id="export-dialog-code"
-                onChange={(event) => setIncludeCode(event.target.checked)}
-                type="checkbox"
-              />
-              <label className="flex items-center gap-2" htmlFor="export-dialog-code">
-                <FileCode2 size={13} />
-                Code
-              </label>
-            </div>
-            {includeCode && (
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                <RadioChoice
-                  name="code-format"
-                  value="txt"
-                  checked={codeFormat === 'txt'}
-                  label="TXT"
-                  onChange={(value) => setCodeFormat(value as TextExportFormat)}
-                />
-                <RadioChoice
-                  name="code-format"
-                  value="md"
-                  checked={codeFormat === 'md'}
-                  label="MD"
-                  onChange={(value) => setCodeFormat(value as TextExportFormat)}
-                />
-              </div>
-            )}
-          </section>
-
+          <Choice title="Picture" hint={diagramFormat === 'svg' ? 'Stays sharp at any size' : 'Opens anywhere'}>
+            <Segmented label="Picture format" value={diagramFormat} onChange={setDiagramFormat} options={[{ id: 'png', label: 'PNG' }, { id: 'svg', label: 'SVG' }]} />
+          </Choice>
+          <div className="space-y-2 py-3">
+            <Switch label="Diagram code" hint="Include the text the diagram is drawn from" checked={includeCode} onChange={setIncludeCode} />
+            {includeCode && <Segmented label="Code format" className="w-fit" value={codeFormat} onChange={setCodeFormat} options={[{ id: 'txt', label: 'Text' }, { id: 'md', label: 'Markdown' }]} />}
+          </div>
           {hasInstructionContent && (
-            <section className="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
-              <div className="flex items-center gap-2 text-[13px] text-ink-400">
-                <input
-                  aria-label="Export instructions"
-                  checked={includeInstructions}
-                  className="h-4 w-4 rounded border-ink-600 accent-[rgb(var(--accent))]"
-                  id="export-dialog-instructions"
-                  onChange={(event) => setIncludeInstructions(event.target.checked)}
-                  type="checkbox"
-                />
-                <label className="flex items-center gap-2" htmlFor="export-dialog-instructions">
-                  <BookOpenText size={13} />
-                  Instructions
-                </label>
-              </div>
-              {includeInstructions && (
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  <RadioChoice
-                    name="instruction-format"
-                    value="txt"
-                    checked={instructionFormat === 'txt'}
-                    label="TXT"
-                    onChange={(value) => setInstructionFormat(value as InstructionExportFormat)}
-                  />
-                  <RadioChoice
-                    name="instruction-format"
-                    value="pdf"
-                    checked={instructionFormat === 'pdf'}
-                    label="PDF"
-                    onChange={(value) => setInstructionFormat(value as InstructionExportFormat)}
-                  />
-                </div>
-              )}
-            </section>
+            <div className="space-y-2 py-3">
+              <Switch label="Step-by-step guide" checked={includeInstructions} onChange={setIncludeInstructions} />
+              {includeInstructions && <Segmented label="Guide format" className="w-fit" value={instructionFormat} onChange={setInstructionFormat} options={[{ id: 'txt', label: 'Text' }, { id: 'pdf', label: 'PDF' }]} />}
+            </div>
           )}
-
-          {error && <div className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div>}
+          {error && <p role="alert" className="py-3 text-[13px] text-danger">{error}</p>}
         </div>
       </Dialog>
         {hasInstructionContent && (
@@ -387,5 +246,17 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
         )}
     </>,
     document.body,
+  );
+}
+
+function Choice({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+      <div>
+        <p className="text-sm font-medium text-ink-100">{title}</p>
+        <p className="text-[13px] text-ink-400">{hint}</p>
+      </div>
+      {children}
+    </div>
   );
 }

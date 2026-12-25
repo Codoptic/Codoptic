@@ -70,7 +70,7 @@ function MermaidDiagram({ source, theme }: { source: string; theme: 'dark' | 'li
 
   if (error) {
     return (
-      <div className="my-4 rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
+      <div className="my-4 rounded-lg border border-danger/30 bg-danger/10 p-3 text-[13px] text-danger">
         <div className="mb-2 flex items-center gap-2 font-semibold">
           <AlertTriangle size={14} />
           Mermaid render failed
@@ -82,7 +82,7 @@ function MermaidDiagram({ source, theme }: { source: string; theme: 'dark' | 'li
 
   if (!svg) {
     return (
-      <div className="my-4 rounded-lg border border-ink-700 bg-ink-950 px-3 py-4 text-xs text-ink-400">
+      <div className="my-4 rounded-lg border border-ink-700 bg-ink-950 px-3 py-4 text-[13px] text-ink-400">
         Rendering diagram…
       </div>
     );
@@ -132,7 +132,7 @@ function renderHeading(level: 1 | 2 | 3 | 4 | 5 | 6, children: ReactNode) {
   if (level === 3) return <h3 id={id} className={`${base} text-base`}>{children}</h3>;
   if (level === 4) return <h4 id={id} className={`${base} text-sm text-ink-300`}>{children}</h4>;
   if (level === 5) return <h5 id={id} className={`${base} text-sm`}>{children}</h5>;
-  return <h6 id={id} className={`${base} text-xs text-ink-300`}>{children}</h6>;
+  return <h6 id={id} className={`${base} text-[13px] text-ink-300`}>{children}</h6>;
 }
 
 export interface MarkdownRendererProps {
@@ -209,7 +209,7 @@ export function MarkdownRenderer({
       hr: () => <hr className="my-6 border-ink-700" />,
       table: ({ children }) => (
         <div className="my-4 overflow-x-auto rounded-lg border border-ink-700">
-          <table className="min-w-full divide-y divide-ink-700 text-left text-xs">{children}</table>
+          <table className="min-w-full divide-y divide-ink-700 text-left text-[13px]">{children}</table>
         </div>
       ),
       thead: ({ children }) => <thead className="bg-ink-850 text-ink-100">{children}</thead>,
@@ -228,7 +228,7 @@ export function MarkdownRenderer({
             {/* Motivation vs Logic: Markdown images should behave like IDE previews, so local assets resolve through the workspace asset route instead of leaking raw filesystem paths into the browser. */}
             {/* Root Cause vs Logic: plain <img> tags cannot safely load project-relative files from an arbitrary repo path; the preview needs a guarded endpoint that serves only the requested asset. */}
             <img alt={alt ?? ''} className="max-w-full rounded-lg border border-ink-700 bg-ink-900" src={resolvedSrc} />
-            {caption && <span className="block text-xs text-ink-400">{caption}</span>}
+            {caption && <span className="block text-[13px] text-ink-400">{caption}</span>}
           </span>
         );
       },

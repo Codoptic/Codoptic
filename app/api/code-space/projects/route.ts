@@ -7,7 +7,7 @@ import { ProjectManager } from '@/lib/code-space/runtime';
 export const runtime = 'nodejs';
 
 const CreateProjectBody = z.object({
-  name: z.string().min(1).optional(),
+  name: z.string().min(1).max(200).regex(/^[^\p{Cc}]*$/u, 'A name cannot hold control characters.').optional(),
   rootPath: z.string().min(1),
   repoUrl: z.string().url().optional(),
   defaultBranch: z.string().optional(),

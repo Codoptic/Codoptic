@@ -38,16 +38,7 @@
   --ink-border: rgb(var(--ink-700));
   --ink-text: rgb(var(--ink-200));
   --canvas-grid: rgb(var(--ink-400) / 0.07);
-  /* The run header's names for the same colours. */
-  --rl-ground: rgb(var(--ink-950));
-  --rl-panel: rgb(var(--ink-850));
-  --rl-text: rgb(var(--ink-100));
-  --rl-muted: rgb(var(--ink-400));
-  --rl-rule: rgb(var(--ink-700));
-  --rl-accent: rgb(var(--accent));
-  --rl-edit: rgb(var(--accent-warm));
-  --rl-test: rgb(var(--accent-cool));
-  --rl-on-accent: rgb(var(--on-accent));
+  /* The backgrounds of added and removed lines. */
   --rl-added: rgb(var(--accent-cool) / 0.16);
   --rl-removed: rgb(var(--danger) / 0.16);
 }
@@ -78,16 +69,7 @@
   --ink-border: rgb(var(--ink-700));
   --ink-text: rgb(var(--ink-200));
   --canvas-grid: rgb(var(--ink-400) / 0.09);
-  /* The run header's names for the same colours. */
-  --rl-ground: rgb(var(--ink-950));
-  --rl-panel: rgb(var(--ink-850));
-  --rl-text: rgb(var(--ink-100));
-  --rl-muted: rgb(var(--ink-400));
-  --rl-rule: rgb(var(--ink-700));
-  --rl-accent: rgb(var(--accent));
-  --rl-edit: rgb(var(--accent-warm));
-  --rl-test: rgb(var(--accent-cool));
-  --rl-on-accent: rgb(var(--on-accent));
+  /* The backgrounds of added and removed lines. */
   --rl-added: rgb(var(--accent-cool) / 0.16);
   --rl-removed: rgb(var(--danger) / 0.16);
 }

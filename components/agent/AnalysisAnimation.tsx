@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Check, Square, X } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 
 const DEFAULT_STAGES: Array<{ id: string; label: string }> = [
@@ -77,8 +79,8 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
   })();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/85 backdrop-blur-sm">
-      <div className="w-[700px] max-w-[92vw] rounded-2xl border border-ink-700 bg-ink-900 p-6 shadow-2xl">
+    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/85 p-4">
+      <div className="max-h-full w-[560px] max-w-full overflow-y-auto rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
           <div>
             <div className="text-sm font-semibold text-ink-100">
@@ -89,36 +91,31 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                   : title}
             </div>
             <div className="text-[13px] text-ink-400">
-              {isTerminal ? 'Review the error and log before closing' : 'Streaming live progress · cancel any time'}
+              {isTerminal ? 'The log below shows how far it got.' : `${elapsed} s so far`}
             </div>
           </div>
-          <button
-            onClick={isTerminal ? onDismiss : onCancel}
-            className="rounded-md border border-ink-700 bg-ink-800 px-3 py-1.5 text-xs hover:bg-ink-700"
-          >
-            {isTerminal ? 'Close' : 'Cancel'}
-          </button>
+          {isTerminal ? <IconButton icon={X} label="Close" onClick={onDismiss} /> : <Button icon={Square} tone="stop" onClick={onCancel}>Stop</Button>}
         </div>
 
         {terminalState?.message && (
-          <div className="mb-4 rounded-lg border border-danger/50 bg-danger/10 p-3 text-xs text-danger">
+          <div className="mb-4 rounded-lg bg-danger/10 p-3 text-[13px] text-danger" role="alert">
             {terminalState.message}
           </div>
         )}
 
-        <div className="space-y-2">
+        <div>
           {stages.map((s, i) => {
             const done = i < activeIdx;
             const active = i === activeIdx;
             return (
               <div
                 key={s.id}
-                className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                className={`flex min-h-10 items-center gap-3 rounded-lg px-2 ${
                   active
-                    ? 'stage-active border-accent/60 bg-accent/10'
+                    ? 'bg-accent/10 font-medium text-ink-100'
                     : done
-                      ? 'border-ink-700 bg-ink-800/40 text-ink-300'
-                      : 'border-ink-800 bg-ink-900 text-ink-500'
+                      ? 'text-ink-300'
+                      : 'text-ink-400'
                 }`}
               >
                 <div
@@ -130,7 +127,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                         : 'border-ink-700 bg-ink-800'
                   }`}
                 >
-                  {done ? '✓' : active ? <span className="h-2 w-2 rounded-full bg-accent animate-pulse" /> : i + 1}
+                  {done ? <Check size={12} aria-label="Done" /> : active ? <span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" /> : i + 1}
                 </div>
                 <div className="flex-1 text-sm">{s.label}</div>
                 {active && retryNotice?.stage === s.id && (
@@ -144,23 +141,22 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-400">
-          <div>⏱ {elapsed}s</div>
-          {counters?.files !== undefined && <div>📁 {counters.files} files</div>}
-          {counters?.selected !== undefined && <div>★ {counters.selected} selected</div>}
-          {counters?.docs !== undefined && <div>📄 {counters.docs} docs</div>}
-          {counters?.externals !== undefined && <div>🔗 {counters.externals} externals</div>}
-          {counters?.layers !== undefined && <div>🧱 {counters.layers} layers</div>}
+          {counters?.files !== undefined && <div>{counters.files} files</div>}
+          {counters?.selected !== undefined && <div>{counters.selected} selected</div>}
+          {counters?.docs !== undefined && <div>{counters.docs} docs</div>}
+          {counters?.externals !== undefined && <div>{counters.externals} outside services</div>}
+          {counters?.layers !== undefined && <div>{counters.layers} layers</div>}
           {counters?.done !== undefined && counters?.total !== undefined && (
-            <div>✓ {counters.done}/{counters.total} summarized</div>
+            <div>{counters.done} of {counters.total} files read</div>
           )}
           {counters?.instructionDone !== undefined && counters?.instructionBatches !== undefined && (
-            <div>Guide {counters.instructionDone}/{counters.instructionBatches} sections</div>
+            <div>Guide: {counters.instructionDone} of {counters.instructionBatches} sections</div>
           )}
-          {estimatedTokens > 0 && <div>🧠 ≈ {estimatedTokens.toLocaleString()} tokens</div>}
+          {estimatedTokens > 0 && <div>About {estimatedTokens.toLocaleString()} tokens</div>}
         </div>
 
-        <details className="mt-3 rounded-lg border border-ink-700 bg-ink-950/40 p-2 text-[13px]">
-          <summary className="cursor-pointer text-ink-400">Log</summary>
+        <details className="mt-3 border-t border-ink-700 pt-2 text-[13px]">
+          <summary className="ui-target flex min-h-9 cursor-pointer items-center text-ink-400 hover:text-ink-100">Log</summary>
           <div className="mt-2 max-h-32 overflow-y-auto font-mono text-[13px]">
             {log.length === 0 ? (
               <div className="text-ink-500">No log entries yet.</div>

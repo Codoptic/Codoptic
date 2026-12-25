@@ -1,6 +1,8 @@
 'use client';
 
+import { FileSearch, RefreshCw, Sparkles } from 'lucide-react';
 import { useState } from 'react';
+import { Button } from '@/components/ui';
 import type { DriftReport } from '@/lib/diagram-drift/checkDrift';
 import { applyDriftUpdates } from '@/lib/diagram-drift/applyDrift';
 import { useDiagramStore } from '@/lib/state/store';
@@ -63,14 +65,12 @@ export function DriftPanel() {
   const prepare = () => {
     if (!report?.preparedRequest) return;
     setFocusPrompt(report.preparedRequest);
-    setNotice('Saved as the focus for the diagram agent. It is not run until you generate.');
+    setNotice('Added to the focus for the next diagram. Generate one to use it.');
   };
 
   if (!source) {
     return (
-      <div className="space-y-2 p-4 text-[13px] text-ink-300">
-        <p>This diagram was not generated from a repository, so there is nothing to check it against.</p>
-      </div>
+      <p className="p-4 text-[13px] text-ink-400">This diagram was not made from a repository, so there is no code to check it against.</p>
     );
   }
 
@@ -79,35 +79,12 @@ export function DriftPanel() {
   return (
     <div className="space-y-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={check}
-          disabled={busy}
-          className="h-8 rounded-md border border-ink-700 bg-ink-900 px-3 text-[13px] text-ink-100 hover:border-accent disabled:opacity-60"
-        >
-          {busy ? 'Checking…' : 'Check against code'}
-        </button>
-        {report && report.updates.length > 0 && (
-          <button
-            type="button"
-            onClick={apply}
-            className="h-8 rounded-md border border-accent bg-ink-900 px-3 text-[13px] text-ink-100"
-          >
-            Update diagram ({report.updates.length})
-          </button>
-        )}
-        {report?.preparedRequest && (
-          <button
-            type="button"
-            onClick={prepare}
-            className="h-8 rounded-md border border-ink-700 bg-ink-900 px-3 text-[13px] text-ink-100 hover:border-accent"
-          >
-            Prepare request for new modules
-          </button>
-        )}
+        <Button icon={FileSearch} tone="go" filled={!report} busy={busy} disabled={busy} onClick={check}>{report ? 'Check again' : 'Check against the code'}</Button>
+        {report && report.updates.length > 0 && <Button icon={RefreshCw} tone="good" filled onClick={apply}>Update {report.updates.length}</Button>}
+        {report?.preparedRequest && <Button icon={Sparkles} tone="change" onClick={prepare}>Add the new modules</Button>}
       </div>
 
-      {error && <p role="alert" className="text-[13px] text-ink-100">{error}</p>}
+      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       {notice && <p role="status" className="text-[13px] text-ink-300">{notice}</p>}
 
       {report && (

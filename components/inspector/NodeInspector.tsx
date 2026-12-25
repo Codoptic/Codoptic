@@ -1,92 +1,29 @@
 'use client';
 
-import { useDiagramStore } from '@/lib/state/store';
-import { NODE_SHAPES, type IRNode } from '@/lib/ir/types';
-import { hex } from '@/lib/ir/colors';
-import { COLORS, ICONS, rewriteDeclProp } from './shared';
 import { NodeSourceLink } from '@/components/diagram/NodeSourceLink';
+import { Field, field } from '@/components/ui';
+import { NODE_SHAPES, type IRNode } from '@/lib/ir/types';
+import { useDiagramStore } from '@/lib/state/store';
+import { ColorField, IconField, InspectorHeader, SelectField } from './fields';
+import { rewriteDeclProp } from './shared';
+
+const SHAPES = [...new Set<string>([...NODE_SHAPES, 'class', 'participant'])].map((shape) => ({ id: shape, label: shape }));
 
 export function NodeInspector({ node }: { node: IRNode }) {
   const dsl = useDiagramStore((s) => s.dslText);
   const setDsl = useDiagramStore((s) => s.setDsl);
-
-  const update = (key: string, value: string) => {
-    setDsl(rewriteDeclProp(dsl, node.name, key, value));
-  };
+  const update = (key: string, value: string) => setDsl(rewriteDeclProp(dsl, node.name, key, value));
 
   return (
-    <div className="space-y-4 p-4 text-xs">
-      <header>
-        <div className="text-[13px] text-ink-400">Node</div>
-        <div className="font-mono text-sm text-ink-100">{node.name}</div>
-      </header>
+    <div className="space-y-4 p-4">
+      <InspectorHeader kind="Node">{node.name}</InspectorHeader>
       <NodeSourceLink node={node} />
-
-      <Field label="Color">
-        <div className="grid grid-cols-8 gap-1">
-          {COLORS.map((c) => (
-            <button
-              key={c}
-              onClick={() => update('color', c)}
-              className={`h-6 w-6 rounded border ${node.color === c ? 'ring-2 ring-accent' : 'border-ink-700'}`}
-              style={{ background: hex(c) }}
-              title={c}
-            >
-              <div
-                className="h-full w-full rounded"
-                style={{ boxShadow: `inset 0 0 0 12px ${hex(c)}` }}
-              />
-            </button>
-          ))}
-        </div>
-      </Field>
-
-      <Field label="Icon">
-        <select
-          value={node.icon ?? ''}
-          onChange={(e) => update('icon', e.target.value)}
-          className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-xs"
-        >
-          <option value="">(none)</option>
-          {ICONS.map((i) => (
-            <option key={i} value={i}>
-              {i}
-            </option>
-          ))}
-        </select>
-      </Field>
-
       <Field label="Label">
-        <input
-          defaultValue={node.label ?? ''}
-          onBlur={(e) => update('label', e.target.value)}
-          className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1"
-          placeholder="(uses name)"
-        />
+        <input key={node.id} defaultValue={node.label ?? ''} onBlur={(event) => event.target.value !== (node.label ?? '') && update('label', event.target.value)} className={field} placeholder="Uses the name" />
       </Field>
-
-      <Field label="Shape">
-        <select
-          value={node.shape ?? 'rect'}
-          onChange={(e) => update('shape', e.target.value)}
-          className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-xs"
-        >
-          {[...NODE_SHAPES, 'class', 'participant'].filter((v, i, all) => all.indexOf(v) === i).map((shape) => (
-            <option key={shape} value={shape}>
-              {shape}
-            </option>
-          ))}
-        </select>
-      </Field>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div className="mb-1 text-[13px] text-ink-400">{label}</div>
-      {children}
+      <ColorField value={node.color} onChange={(color) => update('color', color)} />
+      <IconField value={node.icon} onChange={(icon) => update('icon', icon)} />
+      <SelectField label="Shape" value={node.shape ?? 'rect'} options={SHAPES} onChange={(shape) => update('shape', shape)} />
     </div>
   );
 }

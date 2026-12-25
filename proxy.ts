@@ -46,6 +46,9 @@ export function proxy(req: NextRequest) {
         return NextResponse.json({ error: { code: 'approval_refused', message: approval.reason } }, { status: 403 });
       }
     }
+    if (!hasReadableSegments(req.nextUrl.pathname)) {
+      return NextResponse.json({ error: { code: 'bad_request', message: 'That address holds an id that is not valid.' } }, { status: 400 });
+    }
     return NextResponse.next();
   }
 
@@ -59,6 +62,19 @@ export function proxy(req: NextRequest) {
     response.cookies.set(APPROVAL_COOKIE, getApprovalNonce(), { httpOnly: true, sameSite: 'strict', path: '/', secure });
   }
   return response;
+}
+
+/** Ids in an address become file names, so one that cannot be a file name is refused here for every route. */
+function hasReadableSegments(pathname: string): boolean {
+  return pathname.split('/').every((segment) => {
+    try {
+      // Routes decode an id once more than the address does, so what they will read is checked too.
+      const read = decodeURIComponent(decodeURIComponent(segment));
+      return read.length <= 200 && !read.includes('\0');
+    } catch {
+      return false;
+    }
+  });
 }
 
 export const config = {

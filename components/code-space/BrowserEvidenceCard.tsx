@@ -1,6 +1,8 @@
 'use client';
 
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { IconButton } from '@/components/ui';
 import type { AgentTimelineItem } from './agentTimeline';
 
 type EvidenceItem = Extract<AgentTimelineItem, { kind: 'evidence' }>;
@@ -84,14 +86,7 @@ function ScreenshotDialog({ src, label, onClose }: { src: string; label: string;
           <h2 id={titleId} className="min-w-0 break-words text-[13px] font-medium text-ink-300">
             {label}
           </h2>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded border border-ink-700 px-2 py-1 text-[13px] text-ink-300 hover:text-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cool"
-          >
-            Close
-          </button>
+          <IconButton ref={closeRef} icon={X} label="Close" onClick={onClose} />
         </div>
         <div className="min-h-0 overflow-auto">
           <img src={src} alt={label} className="block h-auto max-h-[75vh] w-auto max-w-full" />

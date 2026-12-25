@@ -10,6 +10,7 @@ export function resolveCodeSpaceChild(
   relativePath = '',
   opts: { allowRoot?: boolean } = {},
 ): { ok: true; root: string; child: string; rel: string } | { ok: false; error: string } {
+  if (relativePath.includes('\0')) return { ok: false, error: 'Invalid file path' };
   const rootGuard = guardPath(rootPath || defaultRepoPath());
   if (!rootGuard.ok) return { ok: false, error: rootGuard.reason ?? 'Invalid root path' };
   const [normalized = ''] = normalizeIgnoredFolders([relativePath]);
@@ -33,20 +34,26 @@ export function resolveCodeSpaceChild(
  * ancestor) must stay inside the real root. Use before any write, delete or rename.
  */
 export async function isRealPathInside(root: string, child: string): Promise<boolean> {
+  return (await realPathWithin(root, child)) !== null;
+}
+
+/** Where `child` really is, as a path under the real root, or null when that is outside it. A link to .git is seen as .git. */
+export async function realPathWithin(root: string, child: string): Promise<string | null> {
   let realRoot: string;
   try {
     realRoot = await fs.realpath(root);
   } catch {
-    return false;
+    return null;
   }
   let probe = child;
   for (;;) {
     try {
       const real = await fs.realpath(probe);
-      return real === realRoot || real.startsWith(`${realRoot}${path.sep}`);
+      if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) return null;
+      return path.relative(realRoot, path.join(real, path.relative(probe, child))).split(path.sep).join('/');
     } catch {
       const parent = path.dirname(probe);
-      if (parent === probe) return false;
+      if (parent === probe) return null;
       probe = parent;
     }
   }

@@ -1,36 +1,35 @@
 'use client';
 
+import { ArrowRightLeft, Boxes, Server, Table2, Workflow } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
 
-const KINDS: Array<{ id: 'architecture' | 'sequence' | 'class' | 'data-flow' | 'deployment'; label: string; hint: string }> = [
-  { id: 'architecture', label: 'Architecture', hint: 'System overview with grouped subsystems' },
-  { id: 'sequence', label: 'Sequence', hint: 'Time-ordered interactions between participants' },
-  { id: 'class', label: 'Class', hint: 'Entities, fields, relationships' },
-  { id: 'data-flow', label: 'Data Flow', hint: 'Sources → transforms → sinks' },
-  { id: 'deployment', label: 'Deployment', hint: 'Environments, services, infra' },
-];
+const KINDS = [
+  { id: 'architecture', label: 'Architecture', hint: 'The system and its parts', icon: Boxes },
+  { id: 'sequence', label: 'Sequence', hint: 'Who calls whom, in order', icon: ArrowRightLeft },
+  { id: 'class', label: 'Class', hint: 'Entities, fields and links', icon: Table2 },
+  { id: 'data-flow', label: 'Data flow', hint: 'From source to destination', icon: Workflow },
+  { id: 'deployment', label: 'Deployment', hint: 'Environments and services', icon: Server },
+] as const;
 
 export function DiagramTypePicker() {
   const kind = useDiagramStore((s) => s.diagramType);
   const setKind = useDiagramStore((s) => s.setDiagramType);
 
   return (
-    <div className="space-y-2 rounded-xl border border-accent/15 bg-ink-850 p-4 text-xs">
-      <div className="text-[13px] text-ink-400">Diagram type</div>
-      <div className="grid grid-cols-2 gap-2">
+    <fieldset>
+      <legend className="mb-1.5 text-[13px] font-medium text-ink-300">Diagram type</legend>
+      <div className="grid gap-1 sm:grid-cols-2">
         {KINDS.map((k) => (
-          <button
-            key={k.id}
-            onClick={() => setKind(k.id)}
-            className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
-              kind === k.id ? 'border-accent/60 bg-accent/10' : 'border-ink-700 bg-ink-800 hover:bg-ink-700'
-            }`}
-          >
-            <div className="text-ink-100">{k.label}</div>
-            <div className="text-[13px] text-ink-400">{k.hint}</div>
-          </button>
+          <label key={k.id} className="ui-target relative flex min-h-12 cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 hover:bg-ink-850 has-[:checked]:bg-accent/15 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
+            <input type="radio" name="diagram-type" checked={kind === k.id} onChange={() => setKind(k.id)} className="absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0" />
+            <k.icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${kind === k.id ? 'text-accent' : 'text-ink-400'}`} />
+            <span className="min-w-0 text-[13px]">
+              <span className="block font-medium text-ink-100">{k.label}</span>
+              <span className="block text-ink-400">{k.hint}</span>
+            </span>
+          </label>
         ))}
       </div>
-    </div>
+    </fieldset>
   );
 }

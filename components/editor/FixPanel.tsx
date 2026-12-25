@@ -2,7 +2,8 @@
 
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Wrench } from 'lucide-react';
+import { ArrowLeft, Check, MessageCircleQuestion, Plus, Wrench } from 'lucide-react';
+import { Button, Field, IconButton, field } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { ModelRow } from '../settings/ModelRow';
 import { AnalysisAnimation } from '../agent/AnalysisAnimation';
@@ -74,7 +75,6 @@ export function FixPanel({ onFixApplied }: Props) {
   const [counters, setCounters] = useState<Record<string, number>>({});
   const [terminalState, setTerminalState] = useState<{ status: 'failed' | 'cancelled'; message: string } | null>(null);
   const [phaseStages, setPhaseStages] = useState(FIX_APPLY_STAGES);
-  const [showProviderConfig, setShowProviderConfig] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   // Restore persisted state on mount
@@ -337,202 +337,71 @@ export function FixPanel({ onFixApplied }: Props) {
     });
   }, [clarify, answers]);
 
+  const startOver = () => {
+    setStep('prompt');
+    setClarify(null);
+    setAnswers({});
+  };
+  const cannotStart = !changeDescription.trim() || agentRunning || !dsl.trim();
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto bg-ink-950 p-3 text-xs space-y-3">
-
-        {/* Provider row */}
-        <div>
-          <button
-            type="button"
-            onClick={() => setShowProviderConfig((v) => !v)}
-            className="flex w-full items-center justify-between rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-[13px] text-ink-400 hover:bg-ink-800 transition-colors"
-          >
-            <span>
-              AI Provider ·{' '}
-              <span className="font-mono text-ink-200">{provider.provider}</span>
-              {' / '}
-              <span className="font-mono text-ink-200">{currentModel}</span>
-            </span>
-            <span className="text-ink-500">{showProviderConfig ? '▲' : '▼'}</span>
-          </button>
-          {showProviderConfig && (
-            <div className="mt-2">
-              <ModelRow />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[13px]">
+        {step === 'prompt' && (
+          <>
+            <Field label="What should change?">
+              <textarea value={changeDescription} onChange={(event) => setChangeDescription(event.target.value)} placeholder="For example: add a cache between the API and the database" rows={5} className={`${field} py-2`} />
+            </Field>
+            {!dsl.trim() && <p className="text-warn">There is no diagram yet. Write or generate one first.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button icon={Wrench} tone="go" filled disabled={cannotStart} onClick={() => applyFix(false)}>Change it</Button>
+              <Button icon={MessageCircleQuestion} tone="change" disabled={cannotStart} onClick={runClarify}>Ask me first</Button>
             </div>
-          )}
-        </div>
+            <ModelRow />
+          </>
+        )}
 
-        {/* Main panel */}
-        <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 space-y-3">
-          <div className="flex items-center gap-2">
-            <Wrench size={12} className="text-accent" />
-            <div className="text-[13px] text-ink-400">
-              {step === 'prompt' && 'Describe your change'}
-              {step === 'questions' && 'Clarifying questions'}
-              {step === 'generating' && 'Working…'}
-              {step === 'complete' && 'Fix applied'}
+        {step === 'questions' && clarify && (
+          <>
+            <div className="flex items-start gap-1">
+              <IconButton icon={ArrowLeft} label="Back to the description" tip="Back" onClick={startOver} />
+              <p className="min-w-0 flex-1 py-2 text-ink-300">{clarify.intent_summary}</p>
             </div>
-            {step === 'questions' && (
-              <button
-                type="button"
-                onClick={() => { setStep('prompt'); setClarify(null); setAnswers({}); }}
-                className="ml-auto text-[13px] text-ink-400 underline-offset-2 hover:underline"
-              >
-                ← back
-              </button>
-            )}
-          </div>
-
-          {/* Prompt step */}
-          {step === 'prompt' && (
-            <div className="space-y-2">
-              <textarea
-                aria-label="Describe the change" value={changeDescription}
-                onChange={(e) => setChangeDescription(e.target.value)}
-                placeholder={'e.g. "Add a Redis cache layer between the API Gateway and the Database group, using teal color and dashed edges."'}
-                rows={5}
-                className="w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-xs placeholder:text-ink-600 focus:outline-none focus:ring-1 focus:ring-accent/40"
-              />
-              <p className="text-[13px] text-ink-500">
-                Choose how to proceed — fix directly (faster) or clarify ambiguous details first.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => applyFix(false)}
-                  disabled={!changeDescription.trim() || agentRunning || !dsl.trim()}
-                  className="flex-1 rounded-md border border-accent/50 bg-accent/20 px-3 py-2 text-xs text-accent hover:bg-accent/30 disabled:opacity-40 transition-colors"
-                >
-                  Fix directly
-                </button>
-                <button
-                  onClick={runClarify}
-                  disabled={!changeDescription.trim() || agentRunning || !dsl.trim()}
-                  className="flex-1 rounded-md border border-ink-600 bg-ink-800 px-3 py-2 text-xs text-ink-200 hover:bg-ink-700 disabled:opacity-40 transition-colors"
-                >
-                  Clarify first →
-                </button>
-              </div>
-              {!dsl.trim() && (
-                <p className="text-[13px] text-warn/80">No diagram loaded — write or generate a diagram in the DSL tab first.</p>
-              )}
-            </div>
-          )}
-
-          {/* Questions step */}
-          {step === 'questions' && clarify && (
-            <div className="space-y-3">
-              <div className="rounded-md border border-accent/30 bg-accent/5 px-2.5 py-2 text-[13px] text-ink-200">
-                <span className="text-[13px] text-accent">Restated intent</span>
-                <div className="mt-1">{clarify.intent_summary}</div>
-              </div>
-
-              {clarify.questions.map((q, idx) => {
-                const ans = answers[q.id] ?? { selected: new Set<string>(), custom: '' };
-                return (
-                  <div key={q.id} className="space-y-1.5 rounded-lg border border-ink-700 bg-ink-850/60 p-2.5">
-                    <div className="flex items-start gap-1.5">
-                      <span className="mt-0.5 text-[13px] text-ink-500 flex-shrink-0">Q{idx + 1}</span>
-                      <span className="text-xs text-ink-100 flex-1">{q.question}</span>
-                      {q.allow_multiple && (
-                        <span className="flex-shrink-0 rounded-sm border border-ink-700 px-1 py-0.5 text-[13px] text-ink-400">
-                          multi
+            {clarify.questions.map((q) => {
+              const ans = answers[q.id] ?? { selected: new Set<string>(), custom: '' };
+              return (
+                <fieldset key={q.id} className="border-t border-ink-700 pt-3">
+                  <legend className="sr-only">{q.question}</legend>
+                  <p aria-hidden className="text-sm font-medium text-ink-100">{q.question}</p>
+                  {(q.rationale || q.allow_multiple) && <p className="mt-0.5 text-ink-400">{[q.allow_multiple ? 'Pick any number.' : '', q.rationale].filter(Boolean).join(' ')}</p>}
+                  <div className="mt-2 space-y-1">
+                    {q.options.map((opt) => (
+                      <label key={opt.label} className="ui-target flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 hover:bg-ink-850 has-[:checked]:bg-accent/15">
+                        <input type={q.allow_multiple ? 'checkbox' : 'radio'} name={q.id} checked={ans.selected.has(opt.label)} onChange={() => toggleOption(q.id, opt.label, q.allow_multiple)} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--accent))]" />
+                        <span className="min-w-0">
+                          <span className="block text-ink-100">{opt.label}</span>
+                          {opt.description && <span className="block text-ink-400">{opt.description}</span>}
                         </span>
-                      )}
-                    </div>
-                    {q.rationale && <div className="pl-4 text-[13px] text-ink-500">{q.rationale}</div>}
-
-                    <div className="space-y-1 pl-1">
-                      {q.options.map((opt) => {
-                        const selected = ans.selected.has(opt.label);
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() => toggleOption(q.id, opt.label, q.allow_multiple)}
-                            className={`w-full rounded-md border px-2 py-1.5 text-left text-[13px] transition-colors ${
-                              selected
-                                ? 'border-accent/60 bg-accent/10'
-                                : 'border-ink-700 bg-ink-800 hover:bg-ink-700'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`flex h-3 w-3 flex-shrink-0 items-center justify-center border text-[13px] ${
-                                  q.allow_multiple ? 'rounded-sm' : 'rounded-full'
-                                } ${selected ? 'border-accent bg-accent/30 text-accent' : 'border-ink-600'}`}
-                              >
-                                {selected ? '✓' : ''}
-                              </span>
-                              <span className="text-ink-100">{opt.label}</span>
-                            </div>
-                            <div className="mt-0.5 pl-5 text-[13px] text-ink-400">{opt.description}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Other free-text */}
-                    <div className="space-y-1 rounded-md border border-dashed border-ink-700 bg-ink-900/40 p-1.5 pl-1">
-                      <label className="flex items-center gap-1.5 text-[13px] text-ink-400">
-                        <span
-                          className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-sm border text-[13px] ${
-                            ans.selected.has(OTHER_TOKEN)
-                              ? 'border-accent bg-accent/30 text-accent'
-                              : 'border-ink-600'
-                          }`}
-                        >
-                          {ans.selected.has(OTHER_TOKEN) ? '✓' : ''}
-                        </span>
-                        Other — your own words
                       </label>
-                      <input
-                        aria-label="Custom answer" value={ans.custom}
-                        onChange={(e) => setCustomText(q.id, e.target.value)}
-                        placeholder="Type a custom answer…"
-                        className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-[13px]"
-                      />
-                    </div>
+                    ))}
+                    <input aria-label={`Your own answer to: ${q.question}`} value={ans.custom} onChange={(event) => setCustomText(q.id, event.target.value)} placeholder="Or write your own answer" className={field} />
                   </div>
-                );
-              })}
-
-              <div className="flex items-center justify-between pt-1">
-                <div className="text-[13px] text-ink-400">
-                  {allAnswered ? 'All answered.' : 'Answer each question to continue.'}
-                </div>
-                <button
-                  onClick={() => applyFix(true)}
-                  disabled={!allAnswered || agentRunning}
-                  className="rounded-md border border-accent/50 bg-accent/20 px-3 py-2 text-xs text-accent hover:bg-accent/30 disabled:opacity-40 transition-colors"
-                >
-                  Apply fix →
-                </button>
-              </div>
+                </fieldset>
+              );
+            })}
+            <div className="flex items-center justify-between gap-3 border-t border-ink-700 pt-3">
+              <p className="text-ink-400">{allAnswered ? '' : 'Answer each question to go on.'}</p>
+              <Button icon={Wrench} tone="go" filled disabled={!allAnswered || agentRunning} onClick={() => applyFix(true)}>Change it</Button>
             </div>
-          )}
+          </>
+        )}
 
-          {/* Complete step */}
-          {step === 'complete' && (
-            <div className="space-y-2.5">
-              <div className="rounded-md border border-accent-cool/30 bg-accent-cool/10 px-2.5 py-2 text-[13px] text-accent-cool">
-                ✓ Diagram updated. Switched to DSL tab to show changes.
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setStep('prompt');
-                  setChangeDescription('');
-                  setClarify(null);
-                  setAnswers({});
-                }}
-                className="rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1.5 text-[13px] text-ink-200 hover:bg-ink-700 transition-colors"
-              >
-                Make another change
-              </button>
-            </div>
-          )}
-        </div>
+        {step === 'complete' && (
+          <>
+            <p role="status" className="flex items-center gap-2 text-ink-100"><Check size={16} aria-hidden className="text-accent-cool" />The diagram is changed. Undo brings the old one back.</p>
+            <Button icon={Plus} tone="go" onClick={() => { startOver(); setChangeDescription(''); }}>Another change</Button>
+          </>
+        )}
       </div>
 
       {(agentRunning || terminalState) && (

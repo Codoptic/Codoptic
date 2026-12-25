@@ -20,6 +20,9 @@ export function isProtectedWriteTarget(relativePath: string): boolean {
     .some((segment) => segment === '.git' || CREDENTIAL_FOLDERS.includes(segment));
 }
 
+/** Longer than any path macOS or Linux accepts. */
+const MAX_PATH_CHARS = 4096;
+
 export interface PathGuardResult {
   ok: boolean;
   resolved: string;
@@ -61,6 +64,8 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean; allow
   if (!input || typeof input !== 'string') {
     return { ok: false, resolved: '', reason: 'Path is required' };
   }
+  // No real path has either, and the file system throws on both.
+  if (input.includes('\0') || input.length > MAX_PATH_CHARS) return { ok: false, resolved: '', reason: 'That is not a valid path.' };
   let resolved = input;
   if (resolved.startsWith('~')) {
     resolved = path.join(os.homedir(), resolved.slice(1));

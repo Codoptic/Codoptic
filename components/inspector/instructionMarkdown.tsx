@@ -31,7 +31,7 @@ export const instructionMarkdownComponents: Components = {
   hr: () => <hr className="my-6 border-ink-700" />,
   table: ({ children }) => (
     <div className="my-4 overflow-x-auto rounded-lg border border-ink-700">
-      <table className="min-w-full divide-y divide-ink-700 text-left text-xs">{children}</table>
+      <table className="min-w-full divide-y divide-ink-700 text-left text-[13px]">{children}</table>
     </div>
   ),
   thead: ({ children }) => <thead className="bg-ink-850 text-ink-100">{children}</thead>,

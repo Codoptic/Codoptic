@@ -1,5 +1,6 @@
 'use client';
 
+import { Copy, FilePlus, FolderPlus, Pencil, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readCodeSpacePreferences, readCodeSpaceProjects } from '@/lib/code-space/persistence';
 import { useAppDialogs } from '@/components/shared/useAppDialogs';
@@ -361,37 +362,38 @@ export function CodeSpaceWorkspaceEnhancements() {
   }, []);
 
   const target = menu?.target;
-  const directoryLabel = target ? (target.type === 'dir' ? target.path : target.directoryPath || 'project root') : '';
 
   return (
     <>
       {menu && target ? (
         <div
           data-code-space-explorer-menu="true"
-          className="fixed z-[1000] min-w-48 rounded-md border border-ink-700 bg-ink-850 py-1 text-[13px] text-ink-200 shadow-2xl"
+          className="fixed z-[1000] min-w-44 rounded-lg border border-ink-700 bg-ink-850 py-1 text-[13px] text-ink-200 shadow-2xl"
           style={{ left: menu.x, top: menu.y }}
           onClick={(event) => event.stopPropagation()}
           role="menu"
         >
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void renameTarget(target)} role="menuitem">
-            Edit name
+          <button type="button" className="ui-row flex min-h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-ink-800 focus-visible:bg-ink-800" onClick={() => void renameTarget(target)} role="menuitem">
+            <Pencil size={16} aria-hidden className="shrink-0 text-accent-warm" />
+            Rename
           </button>
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void createFileInDirectory(target)} role="menuitem">
-            Create file
+          <button type="button" className="ui-row flex min-h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-ink-800 focus-visible:bg-ink-800" onClick={() => void createFileInDirectory(target)} role="menuitem">
+            <FilePlus size={16} aria-hidden className="shrink-0 text-accent" />
+            New file
           </button>
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void createFolderInDirectory(target)} role="menuitem">
-            Create folder
+          <button type="button" className="ui-row flex min-h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-ink-800 focus-visible:bg-ink-800" onClick={() => void createFolderInDirectory(target)} role="menuitem">
+            <FolderPlus size={16} aria-hidden className="shrink-0 text-accent" />
+            New folder
           </button>
-          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-ink-800" onClick={() => void duplicateTarget(target)} role="menuitem">
+          <button type="button" className="ui-row flex min-h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-ink-800 focus-visible:bg-ink-800" onClick={() => void duplicateTarget(target)} role="menuitem">
+            <Copy size={16} aria-hidden className="shrink-0 text-ink-400" />
             Duplicate
           </button>
           <div className="my-1 border-t border-ink-700" />
-          <button type="button" className="block w-full px-3 py-1.5 text-left text-danger hover:bg-danger/10" onClick={() => void deleteTarget(target)} role="menuitem">
+          <button type="button" className="ui-row flex min-h-9 w-full items-center gap-2.5 px-3 text-left text-danger hover:bg-danger/10 focus-visible:bg-danger/10" onClick={() => void deleteTarget(target)} role="menuitem">
+            <Trash2 size={16} aria-hidden className="shrink-0" />
             Delete
           </button>
-          <div className="border-t border-ink-700 px-3 py-1 text-[13px] text-ink-400">
-            Target: {directoryLabel}
-          </div>
         </div>
       ) : null}
 
