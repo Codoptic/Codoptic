@@ -1,4 +1,5 @@
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
+import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
 import { readFile } from 'node:fs/promises';
 import { LONG_WRITE_END, LONG_WRITE_START, longWriteStartNote, longWriteText } from './tools/editTools';
@@ -113,6 +114,11 @@ export interface CodeAgentLoopOptions {
   tools?: ToolSpec[];
   maxTokens?: number;
   signal?: AbortSignal;
+  /**
+   * Set by an unattended run: the longest a provider's stated Retry-After is waited for, the time the run has left. Nobody is
+   * there to retry for them, so a stated wait is kept in full. Unset, waits are capped as they are for an attended run.
+   */
+  unattendedWaitMs?: number;
   spend?: import('./spendMeter').SpendMeter;
   constitution?: string;
   task?: string;
@@ -792,6 +798,8 @@ export class CodeAgentLoop {
       const turnSignal = opts.signal ? AbortSignal.any([opts.signal, preempt.signal]) : preempt.signal;
       let preempted = false;
       while (turn === undefined) {
+        // Pause all holds a new model turn here; a stop still ends it, through turnSignal, once the wait is over.
+        await waitWhilePaused(turnSignal).catch(() => undefined);
         const attemptStartedAt = Date.now();
         try {
           turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
@@ -810,15 +818,17 @@ export class CodeAgentLoop {
             if (ctx.thinking !== 'off') await this.stopThinking(ctx);
           }
           if (!isReduciblePromptError(err)) {
-            const waitMs = transientTurnWait(err, this.transientTurnRetries);
+            const waitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
             if (waitMs === undefined || turnSignal.aborted) throw err;
             this.transientTurnRetries += 1;
             const reason = shortFailure(err);
+            // An unattended run says so when it keeps the full wait the provider asked for, so the person knows why it is quiet.
+            const kept = opts.unattendedWaitMs !== undefined && waitMs > 120_000 ? ' Unattended run: waiting the full time the provider asked for.' : '';
             await ctx.emit({
               type: 'agent_status',
               status: {
                 id: `status:${ctx.runId}:turn-retry:${Date.now()}`,
-                title: `The model's reply failed (${reason}); asking again in ${Math.round(waitMs / 1000)} s (${this.transientTurnRetries}/${MAX_TRANSIENT_TURN_RETRIES}).`,
+                title: `The model's reply failed (${reason}); asking again in ${Math.round(waitMs / 1000)} s (${this.transientTurnRetries}/${MAX_TRANSIENT_TURN_RETRIES}).${kept}`,
                 phase: 'model_turn',
                 status: 'warning',
                 createdAt: Date.now(),
@@ -1233,6 +1243,7 @@ export class CodeAgentLoop {
           signal,
           toolChoice: 'auto',
           maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
+          maxStatedWaitMs: opts.unattendedWaitMs,
           // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
           // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
           ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),
@@ -2277,13 +2288,13 @@ export const MAX_TRANSIENT_TURN_RETRIES = 5;
  * exhausted" ended a ten-minute run (re-bench round 5, writer-guard phase A). Waits double from 5 s to 60 s, or
  * follow the server's Retry-After.
  */
-export function transientTurnWait(err: unknown, retriesSoFar: number): number | undefined {
+export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedWaitMs = 120_000): number | undefined {
   if (retriesSoFar >= MAX_TRANSIENT_TURN_RETRIES) return undefined;
   const e = err as { timedOut?: boolean; retryAfterMs?: number; code?: string } | undefined;
   if (e?.code === 'model_not_entitled') return undefined;
   if (!e?.timedOut && !defaultIsRetryable(err)) return undefined;
   const backoff = Math.min(60_000, 5_000 * 2 ** retriesSoFar);
-  return typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(120_000, Math.max(e.retryAfterMs, 1_000)) : backoff;
+  return typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(maxStatedWaitMs, Math.max(e.retryAfterMs, 1_000)) : backoff;
 }
 
 export function shortFailure(err: unknown): string {

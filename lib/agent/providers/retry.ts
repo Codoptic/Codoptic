@@ -61,6 +61,11 @@ export interface RetryOptions {
   maxAttempts?: number;
   /** Retries allowed for errors marked `timedOut` (a stalled request). Default 1. */
   maxTimeoutRetries?: number;
+  /**
+   * The longest wait a server's Retry-After is honoured for. Default: the backoff cap (60 s). An unattended run sets it to
+   * the time it has left, so a stated wait is kept in full rather than cut to a minute and asked again too soon.
+   */
+  maxStatedWaitMs?: number;
 }
 
 const TRANSIENT_ERROR_CODES = new Set([
@@ -198,7 +203,7 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
       const status = typeof retryError.status === 'number' ? retryError.status : statusFromMessage(retryError.message);
       // A server may ask for an hour; never park a run longer than the backoff cap.
       const rawRetryAfter = retryError.retryAfterMs ?? retryAfterFromHeaders(retryError.headers);
-      const fromHeader = rawRetryAfter === undefined ? undefined : Math.min(rawRetryAfter, cap);
+      const fromHeader = rawRetryAfter === undefined ? undefined : Math.min(rawRetryAfter, opts.maxStatedWaitMs ?? cap);
       const exponential = Math.min(cap, base * 2 ** (attempt - 1));
       const jittered = fromHeader ?? Math.round(exponential * (0.5 + Math.random() * 0.5));
       const cooldownDelay = rateLimitCooldownDelay(retryError, jittered, opts, fromHeader !== undefined);

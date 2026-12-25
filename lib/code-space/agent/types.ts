@@ -15,7 +15,8 @@ export interface AgentStatusEvent {
 }
 
 /** Why a run was not started although nothing is wrong with it: the caller can wait and send it again. */
-export type RunRefusal = 'project_busy' | 'run_limit';
+/** model_unreachable: the model provider could not be reached at all, so the run stopped before doing anything. */
+export type RunRefusal = 'project_busy' | 'run_limit' | 'model_unreachable';
 
 export type AgentSSEEvent =
   /** `newMessage` starts a new assistant message (one per model turn) instead of extending the current one. */

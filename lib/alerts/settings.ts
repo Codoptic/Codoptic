@@ -17,6 +17,8 @@ const EventsSchema = z.object({
   finished: z.boolean().default(true),
   /** The model provider has not answered for five minutes. */
   stuck: z.boolean().default(true),
+  /** A scheduled run has failed several times in a row. Sent once for each run of failures, not on every failure. */
+  scheduleFailing: z.boolean().default(true),
 });
 
 const port = z.number().int().min(1).max(65_535);

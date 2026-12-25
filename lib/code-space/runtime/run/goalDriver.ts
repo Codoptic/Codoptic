@@ -3,7 +3,8 @@ import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOpt
 import type { AgentEventType } from '../events';
 import { isOutage, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { listRepositoryFiles } from '../repoMap';
-import { closeRunTime, goalView, updateGoal, type GoalRecord, type GoalStatus } from '../goalStore';
+import { closeRunTime, goalView, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
+import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
 
@@ -126,6 +127,8 @@ export async function driveToGoal(input: {
     if (record) await ctx.emitRuntime('goal.updated', goalView(record));
     if (checked.met) return result;
     if (stalled) return { ...result, success: false, summary: `The goal is not met, and I stopped making progress on it. Still missing: ${checked.reason}` };
+    // A new round waits while Pause all is on; a stop still ends it.
+    await waitWhilePaused(signal).catch(() => undefined);
     options.budget = input.newBudget();
     result = await work(() => loop.continueWith(
       `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`,
@@ -153,4 +156,13 @@ export async function closeGoalRun(sessionId: string, runId: string, signal: Abo
     }
   });
   if (goal && goal.runId === runId) await emitRuntime('goal.updated', goalView(goal));
+}
+
+/** An ordinary run's record ends with the run. A run that ended on its own is not started again; a stopped one stays stopped. */
+export async function closeRunRecord(sessionId: string, runId: string, stopped: boolean): Promise<void> {
+  await updateRun(sessionId, (record) => {
+    if (record.runId !== runId || record.status !== 'active') return;
+    closeRunTime(record);
+    record.status = stopped ? 'stopped' : 'done';
+  }).catch(() => undefined);
 }

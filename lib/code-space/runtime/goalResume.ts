@@ -1,39 +1,65 @@
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntime } from './agentRuntime';
-import { closeRunTime, goalTimeLeft, listGoals, updateGoal, type GoalRecord } from './goalStore';
+import { takeLostJobsReport } from './backgroundJobs';
+import { closeRunTime, goalTimeLeft, listGoals, updateOwnRecord, type GoalRecord } from './goalStore';
+import { isPaused } from './pauseSwitch';
+import { listRestoredApprovals } from './pendingToolApproval';
+import { getRunAbortSignal } from './runAbortRegistry';
+import { resolveProviderCredentials } from './run/shared';
 import { trackRun, untrackRun } from './runClients';
 
-/** Restarts in a row that never completed a turn before a goal is left for the person: whatever stops it is not chance. */
-export const MAX_RESTARTS_WITHOUT_PROGRESS = 3;
+/** Restarts in a row that never completed a turn before a run is left for the person: whatever stops it is not chance. */
+export const MAX_RESTARTS_WITHOUT_PROGRESS = 2;
 
 const RESUME_MESSAGE =
-  'The server stopped part-way through and has started again. Carry on with the goal from where you were. Commands that were running have ended, and a file you were writing may be incomplete: check what is on disk before you go on.';
+  'The server stopped part-way through and has started again. Carry on from where you were. A command or edit that was in progress may or may not have finished, and a file you were writing may be incomplete. Check what is on disk before you run anything again.';
 
 /**
- * Starts the goals a stopped server left unfinished. Each runs again in its own conversation, with no page needed; the
- * page finds the new run through the goal's record. Returns the sessions it started.
+ * Starts the Code-mode runs a stopped server left unfinished: goals, and ordinary runs. Each runs again in its own
+ * conversation, with no page needed. A run a person stopped, or one waiting on a person, is not started again. Pause all
+ * holds every restart until it is turned off. Returns the sessions it started.
  */
 export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord) => Promise<void> = runGoalAgain): Promise<string[]> {
+  if (isPaused()) return [];
   const started: string[] = [];
   for (const goal of await listGoals()) {
     if (goal.status !== 'active' || goal.updatedAt >= startedBefore) continue;
-    const next = await updateGoal(goal.sessionId, (record) => {
+    // A run this process is still driving was not cut off; that happens when the switch is turned off after a pause.
+    if (goal.runId && isRunLive(goal.runId)) continue;
+    // A run that stopped while a tool waited for an approval is waiting on the person, not on the server.
+    const waitingOnApproval = Boolean(goal.runId) && listRestoredApprovals().some((call) => call.runId === goal.runId);
+    const next = await updateOwnRecord(goal, (record) => {
       // The last mark is the last time it was known to be working; the time the server was down is not counted.
       closeRunTime(record, record.updatedAt);
-      record.restartsWithoutProgress += 1;
       if (goalTimeLeft(record) <= 0) {
         record.status = 'out_of_time';
-        record.note = 'The time you allowed is used up. What was done is kept; set the goal again to go on.';
-      } else if (record.restartsWithoutProgress > MAX_RESTARTS_WITHOUT_PROGRESS) {
+        record.note = record.kind === 'run'
+          ? 'This run used up its working time, so it was not started again.'
+          : 'The time you allowed is used up. What was done is kept; set the goal again to go on.';
+      } else if (waitingOnApproval) {
         record.status = 'waiting';
-        record.note = `The server stopped ${record.restartsWithoutProgress} times in a row before the run got anywhere, so it was not started again. Send a message to go on.`;
+        record.note = 'The server stopped while a tool was waiting for your approval. Answer it to go on.';
+      } else {
+        record.restartsWithoutProgress += 1;
+        if (record.restartsWithoutProgress > MAX_RESTARTS_WITHOUT_PROGRESS) {
+          record.status = 'waiting';
+          record.note = `The server stopped ${record.restartsWithoutProgress} times in a row before the run got anywhere, so it was not started again. Send a message to go on.`;
+        }
       }
     });
     if (next?.status !== 'active') continue;
+    // The key is never saved with the request, so a run that was given one with its request cannot go on without the person.
+    if (!(await canRunWithoutKey(next))) {
+      await updateOwnRecord(next, (record) => {
+        record.status = 'waiting';
+        record.note = 'The server stopped, and this run needs its API key again. The key was given only with the request and is not kept, so start it again from the page to go on.';
+      }).catch(() => undefined);
+      continue;
+    }
     started.push(goal.sessionId);
     void run(next).catch((error: unknown) => {
       console.error('[goal] could not start again', error instanceof Error ? error.message : error);
-      void updateGoal(goal.sessionId, (record) => {
+      void updateOwnRecord(next, (record) => {
         if (record.status !== 'active') return;
         record.status = 'waiting';
         record.note = 'The run could not be started again after the server stopped. Send a message to go on.';
@@ -43,7 +69,22 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord)
   return started;
 }
 
+function isRunLive(runId: string): boolean {
+  const signal = getRunAbortSignal(runId);
+  return signal !== undefined && !signal.aborted;
+}
+
+/** Whether a run can reach its model without a key from the request: a server key, or a provider that needs none. */
+async function canRunWithoutKey(goal: GoalRecord): Promise<boolean> {
+  if (goal.request.providerId === 'local') return true;
+  const credentials = await resolveProviderCredentials(goal.projectRoot, { providerId: goal.request.providerId, apiKey: '', endpoint: goal.request.endpoint });
+  return Boolean(credentials.apiKey);
+}
+
 async function runGoalAgain(goal: GoalRecord): Promise<void> {
+  // Background jobs the restart lost are said to the model once, with the output they had written before it.
+  const lost = takeLostJobsReport();
+  const message = lost ? `${RESUME_MESSAGE}\n\n${lost}` : RESUME_MESSAGE;
   let runId: string | null = null;
   let refused: string | null = null;
   const emit = (event: AgentSSEEvent) => {
@@ -54,7 +95,7 @@ async function runGoalAgain(goal: GoalRecord): Promise<void> {
   };
   try {
     await new AgentRuntime().run(
-      { ...goal.request, goal: undefined, apiKey: '', messages: [...goal.request.messages, { role: 'user', content: RESUME_MESSAGE }] },
+      { ...goal.request, goal: undefined, apiKey: '', messages: [...goal.request.messages, { role: 'user', content: message }] },
       emit,
       AbortSignal.timeout(Math.max(1_000, goalTimeLeft(goal))),
       { resumeGoal: true },

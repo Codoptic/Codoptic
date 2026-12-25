@@ -1,3 +1,4 @@
+import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import { safeReadTextFile } from '../repoMap';
 import { registerLiveRunThread } from '../liveRunThreads';
 import { planBuildList } from '../buildList';
@@ -370,7 +371,8 @@ async function runCode(
   );
   const budget = newBudget();
   const goal = options.goal;
-  if (goal) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
+  // A question nobody answers is declined after the same time for a goal and for a scheduled run, so neither hangs forever.
+  if (runIsUnattended({ goal: goal !== undefined, unattended: request.unattended })) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,
@@ -388,6 +390,7 @@ async function runCode(
     mission: missionFor(request, root, budget.max),
     requireCompletionCall: true,
     onTurn: () => holder.onTurn?.(),
+    unattendedWaitMs: unattendedWaitCeilingMs({ goal, unattended: request.unattended }),
   };
 
   // The user's and a trusted repository's custom agents. A failure to read them never stops the run.

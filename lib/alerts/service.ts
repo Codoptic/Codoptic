@@ -113,7 +113,12 @@ function later(key: string, ms: number, action: () => Promise<void> | undefined)
   state.timers.set(key, timer);
 }
 
-const HEADLINES: Record<AlertEvent, string> = { needsYou: 'Codoptic needs you', finished: 'A Codoptic run finished', stuck: 'A Codoptic run is stuck' };
+const HEADLINES: Record<AlertEvent, string> = {
+  needsYou: 'Codoptic needs you',
+  finished: 'A Codoptic run finished',
+  stuck: 'A Codoptic run is stuck',
+  scheduleFailing: 'A scheduled Codoptic run keeps failing',
+};
 
 function headline({ event, run }: Alert): string {
   return event === 'finished' && run.state === 'failed' ? 'A Codoptic run failed' : HEADLINES[event];
@@ -180,6 +185,27 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
 }
 
 const minutes = (ms: number) => (ms < 90_000 ? 'about a minute' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3_600_000).toFixed(1)} hours`);
+
+/**
+ * Tells the person a schedule has failed several runs in a row. It goes through the same channels and settings as the other
+ * alerts (Mac, ntfy, email), and the caller sends it once per run of failures. Nothing here names a model's answer or a key.
+ */
+export async function alertScheduleFailing(detail: { projectName: string; name: string; streak: number }): Promise<void> {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const title = HEADLINES.scheduleFailing;
+  const text = redactSecretText(`${detail.projectName}: ${detail.name} failed ${detail.streak} runs in a row. Open Codoptic to see why.`).slice(0, 180);
+  const sends: Array<Promise<void>> = [];
+  if (settings.mac.enabled && settings.mac.events.scheduleFailing) {
+    for (const tab of state.tabs) tab.send({ event: 'scheduleFailing', title, text });
+    if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
+  }
+  const message: AlertMessage = { headline: title, project: detail.projectName, task: detail.name, body: `It failed ${detail.streak} runs in a row. Open Codoptic to see the last error and when it tries again.`, choices: [], urgent: false };
+  if (settings.ntfy.enabled && settings.ntfy.events.scheduleFailing) sends.push(sendNtfy(settings, secrets, ntfyMessage(message)));
+  if (settings.email.enabled && settings.email.events.scheduleFailing) sends.push(sendEmail(settings, secrets, mailMessage(message)));
+  const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
 
 async function sendAway(alert: Alert): Promise<void> {
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
