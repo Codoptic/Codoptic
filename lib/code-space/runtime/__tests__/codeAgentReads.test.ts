@@ -118,6 +118,6 @@ describe('read results in one reply and across replies', () => {
     expect(outputs[1]).toMatch(/^Changed since you read it: src\.ts/);
     expect(outputs[1]).toMatch(/\+101\texport const value100 = 9999;/);
     expect(outputs[1]).not.toContain('value150 = 150;');
-    expect(outputs[1].length).toBeLessThan(lines.join('\n').length / 4);
+    expect(outputs[1]!.length).toBeLessThan(lines.join('\n').length / 4);
   });
 });
