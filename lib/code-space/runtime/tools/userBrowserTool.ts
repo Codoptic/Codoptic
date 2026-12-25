@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
-import { assertAllowed, assertDone, changes, locate, pickDriver, readPage, readSettled, siteAllowed, siteOf, usesBrowser, type PageView } from '@/lib/browser-bridge/session';
+import { assertAllowed, assertDone, changes, locate, pickDriver, readPage, readSettled, grantOf, siteAllowed, siteOf, usesBrowser, type PageView } from '@/lib/browser-bridge/session';
 import { nameOf } from '@/lib/browser-bridge/paths';
 import { BrowserError, type BrowserDriver, type Located, type TabBrief } from '@/lib/browser-bridge/types';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
@@ -112,18 +112,18 @@ async function act(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, driver
   // What the page has there now. The person is asked about this, and it has to be the same after they answer.
   const look = async () => {
     if (action === 'press') {
-      const frames = await driver.call<Array<{ name: string; secret: boolean; search?: boolean; url: string }>>('page', { tabId, name: 'focused' }, ctx.signal);
+      const frames = await driver.call<Array<{ name: string; secret: boolean; search?: boolean; turns?: boolean; url: string }>>('page', { tabId, name: 'focused' }, ctx.signal);
       const field = frames.find((frame) => frame.name) ?? frames[0];
       if (frames.some((frame) => frame.secret)) throw new BrowserError('secret', 'A password, code or card field is selected. Only the person may use it.');
-      return { words: `Press ${key}${field?.name ? ` in the ${field.name}` : ''}`, at: null, on: siteOf(field?.url ?? ''), search: field?.search };
+      return { words: `Press ${key}${field?.name ? ` in the ${field.name}` : ''}`, at: null, on: field?.url ?? '', search: field?.search, turns: field?.turns };
     }
     const at = await locate(driver, tabId, ref, ctx.signal);
     if (at.disabled) throw new BrowserError('disabled', `${named(at)} is switched off on the page right now.`);
     if (at.file) throw new BrowserError('file', 'Choosing a file has to be done by the person.');
     if (action === 'type' && at.secret) throw new BrowserError('secret', 'That field is for a password, code or card. Only the person may fill it in: ask them to, then go on.');
     if (action === 'select' && at.dropdown === false) throw new BrowserError('notDropdown', 'That is not a plain dropdown, so select cannot be used. Click it, then click the choice you want.');
-    const on = siteOf(at.url);
-    if (action === 'click') return { words: `Click ${named(at)}`, at, on, search: at.search };
+    const on = at.url;
+    if (action === 'click') return { words: `Click ${named(at)}${at.leads ? `\nIt leads to: ${at.leads}` : ''}`, at, on, search: at.search };
     if (action === 'select') return { words: `Choose "${text}" in ${named(at)}`, at, on, search: at.search };
     return { words: `Type into ${named(at)}${input.enter ? ', then press Enter' : ''}:\n${text}`, at, on, search: at.search };
   };
@@ -131,15 +131,19 @@ async function act(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, driver
   if (asked.at?.covered) return { content: `Something is in front of it. Deal with that first (it may be a notice or a dialog).\n${fromPage(`${named(asked.at)} is behind: ${asked.at.covered}`)}`, isError: true, recoverable: true };
 
   // On a site allowed for this run, only a step with consequences asks. A frame of another site was not allowed with it.
-  const free = siteAllowed(ctx.runId, site) && asked.on === site
-    && !(await isBigStep({ action, key, enter: Boolean(input.enter), submits: asked.at?.submits, search: asked.search, words: asked.words, site, page: before.tab.title, runId: ctx.runId }, ctx));
-  const parked = free ? null : await host.parkApproval({ ...call, input: { command: `${asked.words}\n\nOn ${site} (${before.tab.title || 'no title'}), in ${nameOf(driver.browser)}` } }, ctx, 'user_browser', `The agent wants to do this on ${site}, signed in as you.`, { everyTime: true, ...(siteAllowed(ctx.runId, site) || asked.on !== site ? {} : { site }) });
+  const grant = grantOf(driver.browser, before.tab.url);
+  const allowed = siteAllowed(ctx.runId, grant);
+  const sameSite = grantOf(driver.browser, asked.on) === grant;
+  const free = allowed && sameSite
+    && !(await isBigStep({ action, key, enter: Boolean(input.enter), submits: asked.at?.submits, search: asked.search, turns: asked.turns, leads: asked.at?.leads, ref, words: asked.words, site, page: before.tab.title, runId: ctx.runId }, ctx));
+  const parked = free ? null : await host.parkApproval({ ...call, input: { command: `${asked.words}\n\nOn ${site} (${before.tab.title || 'no title'}), in ${nameOf(driver.browser)}` } }, ctx, 'user_browser', `The agent wants to do this on ${site}, signed in as you.`, { everyTime: true, ...(allowed || !sameSite ? {} : { site, grant }) });
   if (parked) return parked;
 
   // The person may have taken a while, and a page can change under them: only what they saw is done.
   const now = await look();
   const where = await driver.call<TabBrief & { closed?: boolean }>('after', { tabId }, ctx.signal);
-  if (now.words !== asked.words || now.at?.covered || siteOf(where.url) !== site) return { content: 'The page changed while the person was deciding, so nothing was done. Read it again.', isError: true, recoverable: true };
+  const facts = (seen: typeof asked) => JSON.stringify([seen.words, seen.on, seen.search, seen.turns, seen.at?.submits, seen.at?.leads, seen.at?.dropdown]);
+  if (facts(now) !== facts(asked) || now.at?.covered || grantOf(driver.browser, where.url) !== grant) return { content: 'The page changed in the meantime, so nothing was done. Read it again.', isError: true, recoverable: true };
 
   const tabsBefore = action === 'click' || action === 'press' ? (await driver.call<TabBrief[]>('tabs', {}, ctx.signal)).map((tab) => tab.tabId) : null;
   await perform(driver, tabId, action, ref, text, key, Boolean(input.enter), now.at, ctx.signal);
@@ -158,11 +162,11 @@ async function perform(driver: BrowserDriver, tabId: number, action: string, ref
   const page = async (name: string, args: unknown[] = [], on: string | undefined = ref) => assertDone(await driver.call('page', { tabId, name, args, ...(on ? { ref: on } : {}) }, signal));
   if (action === 'select') return page('choose', [text]);
   if (action === 'press') return driver.realInput ? void (await driver.call('key', { tabId, key }, signal)) : page('press', [key], '');
-  if (action === 'click') return driver.realInput && at?.placed ? assertDone(await driver.call('pointer', { tabId, ref, x: at.x, y: at.y }, signal)) : page('click');
+  if (action === 'click') return driver.realInput && at?.placed ? assertDone(await driver.call('pointer', { tabId, ref, x: at.x, y: at.y, submits: at.submits, leads: at.leads }, signal)) : page('click');
   if (driver.realInput && at?.placed) {
     await page('focus');
     // Selected text is replaced; with nothing to type, it is deleted.
-    if (text) await driver.call('text', { tabId, text }, signal);
+    if (text) assertDone(await driver.call('text', { tabId, text, ref }, signal));
     else await driver.call('key', { tabId, key: 'Delete' }, signal);
   } else await page('setText', [text]);
   if (!enter) return;

@@ -23,6 +23,8 @@ const collect = async (thinking?: 'off', signal?: AbortSignal) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv('FREE_ROUTER_API_KEY', '');
+  // Thinking is off from the start unless a person turns it on; this is what guards them then.
+  vi.stubEnv('NEMOTRON_THINKING', 'on');
   sent = [];
 });
 afterEach(() => {
@@ -47,6 +49,25 @@ describe('a model that thinks out of sight for too long', () => {
     expect(sent.map((body) => [body.model, body.reasoning_effort])).toEqual([[MODEL, undefined], [MODEL, 'minimal']]);
     expect(events.find((event) => event.type === 'attempt')).toMatchObject({ attempt: { outcome: 'stalled', thinkingOff: true } });
     expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'done' } });
+  });
+
+  it('does not think at all unless the person turned it on', async () => {
+    vi.stubEnv('NEMOTRON_THINKING', '');
+    stub(async () => answer());
+    await collect();
+    expect(sent.map((body) => body.reasoning_effort)).toEqual(['minimal']);
+  });
+
+  it('is asked again without the switch when the gateway refuses it, streamed or not', async () => {
+    vi.stubEnv('NEMOTRON_THINKING', '');
+    const refusal = async () => new Response(JSON.stringify({ error: { message: 'The selected model does not support one or more requested capabilities', code: 'unsupported_capability' } }), { status: 400 });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return sent.length === 1 ? refusal() : new Response(JSON.stringify({ choices: [{ message: { content: 'done' }, finish_reason: 'stop' }] }), { status: 200 });
+    }));
+    const turn = await new FreeRouterProvider({ apiKey: 'k1' }).chatWithTools({ model: MODEL, messages: [{ role: 'user', content: 'hi' }], tools: [] });
+    expect(turn.text).toBe('done');
+    expect(sent.map((body) => body.reasoning_effort)).toEqual(['minimal', undefined]);
   });
 
   it('is left alone when thinking is already off', async () => {

@@ -48,6 +48,8 @@ export interface CompatProviderOptions {
    * off. Only for models with a thinking switch. Default: no such limit.
    */
   silentThinkingMs?: number;
+  /** Models with a thinking switch are asked with it off from the first request. */
+  thinkingOffFirst?: boolean;
   /**
    * Floor for max_tokens. Reasoning models (Nemotron, DeepSeek, gpt-oss behind
    * FreeRouter) spend output budget on hidden reasoning and return an empty answer with
@@ -235,9 +237,17 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
-    return this.onLadder(params.model, async (model, last) =>
-      parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last)) as Parameters<typeof parseOpenAIToolResponse>[0]),
-    params.messages);
+    return this.onLadder(params.model, async (model, last) => {
+      const send = async () =>
+        parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last)) as Parameters<typeof parseOpenAIToolResponse>[0]);
+      try {
+        return await send();
+      } catch (err) {
+        if (!this.thinkingOffFields(params, model) || !isThinkingSwitchRefusal(err)) throw err;
+        this.pool.noteThinkingSwitchRefused(model);
+        return send();
+      }
+    }, params.messages);
   }
 
   async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
@@ -362,14 +372,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   private thinkingOffFields(params: ChatWithToolsParams, model = params.model): Record<string, unknown> | undefined {
-    if (params.thinking !== 'off' || this.pool.refusedThinkingSwitch(model)) return undefined;
+    if ((params.thinking !== 'off' && !this.options.thinkingOffFirst) || this.pool.refusedThinkingSwitch(model)) return undefined;
     return this.thinkingSwitch(model);
   }
 
   /** Aborts a request whose model may be thinking out of sight once it has been silent too long. `heard` ends the watch. */
   private watchSilence(params: ChatWithToolsParams): { signal: AbortSignal | undefined; heard: () => void; fired: () => boolean } {
     const limit = this.options.silentThinkingMs;
-    const canSwitch = params.thinking !== 'off' && !this.pool.refusedThinkingSwitch(params.model) && this.thinkingSwitch(params.model);
+    const canSwitch = params.thinking !== 'off' && !this.options.thinkingOffFirst && !this.pool.refusedThinkingSwitch(params.model) && this.thinkingSwitch(params.model);
     if (!limit || !canSwitch) return { signal: params.signal, heard: () => {}, fired: () => false };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), limit);

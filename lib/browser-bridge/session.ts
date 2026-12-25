@@ -10,7 +10,7 @@ import { processShared } from '@/lib/processShared';
 /** Runs that have used a browser and are still going. The last one to end takes the browser's "being controlled" bar away. */
 const users = processShared('browserBridge.users', () => new Set<string>());
 export const usesBrowser = (runId: string) => void users.add(runId);
-/** Sites the person let a run click and type on without asking each time. Gone when the run ends. */
+/** Sites the person let a run click and type on without asking each time, each in one browser. Gone when the run ends. */
 const allowedSites = processShared('browserBridge.allowedSites', () => new Map<string, Set<string>>());
 export const allowSite = (runId: string, site: string) => void allowedSites.set(runId, (allowedSites.get(runId) ?? new Set()).add(site));
 export const siteAllowed = (runId: string, site: string): boolean => allowedSites.get(runId)?.has(site) ?? false;
@@ -50,6 +50,15 @@ export const siteOf = (url: string) => {
     return new URL(url).host;
   } catch {
     return url;
+  }
+};
+
+/** What "allow this site" covers: this address, http or https, in this browser. */
+export const grantOf = (browser: string, url: string) => {
+  try {
+    return `${browser} ${new URL(url).origin}`;
+  } catch {
+    return `${browser} ${url}`;
   }
 };
 
@@ -102,6 +111,8 @@ const REASONS: Record<string, string> = {
   hidden: 'That control is hidden now. Something has to be opened first.',
   secret: 'That field is for a password, code or card. Only the person may fill it in: ask them to, then go on.',
   covered: 'Something else moved in front of it, so nothing was clicked. Read the page again.',
+  changed: 'What it does changed just before the click, so nothing was clicked. Read the page again.',
+  moved: 'The page moved the cursor to another field, so nothing was typed. Read the page again.',
   noFocus: 'That does not take text itself. Click it first, then read the page and type into the field that has focus.',
   notDropdown: 'That is not a dropdown. Click it, then read the page to see its choices.',
 };

@@ -100,6 +100,12 @@ async function onSignal(signal: RunSignal): Promise<void> {
   state.latest.set(run.runId, run.state);
   if (state.latest.size > 500) state.latest.delete(state.latest.keys().next().value as string);
   if (!toolCallId && signal.before === 'waiting' && run.state !== 'waiting') await settleAlerts(run.runId);
+  if (run.endedAt || ['done', 'failed', 'stopped', 'interrupted'].includes(run.state)) {
+    // An ended run can no longer be stopped or steered from an earlier message.
+    dropReplyCodes((target) => target.kind === 'run' && target.runId === run.runId);
+    clearTimeout(state.timers.get(`long:${run.runId}`));
+    state.timers.delete(`long:${run.runId}`);
+  }
   const settings = await readAlertSettings();
   // Said once per run, so a long one can be stopped or steered from the phone while nothing is wrong with it.
   if (run.state === 'working' && !run.comparisonId && !state.timers.has(`long:${run.runId}`) && Date.now() - run.startedAt < LONG_RUN_MS)
@@ -171,10 +177,11 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
       message: {
         ...base,
         headline: 'May the agent do this?',
-        body: call.name === 'user_browser' ? 'It wants to do this in your browser, signed in as you.' : call.name === 'computer' ? 'It wants to do this on your Mac.' : `It wants to use ${call.name.replace(/_/g, ' ')}.`,
+        body: call.name === 'user_browser' ? 'It wants to do this in your browser, signed in as you.' : call.setup ? 'This has to be set up once at your Mac: open the conversation in Codoptic there.' : call.name === 'computer' ? 'It wants to do this on your Mac.' : `It wants to use ${call.name.replace(/_/g, ' ')}.`,
         detail: command,
         choices: [
-          { label: 'Approve once', say: 'APPROVE', tone: 'go' },
+          // A permission of macOS can only be given at the Mac.
+          ...(call.setup ? [] : [{ label: 'Approve once', say: 'APPROVE', tone: 'go' as const }]),
           { label: 'Decline', say: 'DECLINE', tone: 'stop' },
           { label: 'Stop the run', say: 'STOP', tone: 'stop' },
         ],

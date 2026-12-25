@@ -45,6 +45,8 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
       minOutputTokens: 2048,
       modelLadder: (model) => nimModelLadder(model),
       perKeyModelAccess: true,
+      // As through FreeRouter, where it was measured.
+      thinkingOffFirst: process.env.NEMOTRON_THINKING !== 'on',
     });
   }
 

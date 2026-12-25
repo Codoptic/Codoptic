@@ -67,6 +67,9 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       // create_files took 112 s (measured 2026-12-22), so a long write waits up to 8 minutes while keepalives flow.
       streamKeepaliveTimeoutMs: 480_000,
       // Healthy first replies take 5 to 15 s. File text never travels inside a tool call here, so two silent minutes are thinking.
+      // Nemotron Super VL with its thinking on: no first word in 180 s on a module it wrote in 26 s without, passing 13 to 14 of
+      // 15 hidden tests (26 Dec 2026). Four of four long runs lost their first two minutes finding that out.
+      thinkingOffFirst: process.env.NEMOTRON_THINKING !== 'on',
       silentThinkingMs: 120_000,
       minOutputTokens: 1024,
       modelLadder: (model, pictures) => freeRouterModelLadder(model, process.env, pictures),

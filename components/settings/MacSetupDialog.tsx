@@ -19,21 +19,29 @@ async function send(body?: Record<string, unknown>): Promise<MacControlView> {
 }
 
 /**
- * The set-up for Mac apps, shown the first time they are needed. Each step opens its page of System Settings by itself and
- * ticks itself off once macOS says yes. `need` is what the agent is waiting for; the other permission can be skipped.
+ * The set-up for Mac apps, shown the first time they are needed. Without `need` it goes through both permissions, and with it
+ * only that one: a page of System Settings opens by itself only for what was asked for.
  */
-export function MacSetupDialog({ need = 'accessibility', onDone, onClose }: { need?: Permission; onDone: () => void; onClose: () => void }) {
+export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; onDone: () => void; onClose: () => void }) {
   const [view, setView] = useState<MacControlView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const opened = useRef(new Set<Permission>());
+  const failures = useRef(0);
+  const latest = useRef(0);
 
   const act = useCallback(async (body?: Record<string, unknown>) => {
     if (body) setBusy(true);
+    const mine = (latest.current += 1);
     try {
-      setView(await send(body));
+      const next = await send(body);
+      // An older look that answers late must not undo a newer one.
+      if (mine !== latest.current) return;
+      failures.current = 0;
+      setView(next);
       setError(null);
     } catch (failure) {
+      if (body) failures.current += 1;
       if (body) setError((failure as Error).message);
     } finally {
       if (body) setBusy(false);
@@ -48,7 +56,8 @@ export function MacSetupDialog({ need = 'accessibility', onDone, onClose }: { ne
     void act({ do: 'on' });
   }, [act]);
 
-  const step = view?.running ? STEPS.find((item) => !view[item.what]) : undefined;
+  const steps = STEPS.filter((item) => !need || item.what === need);
+  const step = view?.running ? steps.find((item) => !view[item.what]) : undefined;
   const finished = Boolean(view?.running && !step);
   // Each settings page is opened once by itself; the button opens it again.
   useEffect(() => {
@@ -59,15 +68,15 @@ export function MacSetupDialog({ need = 'accessibility', onDone, onClose }: { ne
   useEffect(() => {
     if (finished || busy) return;
     // macOS can quit the helper when a permission changes, so one that is gone is started again.
-    const timer = setInterval(() => void act(view?.on && !view.running ? { do: 'on' } : undefined), 1_500);
+    const timer = setInterval(() => void act(view?.on && !view.running && failures.current < 3 ? { do: 'on' } : undefined), 1_500);
     return () => clearInterval(timer);
   }, [finished, busy, view, act]);
 
-  const enough = Boolean(view?.[need]);
+  const enough = Boolean(view?.[need ?? 'accessibility']);
   return (
     <Dialog
       title="Set up Mac apps"
-      description="Two switches in System Settings. Codoptic opens each page for you."
+      description={need ? 'One switch in System Settings. Codoptic opens the page for you.' : 'Two switches in System Settings. Codoptic opens each page for you.'}
       onClose={onClose}
       width={520}
       actions={
@@ -77,10 +86,10 @@ export function MacSetupDialog({ need = 'accessibility', onDone, onClose }: { ne
       }
     >
       <ol className="grid gap-4" aria-live="polite">
-        {STEPS.map((item) => {
+        {steps.map((item) => {
           const done = Boolean(view?.[item.what]);
           const now = step?.what === item.what;
-          const Icon = done ? Check : now || (!view && item.what === 'accessibility') ? LoaderCircle : Circle;
+          const Icon = done ? Check : now || (!view && item === steps[0]) ? LoaderCircle : Circle;
           return (
             <li key={item.what} aria-current={now ? 'step' : undefined} className="flex gap-3">
               <Icon size={18} aria-hidden className={`mt-0.5 shrink-0 ${done ? 'text-accent-cool' : now ? 'animate-spin text-accent motion-reduce:animate-none' : 'text-ink-500'}`} />
@@ -89,7 +98,7 @@ export function MacSetupDialog({ need = 'accessibility', onDone, onClose }: { ne
                 <p className="text-[13px] leading-5 text-ink-400">{item.why}</p>
                 {now && (
                   <div className="mt-2 grid gap-2">
-                    <p className="text-[13px] leading-5 text-ink-200">In System Settings, under {item.page}, turn on <strong>Codoptic Helper</strong>. This step then ticks itself.</p>
+                    <p className="text-[13px] leading-5 text-ink-200">In System Settings, under {item.page}, turn on <strong>Codoptic Helper</strong>. {item.what === 'screen' ? 'Then press I turned it on: the helper has to start again to notice.' : 'This step then ticks itself.'}</p>
                     <div className="-ml-3.5 flex flex-wrap gap-2">
                       <Button icon={ExternalLink} tone="go" disabled={busy} onClick={() => void act({ do: 'allow', what: item.what })}>Open System Settings again</Button>
                       {item.what === 'screen' && <Button icon={RotateCcw} tone="go" disabled={busy} onClick={() => void act({ do: 'restart' })}>I turned it on</Button>}

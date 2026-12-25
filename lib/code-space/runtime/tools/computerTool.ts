@@ -125,14 +125,20 @@ async function setUp(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, need
   };
   if (process.platform !== 'darwin' || (await ready())) return null;
   if (ctx.permissionMode === 'ask' || ctx.permissionMode === 'plan') return null;
+  const missing: ToolExecutionResult = { content: need === 'screen' ? 'macOS still does not allow pictures of windows. Use read instead, which works without it.' : 'Mac apps are still not set up, so nothing was done. Go on without them, or tell the person what you needed.', isError: true, recoverable: true, refused: 'mode' };
+  // Asked once in a run: an answer that left it unfinished is an answer.
+  if (setUpAsked.get(ctx)?.has(need)) return missing;
   const parked = await host.parkApproval(
     { ...call, input: { command: need === 'screen' ? 'Take pictures of the windows of apps you allow' : 'Use apps on this Mac, each one only after you allow it' } },
     ctx, 'computer', 'macOS needs you to turn this on once. Codoptic opens the right page of System Settings.', { everyTime: true, setup: need },
   );
   if (parked) return parked;
   if (await ready()) return null;
-  return { content: need === 'screen' ? 'macOS still does not allow pictures of windows. Use read instead, which works without it.' : 'Mac apps are still not set up, so nothing was done. Go on without them, or tell the person what you needed.', isError: true, recoverable: true, refused: 'mode' };
+  setUpAsked.set(ctx, (setUpAsked.get(ctx) ?? new Set()).add(need));
+  return missing;
 }
+
+const setUpAsked = new WeakMap<CodeAgentContext, Set<string>>();
 
 /** Each run's last look at each app, to say what an action changed. */
 const lastRead = new WeakMap<CodeAgentContext, Map<string, string[]>>();

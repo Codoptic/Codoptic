@@ -157,7 +157,7 @@ describe('thinking off for a reply that only carries content', () => {
     };
     await expect(run('off')).resolves.toBe('part');
     expect(bodies.map((body) => [body.model, body.reasoning_effort])).toEqual([[FREE_ROUTER_STEADY_MODEL, 'minimal'], [FREE_ROUTER_STEADY_MODEL, undefined]]);
-    // Not sent again to a model that refused it; a normal turn never carries it.
+    // Not sent again to a model that refused it; nor to any later turn.
     refuse = false;
     await run('off');
     await run();

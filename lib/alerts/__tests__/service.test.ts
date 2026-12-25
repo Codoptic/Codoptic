@@ -245,7 +245,8 @@ describe('sending', () => {
   });
 
   it('says once that a run is still going after half an hour, with a way to stop it, and nothing when it ended before', async () => {
-    await saveAlertSettings(on);
+    expect(on.email.events.stillGoing).toBe(false);
+    await saveAlertSettings({ ...on, email: { ...on.email, events: { ...on.email.events, stillGoing: true } } });
     startAlerts();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const now = Date.now();

@@ -18,6 +18,6 @@ export interface ToolHost {
     name: string,
     reason: string,
     /** `everyTime`: asked for each call, whatever was allowed before; the answer covers this one only. */
-    options?: { everyTime?: boolean; /** The website "allow for this run" would cover. */ site?: string; /** The macOS permission to set up first. */ setup?: 'accessibility' | 'screen' },
+    options?: { everyTime?: boolean; /** The website "allow for this run" would cover. */ site?: string; /** What that covers exactly: one browser and address. */ grant?: string; /** The macOS permission to set up first. */ setup?: 'accessibility' | 'screen' },
   ): Promise<ToolExecutionResult | null>;
 }

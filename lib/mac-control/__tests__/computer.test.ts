@@ -104,6 +104,10 @@ describe.runIf(process.platform === 'darwin')('the agent in other Mac apps', () 
     const unready = await answered({ action: 'read', app: 'Notes' }, 'approved');
     expect(asks()[0]!.payload).toMatchObject({ setup: 'accessibility' });
     expect(unready.content).toContain('still not set up');
+    // An answer that left it unfinished stands for the run; another run may ask again.
+    expect((await use({ action: 'read', app: 'Notes' })).content).toContain('still not set up');
+    expect(asks()).toHaveLength(1);
+    ctx = make({ runId: 'r2' });
     const before = asks().length;
     const result = use({ action: 'read', app: 'Notes' });
     await vi.waitFor(() => expect(asks()).toHaveLength(before + 1));

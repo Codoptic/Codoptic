@@ -478,6 +478,7 @@ final class DragIcon: NSImageView, NSDraggingSource {
     image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
     imageScaling = .scaleProportionallyUpOrDown
     toolTip = "Drag into the list"
+    setAccessibilityLabel("Codoptic Helper. Drag into the list, or turn it on there.")
   }
   required init?(coder: NSCoder) { nil }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -501,8 +502,8 @@ func handle(_ method: String, _ p: [String: Any]) async throws -> Any {
   case "allow":
     let screen = p["what"] as? String == "screen"
     // macOS lists an app under a permission only once it has asked for it. Then the very page is opened, so nothing has to be looked for.
-    if screen { CGRequestScreenCaptureAccess() } else { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
     await MainActor.run {
+      if screen { CGRequestScreenCaptureAccess() } else { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
       if let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + (screen ? "Privacy_ScreenCapture" : "Privacy_Accessibility")) { NSWorkspace.shared.open(page) }
       Guide.shared.show(screen ? "Screen & System Audio Recording" : "Accessibility") { screen ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted() }
     }

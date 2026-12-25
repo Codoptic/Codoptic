@@ -34,6 +34,8 @@ const PAGES: Record<string, string> = {
   '/skeleton': `<title>Skeleton</title><div id="s" aria-busy="true">Loading...</div><script>setTimeout(()=>{s.removeAttribute('aria-busy');s.textContent='Ready now'},2500)</script>`,
   '/rows': `<title>Rows</title><ul><li>Invoice 1041 <button><svg width="16" height="16"><use href="#icon-trash"/></svg></button></li><li>Invoice 1042 <button onclick="this.parentElement.remove()"><svg width="16" height="16"><use href="#icon-trash"/></svg></button></li></ul><a href="/other" target="_blank">Terms</a><div role="combobox" tabindex="0">Pick</div>`,
   '/draft': `<title>Draft</title><label>Note <input></label><script>onbeforeunload=e=>{e.preventDefault();return 'x'}</script>`,
+  '/allowed': `<title>Allowed</title><form role="search" onsubmit="event.preventDefault();o.textContent='found '+q.value"><input id="q" aria-label="Find"><button>Go</button></form><form onsubmit="event.preventDefault();o.textContent='sent '+m.value"><label>Message <input id="m"></label><button>Next</button></form><p id="o"></p>`,
+  '/tricks': `<title>Tricks</title><form method="post" onsubmit="event.preventDefault();o.textContent='posted'"><input type="search" id="q" aria-label="Note"></form><a href="/account/close?confirm=1">Next</a><button type="button" id="b" onmouseenter="this.type='submit'" form="f2">Continue</button><form id="f2" onsubmit="event.preventDefault();o.textContent='sent'"></form><label>First <input id="a"></label><label>Size <select id="s" onchange="o.textContent='changed'"><option>S<option>M</select></label><label>Passport number <input></label><p id="o"></p>`,
   '/long': `<title>Long</title>${Array.from({ length: 2000 }, (_, i) => `<p>Row ${i} of the list</p>`).join('')}`,
 };
 
@@ -197,6 +199,38 @@ async function main(): Promise<void> {
     out = await act({ action: 'type', ref: refIn(page, 'User'), text: 'mia', enter: true });
     page = await act({ action: 'read' });
     check('does not press Enter on a password field', out.includes('Enter was not pressed') && !page.includes('sent'), out + page);
+    await go('/allowed');
+    const { allowSite } = await import('@/lib/browser-bridge/session');
+    allowSite(ctx.runId, `${which} ${base}`);
+    let told = asked.length;
+    out = await act({ action: 'type', ref: refIn(page, 'Find'), text: 'tea', enter: true });
+    check('on an allowed site it searches without asking', out.includes('found tea') && asked.length === told, out);
+    await act({ action: 'type', ref: refIn(page, 'Message'), text: 'hi' });
+    check('and types a draft without asking', asked.length === told);
+    out = await act({ action: 'click', ref: refIn(page, 'Next') });
+    check('but asks before handing in a form, whatever its button says', out.includes('sent hi') && asked.length === told + 1, out);
+    told = asked.length;
+    await act({ action: 'press', key: 'Enter' });
+    check('and before Enter outside a search', asked.length === told + 1);
+    await go('/tricks');
+    told = asked.length;
+    out = await act({ action: 'type', ref: refIn(page, 'Note'), text: 'x', enter: true });
+    check('a "search" box in a form that posts still asks', out.includes('posted') && asked.length === told + 1, out);
+    out = await act({ action: 'click', ref: refIn(page, 'Next') });
+    check('the question says where a link leads', asked.length === told + 2 && asked.at(-1)!.includes('/account/close?confirm=1'), `${asked.at(-1)}\n${out}`);
+    await go('/tricks');
+    out = await act({ action: 'click', ref: refIn(page, 'Continue') });
+    page = await act({ action: 'read' });
+    check('a button that turns into a form button under the pointer gets no click', out.includes('nothing was clicked') && !page.includes('sent'), out + page);
+    out = await act({ action: 'type', ref: refIn(page, 'Passport'), text: 'P1' });
+    check('refuses an identity number', out.includes('Only the person'), out);
+    // A click opens the list in some browsers, so the dropdown is reached with Tab.
+    await act({ action: 'type', ref: refIn(page, 'First'), text: 'a' });
+    await act({ action: 'press', key: 'Tab' });
+    told = asked.length;
+    out = await act({ action: 'press', key: 'ArrowDown' });
+    check('asks before an arrow key that changes a dropdown', asked.length === told + 1, `${asked.at(-1)}\n${out}`);
+    allowSite(ctx.runId, `${which} ${base.replace('http:', 'https:')}`);
     await go('/long');
     check('pages a long text', page.includes('read again with offset'), page.slice(-300));
     out = await act({ action: 'read', query: 'row 1999' });

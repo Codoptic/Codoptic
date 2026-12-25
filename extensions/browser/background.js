@@ -168,7 +168,7 @@ const methods = {
     if (!frame?.result) throw fail('failed', 'The page did not answer.');
     return frame.result;
   },
-  async pointer({ tabId, ref, x, y }) {
+  async pointer({ tabId, ref, x, y, submits, leads }) {
     await mine(tabId);
     await attach(tabId);
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
@@ -176,14 +176,18 @@ const methods = {
     const now = await methods.page({ tabId, name: 'locate', ref });
     if (now.error) return { error: now.error };
     if (now.covered) return { error: 'covered' };
+    if ((submits !== undefined && now.submits !== submits) || (leads !== undefined && now.leads !== leads)) return { error: 'changed' };
     const at = { x: now.x, y: now.y, button: 'left', clickCount: 1 };
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
     return { ok: true };
   },
-  async text({ tabId, text }) {
+  async text({ tabId, text, ref }) {
     await mine(tabId);
     await attach(tabId);
+    // The page may have moved the cursor since the field was selected.
+    const ready = ref === undefined ? {} : await methods.page({ tabId, name: 'holds', ref });
+    if (ready.error) return { error: ready.error };
     await cdp(tabId, 'Input.insertText', { text });
     return { ok: true };
   },

@@ -596,6 +596,8 @@ export class AgentRuntime implements RuntimeHost {
       // A model that cannot be reached at all is said so structurally, so a scheduled run can wait and try again.
       await emit({ type: 'agent_error', message: display, recoverable: true, ...(isOutage(error) ? { refusal: 'model_unreachable' as const } : {}) });
     } finally {
+      // What the person allowed for this run ends first, whatever goes wrong below.
+      browserRunEnded(runId);
       // A run that ends mid-phase (Stop, an error, a crash) must not leave the coworking view on 'executing' or
       // 'validating' forever (audit CL-5). Terminal phases are left alone.
       const coworkingRun = await this.coworking.get(runId).catch(() => null);
@@ -615,7 +617,6 @@ export class AgentRuntime implements RuntimeHost {
       clearSteerQueue(runId);
       disposeRunPtySessions(runId);
       clearSessionApprovals(runId);
-      browserRunEnded(runId);
       await recorder.close(combinedSignal?.aborted === true);
     }
   }

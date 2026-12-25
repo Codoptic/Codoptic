@@ -5,7 +5,15 @@ import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
 export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted';
 
-export interface Approval { id: string; tool: string; input: string }
+export interface Approval {
+  id: string;
+  tool: string;
+  input: string;
+  /** What "for this run" would cover: this website, this exact action, or nothing. */
+  forRun: 'site' | 'action' | 'no';
+  /** macOS has to be set up first, from the conversation in Code. */
+  atMac: boolean;
+}
 
 export interface BoardRun {
   runId: string;

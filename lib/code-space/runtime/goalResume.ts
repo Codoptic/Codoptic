@@ -3,7 +3,7 @@ import { AgentRuntime } from './agentRuntime';
 import { takeLostJobsReport } from './backgroundJobs';
 import { closeRunTime, goalTimeLeft, listGoals, updateOwnRecord, type GoalRecord } from './goalStore';
 import { isPaused } from './pauseSwitch';
-import { listRestoredApprovals, type ParkedToolCall } from './pendingToolApproval';
+import { takeRestoredApprovals, type ParkedToolCall } from './pendingToolApproval';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { resolveProviderCredentials } from './run/shared';
 import { savedProposals } from './savedProposals';
@@ -29,7 +29,7 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
     if (goal.status !== 'active' || goal.updatedAt >= startedBefore) continue;
     // A run this process is still driving was not cut off; that happens when the switch is turned off after a pause.
     if (goal.runId && isRunLive(goal.runId)) continue;
-    const unanswered = goal.runId ? listRestoredApprovals().filter((call) => call.runId === goal.runId) : [];
+    const unanswered = goal.runId ? takeRestoredApprovals(goal.runId) : [];
     const next = await updateOwnRecord(goal, (record) => {
       // The last mark is the last time it was known to be working; the time the server was down is not counted.
       closeRunTime(record, record.updatedAt);

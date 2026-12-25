@@ -15,7 +15,7 @@ export function MacControlSettings() {
   const [view, setView] = useState<MacControlView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [settingUp, setSettingUp] = useState(false);
+  const [settingUp, setSettingUp] = useState<'all' | 'accessibility' | 'screen' | null>(null);
   const load = useCallback(async () => {
     const response = await fetch('/api/mac-control').catch(() => null);
     if (response?.ok) setView((await response.json()) as MacControlView);
@@ -48,9 +48,9 @@ export function MacControlSettings() {
         hint={busy && !view.on ? 'Setting up a small helper app. This takes a few seconds the first time.' : 'It asks you once for each app in a conversation: to look at it, or to use it.'}
         checked={view.on || (busy && !view.on)}
         disabled={busy}
-        onChange={(next) => (next ? setSettingUp(true) : void send({ do: 'off' }))}
+        onChange={(next) => (next ? setSettingUp('all') : void send({ do: 'off' }))}
       />
-      {settingUp && <MacSetupDialog onDone={() => { setSettingUp(false); void load(); }} onClose={() => { setSettingUp(false); void load(); }} />}
+      {settingUp && <MacSetupDialog need={settingUp === 'all' ? undefined : settingUp} onDone={() => { setSettingUp(null); void load(); }} onClose={() => { setSettingUp(null); void load(); }} />}
       {error && <p role="alert" className="text-[13px] leading-5 text-danger">{error}</p>}
       {view.on && (
         <>
@@ -66,7 +66,7 @@ export function MacControlSettings() {
                   {view[item.what] ? (
                     <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><Check size={16} aria-hidden />Allowed</span>
                   ) : (
-                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} onClick={() => setSettingUp(true)}>Set up</Button>
+                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} onClick={() => setSettingUp(item.what)}>Set up</Button>
                   )}
                 </li>
               ))}

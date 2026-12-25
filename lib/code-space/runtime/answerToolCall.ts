@@ -67,7 +67,7 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
         }
         await addAllowRule(root, parked.suggestedRule);
       }
-      if (answer.scope === 'session' && parked.site) allowSite(parked.runId, parked.site);
+      if (answer.scope === 'session' && parked.grant) allowSite(parked.runId, parked.grant);
       else if (answer.scope !== 'once') approveForSession(sessionApprovalKey(parked.name, parked.input, parked.runId));
       if (parked.name === 'propose_memory_update') {
         // The memory root comes from the server's project record, never from the call's input (audit H2).

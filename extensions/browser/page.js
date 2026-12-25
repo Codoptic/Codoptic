@@ -25,12 +25,12 @@ globalThis.__codopticPage ??= (() => {
 
   /** Passwords, one-time codes and card details. Their contents are never read, and nothing is ever typed into them. */
   const secret = (el) => {
-    if (!el || !/^(input|textarea)$/i.test(el.tagName)) return false;
+    if (!el || !(/^(input|textarea)$/i.test(el.tagName) || el.isContentEditable || /^(textbox|searchbox)$/.test(el.getAttribute?.('role') || ''))) return false;
     const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
     // Text drawn as dots is a password whatever the page calls the field.
     if (el.type === 'password' || !/^(none)?$/.test(getComputedStyle(el).webkitTextSecurity ?? '') || /(^|\s)(cc-|one-time-code|current-password|new-password)/.test(auto)) return true;
     const words = `${el.name} ${el.id} ${el.placeholder ?? ''} ${el.getAttribute('aria-label') || ''} ${[...(el.labels || [])].map((l) => l.textContent).join(' ')}`.toLowerCase();
-    return /pass(wd|word|code|phrase)|\bpwd\b|\bpsw|kennwort|passwort|mot de passe|contrase(ñ|n)a|senha|wachtwoord|密码|密碼|パスワード|비밀번호|mật khẩu|card.?(number|no\b)|\bcvv|\bcvc|(security|verification|authenticat\w+|2fa|mfa|login|sms|recovery|backup).?codes?\b|\b2fa\b|\btotp\b|secret.?(key|phrase)|seed.?phrase|private.?key|api.?key|\btoken\b|\biban\b|routing.?number|\bssn\b|one.?time.?(code|pass)|\botp\b|\bpin\b/.test(words);
+    return /pass(wd|word|code|phrase)|\bpwd\b|\bpsw|kennwort|passwort|mot de passe|contrase(ñ|n)a|senha|wachtwoord|密码|密碼|パスワード|비밀번호|mật khẩu|card.?(number|no\b)|\bcvv|\bcvc|(security|verification|authenticat\w+|2fa|mfa|login|sms|recovery|backup).?codes?\b|\b2fa\b|\btotp\b|secret.?(key|phrase)|seed.?phrase|private.?key|api.?key|\btoken\b|\biban\b|(routing|bank.?account).?(number|no\b)|passport|tax.?file|\btfn\b|medicare|driver.?s?.?licen[cs]e|\bssn\b|one.?time.?(code|pass)|\botp\b|\bpin\b/.test(words);
   };
 
   const ROLES = /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|combobox|textbox|searchbox|slider|spinbutton|treeitem)$/;
@@ -178,14 +178,30 @@ globalThis.__codopticPage ??= (() => {
     const el = refs.get(ref)?.deref();
     return el?.isConnected ? el : null;
   };
-  /** What a reference points at now, and where its middle is, after bringing it into view. */
-  /** A search box: Enter there finds things, where in any other field it may send them. */
-  const searches = (el) => Boolean(el && (el.type === 'search' || el.getAttribute?.('role') === 'searchbox' || el.closest?.('[role=search],search')));
+  /** A search box: Enter there finds things, where in any other field it may send them. A form that posts is no search. */
+  const searches = (el) => Boolean(el && el.form?.method !== 'post' && (el.type === 'search' || el.getAttribute?.('role') === 'searchbox' || el.closest?.('[role=search],search')));
+  /** Where using it leads, when the page says so: a link's address, or the form it hands in. */
+  const leads = (el) => {
+    const brief = (address) => {
+      try {
+        const to = new URL(address, document.baseURI);
+        return /^https?:$/.test(to.protocol) ? `${to.host === location.host ? '' : to.host}${to.pathname}${to.search}`.slice(0, 200) : `a ${to.protocol.slice(0, -1)} address`;
+      } catch { return ''; }
+    };
+    const link = el.closest?.('a[href]');
+    if (link) return brief(link.href);
+    const button = el.closest?.('button,input');
+    if (!button?.form || !/^(submit|image)$/.test(button.type)) return '';
+    return `${button.hasAttribute('formmethod') ? button.formMethod : button.form.method} ${brief(button.hasAttribute('formaction') ? button.formAction : button.form.getAttribute('action') || location.href)}`;
+  };
+  /** Arrow keys and Home or End change its value instead of moving about. */
+  const turns = (el) => Boolean(el && (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && /^(radio|range|number|date|time|month|week|datetime-local)$/.test(el.type)) || /^(radio|slider|spinbutton)$/.test(el.getAttribute?.('role') || '')));
   /** Pressing it hands a form in. A page's own code decides what that does, so the form's method says nothing. */
   const submits = (el) => {
     const button = el.closest?.('button,input');
     return Boolean(button?.form && /^(submit|image)$/.test(button.type) && !searches(button));
   };
+  /** What a reference points at now, and where its middle is, after bringing it into view. */
   function locate(ref) {
     const el = find(ref);
     if (!el) return { error: 'gone' };
@@ -214,7 +230,7 @@ globalThis.__codopticPage ??= (() => {
       const over = w.document.elementFromPoint(x, y);
       if (over && !within(over, frame) && !over.shadowRoot) covered ??= clean(nameOf(over) || over.tagName.toLowerCase(), 60);
     }
-    return { role: roleOf(el), name: nameOf(el), secret: secret(el), disabled: Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true', near: nearOf(el), dropdown: el.tagName === 'SELECT', file: el.type === 'file', submits: submits(el), search: searches(el), covered, x, y, placed: known };
+    return { role: roleOf(el), name: nameOf(el), secret: secret(el), disabled: Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true', near: nearOf(el), dropdown: el.tagName === 'SELECT', file: el.type === 'file', submits: submits(el), search: searches(el), leads: leads(el), covered, x, y, placed: known };
   }
 
   const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
@@ -283,8 +299,17 @@ globalThis.__codopticPage ??= (() => {
   function focused() {
     let el = document.activeElement;
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-    if (!el || el === document.body || /^(iframe|frame)$/i.test(el.tagName)) return { name: '', secret: false, search: false };
-    return { name: `${roleOf(el) || el.tagName.toLowerCase()} "${nameOf(el)}"`, secret: secret(el), search: searches(el) };
+    if (!el || el === document.body || /^(iframe|frame)$/i.test(el.tagName)) return { name: '', secret: false, search: false, turns: false };
+    return { name: `${roleOf(el) || el.tagName.toLowerCase()} "${nameOf(el)}"`, secret: secret(el), search: searches(el), turns: turns(el) };
+  }
+  /** Whether typed text would land in this field, asked in the moment before it is typed. */
+  function holds(ref) {
+    const el = find(ref);
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    if (!el || secret(el) || secret(at)) return { error: el ? 'secret' : 'gone' };
+    for (let n = at; n; n = n.parentNode ?? n.host) if (n === el) return { ok: true };
+    return { error: 'moved' };
   }
   function scroll(dy) {
     const at = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
@@ -300,7 +325,7 @@ globalThis.__codopticPage ??= (() => {
     return { ok: true, moved: 0 };
   }
 
-  const commands = { read, locate, focus, setText, choose, click, press, focused, scroll };
+  const commands = { read, locate, focus, setText, choose, click, press, focused, holds, scroll };
   return (name, ...args) => {
     // Codoptic's own page approves the agent's actions, so the agent may never read or use it.
     if (document.querySelector('meta[name="codoptic-app"]')) return { error: 'codoptic', url: location.href };

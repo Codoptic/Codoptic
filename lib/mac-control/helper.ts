@@ -41,7 +41,9 @@ export interface MacControlView {
 export async function restartHelper(): Promise<void> {
   const old = state.rpc;
   await old?.send('quit').catch(() => undefined);
-  for (let i = 0; i < 20 && state.rpc === old && old; i += 1) await new Promise((resolve) => setTimeout(resolve, 150));
+  // It finishes what it is doing first, which can be waiting for the person to let go of the mouse.
+  for (let i = 0; i < 80 && state.rpc === old && old; i += 1) await new Promise((resolve) => setTimeout(resolve, 150));
+  if (old && state.rpc === old) throw new BrowserError('busy', 'The helper is still busy. Wait a moment, then try again.');
   await helper();
 }
 

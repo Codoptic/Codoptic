@@ -83,7 +83,7 @@ describe("the agent in the person's own browser", () => {
     await vi.waitFor(() => expect(asks().length).toBeGreaterThan(count));
     page.button = 'Buy 100';
     resolveApproval(changed.id, 'approved');
-    expect((await changed.result).content).toContain('changed while the person was deciding');
+    expect((await changed.result).content).toContain('The page changed in the meantime');
     expect(acted()).toEqual([]);
   });
 

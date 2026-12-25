@@ -26,7 +26,7 @@ function run(patch: Partial<BoardRun>): BoardRun {
 
 describe('what needs the person', () => {
   it('counts a pending approval or a waiting or interrupted run as needing you, and nothing else', () => {
-    expect(needsYou(run({ approvals: [{ id: 'a', tool: 'shell', input: 'ls' }] }))).toBe(true);
+    expect(needsYou(run({ approvals: [{ id: 'a', tool: 'shell', input: 'ls', forRun: 'action', atMac: false }] }))).toBe(true);
     expect(needsYou(run({ state: 'waiting' }))).toBe(true);
     expect(needsYou(run({ state: 'interrupted' }))).toBe(true);
     expect(needsYou(run({ state: 'working' }))).toBe(false);

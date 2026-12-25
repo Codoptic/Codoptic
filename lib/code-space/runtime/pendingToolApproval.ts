@@ -24,8 +24,12 @@ export interface ParkedToolCall {
   expiresAt?: number;
   /** The permission rule "always allow" would save for this call. Set only when an allow rule would lift this approval. */
   suggestedRule?: string;
-  /** "Allow for this run" covers this website, as host and port. Set only by the browser tool. */
-  site?: string;
+  /** "Allow for this run" covers this website, as one browser and address. Set only by the browser tool. */
+  grant?: string;
+  /** Asked each time: "allow for this run" would do nothing, unless it names a grant. */
+  everyTime?: boolean;
+  /** The macOS permission to set up first, which has to be done at the Mac. */
+  setup?: 'accessibility' | 'screen';
 }
 
 export type ApprovalDecision = 'approved' | 'rejected';
@@ -128,6 +132,17 @@ export function restoreParkedApprovals(now = Date.now()): ParkedToolCall[] {
 /** Approvals restored from disk after a restart. They are for the record only. */
 export function listRestoredApprovals(): ParkedToolCall[] {
   return [...restored.values()];
+}
+
+/** Hands over what a stopped run was waiting for, once: the run that starts in its place asks again. */
+export function takeRestoredApprovals(runId: string): ParkedToolCall[] {
+  const taken = [...restored.values()].filter((call) => call.runId === runId);
+  for (const call of taken) {
+    restored.delete(call.toolCallId);
+    restoredExpiry.delete(call.toolCallId);
+  }
+  if (taken.length) persistParked();
+  return taken;
 }
 
 /**

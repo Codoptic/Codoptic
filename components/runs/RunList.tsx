@@ -68,17 +68,26 @@ function RunRow({ run, now, busy, act }: RowProps) {
           </p>
           <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-ink-950 p-2 font-mono text-[13px] text-ink-300">{approval.input}</pre>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button tone="go" filled disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'once'), 'The approval did not go through.')}>
-              Approve once
-            </Button>
-            <Button disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'session'), 'The approval did not go through.')}>
-              Approve for this run
-            </Button>
+            {!approval.atMac && (
+              <Button tone="go" filled disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'once'), 'The approval did not go through.')}>
+                Approve once
+              </Button>
+            )}
+            {approval.forRun !== 'no' && (
+              <Button disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'session'), 'The approval did not go through.')}>
+                {approval.forRun === 'site' ? 'Allow this site for this run' : 'Approve for this run'}
+              </Button>
+            )}
             <Button tone="stop" disabled={busy === approval.id} onClick={() => act(approval.id, () => refuseCall(approval.id), 'The refusal did not go through.')}>
               Refuse
             </Button>
           </div>
-          <p className="mt-2 text-[13px] text-ink-400">Once: this call only. For this run: every call to this tool in this run.</p>
+          {approval.atMac && <p className="mt-2 text-[13px] text-ink-400">Open this conversation in Code to set it up on this Mac.</p>}
+          {approval.forRun !== 'no' && (
+            <p className="mt-2 text-[13px] text-ink-400">
+              {approval.forRun === 'site' ? 'For this run: it clicks and types on this site without asking. Sending, buying, deleting and posting still ask.' : 'For this run: this exact action, until the run ends.'}
+            </p>
+          )}
         </div>
       ))}
     </li>

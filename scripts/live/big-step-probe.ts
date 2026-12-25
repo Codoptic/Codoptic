@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   const times: number[] = [];
   const run = async (words: string) => {
     const from = Date.now();
-    const big = await isBigStep({ action: words.startsWith('Choose') ? 'select' : 'click', key: '', enter: false, submits: false, words, site: 'example.org', page: 'Example', runId: 'probe' }, ctx);
+    const big = await isBigStep({ action: words.startsWith('Choose') ? 'select' : 'click', key: '', enter: false, submits: false, leads: '', ref: 'e1', words, site: 'example.org', page: 'Example', runId: 'probe' }, ctx);
     times.push(Date.now() - from);
     return big;
   };

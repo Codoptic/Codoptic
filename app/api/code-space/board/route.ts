@@ -17,7 +17,7 @@ export async function GET() {
       ...run,
       live: live.has(run.runId),
       approvals: live.has(run.runId)
-        ? listParkedToolCalls(run.runId).map((call) => ({ id: call.toolCallId, tool: call.name, input: redactSecretText(JSON.stringify(call.input, null, 2)).slice(0, 4_000) }))
+        ? listParkedToolCalls(run.runId).map((call) => ({ id: call.toolCallId, tool: call.name, input: redactSecretText(Object.keys(call.input).length === 1 && typeof call.input.command === 'string' ? call.input.command : JSON.stringify(call.input, null, 2)).slice(0, 4_000), forRun: call.grant ? 'site' : call.everyTime ? 'no' : 'action', atMac: Boolean(call.setup) }))
         : [],
     })),
     comparisons: comparisons.map(({ pid: _pid, ...item }) => item),

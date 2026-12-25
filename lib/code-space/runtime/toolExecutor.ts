@@ -542,7 +542,7 @@ export class ToolExecutor implements ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
-    options: { everyTime?: boolean; site?: string; setup?: 'accessibility' | 'screen' } = {},
+    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen' } = {},
   ): Promise<ToolExecutionResult | null> {
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
@@ -558,7 +558,7 @@ export class ToolExecutor implements ToolHost {
     const timeoutMs = ctx.approvalTimeoutMs ?? approvalTimeoutMs();
     const expiresAt = timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
     // Park first so a decision arriving during the emits below is buffered, not lost.
-    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), expiresAt, suggestedRule, site: options.site })) {
+    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), expiresAt, suggestedRule, grant: options.grant, everyTime: options.everyTime, setup: options.setup })) {
       return { content: `${name} was not run: another call with the id ${call.id} is still waiting for an answer.`, isError: true, recoverable: true };
     }
     try {

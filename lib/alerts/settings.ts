@@ -23,6 +23,9 @@ const EventsSchema = z.object({
   stillGoing: z.boolean().default(true),
 });
 
+/** Where a message is a nuisance unless it asks for something. */
+const QuietEventsSchema = EventsSchema.extend({ stillGoing: z.boolean().default(false) });
+
 const port = z.number().int().min(1).max(65_535);
 const host = z.string().trim().max(253).regex(/^[A-Za-z0-9.-]*$/, 'Enter a server name such as smtp.example.com.');
 const oneLine = (max: number) => z.string().trim().max(max).regex(/^[^\r\n]*$/);
@@ -33,14 +36,14 @@ export const AlertSettingsSchema = z.object({
   /** A finished run shorter than this sends no alert. */
   minRunMinutes: z.number().min(0).max(1_440).default(2),
   // At the desk a run that is still going can be seen, so the Mac says it only when asked to.
-  mac: z.object({ enabled: z.boolean().default(true), events: EventsSchema.extend({ stillGoing: z.boolean().default(false) }).prefault({}) }).prefault({}),
+  mac: z.object({ enabled: z.boolean().default(true), events: QuietEventsSchema.prefault({}) }).prefault({}),
   email: z
     .object({
       enabled: z.boolean().default(false),
       to: z.union([z.literal(''), z.email().max(254)]).default(''),
       /** Read answers sent back to the mailbox. */
       replies: z.boolean().default(true),
-      events: EventsSchema.prefault({}),
+      events: QuietEventsSchema.prefault({}),
       /** Empty host: use the SMTP_* values in .env.local. */
       server: z.object({ host: host.default(''), port: port.default(465), user: oneLine(254).default(''), imapHost: host.default(''), imapPort: port.default(993) }).prefault({}),
     })

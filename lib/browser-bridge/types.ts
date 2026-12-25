@@ -32,6 +32,8 @@ export interface Located {
   submits?: boolean;
   /** It belongs to a search, so Enter there finds things and sends nothing. */
   search?: boolean;
+  /** Where it leads: a link's address, or a form's method and address. Missing from an extension older than 1.2. */
+  leads?: string;
   covered: string | null;
   x: number;
   y: number;
