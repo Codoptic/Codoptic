@@ -1,3 +1,4 @@
+import { browserRunEnded } from '@/lib/browser-bridge/session';
 import { clearContinuation, saveContinuation } from './sessionContinuation';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
@@ -614,6 +615,7 @@ export class AgentRuntime implements RuntimeHost {
       clearSteerQueue(runId);
       disposeRunPtySessions(runId);
       clearSessionApprovals(runId);
+      browserRunEnded(runId);
       await recorder.close(combinedSignal?.aborted === true);
     }
   }

@@ -17,5 +17,7 @@ export interface ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
+    /** `everyTime`: asked for each call, whatever was allowed before; the answer covers this one only. */
+    options?: { everyTime?: boolean },
   ): Promise<ToolExecutionResult | null>;
 }

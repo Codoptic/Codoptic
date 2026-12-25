@@ -643,6 +643,21 @@ export function createDefaultToolRegistry(): ToolRegistry {
     );
   }
 
+  registry.register(
+    baseTool({
+      name: 'user_browser',
+      description: "Read and use web pages in the person's own signed-in browser.",
+      inputSchema: objectSchema({
+        action: { type: 'string' }, url: { type: 'string' }, tab: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' }, enter: { type: 'boolean' },
+        key: { type: 'string' }, query: { type: 'string' }, offset: { type: 'number' }, amount: { type: 'number' }, browser: { type: 'string' },
+      }, ['action']),
+      riskLevel: 'medium',
+      // Reading is free. The handler itself asks before every click and typed text, whatever the level.
+      permission: 'auto',
+      timeoutMs: 120_000,
+      observationCompression: 'none',
+    }),
+  );
   for (const name of ['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide']) {
     registry.register(
       baseTool({

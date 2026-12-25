@@ -8,6 +8,8 @@ import { CommandPaletteProvider } from '@/components/command-palette/CommandPale
 export const metadata: Metadata = {
   title: 'Codoptic: diagram-as-code',
   description: 'Open-source local diagram-as-code editor and agentic repo explorer.',
+  // The browser extension refuses to read or use a page that has this: it is where the agent's actions are approved.
+  other: { 'codoptic-app': '1' },
   // Motivation vs Logic: reuse the brand mark so the tab favicon matches the header logo.
     // Root Cause vs Logic: hashed runtime assets never registered as the browser favicon, so point metadata to the static `/logo.png`.
   icons: {

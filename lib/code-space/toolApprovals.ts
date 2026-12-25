@@ -23,6 +23,8 @@ export interface PendingToolApproval {
   requestedAt: number;
   /** When it is declined by itself (goal runs). */
   expiresAt?: number;
+  /** Asked every time: the answer covers this one action, and nothing longer is offered. */
+  everyTime?: boolean;
   /** The rule "Always allow" would save, when the server offers it. */
   suggestedRule?: string;
 }
@@ -128,7 +130,7 @@ function visible(text: string): { text: string; count: number } {
 }
 
 export function reduceToolApprovals(state: PendingToolApproval[], event: ApprovalStructuredEvent): PendingToolApproval[] {
-  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown>; suggestedRule?: string; expiresAt?: number };
+  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown>; suggestedRule?: string; everyTime?: boolean; expiresAt?: number };
   switch (event.type) {
     case 'tool.approval.required': {
       if (!payload.toolCallId) return state; // propose-only notices carry no call to approve
@@ -155,6 +157,7 @@ export function reduceToolApprovals(state: PendingToolApproval[], event: Approva
           hiddenCharacters: hidden,
           requestedAt: Date.now(),
           expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : undefined,
+          everyTime: payload.everyTime === true || undefined,
           suggestedRule: typeof payload.suggestedRule === 'string' ? visible(payload.suggestedRule).text : undefined,
         },
       ];

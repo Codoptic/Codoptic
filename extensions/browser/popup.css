@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; --bg: #f9fafc; --text: #16181f; --soft: #565d6d; --line: #d5d9e2; --go: #2140dd; --on-go: #fff; --good: #0a7a64; --warn: #9a5b00; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14161f; --text: #eceef4; --soft: #a3aabb; --line: #3a3f4f; --go: #7b90ff; --on-go: #11131b; --good: #37c9a7; --warn: #eab04b; } }
+* { box-sizing: border-box; }
+body { width: 288px; margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/20px system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 8px; }
+h1 { margin: 0; font-size: 15px; font-weight: 600; }
+p { margin: 12px 0; }
+#state { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+#dot { width: 8px; height: 8px; border-radius: 50%; background: var(--soft); }
+#dot.on { background: var(--good); }
+#dot.paused { background: var(--warn); }
+#hint { color: var(--soft); font-size: 13px; }
+button { display: block; width: 100%; min-height: 40px; margin-top: 8px; border: 1px solid transparent; border-radius: 8px; background: var(--go); color: var(--on-go); font: inherit; font-weight: 500; cursor: pointer; }
+button.quiet { border-color: var(--line); background: transparent; color: var(--text); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }

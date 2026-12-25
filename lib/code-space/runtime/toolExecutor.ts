@@ -78,6 +78,7 @@ import {
   waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
+import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
 import { createPullRequest, gitCommit } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
@@ -397,6 +398,8 @@ export class ToolExecutor implements ToolHost {
           return await browserEval(this, call, ctx);
         case 'browser_console':
           return await browserConsole(this, call, ctx);
+        case 'user_browser':
+          return await userBrowser(this, call, ctx);
         case 'browser_close':
           return await browserClose(this, call, ctx);
         case 'restore_checkpoint':
@@ -533,14 +536,15 @@ export class ToolExecutor implements ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
+    options: { everyTime?: boolean } = {},
   ): Promise<ToolExecutionResult | null> {
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
-    if (isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
+    if (!options.everyTime && isApprovedForSession(sessionApprovalKey(name, input, ctx.runId))) return null;
     // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
     // a protected file or a sandbox escalation is not something a saved rule answers.
-    const suggestedRule = isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
+    const suggestedRule = !options.everyTime && isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
     const timeoutMs = ctx.approvalTimeoutMs ?? approvalTimeoutMs();
     const expiresAt = timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
     // Park first so a decision arriving during the emits below is buffered, not lost.
@@ -556,6 +560,7 @@ export class ToolExecutor implements ToolHost {
         toolCallId: call.id,
         input,
         suggestedRule,
+        everyTime: options.everyTime,
         expiresAt,
         // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
         cwd: ctx.shellCwd ?? ctx.root,

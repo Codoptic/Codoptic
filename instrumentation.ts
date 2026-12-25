@@ -18,6 +18,13 @@ export async function register(): Promise<void> {
   const { restoreBackgroundJobs } = await import('@/lib/code-space/runtime/backgroundJobs');
   restoreParkedApprovals();
   restoreBackgroundJobs();
+  // The person's browsers connect here, if they set any up.
+  const { startBridge } = await import('@/lib/browser-bridge/bridge');
+  const { extensionVersion, readBrowserSettings, refreshIfSetUp } = await import('@/lib/browser-bridge/install');
+  await (async () => {
+    refreshIfSetUp();
+    await startBridge(extensionVersion(), (browser) => readBrowserSettings().connected.includes(browser));
+  })().catch((error: unknown) => console.error('[browsers] the browser link did not start', error));
   // Before anything below can start a run, so its first question is heard.
   const { resumeAnswers, startAlerts } = await import('@/lib/alerts/service');
   startAlerts();

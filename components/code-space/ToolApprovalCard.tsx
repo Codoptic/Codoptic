@@ -200,7 +200,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               ) : (
                 <div className="flex items-center gap-1">
                   <Button icon={Check} tone="good" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>Allow once</Button>
-                  <Menu
+                  {!item.everyTime && <Menu
                     label="Allow for longer"
                     side="top"
                     align="start"
@@ -210,7 +210,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                       ...(item.suggestedRule ? [{ id: 'always', label: 'Always allow in this project', hint: `Saves the rule ${item.suggestedRule}`, icon: ShieldCheck, tone: 'warn' as const, onSelect: () => void decide(item.toolCallId, 'always') }] : []),
                     ]}
                     trigger={(props) => <IconButton {...props} icon={ChevronDown} label="Allow for longer" disabled={disabled} />}
-                  />
+                  />}
                   <span className="flex-1" />
                   <IconButton icon={X} label="Decline" tone="stop" disabled={disabled} onClick={() => setReasons((current) => ({ ...current, [item.toolCallId]: '' }))} />
                 </div>
@@ -229,6 +229,8 @@ const QUESTION: Record<string, string> = {
   run_command: 'Run this command?',
   edit_file: 'Change this file?',
   create_files: 'Create these files?',
+  user_browser: 'Do this in your browser?',
+  computer: 'Do this on your Mac?',
   delete_file: 'Delete this file?',
   propose_memory_update: 'Remember this for later runs?',
 };
