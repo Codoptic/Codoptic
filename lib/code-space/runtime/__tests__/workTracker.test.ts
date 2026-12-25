@@ -57,6 +57,14 @@ describe('WorkTracker: requirements and evidence', () => {
     expect(tracker.mark({ id: 'R1', status: 'met', evidence: [{ browser: 'http://localhost:3000/' }] })).toMatchObject({ ok: true });
   });
 
+  it('takes one citation sent without its list, and checks it the same way', async () => {
+    const tracker = await WorkTracker.open(null, 's', fresh());
+    edit(tracker, 'src/parser.ts');
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: { file: './src/parser.ts' } })).toMatchObject({ ok: true });
+    const refused = tracker.mark({ id: 'R2', status: 'met', evidence: { file: 'docs/readme.md' } });
+    expect(refused.ok === false && refused.error).toMatch(/docs\/readme\.md is not a file this run changed/);
+  });
+
   it('needs evidence to mark met, and a reason to mark not applicable', async () => {
     const tracker = await WorkTracker.open(null, 's', fresh());
     expect(tracker.mark({ id: 'R1', status: 'met' })).toMatchObject({ ok: false });
