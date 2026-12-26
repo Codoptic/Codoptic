@@ -1,3 +1,4 @@
+import type { AttachedFile } from '@/lib/remote/attachmentLimits';
 import type {
   AgentRunFeedEntry,
   CodeSpaceClarifyingQuestion,
@@ -53,6 +54,8 @@ export type AgentSSEEvent =
       summary: string;
     }
   | { type: 'knowledge_graph_ready'; projectId: string; nodeCount: number; edgeCount: number; viewUrl: string; reportPath?: string; createdAt?: number }
+  /** What was sent with the message this run answers, once it is kept on this Mac. */
+  | { type: 'user_attachments'; files: AttachedFile[] }
   | { type: 'integration_review'; findings: Array<{ path: string; kind: string; message: string }> }
   | { type: 'supervisor_verdict'; status: 'verified' | 'needs_review'; blockers: string[] }
   | { type: 'agent_done'; summary: string; filesChanged: string[] }

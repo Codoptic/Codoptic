@@ -2,6 +2,7 @@ import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/
 import { countChanges } from '@/lib/code-space/lineDiff';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AgentEvent } from '@/lib/code-space/runtime/events';
+import { splitAttached } from './attachmentLimits';
 import type { FeedItem, FeedStep, GoalProgress, PlanStep } from './types';
 
 /**
@@ -42,7 +43,13 @@ export class RunFeed {
   last = 0;
 
   constructor(request?: { text: string; at: number }) {
-    if (request?.text) this.push({ kind: 'you', text: request.text, at: request.at });
+    if (request?.text) this.heard(request.text, request.at);
+  }
+
+  /** What the person wrote, with what they sent beside it. */
+  private heard(message: string, at: number): void {
+    const { text, files } = splitAttached(message);
+    this.push({ kind: 'you', text, at, ...(files.length ? { files } : {}) });
   }
 
   /** What has changed since this was last asked. */
@@ -70,7 +77,7 @@ export class RunFeed {
         this.answer = '';
         return this.say(words(payload.content), at);
       case 'user.steering': {
-        for (const message of Array.isArray(payload.messages) ? payload.messages : []) if (words(message?.text)) this.push({ kind: 'you', text: words(message.text), at });
+        for (const message of Array.isArray(payload.messages) ? payload.messages : []) if (words(message?.text)) this.heard(words(message.text), at);
         return;
       }
       case 'user.steering.undelivered': return void this.push({ kind: 'note', tone: 'wait', text: 'The run ended before it read your last message. Send it again to go on.', at });

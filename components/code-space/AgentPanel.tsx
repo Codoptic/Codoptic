@@ -26,6 +26,7 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
+import { AttachedFiles } from '@/components/shared/AttachedFiles';
 import { usePictureDraft } from './pictures/pictureDraft';
 import { BrowserEvidenceCard } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
@@ -768,6 +769,7 @@ export function AgentPanel({
       };
       return (
         <div key={item.id} className="group">
+          {item.files && <div className="mb-1.5"><AttachedFiles files={item.files} route="/api/code-space/attachment" /></div>}
           <div className="ml-auto w-fit max-w-[85%] break-words rounded-2xl rounded-br-md bg-ink-800 px-4 py-2.5 text-ink-100">
             <LongText>
               <MarkdownRenderer

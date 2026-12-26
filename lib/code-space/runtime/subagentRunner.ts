@@ -461,6 +461,7 @@ export class SubagentRunner implements HelperControls {
     mergeChildLedger(this.parentCtx.ledger, childCtx.ledger);
     for (const path of childCtx.proposedFiles) this.parentCtx.proposedFiles.add(path);
     for (const [path, entry] of childCtx.proposedLedger) this.parentCtx.proposedLedger.set(path, entry);
+    for (const file of childCtx.copiedFiles ?? []) (this.parentCtx.copiedFiles ??= new Set<string>()).add(file);
     if (childCtx.createdDirectories?.size) {
       this.parentCtx.createdDirectories ??= new Set<string>();
       for (const dir of childCtx.createdDirectories) this.parentCtx.createdDirectories.add(dir);

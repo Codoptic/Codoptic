@@ -1,3 +1,4 @@
+import type { AttachedFile } from '@/lib/remote/attachmentLimits';
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 import type { RunInfo } from './runInfo';
 import type { CodeSpaceAgentMode } from './agentModes';
@@ -170,6 +171,8 @@ export interface CodeSpaceMessage {
     steered?: boolean;
     /** A system message meant for the person (not the model) that is not an error; the panel shows it as a status line. */
     notice?: boolean;
+    /** Pictures sent with this message. Files sent from the phone are listed in its text instead. */
+    attachments?: AttachedFile[];
   };
 }
 

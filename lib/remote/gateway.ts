@@ -28,7 +28,7 @@ const MESSAGE_BODY = 90 * 1024 * 1024;
 const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
-  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap)$/,
+  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment)$/,
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes)?$/,
   // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,

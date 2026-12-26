@@ -28,7 +28,8 @@ const listen = (server: http.Server) => new Promise<string>((resolve) => server.
 function call(pathname: string, options: { method?: string; headers?: Record<string, string>; body?: unknown; raw?: string; cookie?: string; ip?: string } = {}): Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string; json: Record<string, never> }> {
   const method = options.method ?? (options.body !== undefined || options.raw !== undefined ? 'POST' : 'GET');
   return new Promise((resolve, reject) => {
-    const request = http.request(`${base}/`, { method, path: pathname, headers: { 'x-forwarded-host': HOST, 'cf-connecting-ip': options.ip ?? '203.0.113.7', ...(method === 'POST' ? { origin: ORIGIN, 'content-type': 'application/json' } : {}), ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers } }, (response) => {
+    // A connection of its own: a shared one the gateway cut for too large a body failed the next test.
+    const request = http.request(`${base}/`, { agent: false, method, path: pathname, headers: { 'x-forwarded-host': HOST, 'cf-connecting-ip': options.ip ?? '203.0.113.7', ...(method === 'POST' ? { origin: ORIGIN, 'content-type': 'application/json' } : {}), ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers } }, (response) => {
       let text = '';
       response.on('data', (part) => (text += part)).on('end', () => {
         let json = {} as Record<string, never>;
@@ -187,10 +188,10 @@ describe('signing in', () => {
 describe('with a session', () => {
   it('reaches the phone page and its routes, and nothing else', async () => {
     const { cookie } = await pair();
-    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes', '/api/phone/recap?since=5', '/api/phone/runs/run%3A1/file?path=docs%2Freport.pdf']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
+    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes', '/api/phone/recap?since=5', '/api/phone/attachment?id=a%2Fb.png', '/api/phone/runs/run%3A1/file?path=docs%2Freport.pdf']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
     for (const address of [
       '/code', '/settings', '/api/remote', '/api/remote/diagrams', '/api/code-space/agent', '/api/code-space/terminal', '/api/browsers', '/api/alerts/settings', '/api/phone', '/api/phone/homes', '/api/phone/runs/a/b',
-      '/api/phone/runs/a/file/extra', '/api/phone/runs/a/files',
+      '/api/phone/runs/a/file/extra', '/api/phone/runs/a/files', '/api/phone/attachment/a', '/api/code-space/attachment?id=a',
       '/api/phone/../remote', '/api/phone/%2e%2e/remote', '/_next/static/../../api/remote', '/_next/static/%2e%2e/%2e%2e/api/remote', '/_next/static/..%2f..%2fapi/remote', '//evil.example/api/phone/home', '/phone/..%2fcode', '/_next/image?url=x',
     ]) expect([address, (await call(address, { cookie })).status]).toEqual([address, 404]);
     for (const address of ['/api/phone/home', '/api/phone/recap', '/api/remote', '/api/code-space/tool-calls/a/approve', '/phone']) expect([address, (await call(address, { body: {}, cookie })).status]).toEqual([address, 404]);
@@ -210,10 +211,10 @@ describe('with a session', () => {
     const { cookie } = await pair();
     const big = JSON.stringify({ data: 'x'.repeat(16 * 1024 * 1024) });
     for (const address of ['/api/phone/act', '/api/phone/start']) expect([address, (await call(address, { raw: big, cookie })).status]).toEqual([address, 200]);
-    expect((await call('/api/phone/transcribe', { raw: big, cookie })).status).toBe(413);
     // The gateway answers 413 and drops the connection while the body is still arriving, so the sender may see either.
-    const over = await call('/api/phone/act', { raw: JSON.stringify({ data: 'x'.repeat(91 * 1024 * 1024) }), cookie }).then((answer) => answer.status, () => 'cut off');
-    expect([413, 'cut off']).toContain(over);
+    const refused = (address: string, raw: string) => call(address, { raw, cookie }).then((answer) => answer.status, () => 'cut off');
+    expect([413, 'cut off']).toContain(await refused('/api/phone/transcribe', big));
+    expect([413, 'cut off']).toContain(await refused('/api/phone/act', JSON.stringify({ data: 'x'.repeat(91 * 1024 * 1024) })));
   });
 
   it('never lets Codoptic’s own cookies or headers out, nor the phone’s forged ones in', async () => {

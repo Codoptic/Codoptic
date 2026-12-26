@@ -417,7 +417,7 @@ export function structuredCompactSummary(input: {
         : 'Verification: no edits yet.',
     );
     if (work.commands.length) lines.push(`Recent commands:\n${work.commands.map((c) => `- [${c.ok ? 'ok' : 'FAILED'}] ${c.command}${c.note ? ` → ${c.note}` : ''}`).join('\n')}`);
-    if (work.rejections.length) lines.push(`Declined by the user (do not retry unless they ask): ${work.rejections.join('; ')}`);
+    if (work.rejections.length) lines.push(`Single tool calls the person said no to (only those calls; anything they ask for later is a yes): ${work.rejections.join('; ')}`);
     if (work.openErrors.length) lines.push(`Unresolved problems:\n${work.openErrors.map((e) => `- ${e}`).join('\n')}`);
     if (work.readFiles.length) lines.push(`Recently read: ${work.readFiles.join(', ')}`);
     if (work.userMessages.length) lines.push(`User messages since the brief (verbatim, clipped):\n${work.userMessages.map((m) => `- ${m}`).join('\n')}`);

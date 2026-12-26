@@ -271,7 +271,8 @@ export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits
     `${MISSION_BLOCK_START}, re-read after every compaction; trust it over memory):`,
     `Goal (original brief):\n${mission.goal || '(not recorded)'}`,
     `Decisions and directions:\n${list([...mission.decisions, ...mission.directions])}`,
-    `Declined by the user (do not retry unless they ask):\n${list(mission.rejections)}`,
+    // Left out when there is none: "Declined by the user: none" was read as "declined by the user", and a new request was refused for it.
+    ...(mission.rejections.length ? [`Single tool calls the person said no to (only those calls, not the work they were for; anything they ask for later is a yes):\n${list(mission.rejections)}`] : []),
     `Open blockers:\n${list(mission.blockers)}`,
     `Open questions (ask the user or settle them; mark each resolved with record_decision once answered):\n${list(mission.openQuestions)}`,
     `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.turnsMax ? ` (up to ${limits.turnsMax} in one message)` : ''}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,

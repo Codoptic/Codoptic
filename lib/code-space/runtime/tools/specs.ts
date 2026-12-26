@@ -324,6 +324,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               content: { type: 'string' },
               reason: { type: 'string' },
               uses: { type: 'array', items: { type: 'string' }, description: 'Paths of other new files in this call that must be finished before this one is started. Leave out a file whose names and signatures the spec, docs or tests already give: this one can be written from those at the same time. From a run\'s third new file, files are written by separate writers working at once.' },
+              copyFrom: { type: 'string', description: 'For a file that is not text (a picture, font, PDF): the path of an existing file to copy here unchanged, such as one the person attached. Leave content empty. Works where a command cannot write to the project.' },
               append: { type: 'boolean', description: 'Add content to the end of the file instead of replacing it. The file must have been read or written in this run.' },
               more: { type: 'boolean', description: 'The file continues past this call: send the rest as your next replies, plain text only, ending the last one with the line @@END_OF_FILE@@. For any file too long for one reply.' },
             },

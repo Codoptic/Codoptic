@@ -15,6 +15,7 @@ import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, send, type RunFeedState } from './connection';
 import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
+import { AttachedFiles } from '@/components/shared/AttachedFiles';
 import { SideQuestion } from './SideQuestion';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
@@ -96,8 +97,10 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
     else setError(result.said);
     return result.ok;
   };
+  // A picture or file can go without words, as in any chat.
+  const ready = Boolean(text.trim()) || pictures.items.length > 0 || attached.items.length > 0;
   const say = async () => {
-    if (await act({ do: 'say', runId: feed.runId, text: text.trim(), ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}) })) {
+    if (await act({ do: 'say', runId: feed.runId, text: text.trim() || 'See what I attached.', ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}) })) {
       setText('');
       pictures.clear();
       attached.clear();
@@ -166,19 +169,19 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           </div>
         )}
         {voice.problem && voice.state === 'idle' && <p role="alert" className="px-1 text-sm text-danger">{voice.problem}</p>}
-        {run?.canSay && !run.live && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
-        {run?.canSay && !run.live && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
+        {run?.canSay && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
+        {run?.canSay && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
-          <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim() && !busy && live) void say(); }}>
-            {!run.live && <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />}
-            {!run.live && <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />}
+          <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (ready && !busy && live) void say(); }}>
+            <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />
+            <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />
             <label className="min-w-0 flex-1">
               <span className="sr-only">Message to the agent</span>
-              <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Reconnect to write' : run.live ? 'Tell the agent something' : 'Say what to do next'} disabled={!live} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500 disabled:opacity-60" />
+              <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Reconnect to write' : run.live ? 'Message' : 'What next?'} disabled={!live} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500 disabled:opacity-60" />
             </label>
             {/* One place for the thumb: speak while the box is empty, send once it has words. */}
-            {!text.trim() && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
-            <button type="submit" aria-label="Send" disabled={!live || busy || !text.trim()} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
+            {!ready && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
+            <button type="submit" aria-label="Send" disabled={!live || busy || !ready} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
           </form>
         ) : <p className="px-1 text-sm text-ink-400">This conversation has moved on in a later run.</p>)}
       </footer>
@@ -263,7 +266,12 @@ function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
 
 function Item({ item, short }: { item: FeedItem; short?: boolean }) {
   switch (item.kind) {
-    case 'you': return <li className="ml-8 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : item.text}</li>;
+    case 'you': return (
+      <li className="ml-8 space-y-1.5">
+        {item.files && <AttachedFiles files={item.files} route="/api/phone/attachment" />}
+        <div className="ml-auto w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : item.text}</div>
+      </li>
+    );
     case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /></div></li>;
     case 'steps': {
       const steps = item.steps ?? [];

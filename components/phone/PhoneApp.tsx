@@ -100,7 +100,7 @@ export function PhoneApp() {
             {place.tab === 'needs' && <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />}
             {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
             {place.tab === 'runs' && <Runs home={home} live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />}
-            {place.tab === 'new' && <NewRun live={live} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
+            {place.tab === 'new' && <NewRun live={live} full={Boolean(home?.access?.full)} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}
           </main>
           <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
@@ -269,7 +269,7 @@ const MODES = [{ id: 'code', label: 'Code' }, { id: 'plan', label: 'Plan' }, { i
 const MODE_HINT = { code: 'It changes files. Risky actions still ask you.', plan: 'It writes a plan for you to approve. No files change.', ask: 'It reads and answers. No files change.' } as const;
 const DRAFT = 'codoptic:phone-draft';
 
-function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string) => void }) {
+function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onStarted: (runId: string) => void }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string; folder: string }> | null>(null);
   const [project, setProject] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -332,7 +332,7 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
       </div>
       <div>
         <Segmented label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full" />
-        <p className="mt-1.5 text-sm leading-5 text-ink-400">{MODE_HINT[mode]}</p>
+        <p className="mt-1.5 text-sm leading-5 text-ink-400">{mode === 'code' && full ? 'It changes files, without asking.' : MODE_HINT[mode]}</p>
       </div>
       <div className="grid grid-cols-1 gap-4 min-[400px]:grid-cols-2">
         <label className="block">

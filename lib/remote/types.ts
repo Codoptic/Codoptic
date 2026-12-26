@@ -1,3 +1,4 @@
+import type { AttachedFile } from './attachmentLimits';
 import type { WakeView } from '@/lib/code-space/runtime/wakes/store';
 import type { AlertMessage } from '@/lib/alerts/message';
 import type { RunState } from '@/lib/code-space/runtime/runIndex';
@@ -69,6 +70,8 @@ export interface FeedItem {
   steps?: FeedStep[];
   added?: number;
   removed?: number;
+  /** What was sent with a message of the person's. */
+  files?: AttachedFile[];
 }
 
 export interface PlanStep { id: string; text: string; done: boolean }

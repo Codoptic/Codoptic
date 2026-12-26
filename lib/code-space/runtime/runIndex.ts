@@ -1,3 +1,4 @@
+import { splitAttached, withAttached } from '@/lib/remote/attachmentLimits';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -142,11 +143,13 @@ export class RunRecorder {
   constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string; startedBy?: string }) {
     const { request: asked, ...known } = start;
     const request = redactSecretText(asked);
+    const { text: asText, lines } = splitAttached(request);
     const now = Date.now();
     this.record = {
       version: 1, ...known,
-      title: (request.trim().split('\n').find((line) => line.trim()) ?? 'Untitled run').trim().slice(0, TITLE_CHARS),
-      request: request.slice(0, REQUEST_CHARS),
+      title: (asText.trim().split('\n').find((line) => line.trim()) ?? 'Untitled run').trim().slice(0, TITLE_CHARS),
+      // The list of attached files stays whole: a page shows them from it.
+      request: withAttached(asText.slice(0, REQUEST_CHARS), lines),
       state: 'working', startedAt: now, updatedAt: now, tokens: 0, turns: 0, pid: process.pid,
     };
   }

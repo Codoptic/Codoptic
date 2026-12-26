@@ -21,7 +21,7 @@ import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
 import { SIDE_QUESTION_CHARS } from '@/lib/code-space/runtime/sideQuestion';
 import { setFileChange } from './changes';
 import { askAside } from './aside';
-import { AttachmentsSchema, storeAttachments, withFiles } from './attachments';
+import { AttachmentsSchema, storeAttachments, storePictures, withFiles } from './attachments';
 import { PHONE_MODELS } from './options';
 import { isCritical } from './critical';
 import { cancelWake, wakeNow } from '@/lib/code-space/runtime/wakes/dispatcher';
@@ -130,10 +130,9 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       // The files are kept first, so the words point at them whether the run is working or not.
       const words = action.do === 'say' ? withFiles(action.text, await storeAttachments(action.files ?? [])) : '';
       if (action.do === 'say' && isLive(action.runId)) {
-        // A message reaches a working agent as words only, on the Mac too.
-        if (action.images?.length) return no('not_possible', 'Pictures can be sent once this run has ended. Your words were not sent either.');
         try {
-          enqueueSteer(action.runId, words, 'steer');
+          // A message reaches a working agent as words, so its pictures go as files the agent opens.
+          enqueueSteer(action.runId, withFiles(words, await storePictures(action.images ?? [])), 'steer');
         } catch (error) {
           return no('not_possible', (error as Error).message);
         }

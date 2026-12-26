@@ -32,6 +32,7 @@ import { CodeAgentContext, EditFailure, EditFailureCode, ToolExecutionResult } f
 import { clip, locateSearchAnchor, str } from './shared';
 import type { ToolHost } from './host';
 import { writerReference } from '../buildList';
+import { copiesIn, copyFiles, isNotText, notTextRefusal } from './copyFiles';
 
 export function formatEditDiagnostics(diagnostics: EditBlockDiagnostic[]): string {
   return diagnostics
@@ -226,6 +227,40 @@ function heldRefusal(filePath: string, holder: string): ToolExecutionResult {
   };
 }
 
+/** The refusal when this agent may not write the path, whichever tool asks: another helper holds it, or it is outside what this one owns. */
+async function notYours(filePath: string, ctx: CodeAgentContext): Promise<ToolExecutionResult | null> {
+  const holder = ctx.heldByHelper?.(filePath);
+  if (holder) return heldRefusal(filePath, holder);
+  // A governed helper writes only what its package owns; refused here, not only in a plan check (audit M-05).
+  if (ctx.ownership && !isOwnedPath(filePath, ctx.ownership)) {
+    return {
+      content: `${filePath} is outside this subagent's ownership. Report it as a blocker instead of editing it.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  // A frozen test that exists cannot be changed by anyone, including a test-writer helper (audit H-04, T-S1).
+  // A helper on the write allowlist may still create a new file in the folder; nobody else may.
+  if (ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath))) {
+    const mayCreate = ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed)) ?? false;
+    const exists = await workspaceFileExists(ctx.root, filePath);
+    if (exists || !mayCreate) {
+      return {
+        content: frozenTestMessage(filePath, exists, mayCreate),
+        isError: true,
+        recoverable: true,
+      };
+    }
+  }
+  if (
+    ctx.writeAllowlist?.length &&
+    !ctx.writeAllowlist.some((allowed) => isUnderPath(filePath, allowed))
+  ) {
+    return { content: `Write allowlist rejected ${filePath}. You may change only: ${ctx.writeAllowlist.join(', ')}. Do not try again: put what should change in ${filePath} in your report, and the agent that called you will do it.`, isError: true, recoverable: true };
+  }
+  return null;
+}
+
 export async function editFile(
   host: ToolHost,
   call: ToolCall,
@@ -303,35 +338,8 @@ export async function editFile(
   const currentFiles: Record<string, string> = {};
   const existedBefore: Record<string, boolean> = {};
   for (const filePath of uniquePaths) {
-    const holder = ctx.heldByHelper?.(filePath);
-    if (holder) return heldRefusal(filePath, holder);
-    // A governed helper writes only what its package owns; refused here, not only in a plan check (audit M-05).
-    if (ctx.ownership && !isOwnedPath(filePath, ctx.ownership)) {
-      return {
-        content: `${filePath} is outside this subagent's ownership. Report it as a blocker instead of editing it.`,
-        isError: true,
-        recoverable: true,
-      };
-    }
-    // A frozen test that exists cannot be changed by anyone, including a test-writer helper (audit H-04, T-S1).
-    // A helper on the write allowlist may still create a new file in the folder; nobody else may.
-    if (ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath))) {
-      const mayCreate = ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed)) ?? false;
-      const exists = await workspaceFileExists(ctx.root, filePath);
-      if (exists || !mayCreate) {
-        return {
-          content: frozenTestMessage(filePath, exists, mayCreate),
-          isError: true,
-          recoverable: true,
-        };
-      }
-    }
-    if (
-      ctx.writeAllowlist?.length &&
-      !ctx.writeAllowlist.some((allowed) => isUnderPath(filePath, allowed))
-    ) {
-      return { content: `Write allowlist rejected ${filePath}. You may change only: ${ctx.writeAllowlist.join(', ')}. Do not try again: put what should change in ${filePath} in your report, and the agent that called you will do it.`, isError: true, recoverable: true };
-    }
+    const refused = await notYours(filePath, ctx);
+    if (refused) return refused;
     // A new file named like a throwaway check (verify-subtract.ts at the root) is written, and the result says where
     // such a check belongs. It used to be refused unless the request held its exact name, so "a root script called
     // verify-tax" cost a turn (keyword-gate audit #4); the name is a hint, not a reason to refuse.
@@ -903,7 +911,21 @@ export async function createFiles(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const rawFiles = Array.isArray(call.input.files) ? call.input.files : [];
+  const listed = Array.isArray(call.input.files) ? call.input.files : [];
+  // Files that are not text are copied, and the text files of the same call are then written as usual.
+  const copies = copiesIn(listed);
+  if (copies.length) {
+    for (const copy of copies) {
+      const refused = await notYours(copy.path, ctx);
+      if (refused) return refused;
+    }
+    const copied = await copyFiles(host, call, ctx, copies);
+    const rest = listed.filter((file) => !copiesIn([file]).length);
+    if (copied.isError || copied.parked || !rest.length) return copied;
+    const written = await createFiles(host, { ...call, input: { ...call.input, files: rest } }, ctx);
+    return { ...written, content: `${copied.content}\n\n${written.content}` };
+  }
+  const rawFiles = listed;
   const entries = rawFiles
     .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
     .map((file) => ({
@@ -930,6 +952,8 @@ export async function createFiles(
     if (earlier) earlier.content += entry.content;
     else files.push({ ...entry });
   }
+  const words = files.find((file) => isNotText(file.path));
+  if (words) return notTextRefusal(words.path);
   for (const file of files) {
     const holder = ctx.heldByHelper?.(file.path);
     if (holder) return heldRefusal(file.path, holder);

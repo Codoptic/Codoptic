@@ -21,6 +21,8 @@ import { RUN_LIMIT_MESSAGE_PREFIX } from '@/lib/code-space/runLimitMessage';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { askedFor } from '@/lib/code-space/clarificationAnswers';
+import { splitAttached } from '@/lib/remote/attachmentLimits';
+import { storePictures, withFiles } from '@/lib/remote/attachments';
 import { PageEventLog } from './pageEvents';
 import { storesUnchanged } from './eventStore';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
@@ -229,7 +231,7 @@ export class AgentRuntime implements RuntimeHost {
     if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
     const root = guarded.resolved;
     const mode = normalizeCodeSpaceAgentMode(request.mode);
-    const latestUserMessage = [...request.messages]
+    let latestUserMessage = [...request.messages]
       .reverse()
       .find((message) => message.role === 'user');
     if (!latestUserMessage) throw new Error('A user message is required to start the agent.');
@@ -256,6 +258,20 @@ export class AgentRuntime implements RuntimeHost {
           },
         });
         request = { ...request, images: [] };
+      }
+      // Kept as files as well, whether the model can see them or not: the work may need the picture itself.
+      if (mode !== 'ask') {
+        const stored = await storePictures(pictures).catch((error: unknown) => {
+          console.error('[pictures] they were not kept as files', error);
+          return [];
+        });
+        if (stored.length) {
+          const before = latestUserMessage;
+          const told = { ...before, content: withFiles(before.content, stored) };
+          latestUserMessage = told;
+          request = { ...request, messages: request.messages.map((message) => (message === before ? told : message)) };
+          await emit({ type: 'user_attachments', files: splitAttached(told.content).files });
+        }
       }
     }
 

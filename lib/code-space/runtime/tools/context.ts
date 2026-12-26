@@ -149,6 +149,8 @@ export interface CodeAgentContext {
   proposedFiles: Set<string>;
   /** Directories intentionally created without tracked file content during this run. */
   createdDirectories?: Set<string>;
+  /** Files this run copied in whole (pictures and the like), which the ledger of text changes cannot hold. */
+  copiedFiles?: Set<string>;
   /** Latest proposed before/after per path (suggest_only); used for final pre-completion validation. */
   proposedLedger: Map<
     string,

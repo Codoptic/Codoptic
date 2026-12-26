@@ -100,7 +100,7 @@ describe('declined actions survive compaction (audit C8)', () => {
 
   it('tells the model not to retry them after the thread is compacted', () => {
     const summary = structuredCompactSummary({ task: 'Clean up the repo', workState: buildWorkState(thread) });
-    expect(summary).toContain('Declined by the user (do not retry unless they ask): run_command rm -rf dist coverage; edit_file src/a.ts');
+    expect(summary).toContain('Single tool calls the person said no to (only those calls; anything they ask for later is a yes): run_command rm -rf dist coverage; edit_file src/a.ts');
   });
 });
 

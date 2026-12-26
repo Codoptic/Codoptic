@@ -303,6 +303,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
                 content: { type: 'string' },
                 reason: { type: 'string' },
                 append: { type: 'boolean' },
+                copyFrom: { type: 'string' },
               },
               required: ['path', 'content', 'reason'],
             },

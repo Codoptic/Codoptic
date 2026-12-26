@@ -1695,7 +1695,7 @@ export class CodeAgentLoop {
             });
             continue;
           }
-          const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0;
+          const changedNothing = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0 && !ctx.copiedFiles?.size;
           // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
           // rejected, including the answer to a plain question; the model then ended with bare text and
           // the run was reported as blocked. Ask once (it may have forgotten the edit), then accept.

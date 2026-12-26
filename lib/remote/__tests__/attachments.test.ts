@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FILE_BYTES_MAX } from '../attachmentLimits';
-import { AttachmentsSchema, attachedFile, kindOfBytes, safeName, storeAttachments, withFiles } from '../attachments';
+import { FILE_BYTES_MAX, splitAttached } from '../attachmentLimits';
+import { AttachmentsSchema, attachedFile, attachmentResponse, kindOfBytes, safeName, storeAttachments, storePictures, withFiles } from '../attachments';
 
 const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 const one = (name: string, text: string) => ({ name, data: b64(text) });
@@ -93,5 +93,27 @@ describe('where the files go', () => {
   it('adds nothing when no file came', async () => {
     expect(await storeAttachments([])).toEqual([]);
     expect(withFiles('Hello', [])).toBe('Hello');
+  });
+});
+
+describe('showing what was sent', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+  it('keeps a picture as a file and serves it as a picture that cannot run anything', async () => {
+    const stored = await storePictures([{ mediaType: 'image/png', data: png.toString('base64') }]);
+    expect(readFileSync(stored[0]!.path).equals(png)).toBe(true);
+    const [file] = splitAttached(withFiles('Look', stored)).files;
+    expect(file).toMatchObject({ name: 'picture-1.png', kind: 'picture' });
+    const answer = await attachmentResponse(file!.id);
+    expect([answer.status, answer.headers.get('content-type'), answer.headers.get('content-security-policy')]).toEqual([200, 'image/png', "default-src 'none'; sandbox"]);
+    expect(Buffer.from(await answer.arrayBuffer()).equals(png)).toBe(true);
+  });
+
+  it('serves nothing outside the store', async () => {
+    writeFileSync(path.join(state, 'secret.txt'), 'key');
+    const [stored] = await storeAttachments([{ name: 'a.txt', kind: 'text', bytes: Buffer.from('hi') }]);
+    const folder = path.basename(path.dirname(stored!.path));
+    symlinkSync(path.join(state, 'secret.txt'), path.join(path.dirname(stored!.path), 'link.txt'));
+    for (const id of ['', '../secret.txt', `${folder}/../../secret.txt`, `${folder}/link.txt`, `${folder}/..`, `/${folder}/a.txt`, `${folder}/%2e%2e`]) expect([id, (await attachmentResponse(id)).status]).toEqual([id, 404]);
   });
 });

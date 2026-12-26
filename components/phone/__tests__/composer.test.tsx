@@ -29,11 +29,11 @@ describe('the phone’s message box', () => {
     expect(button('Send')).not.toBeNull();
   });
 
-  it('takes pictures only when the message starts a new run', () => {
+  it('takes pictures and files while the agent works too', () => {
     show(false);
     expect(host.querySelector('input[type="file"]')).not.toBeNull();
     show(true);
-    expect(host.querySelector('input[type="file"]')).toBeNull();
+    expect(host.querySelector('input[type="file"]')).not.toBeNull();
   });
 
   it('leaves out what a speech model writes for sounds', () => {

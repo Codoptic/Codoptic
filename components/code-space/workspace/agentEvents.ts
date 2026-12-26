@@ -460,6 +460,12 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
         summary: event.summary,
       });
       return;
+    case 'user_attachments':
+      deps.patchSession(deps.sessionId, (current) => {
+        const asked = current.messages.findLastIndex((message) => message.role === 'user' && !message.metadata?.steered);
+        return asked === -1 ? current : { ...current, messages: current.messages.map((message, index) => (index === asked ? { ...message, metadata: { ...message.metadata, attachments: event.files } } : message)) };
+      });
+      return;
     case 'knowledge_graph_ready': {
       const graph: KnowledgeGraphSummary = {
         projectId: deps.projectId ?? event.projectId,
