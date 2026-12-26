@@ -9,9 +9,11 @@ import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
+import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, send, type RunFeedState } from './connection';
+import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
 import { SideQuestion } from './SideQuestion';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
@@ -39,6 +41,21 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [text, setText] = useState('');
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
+  const [recap, setRecap] = useState<Recap | null>(null);
+  const decided = useRef<string | null>(null);
+  // The card is decided once per open, from what came after the last look. Watching the run moves that look on, so it never shows.
+  useEffect(() => {
+    if (!feed.loaded || feed.missing || decided.current === feed.runId) return;
+    decided.current = feed.runId;
+    // A run this phone has never had open is not news: there is no look to measure from.
+    const since = seenUntil(feed.runId);
+    setRecap(since ? runRecap(feed.items, since, waitsFor(needs)) : null);
+  }, [feed.loaded, feed.missing, feed.runId, feed.items, needs]);
+  useEffect(() => {
+    if (!feed.loaded || feed.missing || document.visibilityState !== 'visible') return;
+    const newest = feed.items.reduce((latest, item) => Math.max(latest, item.at), 0);
+    if (newest) markSeen(feed.runId, newest);
+  }, [feed.loaded, feed.missing, feed.runId, feed.items]);
   const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
   const writing = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
@@ -108,6 +125,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {!feed.loaded && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading the run…</p>}
         {feed.missing && <p className="text-ink-300">This run is no longer in the list.</p>}
+        {recap && <RunRecapCard recap={recap} />}
         <ol className="space-y-4" aria-label="What happened">
           {items.map((item, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} />)}
         </ol>
