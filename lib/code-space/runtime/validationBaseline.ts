@@ -223,6 +223,17 @@ export async function recoverInterruptedBaseline(root: string): Promise<number> 
   return journal.entries.length;
 }
 
+/** Runs `work` with the run's files as they were before it, then puts the run's versions back. */
+export async function asBefore<T>(root: string, ledger: Map<string, LedgerEntry>, work: () => Promise<T>): Promise<T> {
+  await recoverInterruptedBaseline(root);
+  const restore = await restoreOriginals(root, ledger);
+  try {
+    return await work();
+  } finally {
+    await restore();
+  }
+}
+
 /** Put every changed file back as it was before the run. The returned function restores the run's versions. */
 async function restoreOriginals(root: string, ledger: Map<string, LedgerEntry>): Promise<() => Promise<void>> {
   const entries: JournalEntry[] = [];

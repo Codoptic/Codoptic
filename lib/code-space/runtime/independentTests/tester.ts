@@ -15,9 +15,13 @@ import { findBench, probeFile, runProbe, showImport, withBench, type TestBench }
  * break good code. It writes a probe: build this input, call the code, show what comes out. A reader then compares the
  * real output with the request, and must quote the wrong part or name the missing one, which is looked up in the output here: a
  * quote that is not there, or a "missing" part that is, counts for nothing. Then someone else tries to refute the claim.
+ *
+ * Every point quotes the person's words that ask for it, and a fault the code already had before the run counts only when their words ask
+ * for that to change. The same evening a run asked to clean up a player database was sent back because statValue(50) gave 5: a "demand"
+ * read out of a function's name. The agent obliged, and pushed a change that showed every rating ten times too high.
  */
 
-export interface Point { id: string; requirement: string; example: string; expected: string }
+export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it. */ asked?: string }
 export interface Fault { point: Point; probe: string; shown: string; evidence: string; why: string }
 export interface IndependentResult {
   /** passed: most points were checked and none is at fault. unavailable: too little could be checked to say. */
@@ -52,11 +56,12 @@ const POINTS_TOOL: ToolSpec = {
         items: {
           type: 'object',
           properties: {
+            asked: { type: 'string', description: 'The words of the request that ask for this, copied exactly, 3 to 25 of them. A point no words ask for is not a demand: leave it out.' },
             requirement: { type: 'string', description: 'One thing the request demands, in one sentence.' },
             example: { type: 'string', description: 'One concrete input that would show it broken if it were.' },
             expected: { type: 'string', description: 'What a correct result has for that input, worked out from the request or from the standard it names.' },
           },
-          required: ['requirement', 'example', 'expected'],
+          required: ['asked', 'requirement', 'example', 'expected'],
         },
       },
     },
@@ -97,9 +102,28 @@ const REFUTE_TOOL: ToolSpec = {
   },
 };
 
+const ASKED_TOOL: ToolSpec = {
+  name: 'asked_to_change',
+  description: 'Whether the request asks for this to be different from how it was.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      about: { type: 'string', description: 'What the request asks for, in one sentence, and what this behaviour is for.' },
+      asked: { type: 'boolean', description: 'True only when the request asks for this behaviour itself to become different.' },
+      words: { type: 'string', description: 'The words of the request that ask for it, copied exactly. Otherwise empty.' },
+    },
+    required: ['about', 'asked', 'words'],
+  },
+};
+
+const ASKED_SYSTEM = `Software was changed for a request. Afterwards a reviewer called one part of it and says the result is wrong. But that part gave the same result before the work began, so other code may rely on it, and changing it could break what works.
+Decide whether the request asks for this behaviour itself to change: it reports it as a fault, or describes how it should be from now on. That the request is about the same project, file or subject is not enough, and neither is a name or a type that suggests something else.
+Call asked_to_change once.`;
+
 const POINTS_SYSTEM = `You plan how a piece of software will be checked, before anyone looks at how it was built.
 From the request, list every separate thing that must be true of the result and can be seen by calling its public functions.
-- One point for each demand. Where the request lists cases (sizes, kinds, inputs), give each case that could go wrong its own point.
+- The interface shows what can be called. It is not a list of demands: code that is there for something else, which the request does not mention, gets no point.
+- One point for each demand, with the words that ask for it. Where the request lists cases (sizes, kinds, inputs), give each case that could go wrong its own point.
 - When the request names a file format, protocol or standard, add points for what makes output valid in it: required parts, their order, their allowed values. Copy the form of anything expected from the reference when one is given.
 - Choose examples where a careless version goes wrong: two things at once, a boundary, an uneven length, the less common case, something beside the main case that must not be lost. Keep each example small enough to read.
 - Leave out what only a person or a browser can see, what documents say, and how the code is written or tested.
@@ -164,6 +188,20 @@ export async function ask<T>({ session, signal }: Ask, system: string, content: 
 
 const text = (value: unknown, max = 600) => (typeof value === 'string' ? value.trim() : value === undefined || value === null ? '' : JSON.stringify(value)).slice(0, max);
 
+const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** Whether these are the person's own words. What they said earlier is background and asks for nothing now. */
+export function saidIn(request: string, words: string): boolean {
+  const quote = letters(words);
+  return quote.length >= 6 && letters(request.replace(/<earlier>[\s\S]*?<\/earlier>/g, '')).includes(quote);
+}
+
+const pointsFor = (request: string) => (input: Record<string, unknown>): Point[] | null => {
+  const listed = pointsIn(input);
+  const asked = listed?.filter((point) => saidIn(request, point.asked ?? '')) ?? null;
+  // A list in which nothing is asked for was made up: it is made again.
+  return listed?.length && !asked?.length ? null : asked && asked.map((point, index) => ({ ...point, id: `P${index + 1}` }));
+};
+
 function pointsIn(input: Record<string, unknown>): Point[] | null {
   let rows = input.points;
   // A list sent as text is still the list.
@@ -176,7 +214,7 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
   }
   if (!Array.isArray(rows)) return null;
   return (rows as Array<Record<string, unknown>>)
-    .map((row) => ({ requirement: text(row?.requirement), example: text(row?.example, 1_000), expected: text(row?.expected, 1_000) }))
+    .map((row) => ({ asked: text(row?.asked), requirement: text(row?.requirement), example: text(row?.example, 1_000), expected: text(row?.expected, 1_000) }))
     .filter((row) => row.requirement && row.example)
     .slice(0, MAX_POINTS)
     .map((row, index) => ({ id: `P${index + 1}`, ...row }));
@@ -249,6 +287,8 @@ export interface TesterInput extends Ask {
   projectFiles: string[];
   validation?: TerminalCommand[];
   terminal?: Pick<TerminalRunner, 'run'>;
+  /** Runs something with the changed files as they were before the run. */
+  asBefore?: <T>(work: () => Promise<T>) => Promise<T>;
   /** From an earlier round: the same points and probes, run on the corrected code. */
   previous?: IndependentResult;
   /** The points agreed before the work began. */
@@ -266,10 +306,10 @@ const nothing = (status: IndependentResult['status'], note: string, points: Poin
 export async function agreePoints(input: Ask & { root: string; request: string; projectFiles: string[]; reference?: string }): Promise<Point[]> {
   const interfaces = await interfacesFor({ root: input.root, changed: [], projectFiles: input.projectFiles, request: input.request });
   const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
-  const points = (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsIn, true)) ?? [];
+  const points = (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsFor(input.request), true)) ?? [];
   if (!points.length) return [];
   // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
-  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsIn);
+  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request));
   return [...points, ...(left ?? [])].slice(0, MAX_POINTS).map((point, index) => ({ ...point, id: `P${index + 1}` }));
 }
 
@@ -278,7 +318,14 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const interfaces = await interfacesFor({ root, changed: input.changed, projectFiles: input.projectFiles, request });
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('unavailable', 'This kind of project has no test runner the independent check can use.');
-  const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, pointsIn);
+  let madeUp = false;
+  const read = pointsFor(request);
+  const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
+    const asked = read(row);
+    madeUp = !asked && Boolean(pointsIn(row)?.length);
+    return asked;
+  });
+  if (!points && madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
   if (!points) return nothing('unavailable', 'The model did not list anything to check.');
   if (!points.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
 
@@ -316,6 +363,19 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     // A probe with a bad input is written anew next time.
     if (second?.inputValid === false) delete probes[point.id];
   }));
+  signal?.throwIfAborted();
+  // What was like this before the run is a fault only when the person asked for it to change.
+  const { asBefore } = input;
+  const fresh = faults.filter((fault) => !previous?.faults.some((item) => item.point.id === fault.point.id));
+  if (asBefore && fresh.length) {
+    const before = new Map<string, string | null>();
+    await asBefore(() => withBench(root, bench, () => eachAtOnce(fresh, AT_ONCE, async (fault) => void before.set(fault.point.id, (await runProbe(root, bench, fault.point.id, fault.probe, signal, input.terminal)).shown))));
+    await eachAtOnce(fresh, AT_ONCE, async (fault) => {
+      if (before.get(fault.point.id) !== fault.shown) return;
+      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null), true);
+      if (!asked?.asked) faults.splice(faults.indexOf(fault), 1);
+    });
+  }
   signal?.throwIfAborted();
   const known = new Set([...held, ...faults.map((fault) => fault.point.id)]);
   const open = points.map((point) => point.id).filter((id) => !known.has(id));

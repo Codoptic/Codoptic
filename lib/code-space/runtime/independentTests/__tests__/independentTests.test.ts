@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
 import { importedFiles, publicInterface } from '../publicInterface';
 import { checkableFiles, independentRound, requestText } from '../round';
-import { proven, testIndependently, type IndependentResult } from '../tester';
+import { proven, saidIn, testIndependently, type IndependentResult } from '../tester';
 
 vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn() }));
 const mocked = vi.mocked(chatTurnWithTools);
@@ -59,14 +59,18 @@ describe('the independent check, with node:test', () => {
     },
   } as never;
   const seen: Array<{ tool: string; content: string }> = [];
+  let ASKED = 'Double a number';
+  let words = '';
+  beforeEach(() => void ((ASKED = 'Double a number'), (words = '')));
   const answer = (holds: boolean | ((content: string) => boolean)) => {
     seen.length = 0;
     mocked.mockImplementation(async (...args: unknown[]) => {
       const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
       const tool = (args[2] as ToolSpec[])[0]?.name ?? 'write';
       seen.push({ tool, content });
-      if (tool === 'points_to_check') return call(tool, { points: [{ requirement: 'It doubles a number.', example: '4', expected: '8' }] });
+      if (tool === 'points_to_check') return call(tool, { points: [{ asked: ASKED, requirement: 'It doubles a number.', example: '4', expected: '8' }] });
       if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
+      if (tool === 'asked_to_change') return call(tool, { about: '', asked: Boolean(words), words });
       const good = /"result": 8/.test(content);
       if (tool === 'read_result') return call(tool, { correct: '8', found: '', verdict: good ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
       return call(tool, { working: '', input_valid: true, evidence_exact: true, claim_holds: typeof holds === 'function' ? holds(content) : holds, why: '' });
@@ -96,6 +100,30 @@ describe('the independent check, with node:test', () => {
     expect((await testIndependently(input(first, { answer: 'It is fine.' }))).faults).toHaveLength(1);
     expect((await testIndependently(input(first, { answer: 'It adds two on purpose.' }))).faults).toHaveLength(0);
   }, 30_000);
+
+  it('lists no demand the person did not make', async () => {
+    await project('x + 2');
+    answer(true);
+    ASKED = 'numbers must pass through unchanged';
+    expect(await testIndependently(input())).toMatchObject({ status: 'nothing_to_check', points: [], faults: [] });
+    expect(saidIn('<earlier>\nDouble a number.\n</earlier>\n\nClean up the database.', 'Double a number')).toBe(false);
+    expect(saidIn('Please, double a  number!', '"Double a number."')).toBe(true);
+  }, 30_000);
+
+  it('counts what was like this before only when the person asked for it to change', async () => {
+    await project('x + 2');
+    answer(true);
+    const same = async <T,>(work: () => Promise<T>) => work();
+    expect(await testIndependently(input(undefined, { asBefore: same }))).toMatchObject({ faults: [], open: ['P1'] });
+    words = 'something nobody said';
+    expect((await testIndependently(input(undefined, { asBefore: same }))).faults).toHaveLength(0);
+    words = 'Double a number';
+    expect((await testIndependently(input(undefined, { asBefore: same }))).faults).toHaveLength(1);
+    // The run broke it, so nobody has to have asked.
+    words = '';
+    const working = async <T,>(work: () => Promise<T>) => { await project('x * 2'); try { return await work(); } finally { await project('x + 2'); } };
+    expect((await testIndependently(input(undefined, { asBefore: working }))).faults).toHaveLength(1);
+  }, 60_000);
 
   it('says so when no probe could run', async () => {
     await project('x * 2');

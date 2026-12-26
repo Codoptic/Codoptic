@@ -48,10 +48,10 @@ describe('looking up what the work depends on', () => {
 });
 
 describe('the list the result is checked against', () => {
-  const row = (requirement: string) => ({ requirement, example: 'x', expected: 'y' });
+  const row = (requirement: string) => ({ asked: requirement, requirement, example: 'x', expected: 'y' });
   it('is read again for demands it left out', async () => {
     mocked.mockResolvedValueOnce(call('points_to_check', { points: [row('Titles are escaped.')] })).mockResolvedValueOnce(call('points_to_check', { points: [row('Guitar has two staves.')] }));
-    expect((await agreePoints({ session, root, request: 'x', projectFiles: [] })).map((point) => [point.id, point.requirement])).toEqual([['P1', 'Titles are escaped.'], ['P2', 'Guitar has two staves.']]);
+    expect((await agreePoints({ session, root, request: 'Titles are escaped. Guitar has two staves.', projectFiles: [] })).map((point) => [point.id, point.requirement])).toEqual([['P1', 'Titles are escaped.'], ['P2', 'Guitar has two staves.']]);
   });
 });
 

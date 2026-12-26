@@ -4,6 +4,7 @@ import { isTestPath } from '../completionEvidence';
 import { listRepositoryFiles } from '../repoMap';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../toolExecutor';
+import { asBefore } from '../validationBaseline';
 import { onlyCommentsChanged } from '../verificationPolicy';
 import { faultReport, testIndependently, type IndependentResult } from './tester';
 
@@ -69,6 +70,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       points: ctx.agreedPoints,
       previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
       answer: input.answer,
+      asBefore: (work) => asBefore(ctx.root, ctx.ledger, work),
     });
   } catch (error) {
     if (signal?.aborted) return null;
@@ -89,7 +91,7 @@ export function independentSummary(result: IndependentResult): string {
 }
 
 export function faultsForAgent(result: IndependentResult): string {
-  return `Someone who has not seen your code or your tests worked out what the request demands, called your code, and found this:\n\n${faultReport(result)}\n\nFor each: call the code the same way and look. If it holds, fix the cause in the code, also where the same mistake shows for other inputs, and correct any test of yours that expects the wrong result. Never change a test only to make it pass. If a finding is mistaken, leave the code as it is and say why in your final summary: that is weighed. Then finish with attempt_completion. The same calls are made again.`;
+  return `Someone who has not seen your code or your tests worked out what the request demands, called your code, and found this:\n\n${faultReport(result)}\n\nFor each: call the code the same way and look. If it holds, fix the cause in the code, also where the same mistake shows for other inputs, and correct any test of yours that expects the wrong result. Never change a test only to make it pass. If a finding is about code the request does not mention, or is mistaken, leave the code as it is and say why in your final summary: that is weighed. Then finish with attempt_completion. The same calls are made again.`;
 }
 
 /** Short lines for the person: what is still wrong. */
