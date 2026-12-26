@@ -1,5 +1,8 @@
 import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
+import { NvidiaProvider } from './nvidia';
+import { codopticEnv, collectPoolKeys, POOL_PREFIXES } from './keyPool';
+import { processShared } from '@/lib/processShared';
 import { hasPictures, picturesAsText } from './picturesAsText';
 
 export const FREE_ROUTER_DEFAULT_BASE_URL = 'https://free-router-mauve.vercel.app/v1';
@@ -39,6 +42,19 @@ export function freeRouterModelLadder(model: string, env: Record<string, string 
   return [...(configured?.length ? configured : [FREE_ROUTER_PREFERRED_MODEL, FREE_ROUTER_STEADY_MODEL]), model];
 }
 
+/** After NVIDIA fails to answer for a model, how long its requests go straight to the gateway. */
+const DIRECT_REST_MS = 60_000;
+const directRest = processShared('freerouter.directRest', () => new Map<string, number>());
+
+export function resetDirectRoute(): void {
+  directRest.clear();
+}
+
+/** NVIDIA's own id for a gateway model it hosts ("nvidia/<owner>/<model>"), or undefined for any other. */
+function nvidiaIdOf(model: string): string | undefined {
+  return /^nvidia\/[^/]+\/.+$/.test(model) ? model.slice('nvidia/'.length) : undefined;
+}
+
 /**
  * FreeRouter: self-hosted OpenAI-compatible gateway over free-tier models (Google AI
  * Studio, NVIDIA NIM, OpenRouter, Mistral, Matilda, Groq). Keys rotate across
@@ -75,6 +91,52 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       modelLadder: (model, pictures) => freeRouterModelLadder(model, process.env, pictures),
       rungFailover: true,
     });
+    const env = codopticEnv();
+    const off = [env.FREE_ROUTER_NVIDIA_DIRECT, env.CODOPTIC_NIM_FALLBACK].some((value) => /^(0|false|off|no)$/i.test(value ?? ''));
+    if (!off && collectPoolKeys(POOL_PREFIXES.nvidia, env).length) {
+      this.nvidia = new NvidiaProvider({ apiKey: '' }, { exact: true });
+    }
+  }
+
+  /**
+   * NVIDIA's models are asked at NVIDIA first, with the app's own NVIDIA keys, and through the gateway when that fails (the
+   * user's choice, 26 Dec 2026). The same model began its reply in about 1 s there and 4 to 7 s through the gateway, and a
+   * run has about 90 replies.
+   */
+  private readonly nvidia?: NvidiaProvider;
+
+  private directIdOf(model: unknown): string | undefined {
+    const id = typeof model === 'string' ? nvidiaIdOf(model) : undefined;
+    return this.nvidia && id && (directRest.get(id) ?? 0) <= Date.now() ? id : undefined;
+  }
+
+  protected override async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
+    const id = this.directIdOf(params.model);
+    if (id) {
+      try {
+        yield* this.nvidia!.chatWithToolsStream({ ...params, model: id });
+        return;
+      } catch (err) {
+        // Text already shown cannot be taken back, and a stopped run stays stopped.
+        if (params.signal?.aborted || (err as { emitted?: boolean }).emitted) throw err;
+        directRest.set(id, Date.now() + DIRECT_REST_MS);
+        yield { type: 'status', message: `NVIDIA did not answer for ${id}; asking through FreeRouter.` };
+      }
+    }
+    yield* super.streamOnce(params, lastRung);
+  }
+
+  protected override async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
+    const id = this.directIdOf(body.model);
+    if (id) {
+      try {
+        return await this.nvidia!.completeJson({ ...body, model: id }, signal);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        directRest.set(id, Date.now() + DIRECT_REST_MS);
+      }
+    }
+    return super.postJson(body, signal, lastRung);
   }
 
   /**

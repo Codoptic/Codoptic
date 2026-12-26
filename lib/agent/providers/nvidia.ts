@@ -35,19 +35,27 @@ export function nimModelLadder(model: string, env: Record<string, string | undef
 export class NvidiaProvider extends OpenAICompatibleProvider {
   id = 'nvidia' as const;
 
-  constructor(cfg: ProviderConfig) {
+  /** exact: the named model only, with another route behind it (FreeRouterProvider asks here first for NVIDIA's models). */
+  constructor(cfg: ProviderConfig, opts: { exact?: boolean } = {}) {
     super(cfg, process.env.NVIDIA_NIM_BASE_URL?.trim() || NVIDIA_NIM_DEFAULT_BASE_URL, {
       envBase: 'NVIDIA_ENDPOINT',
       poolId: 'nvidia',
       requestTimeoutMs: 240_000,
       // Data events only. Live probes: healthy streams start in 2-8s; stalls send nothing at all.
-      streamIdleTimeoutMs: 90_000,
+      // With a backup route, one silent minute is enough: two stalls of 90 s cost one turn three minutes (re-bench direct-writer-1).
+      streamIdleTimeoutMs: opts.exact ? 60_000 : 90_000,
       minOutputTokens: 2048,
-      modelLadder: (model) => nimModelLadder(model),
+      ...(opts.exact ? { hasBackupRoute: true } : { modelLadder: (model: string) => nimModelLadder(model) }),
       perKeyModelAccess: true,
       // As through FreeRouter, where it was measured.
       thinkingOffFirst: process.env.NEMOTRON_THINKING !== 'on',
     });
+  }
+
+  /** One request body built for the gateway, sent here instead: the gateway's thinking switch becomes NVIDIA's own. */
+  completeJson(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const { reasoning_effort: effort, prompt_cache_key: _key, ...rest } = body;
+    return this.postJson({ ...rest, ...(effort === 'minimal' ? this.thinkingSwitch(String(body.model)) : {}) }, signal);
   }
 
   /** NIM's Nemotron chat template takes enable_thinking; low or high reasoning effort did not reduce the thinking (23 Dec 2026). */

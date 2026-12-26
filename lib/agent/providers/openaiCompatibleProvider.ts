@@ -74,6 +74,8 @@ export interface CompatProviderOptions {
    * upstream again (fr-code: 7-12 s of failed Gemini hops per turn, measured 2026-12-22).
    */
   rungFailover?: boolean;
+  /** Another route to the same model stands behind this one: busy keys are waited for briefly, and a stall is not repeated here. */
+  hasBackupRoute?: boolean;
 }
 
 /** A failure that says the model is unavailable for now (quota, overload, outage, stall), not that the request is wrong. */
@@ -101,6 +103,9 @@ export function isThinkingSwitchRefusal(err: unknown): boolean {
 const RUNG_RATE_LIMIT_MS = 60_000;
 /** The longest a rung refused again and again is passed over: a daily quota resets at a fixed hour, not in a minute. */
 const RUNG_RATE_LIMIT_MAX_MS = 30 * 60_000;
+
+/** How long to wait for a free key when another route can take the request. */
+const BACKED_UP_KEY_WAIT_MS = 4_000;
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
 const DEFAULT_STREAM_IDLE_MS = 150_000;
@@ -280,14 +285,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
     }
   }
 
-  private async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
+  protected async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
     const body = this.toolBody(params, true);
     const model = this.modelForPool(params.model);
     const tried = new Set<number>();
     let lastError: unknown;
     // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
     // so a stream that timed out before sending anything gets one more try even with a single key.
-    let stallRetries = 1;
+    let stallRetries = this.options.hasBackupRoute ? 0 : 1;
     while (tried.size < Math.max(1, this.pool.size)) {
       let lease: KeyLease;
       try {
@@ -416,7 +421,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
       err.status = 401;
       throw err;
     }
-    return this.pool.acquire({ signal, exclude, model });
+    return this.pool.acquire({ signal, exclude, model, ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}) });
   }
 
   protected async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
@@ -435,7 +440,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
           throw typeof body.model === 'string' ? this.asRungFailure(err, body.model, lastRung) : err;
         }
       },
-      { signal, model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined },
+      { signal, model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined, ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}) },
     );
   }
 
