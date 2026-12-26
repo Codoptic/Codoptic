@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { splitAttached, withAttached } from '../attachmentLimits';
 import { RunFeed } from '../feed';
+import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 
 const picture = { name: 'picture-1.jpg', kind: 'picture' as const, kb: 120, path: '/state/_attachments/0b0e7c1e-1111-4222-8333-444455556666/1-picture-1.jpg' };
 const notes = { name: 'notes (v2).txt', kind: 'text' as const, kb: 3, path: '/state/_attachments/0b0e7c1e-1111-4222-8333-444455556667/1-notes (v2).txt' };
@@ -27,4 +28,9 @@ describe('what a person attached to a message', () => {
     const items = new RunFeed({ text: withAttached('Use these', [picture]), at: 1 }).take().items;
     expect(items[0]).toMatchObject({ kind: 'you', text: 'Use these', files: [{ kind: 'picture' }] });
   });
+});
+
+it('keeps the lines that mark a written file out of what the agent said', () => {
+  expect(agentMessageText('Now the module:\n\n@@FILE_TEXT@@\nconst a = 1;\n@@END_OF_FILE@@')).toBe('Now the module:\n\nconst a = 1;');
+  expect(agentMessageText('The line `@@FILE_TEXT@@` opens a file.')).toBe('The line `@@FILE_TEXT@@` opens a file.');
 });

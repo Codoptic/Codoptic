@@ -33,7 +33,8 @@ export function sanitizeAgentDisplayText(text: string | undefined | null): strin
  * sentence; using that here cut every reply at 260 characters and ran its lists into one line.
  */
 export function agentMessageText(text: string | undefined | null): string {
-  const whole = text?.replace(/\r\n/g, '\n').trim();
+  // The lines that open and close a file written as plain text are for the harness, not the reader.
+  const whole = text?.replace(/\r\n/g, '\n').replace(/^[^\S\n]*@@(?:FILE_TEXT|END_OF_FILE)@@[^\S\n]*(?:\n|$)/gm, '').trim();
   if (!whole) return '';
   if (/^(?:Subagent failed:|attempt_completion\s*\()/i.test(whole)) return sanitizeAgentDisplayText(whole);
   return whole;

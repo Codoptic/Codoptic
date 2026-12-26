@@ -1104,7 +1104,7 @@ export class SubagentRunner implements HelperControls {
       }
     }
     const state: HelperState = record?.stopReason ?? (this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
-    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(success ? summary : `Subagent failed: ${role}: ${summary}`) || summary, helperId: helper.id, state });
+    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state });
 
     // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.
     const continuable = !opts.isolation && this.retain(helper);

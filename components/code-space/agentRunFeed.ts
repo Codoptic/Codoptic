@@ -101,7 +101,7 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
         id: `feed:delegation:${event.event.id}`,
         kind: 'review',
         title: success ? `Subagent completed: ${String(payload?.role ?? 'helper')}` : `${humanizeRole(String(payload?.role ?? 'helper'))} needs attention`,
-        detail: typeof payload?.summary === 'string' ? sanitizeAgentDetailText(`Subagent failed: ${String(payload?.role ?? 'helper')}: ${payload.summary}`) : undefined,
+        detail: typeof payload?.summary === 'string' ? sanitizeAgentDetailText(payload.summary) : undefined,
         status: success ? 'success' : 'warning',
         createdAt: event.event.createdAt,
       };

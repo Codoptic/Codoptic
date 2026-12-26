@@ -2,6 +2,7 @@ import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/
 import { countChanges } from '@/lib/code-space/lineDiff';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AgentEvent } from '@/lib/code-space/runtime/events';
+import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import { splitAttached } from './attachmentLimits';
 import type { FeedItem, FeedStep, GoalProgress, PlanStep } from './types';
 
@@ -153,7 +154,7 @@ export class RunFeed {
 
   /** The whole of what the agent has said in this message so far. The same message growing stays one item. */
   private say(text: string, at: number): void {
-    const said = text.trim();
+    const said = agentMessageText(text);
     if (!said) return;
     const open = this.message;
     if (open && (said.startsWith(open.text) || open.text.startsWith(said))) {

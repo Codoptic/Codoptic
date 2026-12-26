@@ -149,7 +149,7 @@ describe('SubagentRunner', () => {
     expect(result.success).toBe(false);
     // The helper's own words, not a canned message chosen from them (keyword-gate audit #1).
     expect(result.summary).toBe('Reviewed the approved plan, but this run is constrained to suggest-only review and source edits are blocked. No source files were modified.');
-    expect(completed?.payload).toMatchObject({ summary: `Docs reader reported: ${result.summary}` });
+    expect(completed?.payload).toMatchObject({ summary: `${result.summary}` });
     expect(JSON.stringify(completed?.payload)).not.toMatch(/success=false|summary=/);
   });
 });
