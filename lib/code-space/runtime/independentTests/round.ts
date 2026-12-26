@@ -1,0 +1,95 @@
+import path from 'node:path';
+import type { ProviderSession } from '@/lib/agent/providers';
+import { isTestPath } from '../completionEvidence';
+import { listRepositoryFiles } from '../repoMap';
+import type { TerminalCommand } from '../terminalPolicy';
+import type { CodeAgentContext } from '../toolExecutor';
+import { onlyCommentsChanged } from '../verificationPolicy';
+import { faultReport, testIndependently, type IndependentResult } from './tester';
+
+/** One round of the independent check inside a run: whether it applies, what it is asked, and what is said about it. */
+
+/** Rounds in which faults go back to the agent. After that the run ends and says what is still wrong. */
+export const RUN_ROUNDS = 2;
+export const GOAL_ROUNDS = 4;
+const ROUND_LIMIT_MS = 8 * 60_000;
+const EARLIER_CHARS = 6_000;
+const CODE = /\.(?:[cm]?[jt]sx?|py)$/;
+
+export interface IndependentState {
+  result: IndependentResult;
+  /** The changed files as they were when it ran: the same files are not checked twice. */
+  mark: string;
+  rounds: number;
+}
+
+type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent'>;
+
+const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
+
+/** The source files a check could call. None for prose, tests, styles, or a change of comments alone. */
+export function checkableFiles(ledger: CodeAgentContext['ledger']): string[] {
+  const files = Array.from(ledger).filter(([file, entry]) => !entry.deleted && CODE.test(file) && !isTestPath(file) && !file.startsWith('.agent/') && !/(?:^|\/)[\w.-]+\.config\.[cm]?[jt]s$/.test(file));
+  return onlyCommentsChanged(files.map(([, entry]) => entry)) ? [] : files.map(([file]) => file);
+}
+
+/** The person's own words: what they ask now, with earlier messages only as background. */
+export function requestText(prompt: string, said: string[] = [], condition?: string): string {
+  const earlier = said.filter((text) => text.trim() && text.trim() !== prompt.trim()).join('\n\n').slice(-EARLIER_CHARS);
+  return [
+    earlier ? `Said earlier in the conversation. Background only: list no point for it unless the request below carries it on.\n<earlier>\n${earlier}\n</earlier>` : '',
+    prompt,
+    condition && condition.trim() !== prompt.trim() ? `It is finished when: ${condition}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+/** Checks the change, or returns the last result when nothing changed since. Null when there is nothing to check or it was stopped. */
+export async function independentRound(ctx: Ctx, input: { session?: ProviderSession; prompt: string; condition?: string; answer?: string; validation?: TerminalCommand[]; signal?: AbortSignal; test?: typeof testIndependently }): Promise<IndependentState | null> {
+  const { session, signal } = input;
+  const changed = checkableFiles(ctx.ledger);
+  if (!session || signal?.aborted || ctx.autonomy === 'suggest_only' || !changed.length) return null;
+  const mark = markOf(ctx);
+  // The same files with the same words are the same answer; an answer to its faults is weighed even when no file changed.
+  if (ctx.independent?.mark === mark && !(input.answer && ctx.independent.result.status === 'failed')) return ctx.independent;
+  const status = (title: string, state: 'running' | 'success' | 'warning') => ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:independent`, title, phase: 'independent_check', status: state, createdAt: Date.now() } });
+  await status('Checking the result against your request', 'running');
+  await ctx.emitRuntime('review.started', { critic: 'independent-tests' });
+  const deadline = AbortSignal.timeout(ROUND_LIMIT_MS);
+  let result: IndependentResult;
+  try {
+    result = await (input.test ?? testIndependently)({
+      session,
+      root: ctx.root,
+      request: requestText(input.prompt, ctx.personSaid, input.condition),
+      changed,
+      written: new Set(Array.from(ctx.ledger.keys(), (file) => file.split(path.sep).join('/'))),
+      projectFiles: await listRepositoryFiles(ctx.root),
+      validation: input.validation,
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
+      answer: input.answer,
+    });
+  } catch (error) {
+    if (signal?.aborted) return null;
+    const why = deadline.aborted ? `It was not done after ${ROUND_LIMIT_MS / 60_000} minutes.` : error instanceof Error ? error.message : String(error);
+    result = { status: 'unavailable', points: [], held: [], faults: [], open: [], probes: {}, outputs: {}, note: why };
+  }
+  ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };
+  await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : result.status === 'unavailable' ? 'unknown' : 'pass', transcript: false });
+  await status(independentSummary(result), result.status === 'failed' || result.status === 'unavailable' ? 'warning' : 'success');
+  return ctx.independent;
+}
+
+export function independentSummary(result: IndependentResult): string {
+  if (result.status === 'nothing_to_check') return 'Nothing in the request could be checked by calling the code';
+  if (result.status === 'unavailable') return result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : 'The independent check could not run';
+  const open = result.open.length ? `, ${result.open.length} not settled` : '';
+  return result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`;
+}
+
+export function faultsForAgent(result: IndependentResult): string {
+  return `Someone who has not seen your code or your tests worked out what the request demands, called your code, and found this:\n\n${faultReport(result)}\n\nFor each: call the code the same way and look. If it holds, fix the cause in the code, also where the same mistake shows for other inputs, and correct any test of yours that expects the wrong result. Never change a test only to make it pass. If a finding is mistaken, leave the code as it is and say why in your final summary: that is weighed. Then finish with attempt_completion. The same calls are made again.`;
+}
+
+/** Short lines for the person: what is still wrong. */
+export const faultLines = (result: IndependentResult): string[] => result.faults.map(({ point, why }) => `${point.requirement} ${why}`.slice(0, 400));

@@ -50,6 +50,8 @@ const RecordSchema = z.object({
   tokens: z.number(),
   turns: z.number(),
   filesChanged: z.number().optional(),
+  /** It ended, but its own checks did not all pass: shown as needing a look, never as a clean finish. */
+  needsLook: z.boolean().optional(),
   /** Set on a run that is one of several tries at the same task (compareRuns.ts). */
   comparisonId: z.string().optional(),
   /** The process that owns it: a record left "working" by a process that is gone was interrupted. */
@@ -86,11 +88,11 @@ export function wentOn(runs: readonly RunIndexRecord[]): Set<string> {
 const words = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 400) : undefined);
 
 /** The record's state after one event, from the event's type and typed fields. */
-function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: Record<string, unknown>): Pick<RunIndexRecord, 'state' | 'note'> {
+function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: Record<string, unknown>): Pick<RunIndexRecord, 'state' | 'note' | 'needsLook'> {
   switch (type) {
     case 'run.created':
       // Also a run that waited for a decision on its changes and goes on.
-      return { state: 'working', note: undefined };
+      return { state: 'working', note: undefined, needsLook: undefined };
     case 'tool.approval.required':
       // An edit proposed in Confirm mode holds nothing up: the run goes on, and says so itself when its changes are ready.
       if (typeof payload.toolCallId !== 'string') return { state: record.state, note: record.note };
@@ -113,7 +115,7 @@ function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: R
       if (payload.phase === 'awaiting_clarification') return { state: 'waiting', note: QUESTION_NOTE };
       if (payload.status === 'cancelled') return { state: 'stopped', note: undefined };
       if (payload.status === 'awaiting_review') return { state: 'waiting', note: 'Its changes are ready for you to review.' };
-      return { state: 'done', note: payload.status === 'verified' ? undefined : words(payload.summary) };
+      return { state: 'done', note: payload.status === 'verified' ? undefined : words(payload.summary), needsLook: payload.status === 'needs_review' || undefined };
     }
     case 'run.failed':
       return { state: 'failed', note: words(payload.message) };

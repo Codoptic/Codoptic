@@ -379,7 +379,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   private thinkingOffFields(params: ChatWithToolsParams, model = params.model): Record<string, unknown> | undefined {
-    if ((params.thinking !== 'off' && !this.options.thinkingOffFirst) || this.pool.refusedThinkingSwitch(model)) return undefined;
+    if (params.thinking === 'on' || (params.thinking !== 'off' && !this.options.thinkingOffFirst) || this.pool.refusedThinkingSwitch(model)) return undefined;
     return this.thinkingSwitch(model);
   }
 

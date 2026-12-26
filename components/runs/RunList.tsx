@@ -37,7 +37,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <StateLabel state={run.approvals.length ? 'waiting' : run.state} />
+            <StateLabel state={run.approvals.length ? 'waiting' : run.state === 'done' && run.needsLook ? 'look' : run.state} />
             <Link
               href={href}
               title={run.title}

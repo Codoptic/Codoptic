@@ -178,7 +178,7 @@ function RunRows({ runs, onRun }: { runs: RunView[]; onRun: (id: string) => void
           <button type="button" onClick={() => onRun(run.runId)} className="flex min-h-16 w-full items-center gap-3 py-3 text-left active:bg-ink-900">
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 break-words text-base leading-[22px] text-ink-100">{run.title}</span>
-              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-400"><StateWord state={run.state} /><span>{run.project}</span><span>{ago(run.live ? run.startedAt : run.updatedAt, now)}</span></span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-400"><StateWord state={run.state} needsLook={run.needsLook} /><span>{run.project}</span><span>{ago(run.live ? run.startedAt : run.updatedAt, now)}</span></span>
             </span>
             <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-500" />
           </button>

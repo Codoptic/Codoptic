@@ -350,6 +350,7 @@ async function runCode(
     permissionMode: 'code',
     frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
     userRequest: prompt,
+    personSaid: request.messages.filter((message) => message.role === 'user').map((message) => message.content),
     scratchFiles: new Set<string>(),
     spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),

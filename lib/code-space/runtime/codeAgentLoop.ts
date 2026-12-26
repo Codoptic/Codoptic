@@ -789,10 +789,14 @@ export class CodeAgentLoop {
       let turn: AssistantTurn | undefined;
       // While a file is being written as plain replies (create_files with more: true), the model is offered no tools.
       let attemptTools: ToolSpec[] = ctx.longWrite ? [] : this.resolveTools(ctx, opts);
+      ctx.lastTool = undefined;
+      // Two turns, not one: a model that still calls something else is refused and has one more to answer in.
       if (!ctx.longWrite && opts.finalTool && opts.budget.turnsRemaining() <= 1 && !opts.finalTool.done()) {
         const only = attemptTools.filter((spec) => spec.name === opts.finalTool!.name);
         if (only.length) {
           attemptTools = only;
+          ctx.lastTool = opts.finalTool.name;
+          this.mustAct = true;
           this.messages.push({ role: 'user', harness: 'note', content: opts.finalTool.note });
         }
       }

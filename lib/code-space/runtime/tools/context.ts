@@ -233,6 +233,10 @@ export interface CodeAgentContext {
   frozenTestRoots?: string[];
   /** The person's request for this run, as typed. A new file it names is never refused as a throwaway check. */
   userRequest?: string;
+  /** Every message the person sent in this conversation, oldest first. */
+  personSaid?: string[];
+  /** The latest independent check of this run's result (independentTests/round.ts). */
+  independent?: import('../independentTests/round').IndependentState;
   /** Throwaway files this run wrote under .agent/scratch/ (shared with its helpers); deleted when the run ends. */
   scratchFiles?: Set<string>;
   /** New files that were refused once as looking like throwaway checks; writing one again keeps it in the project. */
@@ -269,6 +273,8 @@ export interface CodeAgentContext {
   /** Set on a helper's context: the only tools it may run. Enforced at dispatch, not only offered (audit M1, T-S4). */
   /** Set for a turn in which only these tools run: a writer that has looked long enough (CodeAgentLoopOptions.writeBy). */
   writeNow?: ReadonlySet<string>;
+  /** Set for a helper's last turn: the one tool that ends it. A model calls others from memory even when only this one is offered. */
+  lastTool?: string;
   allowedToolNames?: ReadonlySet<string>;
   onBeforeCompact?: () => Promise<void>;
   userHooks?: import('../userHooks').UserHooksConfig;

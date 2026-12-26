@@ -82,7 +82,7 @@ export class RunFeed {
       : payload.phase === 'awaiting_clarification' ? (['It has a question for you.', 'wait'] as const)
       : payload.status === 'awaiting_review' ? (['Its changes are ready for you to review.', 'wait'] as const)
       : payload.status === 'verified' ? (['Finished and checked.', 'good'] as const)
-      : (['Finished. Some of it is not checked.', 'plain'] as const);
+      : (['Finished, but some of it needs a look. See the last message.', 'wait'] as const);
     this.push({ kind: 'end', text, tone, at });
   }
 

@@ -84,7 +84,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-base font-semibold leading-5 text-ink-100">{run?.title ?? 'Run'}</h1>
             <p className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">
-              {run && <StateWord state={run.state} />}
+              {run && <StateWord state={run.state} needsLook={run.needsLook} />}
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
             </p>
           </div>

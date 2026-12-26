@@ -1,0 +1,141 @@
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { isTestPath } from '../completionEvidence';
+import type { TerminalCommand } from '../terminalPolicy';
+import { TerminalRunner } from '../terminalRunner';
+
+/**
+ * Runs a probe the way the project runs its own tests, so its settings, aliases and TypeScript work. A probe builds one input, calls
+ * the code and hands the result to `show`, which writes it to a file: nothing is read from the runner's prose.
+ */
+
+export type BenchKind = 'vitest' | 'jest' | 'node' | 'pytest';
+
+export interface TestBench {
+  kind: BenchKind;
+  /** The package the tests belong to, from the project root. '' is the root itself. */
+  home: string;
+  /** Where a new test file goes, from the project root: beside the project's own tests, so its settings and aliases apply. */
+  folder: string;
+  extension: string;
+  /** Python's own command, such as a project's .venv. */
+  python?: { command: string; args: string[] };
+  /** An older test of the project, for its style and imports. Never one this run wrote. */
+  sample?: { path: string; text: string };
+}
+
+export interface ProbeRun {
+  /** What the code gave back, or the error it threw. Null when the probe itself could not run: that says nothing about the code. */
+  shown: string | null;
+  output: string;
+}
+
+const NAME = 'codoptic-independent';
+const TEST_LIMIT_MS = 120_000;
+const SAMPLE_CHARS = 7_000;
+const SHOWN_CHARS = 200_000;
+
+const inside = (home: string, file: string) => !home || file.startsWith(`${home}/`);
+
+export async function findBench(root: string, input: { projectFiles: string[]; changed: string[]; written: ReadonlySet<string>; validation?: TerminalCommand[] }): Promise<TestBench | null> {
+  const { projectFiles, changed, written } = input;
+  const older = projectFiles.filter((file) => isTestPath(file) && !written.has(file) && !file.startsWith('.agent/'));
+  const source = changed.filter((file) => !isTestPath(file));
+  const near = (files: string[]) => [...files].sort((a, b) => shared(b, source[0] ?? '') - shared(a, source[0] ?? '') || a.length - b.length);
+  const sampleOf = async (files: string[]) => {
+    for (const file of near(files).slice(0, 12)) {
+      const text = await readFile(path.join(root, file), 'utf8').catch(() => '');
+      if (text.length > 200 && text.length <= SAMPLE_CHARS) return { path: file, text };
+    }
+    return undefined;
+  };
+  if (source.some((file) => file.endsWith('.py'))) {
+    const tests = older.filter((file) => file.endsWith('.py'));
+    const command = input.validation?.find((item) => item.kind === 'test' && [item.command, ...item.args].some((word) => /pytest/.test(word)));
+    if (!command) return null;
+    const at = command.args.findIndex((word) => /pytest/.test(word));
+    const sample = await sampleOf(tests);
+    return { kind: 'pytest', home: '', folder: folderOf(sample?.path ?? tests[0], 'tests'), extension: '.py', python: { command: command.command, args: command.args.slice(0, at + 1) }, sample };
+  }
+  const script = source.find((file) => /\.[cm]?[jt]sx?$/.test(file));
+  if (!script) return null;
+  let home = path.posix.dirname(script);
+  while (home !== '.' && !projectFiles.includes(`${home}/package.json`)) home = path.posix.dirname(home);
+  if (home === '.') home = '';
+  const manifest = JSON.parse(await readFile(path.join(root, home, 'package.json'), 'utf8').catch(() => '{}')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; type?: string };
+  const has = (name: string) => Boolean(manifest.dependencies?.[name] ?? manifest.devDependencies?.[name]);
+  const kind: BenchKind = has('vitest') ? 'vitest' : has('jest') ? 'jest' : 'node';
+  const tests = older.filter((file) => inside(home, file) && /\.[cm]?[jt]sx?$/.test(file));
+  const sample = await sampleOf(tests);
+  const typed = /\.[cm]?tsx?$/.test(sample?.path ?? script);
+  // Node runs TypeScript itself only for plain syntax; a project that tests with node:test and .ts files shows how in its sample.
+  const extension = kind === 'node' ? (sample ? path.posix.basename(sample.path).replace(/^[^.]*/, '') : '.test.mjs') : `.test.${typed ? 'ts' : 'js'}`;
+  return { kind, home, folder: folderOf(sample?.path ?? tests[0], path.posix.join(home || '.', 'tests')), extension, sample };
+}
+
+const folderOf = (file: string | undefined, otherwise: string) => (file ? path.posix.dirname(file) : otherwise);
+const shared = (a: string, b: string) => {
+  const other = new Set(b.split(/[/._-]/));
+  return a.split(/[/._-]/).filter((part) => part && other.has(part)).length;
+};
+
+export const probeFile = (bench: TestBench, id: string) => path.posix.join(bench.folder, bench.kind === 'pytest' ? `test_${NAME.replace('-', '_')}_${id}.py` : `${NAME}-${id}${bench.extension}`);
+const helperFile = (bench: TestBench) => path.posix.join(bench.folder, bench.kind === 'pytest' ? 'codoptic_show.py' : `codoptic-show.${/\.tsx?$/.test(bench.extension) ? 'ts' : 'mjs'}`);
+/** How a probe imports `show`, as written in its first line. */
+export const showImport = (bench: TestBench) => (bench.kind === 'pytest' ? 'from codoptic_show import show' : `import { show } from './${/\.tsx?$/.test(bench.extension) && bench.kind !== 'node' ? 'codoptic-show' : path.posix.basename(helperFile(bench))}';`);
+
+// An error from the code under test is a result like any other. One in the probe itself fails before show is called.
+const SHOW_SCRIPT = `import { writeFileSync } from 'node:fs';
+const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : item, 1) ?? String(value);
+export async function show(run) {
+  let out;
+  try { out = text(await run()); } catch (error) { out = 'It threw an error: ' + (error && error.stack ? String(error.stack).split('\\n').slice(0, 4).join('\\n') : String(error)); }
+  writeFileSync(process.env.CODOPTIC_SHOW_FILE, out);
+}
+`;
+const SHOW_PYTHON = `import json, os, traceback
+def show(run):
+    try:
+        value = run()
+        out = value if isinstance(value, str) else json.dumps(value, default=repr, indent=1)
+    except Exception:
+        out = 'It threw an error: ' + traceback.format_exc()[-1500:]
+    with open(os.environ['CODOPTIC_SHOW_FILE'], 'w') as file:
+        file.write(out)
+`;
+
+/** Puts the helper beside the tests for as long as `work` takes, and removes it and anything a probe left. */
+export async function withBench<T>(root: string, bench: TestBench, work: () => Promise<T>): Promise<T> {
+  const helper = path.join(root, helperFile(bench));
+  await mkdir(path.dirname(helper), { recursive: true });
+  await writeFile(helper, bench.kind === 'pytest' ? SHOW_PYTHON : helper.endsWith('.ts') ? `// @ts-nocheck\n${SHOW_SCRIPT}` : SHOW_SCRIPT);
+  try {
+    return await work();
+  } finally {
+    await rm(helper, { force: true });
+  }
+}
+
+export async function runProbe(root: string, bench: TestBench, id: string, code: string, signal?: AbortSignal, terminal: Pick<TerminalRunner, 'run'> = new TerminalRunner()): Promise<ProbeRun> {
+  const file = probeFile(bench, id);
+  const full = path.join(root, file);
+  const shownAt = path.join(root, '.agent', 'tests', `${NAME}-${id}-${process.pid}.txt`);
+  await mkdir(path.dirname(shownAt), { recursive: true });
+  const local = path.posix.relative(bench.home || '.', file);
+  const commands: Record<BenchKind, { command: string; args: string[] }> = {
+    vitest: { command: 'npx', args: ['--no-install', 'vitest', 'run', local] },
+    jest: { command: 'npx', args: ['--no-install', 'jest', '--runTestsByPath', local] },
+    node: { command: 'node', args: ['--test', local] },
+    pytest: { command: bench.python?.command ?? 'python3', args: [...(bench.python?.args ?? ['-m', 'pytest']), local, '-q', '-p', 'no:cacheprovider'] },
+  };
+  try {
+    await writeFile(full, code);
+    const { command, args } = commands[bench.kind];
+    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
+    const shown = await readFile(shownAt, 'utf8').then((text) => text.slice(0, SHOWN_CHARS), () => null);
+    return { shown, output: ran.output.slice(-3_000) };
+  } finally {
+    await rm(full, { force: true });
+    await rm(shownAt, { force: true });
+  }
+}

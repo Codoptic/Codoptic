@@ -68,6 +68,22 @@ describe('a run with a final tool it has not called', () => {
     expect(notes[2]).toBe('Last turn: record your verdict.');
   });
 
+  // 26 Dec 2026: both reviewers of a goal run spent their last turns on commands they were no longer offered, and gave no verdict.
+  it('does not run another tool the model calls from memory at the end', async () => {
+    const terminal = { run: vi.fn(async () => ({ status: 'passed', output: 'ran', exitCode: 0 })) };
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => turn({ toolCalls: [{ id: `c${Math.random()}`, name: 'read_file', input: { path: 'a.js' } }] }));
+    await writeFile(path.join(tmpDir, 'a.js'), 'const secret = 1;\n');
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: review');
+    await loop.run({ ...context(), terminal } as never, {
+      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 2), tools: [{ ...verdictSpec, name: 'read_file' }, verdictSpec], evidenceGate: false,
+      finalTool: { name: 'record_verdict', done: () => false, note: 'Last turn.' },
+    });
+    const thread = JSON.stringify(loop.exportThread());
+    expect(thread).toContain('This is your last turn, so read_file did not run');
+    expect(thread).not.toContain('const secret');
+  });
+
   it('keeps every tool once the final tool has been called', async () => {
     const tools: string[][] = [];
     vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {

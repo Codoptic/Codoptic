@@ -22,6 +22,8 @@ export interface BoardRun {
   title: string;
   mode: string;
   state: RunState;
+  /** It ended, but not all of its own checks passed. */
+  needsLook?: boolean;
   note?: string;
   startedAt: number;
   updatedAt: number;

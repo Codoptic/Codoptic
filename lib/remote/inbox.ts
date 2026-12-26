@@ -52,7 +52,7 @@ const urgency = (need: NeedView) => (need.kind === 'approval' ? (need.critical ?
 export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean): RunView {
   const live = isLive(run.runId);
   return {
-    runId: run.runId, project: run.projectName, title: run.title, mode: run.mode, state: run.state, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
+    runId: run.runId, project: run.projectName, title: run.title, mode: run.mode, state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
     model: run.model, filesChanged: run.filesChanged, turns: run.turns, live, canSay: live || (saved && !superseded),
   };
 }

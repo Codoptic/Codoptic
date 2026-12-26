@@ -32,6 +32,8 @@ export interface SupervisorInput {
   subagentResults?: SubagentResult[];
   /** Why the independent review gave no verdict (it threw, or it recorded no verdict). Always blocks (audit GM-6). */
   reviewUnavailable?: string;
+  /** What the independent check of the request still finds wrong (independentTests/). */
+  independentFaults?: string[];
   delegationRequired?: boolean;
   delegationReconciled?: boolean;
   implementationContract?: ImplementationContract;
@@ -92,6 +94,9 @@ export class Supervisor {
     // "the fallback lock is unavailable" made a real finding non-blocking).
     const failedSubagents = (input.subagentResults ?? []).filter((result) => !result.success && !result.advisory);
     const unfinishedAdvisors = (input.subagentResults ?? []).filter((result) => !result.success && result.advisory).map((result) => result.role);
+    if (input.independentFaults?.length) {
+      blockers.push(`An independent check found ${input.independentFaults.length} thing${input.independentFaults.length === 1 ? '' : 's'} that ${input.independentFaults.length === 1 ? 'does' : 'do'} not match your request.`);
+    }
     if (input.reviewUnavailable) {
       blockers.push(`Independent review did not return a verdict (${input.reviewUnavailable}); review the change before relying on it.`);
     }

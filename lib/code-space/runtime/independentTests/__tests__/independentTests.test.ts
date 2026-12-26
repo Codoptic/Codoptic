@@ -1,0 +1,141 @@
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
+import { importedFiles, publicInterface } from '../publicInterface';
+import { checkableFiles, independentRound, requestText } from '../round';
+import { proven, testIndependently, type IndependentResult } from '../tester';
+
+vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn() }));
+const mocked = vi.mocked(chatTurnWithTools);
+const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
+const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: name, name, input }] });
+
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(path.join(process.cwd(), '.tmp-independent-'));
+  mocked.mockReset();
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+describe('what a test author is shown', () => {
+  it('has the exported signatures and types, and none of the code', () => {
+    const shown = publicInterface('a.ts', `interface Used { id: number }\ninterface Unused { secret: string }\nconst hidden = 41;\n/** Doubles. */\nexport function double(x: Used, by = 2): number {\n  return x.id * by + hidden;\n}\nexport const half = (x: number) => x / 2;\nexport class Box {\n  private inner = 1;\n  open(): number { return this.inner; }\n}\n`);
+    expect(shown).toContain('interface Used { id: number }');
+    expect(shown).toContain('export function double(x: Used, by = 2): number;');
+    expect(shown).toContain('open(): number;');
+    for (const secret of ['hidden', 'Unused', 'x / 2', 'this.inner', 'x.id * by']) expect(shown).not.toContain(secret);
+  });
+
+  it('follows relative and aliased imports', () => {
+    expect(importedFiles('lib/a.ts', "import { b } from './b';\nimport c from '@/lib/c';\nimport React from 'react';", new Set(['lib/b.ts', 'lib/c.ts']))).toEqual(['lib/b.ts', 'lib/c.ts']);
+  });
+});
+
+describe('a claim that something is wrong', () => {
+  it('has to be borne out by the output', () => {
+    expect(proven('<note>\n  <rest/>\n</note>', '<note><rest/>', '')).toContain('The output has');
+    expect(proven('<note/>', '', '<tuplet/>')).toContain('The output has no');
+    expect(proven('<note/>', '<chord/>', '')).toBeNull();
+    expect(proven('<tuplet/>', '', '<tuplet/>')).toBeNull();
+  });
+});
+
+describe('the independent check, with node:test', () => {
+  const project = async (body: string) => {
+    await mkdir(path.join(root, 'tests'), { recursive: true });
+    await writeFile(path.join(root, 'package.json'), '{"type":"module"}');
+    await writeFile(path.join(root, 'double.mjs'), `export function double(x) {\n  return ${body};\n}\n`);
+  };
+  // The sandbox is off under the test runner, and probes refuse to run without it.
+  const terminal = {
+    run: async (command: { command: string; args: string[]; cwd: string }) => {
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      const ran = spawnSync(command.command, command.args, { cwd: command.cwd, encoding: 'utf8', env });
+      return { status: ran.status === 0 ? 'passed' : 'failed', output: `${ran.stdout}${ran.stderr}` };
+    },
+  } as never;
+  const seen: Array<{ tool: string; content: string }> = [];
+  const answer = (holds: boolean | ((content: string) => boolean)) => {
+    seen.length = 0;
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+      const tool = (args[2] as ToolSpec[])[0]?.name ?? 'write';
+      seen.push({ tool, content });
+      if (tool === 'points_to_check') return call(tool, { points: [{ requirement: 'It doubles a number.', example: '4', expected: '8' }] });
+      if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
+      const good = /"result": 8/.test(content);
+      if (tool === 'read_result') return call(tool, { correct: '8', found: '', verdict: good ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
+      return call(tool, { working: '', input_valid: true, evidence_exact: true, claim_holds: typeof holds === 'function' ? holds(content) : holds, why: '' });
+    });
+  };
+  const input = (previous?: IndependentResult, extra = {}) => ({ session: { id: 'openai', model: 'm', apiKey: '' } as never, root, request: 'Double a number.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['package.json', 'double.mjs'], previous, terminal, ...extra });
+
+  it('finds a wrong result, sees it put right, and leaves nothing behind', async () => {
+    await project('x + 2');
+    answer(true);
+    const first = await testIndependently(input());
+    expect(first).toMatchObject({ status: 'failed', faults: [{ point: { id: 'P1' }, evidence: 'The output has: "result": 6' }] });
+    expect(seen.every((item) => !item.content.includes('x + 2'))).toBe(true);
+    expect(await readdir(path.join(root, 'tests'))).toEqual([]);
+    await project('x * 2');
+    expect(await testIndependently(input(first))).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
+    expect(seen.filter((item) => item.tool === 'points_to_check')).toHaveLength(1);
+  }, 30_000);
+
+  it('drops a claim that does not survive, also after the author answers it', async () => {
+    await project('x + 2');
+    answer(false);
+    expect(await testIndependently(input())).toMatchObject({ faults: [], open: ['P1'], status: 'unavailable' });
+    answer((content) => !content.includes('adds two on purpose'));
+    const first = await testIndependently(input());
+    expect(first.faults).toHaveLength(1);
+    expect((await testIndependently(input(first, { answer: 'It is fine.' }))).faults).toHaveLength(1);
+    expect((await testIndependently(input(first, { answer: 'It adds two on purpose.' }))).faults).toHaveLength(0);
+  }, 30_000);
+
+  it('says so when no probe could run', async () => {
+    await project('x * 2');
+    answer(true);
+    const reply = mocked.getMockImplementation()!;
+    mocked.mockImplementation(async (...args) => ((args[2] as ToolSpec[]).length ? reply(...args) : turn({ text: 'not a program (', stopReason: 'end_turn' })));
+    expect(await testIndependently(input())).toMatchObject({ status: 'unavailable', open: ['P1'] });
+  }, 30_000);
+});
+
+describe('one round inside a run', () => {
+  const entry = (afterContent: string, beforeContent = '') => ({ beforeContent, afterContent, deleted: false, existedBefore: Boolean(beforeContent) });
+  const context = (files: Record<string, ReturnType<typeof entry>>) => ({ root, runId: 'r', autonomy: 'full_access_local', ledger: new Map(Object.entries(files)), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) }) as never as Parameters<typeof independentRound>[0];
+  const failed = { status: 'failed', points: [{ id: 'P1', requirement: 'r', example: 'e', expected: 'x' }], held: [], faults: [], open: [], probes: {}, outputs: {} } as IndependentResult;
+
+  it('has nothing to check in prose, tests, settings or comments', () => {
+    const files = (record: Record<string, ReturnType<typeof entry>>) => checkableFiles(new Map(Object.entries(record)) as never);
+    expect(files({ 'README.md': entry('x'), 'a.test.ts': entry('x'), 'vite.config.ts': entry('x'), 'b.css': entry('x') })).toEqual([]);
+    expect(files({ 'a.ts': entry('// new\nconst a = 1;', 'const a = 1;') })).toEqual([]);
+    expect(files({ 'a.ts': entry('const a = 2;', 'const a = 1;'), 'README.md': entry('x') })).toEqual(['a.ts']);
+  });
+
+  it('does not check the same files twice, and checks again after a change or an answer', async () => {
+    const test = vi.fn(async () => failed);
+    const ctx = context({ 'a.ts': entry('const a = 1;') });
+    const input = { session: {} as never, prompt: 'p', test };
+    expect((await independentRound(ctx, input))?.rounds).toBe(1);
+    expect((await independentRound(ctx, input))?.rounds).toBe(1);
+    expect((await independentRound(ctx, { ...input, answer: 'It is right.' }))?.rounds).toBe(2);
+    ctx.ledger.set('a.ts', entry('const a = 2;') as never);
+    expect((await independentRound(ctx, input))?.rounds).toBe(3);
+    expect(test).toHaveBeenCalledTimes(3);
+  });
+
+  it('is never a pass when it breaks', async () => {
+    const state = await independentRound(context({ 'a.ts': entry('const a = 1;') }), { session: {} as never, prompt: 'p', test: async () => { throw new Error('no model'); } });
+    expect(state?.result).toMatchObject({ status: 'unavailable', note: 'no model' });
+  });
+
+  it('keeps earlier messages as background only', () => {
+    expect(requestText('Fix the typo.', ['Build the app.', 'Fix the typo.'])).toMatch(/Background only[\s\S]*Build the app\.[\s\S]*<\/earlier>\n\nFix the typo\.$/);
+    expect(requestText('Only this.', ['Only this.'], 'tests pass')).toBe('Only this.\n\nIt is finished when: tests pass');
+  });
+});

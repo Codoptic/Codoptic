@@ -4,7 +4,7 @@ import { CircleAlert, CircleCheck, CircleStop, CircleX, Clock, Hourglass, Loader
 import type { LucideIcon } from 'lucide-react';
 import type { RunState as RunStateName } from './runsApi';
 
-export type StateKey = RunStateName | 'ready';
+export type StateKey = RunStateName | 'ready' | 'look';
 
 /**
  * One word, one icon and one colour per state. Failure is danger; a colour is never the only sign, so the word always shows.
@@ -16,6 +16,7 @@ const STATES: Record<StateKey, { word: string; Icon: LucideIcon; className: stri
   queued: { word: 'Queued', Icon: Clock, className: 'text-ink-400' },
   blocked: { word: 'Waiting for the model', Icon: Hourglass, className: 'text-warn' },
   done: { word: 'Done', Icon: CircleCheck, className: 'text-accent-cool' },
+  look: { word: 'Check the result', Icon: CircleAlert, className: 'text-warn' },
   ready: { word: 'Ready to compare', Icon: CircleCheck, className: 'text-accent-cool' },
   failed: { word: 'Failed', Icon: CircleX, className: 'text-danger' },
   stopped: { word: 'Stopped', Icon: CircleStop, className: 'text-ink-400' },

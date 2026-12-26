@@ -43,7 +43,7 @@ export interface TurnInput {
   messages: ChatMessage[];
   tools: ToolSpec[];
   toolChoice?: 'auto' | 'none' | 'required';
-  thinking?: 'off';
+  thinking?: 'off' | 'on';
 }
 
 export interface DescribedTurn {

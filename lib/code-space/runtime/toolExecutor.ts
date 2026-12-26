@@ -304,6 +304,8 @@ export class ToolExecutor implements ToolHost {
       // A helper runs only the tools its role was given (audit M1, T-S4). The model is told the same list.
       if (ctx.allowedToolNames && !ctx.allowedToolNames.has(call.name))
         return { content: `${call.name} is not available to this subagent role. Use the tools you were given, or report what is blocked.`, isError: true, recoverable: true };
+      if (ctx.lastTool && call.name !== ctx.lastTool)
+        return { content: `This is your last turn, so ${call.name} did not run. Call ${ctx.lastTool} now with what you have established.`, isError: true, recoverable: true };
       if (ctx.writeNow && !ctx.writeNow.has(call.name))
         return { content: `${call.name} is closed until your files are written. What you were given holds what you need: write them with create_files now; you can read and check again afterwards.`, isError: true, recoverable: true };
       if (call.name === 'spawn_subagent' && !ctx.isSubagent && finishRequested(ctx.runId))

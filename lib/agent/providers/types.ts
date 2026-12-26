@@ -123,8 +123,9 @@ export interface ChatWithToolsParams {
   /**
    * 'off' asks a model that thinks before answering not to, where the provider knows a switch for it; ignored otherwise.
    * For replies that only carry content already decided (a file continued as plain text).
+   * 'on' lets it think even where a provider turns thinking off to save time: for a judgement, where being right is worth the wait.
    */
-  thinking?: 'off';
+  thinking?: 'off' | 'on';
   /**
    * A key that is the same on every request of one session, so a provider's prompt cache can reuse the shared prefix. Sent
    * only to providers known to accept it (see OpenAICompatibleProvider.acceptsPromptCacheKey).

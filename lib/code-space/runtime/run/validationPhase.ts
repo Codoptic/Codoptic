@@ -1,3 +1,4 @@
+import { faultLines, faultsForAgent, independentRound, RUN_ROUNDS } from '../independentTests/round';
 import { hashContent } from '../patchReview';
 import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
 import { isTestPath } from '../completionEvidence';
@@ -369,6 +370,8 @@ export async function runValidationPhase(
   // When validation failed, the repair loop carries the concern with the failures; otherwise the agent gets one turn
   // to check it, fix it if it holds or say why not, and validation runs again.
   let summary = params.loopSummary ?? '';
+  // A goal's own rounds are over by now: what they left open is reported, not sent back again.
+  const goalChecked = Boolean(ctx.independent);
   let concernSentBack = false;
   // Structure for the learning step after the run (learning/proposeLessons.ts): corrections made, and a failed check that later passed.
   const failedBeforeRepair = validationRuns.some((run) => run.status === 'failed');
@@ -412,6 +415,18 @@ export async function runValidationPhase(
     if (repair.attempts && criticConcern) concernSentBack = true;
     validationRuns = repair.results;
   }
+
+  // Last, on the code as it will be left: does it do what was asked? Its author's tests cannot say, and neither can a review of the diff.
+  let independent = documentationOnly ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal });
+  for (let round = 0; round < RUN_ROUNDS && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {
+    corrections += 1;
+    const fixed = await loop.continueWith(faultsForAgent(independent.result), ctx, loopOptions);
+    if (fixed.summary.trim()) summary = fixed.summary;
+    if (signal?.aborted) break;
+    validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
+    independent = await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, answer: fixed.summary, signal });
+  }
+  const independentFaults = independent?.result.status === 'failed' ? faultLines(independent.result) : [];
 
   // Re-review coherence after any repair edits shifted the diff.
   const finalCoherence = await verifier.reviewDiffCoherence(ctx);
@@ -468,6 +483,7 @@ export async function runValidationPhase(
       ...(testScripts.result ? [testScripts.result] : []),
     ],
     reviewUnavailable,
+    independentFaults,
     delegationRequired: params.delegationReport?.plan.required,
     delegationReconciled: params.delegationReport ? params.delegationReport.reconciled : true,
     implementationContract: ctx.implementationContract,
@@ -504,6 +520,8 @@ export async function runValidationPhase(
       summary,
       checkpointRef: revertCheckpoint?.id,
     }),
+    independentFaults.length ? `An independent check of the result found:\n${bulletList(independentFaults)}` : '',
+    independent?.result.status === 'unavailable' ? 'The result was not checked independently against your request: that check could not run here.' : '',
     openItems.length ? `Still open after two reminders:\n${bulletList(openItems)}` : '',
     reasoned.length ? `Left as it is, for you to check:\n${bulletList(reasoned)}` : '',
     // One blocker at most, in the user's terms (the rest are in the run details); helper test scripts
@@ -539,6 +557,8 @@ export async function runValidationPhase(
     phase: terminalPhase,
     filesChanged,
     checkpointId: revertCheckpoint?.id,
+    // The run list and the phone show this: a run that needs a look must not read as a clean finish.
+    ...(terminalPhase === 'needs_review' ? { summary: sanitizedVerdictBlockers[0] ?? 'Needs your review.' } : {}),
   });
   emit({ type: 'agent_done', summary: answer, filesChanged });
   // The learning step runs after the result is reported, in the background: it never delays the run or fails it, and an empty

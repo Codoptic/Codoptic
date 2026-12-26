@@ -248,7 +248,7 @@ type StreamTurnOptions = {
   /** See RetryOptions.maxStatedWaitMs. Set by an unattended run. */
   maxStatedWaitMs?: number;
   /** See ChatWithToolsParams.thinking. */
-  thinking?: 'off';
+  thinking?: 'off' | 'on';
   /** See ChatWithToolsParams.promptCacheKey. */
   promptCacheKey?: string;
 };

@@ -257,6 +257,27 @@ describe('waiting out a provider outage', () => {
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', note: expect.stringMatching(/asked it to stop/) });
   });
 
+  it('does not take "met" while the independent check finds a fault, and stops after its rounds', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { createGoal } = await import('../goalStore');
+    const ok = { completed: true, success: true, summary: 'All 829 tests pass.', stopReason: 'completed' as const };
+    const fault = { point: { id: 'P1', requirement: 'G major has one sharp.', example: 'a G scale', expected: '1' }, probe: 'x', shown: '7', evidence: 'The output has: 7', why: 'It says seven sharps.' };
+    const state = (rounds: number, failed: boolean) => ({ mark: '', rounds, result: { status: failed ? 'failed' : 'passed', points: [fault.point], held: [], faults: failed ? [fault] : [], open: [], probes: {}, outputs: {} } });
+    const drive = async (independent: (round: number) => unknown) => {
+      const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+      let round = 0;
+      const continueWith = vi.fn(async () => ok);
+      const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'tests pass' }), independent: (async () => independent((round += 1))) as never, waitUnitMs: 1 });
+      return { continueWith, goal: await loadGoal('s-goal') };
+    };
+    const fixed = await drive((round) => state(round, round === 1));
+    expect(fixed.continueWith).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(fixed.continueWith.mock.calls[0])).toContain('It says seven sharps.');
+    expect(fixed.goal).toMatchObject({ status: 'met', checks: [{ met: false }, { met: true }] });
+    expect((await drive((round) => state(round, true))).goal).toMatchObject({ status: 'stalled' });
+  });
+
   // 26 Dec 2026: a goal stopped after two hours because one check came back unusable.
   it('asks again when a check is unusable, and never takes one as met', async () => {
     const { driveToGoal } = await import('../run/goalDriver');

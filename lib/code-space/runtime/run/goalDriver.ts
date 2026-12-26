@@ -4,6 +4,7 @@ import type { AgentEventType } from '../events';
 import { isOutage, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
+import { faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -77,6 +78,7 @@ export async function driveToGoal(input: {
   newBudget: () => ToolBudget;
   signal?: AbortSignal;
   judge?: typeof judgeGoal;
+  independent?: typeof independentRound;
   /** One minute, except in tests. */
   waitUnitMs?: number;
 }): Promise<CodeAgentLoopResult> {
@@ -126,7 +128,20 @@ export async function driveToGoal(input: {
       await settle(goal.sessionId, 'waiting', 'The goal could not be checked: no model gave a usable answer. Send a message to try again.', ctx.emitRuntime);
       return result;
     }
-    const checked = verdict;
+    let checked = verdict;
+    let sendBack: string | undefined;
+    let gaveUp = false;
+    // The judge reads what the agent showed it, tests the agent wrote included. Before "met" counts, someone who saw neither checks
+    // the result against the request.
+    if (checked.met) {
+      const second = await (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal });
+      if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+      if (second?.result.status === 'failed') {
+        sendBack = faultsForAgent(second.result);
+        gaveUp = second.rounds > GOAL_ROUNDS;
+        checked = { ...checked, met: false, reason: `${independentSummary(second.result)}. ${second.result.faults.map((fault) => fault.why).join(' ')}`.slice(0, 2_000) };
+      }
+    }
     if (checked.checklist && !checklist) checklist = checked.checklist;
     const now = progressMark(ctx, loop);
     idle = now === mark ? idle + 1 : 0;
@@ -140,16 +155,20 @@ export async function driveToGoal(input: {
       else if (stalled) {
         current.status = 'stalled';
         current.note = `The agent stopped making progress: ${MAX_IDLE_CHECKS} checks in a row with no work between them.`;
+      } else if (gaveUp) {
+        current.status = 'stalled';
+        current.note = `After ${GOAL_ROUNDS} rounds of fixes the independent check still finds something wrong. Send a message to go on.`;
       }
     });
     if (record) await ctx.emitRuntime('goal.updated', goalView(record));
     if (checked.met) return result;
     if (stalled) return { ...result, success: false, summary: `The goal is not met, and I stopped making progress on it. Still missing: ${checked.reason}` };
+    if (gaveUp) return { ...result, success: false };
     // A new round waits while Pause all is on; a stop still ends it.
     await waitWhilePaused(signal).catch(() => undefined);
     options.budget = input.newBudget();
     result = await work(() => loop.continueWith(
-      `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`,
+      sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`,
       ctx,
       options,
     ));
