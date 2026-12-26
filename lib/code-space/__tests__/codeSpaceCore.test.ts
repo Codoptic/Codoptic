@@ -22,7 +22,8 @@ describe('Code Space core helpers', () => {
 
   it('lists what a person wrote: tests, manifests and config', () => {
     for (const path of ['test/quote.test.js', 'src/__tests__/a.test.ts', 'package.json', 'tsconfig.json', 'Dockerfile', 'scripts/run.sh', 'public/logo.svg', 'config/app.ts']) expect(isCodeSpaceHiddenPath(path)).toBe(false);
-    for (const path of ['package-lock.json', '.env', 'dist/index.js', 'app.min.js']) expect(isCodeSpaceHiddenPath(path)).toBe(true);
+    for (const path of ['package-lock.json', '.env.example', '.github/workflows/ci.yml', '.eslintrc.json']) expect(isCodeSpaceHiddenPath(path)).toBe(false);
+    for (const path of ['dist/index.js', '.next/server/a.js', '.DS_Store']) expect(isCodeSpaceHiddenPath(path)).toBe(true);
   });
 
   it('shows docs folders and document files in the explorer by default', () => {

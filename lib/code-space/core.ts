@@ -358,17 +358,19 @@ export function detectCodeSpaceLanguage(filePath: string): string {
   return EXTENSION_LANGUAGE_MAP[ext] ?? 'plaintext';
 }
 
-/** What a build, an installer or the system makes. Everything a person wrote stays listed, tests and manifests included. */
-const MADE_FOLDERS = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'obj', 'coverage', 'playwright-report', 'test-results', 'vendor', 'venv', 'site-packages', '__pycache__', 'tmp', 'temp', 'cache']);
-const MADE_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'poetry.lock', 'pipfile.lock', 'gemfile.lock', 'composer.lock', 'cargo.lock', 'thumbs.db', 'desktop.ini']);
+/** Folders a build, an installer or a tool makes. Every other file is listed, dot files and lock files included (user's choice, 26 Dec 2026). */
+const MADE_FOLDERS = new Set([
+  'node_modules', 'dist', 'build', 'out', 'target', 'obj', 'coverage', 'playwright-report', 'test-results', 'vendor', 'venv', 'site-packages', '__pycache__', 'tmp', 'temp', 'cache',
+  '.git', '.next', '.nuxt', '.svelte-kit', '.turbo', '.cache', '.vercel', '.venv', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.gradle', '.idea', '.agent', '.codoptic-cache',
+]);
+const SYSTEM_FILES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini']);
 
 /** Whether the file tree leaves a path out until hidden files are asked for. */
 export function isCodeSpaceHiddenPath(filePath: string, leafIsDirectory = false): boolean {
   const parts = filePath.split('/').filter(Boolean);
   return parts.some((part, index) => {
-    const isDirectory = index < parts.length - 1 || leafIsDirectory;
     const name = part.toLowerCase();
-    return name.startsWith('.') || (isDirectory ? MADE_FOLDERS.has(name) : MADE_FILES.has(name) || /\.(min\.(js|css)|tsbuildinfo)$/.test(name));
+    return index < parts.length - 1 || leafIsDirectory ? MADE_FOLDERS.has(name) : SYSTEM_FILES.has(name);
   });
 }
 
