@@ -2,7 +2,7 @@
 
 import { Copy, FilePlus, FolderPlus, Pencil, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { readCodeSpacePreferences, readCodeSpaceProjects } from '@/lib/code-space/persistence';
+import { readCodeSpaceProjects } from '@/lib/code-space/persistence';
 import { useAppDialogs } from '@/components/shared/useAppDialogs';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -31,21 +31,6 @@ interface ExplorerRefreshDetail {
 
 const EXPLORER_REFRESH_EVENT = 'code-space:refresh-tree';
 
-const NON_PATH_TITLES = new Set([
-  'Explorer',
-  'Search',
-  'Source Control',
-  'Create file',
-  'Create folder',
-  'Refresh tree',
-  'Collapse all',
-  'Rename project',
-  'Delete project',
-  'Toggle explorer (Cmd/Ctrl+B)',
-  'Toggle agent (Cmd/Ctrl+I)',
-  'Save active file (Cmd/Ctrl+S)',
-]);
-
 function normalizeRelativePath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
 }
@@ -67,20 +52,12 @@ function joinRelative(parent: string, child: string): string {
   return normalizedParent ? `${normalizedParent}/${normalizedChild}` : normalizedChild;
 }
 
-function isLikelyExplorerNodeButton(button: HTMLButtonElement): boolean {
-  const workbench = button.closest('.code-space-workbench');
-  if (!workbench) return false;
-  const title = button.getAttribute('title')?.trim();
-  if (!title || NON_PATH_TITLES.has(title)) return false;
-  if (title.startsWith('Toggle ') || title.startsWith('Save ')) return false;
-  return Boolean(button.hasAttribute('aria-expanded') || button.hasAttribute('aria-current') || title.includes('/') || title.includes('.'));
-}
-
-function findExplorerNodeButton(eventTarget: EventTarget | null): HTMLButtonElement | null {
-  if (!(eventTarget instanceof Element)) return null;
-  const button = eventTarget.closest('button[title]');
-  if (!(button instanceof HTMLButtonElement)) return null;
-  return isLikelyExplorerNodeButton(button) ? button : null;
+/**
+ * The row of the file tree under the pointer. Only FileTree marks its rows with a project id. Going by how a button looks (a title
+ * and an open or selected state) also caught the rows of the conversation list, so "Delete" there went to a file of that name.
+ */
+export function findExplorerNodeButton(eventTarget: EventTarget | null): HTMLButtonElement | null {
+  return eventTarget instanceof Element ? eventTarget.closest<HTMLButtonElement>('button[data-code-space-project-id][title]') : null;
 }
 
 export function isClickInsideExplorerMenu(eventTarget: EventTarget | null): boolean {
@@ -97,13 +74,10 @@ function isMacLike(): boolean {
 }
 
 async function resolveTargetFromButton(button: HTMLButtonElement): Promise<ExplorerTarget | null> {
-  const projectId = button.closest('[data-code-space-project-id]')?.getAttribute('data-code-space-project-id') ?? '';
+  const projectId = button.getAttribute('data-code-space-project-id');
   const projects = await readCodeSpaceProjects();
-  const project =
-    projects.find((item) => item.id === projectId) ??
-    projects.find((item) => item.id === readCodeSpacePreferences().activeProjectId) ??
-    projects.find((item) => Boolean(item.rootPath)) ??
-    null;
+  // Never another project: what is chosen here can be deleted.
+  const project = projects.find((item) => item.id === projectId);
   if (!project?.rootPath) return null;
   const path = normalizeRelativePath(button.getAttribute('title') ?? '');
   if (!path) return null;

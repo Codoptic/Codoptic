@@ -9,6 +9,7 @@ import {
   type CodeSpaceProject,
 } from '@/lib/code-space/core';
 import { deleteCodeSpaceProject, saveCodeSpaceProject } from '@/lib/code-space/persistence';
+import { changeConversationList } from '@/lib/code-space/client/conversationStates';
 import type { useAppDialogs } from '@/components/shared/useAppDialogs';
 
 type UseAppDialogs = ReturnType<typeof useAppDialogs>;
@@ -29,6 +30,10 @@ export interface UseProjectActionsParams {
   loadTree: (project: CodeSpaceProject, folderPath?: string) => Promise<void>;
   refreshGitStatus: (project: CodeSpaceProject) => Promise<void>;
   finalizeProjectRemoval: (projectId: string) => void;
+  /** Takes the project's conversations off the server's list, or they would come back under a project that is gone. */
+  removeConversationsOf: (project: CodeSpaceProject) => Promise<void>;
+  /** The list of conversations changed on the server. */
+  conversationsChanged: () => Promise<void>;
   openPromptDialog: PromptDialog;
   request: WorkspaceRequest;
   setError: (message: string | null) => void;
@@ -48,6 +53,8 @@ export function useProjectActions(params: UseProjectActionsParams) {
     loadTree,
     refreshGitStatus,
     finalizeProjectRemoval,
+    removeConversationsOf,
+    conversationsChanged,
     openPromptDialog,
     request,
     setError,
@@ -154,7 +161,7 @@ export function useProjectActions(params: UseProjectActionsParams) {
 
   // Motivation vs Logic: Allow project icons to trigger the same rename endpoint so the stored path and labels stay in sync.
   const renameProjectInternal = useCallback(
-    async (project: CodeSpaceProject, nextName: string) => {
+    async (project: CodeSpaceProject, nextName: string, listed = true) => {
       if (!project.rootPath) {
         setError('Unable to rename project without a root path');
         return;
@@ -175,8 +182,10 @@ export function useProjectActions(params: UseProjectActionsParams) {
           body: JSON.stringify({ action: 'rename', rootPath: parent, path: currentFolder, nextPath: nextName }),
         });
         const data = await res.json();
+        if (res.status === 404) throw new Error(`${project.rootPath} is no longer on this Mac, so it cannot be renamed. You can remove it from the list.`);
         if (!res.ok) throw new Error(data.error ?? 'Rename failed');
         const nextRootPath = joinPathSegments(parent, nextName);
+        await changeConversationList({ action: 'move', from: project.rootPath, to: nextRootPath }).then(conversationsChanged, (err: Error) => setError(err.message));
         const nextProject = {
           ...project,
           name: nextName,
@@ -184,6 +193,8 @@ export function useProjectActions(params: UseProjectActionsParams) {
           source: project.source ? { ...project.source, repoPath: nextRootPath } : undefined,
           updatedAt: Date.now(),
         };
+        // A folder that is only known from its conversations is not one of the projects, and stays that way.
+        if (!listed) return;
         setProjects((current) => current.map((item) => (item.id === nextProject.id ? nextProject : item)));
         await saveCodeSpaceProject(nextProject);
         if (project.id === activeProjectId) {
@@ -197,7 +208,7 @@ export function useProjectActions(params: UseProjectActionsParams) {
         setRenamingProjectId(null);
       }
     },
-    [activeProjectId, request, setError, setProjects],
+    [activeProjectId, conversationsChanged, request, setError, setProjects],
   );
 
   const commitProjectRename = useCallback(async () => {
@@ -211,7 +222,7 @@ export function useProjectActions(params: UseProjectActionsParams) {
   }, [activeProject, projectNameInput, renameProjectInternal]);
 
   const promptProjectRename = useCallback(
-    async (project: CodeSpaceProject) => {
+    async (project: CodeSpaceProject, listed = true) => {
       const candidate = await openPromptDialog({
         title: 'Rename project',
         description: `Renames the project folder for ${project.name}.`,
@@ -222,7 +233,7 @@ export function useProjectActions(params: UseProjectActionsParams) {
         selectOnOpen: true,
       });
       if (!candidate || candidate === project.name) return;
-      void renameProjectInternal(project, candidate);
+      void renameProjectInternal(project, candidate, listed);
     },
     [openPromptDialog, renameProjectInternal],
   );
@@ -232,6 +243,7 @@ export function useProjectActions(params: UseProjectActionsParams) {
     setIsDeletingProject(true);
     setError(null);
     try {
+      await removeConversationsOf(projectToDelete);
       finalizeProjectRemoval(projectToDelete.id);
       await deleteCodeSpaceProject(projectToDelete.id);
       setProjectToDelete(null);
@@ -240,7 +252,7 @@ export function useProjectActions(params: UseProjectActionsParams) {
     } finally {
       setIsDeletingProject(false);
     }
-  }, [finalizeProjectRemoval, projectToDelete, setError]);
+  }, [finalizeProjectRemoval, projectToDelete, removeConversationsOf, setError]);
 
   const uploadPlanningZip = useCallback(
     async (file: File) => {

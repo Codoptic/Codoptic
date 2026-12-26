@@ -15,7 +15,6 @@ import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
 import { GeneratePage } from '@/components/agent/GeneratePage';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
-import { CodeSpaceWorkspaceEnhancements } from '@/components/code-space/CodeSpaceWorkspaceEnhancements';
 import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
 import { recoverCompletedGeneration } from '@/lib/state/generationRuntime';
 import { hydrateProjectsFromCatalog } from '@/lib/state/projectStorage';
@@ -218,10 +217,7 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
         </main>
       ) : mode === 'code-space' ? (
         // Motivation vs Logic: Code Space is a unifying IDE surface that reuses repo, editor, custom-app, and multilayer services, so it lives as a first-class shell mode without changing the existing page contracts.
-        <>
-          <CodeSpaceWorkspace />
-          <CodeSpaceWorkspaceEnhancements />
-        </>
+        <CodeSpaceWorkspace />
       ) : mode === 'runs' ? (
         <main className="flex-1 min-h-0 overflow-hidden">
           <RunBoard />

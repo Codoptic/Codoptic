@@ -1,5 +1,6 @@
 import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
 import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
+import { asListed } from '@/lib/code-space/runtime/conversationList';
 import { listRunRecords } from '@/lib/code-space/runtime/runIndex';
 import { redactSecretText } from '@/lib/security/secrets';
 import type { ConversationState } from '@/lib/code-space/client/conversationStates';
@@ -14,7 +15,7 @@ export async function GET() {
   const live = new Set(listActiveRuns().map((run) => run.runId));
   const seen = new Set<string>();
   const conversations: ConversationState[] = [];
-  for (const run of await listRunRecords((id) => live.has(id), 300)) {
+  for (const run of await asListed(await listRunRecords((id) => live.has(id), 300))) {
     if (run.comparisonId || seen.has(run.sessionId) || conversations.length >= SHOWN) continue;
     seen.add(run.sessionId);
     conversations.push({

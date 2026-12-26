@@ -143,7 +143,7 @@ export function DeleteProjectDialog({ projectToDelete, isDeletingProject, onClos
   return (
     <Dialog
       title={`Remove “${projectToDelete.name}”?`}
-      description="Codoptic stops listing this project. The folder and its files stay on your disk."
+      description="Codoptic stops listing this project and its conversations. The folder and its files stay on your disk."
       width={460}
       onClose={onClose}
       actions={

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** One conversation on this Mac as the server sees it. */
 export interface ConversationState {
@@ -21,25 +21,40 @@ export interface ConversationState {
 
 const LOOK_MS = 8_000;
 
+export type ListChange = { action: 'remove'; sessionIds: string[] } | { action: 'rename'; sessionId: string; title: string } | { action: 'move'; from: string; to: string };
+
+/** Changes the list on the server, where a conversation this page never opened is known too. Throws in words for the person. */
+export async function changeConversationList(change: ListChange): Promise<void> {
+  const answer = await fetch('/api/code-space/conversations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) }).catch(() => null);
+  if (answer?.ok) return;
+  const said = (await answer?.json().catch(() => null)) as { error?: string } | null | undefined;
+  throw new Error(`The list of conversations could not be changed. ${said?.error ?? 'Codoptic is not answering. Try again.'}`);
+}
+
 /** Where every conversation stands, looked at again while the page is in view. An unanswered look keeps the last one. */
-export function useConversationStates(): ConversationState[] {
+export function useConversationStates(): { states: ConversationState[]; lookAgain: () => Promise<void> } {
   const [states, setStates] = useState<ConversationState[]>([]);
+  const looking = useRef<() => Promise<void>>(async () => undefined);
+  const lookAgain = useCallback(() => looking.current(), []);
   useEffect(() => {
     let gone = false;
     let last = '';
+    let asked = 0;
     const look = async () => {
-      if (document.visibilityState === 'hidden') return;
+      const mine = ++asked;
       const answer = await fetch('/api/code-space/runs/recent').catch(() => null);
       if (!answer?.ok) return;
       const text = await answer.text();
       // The list is drawn again only when something in it changed.
-      if (gone || text === last) return;
+      // An answer to an earlier look may still hold what was just removed.
+      if (gone || text === last || mine !== asked) return;
       last = text;
       setStates((JSON.parse(text) as { conversations: ConversationState[] }).conversations);
     };
-    void look();
-    const timer = setInterval(() => void look(), LOOK_MS);
-    const onVisible = () => void look();
+    looking.current = look;
+    const onVisible = () => { if (document.visibilityState !== 'hidden') void look(); };
+    onVisible();
+    const timer = setInterval(onVisible, LOOK_MS);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       gone = true;
@@ -47,5 +62,5 @@ export function useConversationStates(): ConversationState[] {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
-  return states;
+  return { states, lookAgain };
 }

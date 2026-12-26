@@ -1,7 +1,7 @@
 'use client';
 
 import { Archive, ArchiveRestore, ChevronRight, Ellipsis, FolderInput, FolderPlus, GitBranch, LoaderCircle, Moon, PackagePlus, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { Button, IconButton, Menu } from '@/components/ui';
 import type { ConversationState } from '@/lib/code-space/client/conversationStates';
@@ -45,6 +45,11 @@ export interface SessionSidebarProps {
   onRenameSession: (session: CodeSpaceAgentSession) => void;
   onChangeSession: (session: CodeSpaceAgentSession, change: Pick<Partial<CodeSpaceAgentSession>, 'archived' | 'pinned'>) => void;
   onDeleteSession: (session: CodeSpaceAgentSession) => void | Promise<void>;
+  /** The same for a conversation that was started elsewhere and never opened here. */
+  onRenameState: (state: ConversationState) => void;
+  onRemoveStates: (sessionIds: string[]) => void | Promise<void>;
+  /** Renames the folder of a group that is not one of the projects. */
+  onRenameFolder: (root: string, name: string) => void;
   onClose: () => void;
 }
 
@@ -57,6 +62,16 @@ function Mark({ mark, word }: { mark: RowMark; word: string }) {
     </span>
   );
 }
+
+/** A right-click on a row opens the row's own menu, the one behind its three dots. */
+function openRowMenu(event: MouseEvent<HTMLElement>) {
+  const menu = event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+  if (!menu) return;
+  event.preventDefault();
+  menu.click();
+}
+
+const STOP_FIRST = 'Stop its run first';
 
 function readFolded(): Set<string> {
   try {
@@ -74,7 +89,8 @@ export function SessionSidebar(props: SessionSidebarProps) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [whole, setWhole] = useState<Set<string>>(new Set());
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [toDelete, setToDelete] = useState<CodeSpaceAgentSession | null>(null);
+  const [toDelete, setToDelete] = useState<SidebarRow | null>(null);
+  const [toRemove, setToRemove] = useState<SidebarGroup | null>(null);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => setFolded(readFolded()), []);
   useEffect(() => { if (searching) search.current?.focus(); }, [searching]);
@@ -93,34 +109,33 @@ export function SessionSidebar(props: SessionSidebarProps) {
     const { session, state } = item;
     const active = item.id === activeSessionId;
     const look = markOf(item, runningSessionIds.has(item.id), active);
+    const working = look.mark === 'working';
     return (
-      <li key={item.id} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
+      <li key={item.id} onContextMenu={openRowMenu} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
         <button type="button" onClick={() => (session ? props.onSelectSession(session) : state && props.onOpenState(state))} aria-current={active ? 'true' : undefined} title={item.title} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 pr-2 text-left">
           <Mark {...look} />
           <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active || look.mark === 'unread' || look.mark === 'needs' ? 'text-ink-100' : 'text-ink-300'} ${look.mark === 'unread' ? 'font-medium' : ''}`}>{item.title}</span>
-          <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-400 ${session ? 'group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden' : ''}`}>{whenText(item.updatedAt, now)}</time>
+          <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-400 group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden`}>{whenText(item.updatedAt, now)}</time>
         </button>
-        {session && (
           <span className="absolute right-0 flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:opacity-100">
             <Menu
-              label={`Actions for ${session.title}`}
+              label={`Actions for ${item.title}`}
               width={190}
               items={[
-                { id: 'rename', label: 'Rename', icon: Pencil, tone: 'change', onSelect: () => props.onRenameSession(session) },
-                session.archived
+                { id: 'rename', label: 'Rename', icon: Pencil, tone: 'change', onSelect: () => (session ? props.onRenameSession(session) : state && props.onRenameState(state)) },
+                ...(!session ? [] : [session.archived
                   ? { id: 'restore', label: 'Bring back', icon: ArchiveRestore, onSelect: () => props.onChangeSession(session, { archived: false }) }
-                  : { id: 'pin', label: session.pinned ? 'Unpin' : 'Pin to the top', icon: session.pinned ? PinOff : Pin, onSelect: () => props.onChangeSession(session, { pinned: !session.pinned }) },
-                ...(session.archived || look.mark === 'working' ? [] : [{ id: 'archive', label: 'Archive', icon: Archive, onSelect: () => props.onChangeSession(session, { archived: true, pinned: false }) }]),
-                { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', separated: true, onSelect: () => setToDelete(session) },
+                  : { id: 'pin', label: session.pinned ? 'Unpin' : 'Pin to the top', icon: session.pinned ? PinOff : Pin, onSelect: () => props.onChangeSession(session, { pinned: !session.pinned }) }]),
+                ...(!session || session.archived || working ? [] : [{ id: 'archive', label: 'Archive', icon: Archive, onSelect: () => props.onChangeSession(session, { archived: true, pinned: false }) }]),
+                { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', separated: true, disabled: working, hint: working ? STOP_FIRST : undefined, onSelect: () => setToDelete(item) },
               ]}
               trigger={(menu) => (
-                <button {...menu} type="button" aria-label={`Actions for ${session.title}`} className="ui-target flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-400 hover:text-ink-100">
+                <button {...menu} type="button" aria-label={`Actions for ${item.title}`} className="ui-target flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-400 hover:text-ink-100">
                   <Ellipsis size={16} aria-hidden />
                 </button>
               )}
             />
           </span>
-        )}
       </li>
     );
   };
@@ -131,25 +146,26 @@ export function SessionSidebar(props: SessionSidebarProps) {
     // The open conversation is never hidden behind "Show more".
     const current = item.rows.find((entry) => entry.id === activeSessionId);
     const rows = current && !shown.includes(current) ? [...shown, current] : shown;
-    const busy = !open && item.rows.some((entry) => markOf(entry, runningSessionIds.has(entry.id), false).mark === 'working');
+    const working = item.rows.some((entry) => markOf(entry, runningSessionIds.has(entry.id), false).mark === 'working');
+    const busy = !open && working;
     const needs = !open && item.rows.some((entry) => markOf(entry, runningSessionIds.has(entry.id), false).mark === 'needs');
     const { project } = item;
     return (
       <section key={item.key} aria-label={item.name} className="mb-2">
-        <div className="group/head relative flex items-center rounded-md hover:bg-ink-800/60 focus-within:bg-ink-800/60">
+        <div onContextMenu={openRowMenu} className="group/head relative flex items-center rounded-md hover:bg-ink-800/60 focus-within:bg-ink-800/60">
           <button type="button" aria-expanded={open} title={item.root || undefined} onClick={() => fold(item.key)} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left">
             <ChevronRight size={14} aria-hidden className={`shrink-0 text-ink-500 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
             <span className={`min-w-0 truncate text-[13px] font-medium ${project && project.id === activeProject?.id ? 'text-ink-100' : 'text-ink-400'}`}>{item.name}</span>
             {(busy || needs) && <Mark mark={needs ? 'needs' : 'working'} word={needs ? 'A conversation needs you' : 'A conversation is working'} />}
           </button>
-          {project && (
+          {item.root && (
             <span className="absolute right-0 flex opacity-0 group-focus-within/head:opacity-100 group-hover/head:opacity-100 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:opacity-100">
               <Menu
                 label={`Actions for ${item.name}`}
                 width={220}
                 items={[
-                  { id: 'rename', label: 'Rename this project', hint: 'Renames its folder on disk', icon: Pencil, tone: 'change', onSelect: () => props.onRenameProject(project) },
-                  { id: 'remove', label: 'Remove this project', icon: Trash2, tone: 'stop', onSelect: () => props.onRemoveProject(project) },
+                  { id: 'rename', label: 'Rename this project', hint: working ? STOP_FIRST : 'Renames its folder on disk', disabled: working, icon: Pencil, tone: 'change', onSelect: () => (project ? props.onRenameProject(project) : props.onRenameFolder(item.root, item.name)) },
+                  { id: 'remove', label: 'Remove this project', hint: working ? STOP_FIRST : 'Its files stay on disk', disabled: working, icon: Trash2, tone: 'stop', onSelect: () => (project ? props.onRemoveProject(project) : setToRemove(item)) },
                 ]}
                 trigger={(menu) => (
                   <button {...menu} type="button" aria-label={`Actions for ${item.name}`} className="ui-target flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-400 hover:text-ink-100">
@@ -157,7 +173,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
                   </button>
                 )}
               />
-              <IconButton icon={Plus} label={`New conversation in ${item.name}`} size="sm" onClick={() => props.onNewSession(project.id)} />
+              {project && <IconButton icon={Plus} label={`New conversation in ${item.name}`} size="sm" onClick={() => props.onNewSession(project.id)} />}
             </span>
           )}
         </div>
@@ -237,13 +253,26 @@ export function SessionSidebar(props: SessionSidebarProps) {
       <ConfirmDialog
         open={Boolean(toDelete)}
         title={`Delete “${toDelete?.title ?? ''}”?`}
-        message="The conversation is removed for good. Files in the project are not changed."
+        message="The conversation leaves this list for good. Files in the project are not changed."
         confirmLabel="Delete conversation"
         onCancel={() => setToDelete(null)}
         onConfirm={() => {
-          const session = toDelete;
+          const row = toDelete;
           setToDelete(null);
-          if (session) void props.onDeleteSession(session);
+          if (row?.session) void props.onDeleteSession(row.session);
+          else if (row) void props.onRemoveStates([row.id]);
+        }}
+      />
+      <ConfirmDialog
+        open={Boolean(toRemove)}
+        title={`Remove “${toRemove?.name ?? ''}” from the list?`}
+        message="Its conversations leave this list. The folder and its files stay on your disk."
+        confirmLabel="Remove"
+        onCancel={() => setToRemove(null)}
+        onConfirm={() => {
+          const group = toRemove;
+          setToRemove(null);
+          if (group) void props.onRemoveStates(group.rows.map((entry) => entry.id));
         }}
       />
     </aside>

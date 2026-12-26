@@ -62,8 +62,9 @@ import { useRequestScope } from './workspace/useRequestScope';
 import { useSessionStore } from './workspace/useSessionStore';
 import { fitPanelWidths, SESSIONS_WIDTH, WORK_WIDTH } from './workspace/panelWidths';
 import { ResizeHandle } from './workspace/ResizeHandle';
-import { useConversationStates, type ConversationState } from '@/lib/code-space/client/conversationStates';
+import { changeConversationList, useConversationStates, type ConversationState } from '@/lib/code-space/client/conversationStates';
 import { SessionSidebar } from './SessionSidebar';
+import { groupConversations } from './sidebarGroups';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
 import { DetailsPane } from './DetailsPane';
@@ -189,6 +190,15 @@ export function CodeSpaceWorkspace() {
     requestInProject,
     setError,
   });
+  const { states: conversationStates, lookAgain } = useConversationStates();
+  const removeConversationsOf = async (project: CodeSpaceProject) => {
+    const all = groupConversations({ projects, sessions: [], states: conversationStates, filter: '' }).groups.find((group) => group.key === project.id)?.rows ?? [];
+    const held = sessions.filter((session) => session.projectId === project.id).map((session) => session.id);
+    await changeConversationList({ action: 'remove', sessionIds: [...new Set([...all.map((row) => row.id), ...held])] });
+    // Also what this browser stored of them, or they are back under "No project" after a reload.
+    for (const id of held) await sessionStore.removeSession(id);
+    await lookAgain();
+  };
   const projectActions = useProjectActions({
     activeProject,
     activeProjectId,
@@ -201,6 +211,8 @@ export function CodeSpaceWorkspace() {
     loadTree,
     refreshGitStatus,
     finalizeProjectRemoval,
+    removeConversationsOf,
+    conversationsChanged: lookAgain,
     openPromptDialog,
     request,
     setError,
@@ -472,19 +484,42 @@ export function CodeSpaceWorkspace() {
       closeSessionRenameDialog();
       return;
     }
-    updateSession({ ...sessionRenameTarget, title: nextTitle, updatedAt: Date.now() });
+    // Only the title: the conversation may have gone on while the dialog was open.
+    patchSession(sessionRenameTarget.id, (current) => ({ ...current, title: nextTitle }));
+    void changeConversationList({ action: 'rename', sessionId: sessionRenameTarget.id, title: nextTitle }).then(lookAgain, (err: Error) => setError(err.message));
     closeSessionRenameDialog();
-  }, [closeSessionRenameDialog, sessionRenameInput, sessionRenameTarget, updateSession]);
+  }, [closeSessionRenameDialog, lookAgain, patchSession, sessionRenameInput, sessionRenameTarget]);
+
+  /** Takes conversations off the server's list. The page's own copies follow only when that worked, or they would come back with the next look. */
+  const removeFromList = useCallback(
+    async (sessionIds: string[]): Promise<boolean> => {
+      try {
+        await changeConversationList({ action: 'remove', sessionIds });
+        await lookAgain();
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [lookAgain],
+  );
+  const renameState = async (state: ConversationState) => {
+    const title = await openPromptDialog({ title: 'Rename conversation', label: 'Name', defaultValue: state.title, confirmLabel: 'Rename', selectOnOpen: true });
+    if (!title?.trim() || title.trim() === state.title) return;
+    await changeConversationList({ action: 'rename', sessionId: state.sessionId, title: title.trim() }).then(lookAgain, (err: Error) => setError(err.message));
+  };
 
   // Root Cause vs Logic: the previous implementation called `window.confirm` inline, which
   // forced `SessionListSection` to shadow `window.confirm` to avoid a double prompt. The panel
   // now owns the confirmation; this performs the destructive work only.
   const removeSessionRecord = useCallback(
     async (session: CodeSpaceAgentSession) => {
+      if (!(await removeFromList([session.id]))) return;
       const remaining = await sessionStore.removeSession(session.id);
       setActiveSessionId((activeId) => (activeId === session.id ? (remaining[0]?.id ?? null) : activeId));
     },
-    [sessionStore],
+    [removeFromList, sessionStore],
   );
 
   // Edit-prompt rewind (see performEditPromptRewind): the chat is only cut back when the file restore worked.
@@ -702,7 +737,6 @@ export function CodeSpaceWorkspace() {
   const projectPaths = useMemo(() => (mentionIndexHook.index?.entries ?? []).filter((entry) => entry.type === 'file').map((entry) => entry.relativePath), [mentionIndexHook.index]);
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 
-  const conversationStates = useConversationStates();
   const runningIds = useMemo(() => new Set([...(agentRunning && activeSession ? [activeSession.id] : []), ...agentRun.reattachedSessionIds]), [agentRunning, activeSession, agentRun.reattachedSessionIds]);
   // The open conversation counts as read, also what it says while it is open.
   const seenId = activeSession?.id;
@@ -836,6 +870,9 @@ export function CodeSpaceWorkspace() {
       }}
       onRenameSession={renameSession}
       onDeleteSession={removeSessionRecord}
+      onRenameState={(state) => void renameState(state)}
+      onRemoveStates={(ids) => void removeFromList(ids)}
+      onRenameFolder={(root, name) => void projectActions.promptProjectRename(createCodeSpaceProject({ name, sourceType: 'local', rootPath: root }), false)}
       onClose={() => (drawer ? setDrawerOpen(false) : setLeftVisible(false))}
     />
   );
