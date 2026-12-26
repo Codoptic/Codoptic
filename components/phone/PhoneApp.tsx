@@ -1,15 +1,20 @@
 'use client';
 
-import { Bell, BellOff, ChevronRight, CircleAlert, CircleHelp, FileDiff, Inbox, ListTree, Loader2, Lock, Plus, RefreshCw, Settings2, ShieldAlert } from 'lucide-react';
+import { Bell, BellOff, CalendarClock, ChevronRight, CircleAlert, CircleHelp, FileDiff, Inbox, ListTree, Loader2, Lock, Mic, Pause, Play, Plus, RefreshCw, Settings2, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Segmented } from '@/components/ui';
-import type { ActResult, HomeView, NeedView, RunView } from '@/lib/remote/types';
-import { lock, send, usePhoneLine, type Line } from './connection';
+import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
+import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
+import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
+import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
+import { Button, IconButton, Segmented } from '@/components/ui';
+import type { ActResult, HomeView, NeedView, PhoneSchedule, RunView } from '@/lib/remote/types';
+import { lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
+import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readPush, restore, turnOff, turnOn, type PushState } from './notify';
-import { ago, StateWord, useNow } from './parts';
+import { ago, StateWord, until, useNow } from './parts';
 import { ChangesSheet } from './ChangesSheet';
-import { RunScreen } from './RunScreen';
+import { addWords, RunScreen } from './RunScreen';
 
 type Tab = 'needs' | 'runs' | 'new' | 'more';
 const TABS = [
@@ -88,8 +93,8 @@ export function PhoneApp() {
           </header>
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
             {place.tab === 'needs' && <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />}
-            {place.tab === 'needs' && <Needs home={home} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
-            {place.tab === 'runs' && <Runs runs={home?.runs ?? null} onRun={(id) => go({ ...place, run: id })} />}
+            {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
+            {place.tab === 'runs' && <Runs home={home} live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />}
             {place.tab === 'new' && <NewRun live={live} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
             {place.tab === 'more' && <More notify={notify} />}
           </main>
@@ -125,14 +130,14 @@ function LineState({ line, heardAt, onRetry }: { line: Line; heardAt: number | n
 
 const NEED_ICON = { approval: ShieldAlert, question: CircleHelp, review: FileDiff, plan: FileDiff, interrupted: CircleAlert } as const;
 
-function Needs({ home, onNeed, onRun, onNew }: { home: HomeView | null; onNeed: (need: NeedView) => void; onRun: (id: string) => void; onNew: () => void }) {
+function Needs({ home, live, onSaid, onNeed, onRun, onNew }: { home: HomeView | null; live: boolean; onSaid: (result: ActResult) => void; onNeed: (need: NeedView) => void; onRun: (id: string) => void; onNew: () => void }) {
   const now = useNow();
   if (!home) return <Skeleton />;
   const working = home.runs.filter((run) => run.live && !home.needs.some((need) => need.runId === run.runId));
   const recent = home.runs.filter((run) => !run.live && !home.needs.some((need) => need.runId === run.runId)).slice(0, 5);
   return (
     <div className="space-y-7">
-      {home.paused && <p className="text-sm leading-5 text-warn">Every run is paused. Resume them on your Mac.</p>}
+      {home.paused && <PauseAll paused live={live} onSaid={onSaid} />}
       {home.needs.length ? (
         <ul className="space-y-3">
           {home.needs.map((need) => {
@@ -163,10 +168,71 @@ function Needs({ home, onNeed, onRun, onNew }: { home: HomeView | null; onNeed: 
   );
 }
 
-function Runs({ runs, onRun }: { runs: RunView[] | null; onRun: (id: string) => void }) {
-  if (!runs) return <Skeleton />;
-  if (!runs.length) return <p className="pt-2 text-base text-ink-300">No runs yet. Start one with New run.</p>;
-  return <RunRows runs={runs} onRun={onRun} />;
+function Runs({ home, live, onSaid, onRun }: { home: HomeView | null; live: boolean; onSaid: (result: ActResult) => void; onRun: (id: string) => void }) {
+  if (!home) return <Skeleton />;
+  return (
+    <div className="space-y-5">
+      {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={onSaid} />}
+      <Schedules live={live} onSaid={onSaid} onRun={onRun} />
+      {home.runs.length ? <RunRows runs={home.runs} onRun={onRun} /> : <p className="text-base text-ink-300">No runs yet. Start one with New run.</p>}
+    </div>
+  );
+}
+
+/** One switch for every run and schedule. Shown while something runs, and for as long as everything is held. */
+function PauseAll({ paused, live, onSaid }: { paused: boolean; live: boolean; onSaid: (result: ActResult) => void }) {
+  const [busy, setBusy] = useState(false);
+  const press = async () => {
+    setBusy(true);
+    onSaid(await send('act', { do: 'pause', paused: !paused }));
+    setBusy(false);
+  };
+  return (
+    <div className={`flex items-center gap-3 ${paused ? 'rounded-2xl border border-warn/60 bg-warn/10 py-2 pl-4 pr-2' : ''}`}>
+      {paused && <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every run and schedule is paused.</p>}
+      <Button icon={paused ? Play : Pause} tone={paused ? 'go' : 'plain'} filled={paused} className={`min-h-11 ${paused ? '' : 'w-full'}`} busy={busy} disabled={!live} onClick={() => void press()}>{paused ? 'Carry on' : 'Pause everything'}</Button>
+    </div>
+  );
+}
+
+const LAST_WORDS: Record<string, string> = { running: 'running', finished: 'finished', stopped: 'stopped', failed: 'failed', skipped: 'skipped', missed: 'missed', unchanged: 'skipped, nothing had changed' };
+
+/** Work that starts by itself. Folded away, and absent when there is none. */
+function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: ActResult) => void; onRun: (id: string) => void }) {
+  const now = useNow();
+  const [list, setList] = useState<PhoneSchedule[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = useCallback(() => fetch('/api/phone/schedules').then((answer) => (answer.ok ? answer.json() : null)).then((value) => value && setList(value.schedules), () => undefined), []);
+  useEffect(() => void load(), [load]);
+  const press = async (item: PhoneSchedule, body: Record<string, unknown>) => {
+    setBusy(item.id);
+    onSaid(await send('act', { ...body, id: item.id }));
+    await load();
+    setBusy(null);
+  };
+  if (!list.length) return null;
+  const on = list.filter((item) => item.on);
+  return (
+    <details className="rounded-2xl border border-ink-700">
+      <summary className="flex min-h-14 cursor-pointer items-center gap-3 px-4">
+        <CalendarClock size={20} aria-hidden className="shrink-0 text-ink-400" />
+        <span className="min-w-0 flex-1"><span className="block text-[15px] font-medium text-ink-100">Schedules</span><span className="block truncate text-[13px] text-ink-400">{on[0]?.nextRunAt ? `Next: ${on[0].name}, ${until(on[0].nextRunAt, now)}` : 'All are off'}</span></span>
+      </summary>
+      <ul className="divide-y divide-ink-700 border-t border-ink-700 px-4">
+        {list.map((item) => (
+          <li key={item.id} className="flex items-center gap-2 py-3">
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 break-words text-[15px] leading-5 text-ink-100">{item.name}</span>
+              <span className="block text-[13px] leading-[18px] text-ink-400">{item.project}. {item.when}.</span>
+              {item.lastRunAt && <button type="button" disabled={!item.lastRunId} onClick={() => item.lastRunId && onRun(item.lastRunId)} className="min-h-11 text-left text-[13px] text-ink-300 underline-offset-2 enabled:underline">Last: {LAST_WORDS[item.lastResult ?? ''] ?? 'ran'}, {ago(item.lastRunAt, now)}</button>}
+            </span>
+            <IconButton icon={Play} label={`Run ${item.name} now`} tip="Run now" tone="go" className="!h-11 !w-11" disabled={!live || item.running || busy !== null} busy={busy === item.id} onClick={() => void press(item, { do: 'run_schedule' })} />
+            <button type="button" role="switch" aria-checked={item.on} aria-label={`${item.name} is ${item.on ? 'on' : 'off'}`} disabled={!live || busy !== null} onClick={() => void press(item, { do: 'schedule', on: !item.on })} className="flex h-11 w-14 shrink-0 items-center justify-center disabled:opacity-50"><span className={`flex h-7 w-12 items-center rounded-full p-0.5 transition-colors ${item.on ? 'bg-accent' : 'bg-ink-600'}`}><span className={`h-6 w-6 rounded-full bg-ink-950 transition-transform ${item.on ? 'translate-x-5' : ''}`} /></span></button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function RunRows({ runs, onRun }: { runs: RunView[]; onRun: (id: string) => void }) {
@@ -202,6 +268,7 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<'code' | 'plan' | 'ask'>('code');
   const [goal, setGoal] = useState(false);
+  const [hours, setHours] = useState(24);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -212,11 +279,14 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
       setProject((now) => now || value.projects[0]?.id || '');
     }, () => setError('Your projects could not be loaded. Check the connection and open this again.'));
   }, []);
+  const pictures = usePictureDraft();
+  const write = useCallback((text: string) => { setPrompt(text); sessionStorage.setItem(DRAFT, text); }, []);
+  const voice = useVoiceInput(useCallback((words: string) => setPrompt((now) => { const next = addWords(now, words); sessionStorage.setItem(DRAFT, next); return next; }), []), phoneTranscribe);
   const chosen = useMemo(() => projects?.find((item) => item.id === project), [projects, project]);
   const begin = async () => {
     setBusy(true);
     setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal } : {}) });
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, hours } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
     sessionStorage.removeItem(DRAFT);
@@ -232,10 +302,20 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
         </select>
         {chosen && <span className="mt-1 block truncate text-[13px] text-ink-400">{chosen.folder}</span>}
       </label>
-      <label className="block">
-        <span className="mb-1.5 block text-sm font-semibold text-ink-200">What should it do?</span>
-        <textarea value={prompt} onChange={(event) => { setPrompt(event.target.value); sessionStorage.setItem(DRAFT, event.target.value); }} rows={6} maxLength={8_000} className="w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 py-3 text-base leading-6 text-ink-100" />
-      </label>
+      <div>
+        <label htmlFor="new-prompt" className="mb-1.5 block text-sm font-semibold text-ink-200">What should it do?</label>
+        <div className="rounded-xl border border-ink-600 bg-ink-950 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
+          <textarea id="new-prompt" value={prompt} onChange={(event) => write(event.target.value)} rows={5} maxLength={8_000} className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-6 text-ink-100 !outline-none" />
+          <div className="flex min-h-12 items-center gap-1 px-1.5 pb-1">
+            {voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : <>
+              {mode !== 'ask' && <PictureButton touch busy={pictures.busy} disabled={busy} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />}
+              <IconButton icon={Mic} label="Speak instead of typing" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
+            </>}
+          </div>
+        </div>
+        {voice.problem && voice.state === 'idle' && <p role="alert" className="mt-1.5 text-sm text-danger">{voice.problem}</p>}
+        <div className="mt-2">{mode === 'ask' ? pictures.items.length > 0 && <p className="text-sm leading-5 text-warn">Ask does not take pictures. Choose Code or Plan to send them.</p> : <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}</div>
+      </div>
       <div>
         <Segmented label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full" />
         <p className="mt-1.5 text-sm leading-5 text-ink-400">{MODE_HINT[mode]}</p>
@@ -246,6 +326,7 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
           <span><span className="block text-base leading-6 text-ink-100">Keep going until it is done</span><span className="block text-sm leading-5 text-ink-400">A second check decides when the goal is met. For long work.</span></span>
         </label>
       )}
+      {mode === 'code' && goal && <div><p className="mb-1.5 text-sm font-semibold text-ink-200">Stop after</p><Segmented label="Longest working time" value={String(hours)} options={[{ id: '4', label: '4 h' }, { id: '12', label: '12 h' }, { id: '24', label: '1 day' }, { id: '72', label: '3 days' }]} onChange={(value) => setHours(Number(value))} className="w-full" /></div>}
       {error && <p role="alert" className="text-danger">{error}</p>}
       <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim()}>{live ? 'Start the run' : 'Waiting for your Mac'}</Button>
     </form>
@@ -309,6 +390,7 @@ function More({ notify: { push, able, busy, error, toggle } }: { notify: Notify 
   };
   return (
     <div className="space-y-8 pt-1">
+      <Diagrams />
       <section aria-labelledby="notify" className="space-y-3">
         <h2 id="notify" className="text-base font-semibold text-ink-100">Notifications</h2>
         <p className="text-sm leading-5 text-ink-300">Hear when a run needs you, finishes or gets stuck. The text is encrypted for this phone.</p>

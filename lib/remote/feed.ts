@@ -2,7 +2,7 @@ import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/
 import { countChanges } from '@/lib/code-space/lineDiff';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AgentEvent } from '@/lib/code-space/runtime/events';
-import type { FeedItem, FeedStep, PlanStep } from './types';
+import type { FeedItem, FeedStep, GoalProgress, PlanStep } from './types';
 
 /**
  * A run as a phone reads it. A run's stored events can be megabytes; a phone wants what was said, what was done and what
@@ -25,6 +25,8 @@ export class RunFeed {
   readonly plan: PlanStep[] = [];
   private changed = new Set<FeedItem>();
   private planChanged = false;
+  private goal: GoalProgress | undefined;
+  private goalChanged = false;
   private made = 0;
   /** The final answer, which arrives in pieces. */
   private answer = '';
@@ -39,12 +41,14 @@ export class RunFeed {
   }
 
   /** What has changed since this was last asked. */
-  take(): { items: FeedItem[]; plan?: PlanStep[] } {
+  take(): { items: FeedItem[]; plan?: PlanStep[]; goal?: GoalProgress } {
     const items = this.items.filter((item) => this.changed.has(item));
     const plan = this.planChanged ? [...this.plan] : undefined;
     this.changed = new Set();
     this.planChanged = false;
-    return { items, ...(plan ? { plan } : {}) };
+    const goal = this.goalChanged ? this.goal : undefined;
+    this.goalChanged = false;
+    return { items, ...(plan ? { plan } : {}), ...(goal ? { goal } : {}) };
   }
 
   add(event: Event): void {
@@ -69,11 +73,22 @@ export class RunFeed {
       case 'tool.approved': return void this.push({ kind: 'note', tone: 'good', text: 'Approved.', at });
       case 'tool.rejected': return void this.push({ kind: 'note', text: words(payload.reason) || 'Declined.', at });
       case 'tool.approval.timeout': return void this.push({ kind: 'note', text: 'Nobody answered in time, so it was declined.', at });
-      case 'goal.updated': return payload.status === 'met' ? void this.push({ kind: 'note', tone: 'good', text: 'The goal is met.', at }) : undefined;
+      case 'goal.updated': return this.aim(payload, at);
       case 'run.completed': return this.end(payload, at);
       case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The run failed.', detail: clip(words(payload.message)), at });
       case 'run.cancelled': return void this.push({ kind: 'end', text: 'The run was stopped.', at });
     }
+  }
+
+  private aim(payload: Record<string, unknown>, at: number): void {
+    if (!words(payload.condition) || typeof payload.maxMs !== 'number') return;
+    const check = payload.lastCheck as { met?: boolean; reason?: string } | undefined;
+    const checks = typeof payload.checkCount === 'number' ? payload.checkCount : 0;
+    const looked = checks > (this.goal?.checks ?? 0);
+    this.goal = { condition: words(payload.condition), status: words(payload.status), note: words(payload.note) || undefined, maxMs: payload.maxMs, usedMs: typeof payload.usedMs === 'number' ? payload.usedMs : 0, checks, lastReason: words(check?.reason) || undefined, at };
+    this.goalChanged = true;
+    if (payload.status === 'met') this.push({ kind: 'note', tone: 'good', text: 'The goal is met.', at });
+    else if (looked && check?.reason) this.push({ kind: 'note', tone: 'wait', text: 'Checked: the goal is not met yet, so it goes on.', detail: clip(check.reason), at });
   }
 
   private end(payload: Record<string, unknown>, at: number): void {

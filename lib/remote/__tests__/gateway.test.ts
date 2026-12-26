@@ -187,13 +187,22 @@ describe('signing in', () => {
 describe('with a session', () => {
   it('reaches the phone page and its routes, and nothing else', async () => {
     const { cookie } = await pair();
-    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/runs/run%3A1/changes']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
+    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
     for (const address of [
-      '/code', '/settings', '/api/remote', '/api/code-space/agent', '/api/code-space/terminal', '/api/browsers', '/api/alerts/settings', '/api/phone', '/api/phone/homes', '/api/phone/runs/a/b',
+      '/code', '/settings', '/api/remote', '/api/remote/diagrams', '/api/code-space/agent', '/api/code-space/terminal', '/api/browsers', '/api/alerts/settings', '/api/phone', '/api/phone/homes', '/api/phone/runs/a/b',
       '/api/phone/../remote', '/api/phone/%2e%2e/remote', '/_next/static/../../api/remote', '/_next/static/%2e%2e/%2e%2e/api/remote', '/_next/static/..%2f..%2fapi/remote', '//evil.example/api/phone/home', '/phone/..%2fcode', '/_next/image?url=x',
     ]) expect([address, (await call(address, { cookie })).status]).toEqual([address, 404]);
     for (const address of ['/api/phone/home', '/api/remote', '/api/code-space/tool-calls/a/approve', '/phone']) expect([address, (await call(address, { body: {}, cookie })).status]).toEqual([address, 404]);
     expect(seen.every((item) => /^\/(phone(\?|$)|_next\/static\/chunks|api\/phone\/)/.test(item.url))).toBe(true);
+  });
+
+  it('takes pictures and recordings where they belong, and only there', async () => {
+    const { cookie } = await pair();
+    const raw = JSON.stringify({ data: 'x'.repeat(3_000_000) });
+    for (const address of ['/api/phone/act', '/api/phone/start', '/api/phone/transcribe']) expect([address, (await call(address, { raw, cookie })).status]).toEqual([address, 200]);
+    const small = 'x'.repeat(264144);
+    expect((await call('/api/phone/push', { raw: small, cookie })).status).toBe(413);
+    expect((await call('/api/phone/transcribe', { raw: small })).status).toBe(401);
   });
 
   it('never lets Codoptic’s own cookies or headers out, nor the phone’s forged ones in', async () => {

@@ -20,8 +20,11 @@ import { LOCK_CSS, LOCK_JS, lockPage, MANIFEST, SERVICE_WORKER } from './lockPag
 const COOKIE = '__Host-codoptic_phone';
 const AUTH_BODY = 64 * 1024;
 const API_BODY = 256 * 1024;
-const APP_GET = [/^\/_next\/static\/[\w./@()[\]~%-]+$/, /^\/api\/phone\/(home|stream|projects|push)$/, /^\/api\/phone\/runs\/[^/]{1,200}(\/changes)?$/];
-const APP_POST = [/^\/api\/phone\/(act|start|push)$/];
+/** A message with up to five pictures, or one recording, as base64 inside JSON. Only an unlocked phone gets this far. */
+const MEDIA_BODY = 15 * 1024 * 1024;
+const MEDIA = /^\/api\/phone\/(act|start|transcribe)$/;
+const APP_GET = [/^\/_next\/static\/[\w./@()[\]~%-]+$/, /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams)$/, /^\/api\/phone\/runs\/[^/]{1,200}(\/changes)?$/];
+const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe)$/];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
 
@@ -55,7 +58,8 @@ export function createGateway(options: GatewayOptions): http.Server {
     });
   });
   // A body that trickles in must not hold a connection for long. A live stream is a response, so these do not end it.
-  server.requestTimeout = 60_000;
+  // Each reader below has its own, shorter limit; this one leaves room for pictures over a slow line.
+  server.requestTimeout = 130_000;
   server.headersTimeout = 15_000;
   server.maxConnections = 200;
   return server;
@@ -139,7 +143,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
 
   const base = options.app();
   if (!base) return send(res, 503, { error: { code: 'starting', message: 'Codoptic is still starting. Try again in a moment.' } });
-  const body = method === 'POST' ? await readBody(req, API_BODY, 30_000) : undefined;
+  const body = method === 'POST' ? await (MEDIA.test(pathname) ? readBody(req, MEDIA_BODY, 120_000) : readBody(req, API_BODY, 30_000)) : undefined;
   await pass(req, res, { base, token, path: `${pathname}${url.search}`, method, body, page: isPage, headers: {
     [GATE_HEADER]: gateValue(),
     [PHONE_HEADER]: session.phoneId,

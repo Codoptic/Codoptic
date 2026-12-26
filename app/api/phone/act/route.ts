@@ -7,7 +7,7 @@ export const runtime = 'nodejs';
 export async function POST(req: Request) {
   const caller = phoneCaller(req);
   if (!caller) return notThePhone();
-  const read = await readJsonBody(req, BODY_LIMITS.small);
+  const read = await readJsonBody(req, BODY_LIMITS.phoneMedia);
   if (!read.ok) return read.response;
   const parsed = ActSchema.safeParse(read.value);
   if (!parsed.success) return Response.json({ ok: false, code: 'bad_request', said: 'That could not be read. Reload the page and try again.' }, { status: 400 });

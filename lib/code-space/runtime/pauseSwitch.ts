@@ -43,6 +43,14 @@ export function isPaused(): boolean {
   return readPauseState().paused;
 }
 
+const watching = processShared('pauseSwitch.watching', () => new Set<() => void>());
+
+/** Told each time the switch is turned, so a page that follows the runs shows it at once. */
+export function onPauseChange(listener: () => void): () => void {
+  watching.add(listener);
+  return () => void watching.delete(listener);
+}
+
 /** Writes the switch. Tests write nothing unless CODOPTIC_STATE_DIR names a temporary folder. Turning it off wakes every waiting run. */
 export function setPaused(paused: boolean, now = Date.now()): PauseState {
   const state: PauseState = { paused, changedAt: now };
@@ -59,6 +67,7 @@ export function setPaused(paused: boolean, now = Date.now()): PauseState {
     waiting.clear();
     for (const resume of wake) resume();
   }
+  for (const listener of [...watching]) listener();
   return state;
 }
 

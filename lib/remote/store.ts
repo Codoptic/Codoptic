@@ -41,6 +41,8 @@ export const PushSubscriptionSchema = PushSchema;
 
 export const remoteDir = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'remote');
 const stateFile = () => path.join(remoteDir(), 'phones.json');
+export const diagramsFile = () => path.join(remoteDir(), 'diagrams.json');
+export const forgetDiagrams = (): Promise<void> => fs.rm(diagramsFile(), { force: true });
 const secretsFile = () => path.join(remoteDir(), 'secrets.json');
 
 async function read<T>(file: string, schema: z.ZodType<T>): Promise<T | null> {

@@ -10,14 +10,17 @@ import { ProjectManager } from '@/lib/code-space/runtime/projectManager';
 import { abortRun } from '@/lib/code-space/runtime/runAbortRegistry';
 import { listRunRecords, readRunRecord } from '@/lib/code-space/runtime/runIndex';
 import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
+import { PicturesSchema } from '@/lib/code-space/images/pictures';
 import { settleReview } from '@/lib/code-space/runtime/settleReview';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { guardPath } from '@/lib/security/pathGuard';
+import { pauseAll } from '@/lib/code-space/runtime/pauseAll';
 import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
 import { setFileChange } from './changes';
 import { isCritical } from './critical';
 import { isLive } from './inbox';
+import { startSchedule, switchSchedule } from './schedules';
 import type { ActResult } from './types';
 
 /** What a phone may do. Each action names the one thing it is about, and says in words what came of it. */
@@ -32,14 +35,17 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
-  z.strictObject({ do: z.literal('say'), requestId, runId: id, text }),
+  z.strictObject({ do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional() }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('pause'), requestId, paused: z.boolean() }),
+  z.strictObject({ do: z.literal('schedule'), requestId, id, on: z.boolean() }),
+  z.strictObject({ do: z.literal('run_schedule'), requestId, id }),
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
-export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional() });
+export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(168).optional(), images: PicturesSchema.optional() });
 
 const yes = (said: string, runId?: string): ActResult => ({ ok: true, said, ...(runId ? { runId } : {}) });
 const no = (code: string, said: string): ActResult => ({ ok: false, code, said });
@@ -96,18 +102,25 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'say':
     case 'build': {
       if (action.do === 'say' && isLive(action.runId)) {
+        // A message reaches a working agent as words only, on the Mac too.
+        if (action.images?.length) return no('not_possible', 'Pictures can be sent once this run has ended. Your words were not sent either.');
         enqueueSteer(action.runId, action.text, 'steer');
         return yes('Sent. The agent reads it now.', action.runId);
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That run is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : action.text);
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : action.text, undefined, action.do === 'say' ? action.images : undefined);
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
     case 'finish':
       if (!isLive(action.runId)) return no('gone', 'The run had already ended.');
       requestFinish(action.runId);
       return yes('It will stop after this step.', action.runId);
+    case 'pause':
+      await pauseAll(action.paused);
+      return yes(action.paused ? 'Everything is paused. A command already running finishes first.' : 'Everything carries on.');
+    case 'schedule': return switchSchedule(action.id, action.on);
+    case 'run_schedule': return startSchedule(action.id);
     case 'file': return setFileChange(action.runId, action.path, action.undo);
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
@@ -146,7 +159,7 @@ export async function phoneProjects(): Promise<Array<PhoneProject & { root: stri
 export async function start(input: z.infer<typeof StartSchema>): Promise<ActResult> {
   const project = (await phoneProjects()).find((item) => item.id === input.project);
   if (!project) return no('gone', 'That project is no longer on this Mac.');
-  const goal = input.goal && input.mode === 'code' ? { condition: input.prompt } : undefined;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt: input.prompt, mode: input.mode, goal });
+  const goal = input.goal && input.mode === 'code' ? { condition: input.prompt, ...(input.hours ? { maxHours: input.hours } : {}) } : undefined;
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt: input.prompt, mode: input.mode, goal, images: input.images });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }

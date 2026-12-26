@@ -1,8 +1,10 @@
 'use client';
 
+import { bytesToBase64 } from '@/components/code-space/pictures/pictureDraft';
+import type { Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActResult, FeedItem, FeedUpdate, HomeView, PlanStep } from '@/lib/remote/types';
+import type { ActResult, FeedItem, FeedUpdate, HomeView, GoalProgress, PlanStep } from '@/lib/remote/types';
 
 /** The phone's line to the Mac: one live stream, and one request for each thing the person does. */
 
@@ -10,7 +12,7 @@ export type Line = 'connecting' | 'live' | 'waiting';
 const SILENT_MS = 40_000;
 const RETRY_MS = [500, 1_500, 4_000, 10_000, 20_000];
 
-export interface RunFeedState { runId: string; items: FeedItem[]; plan: PlanStep[]; loaded: boolean; missing?: boolean }
+export interface RunFeedState { runId: string; items: FeedItem[]; plan: PlanStep[]; goal?: GoalProgress; loaded: boolean; missing?: boolean }
 
 export function usePhoneLine(runId: string | null): { line: Line; heardAt: number | null; home: HomeView | null; feed: RunFeedState | null; reconnect: () => void } {
   const [line, setLine] = useState<Line>('connecting');
@@ -51,7 +53,7 @@ export function usePhoneLine(runId: string | null): { line: Line; heardAt: numbe
         setFeed((now) => {
           if (!now || now.runId !== update.runId) return now;
           const items = update.reset ? update.items : merge(now.items, update.items);
-          return { ...now, items, plan: update.plan ?? (update.reset ? [] : now.plan), loaded: true, missing: false };
+          return { ...now, items, plan: update.plan ?? (update.reset ? [] : now.plan), goal: update.goal ?? (update.reset ? undefined : now.goal), loaded: true, missing: false };
         });
       });
       source.onerror = () => void retry();
@@ -108,8 +110,8 @@ function merge(items: FeedItem[], changed: FeedItem[]): FeedItem[] {
 
 const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-async function post<T>(path: string, body: unknown): Promise<{ status: number; value: T | null }> {
-  const answer = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; value: T | null }> {
+  const answer = await fetch(path, { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { status: answer.status, value: (await answer.json().catch(() => null)) as T | null };
 }
 
@@ -133,6 +135,14 @@ export async function send(path: 'act' | 'start', body: Record<string, unknown>)
     }
   }
 }
+
+/** A recording as text. Sent as JSON, the only kind of body the way to the Mac takes. */
+export const phoneTranscribe: Transcribe = async (recording, signal) => {
+  const data = bytesToBase64(new Uint8Array(await recording.arrayBuffer()));
+  const { status, value } = await post<{ text?: string; error?: string | { message?: string } }>('/api/phone/transcribe', { type: recording.type || 'audio/webm', data }, signal);
+  if (status === 401) location.reload();
+  return { ok: status === 200, text: value?.text, error: typeof value?.error === 'string' ? value.error : value?.error?.message };
+};
 
 /** Checks the passkey for one waiting request. Returns what went wrong, or null. */
 export async function confirmWithPasskey(request: string): Promise<string | null> {

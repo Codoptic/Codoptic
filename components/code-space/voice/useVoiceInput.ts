@@ -28,9 +28,16 @@ const MOST_BYTES = 3_700_000;
 const HEARD = 0.015;
 const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 
+export type Transcribe = (recording: Blob, signal: AbortSignal) => Promise<{ ok: boolean; text?: string; error?: string }>;
+
+const sendToMac: Transcribe = async (blob, signal) => {
+  const response = await fetchWithTimeout('/api/transcribe', { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' }, body: blob, signal, timeoutMs: 150_000 });
+  return { ok: response.ok, ...((await response.json().catch(() => null)) as { text?: string; error?: string } | null) };
+};
+
 export function microphoneProblem(error: unknown): string {
   const name = error instanceof Error ? error.name : '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'The microphone is blocked. Allow it beside the address bar and in System Settings, Privacy & Security, Microphone.';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'The microphone is blocked. Allow it for this page in your browser’s and your device’s privacy settings.';
   if (name === 'NotFoundError') return 'No microphone was found. Connect one and try again.';
   if (name === 'NotReadableError') return 'Another app is using the microphone. Close it and try again.';
   return 'This browser cannot record here. Open Codoptic at localhost or over https.';
@@ -50,7 +57,10 @@ interface Session {
 }
 
 /** Records from the microphone and hands back what was said. It never sends anything to the agent by itself. */
-export function useVoiceInput(onText: (text: string) => void): VoiceInput {
+/** The words without the notes a speech model adds for sounds, such as "[music]" or "(silence)". */
+export const spoken = (text: string): string => text.replace(/\[[^\]]*\]/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+
+export function useVoiceInput(onText: (text: string) => void, transcribe: Transcribe = sendToMac): VoiceInput {
   const [state, setState] = useState<VoiceState>('idle');
   const [problem, setProblem] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState(0);
@@ -59,6 +69,7 @@ export function useVoiceInput(onText: (text: string) => void): VoiceInput {
   const kept = useRef<Blob | null>(null);
   const sending = useRef<AbortController | null>(null);
   const attempt = useRef(0);
+  const through = useRef(transcribe);
   const say = useRef(onText);
   useEffect(() => {
     say.current = onText;
@@ -81,13 +92,13 @@ export function useVoiceInput(onText: (text: string) => void): VoiceInput {
     const controller = new AbortController();
     sending.current = controller;
     try {
-      const response = await fetchWithTimeout('/api/transcribe', { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' }, body: blob, signal: controller.signal, timeoutMs: 150_000 });
-      const data = (await response.json().catch(() => null)) as { text?: string; error?: string } | null;
+      const data = await through.current(blob, controller.signal);
       if (controller.signal.aborted) return;
-      if (!response.ok || typeof data?.text !== 'string') throw new Error(data?.error ?? 'The words could not be read. Try again.');
+      if (!data.ok || typeof data.text !== 'string') throw new Error(data.error ?? 'The words could not be read. Try again.');
       kept.current = null;
       setState('idle');
-      if (data.text) say.current(data.text);
+      const words = spoken(data.text);
+      if (words) say.current(words);
       else setProblem('No words were heard. Move closer to the microphone and try again.');
     } catch (error) {
       if (controller.signal.aborted) return;

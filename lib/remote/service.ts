@@ -5,7 +5,7 @@ import { ownPort, PHONE_GATEWAY_PORT, TUNNEL_STATUS_PORT } from '@/lib/security/
 import { processShared } from '@/lib/processShared';
 import { closePairing, endSessionsOf, openPairing, pairingUntil, type Site } from './access';
 import { createGateway } from './gateway';
-import { readRemote, readRemoteSecrets, updateRemote } from './store';
+import { forgetDiagrams, readRemote, readRemoteSecrets, updateRemote } from './store';
 
 /**
  * Phone access as a whole: the gateway, Cloudflare's tunnel to it, and keeping the Mac awake while it is on. Off means all
@@ -119,6 +119,7 @@ export async function setRemote(on: boolean): Promise<void> {
   if (on) await startRemote();
   else {
     await stopRemote();
+    await forgetDiagrams();
     state.problem = null;
   }
 }

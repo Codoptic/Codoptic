@@ -1,3 +1,4 @@
+import type { ToolImage } from '@/lib/agent/providers/types';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -155,7 +156,7 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
   }
 }
 
-export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun): Promise<ContinueResult> {
+export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun, images?: ToolImage[]): Promise<ContinueResult> {
   const file = fileFor(sessionId);
   const record = await withFileLock(file, async () => {
     const found = await readFile(file);
@@ -191,7 +192,7 @@ export async function continueSession(sessionId: string, runId: string, say?: st
         resolve({ ok: true, runId: started });
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
-    void start({ ...record.request, ...(build ? { mode: 'code' as const } : {}), apiKey: '', messages: [...record.request.messages, { role: 'user', content }] }, emit)
+    void start({ ...record.request, ...(build ? { mode: 'code' as const } : {}), apiKey: '', messages: [...record.request.messages, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

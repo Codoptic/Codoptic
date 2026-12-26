@@ -1,0 +1,52 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  pauseAll: vi.fn(async (paused: boolean) => ({ paused })), start: vi.fn(async (_input: Record<string, unknown>) => ({ ok: true, runId: 'run:2' })), next: vi.fn(async () => ({ ok: true, runId: 'run:3' })), live: false,
+  record: { id: 's', name: 'Nightly', projectRoot: '/p', projectName: 'p', enabled: false, nextRunAt: null as number | null, anchorAt: 0, createdAt: 0, timing: { kind: 'daily', time: '02:00' } as Record<string, unknown> },
+}));
+vi.mock('@/lib/code-space/runtime/pauseAll', () => ({ pauseAll: m.pauseAll }));
+vi.mock('@/lib/code-space/runtime/schedules/scheduler', () => ({ refreshScheduler: vi.fn(async () => undefined), runScheduleNow: vi.fn(async (id: string) => (id === 's' ? { ok: true } : { ok: false, status: 404, error: 'No such schedule.' })) }));
+vi.mock('@/lib/code-space/runtime/schedules/store', () => ({
+  listAllSchedules: async () => [m.record],
+  findSchedule: async (id: string) => (id === 's' ? m.record : null),
+  mutateSchedule: async (_root: string, _id: string, change: (record: typeof m.record) => void) => { change(m.record); return m.record; },
+}));
+const { phoneSchedules, startSchedule, switchSchedule } = await import('../schedules');
+const { ActSchema, StartSchema, act } = await import('../actions');
+const requestId = 'request-12345678';
+
+describe('schedules and pausing from the phone', () => {
+  beforeEach(() => { Object.assign(m.record, { enabled: false, nextRunAt: null, timing: { kind: 'daily', time: '02:00' } }); });
+
+  it('turns a schedule on with its next time, keeps that time when it was on already, and off again', async () => {
+    expect((await switchSchedule('s', true)).ok).toBe(true);
+    expect(m.record.nextRunAt).toBeGreaterThan(Date.now());
+    expect((await phoneSchedules())[0]).toMatchObject({ name: 'Nightly', on: true, when: 'Every day at 02:00', nextRunAt: m.record.nextRunAt });
+    m.record.nextRunAt = 123;
+    await switchSchedule('s', true);
+    expect(m.record.nextRunAt).toBe(123);
+    await switchSchedule('s', false);
+    expect(m.record).toMatchObject({ enabled: false, nextRunAt: null });
+  });
+
+  it('says so when a one-off time has passed or the schedule is gone', async () => {
+    m.record.timing = { kind: 'once', at: '2020-01-01T02:00' };
+    expect(await switchSchedule('s', true)).toMatchObject({ ok: false });
+    expect(await switchSchedule('x', true)).toMatchObject({ ok: false, code: 'gone' });
+    expect(await startSchedule('x')).toMatchObject({ ok: false, said: 'No such schedule.' });
+    expect(await startSchedule('s')).toMatchObject({ ok: true });
+  });
+
+  it('pauses and resumes everything', async () => {
+    expect(await act(ActSchema.parse({ do: 'pause', requestId, paused: true }), {} as never)).toMatchObject({ ok: true });
+    expect(m.pauseAll).toHaveBeenCalledWith(true);
+  });
+
+  it('checks what the phone sends', () => {
+    expect(ActSchema.safeParse({ do: 'schedule', requestId, id: 's', on: 'yes' }).success).toBe(false);
+    const start = { requestId, project: 'p', prompt: 'x', mode: 'code', goal: true };
+    expect(StartSchema.safeParse({ ...start, hours: 72 }).success).toBe(true);
+    expect(StartSchema.safeParse({ ...start, hours: 500 }).success).toBe(false);
+    expect(StartSchema.safeParse({ ...start, images: [{ mediaType: 'text/html', data: 'aGk=' }] }).success).toBe(false);
+  });
+});

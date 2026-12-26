@@ -41,7 +41,8 @@ function Timer({ startedAt }: { startedAt: number }) {
 }
 
 /** Takes the place of the message box's tools while someone speaks: discard on the left, use the words on the right. */
-export function VoiceBar({ voice }: { voice: VoiceInput }) {
+export function VoiceBar({ voice, touch }: { voice: VoiceInput; touch?: boolean }) {
+  const size = touch ? '!h-11 !w-11' : '';
   const { state, cancel, finish } = voice;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -57,7 +58,7 @@ export function VoiceBar({ voice }: { voice: VoiceInput }) {
   const words = state === 'starting' ? 'Waiting for the microphone…' : state === 'writing' ? 'Writing down what you said…' : voice.problem;
   return (
     <div role="group" aria-label="Voice input" className="flex min-w-0 flex-1 items-center gap-2">
-      <IconButton icon={X} label="Discard the recording" shortcut="Esc" tone="stop" onClick={cancel} />
+      <IconButton icon={X} label="Discard the recording" shortcut={touch ? undefined : 'Esc'} tone="stop" className={size} onClick={cancel} />
       {state === 'listening' ? (
         <>
           <LevelBars level={voice.level} />
@@ -70,8 +71,8 @@ export function VoiceBar({ voice }: { voice: VoiceInput }) {
         </p>
       )}
       <span role="status" className="sr-only">{state === 'listening' ? 'Listening' : ''}</span>
-      {state === 'listening' && <IconButton icon={Check} filled tone="good" label="Stop and write it down" shortcut="⌥V" className="rounded-xl" onClick={finish} />}
-      {state === 'failed' && <IconButton icon={RotateCw} tone="warn" label="Try again with the same recording" tip="Try again" onClick={voice.retry} />}
+      {state === 'listening' && <IconButton icon={Check} filled tone="good" label="Stop and write it down" shortcut={touch ? undefined : '⌥V'} className={touch ? `rounded-full ${size}` : 'rounded-xl'} onClick={finish} />}
+      {state === 'failed' && <IconButton icon={RotateCw} tone="warn" label="Try again with the same recording" tip="Try again" className={size} onClick={voice.retry} />}
     </div>
   );
 }

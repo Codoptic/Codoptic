@@ -132,6 +132,7 @@ function renderEdge(
   labelObstacles: RectLike[],
   shapeOf: Map<string, IRNode['shape']>,
   boxOf: (id: string) => LayoutRect | undefined,
+  drawn: Point[],
 ): string {
   const plainRouted = routeEdgePath(edge, layout, opts.overrides, edgeOffsets.get(edge.id) ?? 0);
   if (!plainRouted?.path) return '';
@@ -140,6 +141,7 @@ function renderEdge(
     return box ? { shape: shapeOf.get(id) ?? null, box } : undefined;
   };
   const routed = fitRoutedEdge(plainRouted, endpoint(edge.source), endpoint(edge.target));
+  drawn.push(...routed.points);
   const style = edgeEndStyle(edge);
   const markerEnd = style.markerEnd ? ` marker-end="${style.markerEnd}"` : '';
   const markerStart = style.markerStart ? ` marker-start="${style.markerStart}"` : '';
@@ -154,6 +156,7 @@ function renderEdge(
     const labelCenter = placeEdgeLabel(routed.points, labelSize, edgeLabelRects, labelObstacles);
     const labelRect = rectAtCenter(labelCenter, labelSize);
     edgeLabelRects.push(labelRect);
+    drawn.push({ x: labelRect.x, y: labelRect.y }, { x: labelRect.x + labelRect.width, y: labelRect.y + labelRect.height });
     label = `<g data-kind="edge-label" transform="translate(${labelCenter.x}, ${labelCenter.y})">
         <rect x="${-labelSize.width / 2}" y="${-labelSize.height / 2}"
               width="${labelSize.width}" height="${labelSize.height}"
@@ -180,16 +183,8 @@ export function renderSvg(diagram: Diagram, layout: LayoutResult, opts: RenderOp
     (a, b) => groupDepth(a, groupsById) - groupDepth(b, groupsById),
   );
 
-  const minX = layout.bbox.x - padding;
-  const minY = layout.bbox.y - padding;
-  const width = layout.bbox.width + padding * 2;
-  const height = layout.bbox.height + padding * 2;
-
-  const background = opts.withBackground
-    ? `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${THEME.background}" />`
-    : '';
-
   let body: string;
+  const drawn: Point[] = [];
   if (layout.sequence) {
     body = sequenceMarkup(diagram, layout, { mode: 'dark' });
   } else {
@@ -201,13 +196,24 @@ export function renderSvg(diagram: Diagram, layout: LayoutResult, opts: RenderOp
     const shapeOf = new Map(diagram.nodes.map((n) => [n.id, n.shape] as const));
     const boxOf = (id: string) => rectFor(id, layout, opts.overrides);
     const edgesXml = diagram.edges
-      .map((e) => renderEdge(e, layout, opts, edgeOffsets, edgeLabelRects, labelObstacles, shapeOf, boxOf))
+      .map((e) => renderEdge(e, layout, opts, edgeOffsets, edgeLabelRects, labelObstacles, shapeOf, boxOf, drawn))
       .join('\n');
     body = `
   <g>${groupsXml}</g>
   <g>${nodesXml}</g>
   <g>${edgesXml}</g>`;
   }
+
+  // Lines and their labels can run outside the boxes, which is all the layout measures. Left out, they were cut off.
+  const { bbox } = layout;
+  const minX = drawn.reduce((least, point) => Math.min(least, point.x), bbox.x) - padding;
+  const minY = drawn.reduce((least, point) => Math.min(least, point.y), bbox.y) - padding;
+  const width = drawn.reduce((most, point) => Math.max(most, point.x), bbox.x + bbox.width) + padding - minX;
+  const height = drawn.reduce((most, point) => Math.max(most, point.y), bbox.y + bbox.height) + padding - minY;
+
+  const background = opts.withBackground
+    ? `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${THEME.background}" />`
+    : '';
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"

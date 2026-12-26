@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { ToolImage } from '@/lib/agent/providers/types';
 import type { AgentSSEEvent, RunRefusal } from '@/lib/code-space/agent/types';
 import { redactSecretText } from '@/lib/security/secrets';
 
@@ -15,6 +16,8 @@ export interface DetachedRunInput {
   prompt: string;
   mode: 'ask' | 'plan' | 'code';
   goal?: { condition: string; maxHours?: number };
+  /** Already checked by PicturesSchema. */
+  images?: ToolImage[];
 }
 
 export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal };
@@ -47,6 +50,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         mode: input.mode,
         autonomy: clampAutonomy('auto_safe_tools').value,
         goal: input.goal,
+        ...(input.images?.length ? { images: input.images } : {}),
       });
       let runId: string | undefined;
       const emit = (event: AgentSSEEvent) => {

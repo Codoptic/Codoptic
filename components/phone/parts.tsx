@@ -24,6 +24,13 @@ export const ago = (at: number, now: number): string => {
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
   return new Date(at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
 };
+/** How far off a time is, in the words a person would use. */
+export const until = (at: number, now: number): string => {
+  const minutes = Math.max(0, Math.round((at - now) / 60_000));
+  if (minutes < 60) return minutes < 2 ? 'any moment now' : `in ${minutes} min`;
+  const time = new Date(at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+  return new Date(at).toDateString() === new Date(now).toDateString() ? `today at ${time}` : `${new Date(at).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })} at ${time}`;
+};
 export const lasted = (ms: number): string => {
   const minutes = Math.floor(ms / 60_000);
   return minutes < 1 ? `${Math.max(1, Math.round(ms / 1000))} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;

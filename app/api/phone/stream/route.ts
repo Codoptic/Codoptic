@@ -1,5 +1,6 @@
 import { getEventStore } from '@/lib/code-space/runtime';
 import type { StoredAgentEvent } from '@/lib/code-space/domain';
+import { onPauseChange } from '@/lib/code-space/runtime/pauseSwitch';
 import { onRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
 import { RunFeed } from '@/lib/remote/feed';
@@ -49,7 +50,7 @@ export async function GET(req: Request) {
       const sendHome = () => {
         homeTimer ??= setTimeout(() => void ((homeTimer = undefined), home()).then((view) => send('home', view)).catch((error: unknown) => console.error('[phone] the list was not read', error)), HOME_AFTER_MS);
       };
-      stops.push(onRunSignal(sendHome), () => clearTimeout(homeTimer));
+      stops.push(onRunSignal(sendHome), onPauseChange(sendHome), () => clearTimeout(homeTimer));
       const ping = setInterval(() => send('ping', Date.now()), PING_MS);
       stops.push(() => clearInterval(ping));
       send('ping', Date.now());
@@ -75,7 +76,7 @@ export async function GET(req: Request) {
       const push = (reset?: boolean) => {
         feedTimer = undefined;
         const update: FeedUpdate = { runId, ...(reset ? { reset } : {}), ...feed.take() };
-        if (reset || update.items.length || update.plan) send('feed', redactSecretsDeep(update));
+        if (reset || update.items.length || update.plan || update.goal) send('feed', redactSecretsDeep(update));
       };
       // Heard before the history is read, so nothing falls between the two.
       stops.push(store.subscribe(runId, (event) => {

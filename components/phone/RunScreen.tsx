@@ -1,12 +1,16 @@
 'use client';
 
-import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, FileDiff, Loader2, Send, Square, Wrench } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, FileDiff, Loader2, Mic, Send, Square, Target, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
+import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
+import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
+import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, Dialog, IconButton } from '@/components/ui';
-import type { ActResult, FeedItem, NeedView, PlanStep, RunView } from '@/lib/remote/types';
+import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
-import { send, type RunFeedState } from './connection';
+import { phoneTranscribe, send, type RunFeedState } from './connection';
 import { Counts, Diff, lasted, StateWord, useNow, Words } from './parts';
 
 const NEAR = 96;
@@ -36,6 +40,8 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const writing = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pictures = usePictureDraft();
+  const voice = useVoiceInput(useCallback((words: string) => setText((now) => addWords(now, words)), []), phoneTranscribe);
 
   // New lines are followed only while the reader is at the end. Someone reading further up is never moved.
   useLayoutEffect(() => {
@@ -69,8 +75,9 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
     return result.ok;
   };
   const say = async () => {
-    if (await act({ do: 'say', runId: feed.runId, text: text.trim() })) {
+    if (await act({ do: 'say', runId: feed.runId, text: text.trim(), ...(pictures.items.length ? { images: pictures.toRequest() } : {}) })) {
       setText('');
+      pictures.clear();
       toEnd();
     }
   };
@@ -91,7 +98,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           {files && <IconButton icon={FileDiff} label="Changed files" tone="change" className="!h-11 !w-11" onClick={() => setChanges(true)} />}
           {run?.live && <IconButton icon={Square} label="Stop the run" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
         </div>
-        {feed.loaded && !feed.missing && <Progress plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
+        {feed.loaded && !feed.missing && <Progress goal={feed.goal} live={run?.live ?? false} plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
       </header>
 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
@@ -125,13 +132,18 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
             {run.live && <Quick label="Stop after this step" disabled={busy} onClick={() => void act({ do: 'finish', runId: feed.runId })} />}
           </div>
         )}
-        {run && (run.canSay ? (
+        {voice.problem && voice.state === 'idle' && <p role="alert" className="px-1 text-sm text-danger">{voice.problem}</p>}
+        {run?.canSay && !run.live && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
+        {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
           <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim() && !busy && live) void say(); }}>
+            {!run.live && <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />}
             <label className="min-w-0 flex-1">
               <span className="sr-only">Message to the agent</span>
               <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Reconnect to write' : run.live ? 'Tell the agent something' : 'Say what to do next'} disabled={!live} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500 disabled:opacity-60" />
             </label>
-            <button type="submit" aria-label="Send" disabled={!live || busy || !text.trim()} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>
+            {/* One place for the thumb: speak while the box is empty, send once it has words. */}
+            {!text.trim() && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
+            <button type="submit" aria-label="Send" disabled={!live || busy || !text.trim()} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
           </form>
         ) : <p className="px-1 text-sm text-ink-400">This conversation has moved on in a later run.</p>)}
       </footer>
@@ -146,26 +158,30 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   );
 }
 
+/** Spoken words go after what is already written. */
+export const addWords = (now: string, words: string): string => (now.trim() ? `${now.trimEnd()} ${words}` : words).slice(0, 8_000);
+
 function Quick({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
   return <button type="button" disabled={disabled} onClick={onClick} className="min-h-11 shrink-0 rounded-full border border-ink-600 px-4 text-sm text-ink-200 active:bg-ink-800 disabled:opacity-50">{label}</button>;
 }
 
 /** Where the run is: how much of its plan is done, what it is doing now, and the rest of the plan one tap away. */
-function Progress({ plan, now, all, onAll }: { plan: PlanStep[]; now: string | null; all: boolean; onAll: () => void }) {
+function Progress({ goal, live, plan, now, all, onAll }: { goal?: GoalProgress; live: boolean; plan: PlanStep[]; now: string | null; all: boolean; onAll: () => void }) {
   const done = plan.filter((step) => step.done).length;
   const next = plan.find((step) => !step.done);
-  if (!plan.length && !now) return null;
+  if (!plan.length && !now && !goal) return null;
   return (
     <details className="group pl-3 pr-1">
-      <summary className="cursor-pointer py-1 before:!hidden">
+      <summary className="flex min-h-11 cursor-pointer flex-col justify-center before:!hidden">
         {plan.length > 0 && <span role="progressbar" aria-label="Plan" aria-valuemin={0} aria-valuemax={plan.length} aria-valuenow={done} className="mb-1.5 mt-1 block h-1 overflow-hidden rounded-full bg-ink-700"><span className="block h-full rounded-full bg-accent-cool transition-[width] duration-300" style={{ width: `${(done / plan.length) * 100}%` }} /></span>}
         <span className="flex min-h-8 items-center gap-2 text-sm leading-5">
           {plan.length > 0 && <span className="shrink-0 tabular-nums text-ink-400">{done} of {plan.length}</span>}
-          <span className="min-w-0 flex-1 truncate text-ink-200">{now ?? (next ? `Next: ${next.text}` : 'Every step is done')}</span>
+          <span className="min-w-0 flex-1 truncate text-ink-200">{now ?? (next ? `Next: ${next.text}` : plan.length ? 'Every step is done' : GOAL_WORDS[goal?.status ?? ''] ?? 'The goal')}</span>
           <ChevronDown size={18} aria-hidden className="shrink-0 text-ink-400 transition-transform group-open:rotate-180" />
         </span>
       </summary>
       <div className="max-h-[45dvh] overflow-y-auto pb-2 pr-2">
+        {goal && <Goal goal={goal} live={live} />}
         <ol className="space-y-2 py-2" aria-label="Plan">
           {plan.map((step) => (
             <li key={step.id} className={`flex gap-2 text-sm leading-5 ${step === next ? 'font-medium text-ink-100' : step.done ? 'text-ink-400' : 'text-ink-300'}`}>
@@ -177,6 +193,23 @@ function Progress({ plan, now, all, onAll }: { plan: PlanStep[]; now: string | n
         <label className="flex min-h-11 items-center gap-3 text-sm text-ink-200"><input type="checkbox" checked={all} onChange={onAll} className="!h-5 !w-5" />Show every step the agent takes</label>
       </div>
     </details>
+  );
+}
+
+const GOAL_WORDS: Record<string, string> = { active: 'Working towards the goal', waiting: 'Waiting for you', met: 'The goal is met', stopped: 'Stopped before the goal', out_of_time: 'Out of time', stalled: 'Stuck before the goal', failed: 'Ended before the goal' };
+
+/** The finish line the person set: how it stands, what the last check found, and how much of its time is used. */
+function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
+  const now = useNow(30_000);
+  // The Mac counts at each check; the minutes since then are added here.
+  const used = Math.min(goal.maxMs, goal.usedMs + (live && goal.status === 'active' ? Math.max(0, now - goal.at) : 0));
+  const tone = goal.status === 'met' ? 'text-accent-cool' : goal.status === 'active' ? 'text-accent' : 'text-warn';
+  return (
+    <section aria-label="Goal" className="space-y-1.5 border-b border-ink-700 py-2 text-sm leading-5">
+      <p className="flex items-start gap-2"><Target size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone}`} /><span><span className={`font-medium ${tone}`}>{GOAL_WORDS[goal.status] ?? 'Goal'}. </span><span className="text-ink-400">{lasted(used)} of {lasted(goal.maxMs)} used, {goal.checks === 0 ? 'not checked yet' : goal.checks === 1 ? 'checked once' : `checked ${goal.checks} times`}.</span></span></p>
+      <p className="line-clamp-4 break-words pl-6 text-ink-200">{goal.condition}</p>
+      {goal.status !== 'met' && (goal.note ?? goal.lastReason) && <p className="line-clamp-4 break-words pl-6 text-ink-400">{goal.note ?? `Last check: ${goal.lastReason}`}</p>}
+    </section>
   );
 }
 

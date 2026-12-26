@@ -162,6 +162,20 @@ Db > Store`);
     expect(svg).toContain('- name: string');
   });
 
+  it('makes room for lines and labels that run outside the boxes', async () => {
+    const diagram = compile('Web\nAPI\nQueue\nWorker\nDatabase\nWeb > API: requests\nAPI > Queue: jobs\nQueue > Worker\nWorker > Database: writes\nAPI > Database: reads');
+    const svg = renderSvg(diagram, await layout(diagram), { padding: 10 });
+    const [x, y, width, height] = /viewBox="([^"]+)"/.exec(svg)![1]!.split(' ').map(Number) as [number, number, number, number];
+    const labels = [...svg.matchAll(/data-kind="edge-label" transform="translate\(([-\d.]+), ([-\d.]+)\)">\s*<rect x="([-\d.]+)"/g)];
+    expect(labels).toHaveLength(4);
+    for (const [, cx, cy, left] of labels) {
+      expect(Number(cx) + Number(left)).toBeGreaterThanOrEqual(x);
+      expect(Number(cx) - Number(left)).toBeLessThanOrEqual(x + width);
+      expect(Number(cy)).toBeGreaterThan(y);
+      expect(Number(cy)).toBeLessThan(y + height);
+    }
+  });
+
   it('gives a dependency a dashed line with an open arrow', () => {
     expect(edgeEndStyle({ kind: 'fwd', relation: 'dependency' })).toMatchObject({ dash: '4 4' });
     expect(edgeEndStyle({ kind: 'fwd', relation: 'composition' }).markerEnd).toBeUndefined();

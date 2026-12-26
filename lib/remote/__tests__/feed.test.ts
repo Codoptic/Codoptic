@@ -6,6 +6,21 @@ const event = (type: string, payload: unknown, sequence?: number) => ({ type, pa
 const page = (payload: unknown) => event('page.event', payload);
 
 describe('RunFeed', () => {
+  it('follows the goal: its time, each check that found it unmet, and the end', () => {
+    const feed = new RunFeed();
+    const goal = { condition: 'All tests pass', status: 'active', maxMs: 1000, usedMs: 10, checkCount: 0 };
+    feed.add(event('goal.updated', goal));
+    expect(feed.take().goal).toMatchObject({ condition: 'All tests pass', usedMs: 10, checks: 0 });
+    expect(feed.take().goal).toBeUndefined();
+    const checked = { ...goal, checkCount: 1, lastCheck: { met: false, reason: 'Two tests fail.' } };
+    feed.add(event('goal.updated', checked));
+    feed.add(event('goal.updated', checked));
+    expect(feed.items.filter((item) => item.detail === 'Two tests fail.')).toHaveLength(1);
+    feed.add(event('goal.updated', { ...goal, status: 'met', checkCount: 2, lastCheck: { met: true, reason: 'ok' } }));
+    expect(feed.items.at(-1)!.text).toBe('The goal is met.');
+    expect(feed.take().goal?.status).toBe('met');
+  });
+
   it('keeps a message that grows as one item, and a new one apart', () => {
     const feed = new RunFeed({ text: 'Fix it', at: 0 });
     feed.add(page({ type: 'text_delta', delta: 'Reading', whole: true }));

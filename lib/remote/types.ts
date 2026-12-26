@@ -60,7 +60,12 @@ export interface FeedItem {
 }
 
 export interface PlanStep { id: string; text: string; done: boolean }
-export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; nextRunId?: string }
+/** What the run works towards, when the person gave it a finish line. Times are in milliseconds of working time. */
+export interface GoalProgress { condition: string; status: string; note?: string; maxMs: number; usedMs: number; checks: number; lastReason?: string; at: number }
+export interface PhoneSchedule { id: string; name: string; project: string; when: string; on: boolean; running: boolean; nextRunAt: number | null; lastRunAt?: number; lastResult?: string; lastRunId?: string }
+export interface PhoneDiagram { id: string; name: string; createdAt: number; pages: string[] }
+export type DiagramPicture = { svg: string; width: number; height: number } | { problem: string };
+export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; goal?: GoalProgress; nextRunId?: string }
 export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean; now?: 'changed' | 'undone' | 'moved_on' }
 export interface ChangesView { files: ChangedFile[]; more: number; waiting: boolean }
 export type ActResult = { ok: true; said: string; runId?: string } | { ok: false; code: string; said: string };
