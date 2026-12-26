@@ -1,4 +1,4 @@
-import { RUN_COMMAND_DESCRIPTION } from '../toolRegistry';
+import { RUN_COMMAND_DESCRIPTION } from './runCommandText';
 import { type ToolSpec } from '@/lib/agent/providers';
 import { FREE_ROUTER_TOOL_SPECS } from '../freeRouterTools';
 import { MODEL_SPAWN_ROLES } from '../subagentRoles';

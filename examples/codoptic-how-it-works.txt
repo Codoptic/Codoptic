@@ -18,7 +18,7 @@ Diagram Pipeline [color: teal, icon: workflow] {
 Agent and Server [color: purple, icon: server] {
   Analyze Route [icon: plug, color: purple, source: "app/api/agent/analyze/route.ts:60", note: "receives a run"]
   Diagram Agent [icon: bot, color: purple, source: "lib/agent/diagram/diagramAgent.ts:114", note: "writes and checks a draft"]
-  Agent Loop [icon: cpu, color: purple, source: "lib/code-space/runtime/codeAgentLoop.ts:229", note: "plans and calls tools"]
+  Agent Loop [icon: cpu, color: purple, source: "lib/code-space/runtime/codeAgentLoop.ts:232", note: "plans and calls tools"]
   Read-only Tools [icon: search, color: purple, source: "lib/code-space/runtime/tools/readTools.ts:123", note: "read_file, glob, search_text"]
   Model Providers [icon: cloud, color: purple, source: "lib/agent/providers/index.ts:269", note: "one call to the chosen model"]
 }
