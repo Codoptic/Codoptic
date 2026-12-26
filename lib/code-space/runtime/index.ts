@@ -27,7 +27,6 @@ export * from './repairStateMachine';
 export * from './runState';
 export * from './serverStore';
 export * from './sessionManager';
-export * from './scaleProfile';
 export * from './subagentGovernor';
 export * from './terminalPolicy';
 export * from './terminalRunner';

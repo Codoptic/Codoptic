@@ -1,6 +1,6 @@
 import { longTimeout } from '@/lib/code-space/runtime/longTimer';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
-import { clampAutonomy, clampScaleProfile } from '@/lib/code-space/runtime/autonomyCeiling';
+import { clampAutonomy } from '@/lib/code-space/runtime/autonomyCeiling';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -28,9 +28,7 @@ export { buildPlanImplementationPrompt, extractBuildPlanPath };
 export const runtime = 'nodejs';
 
 
-const BodySchema = AgentRuntimeRequestSchema.extend({
-  enableThinking: z.boolean().optional(),
-});
+const BodySchema = AgentRuntimeRequestSchema;
 
 export type ContextSearchResult = ContextGraphResult;
 
@@ -107,8 +105,7 @@ export async function POST(req: NextRequest) {
 
   // Operator ceiling (CODE_SPACE_MAX_AUTONOMY): the browser may ask for less trust, never more.
   const autonomy = clampAutonomy(body.data.autonomy);
-  const scale = clampScaleProfile(body.data.scaleProfile);
-  const clampNote = autonomy.clamped || scale.clamped ? `This server limits autonomy to "${autonomy.ceiling}", so the requested level was lowered.` : null;
+  const clampNote = autonomy.clamped ? `This server limits autonomy to "${autonomy.ceiling}", so the requested level was lowered.` : null;
   // Diagram attachments travel in the prompt as data; file and folder paths go to the context engine.
   const split = splitAttachments(body.data.attachments);
   const runRequest = {
@@ -116,7 +113,6 @@ export async function POST(req: NextRequest) {
     messages: appendDiagramsToMessages(body.data.messages, split.diagrams),
     attachments: split.paths,
     autonomy: autonomy.value,
-    scaleProfile: scale.value,
   };
 
   const agentRuntime = new AgentRuntime();

@@ -60,19 +60,19 @@ describe('a side question from the phone', () => {
   });
 });
 
-describe('model and effort when starting a run', () => {
+describe('model and thinking when starting a run', () => {
   const base = { requestId: 'request-12345678', project: 'p1', prompt: 'Fix it', mode: 'code' } as const;
 
   it('takes the Mac default when neither is named', () => {
     expect(StartSchema.safeParse(base).success).toBe(true);
   });
 
-  it('takes a model the Mac offers and a known effort', () => {
-    expect(StartSchema.safeParse({ ...base, model: PHONE_MODELS[1], effort: 'deep' }).success).toBe(true);
+  it('takes a model the Mac offers and thinking', () => {
+    expect(StartSchema.safeParse({ ...base, model: PHONE_MODELS[1], thinking: true }).success).toBe(true);
   });
 
-  it('refuses a model the Mac does not offer, and an unknown effort', () => {
+  it('refuses a model the Mac does not offer, and the old effort levels', () => {
     expect(StartSchema.safeParse({ ...base, model: 'made-up-model' }).success).toBe(false);
-    expect(StartSchema.safeParse({ ...base, effort: 'full_access_local' }).success).toBe(false);
+    expect(StartSchema.safeParse({ ...base, effort: 'deep' }).success).toBe(false);
   });
 });

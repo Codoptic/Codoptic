@@ -35,7 +35,7 @@ describe('POST /api/code-space/runs/start', () => {
     expect(started).toHaveBeenCalledWith(expect.objectContaining({ projectRoot: project, prompt: 'Add a test for the parser', mode: 'code' }));
   });
 
-  it('refuses an autonomy or scale profile from the caller, rather than silently ignoring it', async () => {
+  it('refuses an autonomy or an unknown setting from the caller, rather than silently ignoring it', async () => {
     for (const extra of [{ autonomy: 'full_access_local' }, { scaleProfile: 'full_access_local' }, { apiKey: 'sk-x' }]) {
       const response = await post({ ...valid(), ...extra });
       expect(response.status, JSON.stringify(extra)).toBe(400);

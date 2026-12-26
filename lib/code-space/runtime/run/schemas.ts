@@ -15,6 +15,7 @@ export const ResumeValidationRequestSchema = z.object({
   endpoint: z.string().optional(),
   /** The most changes the run may make, when the caller sets one. None otherwise. */
   maxToolCalls: z.number().int().min(1).optional(),
+  thinking: z.boolean().optional(),
   decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
   /** Files the person already kept or turned down one by one: they stay as they are on disk. */
   decided: z.array(z.string()).max(5_000).optional().default([]),
@@ -53,13 +54,13 @@ export const AgentRuntimeRequestSchema = z.object({
   /** Local models only: sampling temperature, and a context window to use instead of the automatic one. */
   localTemperature: z.number().min(0).max(2).optional(),
   localContextWindow: z.number().int().min(2_048).max(2_000_000).optional(),
-  localThinking: z.boolean().optional(),
   openTabs: z.array(z.string()).default([]),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
   /** The most changes the run may make, when the caller sets one (the CLI's --max-tool-calls). None otherwise. */
   maxToolCalls: z.number().int().min(1).optional(),
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
-  scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
+  /** Let the model think before each step, where it can. The one setting for how a run works; every run is thorough. */
+  thinking: z.boolean().optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),
   /** Pictures the person attached to this prompt (up to five). The server sniffs each one; see lib/code-space/images/pictures.ts. */
   images: PicturesSchema.optional(),

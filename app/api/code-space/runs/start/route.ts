@@ -11,7 +11,7 @@ export const runtime = 'nodejs';
 /**
  * Starts a run that keeps going after the caller leaves: the MCP server and other agents use it. Autonomy is deliberately
  * not an input. The server's default applies, and the operator's ceiling still clamps it. Unknown fields are refused, so a
- * caller that sends `autonomy` or `scaleProfile` gets an error rather than a silent downgrade.
+ * caller that sends `autonomy` gets an error rather than a silent downgrade.
  */
 const StartBody = z
   .object({

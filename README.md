@@ -107,7 +107,7 @@ An offline AST and import graph finds the hub modules and weights the agent's re
 | --- | --- |
 | **Plan, then build** | Plan mode asks multiple-choice questions, writes a versioned plan you can revise, and builds it from one button. |
 | **Subagents** | Explorers, critics, test writers and verifiers work in parallel. Implementers write inside their own git worktrees. |
-| **Scale profiles** | *Quick*, *Deep*, *Large* and *Full access* set how many helpers, tool calls, minutes and repairs a run may use. |
+| **Thinking** | One switch by the message box. On, the model thinks before each step where it can, which is slower. Every run is thorough either way. |
 | **Goals** | `/goal all tests pass` keeps working until a separate model call, reading the tool results, agrees. |
 | **Long memory** | Layered context compaction keeps the brief intact across long sessions. Skills the agent writes wait for your approval, and project memories follow the same permission as file edits. |
 | **Survives restarts** | Unfinished runs and goals pick up again after a server restart, unless you stopped them or they were waiting for you. |

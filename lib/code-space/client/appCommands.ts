@@ -6,7 +6,7 @@ import type { SlashCommand } from './commandRequests';
  */
 export type AppCommandName =
   | 'btw' | 'tasks' | 'agents' | 'subtask' | 'compact' | 'context' | 'usage' | 'clear' | 'resume' | 'rename' | 'branch' | 'rewind' | 'export' | 'copy'
-  | 'diff' | 'plan' | 'init' | 'memory' | 'model' | 'effort' | 'permissions' | 'mcp' | 'skills' | 'schedule' | 'config' | 'loop' | 'simplify' | 'stop' | 'help';
+  | 'diff' | 'plan' | 'init' | 'memory' | 'model' | 'thinking' | 'permissions' | 'mcp' | 'skills' | 'schedule' | 'config' | 'loop' | 'simplify' | 'stop' | 'help';
 
 interface AppCommand extends SlashCommand {
   name: AppCommandName;
@@ -35,7 +35,7 @@ export const APP_COMMANDS: readonly AppCommand[] = [
   command('init', 'Write the project instructions (AGENTS.md)'),
   command('memory', 'The instructions and notes the agent reads'),
   command('model', 'Choose the model'),
-  command('effort', 'How much work to put in', { argumentHint: '[quick, deep or large]' }),
+  command('thinking', 'Let the model think before each step', { argumentHint: '[on or off]' }),
   command('permissions', 'What the agent may do without asking', { aliases: ['allowed-tools'] }),
   command('mcp', 'Tool servers and plugins'),
   command('skills', 'Your skills, and the ones Claude has'),

@@ -1,7 +1,6 @@
 import type { ContextGraphResult } from './contextGraphEngine';
 import type { TerminalCommand } from './terminalPolicy';
 import type { SubagentResult, SubagentRole } from './subagentRunner';
-import { runtimeScaleLimits, type RuntimeScaleLimits, type RuntimeScaleProfile } from './scaleProfile';
 
 export interface WorkPackage {
   id: string;
@@ -18,10 +17,8 @@ export interface WorkPackage {
 
 export interface WorkGraph {
   runId: string;
-  profile: RuntimeScaleProfile;
   packages: WorkPackage[];
   createdAt: number;
-  limits: RuntimeScaleLimits;
 }
 
 export interface ReconciliationReport {
@@ -33,8 +30,6 @@ export interface ReconciliationReport {
 }
 
 export class AgentOrchestrator {
-  constructor(private readonly profile: RuntimeScaleProfile = 'deep') {}
-
   buildWorkGraph(input: {
     runId: string;
     prompt: string;
@@ -42,9 +37,8 @@ export class AgentOrchestrator {
     validationCommands: TerminalCommand[];
     mode: 'ask' | 'plan' | 'code';
   }): WorkGraph {
-    const limits = runtimeScaleLimits(this.profile, input.mode);
     // Automatic heuristic spawn is off. The parent may spawn_subagent or propose_work_graph.
-    return { runId: input.runId, profile: this.profile, packages: [], createdAt: Date.now(), limits };
+    return { runId: input.runId, packages: [], createdAt: Date.now() };
   }
 
   reconcile(graph: WorkGraph, results: SubagentResult[]): ReconciliationReport {

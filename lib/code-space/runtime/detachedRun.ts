@@ -21,8 +21,8 @@ export interface DetachedRunInput {
   images?: ToolImage[];
   /** A FreeRouter model the Mac offers; blank keeps the Mac's default. */
   model?: string;
-  /** Quick, Deep or Large, as the run's own effort; blank keeps the Mac's default. */
-  effort?: 'standard' | 'deep' | 'massive';
+  /** Let the model think before each step. */
+  thinking?: boolean;
   /** The conversation that started it, when a run did. */
   startedBy?: string;
 }
@@ -61,7 +61,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.
         ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),
-        ...(input.effort ? { scaleProfile: input.effort } : {}),
+        ...(input.thinking ? { thinking: true } : {}),
       });
       let runId: string | undefined;
       const emit = (event: AgentSSEEvent) => {

@@ -15,7 +15,6 @@ import { type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { type SubagentSpawnRequest, type SubagentResult } from '../subagentRunner';
 import type { HelperControls } from '../helperBoard';
 import { type ContextLedger } from '../contextLedger';
-import { type RuntimeScaleProfile } from '../scaleProfile';
 import { BrowserController } from '../browserController';
 import { ToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -196,8 +195,9 @@ export interface CodeAgentContext {
    * 'off' asks the model not to think before it answers, on every turn of this run. Writer helpers work from a spec they
    * have read: in an A/B on one module (23 Dec 2026), Nemotron Super VL with thinking off wrote it in about 78 s (8/12 and
    * 10/12 hidden tests); with thinking on, 3 of 4 tries ran out of tokens or hit the gateway's 275 s limit with no file.
+   * 'on' is the person's choice: the model thinks before each step where it can.
    */
-  thinking?: 'off';
+  thinking?: 'off' | 'on';
   /** This connection takes a file's text as plain replies and not inside create_files (see deadlineCreateFilesSpec). */
   fileTextFollows?: boolean;
   /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */
@@ -221,7 +221,6 @@ export interface CodeAgentContext {
   /** Durable memory update proposals captured during this run; never written directly. */
   memoryUpdateProposals?: Array<{ path: string; content: string; reason: string }>;
   contextLedger?: ContextLedger;
-  scaleProfile?: RuntimeScaleProfile;
   browser?: BrowserController;
   registry: ToolRegistry;
   permission: PermissionManager;

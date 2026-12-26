@@ -126,7 +126,7 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
       return {
         id: `feed:coworking:run:${event.event.id}`,
         kind: 'progress',
-        title: `Coworking run started (${String(payload?.scaleProfile ?? 'deep')})`,
+        title: 'Coworking run started',
         detail: typeof payload?.artifactsPath === 'string' ? payload.artifactsPath : undefined,
         status: 'running',
         createdAt: event.event.createdAt,

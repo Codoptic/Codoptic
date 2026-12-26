@@ -1,5 +1,4 @@
 import type { AgentArtifact } from '@/lib/code-space/agent/artifacts';
-import type { RuntimeScaleProfile } from './scaleProfile';
 
 export type ContextLedgerEntryKind =
   | 'repo_map'
@@ -27,7 +26,6 @@ export interface ContextLedgerEntry {
 export interface RunContinuation {
   runId: string;
   reason: string;
-  profile: RuntimeScaleProfile;
   nextWorkPackageIds: string[];
   createdAt: number;
 }
@@ -36,7 +34,7 @@ export class ContextLedger {
   private readonly entries: ContextLedgerEntry[] = [];
   continuation?: RunContinuation;
 
-  constructor(readonly runId: string, readonly profile: RuntimeScaleProfile) {}
+  constructor(readonly runId: string) {}
 
   add(entry: Omit<ContextLedgerEntry, 'id' | 'createdAt'> & Partial<Pick<ContextLedgerEntry, 'id' | 'createdAt'>>): ContextLedgerEntry {
     const complete: ContextLedgerEntry = {
@@ -65,7 +63,7 @@ export class ContextLedger {
     const items = this.entries.slice(-limit);
     if (!items.length) return 'Context ledger: empty.';
     return [
-      `Context ledger (${items.length}/${this.entries.length} recent entries, profile=${this.profile}):`,
+      `Context ledger (${items.length}/${this.entries.length} recent entries):`,
       ...items.map((entry) => {
         const ref = entry.artifactId ? ` artifact=${entry.artifactId}` : entry.path ? ` path=${entry.path}` : entry.command ? ` command=${entry.command}` : '';
         return `- ${entry.kind}${entry.status ? `/${entry.status}` : ''}:${ref} ${entry.summary}`;
@@ -77,7 +75,6 @@ export class ContextLedger {
     this.continuation = {
       runId: this.runId,
       reason,
-      profile: this.profile,
       nextWorkPackageIds,
       createdAt: Date.now(),
     };

@@ -249,6 +249,8 @@ type StreamTurnOptions = {
   maxStatedWaitMs?: number;
   /** See ChatWithToolsParams.thinking. */
   thinking?: 'off' | 'on';
+  /** See ChatWithToolsParams.silentThinkingMs. */
+  silentThinkingMs?: number;
   /** See ChatWithToolsParams.begin. */
   begin?: string;
   /** See ChatWithToolsParams.promptCacheKey. */
@@ -311,6 +313,7 @@ async function* liveChatTurnWithToolsStream(
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
     ...(opts.thinking ? { thinking: opts.thinking } : {}),
+    ...(opts.silentThinkingMs ? { silentThinkingMs: opts.silentThinkingMs } : {}),
     ...(opts.begin ? { begin: opts.begin } : {}),
     ...(opts.promptCacheKey ? { promptCacheKey: opts.promptCacheKey } : {}),
   };

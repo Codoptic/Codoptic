@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autonomyCeiling, clampAutonomy, clampScaleProfile } from '../autonomyCeiling';
+import { autonomyCeiling, clampAutonomy } from '../autonomyCeiling';
 
 describe('autonomy ceiling', () => {
   it('defaults to no restriction', () => {
@@ -18,10 +18,4 @@ describe('autonomy ceiling', () => {
     expect(clampAutonomy('organization_policy', { CODE_SPACE_MAX_AUTONOMY: 'suggest_only' }).clamped).toBe(false);
   });
 
-  it('downgrades the full_access_local scale profile under a lower ceiling', () => {
-    const env = { CODE_SPACE_MAX_AUTONOMY: 'auto_safe_tools' };
-    expect(clampScaleProfile('full_access_local', env)).toMatchObject({ value: 'deep', clamped: true });
-    expect(clampScaleProfile('standard', env)).toMatchObject({ value: 'standard', clamped: false });
-    expect(clampScaleProfile(undefined, env).clamped).toBe(false);
-  });
 });

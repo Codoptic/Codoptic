@@ -115,7 +115,7 @@ export class SubagentGovernor {
   }
 
   governPackage(pkg: WorkPackage, graph: WorkGraph): GovernedWorkPackage {
-    const highRisk = pkg.role === 'implementer' || pkg.role === 'refactorer' || graph.profile === 'full_access_local';
+    const highRisk = pkg.role === 'implementer' || pkg.role === 'refactorer';
     const validation = pkg.role === 'verifier' || pkg.role === 'test-writer' ? ['Run package-specific validation and report exact output.'] : [];
     return {
       ...pkg,

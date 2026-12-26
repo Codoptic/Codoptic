@@ -19,7 +19,6 @@ import { type LoadedInstruction } from '../instructionLoader';
 import { buildRecallDirective, type ContextSufficiencyReport } from '../workflowPolicy';
 import { type MemoryContext } from '../memoryManager';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
-import { normalizeRuntimeScaleProfile, runtimeScaleLimits } from '../scaleProfile';
 import { ContextLedger } from '../contextLedger';
 import { getCodeSpaceStore } from '../serverStore';
 import {
@@ -277,21 +276,17 @@ async function runCode(
 
   await emitRuntime('plan.updated', { phase: 'proposing_patch' });
   const buildPlanPath = extractBuildPlanPath(prompt);
-  const scaleProfile = normalizeRuntimeScaleProfile(request.scaleProfile, 'code');
-  const limits = runtimeScaleLimits(scaleProfile, 'code');
-  const contextLedger = new ContextLedger(runId, scaleProfile);
+  const contextLedger = new ContextLedger(runId);
   const coworkingRun = await host.coworking.create({
     runId,
     sessionId: request.sessionId,
     projectId: request.projectName,
     projectRoot: root,
     prompt,
-    scaleProfile,
   });
   await emitRuntime('coworking.run.created', {
     runId,
     phase: coworkingRun.phase,
-    scaleProfile,
     syncMode: coworkingRun.syncMode,
     artifactsPath: projectStatePath(root, 'runs', runId.replace(/[^a-zA-Z0-9_.-]+/g, '-')),
   });
@@ -341,7 +336,6 @@ async function runCode(
     checkpoints: [],
     memoryUpdateProposals: [],
     contextLedger,
-    scaleProfile,
     browser: new BrowserController(),
     registry: createDefaultToolRegistry(),
     permission: new PermissionManager(),
@@ -389,8 +383,9 @@ async function runCode(
     apiKey: credentials.apiKey || 'local',
     temperature: request.providerId === 'local' ? request.localTemperature : undefined,
     contextWindow: request.localContextWindow,
-    thinking: request.localThinking,
+    thinking: request.thinking,
   };
+  if (request.thinking) ctx.thinking = 'on';
   const env = await loadEnvironmentContract(root);
   const loopOptions: CodeAgentLoopOptions = {
     session,
@@ -415,7 +410,7 @@ async function runCode(
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
   ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {
-    const graph = { runId, profile: scaleProfile, packages, createdAt: Date.now(), limits };
+    const graph = { runId, packages, createdAt: Date.now() };
     const persisted = await host.coworking.persistGraph(coworkingRun, graph);
     await emitRuntime('coworking.workgraph.persisted', {
       runId,

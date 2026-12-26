@@ -217,6 +217,8 @@ const EDIT_TOOLS = new Set(['edit_file', 'create_files', 'apply_patch']);
 
 /** Output tokens beyond what a turn shows (text and tool inputs) at which its thinking is taken to be running away. */
 export const HIDDEN_THINKING_LIMIT = 6_000;
+/** With thinking asked for, the longest silence before one reply is asked for again without it. Under the providers' own 120 s idle limit, which would fail the reply instead. */
+const SILENT_THINKING_MS = 110_000;
 
 /** The completion tokens of `turn` that are in neither its text nor its tool calls, by a generous four characters a token. */
 export function hiddenTokens(turn: AssistantTurn): number {
@@ -901,6 +903,7 @@ export class CodeAgentLoop {
         const attemptStartedAt = Date.now();
         try {
           turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
+          this.skipThinking = false;
         } catch (err) {
           if (preempt.signal.aborted && !opts.signal?.aborted) {
             preempted = true;
@@ -913,7 +916,9 @@ export class CodeAgentLoop {
           if (deadlineMs && !turnSignal.aborted && Date.now() - attemptStartedAt >= deadlineMs * 0.9) {
             this.deadlineScale = Math.max(0.25, this.deadlineScale / 2);
             // A reply lost whole to the deadline is the dearer form of the same thing.
-            if (ctx.thinking !== 'off') await this.stopThinking(ctx);
+            // The person asked for thinking: only this reply goes without it.
+            if (ctx.thinking === 'on') this.skipThinking = true;
+            else if (ctx.thinking !== 'off') await this.stopThinking(ctx);
           }
           if (!isReduciblePromptError(err)) {
             const waitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
@@ -1027,7 +1032,7 @@ export class CodeAgentLoop {
 
       // A turn that spent thousands of tokens nobody sees is a model thinking itself out of time: re-bench cmp1's rebuilds
       // had turns of 175 to 763 s that ended in one file read. Thinking goes off for the rest of the run.
-      if (!longWriteTurn && ctx.thinking !== 'off' && hiddenTokens(turn) > HIDDEN_THINKING_LIMIT) await this.stopThinking(ctx);
+      if (!longWriteTurn && ctx.thinking === undefined && hiddenTokens(turn) > HIDDEN_THINKING_LIMIT) await this.stopThinking(ctx);
       if (longWriteTurn) continue;
       if (lastWord || (finishing && !turn.toolCalls.length && turn.stopReason === 'end_turn' && turn.text.trim())) {
         return { completed: false, success: false, summary: turn.text.trim() || 'Stopped after its step, as you asked. It did not say what is left.', stopReason: 'user_finish' };
@@ -1389,6 +1394,8 @@ export class CodeAgentLoop {
 
   /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */
   private stoppedThinking = false;
+  /** With thinking asked for: a reply lost to it is asked again without, and the next one thinks again. */
+  private skipThinking = false;
 
   private async stopThinking(ctx: CodeAgentContext): Promise<void> {
     this.stoppedThinking = true;
@@ -1430,7 +1437,7 @@ export class CodeAgentLoop {
             maxStatedWaitMs: opts.unattendedWaitMs,
             // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
             // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
-            ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),
+            ...(ctx.longWrite || ctx.thinking === 'off' || this.skipThinking ? { thinking: 'off' as const } : ctx.thinking === 'on' ? { thinking: 'on' as const, silentThinkingMs: SILENT_THINKING_MS } : {}),
             ...(ctx.longWrite?.path ? { begin: `${LONG_WRITE_START}\n` } : {}),
       })) {
         if (event.type === 'status') {
@@ -1447,7 +1454,7 @@ export class CodeAgentLoop {
           });
         } else if (event.type === 'attempt') {
           if (event.attempt.outcome === 'answered') answered = event.attempt;
-          if (event.attempt.thinkingOff && ctx.thinking !== 'off') await this.stopThinking(ctx);
+          if (event.attempt.thinkingOff && ctx.thinking === undefined) await this.stopThinking(ctx);
           // Only what went wrong gets its own line; the attempt that answered is in the turn's record.
           else await ctx.emitRuntime('model.attempt', event.attempt);
         } else if (event.type === 'text_delta') {

@@ -26,7 +26,7 @@ import {
   writeCodeSpacePreferences,
 } from '@/lib/code-space/persistence';
 import { registerDslLanguage } from '@/components/editor/dslLanguage';
-import { AgentPanel, type RuntimeScaleProfile } from '@/components/code-space/AgentPanel';
+import { AgentPanel } from '@/components/code-space/AgentPanel';
 import { CodeSpaceWorkspaceEnhancements } from '@/components/code-space/CodeSpaceWorkspaceEnhancements';
 import { countDiffLines } from '@/components/code-space/diffHunks';
 import { SessionRenameDialog } from '@/components/shared/SessionRenameDialog';
@@ -93,6 +93,7 @@ export function CodeSpaceWorkspace() {
   const setMode = useDiagramStore((s) => s.setMode);
   const theme = useDiagramStore((s) => s.theme);
   const provider = useDiagramStore((s) => s.provider);
+  const setProvider = useDiagramStore((s) => s.setProvider);
   // Motivation vs Logic: replaces every `window.prompt`/`window.confirm` flow in this workspace
   // with portal-mounted modals so renames, deletes, and clones share consistent in-app chrome
   // instead of leaking the page origin in the native browser dialog.
@@ -136,14 +137,20 @@ export function CodeSpaceWorkspace() {
   const [sessionRenameTarget, setSessionRenameTarget] = useState<CodeSpaceAgentSession | null>(null);
   const [sessionRenameInput, setSessionRenameInput] = useState('');
   const [executionPolicy, setExecutionPolicy] = useState<CodeSpaceExecutionPolicy>(DEFAULT_CODE_SPACE_EXECUTION_POLICY);
-  const [scaleProfile, setScaleProfile] = useState<RuntimeScaleProfile>('deep');
+  const [thinkingOn, setThinkingOn] = useState(false);
+  // A local model's own setting is the same one, kept with the model.
+  const thinking = provider.provider === 'local' ? provider.localThinking ?? true : thinkingOn;
+  const changeThinking = (on: boolean) => {
+    if (provider.provider === 'local') return setProvider({ localThinking: on });
+    setThinkingOn(on);
+    writeCodeSpacePreferences({ thinking: on });
+  };
 
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const projectsRef = useRef<CodeSpaceProject[]>([]);
   const tabsRef = useRef<CodeSpaceEditorTab[]>([]);
   const executionPolicyRef = useRef<CodeSpaceExecutionPolicy>(executionPolicy);
-  const scaleProfileRef = useRef<RuntimeScaleProfile>(scaleProfile);
   const diffDecorationIdsRef = useRef<string[]>([]);
 
   const sessionStore = useSessionStore();
@@ -161,9 +168,6 @@ export function CodeSpaceWorkspace() {
   useEffect(() => {
     executionPolicyRef.current = executionPolicy;
   }, [executionPolicy]);
-  useEffect(() => {
-    scaleProfileRef.current = scaleProfile;
-  }, [scaleProfile]);
 
   // Request scopes come first: effects run in declaration order and the scope creates its abort controllers.
   const { request, requestInProject } = useRequestScope(activeProjectId);
@@ -312,7 +316,7 @@ export function CodeSpaceWorkspace() {
     provider,
     diffConfirmation,
     executionPolicyRef,
-    scaleProfileRef,
+    thinking,
     sessionStore,
     ensureSession,
     sessions,
@@ -358,6 +362,7 @@ export function CodeSpaceWorkspace() {
     setActiveProjectId(preferences.activeProjectId ?? null);
     setActiveSessionId(preferences.activeSessionId ?? null);
     setAgentMode(normalizeCodeSpaceAgentMode(preferences.agentMode));
+    setThinkingOn(preferences.thinking === true);
     setLeftVisible(preferences.leftSidebarVisible ?? true);
     // A phone opens on the conversation, never on the page behind it.
     setRightVisible(window.innerWidth >= 768 && (preferences.rightSidebarVisible ?? true));
@@ -954,9 +959,9 @@ export function CodeSpaceWorkspace() {
           }`}
           agentMode={agentMode}
           executionPolicy={executionPolicy}
-          scaleProfile={scaleProfile}
+          thinking={thinking}
           onExecutionPolicyChange={setExecutionPolicy}
-          onScaleProfileChange={setScaleProfile}
+          onThinkingChange={changeThinking}
           onOpenModelConfig={() => setProviderConfigOpen(true)}
           onGenerateDiagram={routeToSystemDiagram}
           onAgentModeChange={handleAgentModeChange}

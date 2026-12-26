@@ -36,7 +36,7 @@ describe('DelegationPlanner', () => {
   });
 
   it('delegates complex workflow review tasks with profile-bounded helpers', () => {
-    const plan = new DelegationPlanner('deep').plan({
+    const plan = new DelegationPlanner().plan({
       runId: 'run:test',
       mode: 'code',
       prompt: 'Comprehensively review the agent workflow, subagent delegation, memory, docs, and validation risks',
@@ -54,7 +54,7 @@ describe('DelegationPlanner', () => {
   });
 
   it('spawns validation-heavy verifier tasks with command-running capability', () => {
-    const plan = new DelegationPlanner('deep').plan({
+    const plan = new DelegationPlanner().plan({
       runId: 'run:test',
       mode: 'code',
       prompt: 'Fix the implementation and verify test, typecheck, lint, and build results',
@@ -68,7 +68,7 @@ describe('DelegationPlanner', () => {
   });
 
   it('keeps standard profile near the legacy helper size', () => {
-    const plan = new DelegationPlanner('standard').plan({
+    const plan = new DelegationPlanner().plan({
       runId: 'run:test',
       mode: 'code',
       prompt: 'Comprehensively review the agent workflow, subagent delegation, memory, docs, and validation risks',

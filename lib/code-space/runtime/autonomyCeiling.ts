@@ -35,11 +35,3 @@ export function clampAutonomy(requested: AutonomyLevel, env: Record<string, stri
   return rank > ORDER.indexOf(ceiling) ? { value: ceiling, clamped: true, ceiling } : { value: requested, clamped: false, ceiling };
 }
 
-/** The `full_access_local` scale profile unlocks the same trust, so it obeys the same ceiling. */
-export function clampScaleProfile<T extends string | undefined>(profile: T, env: Record<string, string | undefined> = process.env): ClampResult<T | 'deep'> {
-  const ceiling = autonomyCeiling(env);
-  if (profile === 'full_access_local' && ORDER.indexOf(ceiling) < ORDER.indexOf('full_access_local')) {
-    return { value: 'deep', clamped: true, ceiling };
-  }
-  return { value: profile, clamped: false, ceiling };
-}

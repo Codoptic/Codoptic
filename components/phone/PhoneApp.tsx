@@ -8,7 +8,7 @@ import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
-import { PHONE_EFFORTS, PHONE_MODELS } from '@/lib/remote/options';
+import { PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, HomeView, NeedView, PhoneSchedule, RunView } from '@/lib/remote/types';
 import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
 import { Diagrams } from './DiagramViewer';
@@ -279,7 +279,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
   const [hours, setHours] = useState(0);
   // Blank is the Mac's default, which is always the first choice.
   const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
+  const [thinking, setThinking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -298,7 +298,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
   const begin = async () => {
     setBusy(true);
     setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
     sessionStorage.removeItem(DRAFT);
@@ -342,14 +342,11 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
             {PHONE_MODELS.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>
-        <label className="block">
-          <span className="mb-1.5 block text-sm font-semibold text-ink-200">Effort</span>
-          <select value={effort} onChange={(event) => setEffort(event.target.value)} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3 text-base text-ink-100">
-            <option value="">Mac’s default</option>
-            {PHONE_EFFORTS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label>
       </div>
+      <label className="flex min-h-11 items-start gap-3">
+        <input type="checkbox" checked={thinking} onChange={(event) => setThinking(event.target.checked)} className="mt-0.5 !h-6 !w-6 shrink-0" />
+        <span><span className="block text-base leading-6 text-ink-100">Think before each step</span><span className="block text-sm leading-5 text-ink-400">Slower. For models that can.</span></span>
+      </label>
       {mode === 'code' && (
         <label className="flex min-h-11 items-start gap-3">
           <input type="checkbox" checked={goal} onChange={(event) => setGoal(event.target.checked)} className="mt-0.5 !h-6 !w-6 shrink-0" />

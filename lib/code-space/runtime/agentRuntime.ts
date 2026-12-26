@@ -31,7 +31,6 @@ import { PublicError } from './publicErrors';
 import { readRunRecord, RunRecorder } from './runIndex';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
-import { normalizeRuntimeScaleProfile } from './scaleProfile';
 import { loadKnowledgeGraph, knowledgeGraphSignals } from './knowledgeGraph';
 import { ContextGraphEngine, type ContextAttachment } from './contextGraphEngine';
 import { assessContextSufficiency } from './workflowPolicy';
@@ -416,10 +415,9 @@ export class AgentRuntime implements RuntimeHost {
       await emitRuntime('plan.updated', { phase, state, ...payload });
     };
 
-    const scaleProfile = normalizeRuntimeScaleProfile(request.scaleProfile, mode);
 
     try {
-      await emitRuntime('run.created', { mode, scaleProfile });
+      await emitRuntime('run.created', { mode });
       await emitRuntime('run.started', { projectName: request.projectName });
       goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
       if (goal) {

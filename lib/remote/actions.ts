@@ -62,7 +62,7 @@ export const StartSchema = z.strictObject({
   requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(2160).optional(), images: PicturesSchema.optional(), files: AttachmentsSchema.optional(),
   /** Blank or missing: the Mac's default. */
   model: z.enum(PHONE_MODELS).optional(),
-  effort: z.enum(['standard', 'deep', 'massive']).optional(),
+  thinking: z.boolean().optional(),
 });
 
 const yes = (said: string, runId?: string): ActResult => ({ ok: true, said, ...(runId ? { runId } : {}) });
@@ -206,6 +206,6 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   if (!project) return no('gone', 'That project is no longer on this Mac.');
   const goal = input.goal && input.mode === 'code' ? { condition: input.prompt, ...(input.hours ? { maxHours: input.hours } : {}) } : undefined;
   const prompt = withFiles(input.prompt, await storeAttachments(input.files ?? []));
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, effort: input.effort });
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, thinking: input.thinking });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }

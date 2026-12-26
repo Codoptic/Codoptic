@@ -136,8 +136,9 @@ export async function finishPlan(
     apiKey: credentials.apiKey || 'local',
     temperature: request.providerId === 'local' ? request.localTemperature : undefined,
     contextWindow: request.localContextWindow,
-    thinking: request.localThinking,
+    thinking: request.thinking,
   };
+  if (request.thinking) ctx.thinking = 'on';
   const loopOptions: CodeAgentLoopOptions = {
     session,
     budget,

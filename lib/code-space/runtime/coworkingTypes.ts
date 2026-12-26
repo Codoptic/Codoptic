@@ -1,7 +1,6 @@
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextLedgerEntry } from './contextLedger';
 import type { WorkGraph, WorkPackage } from './agentOrchestrator';
-import type { RuntimeScaleProfile } from './scaleProfile';
 import type { SubagentRole } from './subagentRunner';
 
 export type CoworkingPhase =
@@ -68,7 +67,6 @@ export interface CoworkingRun {
   projectRoot: string;
   prompt: string;
   phase: CoworkingPhase;
-  scaleProfile: RuntimeScaleProfile;
   syncMode: CoworkingSyncMode;
   workGraphId?: string;
   latestPlanSummary: string;

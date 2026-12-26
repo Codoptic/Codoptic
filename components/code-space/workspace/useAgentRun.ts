@@ -26,7 +26,6 @@ import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
 import type { SessionStore } from './useSessionStore';
 import type { WorkspaceRequest } from './useRequestScope';
 import type { AgentChangeset, DiffConfirmationState, KnowledgeGraphSummary } from './types';
-import type { RuntimeScaleProfile } from '../AgentPanel';
 
 /** How often to ask for a goal's new run while the server is coming back. */
 const GOAL_FOLLOW_MS = 10_000;
@@ -42,7 +41,8 @@ export interface UseAgentRunParams {
   provider: ProviderSettings;
   diffConfirmation: DiffConfirmationState | null;
   executionPolicyRef: { readonly current: CodeSpaceExecutionPolicy };
-  scaleProfileRef: { readonly current: RuntimeScaleProfile };
+  /** Let the model think before each step. */
+  thinking: boolean;
   sessionStore: Pick<SessionStore, 'sessionsRef' | 'updateSession' | 'patchSession' | 'appendSessionMessage' | 'updateSessionMessage' | 'upsertSessionToolCall'>;
   ensureSession: () => CodeSpaceAgentSession;
   /** All sessions (state), so a reattached run can be dropped when its session is deleted. */
@@ -224,7 +224,6 @@ export function useAgentRun(params: UseAgentRunParams) {
       const openTabs = p.tabs.map((tab) => tab.path).filter((path): path is string => Boolean(path));
       const model = resolveModel(provider);
       const apiKey = resolveApiKey(provider);
-      const enableThinking = provider.provider === 'anthropic';
       const agentPromptContent = options.agentPrompt ?? userPrompt;
       // Root Cause vs Logic: instructions were leaking into the chat feed, so stored user messages stay concise and
       // we only merge the customization text while preparing the agent payload. The optional `agentPrompt` override
@@ -282,17 +281,15 @@ export function useAgentRun(params: UseAgentRunParams) {
               endpoint: provider.provider === 'local' ? provider.localBaseUrl : provider.endpoint,
               localTemperature: provider.provider === 'local' ? provider.localTemperature : undefined,
               localContextWindow: provider.provider === 'local' ? provider.localContextWindow : undefined,
-              localThinking: provider.provider === 'local' ? provider.localThinking : undefined,
               openTabs,
               mode: requestedMode,
-              scaleProfile: p.scaleProfileRef.current,
+              thinking: p.thinking,
               // Confirm mode must always surface the accept/reject diff panel and never write to disk on
               // its own, so it runs the loop in suggest_only autonomy (edits become pending diff_proposed
               // events). Auto mode applies edits during the loop with checkpoints.
               autonomy:
                 // With Full access on, the server raises this to it (runtime/fullAccess.ts).
                 p.executionPolicyRef.current === 'auto' || isFullAccessOn() ? 'auto_safe_tools' : 'suggest_only',
-              enableThinking,
               planRevision: options.planRevision,
               // A saved diagram is sent as its DSL text, read now; a deleted or oversized one is dropped.
               attachments: attachments.flatMap((mention) => {
@@ -388,6 +385,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               providerId: provider.provider,
               apiKey,
               endpoint,
+              thinking: p.thinking,
               decision,
               decided: decision === 'confirm' ? await p.settleReviews(gate.files.map((file) => file.path)) : [],
             }),

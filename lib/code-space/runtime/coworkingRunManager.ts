@@ -5,7 +5,6 @@ import type { ContextLedger } from './contextLedger';
 import type { WorkGraph } from './agentOrchestrator';
 import { ContextLedgerStore } from './contextLedgerStore';
 import { ExecutionScheduler } from './executionScheduler';
-import { runtimeScaleLimits, type RuntimeScaleProfile } from './scaleProfile';
 import { SubagentGovernor } from './subagentGovernor';
 import { WorkGraphStore } from './workGraphStore';
 import type {
@@ -25,7 +24,6 @@ export interface CoworkingRunCreateInput {
   projectId: string;
   projectRoot: string;
   prompt: string;
-  scaleProfile: RuntimeScaleProfile;
   syncMode?: CoworkingSyncMode;
 }
 
@@ -47,7 +45,6 @@ export class CoworkingRunManager {
       projectRoot: input.projectRoot,
       prompt: input.prompt,
       phase: 'intake',
-      scaleProfile: input.scaleProfile,
       syncMode: input.syncMode ?? 'ask_before_risky_decisions',
       latestPlanSummary: 'Intake started.',
       openBlockers: [],
@@ -95,11 +92,7 @@ export class CoworkingRunManager {
       runRecord.latestPlanSummary = `Work graph ready with ${packages.length} governed package(s).`;
       runRecord.updatedAt = Date.now();
     });
-    const limits = runtimeScaleLimits(run.scaleProfile, 'code');
-    await new ExecutionScheduler(this.store, {
-      maxConcurrent: Infinity,
-      maxAttempts: limits.repeatedFailureLimit,
-    }).enqueue(run.runId, packages);
+    await new ExecutionScheduler(this.store).enqueue(run.runId, packages);
     await this.writeRunArtifacts(
       { ...run, workGraphId: persisted.id, phase: 'workgraph_ready', latestPlanSummary: `Work graph ready with ${packages.length} governed package(s).` },
       persisted,
@@ -144,7 +137,6 @@ export class CoworkingRunManager {
         '> Generated view of the run store. Nothing reads this file back; edits here are overwritten.',
         '',
         `Prompt: ${run.prompt}`,
-        `Scale profile: ${run.scaleProfile}`,
         `Sync mode: ${run.syncMode}`,
         '',
         '## Work Packages',

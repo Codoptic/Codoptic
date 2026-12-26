@@ -268,7 +268,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
           yield* this.streamOnce({ ...params, model }, i === models.length - 1);
         } catch (err) {
           if ((err as { silentThinking?: boolean }).silentThinking) {
-            yield { type: 'status', message: `${model} sent nothing for ${Math.round(this.options.silentThinkingMs! / 1000)} s; asking it again without hidden thinking.` };
+            yield { type: 'status', message: `${model} sent nothing for ${Math.round((params.silentThinkingMs ?? this.options.silentThinkingMs!) / 1000)} s; asking it again without hidden thinking.` };
             params = { ...params, thinking: 'off' };
             yield* this.streamOnce({ ...params, model }, i === models.length - 1);
             return;
@@ -326,7 +326,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
         silence.heard();
         const silent = silence.fired() && !params.signal?.aborted;
         const err = silent
-          ? Object.assign(new Error(`${params.model} sent nothing for ${this.options.silentThinkingMs} ms`), { status: 504, timedOut: true, silentThinking: true })
+          ? Object.assign(new Error(`${params.model} sent nothing for ${params.silentThinkingMs ?? this.options.silentThinkingMs} ms`), { status: 504, timedOut: true, silentThinking: true })
           : emitted ? rawErr : this.asRungFailure(rawErr, params.model, lastRung);
         lease.release(silent ? undefined : { error: err });
         lastError = err;
@@ -385,8 +385,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
 
   /** Aborts a request whose model may be thinking out of sight once it has been silent too long. `heard` ends the watch. */
   private watchSilence(params: ChatWithToolsParams): { signal: AbortSignal | undefined; heard: () => void; fired: () => boolean } {
-    const limit = this.options.silentThinkingMs;
-    const canSwitch = params.thinking !== 'off' && !this.options.thinkingOffFirst && !this.pool.refusedThinkingSwitch(params.model) && this.thinkingSwitch(params.model);
+    const limit = params.silentThinkingMs ?? this.options.silentThinkingMs;
+    const mayThink = params.thinking === 'on' ? !this.options.thinkingOffFirst || params.silentThinkingMs : params.thinking !== 'off' && !this.options.thinkingOffFirst;
+    const canSwitch = mayThink && !this.pool.refusedThinkingSwitch(params.model) && this.thinkingSwitch(params.model);
     if (!limit || !canSwitch) return { signal: params.signal, heard: () => {}, fired: () => false };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), limit);

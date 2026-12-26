@@ -13,9 +13,9 @@ const answer = () => sse([{ choices: [{ delta: { content: 'done' }, finish_reaso
 const hang = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
 
 let sent: Array<{ model: string; reasoning_effort?: string }>;
-const collect = async (thinking?: 'off', signal?: AbortSignal) => {
+const collect = async (thinking?: 'off' | 'on', signal?: AbortSignal, silentThinkingMs?: number) => {
   const events: ChatWithToolsStreamEvent[] = [];
-  const stream = new FreeRouterProvider({ apiKey: 'k1' }).chatWithToolsStream({ model: MODEL, messages: [{ role: 'user', content: 'hi' }], tools: [], thinking, signal });
+  const stream = new FreeRouterProvider({ apiKey: 'k1' }).chatWithToolsStream({ model: MODEL, messages: [{ role: 'user', content: 'hi' }], tools: [], thinking, signal, silentThinkingMs });
   for await (const event of stream) events.push(event);
   return events;
 };
@@ -49,6 +49,17 @@ describe('a model that thinks out of sight for too long', () => {
     expect(sent.map((body) => [body.model, body.reasoning_effort])).toEqual([[MODEL, undefined], [MODEL, 'minimal']]);
     expect(events.find((event) => event.type === 'attempt')).toMatchObject({ attempt: { outcome: 'stalled', thinkingOff: true } });
     expect(events.at(-1)).toMatchObject({ type: 'final', turn: { text: 'done' } });
+  });
+
+  it('thinks when the person asked for it, and gives up on one silent reply only after the time given', async () => {
+    vi.stubEnv('NEMOTRON_THINKING', '');
+    stub(hang);
+    const done = collect('on', undefined, 110_000);
+    await vi.advanceTimersByTimeAsync(109_000);
+    expect(sent.map((body) => body.reasoning_effort)).toEqual([undefined]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await done).at(-1)).toMatchObject({ type: 'final', turn: { text: 'done' } });
+    expect(sent.map((body) => body.reasoning_effort)).toEqual([undefined, 'minimal']);
   });
 
   it('does not think at all unless the person turned it on', async () => {

@@ -14,7 +14,7 @@ import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/li
 import { TokenUsageSpinbar } from './TokenUsageSpinbar';
 import { AccessPicker } from './AccessPicker';
 import { ModelPicker, shortModelName } from './ModelPicker';
-import { EffortPicker, ModePicker } from './RunSettings';
+import { ModePicker, ThinkingToggle } from './RunSettings';
 import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import type { DiffConfirmationState } from './workspace/types';
@@ -76,7 +76,6 @@ const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working un
 const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR]', origin: 'app' };
 const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, ...APP_COMMANDS];
 
-export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
 interface AgentPanelProps {
   session: CodeSpaceAgentSession | null;
@@ -99,12 +98,12 @@ interface AgentPanelProps {
   providerSummary: string;
   agentMode: CodeSpaceAgentMode;
   executionPolicy: CodeSpaceExecutionPolicy;
-  scaleProfile?: RuntimeScaleProfile;
+  thinking?: boolean;
   onOpenModelConfig: () => void;
   onGenerateDiagram: () => void;
   onAgentModeChange: (mode: CodeSpaceAgentMode) => void;
   onExecutionPolicyChange: (policy: CodeSpaceExecutionPolicy) => void;
-  onScaleProfileChange?: (profile: RuntimeScaleProfile) => void;
+  onThinkingChange?: (on: boolean) => void;
   canGenerateDiagram: boolean;
   onSelectSession: (sessionId: string | null) => void;
   onRenameSession: (session: CodeSpaceAgentSession) => void;
@@ -446,12 +445,12 @@ export function AgentPanel({
   providerSummary,
   agentMode,
   executionPolicy,
-  scaleProfile = 'deep',
+  thinking = false,
   onOpenModelConfig,
   onGenerateDiagram,
   onAgentModeChange,
   onExecutionPolicyChange,
-  onScaleProfileChange = () => undefined,
+  onThinkingChange = () => undefined,
   canGenerateDiagram,
   onSelectSession,
   onRenameSession,
@@ -794,12 +793,13 @@ export function AgentPanel({
       case 'model':
         // The list of models itself, as when the control under the message box is pressed.
         return document.querySelector<HTMLButtonElement>('[data-model-picker]')?.click() ?? onOpenModelConfig();
-      case 'effort': {
-        const level = ({ quick: 'standard', deep: 'deep', large: 'massive' } as const)[rest.toLowerCase() as 'quick' | 'deep' | 'large'];
-        if (!level) return say('Choose one: /effort quick, /effort deep or /effort large.');
-        if (isRunning) return say('Effort can be changed once the agent has finished.');
-        onScaleProfileChange(level);
-        return say(`Effort is now ${rest.toLowerCase()}.`);
+      case 'thinking': {
+        const word = rest.toLowerCase();
+        if (word && word !== 'on' && word !== 'off') return say('Use /thinking on or /thinking off.');
+        if (isRunning) return say('Thinking can be changed once the agent has finished.');
+        const on = word ? word === 'on' : !thinking;
+        onThinkingChange(on);
+        return say(on ? 'Thinking is on. Replies take longer, and some models have no such mode.' : 'Thinking is off.');
       }
       case 'permissions':
         return projectRootPath ? setRulesOpen(true) : say('Open a project first.');
@@ -1255,7 +1255,7 @@ export function AgentPanel({
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
             <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
-              <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
+              <ThinkingToggle value={thinking} disabled={isRunning} onChange={onThinkingChange} />
             </span>
             </>}
             <span className="ml-auto flex shrink-0 items-center gap-1">

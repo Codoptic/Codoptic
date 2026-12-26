@@ -36,7 +36,7 @@ function Harness() {
     provider: { provider: 'openai', model: 'm' } as never,
     diffConfirmation: null,
     executionPolicyRef: { current: 'manual' as never },
-    scaleProfileRef: { current: 'deep' },
+    thinking: false,
     sessionStore: store,
     ensureSession: () => createSession(null),
     sessions: store.sessions,

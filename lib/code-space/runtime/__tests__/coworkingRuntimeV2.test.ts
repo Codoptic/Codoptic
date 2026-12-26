@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AgentOrchestrator, type WorkGraph, type WorkPackage } from '../agentOrchestrator';
+import { type WorkGraph, type WorkPackage } from '../agentOrchestrator';
 import { ContextLedger } from '../contextLedger';
 import { CoworkingRunManager } from '../coworkingRunManager';
 import type { SubagentDeliverable } from '../coworkingTypes';
@@ -36,12 +36,11 @@ describe('coworking runtime v2', () => {
       projectId: 'Project',
       projectRoot,
       prompt: 'Implement a complex UI and validation change.',
-      scaleProfile: 'massive',
     });
     const graph = sampleGraph('run:test:1');
 
     const persistedGraph = await manager.persistGraph(run, graph);
-    const ledger = new ContextLedger('run:test:1', 'massive');
+    const ledger = new ContextLedger('run:test:1');
     ledger.add({ kind: 'decision', summary: 'Planner split the work into governed packages.', status: 'completed' });
     await manager.persistLedger('run:test:1', ledger);
 
@@ -97,7 +96,7 @@ describe('coworking runtime v2', () => {
       ledger: new Map([['components/code-space/MissionBoard.tsx', { beforeContent: '', afterContent: 'x', deleted: false, existedBefore: true }]]),
       proposedFiles: new Set<string>(),
       editFailures: new Map(),
-      contextLedger: new ContextLedger('run:test:4', 'deep'),
+      contextLedger: new ContextLedger('run:test:4'),
     } as unknown as CodeAgentContext;
     const hooks = new HookRunner();
 
@@ -139,15 +138,7 @@ function sampleGraph(runId: string): WorkGraph {
   ];
   return {
     runId,
-    profile: 'massive',
     packages,
     createdAt: Date.now(),
-    limits: new AgentOrchestrator('massive').buildWorkGraph({
-      runId,
-      prompt: 'simple',
-      context: { selectedFiles: [], testCandidates: [], missingContextWarnings: [] } as never,
-      validationCommands: [],
-      mode: 'ask',
-    }).limits,
   };
 }

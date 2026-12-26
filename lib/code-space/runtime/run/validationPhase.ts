@@ -32,7 +32,6 @@ import { progressiveOrder, type ValidationRunResult } from '../validationRunner'
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
 import { buildCleanCriticPrompt, buildFactCheckPrompt, criticShards, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
-import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
 import { assertWritableTarget } from '../patchApply';
@@ -400,9 +399,6 @@ export async function runValidationPhase(
       emit,
       emitRuntime,
       runId,
-      repeatedFailureLimit: ctx.scaleProfile
-        ? runtimeScaleLimits(ctx.scaleProfile, 'code').repeatedFailureLimit
-        : undefined,
       reviewerNote: criticConcern && !concernSentBack ? criticConcern : undefined,
     });
     corrections += repair.attempts;
@@ -743,11 +739,8 @@ export async function resumeValidation(
     readFiles: new Set<string>(),
     artifacts: new Map(),
     checkpoints: [],
-    contextLedger: new ContextLedger(
-      runId,
-      normalizeRuntimeScaleProfile('deep', 'code'),
-    ),
-    scaleProfile: normalizeRuntimeScaleProfile('deep', 'code'),
+    contextLedger: new ContextLedger(runId),
+    ...(request.thinking ? { thinking: 'on' as const } : {}),
     browser: new BrowserController(),
     registry: createDefaultToolRegistry(),
     permission: new PermissionManager(),
@@ -787,6 +780,7 @@ export async function resumeValidation(
     model: request.model,
     endpoint: credentials.endpoint,
     apiKey: credentials.apiKey || 'local',
+    thinking: request.thinking,
   };
   const loopOptions = resumeLoopOptions({ session, budget, signal, spend: ctx.spendMeter, root, sessionId: record.sessionId });
   const subagentRunner = new SubagentRunner(ctx, session, projectId);

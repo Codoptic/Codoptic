@@ -500,6 +500,21 @@ describe('a main turn that thinks itself out of time (re-bench cmp1: 763 s for o
     await runner.spawn({ role: 'explorer', task: 'look' });
     expect(thinking.slice(0, 2)).toEqual([undefined, 'off']);
   });
+  it('keeps thinking when the person turned it on, for the helpers too, but not for a writer', async () => {
+    const thinking: Array<string | undefined> = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      thinking.push((args[3] as { thinking?: string } | undefined)?.thinking);
+      return thinking.length % 2
+        ? turn({ usage: big, toolCalls: [{ id: `r${thinking.length}`, name: 'list_files', input: { path: '.' } }] })
+        : turn({ toolCalls: [{ id: `d${thinking.length}`, name: 'attempt_completion', input: { success: true, summary: 'done' } }] });
+    });
+    const runner = new SubagentRunner({ ...makeParent(), thinking: 'on' }, { id: 'freerouter', model: 'test', apiKey: '' }, 'demo');
+    await runner.spawn({ role: 'explorer', task: 'look' });
+    expect(thinking).toEqual(['on', 'on']);
+    thinking.length = 0;
+    await runner.spawn({ role: 'implementer', task: 'write it', ownedFiles: ['a.js'] });
+    expect(thinking[0]).toBe('off');
+  });
 });
 
 describe('what comes back from writers (QA pass 7)', () => {

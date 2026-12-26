@@ -93,8 +93,9 @@ export async function finishAsk(
     apiKey: credentials.apiKey || 'local',
     temperature: request.providerId === 'local' ? request.localTemperature : undefined,
     contextWindow: request.localContextWindow,
-    thinking: request.localThinking,
+    thinking: request.thinking,
   };
+  if (request.thinking) ctx.thinking = 'on';
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   loop.seed(
     buildCodeSystemPrompt(

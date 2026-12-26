@@ -126,6 +126,8 @@ export interface ChatWithToolsParams {
    * 'on' lets it think even where a provider turns thinking off to save time: for a judgement, where being right is worth the wait.
    */
   thinking?: 'off' | 'on';
+  /** With thinking 'on': after this long without a word, the reply is asked for again without thinking. */
+  silentThinkingMs?: number;
   /**
    * The first words of the reply, already written for the model where the provider can go on from them; ignored otherwise, and
    * with tools. The turn's text has them either way they were used, so a caller reads one shape.

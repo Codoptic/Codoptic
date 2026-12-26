@@ -64,7 +64,7 @@ function context(events: AgentSSEEvent[] = []): CodeAgentContext {
 
 describe('ledger-steered harness', () => {
   it('does not auto-graph short tasks and rejects empty deps', () => {
-    const graph = new AgentOrchestrator('deep').buildWorkGraph({
+    const graph = new AgentOrchestrator().buildWorkGraph({
       runId: 'run:short',
       prompt: 'Fix a typo',
       context: { selectedFiles: ['a.ts'], testCandidates: [], missingContextWarnings: [] } as never,
@@ -187,7 +187,7 @@ describe('ledger-steered harness', () => {
 
   it('drains scheduled work after heartbeat requeue', async () => {
     const store = new JsonCodeSpaceStore(path.join(tmpDir, 'store.json'));
-    const graph = new AgentOrchestrator('standard').buildWorkGraph({
+    const graph = new AgentOrchestrator().buildWorkGraph({
       runId: 'run-w',
       prompt: 'x',
       context: { selectedFiles: [] } as never,

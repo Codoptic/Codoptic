@@ -2,7 +2,6 @@ import type { ContextGraphResult } from './contextGraphEngine';
 import type { TerminalCommand } from './terminalPolicy';
 import type { SubagentResult, SubagentRole, SubagentSpawnRequest } from './subagentRunner';
 import { AgentOrchestrator, type WorkGraph } from './agentOrchestrator';
-import { normalizeRuntimeScaleProfile, type RuntimeScaleProfile } from './scaleProfile';
 
 export interface DelegationTask {
   id: string;
@@ -26,18 +25,14 @@ export interface DelegationReport {
 }
 
 export class DelegationPlanner {
-  constructor(private readonly profile: RuntimeScaleProfile = 'deep') {}
-
   plan(input: {
     runId?: string;
     prompt: string;
     context: ContextGraphResult;
     validationCommands: TerminalCommand[];
     mode: 'ask' | 'plan' | 'code';
-    scaleProfile?: RuntimeScaleProfile;
   }): DelegationPlan {
-    const scaleProfile = normalizeRuntimeScaleProfile(input.scaleProfile ?? this.profile, input.mode);
-    const graph = new AgentOrchestrator(scaleProfile).buildWorkGraph({
+    const graph = new AgentOrchestrator().buildWorkGraph({
       runId: input.runId ?? 'auto',
       prompt: input.prompt,
       context: input.context,
