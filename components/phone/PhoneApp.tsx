@@ -4,6 +4,7 @@ import { Bell, BellOff, CalendarClock, ChevronRight, CircleAlert, CircleHelp, Fi
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
+import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
@@ -290,13 +291,14 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
     }, () => setError('Your projects could not be loaded. Check the connection and open this again.'));
   }, []);
   const pictures = usePictureDraft();
+  const files = useFileDraft();
   const write = useCallback((text: string) => { setPrompt(text); sessionStorage.setItem(DRAFT, text); }, []);
   const voice = useVoiceInput(useCallback((words: string) => setPrompt((now) => { const next = addWords(now, words); sessionStorage.setItem(DRAFT, next); return next; }), []), phoneTranscribe);
   const chosen = useMemo(() => projects?.find((item) => item.id === project), [projects, project]);
   const begin = async () => {
     setBusy(true);
     setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
     sessionStorage.removeItem(DRAFT);
@@ -318,12 +320,14 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
           <textarea id="new-prompt" value={prompt} onChange={(event) => write(event.target.value)} rows={5} maxLength={8_000} className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-6 text-ink-100 !outline-none" />
           <div className="flex min-h-12 items-center gap-1 px-1.5 pb-1">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : <>
-              {mode !== 'ask' && <PictureButton touch busy={pictures.busy} disabled={busy} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />}
+              {mode !== 'ask' && <PictureButton touch busy={pictures.busy} disabled={busy} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />}
+              <FileButton touch busy={files.busy} disabled={busy} count={files.items.length} onAdd={(picked) => void files.add(picked)} />
               <IconButton icon={Mic} label="Speak instead of typing" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
             </>}
           </div>
         </div>
         {voice.problem && voice.state === 'idle' && <p role="alert" className="mt-1.5 text-sm text-danger">{voice.problem}</p>}
+        <div className="mt-2"><FileTray items={files.items} error={files.error} busy={files.busy} onRemove={files.remove} /></div>
         <div className="mt-2">{mode === 'ask' ? pictures.items.length > 0 && <p className="text-sm leading-5 text-warn">Ask does not take pictures. Choose Code or Plan to send them.</p> : <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}</div>
       </div>
       <div>

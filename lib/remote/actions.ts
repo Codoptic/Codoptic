@@ -21,6 +21,7 @@ import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
 import { SIDE_QUESTION_CHARS } from '@/lib/code-space/runtime/sideQuestion';
 import { setFileChange } from './changes';
 import { askAside } from './aside';
+import { AttachmentsSchema, storeAttachments, withFiles } from './attachments';
 import { PHONE_MODELS } from './options';
 import { isCritical } from './critical';
 import { cancelWake, wakeNow } from '@/lib/code-space/runtime/wakes/dispatcher';
@@ -44,7 +45,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
-  z.strictObject({ do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional() }),
+  z.strictObject({ do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
@@ -58,7 +59,7 @@ export const ActSchema = z.discriminatedUnion('do', [
 ]);
 export type Act = z.infer<typeof ActSchema>;
 export const StartSchema = z.strictObject({
-  requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(2160).optional(), images: PicturesSchema.optional(),
+  requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(2160).optional(), images: PicturesSchema.optional(), files: AttachmentsSchema.optional(),
   /** Blank or missing: the Mac's default. */
   model: z.enum(PHONE_MODELS).optional(),
   effort: z.enum(['standard', 'deep', 'massive']).optional(),
@@ -126,11 +127,13 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     }
     case 'say':
     case 'build': {
+      // The files are kept first, so the words point at them whether the run is working or not.
+      const words = action.do === 'say' ? withFiles(action.text, await storeAttachments(action.files ?? [])) : '';
       if (action.do === 'say' && isLive(action.runId)) {
         // A message reaches a working agent as words only, on the Mac too.
         if (action.images?.length) return no('not_possible', 'Pictures can be sent once this run has ended. Your words were not sent either.');
         try {
-          enqueueSteer(action.runId, action.text, 'steer');
+          enqueueSteer(action.runId, words, 'steer');
         } catch (error) {
           return no('not_possible', (error as Error).message);
         }
@@ -138,7 +141,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That run is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : action.text, undefined, action.do === 'say' ? action.images : undefined);
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined);
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
     case 'finish':
@@ -203,6 +206,7 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   const project = (await phoneProjects()).find((item) => item.id === input.project);
   if (!project) return no('gone', 'That project is no longer on this Mac.');
   const goal = input.goal && input.mode === 'code' ? { condition: input.prompt, ...(input.hours ? { maxHours: input.hours } : {}) } : undefined;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt: input.prompt, mode: input.mode, goal, images: input.images, model: input.model, effort: input.effort });
+  const prompt = withFiles(input.prompt, await storeAttachments(input.files ?? []));
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, effort: input.effort });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }

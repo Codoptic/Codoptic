@@ -14,6 +14,7 @@ import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, send, type RunFeedState } from './connection';
 import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
+import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { SideQuestion } from './SideQuestion';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
@@ -61,6 +62,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pictures = usePictureDraft();
+  const attached = useFileDraft();
   const voice = useVoiceInput(useCallback((words: string) => setText((now) => addWords(now, words)), []), phoneTranscribe);
 
   // New lines are followed only while the reader is at the end. Someone reading further up is never moved.
@@ -95,9 +97,10 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
     return result.ok;
   };
   const say = async () => {
-    if (await act({ do: 'say', runId: feed.runId, text: text.trim(), ...(pictures.items.length ? { images: pictures.toRequest() } : {}) })) {
+    if (await act({ do: 'say', runId: feed.runId, text: text.trim(), ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}) })) {
       setText('');
       pictures.clear();
+      attached.clear();
       toEnd();
     }
   };
@@ -164,9 +167,11 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         )}
         {voice.problem && voice.state === 'idle' && <p role="alert" className="px-1 text-sm text-danger">{voice.problem}</p>}
         {run?.canSay && !run.live && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
+        {run?.canSay && !run.live && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
           <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim() && !busy && live) void say(); }}>
-            {!run.live && <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />}
+            {!run.live && <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />}
+            {!run.live && <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />}
             <label className="min-w-0 flex-1">
               <span className="sr-only">Message to the agent</span>
               <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Reconnect to write' : run.live ? 'Tell the agent something' : 'Say what to do next'} disabled={!live} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500 disabled:opacity-60" />

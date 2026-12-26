@@ -22,7 +22,10 @@ const AUTH_BODY = 64 * 1024;
 const API_BODY = 256 * 1024;
 /** A message with up to five pictures, or one recording, as base64 inside JSON. Only an unlocked phone gets this far. */
 const MEDIA_BODY = 15 * 1024 * 1024;
-const MEDIA = /^\/api\/phone\/(act|start|transcribe)$/;
+const MEDIA = /^\/api\/phone\/transcribe$/;
+/** A message may carry five pictures and five files of up to 10 MB each, as base64 inside JSON. Only start and act take this. */
+const MESSAGE_BODY = 90 * 1024 * 1024;
+const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
   /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap)$/,
@@ -150,12 +153,17 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
 
   const base = options.app();
   if (!base) return send(res, 503, { error: { code: 'starting', message: 'Codoptic is still starting. Try again in a moment.' } });
-  const body = method === 'POST' ? await (MEDIA.test(pathname) ? readBody(req, MEDIA_BODY, 120_000) : readBody(req, API_BODY, 30_000)) : undefined;
+  const body = method === 'POST' ? await readRequest(req, pathname) : undefined;
   await pass(req, res, { base, token, path: `${pathname}${url.search}`, method, body, page: isPage, headers: {
     [GATE_HEADER]: gateValue(),
     [PHONE_HEADER]: session.phoneId,
     ...confirmedFor(pathname, body, token),
   } });
+}
+
+function readRequest(req: http.IncomingMessage, pathname: string): Promise<Buffer> {
+  if (MESSAGE.test(pathname)) return readBody(req, MESSAGE_BODY, 120_000);
+  return MEDIA.test(pathname) ? readBody(req, MEDIA_BODY, 120_000) : readBody(req, API_BODY, 30_000);
 }
 
 /** A passkey confirmation counts for the one request it was made for, once. */
