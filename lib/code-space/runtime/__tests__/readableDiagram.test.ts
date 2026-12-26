@@ -13,7 +13,11 @@ describe('a diagram drawn for a person', () => {
     expect(issues).toContain('A and B stand for the same code (a.ts:1)');
   });
   it('counts a link to a group as a link to its boxes', () => {
-    expect(readabilityIssues(checkDiagramDsl('Api {\n  Orders\n  Users\n}\nBrowser\nBrowser > Api: calls'), LIMITS)).toEqual([]);
+    expect(readabilityIssues(checkDiagramDsl('Api {\n  Orders [source: "orders.ts:1"]\n  Users [source: "users.ts:1"]\n}\nBrowser\nBrowser > Api: calls'), LIMITS)).toEqual([]);
+  });
+  it('asks for the code behind the boxes, and accepts a few without', () => {
+    expect(readabilityIssues(checkDiagramDsl('A\nB\nA > B: calls'), LIMITS).join('\n')).toContain('Boxes with no source: A, B');
+    expect(readabilityIssues(checkDiagramDsl('A [source: "a.ts:1"]\nB [source: "b.ts:1"]\nStripe\nA > B: calls\nB > Stripe: pays'), LIMITS)).toEqual([]);
   });
   it('is asked to be smaller, but kept in case time runs out; elsewhere the size is allowed', async () => {
     const dsl = 'A > B: x\nB > C: y\nC > D: z';

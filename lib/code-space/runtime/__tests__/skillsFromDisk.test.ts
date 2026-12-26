@@ -243,9 +243,11 @@ describe('precedence and trust (group C, test 24-26)', () => {
 });
 
 describe('prompt rendering and budget (group D)', () => {
-  it('lists the built-in skill catalogue once in the Ask prompt (test 27)', () => {
+  it('tells Ask how to answer, and names no tool it does not have (test 27)', () => {
     const prompt = buildCodeSystemPrompt('demo', [], 'suggest_only', 'ask');
-    expect(prompt.match(/- concise-output:/g) ?? []).toHaveLength(1);
+    // The Ask prompt used to be the Code one, so a model asked for a diagram kept writing files it could not write (26 Dec 2026).
+    expect(prompt).not.toMatch(/edit_file|create_files|declare_work|run_validation_matrix|run_command|concise-output/);
+    expect(prompt).toContain('change nothing');
   });
 
   it('offers the skill index in the Code prompt (test 28)', () => {

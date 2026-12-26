@@ -56,6 +56,9 @@ export function readabilityIssues(check: DiagramCheck, limits: { maxNodes: numbe
   const groupsLinked = (id: string | null | undefined): boolean => Boolean(id) && (linked.has(id!) || groupsLinked(check.diagram.groups.find((group) => group.id === id)?.parentId));
   const alone = edges.length ? nodes.filter((node) => !linked.has(node.id) && !groupsLinked(node.parentId)) : [];
   if (alone.length) issues.push(`Boxes linked to nothing: ${alone.slice(0, 12).map((node) => node.name).join(', ')}. Link them or leave them out.`);
+  // Without a source a box cannot be opened in the code or checked against it later. People and outside services have none, so a few are expected.
+  const unsourced = nodes.filter((node) => !node.source);
+  if (unsourced.length > nodes.length / 3) issues.push(`Boxes with no source: ${unsourced.slice(0, 12).map((node) => node.name).join(', ')}. Give every box that stands for code here source: "path/to/file.ts:line", the line where it is declared. Leave it off only for people and outside services.`);
   const bySource = new Map<string, string[]>();
   for (const node of nodes) if (node.source) bySource.set(node.source, [...(bySource.get(node.source) ?? []), node.name]);
   for (const [source, names] of bySource) if (names.length > 1) issues.push(`${names.join(' and ')} stand for the same code (${source}). Keep one.`);

@@ -19,7 +19,7 @@ import { TodoBoard } from '../todoBoard';
 import { loadUserHooks } from '../userHooks';
 import { ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
-import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '../codeAgentLoop';
+import { CodeAgentLoop, buildCodeSystemPrompt, buildReadOnlySeedMessage } from '../codeAgentLoop';
 import { formatConstitution } from '../contextAssembler';
 import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
@@ -104,18 +104,7 @@ export async function finishAsk(
       loadedInstructions.some((item) => item.trusted === true),
       diskSkills,
     ),
-    await buildCodeSeedMessage(
-      root,
-      prompt,
-      context,
-      [],
-      sufficiency,
-      request.model,
-      memoryContext,
-      undefined,
-      undefined,
-      'suggest_only',
-    ),
+    await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext),
   );
   const result = await loop.run(ctx, {
     session,

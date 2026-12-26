@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Square, X } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
@@ -39,7 +39,12 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
     return () => clearInterval(t);
   }, []);
 
-  const activeIdx = stages.findIndex((s) => s.id === stage);
+  // The run clears its stage when it ends. The furthest one stays, so a failure shows where it happened.
+  const reached = useRef(-1);
+  const current = stages.findIndex((s) => s.id === stage);
+  if (current >= 0) reached.current = current;
+  const activeIdx = current >= 0 ? current : reached.current;
+  const latest = log.findLast((entry) => entry.level === 'info')?.message;
   const isTerminal = terminalState !== null && terminalState !== undefined;
   const estimatedTokens = (() => {
     if (typeof counters?.estimatedTokens === 'number') return counters.estimatedTokens;
@@ -91,7 +96,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                   : title}
             </div>
             <div className="text-[13px] text-ink-400">
-              {isTerminal ? 'The log below shows how far it got.' : `${elapsed} s so far`}
+              {isTerminal ? 'It stopped at the marked step.' : `${elapsed} s so far`}
             </div>
           </div>
           {isTerminal ? <IconButton icon={X} label="Close" onClick={onDismiss} /> : <Button icon={Square} tone="stop" onClick={onCancel}>Stop</Button>}
@@ -123,13 +128,15 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
                     done
                       ? 'border-accent-cool/60 bg-accent-cool/20 text-accent-cool'
                       : active
-                        ? 'border-accent bg-accent/30 text-accent'
+                        ? isTerminal ? 'border-danger/60 bg-danger/20 text-danger' : 'border-accent bg-accent/30 text-accent'
                         : 'border-ink-700 bg-ink-800'
                   }`}
                 >
-                  {done ? <Check size={12} aria-label="Done" /> : active ? <span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" /> : i + 1}
+                  {done ? <Check size={12} aria-label="Done" /> : active && isTerminal ? <X size={12} aria-label="Stopped here" /> : active ? <span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" /> : i + 1}
                 </div>
-                <div className="flex-1 text-sm">{s.label}</div>
+                <div className="shrink-0 text-sm">{s.label}</div>
+                {/* What it is doing right now, so a slow step is seen to move. */}
+                <div className="min-w-0 flex-1 truncate text-right font-mono text-[13px] font-normal text-ink-400">{active && !isTerminal ? latest : ''}</div>
                 {active && retryNotice?.stage === s.id && (
                   <span className="text-[13px] text-warn">
                     Retrying in {Math.round(retryNotice.delayMs / 1000)}s (attempt {retryNotice.attempt})
