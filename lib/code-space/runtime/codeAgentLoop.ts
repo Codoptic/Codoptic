@@ -1072,8 +1072,8 @@ export class CodeAgentLoop {
     write.replies += 1;
     const cut = turn.stopReason === 'max_tokens';
     let text = turn.text.replace(/\r\n/g, '\n');
-    // With more files to follow, the first end line closes this one and what comes after it starts the next.
-    const endAt = longWriteEnd(text, write.queue?.length ? 'first' : 'last');
+    // The end line closes this file; with more files to follow, what comes after it starts the next.
+    const endAt = longWriteEnd(text);
     const finished = endAt !== -1;
     const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
     if (finished) text = text.slice(0, endAt);
@@ -1213,13 +1213,14 @@ export class CodeAgentLoop {
     else if (failure || write.replies >= MAX_LONG_WRITE_REPLIES) (ctx.unfinishedFiles ??= new Set()).add(write.path);
     if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
       ctx.longWrite = undefined;
+      const leftOut = finishedHere && remainder.trim().length > 200 ? ` The ${remainder.trim().length.toLocaleString('en-AU')} characters after the end line went into no file: if they are another file, write it with its own create_files call.` : '';
       notes.push(
         failure
           ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
           : finishedHere && (!holds || write.replace)
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
-            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
+            ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${leftOut}${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
             : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       );
       return;
@@ -1729,7 +1730,7 @@ export class CodeAgentLoop {
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
       result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
-    } else if ((workHold = ctx.work?.editHold(call.name, pathsOfCall(call.name, call.input)) ?? null) !== null) {
+    } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input))) ?? null) !== null) {
       result = { content: workHold, isError: true, recoverable: true };
     } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
       result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
@@ -1889,6 +1890,11 @@ export class CodeAgentLoop {
     if (!REPLY_DEADLINE_MS[opts.session.id]) return specs;
     return specs.map((spec) => (spec.name === 'create_files' ? deadlineCreateFilesSpec(spec) : spec));
   }
+}
+
+/** The paths that were in the project before this run. Mending a file the run made itself needs no bug on record first. */
+function changedBeforeRun(ctx: CodeAgentContext, paths: string[]): string[] {
+  return paths.filter((file) => ctx.ledger.get(file)?.existedBefore !== false);
 }
 
 function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableToolFailure> {

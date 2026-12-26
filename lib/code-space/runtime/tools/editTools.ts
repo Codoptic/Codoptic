@@ -1095,14 +1095,16 @@ export const LONG_WRITE_START = '@@FILE_TEXT@@';
 /**
  * Where a reply ends its file, or -1. The mark ends its line, and stands alone on it unless the reply opened the file: in
  * "put `@@FILE_TEXT@@` before it and `@@END_OF_FILE@@` after" the model talks about the marks, and that sentence was
- * written into two files as their text (re-bench nothink-dls-2).
+ * written into two files as their text (re-bench nothink-dls-2). The first mark counts: with the last, a reply that held a
+ * finished module, a remark and a second file put all three into the module (re-bench lean-writer-1: 170 s to take out again).
  */
-export function longWriteEnd(reply: string, which: 'first' | 'last'): number {
-  const opened = reply.split('\n').some((line) => line.trim() === LONG_WRITE_START);
+export function longWriteEnd(reply: string): number {
+  const start = new RegExp(`^[^\\S\\n]*${LONG_WRITE_START}[^\\S\\n]*$`, 'm').exec(reply)?.index;
+  const opened = start !== undefined;
   const ends = [...reply.matchAll(new RegExp(`${LONG_WRITE_END}(?=[^\\S\\n]*(?:\\n|$))`, 'g'))]
     .map((match) => match.index)
-    .filter((at) => opened || !reply.slice(reply.lastIndexOf('\n', at) + 1, at).trim());
-  return (which === 'first' ? ends[0] : ends.at(-1)) ?? -1;
+    .filter((at) => (opened ? at > start : !reply.slice(reply.lastIndexOf('\n', at) + 1, at).trim()));
+  return ends[0] ?? -1;
 }
 
 /** The file's text in a reply: what follows the opening line, or the whole reply when there is none. */

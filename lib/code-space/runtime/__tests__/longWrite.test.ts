@@ -559,9 +559,11 @@ describe('a file written with create_files more: true', () => {
 });
 
 it('ends a file at the mark, not where a sentence mentions it (re-bench nothink-dls-2: the sentence became two files)', () => {
-  expect(longWriteEnd('I put `@@FILE_TEXT@@` before content and `@@END_OF_FILE@@` after. Let me write it now.', 'last')).toBe(-1);
-  expect(longWriteEnd('The file ends with @@END_OF_FILE@@', 'last')).toBe(-1);
-  expect(longWriteEnd('const a = 1;\n@@END_OF_FILE@@\n', 'last')).toBe(13);
-  expect(longWriteEnd('@@FILE_TEXT@@\nconst a = 1;@@END_OF_FILE@@', 'last')).toBe(26);
-  expect(longWriteEnd('@@FILE_TEXT@@\na\n@@END_OF_FILE@@\nb\n@@END_OF_FILE@@', 'first')).toBe(16);
+  expect(longWriteEnd('I put `@@FILE_TEXT@@` before content and `@@END_OF_FILE@@` after. Let me write it now.')).toBe(-1);
+  expect(longWriteEnd('The file ends with @@END_OF_FILE@@')).toBe(-1);
+  expect(longWriteEnd('const a = 1;\n@@END_OF_FILE@@\n')).toBe(13);
+  expect(longWriteEnd('@@FILE_TEXT@@\nconst a = 1;@@END_OF_FILE@@')).toBe(26);
+  expect(longWriteEnd('@@FILE_TEXT@@\na\n@@END_OF_FILE@@\nb\n@@END_OF_FILE@@')).toBe(16);
+  const two = '@@FILE_TEXT@@\nconst a = 1;\n@@END_OF_FILE@@\nNow the tests.\n@@FILE_TEXT@@\ntest();\n@@END_OF_FILE@@';
+  expect(two.slice(0, longWriteEnd(two))).toBe('@@FILE_TEXT@@\nconst a = 1;\n');
 });

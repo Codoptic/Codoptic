@@ -216,3 +216,17 @@ describe('WorkTracker: restart', () => {
     expect(changedPlan.contract.requirements).toEqual([expect.objectContaining({ id: 'R1', status: 'open' })]);
   });
 });
+
+it('takes "npm test" as proof when it ran as "cd <project> && npm test", but not from another folder (re-bench lean-writer-1)', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'work-root-'));
+  try {
+    const tracker = await WorkTracker.open(root, 's', fresh());
+    run(tracker, `cd ${root}/client && npm test`);
+    expect(tracker.mark({ id: 'R2', status: 'met', evidence: [{ command: 'npm test' }] })).toMatchObject({ ok: false });
+    run(tracker, `cd ${root} && npm test`);
+    expect(tracker.mark({ id: 'R2', status: 'met', evidence: [{ command: 'npm test' }] })).toMatchObject({ ok: true });
+    await tracker.flush();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

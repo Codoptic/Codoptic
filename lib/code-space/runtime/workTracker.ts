@@ -74,8 +74,13 @@ export type DeclareInput = {
   notReproducedBecause?: unknown;
 };
 
-export function normalizeCommand(command: string): string {
-  return command.trim().replace(/\s+/g, ' ');
+export function normalizeCommand(command: string, root?: string | null): string {
+  const plain = command.trim().replace(/\s+/g, ' ');
+  // "cd <project> && npm test" and "npm test" are the same proof: models write the first and cite the second.
+  for (const dir of root ? [root, `'${root}'`, `"${root}"`] : []) {
+    if (plain.startsWith(`cd ${dir} && `)) return plain.slice(`cd ${dir} && `.length);
+  }
+  return plain;
 }
 
 function normalizePath(file: string): string {
@@ -104,6 +109,7 @@ export class WorkTracker {
   private constructor(
     readonly state: LedgerState,
     private readonly file: string | null,
+    private readonly root: string | null,
   ) {}
 
   /**
@@ -116,13 +122,13 @@ export class WorkTracker {
       try {
         const saved = JSON.parse(await fs.readFile(file, 'utf8')) as LedgerState;
         if (saved?.version === 1 && !saved.completed && saved.contract?.id === fresh.id && Date.now() - (saved.updatedAt ?? 0) < CARRY_OVER_MAX_AGE_MS) {
-          return new WorkTracker(saved, file);
+          return new WorkTracker(saved, file, root);
         }
       } catch {
         // No saved ledger, or it is unreadable: start fresh.
       }
     }
-    return new WorkTracker(freshState(fresh), file);
+    return new WorkTracker(freshState(fresh), file, root);
   }
 
   get contract(): ImplementationContract {
@@ -154,7 +160,7 @@ export class WorkTracker {
     }
     if (name === 'run_command' && result.command) {
       s.seq += 1;
-      s.commands = [...s.commands, { command: normalizeCommand(result.command), exitCode: result.exitCode ?? null, seq: s.seq }].slice(-COMMANDS_KEPT);
+      s.commands = [...s.commands, { command: normalizeCommand(result.command, this.root), exitCode: result.exitCode ?? null, seq: s.seq }].slice(-COMMANDS_KEPT);
       changed = true;
     }
     if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
@@ -173,7 +179,7 @@ export class WorkTracker {
     const notes: string[] = [];
     if (typeof input.kind === 'string' && (TASK_KINDS as readonly string[]).includes(input.kind)) contract.taskKind = input.kind as TaskKind;
     else if (input.kind !== undefined) notes.push(`kind must be one of ${TASK_KINDS.join(', ')}; it was not recorded.`);
-    if (typeof input.reproduce === 'string' && input.reproduce.trim()) s.reproduction = normalizeCommand(input.reproduce);
+    if (typeof input.reproduce === 'string' && input.reproduce.trim()) s.reproduction = normalizeCommand(input.reproduce, this.root);
     if (typeof input.notReproducedBecause === 'string' && input.notReproducedBecause.trim()) s.notReproducedBecause = input.notReproducedBecause.trim();
 
     const texts = Array.isArray(input.requirements) ? input.requirements.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
@@ -245,7 +251,7 @@ export class WorkTracker {
   private prove(citation: Record<string, unknown>, cutoff: number): { evidence: RequirementEvidence } | { refused: string } {
     const s = this.state;
     if (typeof citation.command === 'string') {
-      const command = normalizeCommand(citation.command);
+      const command = normalizeCommand(citation.command, this.root);
       const latest = [...s.commands].reverse().find((run) => run.command === command);
       if (!latest) return { refused: `No run of \`${command}\` is recorded in this run.` };
       if (latest.exitCode !== 0) return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0.` };
@@ -295,7 +301,7 @@ export class WorkTracker {
   private reproductionFailed(): boolean {
     const s = this.state;
     if (!s.reproduction) return false;
-    const command = normalizeCommand(s.reproduction);
+    const command = normalizeCommand(s.reproduction, this.root);
     return s.commands.some((run) => run.command === command && run.exitCode !== null && run.exitCode !== 0);
   }
 
@@ -351,7 +357,7 @@ export class WorkTracker {
   private reproductionGap(): string | null {
     const s = this.state;
     if (s.contract.taskKind !== 'bug_fix' || !s.reproduction || s.notReproducedBecause || s.lastEditSeq === 0) return null;
-    const command = normalizeCommand(s.reproduction);
+    const command = normalizeCommand(s.reproduction, this.root);
     const passed = s.commands.some((run) => run.command === command && run.exitCode === 0 && run.seq > s.lastEditSeq);
     return passed ? null : `The reproduction \`${s.reproduction}\` has to exit 0 after the last edit, to show the bug is fixed.`;
   }

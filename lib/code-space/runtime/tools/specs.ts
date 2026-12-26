@@ -708,7 +708,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'mark_requirement',
     description:
-      'Mark a requirement (R1, R2...) met, with evidence this run proves: {command} a command that exited 0 after your last edit (name files to count only edits to those), {file} a file you changed, or {browser} a browser check you ran. Or mark it not_applicable with a reason. Evidence that is not in this run is refused. Use unchecked, with a reason, when it applies but this run cannot run the check (Confirm mode, a missing tool). Use not_applicable only when the change does not need it at all.',
+      'Mark a requirement (R1, R2...) met; send the calls for all proven requirements in one reply. Give evidence this run proves: {command} a command that exited 0 after your last edit (name files to count only edits to those), {file} a file you changed, or {browser} a browser check you ran. Or mark it not_applicable with a reason. Evidence that is not in this run is refused. Use unchecked, with a reason, when it applies but this run cannot run the check (Confirm mode, a missing tool). Use not_applicable only when the change does not need it at all.',
     inputSchema: {
       type: 'object',
       properties: {

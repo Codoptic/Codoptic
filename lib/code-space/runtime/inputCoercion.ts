@@ -292,6 +292,15 @@ export function rebasePath(value: string, root: string): string {
   return value;
 }
 
+/** `cd /workspace && ...` with a sandbox root that is not on this machine: the project root is meant. */
+function rebaseCommand(command: string, root: string): string {
+  return command.replace(/^(\s*cd\s+)(["']?)(\/[^\s"';&|]+)\2(?=\s*(?:&&|;|$))/, (whole, cd: string, _quote: string, dir: string) => {
+    if (!INVENTED_ROOT.test(dir) || existsSync(dir)) return whole;
+    const target = `${root.replace(/\/+$/, '')}${dir.replace(INVENTED_ROOT, '')}`;
+    return `${cd}'${target.replace(/'/g, `'\\''`)}'`;
+  });
+}
+
 /**
  * Make path-like tool arguments relative to the project root (also inside edits[] and files[]).
  * Models assume "/workspace" or paste the absolute path they saw; both used to fail with "not
@@ -301,6 +310,11 @@ export function rebaseToolPaths(input: Record<string, unknown>, root: string): R
   let changed = false;
   const visit = (value: unknown, key?: string): unknown => {
     if (typeof value === 'string') {
+      if (key === 'command') {
+        const next = rebaseCommand(value, root);
+        if (next !== value) changed = true;
+        return next;
+      }
       if (key && PATH_KEYS.has(key)) {
         const next = rebasePath(value, root);
         if (next !== value) changed = true;

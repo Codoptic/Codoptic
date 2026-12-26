@@ -213,3 +213,11 @@ describe('near misses that used to cost turns (re-bench nothink-dls-2)', () => {
     expect(mapForeignToolCall('todo_update', { id: '1', done: true }).name).toBe('todo_update');
   });
 });
+
+it('runs a command meant for an invented sandbox folder in the project (re-bench lean-writer-1), and leaves real folders alone', () => {
+  const command = (value: string) => rebaseToolPaths({ command: value }, '/Users/me/my app').command;
+  expect(command('cd /workspace && npm test')).toBe("cd '/Users/me/my app' && npm test");
+  expect(command('cd "/testbed/client" && npm test')).toBe("cd '/Users/me/my app/client' && npm test");
+  expect(command('cd /tmp && ls')).toBe('cd /tmp && ls');
+  expect(command('echo /workspace')).toBe('echo /workspace');
+});
