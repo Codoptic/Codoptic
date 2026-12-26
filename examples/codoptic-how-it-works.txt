@@ -12,7 +12,7 @@ Diagram Pipeline [color: teal, icon: workflow] {
   DSL Check [icon: shield, color: teal, source: "lib/dsl/check.ts:46", note: "syntax and limits"]
   Layout [icon: layers, color: teal, source: "lib/layout/strategies.ts:62", note: "places the boxes"]
   Renderer [icon: pencil, color: teal, source: "lib/render/svgScene.tsx:79", note: "draws the SVG"]
-  Drift Check [icon: search, color: teal, source: "lib/diagram-drift/checkDrift.ts:145", note: "diagram against code"]
+  Drift Check [icon: search, color: teal, source: "lib/diagram-drift/checkDrift.ts:159", note: "diagram against code"]
 }
 
 Agent and Server [color: purple, icon: server] {

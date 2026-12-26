@@ -9,6 +9,7 @@
  */
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import { gitContext } from '@/lib/diagram-drift/git';
+import { settleSources } from '@/lib/diagram-drift/drawnLines';
 import type { DiagramTrust } from '@/lib/state/projectStorage';
 import { checkDiagramDsl, formatDiagramCheck } from '@/lib/dsl/check';
 import { dslReference } from '@/lib/dsl/reference';
@@ -21,6 +22,9 @@ import { TodoBoard } from '@/lib/code-space/runtime/todoBoard';
 import { ToolBudget } from '@/lib/code-space/runtime/toolBudget';
 import { ToolExecutor, ASK_MODE_TOOL_SPECS, type CodeAgentContext, type LedgerEntry } from '@/lib/code-space/runtime/toolExecutor';
 import { createDefaultToolRegistry } from '@/lib/code-space/runtime/toolRegistry';
+
+/** What fits on one screen with its names still readable. A larger system is drawn as layers. */
+const READABLE = { maxNodes: 30, maxEdges: 45 };
 
 /** Files listed in the trust line are capped; the count is still the full number read. */
 const MAX_TRUST_FILES = 50;
@@ -39,7 +43,7 @@ export type DiagramKind = 'architecture' | 'sequence' | 'class' | 'data-flow' | 
 export type DiagramEvent =
   | { type: 'stage'; stage: string; status: 'start' | 'progress' | 'done'; message: string }
   | { type: 'log'; stage: string; level: 'info' | 'warn'; message: string }
-  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null; trust?: DiagramTrust }
+  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null; sourceLines?: Record<string, string>; trust?: DiagramTrust }
   | { type: 'error'; stage: string; message: string }
   | { type: 'done' };
 
@@ -75,7 +79,8 @@ export function diagramSystemAddendum(): string {
     '',
     'Rules for a useful diagram:',
     '- Name components by what they do ("Auth Service", "Job Queue"), not by file path; put the path in note when it helps.',
-    '- 8 to 40 nodes, at most 60 edges, at most two levels of groups. Merge trivial helpers into the component that owns them.',
+    `- 8 to ${READABLE.maxNodes} nodes, at most ${READABLE.maxEdges} edges, at most two levels of groups. A person must be able to read it in a minute: draw the parts someone new would ask about, and merge helpers into the component that owns them.`,
+    '- Give names people say ("Diagram editor", "Run history"), not identifiers (DiagramStore), and leave out boxes that nothing links to.',
     '- Every edge connects declared names and carries a short verb label ("calls", "reads", "publishes").',
     '- Check the source with compile_diagram and fix every error it reports until it says OK. Treat its warnings as things to fix when they make the diagram less clear.',
     '- When it reports OK, finish with one sentence saying what the diagram shows. Do not paste the diagram in the answer: the last source that passed is the result.',
@@ -145,6 +150,7 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
     permission: new PermissionManager(),
     terminal: new TerminalRunner(),
     signal,
+    readableDiagram: READABLE,
     todoBoard: new TodoBoard(runId),
     permissionMode: 'ask',
     spendMeter: createRunSpendMeter(input.session.id),
@@ -180,6 +186,8 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
     send({ type: 'done' });
     return { dsl: null };
   }
+  const settled = await settleSources(dsl, input.root).catch(() => ({ dsl: dsl!, lines: {} }));
+  dsl = settled.dsl;
   const stats = checkDiagramDsl(dsl).stats;
   send({ type: 'stage', stage: 'validate-dsl', status: 'done', message: `Diagram checked: ${stats.groups} groups, ${stats.nodes} nodes, ${stats.edges} edges` });
   // The repository root and commit travel with the result, so `source` attributes can be checked for drift later.
@@ -190,7 +198,7 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
     filesReadCount: ctx.readFiles.size,
     summary: oneSentence(summary),
   };
-  send({ type: 'result', dsl, sourceRoot: input.root, sourceCommit, trust });
+  send({ type: 'result', dsl, sourceRoot: input.root, sourceCommit, sourceLines: settled.lines, trust });
   send({ type: 'done' });
   return { dsl };
 }

@@ -16,6 +16,7 @@ import {
   normalizeContextPath,
   resolveWorkspacePath,
 } from '@/lib/code-space/runtime/repoMap';
+import { lineFingerprint, type DrawnLines } from './drawnLines';
 import { gitContext, isCommitId, renamesSince, runGitText } from './git';
 
 export interface DriftSource {
@@ -56,6 +57,8 @@ export interface CheckDriftInput {
   dsl: string;
   /** The commit recorded when the diagram was generated. */
   commit?: string | null;
+  /** Fingerprints of the source lines when it was generated; they win over the commit, which misses uncommitted work. */
+  lines?: DrawnLines | null;
 }
 
 const CODE_EXTENSIONS = /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|cs|kt|swift|vue|svelte|scala|c|cc|cpp|h|hpp)$/i;
@@ -95,6 +98,17 @@ function nearestSameLine(lines: string[], drawn: string | null, wanted: number):
   let best: number | null = null;
   lines.forEach((text, index) => {
     if (text.trim() === drawn && (best === null || Math.abs(index + 1 - wanted) < Math.abs(best - wanted))) best = index + 1;
+  });
+  return best;
+}
+
+/** The same, when only the line's fingerprint is known. */
+function nearestSameFingerprint(lines: string[], fingerprint: string | undefined, wanted: number): number | null {
+  if (!fingerprint) return null;
+  let best: number | null = null;
+  lines.forEach((text, index) => {
+    if (best !== null && Math.abs(index + 1 - wanted) >= Math.abs(best - wanted)) return;
+    if (text.trim().length >= 6 && lineFingerprint(text) === fingerprint) best = index + 1;
   });
   return best;
 }
@@ -257,10 +271,11 @@ export async function checkDrift(input: CheckDriftInput): Promise<DriftReport> {
         const now = lines[ref.line - 1]?.trim();
         // What the line said when the diagram was drawn. A box is often named in words the code does not use, so a line
         // without the name is only drift when the line itself changed.
-        const drawn = await lineWhenDrawn(normalizeContextPath(ref.path), ref.line);
-        const holds = now !== undefined && (now === drawn || lineHoldsSymbol(now, node.name));
+        const fingerprint = input.lines?.[original];
+        const drawn = fingerprint ? null : await lineWhenDrawn(normalizeContextPath(ref.path), ref.line);
+        const holds = now !== undefined && (now === drawn || (fingerprint !== undefined && lineFingerprint(now) === fingerprint) || lineHoldsSymbol(now, node.name));
         if (!holds) {
-          const suggested = nearestSameLine(lines, drawn, ref.line) ?? nearestHoldingLine(lines, node.name, ref.line);
+          const suggested = nearestSameFingerprint(lines, fingerprint, ref.line) ?? nearestSameLine(lines, drawn, ref.line) ?? nearestHoldingLine(lines, node.name, ref.line);
           report.lines.push({ ...entry, path: current, symbol: node.name, suggestedLine: suggested });
           issue = true;
           if (suggested !== null) finalLine = suggested;

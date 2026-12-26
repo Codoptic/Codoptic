@@ -18,6 +18,7 @@ const Body = z.object({
   rootPath: z.string().min(1).max(4096),
   dsl: z.string().max(200_000),
   commit: z.string().nullable().optional(),
+  lines: z.record(z.string().max(1_000), z.string().max(64)).nullable().optional(),
 });
 
 export async function POST(req: Request): Promise<Response> {
@@ -25,7 +26,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!read.ok) return read.response;
   const parsed = Body.safeParse(read.value ?? {});
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
-  const { rootPath, dsl, commit } = parsed.data;
+  const { rootPath, dsl, commit, lines } = parsed.data;
 
   const guarded = guardPath(rootPath);
   if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid repository path' }, { status: 400 });
@@ -39,7 +40,7 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: 'The repository path does not exist.' }, { status: 400 });
   }
   try {
-    const report = await checkDrift({ root: guarded.resolved, dsl, commit: commit || null });
+    const report = await checkDrift({ root: guarded.resolved, dsl, commit: commit || null, lines });
     return NextResponse.json(report);
   } catch (error) {
     return publicErrorResponse(error, 'The drift check could not run.');

@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import type { ToolCall } from '@/lib/agent/providers';
-import { checkDiagramDsl, formatDiagramCheck } from '@/lib/dsl/check';
+import { checkDiagramDsl, formatDiagramCheck, type DiagramCheck } from '@/lib/dsl/check';
 import { checkDiagramSources } from '@/lib/diagram-drift/sourceCheck';
 import { resolveWorkspacePath } from '../repoMap';
 import type { CodeAgentContext } from './context';
@@ -31,14 +31,33 @@ export async function compileDiagram(call: ToolCall, ctx: CodeAgentContext): Pro
   const check = checkDiagramDsl(dsl);
   // A node's source must name a file in this repository (and a line inside it): a path the model made up is an error.
   const sourceIssues = await checkDiagramSources(dsl, ctx.root);
-  const ok = check.ok && sourceIssues.length === 0;
-  if (ok) ctx.lastDiagram = { dsl, stats: check.stats };
+  const sound = check.ok && sourceIssues.length === 0;
+  const unread = sound && ctx.readableDiagram ? readabilityIssues(check, ctx.readableDiagram) : [];
+  const ok = sound && unread.length === 0;
+  // One that is right but too large is kept as well: at the time limit it is better than nothing.
+  if (sound) ctx.lastDiagram = { dsl, stats: check.stats };
   const sourceText = sourceIssues.length
     ? `\nSource problems:\n${sourceIssues.map((issue) => `- line ${issue.line}: ${issue.message}`).join('\n')}`
     : '';
   return {
-    content: `${formatDiagramCheck(check)}${sourceText}${ok ? '\nThe diagram is valid and kept as this run\'s result.' : '\nFix every error and call compile_diagram again.'}`,
+    content: `${ok || !sound ? '' : 'NOT DONE: every name and link is right, but a person could not read it yet.\n'}${formatDiagramCheck(check)}${unread.map((issue) => `\nerror: ${issue}`).join('')}${sourceText}${ok ? '\nThe diagram is valid and kept as this run\'s result.' : '\nFix every error and call compile_diagram again.'}`,
     isError: !ok,
     recoverable: true,
   };
+}
+
+/** What keeps a correct diagram from being read: too many boxes, boxes that touch nothing, two boxes for one place in the code. */
+export function readabilityIssues(check: DiagramCheck, limits: { maxNodes: number; maxEdges: number }): string[] {
+  const { nodes, edges } = check.diagram;
+  const issues: string[] = [];
+  if (nodes.length > limits.maxNodes) issues.push(`${nodes.length} boxes; at most ${limits.maxNodes} can be read at once. Merge the parts of one component into one box, and leave out helpers no reader would ask about.`);
+  if (edges.length > limits.maxEdges) issues.push(`${edges.length} links; at most ${limits.maxEdges}. Keep the ones that explain how the system works.`);
+  const linked = new Set(edges.flatMap((edge) => [edge.source, edge.target]));
+  const groupsLinked = (id: string | null | undefined): boolean => Boolean(id) && (linked.has(id!) || groupsLinked(check.diagram.groups.find((group) => group.id === id)?.parentId));
+  const alone = edges.length ? nodes.filter((node) => !linked.has(node.id) && !groupsLinked(node.parentId)) : [];
+  if (alone.length) issues.push(`Boxes linked to nothing: ${alone.slice(0, 12).map((node) => node.name).join(', ')}. Link them or leave them out.`);
+  const bySource = new Map<string, string[]>();
+  for (const node of nodes) if (node.source) bySource.set(node.source, [...(bySource.get(node.source) ?? []), node.name]);
+  for (const [source, names] of bySource) if (names.length > 1) issues.push(`${names.join(' and ')} stand for the same code (${source}). Keep one.`);
+  return issues;
 }

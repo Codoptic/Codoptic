@@ -152,7 +152,7 @@ export function AgentPanel() {
         const instructionMarkdown = ev.instructionMarkdown ?? '';
         setInstructionMarkdown(instructionMarkdown);
         commitPromise = (async () => {
-          const source = ev.sourceRoot ? { root: ev.sourceRoot, commit: ev.sourceCommit ?? null, trust: ev.trust } : undefined;
+          const source = ev.sourceRoot ? { root: ev.sourceRoot, commit: ev.sourceCommit ?? null, lines: ev.sourceLines, trust: ev.trust } : undefined;
           await commitGenerationResult({ name: projectName, dsl: ev.dsl, instructionMarkdown, source });
           setMode('editor');
           router.push('/diagram');

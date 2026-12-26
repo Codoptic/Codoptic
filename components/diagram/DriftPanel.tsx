@@ -41,7 +41,7 @@ export function DriftPanel() {
       const res = await fetch('/api/diagram-drift', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rootPath: source.root, dsl, commit: source.commit }),
+        body: JSON.stringify({ rootPath: source.root, dsl, commit: source.commit, lines: source.lines }),
       });
       const body = (await res.json().catch(() => ({}))) as DriftReport & { error?: string };
       if (!res.ok) throw new Error(body.error ?? 'The check could not run.');

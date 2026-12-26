@@ -31,6 +31,7 @@ function remember(key: string, value: Evidence): void {
 export function useNodeEvidence(source: DiagramSource | null, dsl: string, enabled: boolean): Evidence | null {
   const root = source?.root ?? null;
   const commit = source?.commit ?? null;
+  const lines = source?.lines;
   const [result, setResult] = useState<Evidence | null>(null);
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export function useNodeEvidence(source: DiagramSource | null, dsl: string, enabl
         const res = await fetch('/api/diagram-drift', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rootPath: root, dsl, commit }),
+          body: JSON.stringify({ rootPath: root, dsl, commit, lines }),
         });
         if (!res.ok) throw new Error('The check could not run.');
         const evidence = nodeEvidence(dsl, (await res.json()) as DriftReport);
@@ -65,7 +66,7 @@ export function useNodeEvidence(source: DiagramSource | null, dsl: string, enabl
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [root, commit, dsl, enabled]);
+  }, [root, commit, lines, dsl, enabled]);
 
   return result;
 }

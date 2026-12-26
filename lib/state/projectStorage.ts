@@ -22,6 +22,8 @@ export interface MultiLayerOutput {
 export interface DiagramSource {
   root: string;
   commit: string | null;
+  /** What each source line said then, as fingerprints (lib/diagram-drift/drawnLines.ts). */
+  lines?: Record<string, string>;
   /** What the agent read and concluded, shown under the trust line. Absent on diagrams made before it existed. */
   trust?: DiagramTrust;
 }

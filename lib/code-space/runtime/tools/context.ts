@@ -89,6 +89,8 @@ export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern
 export interface CodeAgentContext {
   /** The last diagram source compile_diagram passed in this run, with its counts. */
   lastDiagram?: { dsl: string; stats: { groups: number; nodes: number; edges: number; isolatedNodes: number } };
+  /** Set on a run whose result is a diagram for a person to read: compile_diagram then refuses one too large to read at a glance. */
+  readableDiagram?: { maxNodes: number; maxEdges: number };
   /** How to reach the run's model, for a tool that needs a second opinion on one small question. */
   modelSession?: ProviderSession;
   /** The run's model takes pictures in tool results (set once per run from its provider and model). read_file attaches an image only when true. */
