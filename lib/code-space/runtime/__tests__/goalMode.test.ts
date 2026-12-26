@@ -145,6 +145,28 @@ describe('a run with a goal', () => {
   }, 20_000);
 });
 
+describe('a goal asked to stop after its step', () => {
+  // Live, 26 December 2026: the model went on, the goal's check would have sent it back, and a stopped run could not be continued from the phone.
+  it('stops though the model goes on, keeps its work, and can be continued', async () => {
+    const { requestFinish } = await import('../finishRequest');
+    const { readContinuation } = await import('../sessionContinuation');
+    const look = () => call('list_files', { path: '.' });
+    const seen = script([turn({ toolCalls: [{ id: 'declare', name: 'declare_work', input: { kind: 'other' } }, ...write('a.txt', 'a\n').toolCalls] }), look(), look(), look(), look(), turn({ text: 'a.txt is written. b.txt is left.' }), look()], [verdict(false, 'b.txt is missing')]);
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run(request('/goal a.txt and b.txt both exist'), (event) => {
+      events.push(event);
+      if (event.type === 'structured_event' && event.event.type === 'model.turn' && seen.agent.length === 2) requestFinish(event.event.runId!);
+    });
+    expect(seen.agent).toHaveLength(6);
+    expect(seen.judge).toHaveLength(0);
+    expect(typesOf(events)).toContain('run.cancelled');
+    expect(await readFile(path.join(root, 'a.txt'), 'utf8')).toBe('a\n');
+    const runId = events.flatMap((event) => (event.type === 'structured_event' && event.event.type === 'run.created' ? [event.event.runId!] : []))[0]!;
+    expect(await readContinuation('s-goal', runId)).toMatchObject({ runId });
+    expect((await loadGoal('s-goal'))!.status).toBe('waiting');
+  }, 20_000);
+});
+
 describe('a goal whose server stopped', () => {
   it('goes on in the same conversation, and the next message from the page still finds it', async () => {
     script([write('a.txt', 'a\n')], [], 'hang');

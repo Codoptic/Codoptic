@@ -380,7 +380,8 @@ export class AgentRuntime implements RuntimeHost {
         const reason = type === 'run.failed' && !combinedSignal?.aborted ? String((payload as { message?: unknown } | undefined)?.message ?? 'The run failed.') : undefined;
         await closeGoalRun(ending.sessionId, runId, combinedSignal, emitRuntime, reason).catch(() => undefined);
       }
-      if (RUN_END_EVENTS.has(type) && type !== 'run.cancelled') await keepContinuation();
+      // A stopped run too: stopping and then saying what to do instead is one thought, from the phone as on the page.
+      if (RUN_END_EVENTS.has(type)) await keepContinuation();
       if (type !== 'message.assistant.delta') pageLog.flush();
       const event = await this.events.append(
         createAgentEvent({ type, projectId, sessionId: request.sessionId, runId, payload }),
