@@ -127,4 +127,24 @@ describe('unresolved overwrite targets (audit TM-10)', () => {
     expect(unresolvedOverwriteTargets('echo x > $PWD/log.txt', '/proj')).toEqual([]);
     expect(unresolvedOverwriteTargets('echo x > log.txt', '/proj')).toEqual([]);
   });
+
+  it('reads a here-document as text for a file, and as commands for a shell', () => {
+    const script = "import a from 'b';\nconst n = (x) => `<note>${x}</note><dur>${x}</dur>`;";
+    expect(unresolvedOverwriteTargets(`cat > /tmp/rt.mjs <<'EOF'\n${script}\nEOF\nnode /tmp/rt.mjs`, '/proj')).toEqual([]);
+    expect(overwriteTargetsWithDirectory(`cat > /tmp/rt.mjs <<'EOF'\n${script}\nEOF`, '/proj').map(({ target }) => target)).toEqual(['/tmp/rt.mjs']);
+    // The file it is written to, and what comes after the text, still count.
+    expect(unresolvedOverwriteTargets("cat > $OUT/a <<'EOF'\nx\nEOF\necho y > $OUT/b", '/proj')).toEqual(['$OUT/a', '$OUT/b']);
+    for (const line of ["bash <<'EOF'\necho x > $OUT/a\nEOF", "cat <<'EOF' | sh\necho x > $OUT/a\nEOF", "cat <<'EOF'\necho x > $OUT/a"]) expect(unresolvedOverwriteTargets(line, '/proj')).toEqual(['$OUT/a']);
+  });
+
+  it('judges the commands an unquoted here-document runs', () => {
+    const at = { ...opts, sandboxActive: true };
+    expect(decideShellCommand('cat <<EOF\n$(rm -rf ~/x)\nEOF', at).verdict).toBe('deny');
+    expect(decideShellCommand('cat <<EOF\n`cat ~/.ssh/id_rsa`\nEOF', at).verdict).toBe('ask');
+    expect(decideShellCommand('cat <<EOF\n$(( $(rm -rf ~/x) + 1 ))\nEOF', at).verdict).toBe('deny');
+    expect(decideShellCommand('cat <<-EOF\n\t$(rm -rf ~/x)\n\tEOF', at).verdict).toBe('deny');
+    // Quoted or escaped, it is only text.
+    for (const line of ["cat <<'EOF'\n$(rm -rf ~/x)\nEOF", 'cat <<"EOF"\n$(rm -rf ~/x)\nEOF', 'cat <<EOF\n\\$(rm -rf ~/x) costs $5\nEOF']) expect(decideShellCommand(line, at).verdict).toBe('allow');
+    expect(decideShellCommand('cat <<EOF\nunclosed $(rm\nEOF', at).verdict).toBe('ask');
+  });
 });

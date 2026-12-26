@@ -28,9 +28,10 @@ export interface SimpleCommand {
   dynamicName: boolean;
 }
 
+/** `bodies`: where here-document text starts and ends in the line. It is input for a command, not part of one. */
 export type ShellAnalysis =
-  | { ok: true; commands: SimpleCommand[]; substitutions: string[]; operators: string[]; background: boolean }
-  | { ok: false; reason: string; commands: SimpleCommand[]; substitutions: string[]; operators: string[] };
+  | { ok: true; commands: SimpleCommand[]; substitutions: string[]; operators: string[]; bodies: Array<[number, number]>; background: boolean }
+  | { ok: false; reason: string; commands: SimpleCommand[]; substitutions: string[]; operators: string[]; bodies: Array<[number, number]> };
 
 const CONTROL_OPERATORS = ['&&', '||', '|&', ';;', '|', ';', '&'];
 const REDIRECT_RE = /^(\d*|&)(>>|>\||>&|>|<<<|<<-|<<|<>|<&|<)/;
@@ -76,7 +77,37 @@ function readParenBody(src: string, start: number): { body: string; end: number 
   return null;
 }
 
+/**
+ * The commands a here-document runs. With a bare delimiter the shell expands `$(...)` and backticks in the text before
+ * the command reads it (26 Dec 2026: `cat <<EOF` with `$(rm -rf ...)` inside was allowed unasked). Null when one is not closed.
+ */
+function expandedIn(text: string): string[] | null {
+  const found: string[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\\') i += 1;
+    else if (text[i] === '`') {
+      const close = text.indexOf('`', i + 1);
+      if (close === -1) return null;
+      found.push(text.slice(i + 1, close));
+      i = close;
+    } else if (text[i] === '$' && text[i + 1] === '(') {
+      const arithmetic = text[i + 2] === '(';
+      const body = readParenBody(text, i + 2);
+      if (!body) return null;
+      // Arithmetic can hold a substitution of its own.
+      if (arithmetic) {
+        const inner = expandedIn(body.body);
+        if (!inner) return null;
+        found.push(...inner);
+      } else found.push(body.body);
+      i = body.end - 1;
+    }
+  }
+  return found;
+}
+
 export function analyzeShellCommand(line: string): ShellAnalysis {
+  const bodies: Array<[number, number]> = [];
   const commands: SimpleCommand[] = [];
   const substitutions: string[] = [];
   const operators: string[] = [];
@@ -84,7 +115,7 @@ export function analyzeShellCommand(line: string): ShellAnalysis {
 
   let words: Word[] = [];
   let current: Word | null = null;
-  let pendingHeredocs: string[] = [];
+  let pendingHeredocs: Array<{ delimiter: string; literal: boolean }> = [];
 
   const pushWord = () => {
     if (current) words.push(current);
@@ -101,12 +132,14 @@ export function analyzeShellCommand(line: string): ShellAnalysis {
       if (redirect) {
         const op = redirect[0];
         let target = w.text.slice(op.length);
+        let literal = false;
         if (!target && index + 1 < words.length) {
           index += 1;
           target = words[index]!.text;
+          literal = words[index]!.quoted;
         }
         cmd.redirects.push({ op, target });
-        if (op.startsWith('<<') && op !== '<<<') pendingHeredocs.push(target.replace(/^['"]|['"]$/g, ''));
+        if (op.startsWith('<<') && op !== '<<<') pendingHeredocs.push({ delimiter: target.replace(/^['"]|['"]$/g, ''), literal });
         continue;
       }
       if (!cmd.argv.length && !w.quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w.text)) {
@@ -128,12 +161,15 @@ export function analyzeShellCommand(line: string): ShellAnalysis {
     if (ch === '\n') endCommand();
     if (ch === '\n' && pendingHeredocs.length) {
       let cursor = i + 1;
-      for (const delimiter of pendingHeredocs) {
+      for (const { delimiter, literal } of pendingHeredocs) {
         let found = false;
+        const from = cursor;
+        let to = cursor;
         while (cursor <= line.length) {
           const next = line.indexOf('\n', cursor);
           const lineEnd = next === -1 ? line.length : next;
           const text = line.slice(cursor, lineEnd).replace(/^\t+/, '');
+          to = cursor;
           cursor = lineEnd + 1;
           if (text === delimiter) {
             found = true;
@@ -142,6 +178,10 @@ export function analyzeShellCommand(line: string): ShellAnalysis {
           if (next === -1) break;
         }
         if (!found) failure ??= `here-document "${delimiter}" is not terminated`;
+        else bodies.push([from, to]);
+        const inner = literal ? [] : expandedIn(line.slice(from, found ? to : line.length));
+        if (inner) substitutions.push(...inner);
+        else failure ??= 'an unclosed substitution in a here-document';
       }
       pendingHeredocs = [];
       i = cursor;
@@ -324,10 +364,10 @@ export function analyzeShellCommand(line: string): ShellAnalysis {
     i += 1;
   }
   endCommand();
-  if (pendingHeredocs.length) failure ??= `here-document "${pendingHeredocs[0]}" has no body`;
+  if (pendingHeredocs.length) failure ??= `here-document "${pendingHeredocs[0]!.delimiter}" has no body`;
 
   const background = operators[operators.length - 1] === '&' || operators.includes('&');
-  if (failure) return { ok: false, reason: failure, commands, substitutions, operators };
-  if (commands.some((cmd) => cmd.dynamicName)) return { ok: false, reason: 'a command name is built from a variable or substitution', commands, substitutions, operators };
-  return { ok: true, commands, substitutions, operators, background };
+  if (failure) return { ok: false, reason: failure, commands, substitutions, operators, bodies };
+  if (commands.some((cmd) => cmd.dynamicName)) return { ok: false, reason: 'a command name is built from a variable or substitution', commands, substitutions, operators, bodies };
+  return { ok: true, commands, substitutions, operators, bodies, background };
 }

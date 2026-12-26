@@ -12,6 +12,7 @@ import { waitForJob, backgroundJobsOfRun, type BackgroundJob } from '../backgrou
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { createFileCheckpoint } from '../checkpointManager';
+import { analyzeShellCommand } from '../shell/parse';
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
 import { CREDENTIAL_FOLDERS } from '@/lib/security/pathGuard';
@@ -991,6 +992,22 @@ export async function symlinkEscapes(line: string, cwd: string, root: string): P
   return found;
 }
 
+/** Commands that take a here-document as a file's text or as code of another language. A shell is not one: what it is given runs. */
+const TAKES_TEXT = /^(cat|tee|node|python[\d.]*|ruby|perl)$/;
+
+/**
+ * The line without here-document text that is not shell. A `>` in the file being written is not a write of its own: XML with
+ * `${...}` in a script held an unattended run for ten minutes (26 Dec 2026). Piped on, or not read with certainty, it all counts.
+ */
+function withoutFileText(line: string): string {
+  if (!line.includes('<<')) return line;
+  const parsed = analyzeShellCommand(line);
+  if (!parsed.ok || parsed.operators.some((op) => op.startsWith('|') && op !== '||')) return line;
+  const takers = parsed.commands.filter((command) => command.redirects.some((redirect) => /<<-?$/.test(redirect.op)));
+  if (!takers.every((command) => TAKES_TEXT.test(path.basename(command.argv[0] ?? '')))) return line;
+  return parsed.bodies.reduceRight((text, [from, to]) => text.slice(0, from) + text.slice(to), line);
+}
+
 /**
  * A redirect onto a tracked project file the run has never read replaces the user's content unseen
  * (bench: `echo ... > data/sales.csv` to "create test data" wiped the real data). Claude Code's Write
@@ -1004,7 +1021,7 @@ export async function symlinkEscapes(line: string, cwd: string, root: string): P
 export function overwriteTargetsWithDirectory(line: string, startCwd: string): Array<{ target: string; directory: string }> {
   const found: Array<{ target: string; directory: string }> = [];
   let directory = startCwd;
-  for (const segment of line.split(/&&|\|\||;|\n/)) {
+  for (const segment of withoutFileText(line).split(/&&|\|\||;|\n/)) {
     const cd = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*$/.exec(segment);
     if (cd) {
       const dest = cd[1]!.replace(/^(["'])(.*)\1$/, '$2');
