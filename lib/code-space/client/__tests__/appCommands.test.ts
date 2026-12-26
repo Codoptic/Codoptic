@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP_COMMANDS, parseAppCommand } from '../appCommands';
+import { loopRequest, APP_COMMANDS, parseAppCommand } from '../appCommands';
 import { filterCommands } from '../slashPicker';
 
 describe('commands of the app', () => {
@@ -22,4 +22,12 @@ describe('commands of the app', () => {
   it('is found in the picker by its other names', () => {
     expect(filterCommands(APP_COMMANDS, 'cost').map((command) => command.name)).toEqual(['usage']);
   });
+});
+
+it('turns /loop into a request with its pace, and asks when nothing is named', () => {
+  expect(loopRequest('5m check the deploy')).toMatch(/^check the deploy\n\n.*every 5 minutes/);
+  expect(loopRequest('1h look')).toMatch(/every 1 hour until[\s\S]*wait_for with minutes: 60 /);
+  expect(loopRequest('20s look')).toContain('minutes: 1 ');
+  expect(loopRequest('check the 5m candles')).toMatch(/^check the 5m candles\n\n.*at a pace that fits it/);
+  for (const nothing of ['', '  ', '5m']) expect(loopRequest(nothing)).toBeNull();
 });

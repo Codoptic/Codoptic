@@ -24,5 +24,5 @@ export async function POST(req: Request): Promise<Response> {
   const body = Body.safeParse(read.value ?? {});
   if (!body.success) return Response.json({ error: 'Invalid request body' }, { status: 400 });
   const result = await (body.data.action === 'add' ? addClaudeSkill : removeClaudeSkill)(body.data.id);
-  return result.ok ? Response.json({ ok: true }) : Response.json({ error: result.reason }, { status: 409 });
+  return result.ok ? Response.json({ ok: true, ...('note' in result ? { note: result.note } : {}) }) : Response.json({ error: result.reason }, { status: 409 });
 }

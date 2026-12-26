@@ -1,7 +1,7 @@
 import { type CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { type ToolCall } from '@/lib/agent/providers';
 import { planContainsRequiredSections, REQUIRED_PLAN_SECTIONS } from '../planningEngine';
-import { readSkillBody } from '../skills';
+import { findSkills, readSkillBody } from '../skills';
 import { assertPersistableWorkPackage } from '../workGraphPolicy';
 import { buildAdvisorPacket } from '../roleRouting';
 import { str } from './shared';
@@ -331,10 +331,12 @@ export function todoUpdate(
 }
 
 export function readSkill(host: ToolHost, call: ToolCall, ctx?: CodeAgentContext): ToolExecutionResult {
-  const body = readSkillBody(str(call.input.id), ctx?.diskSkills ?? []);
-  return body
-    ? { content: body }
-    : { content: `Unknown skill ${str(call.input.id)}`, isError: true, recoverable: true };
+  const disk = ctx?.diskSkills ?? [];
+  const id = str(call.input.id);
+  if (!id && str(call.input.query)) return { content: findSkills(str(call.input.query), disk) };
+  const body = readSkillBody(id, disk);
+  if (body) return { content: body };
+  return { content: `There is no skill ${id || '(no id given)'}. ${id ? findSkills(id.replace(/[:-]/g, ' '), disk) : 'Give an id, or a query to find one.'}`, isError: true, recoverable: true };
 }
 
 export async function proposeWorkGraph(

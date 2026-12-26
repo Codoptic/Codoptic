@@ -832,6 +832,19 @@ export function CodeSpaceWorkspace() {
     setDrawerOpen(false);
     agentRun.reattachInFlightSessions();
   };
+  const openById = (sessionId: string) => {
+    const known = sessions.find((session) => session.id === sessionId);
+    const elsewhere = conversationStates.find((state) => state.sessionId === sessionId);
+    if (known) openConversation(known);
+    else if (elsewhere) void openFromElsewhere(elsewhere);
+  };
+  /** Every conversation there is, for /resume: those of this page and those started from a phone, a schedule or another run. */
+  const allConversations = () => {
+    const names = new Map(projects.map((project) => [project.id, project.name]));
+    const rows = new Map(conversationStates.map((state) => [state.sessionId, { id: state.sessionId, title: state.title, project: state.projectName, updatedAt: state.updatedAt }]));
+    for (const session of sessions) rows.set(session.id, { id: session.id, title: session.title, project: names.get(session.projectId ?? '') ?? '', updatedAt: Math.max(session.updatedAt, rows.get(session.id)?.updatedAt ?? 0) });
+    return [...rows.values()].filter((row) => row.id !== activeSession?.id).sort((a, b) => b.updatedAt - a.updatedAt);
+  };
   // The phone drawer is a modal: focus moves into it, stays in it, and goes back to the control that opened it.
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerReturnRef = useRef<HTMLElement | null>(null);
@@ -935,6 +948,8 @@ export function CodeSpaceWorkspace() {
           onShowDetails={() => showWork('details')}
           onNewSession={() => newConversation()}
           onNavigate={(path) => router.push(path)}
+          conversations={allConversations}
+          onOpenConversation={openById}
           taskCount={{ running: tasks.running.length, all: tasks.running.length + tasks.finished.length }}
           changeCount={changeCount}
           onOpenPlanFile={editor.openPlanFile}
@@ -987,12 +1002,7 @@ export function CodeSpaceWorkspace() {
             <TasksPane
               key={activeSession?.id ?? 'none'}
               tasks={tasks}
-              onOpenConversation={(sessionId) => {
-                const known = sessions.find((session) => session.id === sessionId);
-                const elsewhere = conversationStates.find((state) => state.sessionId === sessionId);
-                if (known) openConversation(known);
-                else if (elsewhere) void openFromElsewhere(elsewhere);
-              }}
+              onOpenConversation={openById}
             />
           }
           screen={<ScreenPane address={screenRunId ? `/api/code-space/runs/${encodeURIComponent(screenRunId)}/screen` : null} />}

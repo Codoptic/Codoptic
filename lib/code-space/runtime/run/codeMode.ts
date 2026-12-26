@@ -41,6 +41,7 @@ import { removeScratchFiles } from '../agentScratch';
 import { recoverInterruptedBaseline } from '../validationBaseline';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadUserHooks } from '../userHooks';
+import { skillHint } from '../skills';
 import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
 import { createHash } from 'node:crypto';
 import { ToolBudget } from '../toolBudget';
@@ -544,7 +545,7 @@ async function runCode(
     // reported and checked with its own changes (the before-state is the one from before the pause).
     await restorePendingChanges(ledger, root, priorThread.pendingChanges);
     loop.appendUserMessage(
-      `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)`,
+      `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, diskSkills)}`,
     );
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);
     await emitRuntime('plan.updated', {
@@ -571,7 +572,7 @@ async function runCode(
         delegationReport,
         contextLedger.summarize(),
         request.autonomy,
-      ),
+      ) + skillHint(prompt, diskSkills),
       prompt,
     );
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);

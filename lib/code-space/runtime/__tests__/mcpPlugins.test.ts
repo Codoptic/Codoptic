@@ -169,10 +169,10 @@ describe("a plugin's skills, commands and agents", () => {
     expect(await all()).toEqual({ skills: [], commands: [], agents: [] });
     await approvePlugin(root, 'tools', await digestOf(), userFile);
     const used = await all();
-    expect(used.skills.map((skill) => skill.id)).toEqual(['tools-lint']);
+    expect(used.skills.map((skill) => skill.id)).toEqual(['tools:lint']);
     expect(used.skills[0]?.body).toContain(`${plugin}/lint.sh`);
-    expect(used.commands.map((command) => command.name)).toEqual(['tools-fmt']);
-    expect(used.agents[0]).toMatchObject({ name: 'tools-rev', tools: expect.arrayContaining(['search_text']) });
+    expect(used.commands.map((command) => command.name)).toEqual(['tools:fmt']);
+    expect(used.agents[0]).toMatchObject({ name: 'tools:rev', tools: expect.arrayContaining(['search_text']) });
   });
 });
 

@@ -29,9 +29,9 @@ describe('SKILL.md frontmatter (group A)', () => {
     expect(parseSkillDocument(doc([`name: ${name}`, 'description: Use it.'])).ok).toBe(false);
   });
 
-  it('rejects a description longer than 1024 characters (test 4)', () => {
-    const description = 'x'.repeat(1025);
-    expect(parseSkillDocument(doc(['name: tdd', `description: ${description}`])).ok).toBe(false);
+  it('cuts a description longer than 1024 characters (test 4)', () => {
+    const read = parseSkillDocument(doc(['name: tdd', `description: ${'x'.repeat(1025)}`]));
+    expect(read.ok && read.description.length).toBe(1024);
   });
 
   it('reduces the index description to one line of at most 160 characters with no heading marker (test 5)', () => {

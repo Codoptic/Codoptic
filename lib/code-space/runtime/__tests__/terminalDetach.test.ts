@@ -107,3 +107,16 @@ describe('job_list', () => {
     expect(listed.content.split('\n')).toHaveLength(1);
   });
 });
+
+describe('what a command leaves running', () => {
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  it('is stopped and named, when killing $! only ended the shell around it', async () => {
+    const ran = await new ToolExecutor().execute({ id: 'l1', name: 'run_command', input: { command: 'true && sh -c \'echo pid=$$; exec sleep 45\' &\nP=$!\nsleep 0.4\nkill $P\necho done' } }, makeContext('run-left-1'));
+    expect(ran.content).toMatch(/Exit code 0[\s\S]*still running when the command ended, so stopped now: sleep 45/);
+    expect(alive(Number(/pid=(\d+)/.exec(ran.content)![1]))).toBe(false);
+  });
+  it('says nothing when the command cleaned up after itself', async () => {
+    const ran = await new ToolExecutor().execute({ id: 'l2', name: 'run_command', input: { command: 'sleep 45 &\nP=$!\nkill $P; wait $P 2>/dev/null; echo done' } }, makeContext('run-left-2'));
+    expect(ran.content).not.toContain('still running');
+  });
+});

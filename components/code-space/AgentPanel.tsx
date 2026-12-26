@@ -19,8 +19,8 @@ import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
-import { compactConversation, HelpDialog, SkillsDialog, UsageDialog } from './CommandDialogs';
-import { APP_COMMANDS, INIT_REQUEST, parseAppCommand, subtaskRequest, type AppCommandName } from '@/lib/code-space/client/appCommands';
+import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog } from './CommandDialogs';
+import { APP_COMMANDS, INIT_REQUEST, parseAppCommand, loopRequest, simplifyRequest, subtaskRequest, type AppCommandName } from '@/lib/code-space/client/appCommands';
 import { RequirementChecklist } from './RequirementChecklist';
 import { Elapsed, RunHeader } from './RunHeader';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -119,6 +119,9 @@ interface AgentPanelProps {
   onShowDetails?: () => void;
   onNewSession?: () => void;
   onNavigate?: (path: string) => void;
+  /** Every other conversation, newest first, for /resume. */
+  conversations?: () => ConversationRow[];
+  onOpenConversation?: (sessionId: string) => void;
   /** Background tasks of this conversation: working now, and all that are listed. */
   taskCount?: { running: number; all: number };
   changeCount?: number;
@@ -461,6 +464,8 @@ export function AgentPanel({
   onShowDetails,
   onNewSession,
   onNavigate,
+  conversations,
+  onOpenConversation,
   taskCount = { running: 0, all: 0 },
   changeCount = 0,
   onSubmitPrompt,
@@ -510,7 +515,7 @@ export function AgentPanel({
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
-  const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | null>(null);
+  const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | null>(null);
   const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
   const [slash, setSlash] = useState<{ query: string; leading: boolean } | null>(null);
@@ -756,7 +761,7 @@ export function AgentPanel({
       case 'clear':
         return onNewSession?.();
       case 'resume':
-        return onShowSessions ? onShowSessions() : say('Your conversations are in the list on the left.');
+        return conversations?.().length ? setCommandDialog('resume') : say('There is no other conversation yet.');
       case 'rename':
         return session ? onRenameSession(session) : say('There is no conversation to name yet.');
       case 'branch': {
@@ -767,11 +772,13 @@ export function AgentPanel({
         if (isRunning) return say('Stop the agent first, then go back.');
         return session?.messages.some((message) => message.role === 'user') ? setCommandDialog('rewind') : say('There is no message to go back to yet.');
       case 'export':
-        return session?.messages.length ? downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(session.title), 'text/markdown;charset=utf-8') : say('There is nothing to save yet.');
+        return session?.messages.length ? downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(rest.replace(/\.md$/i, '') || session.title), 'text/markdown;charset=utf-8') : say('There is nothing to save yet.');
       case 'copy': {
-        const last = [...(session?.messages ?? [])].reverse().find((message) => message.role === 'assistant' && message.content.trim());
-        if (!last) return say('There is no answer to copy yet.');
-        void navigator.clipboard.writeText(renderMessageText(last)).then(() => say('Copied the last answer.'), () => say('The browser did not allow copying.'));
+        const answers = (session?.messages ?? []).filter((message) => message.role === 'assistant' && message.content.trim());
+        const back = /^\d+$/.test(rest) ? Math.max(1, Number(rest)) : 1;
+        const last = answers.at(-back);
+        if (!last) return say(answers.length ? `There are only ${answers.length} answers here.` : 'There is no answer to copy yet.');
+        void navigator.clipboard.writeText(renderMessageText(last)).then(() => say(back === 1 ? 'Copied the last answer.' : `Copied answer ${back} from the end.`), () => say('The browser did not allow copying.'));
         return;
       }
       case 'diff':
@@ -785,7 +792,8 @@ export function AgentPanel({
       case 'memory':
         return onShowDetails?.();
       case 'model':
-        return onOpenModelConfig();
+        // The list of models itself, as when the control under the message box is pressed.
+        return document.querySelector<HTMLButtonElement>('[data-model-picker]')?.click() ?? onOpenModelConfig();
       case 'effort': {
         const level = ({ quick: 'standard', deep: 'deep', large: 'massive' } as const)[rest.toLowerCase() as 'quick' | 'deep' | 'large'];
         if (!level) return say('Choose one: /effort quick, /effort deep or /effort large.');
@@ -801,6 +809,12 @@ export function AgentPanel({
         return onNavigate?.('/runs');
       case 'config':
         return onNavigate?.('/settings');
+      case 'loop': {
+        const looped = loopRequest(rest);
+        return looped ? request(looped) : say('Say what to repeat: /loop 5m check whether the deploy is live');
+      }
+      case 'simplify':
+        return projectRootPath ? request(simplifyRequest(rest)) : say('Open a project first.');
       case 'stop':
         return isRunning ? askStop() : say('The agent is not working.');
     }
@@ -1286,6 +1300,7 @@ export function AgentPanel({
           onClose={() => setCommandDialog(null)}
         />
       )}
+      {commandDialog === 'resume' && <ResumeDialog conversations={conversations?.() ?? []} onPick={(id) => { setCommandDialog(null); onOpenConversation?.(id); }} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'help' && <HelpDialog commands={slashCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'skills' && <SkillsDialog skills={slashCommands.filter((command) => command.origin === 'skill')} onChanged={loadCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
       <ConfirmDialog

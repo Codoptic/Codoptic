@@ -1,3 +1,4 @@
+import { skillHint } from '../skills';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
@@ -253,7 +254,7 @@ export async function finishPlan(
         revisionDirective ?? clarificationAnswers,
         request.model,
         memoryContext,
-      ),
+      ) + skillHint(prompt, diskSkills),
     );
     loop.attachUserImages(request.images ?? []);
     await loop.run(ctx, loopOptions);

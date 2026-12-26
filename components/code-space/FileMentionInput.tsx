@@ -344,7 +344,7 @@ export function FileMentionInput({
     const ranges: Range[] = [];
     const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      for (const match of (node.textContent ?? '').matchAll(/(?<=^|\s)\/([a-z][a-z0-9-]*)(?=$|[\s.,;:!?)])/g)) {
+      for (const match of (node.textContent ?? '').matchAll(/(?<=^|\s)\/([a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?)(?=$|[\s.,;:!?)])/g)) {
         if (!names.has(match[1]!)) continue;
         const range = root.ownerDocument.createRange();
         range.setStart(node, match.index);

@@ -19,6 +19,9 @@ export function Dialog({ title, description, onClose, actions, children, width =
   useEffect(() => {
     const dialog = box.current;
     if (dialog && !dialog.open) dialog.showModal();
+    // The browser gives focus to the first control, the close button. React focuses `autoFocus` before the dialog is open and leaves no
+    // attribute, so a field that is to be typed in at once is marked with data-autofocus.
+    dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => dialog?.close();
   }, []);
   return (

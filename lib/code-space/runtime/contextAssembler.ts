@@ -2,7 +2,7 @@ import type { LoadedInstruction } from './instructionLoader';
 import type { MemoryContext } from './memoryManager';
 import { formatMemoryContext } from './memoryManager';
 import { formatDirtyAttachment, type FileFingerprint } from './fileFreshness';
-import { formatSkillIndex, type SkillCatalogEntry } from './skills';
+import { formatSkillCatalog, type SkillCatalogEntry } from './skills';
 
 export interface ContextPrefixInput {
   projectName: string;
@@ -19,7 +19,7 @@ export function buildStablePrefix(input: ContextPrefixInput): string {
     input.autonomyGuidance,
     `Always-on tools: ${input.toolNames.join(', ')}.`,
     input.skillCatalog.length
-      ? `Skill catalog (call read_skill before using a body):\n${formatSkillIndex(input.skillCatalog)}`
+      ? `Skill catalog (call read_skill before using a body):\n${formatSkillCatalog(input.skillCatalog)}`
       : '',
   ].filter(Boolean).join('\n');
 }

@@ -5,7 +5,7 @@ import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { type TerminalCommand } from '../terminalPolicy';
+import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { isRecognisedCheckCommand } from '../checkCommands';
 import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
@@ -235,13 +235,62 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
 }
 
 /** `serve &` as `serve`. An `&&`, an escaped `\&` and an `&` inside the line stay. */
-export const withoutTrailingAmpersand = (line: string): string => line.replace(/(?<![&\\|>])\s*&$/, '');
+export const withoutTrailingAmpersand = (line: string): string => line.replace(/(?<![&\\|>])\s*&\s*(?:echo\b[^\n;&|]*\$![^\n;&|]*)?$/, '');
 
 /**
  * Whether a foreground line starts a process and leaves it behind: `serve > log & echo $!`. Nothing lists or stops such a process,
  * and the person was asked to approve it. A line that also waits for it or ends it (`serve & sleep 2; curl …; kill $!`) is fine.
  */
-export const leavesProcessBehind = (line: string): boolean => /(?<![&>|\\])&[ \t]*(?:$|\n|disown\b|echo\b[^\n]*\$!)/.test(line) && !/\b(?:kill|wait)\b/.test(line);
+export const leavesProcessBehind = (line: string): boolean => {
+  const code = shellCodeOnly(line);
+  return /(?<![&>|\\])&[ \t]*(?:$|\n|\)|disown\b|echo\b[^\n]*\$!)/.test(code) && !/(?:^|[\n;&|({]|\b(?:then|do|else)\b)[ \t]*(?:kill|pkill|killall|wait)\b/.test(code) && !/\btrap\b/.test(code);
+};
+
+/** A command line without what the shell does not run: the text of here-documents and comments, and what stands in quotes, but for $!. */
+function shellCodeOnly(line: string): string {
+  const bare = line.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/g, '$3');
+  return bare.replace(/\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<=^|\s)#[^\n]*/g, (part) => (part[0] === '"' && part.includes('$!') ? ' $! ' : part[0] === '\\' ? '\\_' : part[0] === '#' ? '' : ' _ '));
+}
+
+const ENDING_MS = 400;
+
+/**
+ * Stops what a finished foreground command left running in its process group and names it. Killing `$!` after `a && server &` ends
+ * only the shell around the server, and the run then said the server was stopped. A daemon that leaves the group on purpose is not touched.
+ */
+export async function endLeftBehind(pid: number | undefined): Promise<string[]> {
+  if (!pid || process.platform === 'win32') return [];
+  const members = async (): Promise<string[]> => {
+    try {
+      process.kill(-pid, 0);
+    } catch {
+      return [];
+    }
+    const listed = await promisify(execFile)('ps', ['-axo', 'pgid=,stat=,command='], { maxBuffer: 8_000_000 }).catch(() => null);
+    return (listed?.stdout ?? '').split('\n').flatMap((row) => {
+      const [, group, stat, command] = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(row) ?? [];
+      return Number(group) === pid && !stat?.startsWith('Z') ? [redactTerminalOutput(command ?? '').slice(0, 120)] : [];
+    });
+  };
+  let left = await members();
+  // A worker that is just closing is not left behind.
+  for (const until = Date.now() + ENDING_MS; left.length && Date.now() < until; left = await members()) await new Promise((done) => setTimeout(done, 100));
+  if (!left.length) return [];
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, name);
+    } catch {
+      /* already gone */
+    }
+  };
+  signal('SIGTERM');
+  for (const until = Date.now() + 1_500; (await members()).length; await new Promise((done) => setTimeout(done, 100))) {
+    if (Date.now() < until) continue;
+    signal('SIGKILL');
+    break;
+  }
+  return left;
+}
 
 export async function runCommand(
   host: ToolHost,
@@ -429,6 +478,7 @@ export async function runCommand(
   const stopOnRunAbort = () => stopCommand.abort();
   ctx.signal?.addEventListener('abort', stopOnRunAbort, { once: true });
   let detachedJob: BackgroundJob | undefined;
+  let shellPid: number | undefined;
   let ran;
   try {
     ran = await ctx.terminal.runStreaming(
@@ -441,6 +491,7 @@ export async function runCommand(
       stopCommand.signal,
       {
         allowRisky: true,
+        onSpawn: (pid) => void (shellPid = pid),
         sandbox: escalate ? false : undefined,
         ...(offline ? { offline } : {}),
         protectProject: ctx.autonomy !== 'full_access_local',
@@ -471,6 +522,8 @@ export async function runCommand(
       content: `${line}\nStill running after ${formatSeconds(ran.durationMs)}, so it moved to background job ${detachedJob.jobId} and was not stopped. Read its output with job_output {"jobId":"${detachedJob.jobId}","wait":true} (waits for new output or the end), list jobs with job_list, stop it with job_kill.`,
     };
   }
+  const leftBehind = ran.timedOut || ctx.signal?.aborted ? [] : await endLeftBehind(shellPid);
+  const leftNote = leftBehind.length ? `\n[still running when the command ended, so stopped now: ${leftBehind.slice(0, 3).join('; ')}. Start a server with background: true and stop it with job_kill]` : '';
   const { changed: shellChanged, restored: shellRestored } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [] };
   const { output: cleaned, cwd: endCwd, stages } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
@@ -517,7 +570,7 @@ export async function runCommand(
     : '';
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${leftNote}${cwdNote}${sandboxNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed' || hidden !== null,
     recoverable:

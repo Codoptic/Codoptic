@@ -9,6 +9,7 @@ import {
   indexDescription,
   parseSkillDocument,
   type DiskSkill,
+  type ParsedSkill,
 } from './skillFormat';
 
 /**
@@ -18,13 +19,15 @@ import {
  */
 
 export const PROJECT_SKILL_DIR = '.codoptic/skills';
+/** A project set up for Claude Code works here as it is. Its files join the same trust question. */
+export const CLAUDE_SKILL_DIR = '.claude/skills';
 
 /** The user's own skills, outside any repository. */
 export function userSkillsRoot(): string {
   return path.join(os.homedir(), '.codoptic', 'skills');
 }
 export const MAX_SKILL_FOLDER_ENTRIES = 32;
-export const MAX_SKILLS_PER_ORIGIN = 32;
+export const MAX_SKILLS_PER_ORIGIN = 64;
 
 /** A project skill file, with its content, as the instruction loader needs it for the trust hash. */
 export interface ProjectSkillFile {
@@ -33,6 +36,7 @@ export interface ProjectSkillFile {
   content: string;
   description: string;
   body: string;
+  more: Omit<DiskSkill, 'id' | 'origin' | 'description' | 'body' | 'path'>;
 }
 
 export interface SkillScan {
@@ -146,14 +150,31 @@ async function scanSkillRoot(baseDir: string, label: string, findings: string[],
       path: `${folderLabel}/SKILL.md`,
       content: read.text,
       description: indexDescription(parsed.description),
-      body: own && folderEntries.some((item) => item.name !== 'SKILL.md' && !item.name.startsWith('.')) ? withFolder(parsed.body, folder) : parsed.body,
+      body: bodyOf(parsed, folder, own && folderEntries.some((item) => item.name !== 'SKILL.md' && !item.name.startsWith('.'))),
+      more: moreOf(parsed),
     });
   }
   return skills;
 }
 
-/** A skill's own files are read from where they are, so the agent is told where that is. */
-const withFolder = (body: string, folder: string) => `${body}\n\nThis skill's other files are in ${folder}. Paths in it are relative to that folder.`;
+type Parsed = Extract<ParsedSkill, { ok: true }>;
+
+const moreOf = ({ about, personOnly, modelOnly, argumentHint }: Parsed): ProjectSkillFile['more'] => ({ about, ...(personOnly ? { personOnly } : {}), ...(modelOnly ? { modelOnly } : {}), ...(argumentHint ? { argumentHint } : {}) });
+
+/**
+ * The text of a skill as the agent reads it. Its own files are read from where they are, so it is told where that is, and how the
+ * skill asks to be run is said in words: here a setting in a file never grants a tool or starts anything by itself.
+ */
+function bodyOf(parsed: Parsed, folder: string, files: boolean): string {
+  const notes = [
+    files ? `This skill's other files are in ${folder}. Paths in it are relative to that folder.` : '',
+    /(?:^|\s)!`[^`\n]+`/m.test(parsed.body) ? 'Where it says !`command`, run that command and use what it prints in its place.' : '',
+    /^context: fork$/m.test(parsed.wants.join('\n')) ? 'It asks to be done by a helper: give it, with the task, to spawn_subagent and use the report.' : '',
+    parsed.wants.length ? `Its settings for the agent it was written for: ${parsed.wants.join('; ')}. They change nothing about what you may do.` : '',
+  ].filter(Boolean);
+  const body = parsed.body.split('${CLAUDE_SKILL_DIR}').join(folder);
+  return notes.length ? `${body}\n\n${notes.join('\n')}` : body;
+}
 
 /** The repository's skill files. Used both to build the trust hash and, once trusted, to load the skills. */
 export async function scanProjectSkills(projectRoot: string): Promise<SkillScan> {
@@ -164,6 +185,12 @@ export async function scanProjectSkills(projectRoot: string): Promise<SkillScan>
     return { files: [], findings };
   }
   const files = await scanSkillRoot(path.join(projectRoot, PROJECT_SKILL_DIR), PROJECT_SKILL_DIR, findings);
+  if ((await isRealDirectory(path.join(projectRoot, '.claude'))) === 'directory') {
+    for (const file of await scanSkillRoot(path.join(projectRoot, CLAUDE_SKILL_DIR), CLAUDE_SKILL_DIR, findings, true)) {
+      if (files.some((known) => known.id === file.id)) findings.push(`${file.path}: not used, as ${PROJECT_SKILL_DIR} has a skill of the same name`);
+      else files.push(file);
+    }
+  }
   return { files, findings };
 }
 
@@ -180,7 +207,7 @@ export async function scanUserSkills(userRoot: string, label = '~/.codoptic/skil
   const findings: string[] = [];
   const files = await scanSkillRoot(userRoot, label, findings, true);
   return {
-    skills: files.map((file) => ({ id: file.id, origin: 'user', description: file.description, body: file.body, path: file.path })),
+    skills: files.map((file) => ({ id: file.id, origin: 'user', description: file.description, body: file.body, path: file.path, ...file.more })),
     findings,
   };
 }
@@ -204,6 +231,7 @@ export async function resolveDiskSkills(options: {
     description: file.description,
     body: file.body,
     path: file.path,
+    ...file.more,
   }));
   const userScan = await scanUserSkills(options.userRoot);
   const user = userScan.skills;
@@ -238,7 +266,7 @@ export async function resolveDiskSkills(options: {
     else if (builtin.has(file.name) || taken.has(file.name)) findings.push(`${file.name}: plugin skill is not used, as the name is taken`);
     else {
       taken.add(file.name);
-      kept.push({ id: file.name, origin: file.source, description: indexDescription(parsed.description), body: withFolder(parsed.body, path.dirname(file.path)), path: file.path });
+      kept.push({ id: file.name, origin: file.source, description: indexDescription(parsed.description), body: bodyOf(parsed, path.dirname(file.path), true), path: file.path, ...moreOf(parsed) });
     }
   }
   return { skills: kept, findings };

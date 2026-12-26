@@ -145,12 +145,14 @@ const helperParts = (id: string) => {
   return { runId: id.slice('helper:'.length, at), helperId: id.slice(at + 1) };
 };
 
+const MAX_COMMAND_SHOWN = 4_000;
+
 export async function readTask(sessionId: string, runId: string | undefined, id: string): Promise<TaskDetail | null> {
   const row = await find(sessionId, runId, id);
   if (!row) return null;
   if (row.kind === 'command') {
     const job = getBackgroundJob(id.slice('command:'.length));
-    return job ? { text: `$ ${redactSecretText(job.command)}\n${redactSecretText(job.output)}` } : null;
+    return job ? { text: `$ ${redactSecretText(job.command.length > MAX_COMMAND_SHOWN ? `${job.command.slice(0, MAX_COMMAND_SHOWN)} …` : job.command)}\n${redactSecretText(job.output)}` } : null;
   }
   if (row.kind === 'run') return { text: row.note ?? '' };
   const helper = helperParts(id);

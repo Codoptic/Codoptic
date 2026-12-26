@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
-import { scanMarkdownDir, type ProjectCommandFile } from './customCommands';
+import { convertClaudeAgentFile } from './claudeAgentFile';
+import { scanMarkdownDir, withClaudeFiles, type ProjectCommandFile } from './customCommands';
 import { approvedPluginTexts } from './mcp/plugins';
 import type { SubagentSpawnRequest } from './subagentRunner';
 import { promises as fs } from 'node:fs';
@@ -16,6 +17,7 @@ import { promises as fs } from 'node:fs';
  */
 
 export const PROJECT_AGENT_DIR = '.codoptic/agents';
+export const CLAUDE_AGENT_DIR = '.claude/agents';
 const MAX_BRIEF_CHARS = 16_000;
 const MAX_TOOLS = 64;
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -65,11 +67,16 @@ export function parseAgentFile(text: string): ParsedAgent {
   let disallowedTools: string[] | undefined;
   let isolation: 'worktree' | undefined;
   let model: string | undefined;
-  for (const line of lines.slice(1, close)) {
+  const front = lines.slice(1, close);
+  for (const [at, line] of front.entries()) {
     const match = /^([a-z][a-z-]*):\s*(.*)$/.exec(line);
     if (!match) continue;
     const key = match[1];
-    const value = (match[2] ?? '').trim();
+    let value = (match[2] ?? '').trim();
+    if (key === 'description' && /^[>|][+-]?$/.test(value)) {
+      const end = front.findIndex((next, index) => index > at && /^\S/.test(next));
+      value = front.slice(at + 1, end < 0 ? undefined : end).join(' ');
+    }
     if (key === 'description') {
       // eslint-disable-next-line no-control-regex
       description = unquote(value).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, DESCRIPTION_CHARS);
@@ -98,11 +105,12 @@ export async function scanProjectAgents(projectRoot: string): Promise<{ files: P
   const parent = await fs.lstat(path.join(projectRoot, '.codoptic')).catch(() => null);
   if (parent && !parent.isDirectory()) return { files: [], findings: ['.codoptic: not a real folder (a symlink is refused)'] };
   const files = await scanMarkdownDir(path.join(projectRoot, PROJECT_AGENT_DIR), PROJECT_AGENT_DIR, findings, 'agent', parseAgentFile);
-  return { files, findings };
+  // A Claude agent names its tools in Claude's words. The file itself, not our reading of it, is what the person trusts.
+  return { files: await withClaudeFiles(projectRoot, CLAUDE_AGENT_DIR, files, findings, 'agent', (text) => parseAgentFile(convertClaudeAgentFile(text).text)), findings };
 }
 
 function toAgent(file: ProjectCommandFile, origin: 'project' | 'user'): CustomAgent | null {
-  const parsed = parseAgentFile(file.content);
+  const parsed = parseAgentFile(file.path.startsWith(CLAUDE_AGENT_DIR) ? convertClaudeAgentFile(file.content).text : file.content);
   if (!parsed.ok) return null;
   return {
     name: file.name,
@@ -140,11 +148,9 @@ export async function resolveAgents(options: AgentOptions): Promise<{ agents: Cu
     if (agent) agents.push(agent);
     taken.add(file.name);
   }
-  const fromPlugins = await approvedPluginTexts(options.projectRoot, options.userRoot, 'agents');
-  // Plugin agents are written for Claude Code, so their tool names are changed to Codoptic's, as an import does. Loaded on use: that file reads this one.
-  const convert = fromPlugins.length ? (await import('./agentSetupImport')).convertClaudeAgentFile : null;
-  for (const file of fromPlugins) {
-    const content = convert ? convert(file.text).text : file.text;
+  // Plugin agents are written for Claude Code, so their tool names are changed to Codoptic's, as an import does.
+  for (const file of await approvedPluginTexts(options.projectRoot, options.userRoot, 'agents')) {
+    const content = convertClaudeAgentFile(file.text).text;
     const parsed = parseAgentFile(content);
     if (!parsed.ok) findings.push(`${file.path}: ${parsed.reason}`);
     else if (taken.has(file.name)) findings.push(`${file.name}: plugin agent is not used, as the name is taken`);

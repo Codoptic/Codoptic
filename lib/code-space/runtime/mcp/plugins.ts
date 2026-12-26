@@ -250,7 +250,7 @@ export async function revokePlugin(root: string, name: string, userFile?: string
 }
 
 export interface PluginText {
-  /** As it is called in Codoptic: the plugin's name first, so two plugins never take each other's names. */
+  /** As it is called: the plugin's name, a colon and its own, as in Claude, so two plugins never take each other's names. */
   name: string;
   text: string;
   path: string;
@@ -269,9 +269,7 @@ export async function approvedPluginTexts(root: string, besideFolder: string, ki
     for (const [rel, bytes] of files) {
       const own = pattern.exec(rel)?.[1];
       if (!own || bytes.byteLength > 64 * 1024 || bytes.includes(0)) continue;
-      const name = own === report.name || own.startsWith(`${report.name}-`) ? own : `${report.name}-${own}`;
-      if (name.length > 64) continue;
-      out.push({ name, text: bytes.toString('utf8').split('${CLAUDE_PLUGIN_ROOT}').join(dir), path: path.join(dir, rel), source: report.source });
+      out.push({ name: `${report.name}:${own}`, text: bytes.toString('utf8').split('${CLAUDE_PLUGIN_ROOT}').join(dir), path: path.join(dir, rel), source: report.source });
     }
   }
   return out.sort((a, b) => (a.name < b.name ? -1 : 1));

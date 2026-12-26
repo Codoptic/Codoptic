@@ -107,6 +107,54 @@ function CommandList({ commands, onPick }: { commands: readonly SlashCommand[]; 
   );
 }
 
+export interface ConversationRow {
+  id: string;
+  title: string;
+  project: string;
+  updatedAt: number;
+}
+
+const when = (at: number) => new Date(at).toLocaleString('en-AU', Date.now() - at < 20 * 3_600_000 ? { hour: 'numeric', minute: '2-digit' } : { day: 'numeric', month: 'short' });
+
+/** `/resume`: the other conversations, newest first, found by title or project. Enter opens the first. */
+export function ResumeDialog({ conversations, onPick, onClose }: { conversations: readonly ConversationRow[]; onPick: (id: string) => void; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const found = conversations.filter((row) => `${row.title} ${row.project}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 60);
+  return (
+    <Dialog title="Go back to a conversation" onClose={onClose} width={560}>
+      <input data-autofocus aria-label="Find a conversation" className={field} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && found[0]) onPick(found[0].id); }} placeholder="Find a conversation" />
+      {!found.length && <p className="py-6 text-center text-ink-400">No conversation matches.</p>}
+      <ul className="-mx-2 mt-2">
+        {found.map((row) => (
+          <li key={row.id}>
+            <button type="button" onClick={() => onPick(row.id)} className="ui-row flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-ink-800">
+              <span className="min-w-0 flex-1"><span className="block truncate text-ink-100">{row.title}</span><span className="block truncate text-ink-400">{row.project}</span></span>
+              <span className="shrink-0 tabular-nums text-ink-400">{when(row.updatedAt)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
+  );
+}
+
+/** Skills by the pack they belong to, each pack folded: one can hold a hundred. A search opens what it finds. */
+function SkillGroups({ skills, open, onPick }: { skills: readonly SlashCommand[]; open: boolean; onPick: (name: string) => void }) {
+  const single = skills.filter((skill) => !skill.name.includes(':'));
+  const packs = Map.groupBy(skills.filter((skill) => skill.name.includes(':')), (skill) => skill.name.slice(0, skill.name.indexOf(':')));
+  return (
+    <>
+      {single.length > 0 && <CommandList commands={single} onPick={onPick} />}
+      {[...packs].map(([pack, items]) => (
+        <details key={`${pack}-${open}`} open={open} className="border-t border-ink-700">
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px]"><span className="font-mono text-ink-100">{pack}:</span><span className="text-ink-400">{items.length} skill{items.length === 1 ? '' : 's'}</span></summary>
+          <CommandList commands={items} onPick={onPick} />
+        </details>
+      ))}
+    </>
+  );
+}
+
 /** `/help`: every command, then the person's own and the skills. Choosing one puts it in the message box. */
 export function HelpDialog({ commands, onPick, onClose }: { commands: readonly SlashCommand[]; onPick: (name: string) => void; onClose: () => void }) {
   const [query, setQuery] = useState('');
@@ -121,9 +169,9 @@ export function HelpDialog({ commands, onPick, onClose }: { commands: readonly S
   }, [commands, query]);
   return (
     <Dialog title="Commands" description="Type / in the message box to use one." onClose={onClose} width={680}>
-      <input autoFocus aria-label="Find a command" className={field} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a command" />
+      <input data-autofocus aria-label="Find a command" className={field} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a command" />
       {!groups.length && <p className="py-6 text-center text-ink-400">No command matches.</p>}
-      {groups.map((group) => <section key={group.name} className="mt-4"><h3 className="mb-1 font-medium text-ink-100">{group.name}</h3><CommandList commands={group.items} onPick={onPick} /></section>)}
+      {groups.map((group) => <section key={group.name} className="mt-4"><h3 className="mb-1 font-medium text-ink-100">{group.name}</h3>{group.name === 'Skills' ? <SkillGroups skills={group.items} open={query.trim() !== ''} onPick={onPick} /> : <CommandList commands={group.items} onPick={onPick} />}</section>)}
     </Dialog>
   );
 }
@@ -149,7 +197,9 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
     setProblem(null);
     try {
       const response = await fetch('/api/code-space/claude-skills', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, id: offer.id }) });
-      if (!response.ok) throw new Error(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? 'That did not work.');
+      const said = (await response.json().catch(() => null)) as { error?: string; note?: string } | null;
+      if (!response.ok) throw new Error(said?.error ?? 'That did not work.');
+      if (said?.note) setProblem(said.note);
       onChanged();
     } catch (error) {
       setProblem(describeNetworkError(error));
@@ -181,7 +231,7 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
       </section>
       <section aria-label="Skills the agent has" className="mt-5 border-t border-ink-700 pt-4">
         <h3 className="mb-1 font-medium text-ink-100">The agent has {skills.length} here</h3>
-        <CommandList commands={skills} onPick={onPick} />
+        <SkillGroups skills={skills} open={false} onPick={onPick} />
       </section>
     </Dialog>
   );

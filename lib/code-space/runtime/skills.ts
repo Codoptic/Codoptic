@@ -98,6 +98,9 @@ export const SKILL_BODY_BUDGET_CHARS = 64_000;
 
 export interface SkillCatalogEntry {
   id: string;
+  argumentHint?: string;
+  personOnly?: boolean;
+  modelOnly?: boolean;
   title: string;
   description: string;
   /** Absent for entries that predate disk skills; treated as built-in. */
@@ -111,7 +114,7 @@ export function listSkillCatalog(mode: WorkflowMode, disk: DiskSkill[] = []): Sk
     description: skill.lines[0] ?? skill.title,
     origin: 'builtin' as const,
   }));
-  const fromDisk = disk.map((skill) => ({ id: skill.id, title: skill.id, description: skill.description, origin: skill.origin }));
+  const fromDisk = disk.map((skill) => ({ id: skill.id, title: skill.id, description: skill.description, origin: skill.origin, argumentHint: skill.argumentHint, personOnly: skill.personOnly, modelOnly: skill.modelOnly }));
   return [...builtin, ...fromDisk];
 }
 
@@ -135,6 +138,87 @@ export function formatSkillIndex(
   const fits = lines.findIndex((line) => (used += line.length + 1) > budgetChars);
   const left = entries.length - fits;
   return [...lines.slice(0, fits), `(${left} more skill${left === 1 ? '' : 's'} not listed here; read_skill loads any id you already know.)`].join('\n');
+}
+
+/** The pack a skill belongs to: `liam-skills` of `liam-skills:qa-tester`. */
+const packOf = (id: string) => (id.includes(':') ? id.slice(0, id.indexOf(':')) : null);
+
+/**
+ * What the model is told about its skills before any is needed. Skills of its own project and the person's single ones are listed with a
+ * line each. A pack can hold a hundred, so it is one entry with a count, and its skills are found by asking (`read_skill` with a query)
+ * or offered with a request they fit (`skillHint`). Those only the person may call for are left out.
+ */
+export function formatSkillCatalog(entries: readonly SkillCatalogEntry[]): string {
+  const open = entries.filter((entry) => !entry.personOnly);
+  const packs = new Map<string, number>();
+  for (const entry of open) {
+    const pack = packOf(entry.id);
+    if (pack) packs.set(pack, (packs.get(pack) ?? 0) + 1);
+  }
+  return [
+    formatSkillIndex(open.filter((entry) => !packOf(entry.id)).map(({ id, description, origin }) => ({ id, description, origin }))),
+    packs.size ? `Skill packs: ${[...packs].map(([name, count]) => `${name} (${count})`).join(', ')}. Their skills are not listed. When a job calls for a method you are unsure of, find one with read_skill {query: "what you need"}, then read it by its id, such as ${open.find((entry) => packOf(entry.id))!.id}.` : '',
+  ].filter(Boolean).join('\n');
+}
+
+const COMMON = new Set('a about after again all also an and any are as ask asks at be before by can change check code do does every file files find for from get has have how i if in into is it its just like make me more my need new no not of on one only or our out please project read run set should so some task tell than that the their them then there these they this those to up use used user using want was we what when where whether which who why will with work would write you your'.split(' '));
+
+/** Words cut to their stem, roughly, so "notes" finds "note" and "auditing" finds "audit". */
+function wordsOf(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z][a-z0-9]{2,}|[a-z0-9]+\+*/g) ?? []).filter((word) => word.length > 1 && !COMMON.has(word)).map((word) => (word.length > 5 ? word.replace(/(?:ations?|ing|ers?|ed|es|s)$/, '') : word.replace(/s$/, '')));
+}
+
+/**
+ * The skills whose own words fit a text best. A word counts by how few skills use it, and three times in a name. `sure` keeps only those
+ * that share enough with it to be worth a line in front of the model.
+ */
+export function matchSkills<T extends { id: string; description: string; about?: string }>(text: string, skills: readonly T[], limit: number, sure = false): T[] {
+  const asked = new Set(wordsOf(text.slice(0, 4_000)));
+  if (!asked.size || !skills.length) return [];
+  const pages = skills.map((skill) => ({ skill, name: new Set(wordsOf(skill.id.replace(/[:-]/g, ' '))), body: new Set(wordsOf(skill.about ?? skill.description)) }));
+  const rarity = new Map([...asked].map((word) => [word, Math.log((skills.length + 1) / (pages.filter((page) => page.name.has(word) || page.body.has(word)).length + 0.5))] as const));
+  return pages
+    .map((page) => {
+      let score = 0;
+      let shared = 0;
+      for (const [word, weight] of rarity) {
+        if (weight <= 0 || !(page.name.has(word) || page.body.has(word))) continue;
+        shared += 1;
+        score += weight * (page.name.has(word) ? 3 : 1);
+      }
+      // A word alone is enough only when it is the skill's whole name: "write a PRD" and `bmad:prd`.
+      const own = wordsOf(page.skill.id.slice(page.skill.id.indexOf(':') + 1).replace(/-/g, ' '));
+      return { skill: page.skill, score, shared, whole: own.length > 0 && own.every((word) => asked.has(word)) };
+    })
+    .filter(({ score, shared, whole }) => (sure ? whole || (shared >= 2 && score >= 7) : score > 0))
+    .sort((a, b) => b.score - a.score || (a.skill.id < b.skill.id ? -1 : 1))
+    // Beside a clear match, one half as close is noise.
+    .filter(({ score }, _index, all) => !sure || score >= all[0]!.score * 0.6)
+    .slice(0, limit)
+    .map(({ skill }) => skill);
+}
+
+/** Said with a request, once: the few pack skills that fit it. Empty when none clearly does, or when the person named one. */
+export function skillHint(request: string, disk: readonly DiskSkill[]): string {
+  if (/read_skill/.test(request)) return '';
+  const fits = matchSkills(request, disk.filter((skill) => packOf(skill.id) && !skill.personOnly), 3, true);
+  return fits.length ? `\n\n(Skills close to this request: ${fits.map((skill) => `${skill.id} (${skill.description.slice(0, 90).trimEnd()})`).join('; ')}. If one is for this kind of job, read it with read_skill before you start and follow it. If none is, go on without.)` : '';
+}
+
+/**
+ * The skill a name means. A pack's skill is also known by its name in Claude's folders: `bmad-help` is `bmad:help`, and
+ * `liam-skills-qa-tester`, as it was once called here, is `liam-skills:qa-tester`.
+ */
+export function skillByName<T extends { id: string }>(name: string, skills: readonly T[]): T | undefined {
+  const wanted = name.trim().replace(/^\//, '').toLowerCase();
+  const flat = wanted.replace(':', '-');
+  return skills.find((skill) => skill.id === wanted) ?? skills.find((skill) => packOf(skill.id) && skill.id.replace(':', '-') === flat);
+}
+
+/** What read_skill answers for a query: the closest skills, a line each. */
+export function findSkills(query: string, disk: readonly DiskSkill[]): string {
+  const found = matchSkills(query, disk.filter((skill) => !skill.personOnly), 8);
+  return found.length ? `The closest skills. Read one with read_skill {id}:\n${found.map((skill) => `- ${skill.id}: ${skill.description}`).join('\n')}` : 'No skill here is about that. Go on without one.';
 }
 
 /** What tools a skill written for Claude Code means here. Said only when its text names one of them. */
@@ -170,7 +254,7 @@ function frameDiskBody(skill: DiskSkill): string {
 export function readSkillBody(id: string, disk: DiskSkill[] = []): string | null {
   const builtin = SUPERPOWERS_SKILLS.find((item) => item.id === id);
   if (builtin) return [`# ${builtin.title}`, ...builtin.lines.map((line) => `- ${line}`)].join('\n');
-  const skill = disk.find((item) => item.id === id);
+  const skill = skillByName(id, disk);
   return skill ? frameDiskBody(skill) : null;
 }
 
@@ -179,6 +263,6 @@ export function buildSkillsKernel(mode: WorkflowMode, disk: DiskSkill[] = []): s
   if (!catalog.length) return '';
   return [
     'Skills catalog (call read_skill before applying a body):',
-    formatSkillIndex(catalog.map((skill) => ({ id: skill.id, description: skill.description, origin: skill.origin }))),
+    formatSkillCatalog(catalog),
   ].join('\n');
 }

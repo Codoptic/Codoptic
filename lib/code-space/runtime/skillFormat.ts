@@ -8,8 +8,11 @@
  */
 
 export const SKILL_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+/** What a skill, command or agent is called by. One from a pack has the pack in front, as in Claude: `liam-skills:qa-tester`. */
+export const CALL_NAME = '[a-z][a-z0-9-]{0,63}(?::[a-z][a-z0-9-]{0,63})?';
+export const CALL_NAME_PATTERN = new RegExp(`^${CALL_NAME}$`);
 export const MAX_SKILL_FILE_BYTES = 64 * 1024;
-export const MAX_FRONTMATTER_BYTES = 8 * 1024;
+export const MAX_FRONTMATTER_BYTES = 32 * 1024;
 export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 export const INDEX_DESCRIPTION_CHARS = 160;
 
@@ -20,13 +23,20 @@ export interface DiskSkill {
   description: string;
   body: string;
   path: string;
+  /** All it says about itself, for finding it by what is asked. `description` is the short line that is listed. */
+  about?: string;
+  /** Only the person may call for it (`disable-model-invocation`): it is not offered to the model. */
+  personOnly?: boolean;
+  /** Not for the / list (`user-invocable: false`). */
+  modelOnly?: boolean;
+  argumentHint?: string;
 }
 
 /** Plain scalars that YAML would read as something other than a string. */
 const YAML_RESERVED = new Set(['true', 'false', 'null', 'yes', 'no', 'on', 'off', 'y', 'n', '~']);
 
 export type ParsedSkill =
-  | { ok: true; name: string; description: string; body: string; ignoredKeys: string[] }
+  | { ok: true; name: string; description: string; about: string; body: string; ignoredKeys: string[]; personOnly?: boolean; modelOnly?: boolean; argumentHint?: string; wants: string[] }
   | { ok: false; reason: string };
 
 function fail(reason: string): { ok: false; reason: string } {
@@ -46,11 +56,14 @@ function unquote(value: string): string | null {
   }
 }
 
+/** Settings that say how to run a skill. They are passed on to the model in words; none of them grants anything. */
+const RUN_SETTINGS = ['context', 'agent', 'model', 'effort', 'allowed-tools', 'disallowed-tools'];
+
 export function parseSkillDocument(text: string): ParsedSkill {
   const normalised = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = normalised.split('\n');
-  if (lines[0] !== '---') return fail('missing frontmatter: the file must start with a --- line');
-  const close = lines.indexOf('---', 1);
+  if (lines[0]?.trimEnd() !== '---') return fail('missing frontmatter: the file must start with a --- line');
+  const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---');
   if (close < 0) return fail('frontmatter is not closed by a --- line');
 
   const frontLines = lines.slice(1, close);
@@ -64,32 +77,40 @@ export function parseSkillDocument(text: string): ParsedSkill {
     const line = frontLines[index]!;
     if (line.trim() === '' || line.startsWith('#')) continue;
     if (/^\s/.test(line)) return fail('an indented line belongs to no key');
-    const match = /^([a-z][a-z-]*):(?:\s+(.*))?$/.exec(line);
+    const match = /^([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(line);
     if (!match) return fail(`unsupported frontmatter line: ${line.slice(0, 40)}`);
     const key = match[1] ?? '';
     if (values.has(key)) return fail(`duplicate frontmatter key: ${key}`);
     let raw = (match[2] ?? '').trim();
     const under: string[] = [];
-    while (index + 1 < frontLines.length && (/^\s+\S/.test(frontLines[index + 1]!) || (under.length && frontLines[index + 1]!.trim() === ''))) under.push(frontLines[(index += 1)]!.trim());
-    if (under.length) {
+    while (index + 1 < frontLines.length && (/^\s+\S/.test(frontLines[index + 1]!) || frontLines[index + 1]!.trim() === '')) under.push(frontLines[(index += 1)]!.trim());
+    if (under.some(Boolean)) {
       if (key === 'name') return fail('the name must be on one line');
-      if (key === 'description') raw = [/^[>|][+-]?$/.test(raw) ? '' : raw, ...under].filter(Boolean).join(' ');
+      if (key === 'description') raw = [/^[>|][+-]?\d?$/.test(raw) ? '' : raw, ...under].filter(Boolean).join(' ');
       else {
         ignoredKeys.push(key);
         values.set(key, '');
         continue;
       }
     }
+    // Only the name and the description are read as they stand. What another agent keeps under other keys is no reason to refuse the skill.
+    const read = key === 'name' || key === 'description' || key === 'when_to_use';
     if (/^[&*!]/.test(raw)) return fail(`anchors, aliases and tags are not allowed (${key})`);
     if (raw.startsWith('[') || raw.startsWith('{')) {
-      if (key === 'allowed-tools') {
+      if (!read) {
         ignoredKeys.push(key);
         values.set(key, raw);
         continue;
       }
       return fail(`flow collections are not allowed for ${key}`);
     }
-    const value = unquote(raw);
+    // YAML ends a plain value at ` #`.
+    const value = unquote(/^["']/.test(raw) ? raw : raw.replace(/\s+#.*$/, ''));
+    if (value === null && !read) {
+      ignoredKeys.push(key);
+      values.set(key, '');
+      continue;
+    }
     if (value === null) return fail(`quoted value for ${key} contains an escape or quote character`);
     values.set(key, value);
   }
@@ -106,14 +127,16 @@ export function parseSkillDocument(text: string): ParsedSkill {
 
   const description = values.get('description');
   if (description === undefined || description.trim() === '') return fail('frontmatter has no description');
-  if (description.length > MAX_SKILL_DESCRIPTION_CHARS) {
-    return fail(`description is longer than ${MAX_SKILL_DESCRIPTION_CHARS} characters`);
-  }
 
   return {
     ok: true,
     name,
-    description: description.trim(),
+    description: description.trim().slice(0, MAX_SKILL_DESCRIPTION_CHARS),
+    about: [description, values.get('when_to_use')].filter(Boolean).join(' ').trim().slice(0, 2 * MAX_SKILL_DESCRIPTION_CHARS),
+    ...(values.get('disable-model-invocation') === 'true' ? { personOnly: true } : {}),
+    ...(values.get('user-invocable') === 'false' ? { modelOnly: true } : {}),
+    ...(values.get('argument-hint') ? { argumentHint: indexDescription(values.get('argument-hint')!).slice(0, 80) } : {}),
+    wants: RUN_SETTINGS.filter((key) => values.get(key)).map((key) => `${key}: ${values.get(key)!.slice(0, 200)}`),
     body: lines.slice(close + 1).join('\n'),
     ignoredKeys,
   };

@@ -1,3 +1,4 @@
+import { skillHint } from '../skills';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
@@ -104,7 +105,7 @@ export async function finishAsk(
       loadedInstructions.some((item) => item.trusted === true),
       diskSkills,
     ),
-    await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext),
+    await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext) + skillHint(prompt, diskSkills),
   );
   const result = await loop.run(ctx, {
     session,

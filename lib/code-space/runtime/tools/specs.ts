@@ -784,8 +784,8 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'read_skill',
-    description: 'Load the full body of a skill from the catalog before applying it.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+    description: 'Load a skill by id before applying it, or give a query to find one in the packs.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Such as pack:name.' }, query: { type: 'string', description: 'What you need a method for, in a few words.' } } },
   },
   {
     name: 'propose_work_graph',

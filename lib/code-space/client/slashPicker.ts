@@ -12,14 +12,15 @@ export function slashToken(beforeCaret: string): { query: string; leading: boole
   const match = /(?:^|\s)\/([A-Za-z0-9:-]*)$/.exec(beforeCaret);
   if (!match) return null;
   const before = beforeCaret.slice(0, beforeCaret.length - match[1]!.length - 1);
-  return { query: match[1]!, leading: /^\s*(?:\/[a-z][a-z0-9-]*\s+)*$/.test(before) };
+  return { query: match[1]!, leading: /^\s*(?:\/[a-z][a-z0-9:-]*\s+)*$/.test(before) };
 }
 
 /** Commands whose name starts with the query, then, at the start of a message, those containing it. */
 export function filterCommands(commands: readonly SlashCommand[], query: string, leading = true): SlashCommand[] {
-  // A pack's skill is typed /pack:skill in Claude.
-  const needle = query.toLowerCase().replace(':', '-');
-  const prefix = commands.filter((command) => [command.name, ...(needle ? (command.aliases ?? []) : [])].some((name) => name.toLowerCase().startsWith(needle)));
+  const needle = query.toLowerCase();
+  // A pack's skill is found by its own name too: /qa finds liam-skills:qa-tester.
+  const names = (command: SlashCommand) => [command.name, ...(needle ? [...(command.aliases ?? []), command.name.split(':')[1] ?? '', command.name.replace(':', '-')] : [])];
+  const prefix = commands.filter((command) => names(command).some((name) => name.toLowerCase().startsWith(needle)));
   const inside = leading ? commands.filter((command) => !prefix.includes(command) && command.name.toLowerCase().includes(needle)) : [];
   return [...prefix, ...inside].slice(0, MAX_PICKER_OPTIONS);
 }

@@ -9,8 +9,8 @@ import { readSkillFileBounded, userSkillsRoot } from './skillLoader';
 /**
  * Skills the person already has in Claude, offered to Codoptic: whole plugins (a pack of skills) and single skills. Adding one
  * copies it into the person's own Codoptic folders, so Claude's folders are only read and a later change there changes nothing here
- * until it is added again. A pack keeps its name in front of its skills, as in Claude (`liam-skills:qa-tester` is
- * `/liam-skills-qa-tester`), and a single skill keeps its own name.
+ * until it is added again. A pack's name stands in front of its skills, as in Claude (`liam-skills:qa-tester`), and a single skill keeps
+ * its own name.
  */
 
 export interface ClaudeSkillOffer {
@@ -32,6 +32,8 @@ interface Found extends Omit<ClaudeSkillOffer, 'added'> {
 const PACK_PARTS = ['.claude-plugin', 'skills', 'commands', 'agents'];
 const MAX_FILES = 1_500;
 const MAX_BYTES = 18 * 1024 * 1024;
+/** Packs that go by another name here than their plugin does. */
+const CALLED: Record<string, string> = { axion: 'axion-skills' };
 /** Where a copy says which version it was made from. */
 const STAMP = '.added-from.json';
 
@@ -56,7 +58,8 @@ async function findPacks(): Promise<Found[]> {
     const entry = Array.isArray(entries) ? (entries[0] as { installPath?: unknown; version?: unknown } | undefined) : undefined;
     if (typeof entry?.installPath !== 'string') continue;
     const manifest = await jsonFile(path.join(entry.installPath, '.claude-plugin', 'plugin.json'));
-    const name = typeof manifest.name === 'string' ? manifest.name : '';
+    const plugin = typeof manifest.name === 'string' ? manifest.name : path.basename(path.dirname(entry.installPath));
+    const name = CALLED[plugin] ?? plugin;
     const skills = (await folders(path.join(entry.installPath, 'skills'))).length;
     if (!SKILL_NAME_PATTERN.test(name) || !skills || packs.some((pack) => pack.name === name)) continue;
     packs.push({ id: `pack:${name}`, kind: 'pack', name, description: indexDescription(typeof manifest.description === 'string' ? manifest.description : ''), skills, dir: entry.installPath, version: String(entry.version ?? '') });
@@ -69,7 +72,8 @@ async function findSkills(): Promise<Found[]> {
   // The desktop app keeps a copy per account and session; the one changed last is the current one.
   const desktop = (await Promise.all((await folders(desktopSkills())).map(folders))).flat().map((dir) => path.join(dir, 'skills'));
   for (const base of [path.join(claudeHome(), 'skills'), ...desktop]) {
-    for (const dir of await folders(base)) {
+    const linked = (await fs.readdir(base, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isSymbolicLink()).map((entry) => path.join(base, entry.name));
+    for (const dir of [...(await folders(base)), ...linked]) {
       const read = await readSkillFileBounded(path.join(dir, 'SKILL.md'));
       const parsed = read.ok ? parseSkillDocument(read.text) : null;
       if (!parsed?.ok || parsed.name !== path.basename(dir)) continue;
@@ -95,16 +99,25 @@ export async function listClaudeSkills(): Promise<ClaudeSkillOffer[]> {
       return { ...offer, added: (await jsonFile(path.join(place, STAMP))).version === version ? 'same' : 'older' };
     }),
   );
+  // A pack added from a folder is not in Claude, and can still be taken away here.
+  for (const dir of await folders(path.join(codopticHome(), 'plugins'))) {
+    const name = path.basename(dir);
+    if (offers.some((offer) => offer.id === `pack:${name}`) || !(await fs.stat(path.join(dir, STAMP)).catch(() => null))) continue;
+    const manifest = await jsonFile(path.join(dir, '.claude-plugin', 'plugin.json'));
+    offers.push({ id: `pack:${name}`, kind: 'pack', name, description: indexDescription(typeof manifest.description === 'string' ? manifest.description : ''), skills: (await folders(path.join(dir, 'skills'))).length, added: 'same' });
+  }
   return offers.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'pack' ? -1 : 1));
 }
 
 /** Copies plain files only. A symlink or a hidden file is left out, and a folder over the limits is refused before anything is used. */
-async function copyFolder(from: string, to: string, spent: { files: number; bytes: number }): Promise<void> {
+async function copyFolder(from: string, to: string, spent: Spent): Promise<void> {
   await fs.mkdir(to, { recursive: true });
   for (const entry of await fs.readdir(from, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || entry.name.endsWith('.backup') || entry.name === 'node_modules' || entry.name === '__pycache__') continue;
     const source = path.join(from, entry.name);
     if (entry.isDirectory()) await copyFolder(source, path.join(to, entry.name), spent);
+    // A link can point anywhere on this computer, so it is not followed; the person is told.
+    else if (entry.isSymbolicLink()) spent.links.push(entry.name);
     else if (entry.isFile()) {
       spent.files += 1;
       spent.bytes += (await fs.stat(source)).size;
@@ -118,25 +131,58 @@ async function copyFolder(from: string, to: string, spent: { files: number; byte
  * Adds or updates one of them. The new copy is made beside the old one and swapped in whole, so a failed copy leaves what was there.
  * A skill of the same name that did not come from here is the person's own and is never replaced.
  */
-export async function addClaudeSkill(id: string): Promise<{ ok: true; name: string } | { ok: false; reason: string }> {
+export async function addClaudeSkill(id: string): Promise<Added> {
   const item = [...(await findPacks()), ...(await findSkills())].find((candidate) => candidate.id === id);
   if (!item) return { ok: false, reason: 'Claude no longer has that skill on this computer.' };
+  return install(item, (fresh, spent) => copyItem(item, fresh, spent));
+}
+
+type Added = { ok: true; name: string; note?: string } | { ok: false; reason: string };
+interface Spent { files: number; bytes: number; links: string[] }
+
+/**
+ * Adds skills that lie loose in a folder, such as a project's `.claude/skills`, as one pack. With `prefix`, only those named with it are
+ * taken and it is dropped from their names, so `bmad-help` becomes `bmad:help`.
+ */
+export async function addSkillFolder(options: { dir: string; name: string; description: string; version: string; prefix?: string; leave?: string[] }): Promise<Added> {
+  const { dir, name, description, version, prefix = '', leave = [] } = options;
+  if (!SKILL_NAME_PATTERN.test(name)) return { ok: false, reason: 'That is not a name for a pack.' };
+  const taken = (await folders(dir)).filter((folder) => path.basename(folder).startsWith(prefix) && !leave.includes(path.basename(folder)));
+  if (!taken.length) return { ok: false, reason: `No skills were found in ${dir}.` };
+  return install({ id: `pack:${name}`, kind: 'pack', name, description, skills: taken.length, dir, version }, async (fresh, spent) => {
+    for (const folder of taken) {
+      const own = path.basename(folder).slice(prefix.length);
+      if (!SKILL_NAME_PATTERN.test(own)) throw new Error(`${path.basename(folder)} cannot be named without ${prefix}.`);
+      await copyFolder(folder, path.join(fresh, 'skills', own), spent);
+    }
+    await writeManifest(fresh, { name, description, version });
+  });
+}
+
+async function writeManifest(fresh: string, manifest: Record<string, unknown>): Promise<void> {
+  await fs.mkdir(path.join(fresh, '.claude-plugin'), { recursive: true });
+  await fs.writeFile(path.join(fresh, '.claude-plugin', 'plugin.json'), JSON.stringify(manifest, null, 2));
+}
+
+async function copyItem(item: Found, fresh: string, spent: Spent): Promise<void> {
+  if (item.kind === 'skill') return copyFolder(item.dir, fresh, spent);
+  await fs.mkdir(fresh, { recursive: true });
+  for (const part of PACK_PARTS) if (await fs.stat(path.join(item.dir, part)).catch(() => null)) await copyFolder(path.join(item.dir, part), path.join(fresh, part), spent);
+  // Only its name and words: a manifest can also name servers to start.
+  const manifest = await jsonFile(path.join(item.dir, '.claude-plugin', 'plugin.json'));
+  await writeManifest(fresh, { name: item.name, description: manifest.description, version: manifest.version });
+}
+
+async function install(item: Found, copy: (fresh: string, spent: Spent) => Promise<void>): Promise<Added> {
   const place = placeOf(item);
   const there = await fs.lstat(place).catch(() => null);
   if (there && !(await fs.stat(path.join(place, STAMP)).catch(() => null))) return { ok: false, reason: `You have a ${item.kind === 'pack' ? 'plugin' : 'skill'} of your own named ${item.name}. It was left as it is.` };
+  const spent: Spent = { files: 0, bytes: 0, links: [] };
   const mark = randomUUID();
   const fresh = `${path.dirname(place)}/.${item.name}.${mark}.new`;
   const old = `${path.dirname(place)}/.${item.name}.${mark}.old`;
   try {
-    const spent = { files: 0, bytes: 0 };
-    if (item.kind === 'skill') await copyFolder(item.dir, fresh, spent);
-    else {
-      await fs.mkdir(fresh, { recursive: true });
-      for (const part of PACK_PARTS) if (await fs.stat(path.join(item.dir, part)).catch(() => null)) await copyFolder(path.join(item.dir, part), path.join(fresh, part), spent);
-      // Only its name and words: a manifest can also name servers to start.
-      const manifest = await jsonFile(path.join(item.dir, '.claude-plugin', 'plugin.json'));
-      await fs.writeFile(path.join(fresh, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: item.name, description: manifest.description, version: manifest.version }, null, 2));
-    }
+    await copy(fresh, spent);
     await fs.writeFile(path.join(fresh, STAMP), JSON.stringify({ version: item.version }));
     if (there) await fs.rename(place, old);
     await fs.rename(fresh, place).catch(async (error) => {
@@ -149,12 +195,13 @@ export async function addClaudeSkill(id: string): Promise<{ ok: true; name: stri
     await fs.rm(fresh, { recursive: true, force: true });
     await fs.rm(old, { recursive: true, force: true });
   }
-  if (item.kind === 'skill') return { ok: true, name: item.name };
+  const note = spent.links.length ? { note: `${item.name} was added without ${spent.links.length === 1 ? 'a linked file' : `${spent.links.length} linked files`} (${spent.links.slice(0, 3).join(', ')}). A part of it may not work.` } : {};
+  if (item.kind === 'skill') return { ok: true, name: item.name, ...note };
   // Choosing it is the approval, given for the files just copied and good in every project.
   const userFile = path.join(codopticHome(), 'mcp.json');
   const read = (await readPlugins(codopticHome(), userFile)).find((plugin) => plugin.report.name === item.name && plugin.report.source === 'user');
   const approved = read ? await approvePlugin(codopticHome(), item.name, read.report.digest, userFile) : null;
-  return approved?.ok ? { ok: true, name: item.name } : { ok: false, reason: approved?.reason ?? 'It was copied but could not be read.' };
+  return approved?.ok ? { ok: true, name: item.name, ...note } : { ok: false, reason: approved?.reason ?? 'It was copied but could not be read.' };
 }
 
 /** Takes away a copy made here. Claude keeps its own. */

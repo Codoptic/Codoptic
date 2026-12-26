@@ -287,7 +287,7 @@ export class AgentRuntime implements RuntimeHost {
         const loadedForSlash = await this.instructions.loadProjectInstructions(root);
         const projectTrusted = loadedForSlash.some((item) => item.trusted === true);
         // A skill can be called by name too (`/systematic-debugging the test is flaky`): the run's own catalogue, so a project skill counts only in a trusted workspace.
-        const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const) }));
+        const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const), argumentHint: entry.argumentHint, modelOnly: entry.modelOnly }));
         return await expandSlashCommands(withoutGoal(latestUserMessage.content), { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills });
       } catch {
         return null;

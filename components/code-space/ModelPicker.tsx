@@ -49,7 +49,7 @@ export function ModelPicker({ locked, onMore }: { locked: boolean; onMore: () =>
       note={locked ? 'The run that is working keeps its model. This is for your next message.' : undefined}
       items={[...items, { id: 'more', label: 'Keys, other models, instructions', icon: KeyRound, tone: 'go', separated: true, onSelect: onMore }]}
       trigger={(props) => (
-        <button {...props} type="button" aria-label={`Model: ${shortModelName(now)}. Change`} className="ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 aria-expanded:bg-ink-800">
+        <button {...props} data-model-picker type="button" aria-label={`Model: ${shortModelName(now)}. Change`} className="ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 aria-expanded:bg-ink-800">
           <Cpu size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent" />
           <span className="max-w-[11rem] truncate ui-fit-roomy">{shortModelName(now)}</span>
           <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500" />

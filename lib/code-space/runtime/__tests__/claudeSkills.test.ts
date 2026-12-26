@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addClaudeSkill, listClaudeSkills, removeClaudeSkill } from '../claudeSkills';
+import { addClaudeSkill, addSkillFolder, listClaudeSkills, removeClaudeSkill } from '../claudeSkills';
 import { expandSlashCommands } from '../customCommands';
 import { resolveDiskSkills, userSkillsRoot } from '../skillLoader';
 
@@ -42,8 +42,8 @@ describe('skills added from Claude', () => {
     expect(await addClaudeSkill('pack:mine')).toEqual({ ok: true, name: 'mine' });
     expect(await addClaudeSkill('skill:deep')).toEqual({ ok: true, name: 'deep' });
     expect(await offered()).toEqual({ 'pack:mine': 'same', 'skill:deep': 'same' });
-    for (const project of ['a', 'b']) expect((await usable(project)).map((item) => item.id)).toEqual(['deep', 'mine-tester']);
-    expect((await usable('a')).find((item) => item.id === 'mine-tester')?.body).toContain(path.join(home, '.codoptic', 'plugins', 'mine', 'skills', 'tester'));
+    for (const project of ['a', 'b']) expect((await usable(project)).map((item) => item.id)).toEqual(['deep', 'mine:tester']);
+    expect((await usable('a')).find((item) => item.id === 'mine:tester')?.body).toContain(path.join(home, '.codoptic', 'plugins', 'mine', 'skills', 'tester'));
   });
 
   it('leaves the hooks and servers of a pack behind', async () => {
@@ -75,8 +75,23 @@ describe('skills added from Claude', () => {
   });
 
   it('understands the name as Claude writes it', async () => {
-    const options = { projectRoot: home, projectTrusted: false, userRoot: path.join(home, '.codoptic', 'commands'), skills: [{ id: 'mine-tester', description: 'd', origin: 'user' as const }] };
-    expect((await expandSlashCommands('/mine:tester check the login', options))?.expanded).toMatch(/"mine-tester"[\s\S]*check the login/);
+    const options = { projectRoot: home, projectTrusted: false, userRoot: path.join(home, '.codoptic', 'commands'), skills: [{ id: 'mine:tester', description: 'd', origin: 'user' as const }] };
+    expect((await expandSlashCommands('/mine:tester check the login', options))?.expanded).toMatch(/"mine:tester"[\s\S]*check the login/);
     expect(await expandSlashCommands('/other:thing go', options)).toBeNull();
+    // The way it was called here before still works.
+    expect((await expandSlashCommands('/mine-tester check the login', options))?.expanded).toMatch(/"mine:tester"[\s\S]*check the login/);
+  });
+
+  it('adds loose skills of a folder as one pack, and lets it be taken away again', async () => {
+    const loose = path.join(home, 'project', '.claude', 'skills');
+    for (const name of ['bmad-help', 'bmad-prd', 'bmad-client', 'other']) await write(path.join(loose, name, 'SKILL.md'), skill(name));
+    const added = await addSkillFolder({ dir: loose, name: 'bmad', description: 'Planning', version: '6', prefix: 'bmad-', leave: ['bmad-client'] });
+    expect(added).toEqual({ ok: true, name: 'bmad' });
+    await symlink('/etc/hosts', path.join(loose, 'bmad-prd', 'linked.md'));
+    expect(await addSkillFolder({ dir: loose, name: 'bmad', description: '', version: '6', prefix: 'bmad-', leave: ['bmad-client'] })).toMatchObject({ ok: true, note: expect.stringContaining('linked.md') });
+    expect((await usable('a')).map((item) => item.id).filter((id) => id.startsWith('bmad'))).toEqual(['bmad:help', 'bmad:prd']);
+    expect((await offered())['pack:bmad']).toBe('same');
+    expect((await removeClaudeSkill('pack:bmad')).ok).toBe(true);
+    expect((await addSkillFolder({ dir: loose, name: 'x', description: '', version: '1', prefix: 'none-' })).ok).toBe(false);
   });
 });

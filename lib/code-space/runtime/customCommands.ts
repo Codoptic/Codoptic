@@ -2,7 +2,9 @@ import { approvedPluginTexts } from './mcp/plugins';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CALL_NAME, CALL_NAME_PATTERN } from './skillFormat';
 import { readSkillFileBounded } from './skillLoader';
+import { skillByName } from './skills';
 
 /**
  * Custom slash commands: `.codoptic/commands/<name>.md` is a prompt template the user runs as `/<name> arguments`.
@@ -14,6 +16,7 @@ import { readSkillFileBounded } from './skillLoader';
  */
 
 export const PROJECT_COMMAND_DIR = '.codoptic/commands';
+export const CLAUDE_COMMAND_DIR = '.claude/commands';
 export const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 export const MAX_COMMANDS_PER_ORIGIN = 64;
 /** The longest prompt a command may expand to. */
@@ -101,12 +104,16 @@ export function splitArguments(args: string): string[] {
   return words;
 }
 
-/** Fill `$ARGUMENTS` and `$1` to `$9`. A template that uses neither gets the arguments appended, so they are not lost. */
+/**
+ * Fill `$ARGUMENTS`, `$ARGUMENTS[0]` (the first word) and `$1` to `$9` (the first is `$1`; in a file that uses `$0`, the first is `$0`,
+ * as Claude Code now counts). A template that uses neither gets the arguments appended, so they are not lost.
+ */
 export function renderCommand(body: string, args: string): string {
   const trimmed = args.trim();
   const words = splitArguments(trimmed);
-  const uses = /\$(?:ARGUMENTS|[1-9])/.test(body);
-  const filled = body.replace(/\$(ARGUMENTS|[1-9])/g, (_all, key: string) => (key === 'ARGUMENTS' ? trimmed : words[Number(key) - 1] ?? ''));
+  const uses = /\$(?:ARGUMENTS|\d(?!\d))/.test(body);
+  const first = /\$0(?!\d)/.test(body) ? 0 : 1;
+  const filled = body.replace(/\$(?:ARGUMENTS(?:\[(\d{1,2})\])?|(\d)(?!\d))/g, (_all, at?: string, place?: string) => (at !== undefined ? words[Number(at)] ?? '' : place !== undefined ? words[Number(place) - first] ?? '' : trimmed));
   return !uses && trimmed ? `${filled}\n\nARGUMENTS: ${trimmed}` : filled;
 }
 
@@ -164,13 +171,20 @@ export async function scanMarkdownDir(
   return out;
 }
 
+/** A project's files for Claude Code, after its own for Codoptic: one of the same name there is not used. */
+export async function withClaudeFiles(projectRoot: string, dir: string, own: ProjectCommandFile[], findings: string[], noun: string, parse: Parameters<typeof scanMarkdownDir>[4]): Promise<ProjectCommandFile[]> {
+  if (!(await fs.lstat(path.join(projectRoot, '.claude')).catch(() => null))?.isDirectory()) return own;
+  const theirs = await scanMarkdownDir(path.join(projectRoot, dir), dir, findings, noun, parse);
+  return [...own, ...theirs.filter((file) => !own.some((known) => known.name === file.name))];
+}
+
 /** The repository's command files: both the trust hash and, once trusted, the commands are built from this. */
 export async function scanProjectCommands(projectRoot: string): Promise<{ files: ProjectCommandFile[]; findings: string[] }> {
   const findings: string[] = [];
   const parent = await fs.lstat(path.join(projectRoot, '.codoptic')).catch(() => null);
   if (parent && !parent.isDirectory()) return { files: [], findings: ['.codoptic: not a real folder (a symlink is refused)'] };
   const files = await scanMarkdownDir(path.join(projectRoot, PROJECT_COMMAND_DIR), PROJECT_COMMAND_DIR, findings, 'command', parseCommandFile);
-  return { files, findings };
+  return { files: await withClaudeFiles(projectRoot, CLAUDE_COMMAND_DIR, files, findings, 'command', parseCommandFile), findings };
 }
 
 function toCommand(file: ProjectCommandFile, origin: 'project' | 'user'): CustomCommand {
@@ -184,6 +198,8 @@ export interface CallableSkill {
   id: string;
   description: string;
   origin: 'builtin' | 'project' | 'user';
+  argumentHint?: string;
+  modelOnly?: boolean;
 }
 
 export interface CommandOptions {
@@ -232,7 +248,7 @@ export interface CommandListing {
 function callableSkills(options: CommandOptions, commandNames: Set<string>): CallableSkill[] {
   const seen = new Set<string>();
   return (options.skills ?? []).filter((skill) => {
-    if (!COMMAND_NAME_PATTERN.test(skill.id) || commandNames.has(skill.id) || seen.has(skill.id)) return false;
+    if (skill.modelOnly || !CALL_NAME_PATTERN.test(skill.id) || commandNames.has(skill.id) || seen.has(skill.id)) return false;
     seen.add(skill.id);
     return true;
   });
@@ -245,15 +261,15 @@ export async function listCommandsForRun(options: CommandOptions): Promise<Comma
     .map((command) => ({ name: command.name, description: command.description, ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}), origin: command.origin }))
     .sort((a, b) => (a.name < b.name ? -1 : 1));
   const skills: CommandListing[] = callableSkills(options, new Set(commands.map((command) => command.name)))
-    .map((skill) => ({ name: skill.id, description: skill.description, argumentHint: '<task>', origin: 'skill' as const }))
+    .map((skill) => ({ name: skill.id, description: skill.description, argumentHint: skill.argumentHint ?? '<task>', origin: 'skill' as const }))
     .sort((a, b) => (a.name < b.name ? -1 : 1));
   return [...listed, ...skills];
 }
 
 /** Command names standing at the start of a message, one after another: `/qa-tester /deep-research compare these`. */
-const STACKED = /^\/([a-z][a-z0-9-]{0,63})(?=\s|$)\s*/;
+const STACKED = new RegExp(`^/(${CALL_NAME})(?=\\s|$)\\s*`);
 /** A name further on in the text, as a word of its own. A path such as /etc/hosts is not one. */
-const NAMED_LATER = /(?<=\s)\/([a-z][a-z0-9-]{0,63})(?=\s|$|[.,;:!?)](?:\s|$))/g;
+const NAMED_LATER = new RegExp(`(?<=\\s)/(${CALL_NAME})(?=\\s|$|[.,;:!?)](?:\\s|$))`, 'g');
 export const MAX_COMMANDS_PER_MESSAGE = 6;
 
 export interface ExpandedMessage {
@@ -261,6 +277,15 @@ export interface ExpandedMessage {
   command: string;
   origin: 'project' | 'user' | 'skill';
   expanded: string;
+}
+
+/** A skill written the way it used to be called here (`/liam-skills-qa-tester`) or in Claude (`/bmad-help`) is put under its name now. */
+function withKnownNames(text: string, commands: CustomCommand[], skills: CallableSkill[]): string {
+  return text.replace(new RegExp(`(^|\\s)/(${CALL_NAME})(?=\\s|$|[.,;!?])`, 'g'), (all, before: string, name: string) => {
+    if (commands.some((command) => command.name === name)) return all;
+    const skill = skillByName(name, skills);
+    return skill ? `${before}/${skill.id}` : all;
+  });
 }
 
 /**
@@ -271,8 +296,7 @@ export async function expandSlashCommands(text: string, options: CommandOptions)
   const { commands } = await resolveCommands(options);
   const skills = callableSkills(options, new Set(commands.map((command) => command.name)));
   const known = (name: string) => commands.some((command) => command.name === name) || skills.some((skill) => skill.id === name);
-  // Claude writes a pack's skill as /pack:skill; here it is /pack-skill, and both are understood.
-  let rest = text.trim().replace(/(^|\s)\/([a-z][a-z0-9-]*):([a-z][a-z0-9-]*)(?=\s|$|[.,;!?])/g, (all, before: string, pack: string, skill: string) => (known(`${pack}-${skill}`) ? `${before}/${pack}-${skill}` : all));
+  let rest = withKnownNames(text.trim(), commands, skills);
   const stacked: string[] = [];
   for (let match = STACKED.exec(rest); match && known(match[1]!) && stacked.length < MAX_COMMANDS_PER_MESSAGE; match = STACKED.exec(rest)) {
     if (!stacked.includes(match[1]!)) stacked.push(match[1]!);
@@ -320,14 +344,15 @@ export async function expandSlashCommand(
   text: string,
   options: CommandOptions,
 ): Promise<{ command: string; origin: 'project' | 'user' | 'skill'; expanded: string } | null> {
-  const match = /^\/([a-z][a-z0-9-]{0,63})(?=\s|$)([\s\S]*)$/.exec(text.trim());
+  const { commands } = await resolveCommands(options);
+  const skills = callableSkills(options, new Set(commands.map((command) => command.name)));
+  const match = new RegExp(`^/(${CALL_NAME})(?=\\s|$)([\\s\\S]*)$`).exec(withKnownNames(text.trim(), commands, skills));
   if (!match) return null;
   const name = match[1] ?? '';
-  const { commands } = await resolveCommands(options);
   const found = commands.find((command) => command.name === name);
   if (!found) {
     // `/skill-name task`: the person names a skill; the model is told to read it and follow it for the task they typed.
-    const skill = callableSkills(options, new Set(commands.map((command) => command.name))).find((item) => item.id === name);
+    const skill = skills.find((item) => item.id === name);
     if (!skill) return null;
     const task = (match[2] ?? '').trim();
     const expanded = `Use the "${skill.id}" skill for this request. Call read_skill with id "${skill.id}" first, then follow what it says.${task ? `\n\nTask: ${task}` : ''}`;

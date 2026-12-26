@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   try {
     const loaded = await new InstructionLoader().loadProjectInstructions(guarded.resolved);
     const projectTrusted = loaded.some((item) => item.trusted === true);
-    const skills = listSkillCatalog('code', await resolveRunSkills(guarded.resolved, loaded)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const) }));
+    const skills = listSkillCatalog('code', await resolveRunSkills(guarded.resolved, loaded)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const), argumentHint: entry.argumentHint, modelOnly: entry.modelOnly }));
     const commands = await listCommandsForRun({ projectRoot: guarded.resolved, projectTrusted, userRoot: userCommandsRoot(), skills });
     return NextResponse.json({ commands, projectTrusted });
   } catch (error) {
