@@ -1,6 +1,7 @@
 'use client';
 
 import { NoAnswer } from './NoAnswer';
+import { SavedLogins } from './SavedLogins';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Download, ExternalLink, FlaskConical, FolderOpen, MoreHorizontal, Plug, Star, Unplug } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
@@ -63,7 +64,7 @@ export function BrowsersSettings() {
   return (
     <div className="max-w-3xl space-y-6">
       <p className="text-sm leading-6 text-ink-300">
-        Reads pages in its own tabs. Asks before each click and each typed word, unless Full access is on. Never fills passwords or card numbers. What it reads goes to your model.
+        Works in its own tabs, and you can watch or take over on the Screen tab. Asks before it acts, unless Full access is on. Never types card numbers. What it reads goes to your model.
       </p>
       <ul className="divide-y divide-ink-700 border-y border-ink-700">
         {view.browsers.map((browser) => {
@@ -108,6 +109,7 @@ export function BrowsersSettings() {
       <p className="text-[13px] leading-5 text-ink-400">
         To use an open tab: Codoptic button in the toolbar, then <span className="text-ink-200">Let Codoptic use this tab</span>.
       </p>
+      <SavedLogins logins={view.logins ?? []} onView={setView} />
       {askSafari && (
         <Dialog
           title="Let Codoptic use Safari?"

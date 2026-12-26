@@ -12,6 +12,17 @@ let why = '';
 let wait = 500;
 const attached = new Set();
 const dialogs = new Map();
+/** Tabs being shown in Codoptic, and tabs whose page is tested through the relay. */
+const casting = new Map();
+const relayed = new Set();
+const logs = new Map();
+/** One thing at a time in a tab, so the person's click and the agent's never mix into each other. */
+const queues = new Map();
+function inTurn(tabId, work) {
+  const mine = (queues.get(tabId) ?? Promise.resolve()).then(work, work);
+  queues.set(tabId, mine.catch(() => undefined));
+  return mine;
+}
 
 const paused = async () => Boolean((await chrome.storage.local.get('paused')).paused);
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -94,8 +105,15 @@ async function loaded(tabId, ms = 20_000) {
 
 async function inPage(tabId, name, args, frameId) {
   const target = frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
-  await chrome.scripting.executeScript({ target, files: ['page.js'] });
-  return chrome.scripting.executeScript({ target, func: (n, a) => globalThis.__codopticPage(n, ...a), args: [name, args] });
+  return within(15_000, 'The page is not responding.', (async () => {
+    await chrome.scripting.executeScript({ target, files: ['page.js'] });
+    return chrome.scripting.executeScript({ target, func: (n, a) => globalThis.__codopticPage(n, ...a), args: [name, args] });
+  })());
+}
+/** A page that hangs must not hold up everything asked of its tab after it. */
+function within(ms, message, work) {
+  let timer;
+  return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(fail('timeout', message)), ms); })]).finally(() => clearTimeout(timer));
 }
 /** "e5" is in the page itself; "f12e5" is in frame 12. */
 function split(ref) {
@@ -104,31 +122,94 @@ function split(ref) {
   return { frameId: Number(m[1] ?? 0), ref: m[2] };
 }
 
-async function attach(tabId) {
-  if (attached.has(tabId)) return;
+/** The live view and the agent can both need a fresh tab at once; the browser hands it over only once. */
+const attaching = new Map();
+function attach(tabId) {
+  if (attaching.has(tabId)) return attaching.get(tabId);
+  if (attached.has(tabId)) return Promise.resolve();
+  const work = takeOver(tabId).finally(() => attaching.delete(tabId));
+  attaching.set(tabId, work);
+  return work;
+}
+async function takeOver(tabId) {
   await chrome.debugger.attach({ tabId }, '1.3').catch((error) => { throw fail('busy', `The browser would not hand over that tab: ${error.message}. Developer tools or another extension may be using it.`); });
   attached.add(tabId);
-  await cdp(tabId, 'Page.enable');
-  // The tab stays in the background; the page is told it has focus so that menus and fields behave.
-  await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  try {
+    await cdp(tabId, 'Page.enable');
+    // The tab stays in the background; the page is told it has focus so that menus and fields behave.
+    await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  } catch (error) {
+    await release(tabId);
+    throw error;
+  }
 }
-const cdp = (tabId, method, params) => {
-  let timer;
-  return Promise.race([
-    chrome.debugger.sendCommand({ tabId }, method, params),
-    new Promise((_, no) => { timer = setTimeout(() => no(fail('timeout', `The browser did not answer (${method}).`)), 10_000); }),
-  ]).finally(() => clearTimeout(timer));
-};
+const CAST = { format: 'jpeg', quality: 60, maxWidth: 1440, maxHeight: 1440 };
+async function startCast(tabId, everyMs) {
+  await attach(tabId);
+  casting.set(tabId, { everyMs, at: 0 });
+  await cdp(tabId, 'Page.startScreencast', CAST);
+  expectPicture(tabId);
+}
+/**
+ * A start and a new page each bring a picture at once. When a stream begins while a page is changing, the browser can count it
+ * as running and send nothing, so what did not come is asked for again. Only after a pause: touching the stream during the
+ * change itself is what breaks it, in Edge for good.
+ */
+async function expectPicture(tabId) {
+  const cast = casting.get(tabId);
+  if (!cast) return;
+  const mine = (cast.expected = (cast.expected ?? 0) + 1);
+  const since = cast.pictures ?? 0;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+    if (casting.get(tabId) !== cast || cast.expected !== mine || (cast.pictures ?? 0) > since) return;
+    if (attempt % 2) await cdp(tabId, 'Page.stopScreencast').catch(() => undefined);
+    if (casting.get(tabId) === cast) await cdp(tabId, 'Page.startScreencast', CAST).catch(() => undefined);
+  }
+}
+const cdp = (tabId, method, params) => within(10_000, `The browser did not answer (${method}).`, chrome.debugger.sendCommand({ tabId }, method, params));
+/** Codoptic is told, so that it asks again when there is something to show. */
+const castGone = (tabId) => { if (casting.delete(tabId)) port?.postMessage({ event: 'castGone', tabId }); };
 async function release(tabId) {
+  castGone(tabId);
+  relayed.delete(tabId);
   if (!attached.delete(tabId)) return;
   await chrome.debugger.detach({ tabId }).catch(() => undefined);
 }
 chrome.debugger.onDetach.addListener(async ({ tabId }, reason) => {
   attached.delete(tabId);
+  castGone(tabId);
+  if (relayed.delete(tabId)) port?.postMessage({ event: 'cdpGone', tabId });
   // Cancel on the browser's own bar means stop, not "try again".
   if (reason === 'canceled_by_user') await setPaused(true);
 });
-chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+/** A picture of the tab. The next one is asked for only after a pause, which keeps the rate and the load down. */
+function frame(tabId, params) {
+  const cast = casting.get(tabId);
+  const wait = cast ? Math.max(0, cast.at + cast.everyMs - Date.now()) : 0;
+  if (cast) {
+    const m = params.metadata;
+    port?.postMessage({ event: 'frame', tabId, data: params.data, width: m.deviceWidth, height: m.deviceHeight, top: m.offsetTop });
+    cast.at = Date.now() + wait;
+    cast.pictures = (cast.pictures ?? 0) + 1;
+  }
+  setTimeout(() => chrome.debugger.sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => undefined), wait);
+}
+function heard(tabId, method, params) {
+  const log = logs.get(tabId);
+  if (!log) return;
+  let line = '';
+  if (method === 'Runtime.consoleAPICalled') line = `[${params.type}] ${params.args.map((a) => a.value ?? a.description ?? a.type).join(' ')}`;
+  else if (method === 'Runtime.exceptionThrown') line = `[uncaught] ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`;
+  else if (method === 'Log.entryAdded') line = `[${params.entry.level}] ${params.entry.text} ${params.entry.url ?? ''}`;
+  if (line) log.push(line.slice(0, 500));
+  if (log.length > 200) log.shift();
+}
+chrome.debugger.onEvent.addListener(({ tabId, sessionId }, method, params) => {
+  if (method === 'Page.screencastFrame') return frame(tabId, params);
+  if (method === 'Page.frameNavigated' && !params.frame.parentId && casting.has(tabId)) expectPicture(tabId);
+  if (relayed.has(tabId)) return void port?.postMessage({ event: 'cdp', tabId, sessionId, method, params });
+  heard(tabId, method, params);
   if (method !== 'Page.javascriptDialogOpening') return;
   // Leaving a page with unsaved work is the person's decision too.
   const accept = params.type === 'alert';
@@ -138,6 +219,30 @@ chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
 });
 
 const KEYS = { Enter: [13, '\r'], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], ArrowUp: [38], ArrowDown: [40], ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35], PageUp: [33], PageDown: [34], Space: [32, ' '] };
+const HELD = { alt: 1, option: 1, ctrl: 2, control: 2, cmd: 4, command: 4, meta: 4, shift: 8 };
+/** What macOS does for these is asked for by name: the key alone does nothing in a page. */
+const EDITS = { 'cmd+a': 'selectAll', 'cmd+z': 'undo', 'cmd+shift+z': 'redo' };
+function parseKey(combo) {
+  const parts = String(combo).split('+').map((part) => part.trim()).filter(Boolean);
+  const last = parts.pop() ?? '';
+  let modifiers = 0;
+  for (const part of parts) {
+    if (!HELD[part.toLowerCase()]) return null;
+    modifiers |= HELD[part.toLowerCase()];
+  }
+  const name = Object.keys(KEYS).find((key) => key.toLowerCase() === last.toLowerCase());
+  if (name) return { modifiers, key: name === 'Space' ? ' ' : name, code: name, vk: KEYS[name][0], text: modifiers & ~8 ? undefined : KEYS[name][1] };
+  if (!/^[a-z0-9]$/i.test(last)) return null;
+  const typed = modifiers & 8 ? last.toUpperCase() : last;
+  return { modifiers, key: typed, code: /\d/.test(last) ? `Digit${last}` : `Key${last.toUpperCase()}`, vk: last.toUpperCase().charCodeAt(0), text: modifiers & ~8 ? undefined : typed, commands: EDITS[[...parts.map((part) => part.toLowerCase()), last.toLowerCase()].join('+')] };
+}
+async function pressKey(tabId, at) {
+  const base = { key: at.key, code: at.code, windowsVirtualKeyCode: at.vk, modifiers: at.modifiers };
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: at.text ? 'keyDown' : 'rawKeyDown', ...base, ...(at.text ? { text: at.text } : {}), ...(at.commands ? { commands: [at.commands] } : {}) });
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+}
+/** What a page test may not ask the browser for: other tabs, other sites' cookies, and the browser itself. */
+const REFUSED = /^(Browser|Storage|SystemInfo|IO|Tethering|Extensions|Autofill)\.|^Target\.(?!setAutoAttach$|getTargetInfo$|detachFromTarget$)|^Network\.(getAllCookies|getCookies|setCookies?|deleteCookies|clearBrowser\w+|loadNetworkResource)$|^Page\.(setDownloadBehavior|startScreencast|stopScreencast|screencastFrameAck)$|^Page\.getCookies$|^(DOMStorage|IndexedDB|CacheStorage)\.|^DOM\.setFileInputFiles$/;
 
 const methods = {
   async tabs() { return (await ours()).map(brief); },
@@ -168,44 +273,159 @@ const methods = {
     if (!frame?.result) throw fail('failed', 'The page did not answer.');
     return frame.result;
   },
-  async pointer({ tabId, ref, x, y, submits, leads }) {
+  async pointer({ tabId, ref, x, y, submits, leads, button = 'left', count = 1, hover = false }) {
     await mine(tabId);
     await attach(tabId);
+    return inTurn(tabId, async () => {
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     // A page sees the pointer arrive and can put something else there, so it is looked at again right before the press.
     const now = await methods.page({ tabId, name: 'locate', ref });
     if (now.error) return { error: now.error };
     if (now.covered) return { error: 'covered' };
     if ((submits !== undefined && now.submits !== submits) || (leads !== undefined && now.leads !== leads)) return { error: 'changed' };
-    const at = { x: now.x, y: now.y, button: 'left', clickCount: 1 };
-    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
-    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+    if (hover) return { ok: true };
+    for (let clickCount = 1; clickCount <= count; clickCount += 1) {
+      const at = { x: now.x, y: now.y, button, clickCount };
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+    }
     return { ok: true };
+    });
+  },
+  /** From one control to another, in steps, as a hand moves it. */
+  async drag({ tabId, from, to }) {
+    await mine(tabId);
+    await attach(tabId);
+    return inTurn(tabId, async () => {
+      const end = await methods.page({ tabId, name: 'locate', ref: to });
+      const start = await methods.page({ tabId, name: 'locate', ref: from });
+      // Bringing the first into view can move the second, so it is measured again without scrolling.
+      const now = await methods.page({ tabId, name: 'where', ref: to });
+      for (const at of [start, end, now]) if (at.error) return { error: at.error };
+      if (start.covered) return { error: 'covered' };
+      if (!now.inView) return { error: 'apart' };
+      const move = (x, y, buttons) => cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: buttons ? 'left' : 'none', buttons });
+      await move(start.x, start.y, 0);
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: start.x, y: start.y, button: 'left', buttons: 1, clickCount: 1 });
+      try {
+        for (let i = 1; i <= 12; i += 1) await move(start.x + ((now.x - start.x) * i) / 12, start.y + ((now.y - start.y) * i) / 12, 1);
+      } finally {
+        await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: now.x, y: now.y, button: 'left', clickCount: 1 });
+      }
+      return { ok: true };
+    });
   },
   async text({ tabId, text, ref }) {
     await mine(tabId);
     await attach(tabId);
-    // The page may have moved the cursor since the field was selected.
-    const ready = ref === undefined ? {} : await methods.page({ tabId, name: 'holds', ref });
-    if (ready.error) return { error: ready.error };
-    await cdp(tabId, 'Input.insertText', { text });
-    return { ok: true };
+    return inTurn(tabId, async () => {
+      // The page may have moved the cursor since the field was selected.
+      const ready = ref === undefined ? {} : await methods.page({ tabId, name: 'holds', ref });
+      if (ready.error) return { error: ready.error };
+      await cdp(tabId, 'Input.insertText', { text });
+      return { ok: true };
+    });
   },
   async key({ tabId, key }) {
-    if (!KEYS[key]) throw fail('badKey', `Keys: ${Object.keys(KEYS).join(', ')}.`);
+    const at = parseKey(key);
+    if (!at) throw fail('badKey', `Keys: ${Object.keys(KEYS).join(', ')}, a letter or digit, with cmd, ctrl, alt or shift in front, such as cmd+a.`);
+    // The clipboard is the person's: copying from it would show the agent what they last copied.
+    if (at.modifiers & 6 && /^[cvx]$/i.test(at.key)) throw fail('badKey', 'Copy, cut and paste use the person\'s own clipboard. Read the text and type it instead.');
     await mine(tabId);
     await attach(tabId);
-    const [code, text] = KEYS[key];
-    const base = { key: key === 'Space' ? ' ' : key, code: key, windowsVirtualKeyCode: code };
-    await cdp(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, ...(text ? { text } : {}) });
-    await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    return inTurn(tabId, async () => { await pressKey(tabId, at); return { ok: true }; });
+  },
+  async back({ tabId, forward }) {
+    await mine(tabId);
+    await (forward ? chrome.tabs.goForward(tabId) : chrome.tabs.goBack(tabId)).catch(() => { throw fail('noHistory', forward ? 'There is no next page.' : 'There is no page before this one.'); });
+    return brief(await loaded(tabId));
+  },
+  /** The page at another size, as on a phone. No width puts it back. */
+  async size({ tabId, width, height }) {
+    await mine(tabId);
+    await attach(tabId);
+    if (!width) await cdp(tabId, 'Emulation.clearDeviceMetricsOverride');
+    else await cdp(tabId, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
     return { ok: true };
+  },
+  async console({ tabId }) {
+    await mine(tabId);
+    await attach(tabId);
+    if (!logs.has(tabId)) {
+      logs.set(tabId, []);
+      await cdp(tabId, 'Runtime.enable');
+      await cdp(tabId, 'Log.enable');
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return { lines: logs.get(tabId) };
+  },
+  /** Shows the tab in Codoptic while somebody is looking, and stops when nobody is. */
+  async cast({ tabId, on, everyMs = 80 }) {
+    if (!on) {
+      if (casting.delete(tabId) && attached.has(tabId)) await cdp(tabId, 'Page.stopScreencast').catch(() => undefined);
+      return { ok: true };
+    }
+    await mine(tabId);
+    await startCast(tabId, everyMs);
+    return { ok: true };
+  },
+  /** The person using the page through Codoptic. Their own hands, so nothing here is refused for being private. */
+  async person({ tabId, kind, x, y, dx, dy, button = 'left', count = 1, text, key, held = 0, caret }) {
+    await mine(tabId);
+    await attach(tabId);
+    return inTurn(tabId, async () => {
+      const mouse = (type, more) => cdp(tabId, 'Input.dispatchMouseEvent', { type, x, y, modifiers: held, ...more });
+      if (kind === 'move') await mouse('mouseMoved', { button: 'none' });
+      else if (kind === 'drag') await mouse('mouseMoved', { button, buttons: 1 });
+      else if (kind === 'down') await mouse('mousePressed', { button, buttons: button === 'right' ? 2 : 1, clickCount: count });
+      else if (kind === 'up') await mouse('mouseReleased', { button, clickCount: count });
+      else if (kind === 'wheel') await mouse('mouseWheel', { deltaX: dx, deltaY: dy });
+      else {
+        // The agent may have typed elsewhere since, so the cursor goes back to where the person left it.
+        const at = caret ? await inPage(tabId, 'caret', ['back']).catch(() => []) : [];
+        // They clicked away from every field: the browser would still put the letters in the one the agent is using.
+        const nowhere = at.find((f) => f.frameId === 0)?.result?.nowhere && !at.some((f) => f.frameId !== 0 && f.result && !f.result.nowhere && f.result.held);
+        if (kind === 'text') { if (!nowhere) await cdp(tabId, 'Input.insertText', { text }); }
+        else if (kind === 'key') {
+          const at = parseKey(key);
+          if (at) await pressKey(tabId, at);
+        }
+      }
+      if (kind !== 'move' && kind !== 'wheel' && kind !== 'drag') await inPage(tabId, 'caret', ['keep']).catch(() => undefined);
+      return { ok: true };
+    });
+  },
+  /** Brings the tab to the front of the person's browser. */
+  async reveal({ tabId }) {
+    const tab = await mine(tabId);
+    await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return { ok: true };
+  },
+  /** A tab of its own for testing a page, handed over to Codoptic's test runner. */
+  async relay({ tabId, off }) {
+    if (off) { relayed.delete(tabId); return { ok: true }; }
+    await mine(tabId);
+    await attach(tabId);
+    relayed.add(tabId);
+    return cdp(tabId, 'Target.getTargetInfo');
+  },
+  async cdp({ tabId, sessionId, method, params }) {
+    if (!relayed.has(tabId)) throw fail('noTab', 'That tab is not being tested.');
+    if (REFUSED.test(method)) throw fail('refused', `${method} is not allowed in the person's browser.`);
+    return chrome.debugger.sendCommand(sessionId ? { tabId, sessionId } : { tabId }, method, params);
   },
   async shot({ tabId }) {
     const tab = await mine(tabId);
     await attach(tabId);
-    const { data } = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 70 });
-    return { ...brief(tab), data, mimeType: 'image/jpeg' };
+    // This picture goes to a model, so what is typed in private fields is covered while it is taken.
+    await inPage(tabId, 'veil', [true]);
+    try {
+      const { data } = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 70 });
+      return { ...brief(tab), data, mimeType: 'image/jpeg' };
+    } finally {
+      await inPage(tabId, 'veil', [false]).catch(() => undefined);
+    }
   },
   /** Where the tab is after an action, and any box the page put up. */
   async after({ tabId }) {
@@ -240,7 +460,8 @@ const methods = {
 
 async function run(method, params) {
   if (!Object.hasOwn(methods, method)) throw fail('unknown', 'This extension is older than Codoptic. Update it in Settings.');
-  if ((await paused()) && !['ping', 'rest', 'reload'].includes(method)) throw fail('paused', 'The person paused Codoptic in this browser. Do not try again until they resume it.');
+  const ending = ['ping', 'rest', 'reload'].includes(method) || (method === 'cast' && !params.on);
+  if (!ending && (await paused())) throw fail('paused', 'The person paused Codoptic in this browser. Do not try again until they resume it.');
   return methods[method](params);
 }
 
@@ -273,7 +494,16 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   })();
   return true;
 });
-chrome.tabs.onRemoved.addListener((id) => { attached.delete(id); dialogs.delete(id); });
+chrome.tabs.onRemoved.addListener((id) => {
+  for (const of of [attached, dialogs, casting, logs, queues]) of.delete(id);
+  if (relayed.delete(id)) port?.postMessage({ event: 'cdpGone', tabId: id });
+});
+// Taken out of the group by the person: it is theirs again, so it is neither shown nor tested from here on.
+chrome.tabs.onUpdated.addListener(async (id, changed) => {
+  if (changed.groupId === undefined || !attached.has(id) || (await ours()).some((tab) => tab.id === id)) return;
+  if (relayed.has(id)) port?.postMessage({ event: 'cdpGone', tabId: id });
+  await release(id);
+});
 chrome.alarms.create('connect', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(connect);
 chrome.runtime.onStartup.addListener(connect);

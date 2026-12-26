@@ -4,6 +4,8 @@ import { conciseValidationOutput, sanitizeAgentDetailText, sanitizeAgentDisplayT
 import { evidenceFromRuntimeEvent } from '@/lib/code-space/agent/runEvidence';
 
 const MAX_FEED_ENTRIES = 220;
+/** The run has something on screen: the work panel opens its live view for it. */
+export const SCREEN_ENTRY = 'feed:screen:';
 /** Patch history is re-persisted with the session on every update, so it is bounded like the feed. */
 export const MAX_PATCH_HISTORY_ENTRIES = 220;
 
@@ -50,6 +52,10 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
   if (event.type === 'structured_event') {
     const structuredType = event.event.type;
     const payload = event.event.payload as Record<string, unknown> | undefined;
+    if (structuredType === 'browser.preview.started') {
+      const app = typeof payload?.app === 'string' ? payload.app : '';
+      return { id: `${SCREEN_ENTRY}${event.event.runId ?? ''}`, kind: 'progress', title: app ? `Opened ${app}` : 'Opened a browser', status: 'success', createdAt: event.event.createdAt };
+    }
     if (structuredType === 'browser.screenshot.created' || structuredType === 'browser.console.message') {
       const evidence = evidenceFromRuntimeEvent(structuredType, payload, event.event.runId ?? '');
       if (!evidence) return null;

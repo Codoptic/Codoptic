@@ -1,6 +1,6 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { Camera, ChevronRight, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { IconButton } from '@/components/ui';
 import type { AgentTimelineItem } from './agentTimeline';
@@ -12,13 +12,38 @@ export function screenshotSrc(runId: string, artifactId: string): string {
   return `/api/code-space/runs/${encodeURIComponent(runId)}/screenshots/${encodeURIComponent(artifactId)}`;
 }
 
+/** "3 pictures, 1 page message": what the browser showed, folded. Opened, the pictures are in a row and the messages below. */
+export function BrowserEvidenceGroup({ items }: { items: EvidenceItem[] }) {
+  const pictures = items.filter((item) => item.evidence.kind === 'screenshot');
+  const messages = items.filter((item) => item.evidence.kind === 'console');
+  const lines = messages.reduce((sum, item) => sum + (item.evidence.kind === 'console' ? item.evidence.lines.length + item.evidence.omitted : 0), 0);
+  const errors = messages.some((item) => item.evidence.kind === 'console' && item.evidence.lines.some((line) => line.levelLabel === 'Error'));
+  const words = [pictures.length && `${pictures.length} picture${pictures.length === 1 ? '' : 's'}`, lines && `${lines} page message${lines === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="min-w-0 max-w-full">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="ui-target inline-flex min-h-8 max-w-full items-center gap-2 rounded-lg px-1 text-[13px] leading-5 text-ink-400 hover:text-ink-200">
+        <Camera size={16} aria-hidden className={errors ? 'text-danger' : ''} />
+        <span className="truncate">{words}{errors ? ', with errors' : ''}</span>
+        <ChevronRight size={16} aria-hidden className={`shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <div className="mt-1 space-y-2">
+          {pictures.length > 0 && <ul aria-label="Pictures of the page" className="flex gap-2 overflow-x-auto pb-1">{pictures.map((item) => <li key={item.id} className="w-36 shrink-0"><ScreenshotCard item={item} small /></li>)}</ul>}
+          {messages.map((item) => <ConsoleCard key={item.id} item={item} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The agent's browser evidence in the run timeline: a screenshot thumbnail, or console lines in a collapsed list. */
 export function BrowserEvidenceCard({ item }: { item: EvidenceItem }) {
   if (item.evidence.kind === 'screenshot') return <ScreenshotCard item={item} />;
   return <ConsoleCard item={item} />;
 }
 
-function ScreenshotCard({ item }: { item: EvidenceItem }) {
+function ScreenshotCard({ item, small = false }: { item: EvidenceItem; small?: boolean }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -27,9 +52,9 @@ function ScreenshotCard({ item }: { item: EvidenceItem }) {
   const label = item.title;
   const src = screenshotSrc(runId, artifactId);
   return (
-    <div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
-      <div className="break-words text-[13px] font-medium leading-5 text-ink-300">{label}</div>
-      {url ? <div className="break-all text-[13px] leading-5 text-ink-400">{url}</div> : null}
+    <div className={small ? 'min-w-0' : 'min-w-0 max-w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900 px-3 py-2'}>
+      {!small && <div className="break-words text-[13px] font-medium leading-5 text-ink-300">{label}</div>}
+      {url ? <div title={url} className={`text-[13px] leading-5 text-ink-400 ${small ? 'truncate' : 'break-all'}`}>{small ? url.replace(/^https?:\/\//, '') : url}</div> : null}
       {failed ? (
         <p className="mt-2 text-[13px] leading-5 text-danger">This screenshot is no longer available.</p>
       ) : (
@@ -38,10 +63,10 @@ function ScreenshotCard({ item }: { item: EvidenceItem }) {
           type="button"
           onClick={() => setOpen(true)}
           aria-label={`Open screenshot: ${label}`}
-          className="mt-2 block max-w-[240px] overflow-hidden rounded border border-ink-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cool"
+          className={`block max-w-[240px] overflow-hidden rounded border border-ink-700 ${small ? 'mt-1 h-24 w-full' : 'mt-2'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cool`}
         >
           {/* The button carries the name; the picture is decoration here. */}
-          <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="block h-auto w-full" />
+          <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className={small ? 'block h-full w-full object-cover object-top' : 'block h-auto w-full'} />
         </button>
       )}
       {open ? (

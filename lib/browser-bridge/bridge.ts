@@ -17,6 +17,8 @@ interface Link {
   paused: boolean;
   connectedAt: number;
   lastUsedAt: number;
+  /** Who wants what a tab sends by itself: its pictures, or a page test's events. */
+  tabs: Map<number, Set<(message: Record<string, unknown>) => void>>;
 }
 
 const state = processShared('browserBridge', () => ({ server: null as net.Server | null, links: new Set<Link>(), updated: new Set<string>() }));
@@ -28,7 +30,7 @@ export async function startBridge(currentVersion?: string, allowed: (browser: Br
 }
 
 function accept(socket: net.Socket, allowed: (browser: BrowserId) => boolean, currentVersion?: string): void {
-  const link: Link = { rpc: null!, browser: null, profile: '', version: '', extension: '', paused: false, connectedAt: Date.now(), lastUsedAt: 0 };
+  const link: Link = { rpc: null!, browser: null, profile: '', version: '', extension: '', paused: false, connectedAt: Date.now(), lastUsedAt: 0, tabs: new Map() };
   link.rpc = new LineRpc(socket, 'The browser', (message) => heard(link, message, allowed, currentVersion), () => state.links.delete(link));
   state.links.add(link);
 }
@@ -49,6 +51,7 @@ function heard(link: Link, message: Record<string, unknown>, allowed: (browser: 
       void send(link, 'reload', {}).catch(() => undefined);
     }
   } else if (message.event === 'paused') link.paused = message.paused === true;
+  else if (typeof message.tabId === 'number') for (const listener of [...(link.tabs.get(message.tabId) ?? [])]) listener(message);
 }
 
 function send<T>(link: Link, method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
@@ -64,7 +67,17 @@ function linkFor(browser: BrowserId): Link | undefined {
 export function extensionDriver(browser: BrowserId): BrowserDriver | null {
   const link = linkFor(browser);
   if (!link) return null;
-  return { browser, realInput: true, call: (method, params = {}, signal) => send(link, method, params, signal) };
+  return { browser, realInput: true, call: (method, params = {}, signal) => send(link, method, params, signal), onTab: (tabId, listener) => {
+    link.tabs.set(tabId, (link.tabs.get(tabId) ?? new Set()).add(listener));
+    link.rpc.socket.once('close', gone);
+    function gone() { listener({ event: 'cdpGone', tabId }); }
+    return () => {
+      link.rpc.socket.off('close', gone);
+      const left = link.tabs.get(tabId);
+      left?.delete(listener);
+      if (!left?.size) link.tabs.delete(tabId);
+    };
+  } };
 }
 
 export function linkStatus(browser: BrowserId): { connected: boolean; paused: boolean; version?: string; extension?: string; profiles: number } {

@@ -6,6 +6,7 @@ import { nameOf } from './paths';
 import { safariDriver } from './safari';
 import { BROWSER_IDS, BrowserError, type BrowserDriver, type BrowserId, type FrameRead, type Located, type TabBrief } from './types';
 import { processShared } from '@/lib/processShared';
+import { screenEnded } from '@/lib/live-view/hub';
 
 /** Runs that have used a browser and are still going. The last one to end takes the browser's "being controlled" bar away. */
 const users = processShared('browserBridge.users', () => new Set<string>());
@@ -16,6 +17,7 @@ export const allowSite = (runId: string, site: string) => void allowedSites.set(
 export const siteAllowed = (runId: string, site: string): boolean => allowedSites.get(runId)?.has(site) ?? false;
 
 export function browserRunEnded(runId: string): void {
+  screenEnded(runId);
   allowedSites.delete(runId);
   if (users.delete(runId) && users.size === 0) void restBrowsers();
 }
@@ -61,6 +63,16 @@ export const grantOf = (browser: string, url: string) => {
     return `${browser} ${url}`;
   }
 };
+
+/** The person's browser, for testing pages of the project. Safari cannot be driven that way. */
+export function pageTestDriver(): BrowserDriver | null {
+  const saved = readBrowserSettings();
+  for (const id of [saved.defaultBrowser, ...BROWSER_IDS]) {
+    const driver = id === 'safari' || linkStatus(id).paused ? null : extensionDriver(id);
+    if (driver) return driver;
+  }
+  return null;
+}
 
 export interface PageView {
   tab: TabBrief;
@@ -114,6 +126,9 @@ const REASONS: Record<string, string> = {
   changed: 'What it does changed just before the click, so nothing was clicked. Read the page again.',
   moved: 'The page moved the cursor to another field, so nothing was typed. Read the page again.',
   noFocus: 'That does not take text itself. Click it first, then read the page and type into the field that has focus.',
+  notFile: 'That is not a file field. Read the page and use the reference of the file picker itself.',
+  notPassword: 'That is not a password field any more. Read the page again.',
+  apart: 'The two are too far apart to be on the screen together. Make the page taller with size, or use its buttons.',
   notDropdown: 'That is not a dropdown. Click it, then read the page to see its choices.',
 };
 

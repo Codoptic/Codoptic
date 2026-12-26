@@ -29,7 +29,7 @@ import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionI
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
 import { usePictureDraft } from './pictures/pictureDraft';
-import { BrowserEvidenceCard } from './BrowserEvidenceCard';
+import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { describeRunStatus, OFFLINE_RUNNING_TEXT } from './workspace/runStatus';
@@ -1012,9 +1012,9 @@ export function AgentPanel({
       );
     }
 
-    if (item.kind === 'evidence') {
-      return <BrowserEvidenceCard key={item.id} item={item} />;
-    }
+    if (item.kind === 'evidence_group') return <BrowserEvidenceGroup key={item.id} items={item.items} />;
+    // Always inside a group.
+    if (item.kind === 'evidence') return null;
 
     if (item.kind === 'validation_summary') {
       const tone = item.status === 'passed' ? 'text-accent-cool' : item.status === 'failed' ? 'text-danger' : 'text-warn';

@@ -41,7 +41,9 @@ export type AgentTimelineItem =
   | { id: string; kind: 'validation_summary'; command: string; status: 'passed' | 'failed' | 'skipped'; output?: string; createdAt: number }
   | { id: string; kind: 'error'; text: string; createdAt: number }
   /** A screenshot or console lines from the agent's browser, shown with its own card. */
-  | { id: string; kind: 'evidence'; title: string; evidence: RunEvidence; createdAt: number };
+  | { id: string; kind: 'evidence'; title: string; evidence: RunEvidence; createdAt: number }
+  /** What the browser showed, one after another, folded into one line. */
+  | { id: string; kind: 'evidence_group'; items: Array<{ id: string; kind: 'evidence'; title: string; evidence: RunEvidence; createdAt: number }>; createdAt: number };
 
 export interface AgentToolLine {
   id: string;
@@ -218,7 +220,19 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
     });
   }
 
-  return items.sort((a, b) => a.createdAt - b.createdAt || orderRank(a.kind) - orderRank(b.kind));
+  return foldEvidence(items.sort((a, b) => a.createdAt - b.createdAt || orderRank(a.kind) - orderRank(b.kind)));
+}
+
+/** The live view shows the pages as they are used. Afterwards their pictures are one line, not a screenful of cards. */
+function foldEvidence(items: AgentTimelineItem[]): AgentTimelineItem[] {
+  const out: AgentTimelineItem[] = [];
+  for (const item of items) {
+    const last = out.at(-1);
+    if (item.kind !== 'evidence') out.push(item);
+    else if (last?.kind === 'evidence_group') last.items.push(item);
+    else out.push({ id: `group:${item.id}`, kind: 'evidence_group', items: [item], createdAt: item.createdAt });
+  }
+  return out;
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -295,7 +309,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       break;
     case 'user_browser': {
       const action = str(input.action);
-      const said = { tabs: 'Listed browser tabs', open: `Opened ${short(str(input.url).replace(/^https?:\/\/(www\.)?/, ''), 60)}`, read: str(input.query) ? `Looked for "${short(str(input.query), 50)}" on the page` : 'Read the page', click: 'Click on the page', type: `Type "${short(str(input.text), 50)}"`, select: `Choose "${short(str(input.text), 50)}"`, press: `Press ${str(input.key)}`, scroll: 'Scrolled the page', screenshot: 'Took a picture of the page', close: 'Closed the tab' }[action];
+      const said = { tabs: 'Listed browser tabs', open: `Opened ${short(str(input.url).replace(/^https?:\/\/(www\.)?/, ''), 60)}`, read: str(input.query) ? `Looked for "${short(str(input.query), 50)}" on the page` : 'Read the page', click: 'Click on the page', double_click: 'Double-click on the page', right_click: 'Right-click on the page', hover: 'Point at part of the page', drag: 'Drag on the page', upload: `Give ${short(str(input.path), 50)} to the page`, back: 'Go back', forward: 'Go forward', size: input.width ? `Show the page ${str(input.width) || Number(input.width)} px wide` : 'Put the page back to its size', console: 'Read the page console', sign_in: 'Sign in', type: `Type "${short(str(input.text), 50)}"`, select: `Choose "${short(str(input.text), 50)}"`, press: `Press ${str(input.key)}`, scroll: 'Scrolled the page', screenshot: 'Took a picture of the page', close: 'Closed the tab' }[action];
       label = said ?? 'Used the browser';
       break;
     }
@@ -456,6 +470,7 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
     case 'status_summary':
     case 'tool_group':
     case 'evidence':
+    case 'evidence_group':
       return 2;
     case 'patch_card':
       return 3;

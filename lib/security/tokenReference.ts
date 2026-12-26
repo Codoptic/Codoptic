@@ -18,7 +18,7 @@
  * or read the second (it holds parked calls). A project's own .codoptic/skills folder is not covered.
  */
 const USER_STATE = /trust\.json|\.codoptic\/(projects|trust)|(~|\$HOME|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/\.codoptic(?![-\w])/i;
-const TOKEN_LITERAL = /api-token|codoptic_session|codoptic_approval|\.codoptic-cache/i;
+const TOKEN_LITERAL = /api-token|codoptic_session|codoptic_approval|\.codoptic-cache|codoptic sign-in|dump-keychain/i;
 
 /** Paths the expansion of a glob at the project root could name. Files are listed, folders too. */
 const PROTECTED_PATHS = ['.codoptic-cache', '.codoptic-cache/api-token'];

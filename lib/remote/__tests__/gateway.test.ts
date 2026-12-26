@@ -188,7 +188,7 @@ describe('signing in', () => {
 describe('with a session', () => {
   it('reaches the phone page and its routes, and nothing else', async () => {
     const { cookie } = await pair();
-    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes', '/api/phone/recap?since=5', '/api/phone/attachment?id=a%2Fb.png', '/api/phone/runs/run%3A1/file?path=docs%2Freport.pdf']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
+    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes', '/api/phone/runs/run%3A1/screen', '/api/phone/recap?since=5', '/api/phone/attachment?id=a%2Fb.png', '/api/phone/runs/run%3A1/file?path=docs%2Freport.pdf']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
     for (const address of [
       '/code', '/settings', '/api/remote', '/api/remote/diagrams', '/api/code-space/agent', '/api/code-space/terminal', '/api/browsers', '/api/alerts/settings', '/api/phone', '/api/phone/homes', '/api/phone/runs/a/b',
       '/api/phone/runs/a/file/extra', '/api/phone/runs/a/files', '/api/phone/attachment/a', '/api/code-space/attachment?id=a',

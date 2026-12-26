@@ -176,6 +176,7 @@ export async function runValidationPhase(
   let pictureDescribed = false;
   const runScreenChecks = async (): Promise<ValidationRunResult[]> => {
     if (documentationOnly || signal?.aborted) return [];
+    await emitRuntime('browser.preview.started', { url: '' });
     const outcome = await runScreenCheck({
       root,
       runId,

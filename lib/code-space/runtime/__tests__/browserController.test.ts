@@ -5,7 +5,7 @@ const goto = vi.fn();
 let routeHandler: (route: { request: () => { url: () => string }; continue: () => unknown; abort: (reason: string) => unknown }) => Promise<unknown>;
 vi.mock('@playwright/test', () => ({
   chromium: {
-    launch: async () => ({ close, newPage: async () => ({ on: () => undefined, goto, route: async (_p: string, h: unknown) => { routeHandler = h as typeof routeHandler; } }) }),
+    launch: async () => ({ close, newPage: async () => ({ on: () => undefined, url: () => 'http://localhost:3000/', goto, route: async (_p: string, h: unknown) => { routeHandler = h as typeof routeHandler; } }) }),
   },
 }));
 

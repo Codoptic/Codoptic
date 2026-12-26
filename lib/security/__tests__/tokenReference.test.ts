@@ -3,6 +3,7 @@ import { referencesTokenLocation } from '../tokenReference';
 
 describe('referencesTokenLocation (audit API-H1)', () => {
   it.each([
+    'security find-generic-password -s "Codoptic sign-in" -w',
     'cat .codoptic-cache/api-token',
     'cat ./.codoptic-cache/api-token',
     'cat .codopt*/api-tok*',

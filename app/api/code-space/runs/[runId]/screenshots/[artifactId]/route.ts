@@ -29,9 +29,12 @@ async function recordedPicturePath(runId: string, artifactFile: string): Promise
   }
   const picture = path.resolve(pointer);
   const expectedDir = path.join(runDir, 'browser');
-  if (path.dirname(picture) !== expectedDir || path.extname(picture).toLowerCase() !== '.png') return null;
+  if (path.dirname(picture) !== expectedDir || !TYPES[path.extname(picture).toLowerCase()]) return null;
   return picture;
 }
+
+/** Page tests save PNG; the person's own browser and Mac apps give JPEG. */
+const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg' };
 
 export async function GET(_req: Request, { params: paramsPromise }: { params: Promise<{ runId: string; artifactId: string }> }) {
   const { runId, artifactId } = await paramsPromise;
@@ -51,7 +54,7 @@ export async function GET(_req: Request, { params: paramsPromise }: { params: Pr
     return new NextResponse(body, {
       status: 200,
       headers: {
-        'Content-Type': 'image/png',
+        'Content-Type': TYPES[path.extname(picture).toLowerCase()]!,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'; sandbox",

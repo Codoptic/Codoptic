@@ -2,6 +2,11 @@ import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { isOwnServerUrl, ownServerBrowserArgs } from '@/lib/security/ownServer';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { openRelay, type Relay } from '@/lib/browser-bridge/relay';
+import { pageTestDriver, usesBrowser } from '@/lib/browser-bridge/session';
+import { tabSource } from '@/lib/live-view/browserTab';
+import { agentTurn, dropSource, sayDoing, showSource } from '@/lib/live-view/hub';
+import { pageSource } from '@/lib/live-view/testPage';
 import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
@@ -26,6 +31,11 @@ interface BrowserSession {
   id: string;
   browser: import('@playwright/test').Browser;
   page: import('@playwright/test').Page;
+  runId: string;
+  /** Set when the page is a tab in the person's own browser. */
+  relay?: Relay;
+  /** What the live view calls it. */
+  sourceId: string;
   consoleMessages: string[];
   /** The same lines with their levels, kept apart so the run view can show the level in words. */
   consoleEntries: BrowserConsoleEntry[];
@@ -59,6 +69,41 @@ export async function launchBrowser(chromium: Launcher): Promise<import('@playwr
   }
 }
 
+type Opened = { browser: import('@playwright/test').Browser; page: import('@playwright/test').Page; relay?: Relay };
+
+async function inOwnBrowser(chromium: Launcher, viewport: { width: number; height: number }): Promise<Opened> {
+  const browser = await launchBrowser(chromium);
+  return { browser, page: await browser.newPage({ viewport }) };
+}
+
+/** A tab in the person's connected browser, driven by the same tests. Null when there is none, or it will not do it. */
+async function inPersonsBrowser(chromium: Pick<import('@playwright/test').BrowserType, 'connectOverCDP'>, url: string, viewport: { width: number; height: number }, runId: string): Promise<Opened | null> {
+  const driver = pageTestDriver();
+  if (!driver) return null;
+  let relay: Relay | undefined;
+  try {
+    relay = await openRelay(driver, url);
+    const browser = await chromium.connectOverCDP(relay.endpoint, { timeout: 15_000 });
+    const page = browser.contexts()[0]?.pages()[0];
+    if (!page) throw new Error('The tab did not answer.');
+    await page.setViewportSize(viewport);
+    usesBrowser(runId);
+    return { browser, page, relay };
+  } catch (error) {
+    console.warn(`[browser] page check moved to the separate browser: ${error instanceof Error ? error.message.split('\n')[0] : error}`);
+    await relay?.close();
+    return null;
+  }
+}
+
+const stepWords = (step: PageStep): string => {
+  const what = step.name ? `"${step.name}"` : step.role ?? '';
+  if (step.do === 'open') return `Open ${step.path ?? '/'}`;
+  if (step.do === 'reload') return 'Reload the page';
+  if (step.do === 'press') return `Press ${step.text ?? 'Escape'}`;
+  return { click: `Click ${what}`, type: `Fill in ${what}`, choose_file: `Choose a file for ${what}` }[step.do];
+};
+
 export interface PageStep {
   do: 'click' | 'type' | 'choose_file' | 'press' | 'reload' | 'open';
   role?: string;
@@ -83,17 +128,18 @@ export interface BrowserDiagnostics {
 export class BrowserController {
   private readonly sessions = new Map<string, BrowserSession>();
 
-  async open(input: { root: string; runId: string; url: string; viewport?: { width: number; height: number }; capture?: boolean }): Promise<BrowserSessionSnapshot> {
+  async open(input: { root: string; runId: string; url: string; viewport?: { width: number; height: number }; capture?: boolean; /** Needs a browser with nothing in it: no sign-ins, no saved state, nobody else's hands. */ clean?: boolean }): Promise<BrowserSessionSnapshot> {
     const { chromium } = await import('@playwright/test');
-    const browser = await launchBrowser(chromium);
-    const page = await browser.newPage({
-      viewport: input.viewport ?? { width: 1440, height: 1000 },
-    });
+    const viewport = input.viewport ?? { width: 1440, height: 1000 };
+    const { browser, page, relay } = (input.clean ? null : await inPersonsBrowser(chromium, input.url, viewport, input.runId)) ?? (await inOwnBrowser(chromium, viewport));
     const id = `browser:${input.runId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 7)}`;
     const session: BrowserSession = {
       id,
       browser,
       page,
+      runId: input.runId,
+      relay,
+      sourceId: relay ? `${relay.browser}:${relay.tab.tabId}` : id,
       consoleMessages: [],
       consoleEntries: [],
       consoleReported: 0,
@@ -134,14 +180,15 @@ export class BrowserController {
       return route.abort('blockedbyclient');
     });
     this.sessions.set(id, session);
+    this.show(session, input.url);
     try {
       await page.goto(input.url, { waitUntil: 'networkidle', timeout: 30_000 });
     } catch (error) {
       // A failed navigation left a headless Chromium running with a session nobody holds the id of.
-      this.sessions.delete(id);
-      await browser.close().catch(() => undefined);
+      await this.close(id);
       throw error;
     }
+    this.show(session);
     // A caller that settles the page first takes its own screenshot, so this one is optional.
     return this.snapshot(input.root, input.runId, id, input.capture ?? true);
   }
@@ -149,6 +196,7 @@ export class BrowserController {
   async click(sessionId: string, selector: string): Promise<BrowserSessionSnapshot | null> {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
+    await this.turn(session, `Click ${selector}`, selector, true);
     await session.page.click(selector, { timeout: 10_000 });
     session.lastActiveAt = Date.now();
     return this.snapshot('', '', sessionId, false);
@@ -157,6 +205,7 @@ export class BrowserController {
   async type(sessionId: string, selector: string, text: string): Promise<BrowserSessionSnapshot | null> {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
+    await this.turn(session, `Type into ${selector}`, selector);
     await session.page.fill(selector, text, { timeout: 10_000 });
     session.lastActiveAt = Date.now();
     return this.snapshot('', '', sessionId, false);
@@ -165,6 +214,7 @@ export class BrowserController {
   async scroll(sessionId: string, x = 0, y = 600): Promise<BrowserSessionSnapshot | null> {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
+    await this.turn(session, 'Scroll');
     await session.page.mouse.wheel(x, y);
     session.lastActiveAt = Date.now();
     return this.snapshot('', '', sessionId, false);
@@ -201,6 +251,8 @@ export class BrowserController {
     session.lastActiveAt = Date.now();
     const { page } = session;
     const timeout = 8_000;
+    const target = step.role ? page.getByRole(step.role as Parameters<typeof page.getByRole>[0], step.name ? { name: step.name } : {}).nth(step.nth ?? 0) : undefined;
+    await this.turn(session, stepWords(step), target, step.do === 'click' || step.do === 'choose_file');
     if (step.do === 'reload') await page.reload({ waitUntil: 'load', timeout: 30_000 });
     else if (step.do === 'open') await page.goto(new URL(step.path ?? '/', page.url()).href, { waitUntil: 'load', timeout: 30_000 });
     else if (step.do === 'press') await page.keyboard.press(step.text ?? 'Escape');
@@ -293,9 +345,24 @@ export class BrowserController {
   async close(sessionId: string): Promise<boolean> {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
-    await session.browser.close().catch(() => undefined);
     this.sessions.delete(sessionId);
+    dropSource(session.runId, session.sourceId);
+    await session.browser.close().catch(() => undefined);
+    await session.relay?.close();
     return true;
+  }
+
+  /** Waits for the person to finish, then shows them what comes next and where. */
+  private async turn(session: BrowserSession, words: string, at?: string | import('@playwright/test').Locator, press = false): Promise<void> {
+    await agentTurn(session.runId);
+    this.show(session);
+    const control = typeof at === 'string' ? session.page.locator(at).first() : at;
+    const box = control ? await control.boundingBox({ timeout: 1_000 }).catch(() => null) : null;
+    sayDoing(session.runId, { words, press, ...(box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : {}) });
+  }
+
+  private show(session: BrowserSession, url = session.page.url()): void {
+    showSource(session.runId, session.relay ? tabSource(session.relay.driver, { ...session.relay.tab, url, title: new URL(url).host }, 'tests') : pageSource(session.sourceId, session.page, url));
   }
 
   private async snapshot(root: string, runId: string, sessionId: string, capture: boolean, label = 'initial'): Promise<BrowserSessionSnapshot> {

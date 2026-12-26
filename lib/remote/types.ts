@@ -48,6 +48,8 @@ export interface RunView {
   wake?: WakeView;
   /** Words sent now reach the agent, in this run or as the conversation's next one. */
   canSay: boolean;
+  /** It has a browser or an app on screen, to watch live. */
+  screen?: boolean;
 }
 
 /** Totals for runs that started today, from the most recent runs on this Mac. */

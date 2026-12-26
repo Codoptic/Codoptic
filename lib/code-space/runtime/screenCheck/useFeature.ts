@@ -190,7 +190,7 @@ export async function useFeature(input: UseInput): Promise<UseResult | null> {
 
 /** A browser of its own with the page open, for as long as `work` takes. */
 async function withPage<T>(input: UseInput, url: string, work: (sessionId: string) => Promise<T>): Promise<T> {
-  const { sessionId } = await input.browser.open({ root: input.root, runId: input.runId, url, viewport: { width: 1280, height: 800 }, capture: false });
+  const { sessionId } = await input.browser.open({ root: input.root, runId: input.runId, url, viewport: { width: 1280, height: 800 }, capture: false, clean: true });
   try {
     await input.browser.keepWritesAtHome(sessionId);
     return await work(sessionId);

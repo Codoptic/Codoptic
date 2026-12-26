@@ -172,3 +172,53 @@ describe("the agent in the person's own browser", () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe('signing in and giving files', () => {
+  it('never lets the password reach the result, the events or the question', async () => {
+    const { keychain, addLogin, removeLogin } = await import('@/lib/browser-bridge/logins');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const os = await import('node:os');
+    const dir = mkdtempSync(`${os.tmpdir()}/ub-`);
+    vi.stubEnv('CODOPTIC_STATE_DIR', dir);
+    let kept = '';
+    const run = vi.spyOn(keychain, 'run').mockImplementation(async (args, input) => { if (args[0] === '-i') kept = / -w (\S+)\n$/.exec(input!)![1]!; return kept; });
+    const login = await addLogin('https://shop.example', 'mia', 'zebra-9');
+    const original = driver.call;
+    let sent = false;
+    driver.call = async function call<T>(method: string, params: Record<string, unknown> = {}) {
+      calls.push({ method, params });
+      const where = { url: page.url, title: page.title };
+      if (method === 'page' && params.name === 'signIn') return (sent ? { ...where, userFilled: false, passwordFilled: false, fresh: false } : { ...where, user: 'e1', password: 'e2', submit: 'e3', userFilled: false, passwordFilled: false, fresh: false }) as T;
+      if (method === 'page' && params.name === 'fillSignIn') return { ok: true, ...where } as T;
+      if (method === 'page' && /^focus/.test(String(params.name)) && params.name !== 'focused') return { ok: true, ...where } as T;
+      if (method === 'pointer') sent = true;
+      return original.call(driver, method, params) as Promise<T>;
+    };
+    try {
+      const { content } = await use({ action: 'sign_in' }, { autonomy: 'full_access_local' }).result;
+      expect(content).toContain('the form is gone');
+      expect(calls.find((call) => call.params.name === 'fillSignIn' && call.params.ref === 'e2')?.params.args).toEqual(['zebra-9', 'https://shop.example']);
+      expect(content + JSON.stringify(events)).not.toContain('zebra-9');
+      // A look-alike address gets nothing.
+      page.url = 'https://shop.example.evil.test/';
+      sent = false;
+      calls.length = 0;
+      expect((await use({ action: 'sign_in' }, { autonomy: 'full_access_local' }).result).content).toContain('Take over');
+      expect(calls.some((call) => call.params.name === 'fillSignIn')).toBe(false);
+      await removeLogin(login.id);
+    } finally {
+      driver.call = original;
+      run.mockRestore();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gives a page only files of this project', async () => {
+    for (const path of ['../../../../etc/hosts', '/etc/hosts', '.env.local', 'no-such-file.txt']) {
+      const { content } = await use({ action: 'upload', ref: 'e1', path }, { autonomy: 'full_access_local' }).result;
+      expect(content, path).toMatch(/not a file in this project|can hold keys/);
+    }
+    expect(calls.some((call) => call.params.name === 'give')).toBe(false);
+  });
+});

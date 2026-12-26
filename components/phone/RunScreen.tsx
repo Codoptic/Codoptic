@@ -17,6 +17,7 @@ import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
 import { SideQuestion } from './SideQuestion';
+import { ScreenPane, ScreenPeek } from '@/components/screen/ScreenPane';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
 const NEAR = 96;
@@ -40,6 +41,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [stopping, setStopping] = useState(false);
   const [changes, setChanges] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [screen, setScreen] = useState(false);
   const [text, setText] = useState('');
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
@@ -154,6 +156,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
             <IconButton icon={BellOff} label="Don’t wake it" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void act({ do: 'wake', runId: feed.runId, on: false })} />
           </div>
         )}
+        {run?.live && run.screen && !screen && <ScreenPeek address={`/api/phone/runs/${encodeURIComponent(feed.runId)}/screen`} onOpen={() => setScreen(true)} />}
         {needs.map((need) => (
           <button key={need.id} type="button" onClick={() => onNeed(need)} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-warn/60 bg-warn/10 px-4 py-2 text-left active:bg-warn/20">
             <CircleAlert size={20} aria-hidden className="shrink-0 text-warn" />
@@ -186,6 +189,12 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         ) : <p className="px-1 text-sm text-ink-400">This conversation has moved on in a later run.</p>)}
       </footer>
 
+      {screen && (
+        <div role="dialog" aria-modal="true" aria-label="Live screen" className="fixed inset-0 z-40 flex flex-col bg-ink-900 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
+          <div className="flex shrink-0 items-center gap-1 pl-1"><button type="button" autoFocus aria-label="Back to the run" onClick={() => setScreen(false)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-300 active:bg-ink-800"><ChevronLeft size={24} aria-hidden /></button><h2 className="text-base font-semibold text-ink-100">Screen</h2></div>
+          <ScreenPane touch address={`/api/phone/runs/${encodeURIComponent(feed.runId)}/screen`} />
+        </div>
+      )}
       {stopping && (
         <Dialog title="Stop this run?" onClose={() => setStopping(false)} actions={<div className="flex w-full gap-3"><Button className="flex-1" onClick={() => setStopping(false)}>Keep going</Button><Button icon={Square} tone="stop" filled className="flex-1" busy={busy} disabled={!live} onClick={() => void act({ do: 'stop', runId: feed.runId }).then(() => setStopping(false))}>Stop the run</Button></div>}>
           <p className="text-base leading-6">Files it has already written stay as they are. You can carry on in the same conversation later.</p>

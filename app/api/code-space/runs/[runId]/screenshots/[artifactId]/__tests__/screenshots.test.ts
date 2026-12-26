@@ -50,6 +50,15 @@ describe('GET /runs/{runId}/screenshots/{artifactId}', () => {
     expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
+  it('serves a JPEG too, which is what the person\'s own browser gives', async () => {
+    const jpeg = path.join(runDir, 'browser', 'tab-7-1.jpg');
+    await fs.writeFile(jpeg, 'jpeg bytes');
+    await fs.writeFile(artifactFile, jpeg, 'utf8');
+    events.list.mockResolvedValue([shotEvent('artifact-1', artifactFile)]);
+    const res = await get('run-1', 'artifact-1');
+    expect([res.status, res.headers.get('content-type')]).toEqual([200, 'image/jpeg']);
+  });
+
   it('404s an artifact no event in this run recorded', async () => {
     events.list.mockResolvedValue([shotEvent('artifact-other', artifactFile)]);
     expect((await get('run-1', 'artifact-1')).status).toBe(404);

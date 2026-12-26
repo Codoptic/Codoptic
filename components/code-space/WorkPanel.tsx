@@ -1,11 +1,11 @@
 'use client';
 
-import { ArrowLeft, FileDiff, Info, FolderTree, Layers, Maximize2, Minimize2, PanelLeftOpen, PanelRightClose, SquareTerminal } from 'lucide-react';
+import { ArrowLeft, FileDiff, Info, FolderTree, Layers, Maximize2, Minimize2, MonitorPlay, PanelLeftOpen, PanelRightClose, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton, Segmented } from '@/components/ui';
 
-export type WorkTab = 'changes' | 'files' | 'terminal' | 'tasks' | 'details';
+export type WorkTab = 'changes' | 'files' | 'terminal' | 'screen' | 'tasks' | 'details';
 
 /** Wide enough for the file list and the editor side by side. */
 const SIDE_BY_SIDE = 640;
@@ -27,6 +27,7 @@ export function WorkPanel({
   openedCount,
   terminal,
   tasks,
+  screen,
   details,
 }: {
   tab: WorkTab;
@@ -47,6 +48,8 @@ export function WorkPanel({
   openedCount: number;
   terminal: ReactNode;
   tasks: ReactNode;
+  /** What the agent has on screen, live. Mounted only while it shows, because it streams. */
+  screen: ReactNode;
   details: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -72,12 +75,13 @@ export function WorkPanel({
           label="Work"
           value={tab}
           onChange={onTab}
-          className="min-w-0 flex-1 [scrollbar-width:none]"
+          className="ui-fit-many min-w-0 flex-1 [scrollbar-width:none]"
           options={[
             { id: 'changes', label: 'Changes', icon: FileDiff, count: changeCount },
             { id: 'files', label: 'Files', icon: FolderTree },
             { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
             { id: 'tasks', label: 'Tasks', icon: Layers, count: taskCount },
+            { id: 'screen', label: 'Screen', icon: MonitorPlay },
             { id: 'details', label: 'Details', icon: Info },
           ]}
         />
@@ -86,6 +90,7 @@ export function WorkPanel({
       </div>
       {tab === 'changes' && changes}
       {tab === 'tasks' && tasks}
+      {tab === 'screen' && screen}
       {tab === 'details' && details}
       {/* Kept mounted, so the editor keeps its place and the terminal its session while another tab shows. */}
       <div className={`min-h-0 flex-1 ${tab === 'files' ? 'flex' : 'hidden'}`}>

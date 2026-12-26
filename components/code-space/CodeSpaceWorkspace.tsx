@@ -70,6 +70,8 @@ import { DetailsPane } from './DetailsPane';
 import { TasksPane } from './TasksPane';
 import { useTasks } from './useTasks';
 import { WorkPanel, type WorkTab } from './WorkPanel';
+import { ScreenPane } from '@/components/screen/ScreenPane';
+import { SCREEN_ENTRY } from './agentRunFeed';
 import { Button, IconButton } from '@/components/ui';
 import { X } from 'lucide-react';
 
@@ -710,6 +712,15 @@ export function CodeSpaceWorkspace() {
   }, [seenId, seenUpdate, patchSession]);
 
   const tasks = useTasks(activeSession?.id, activeSession?.runCursor?.runId, agentRunning);
+  // The live view opens itself the first time a run has something on screen. Closed again, it stays closed for that run.
+  const screenRunId = activeSession?.runCursor?.runId;
+  const onScreen = agentRunning && Boolean(screenRunId) && (activeSession?.runFeed ?? []).some((entry) => entry.id === `${SCREEN_ENTRY}${screenRunId}`);
+  const screenOpenedFor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!onScreen || narrow || screenOpenedFor.current === screenRunId) return;
+    screenOpenedFor.current = screenRunId;
+    showWork('screen');
+  }, [onScreen, narrow, screenRunId, showWork]);
   const showLeft = leftVisible && !drawer;
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
   const showConversation = !rightVisible || (!narrow && !workExpanded);
@@ -947,6 +958,7 @@ export function CodeSpaceWorkspace() {
               }}
             />
           }
+          screen={<ScreenPane address={screenRunId ? `/api/code-space/runs/${encodeURIComponent(screenRunId)}/screen` : null} />}
           details={
             <DetailsPane
               project={activeProject}

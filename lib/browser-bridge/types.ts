@@ -49,6 +49,8 @@ export interface BrowserDriver {
   /** Whether the browser can make clicks and keys that a page sees as a person's. */
   realInput: boolean;
   call<T>(method: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
+  /** What a tab sends without being asked. Missing for Safari. */
+  onTab?: (tabId: number, listener: (message: Record<string, unknown>) => void) => () => void;
 }
 
 export class BrowserError extends Error {
@@ -79,4 +81,6 @@ export interface BrowsersView {
   extensionFolder: string;
   extensionVersion: string;
   supported: boolean;
+  /** Sign-ins saved for the agent: the site and the user, never the password. */
+  logins?: Array<{ id: string; site: string; user: string }>;
 }

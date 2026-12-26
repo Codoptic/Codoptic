@@ -1,3 +1,4 @@
+import { screenState } from '@/lib/live-view/hub';
 import path from 'node:path';
 import { composeAlert } from '@/lib/alerts/service';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
@@ -55,7 +56,7 @@ export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean
   const live = isLive(run.runId);
   return {
     runId: run.runId, project: run.projectName, title: run.title, mode: run.mode, state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
-    model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
+    model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
   };
 }
 

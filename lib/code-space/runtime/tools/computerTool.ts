@@ -6,6 +6,8 @@ import { BrowserError } from '@/lib/browser-bridge/types';
 import type { LineRpc } from '@/lib/browser-bridge/rpc';
 import { blockedReason, findApp, type MacApp } from '@/lib/mac-control/apps';
 import { accessTo, grantAccess, helper, isMacControlOn, macControlView, stoppedSince, type Access } from '@/lib/mac-control/helper';
+import { agentTurn, dropSource, sayDoing, showSource } from '@/lib/live-view/hub';
+import { appSource } from '@/lib/live-view/macApp';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
@@ -80,6 +82,16 @@ export async function computer(host: ToolHost, call: ToolCall, ctx: CodeAgentCon
     if (unready) return unready;
     const denied = await allow(host, call, ctx, rpc, app, CONTROL.has(action) ? 'control' : 'view');
     if (denied) return denied;
+    await agentTurn(ctx.runId, ctx.signal);
+    const session = ctx.sessionId || ctx.runId;
+    const first = showSource(ctx.runId, appSource(app, rpc, (await macControlView()).screen, () => {
+      // Taken back with Esc twice, or never allowed: nothing more is shown.
+      const may = Boolean(accessTo(session, app.id));
+      if (!may) dropSource(ctx.runId, `app:${app.id}`);
+      return may;
+    }));
+    if (first) void ctx.emitRuntime('browser.preview.started', { url: '', app: app.name });
+    sayDoing(ctx.runId, { words: `${{ open: 'Open', read: 'Read', screenshot: 'Look at', press: 'Press a button in', type: 'Type in', key: `Press ${str(input.key)} in`, menu: `Choose ${str(input.path)} in`, scroll: 'Scroll in', click: 'Click in' }[action] ?? 'Use'} ${app.name}` });
     if (action === 'open') {
       await rpc.send('open', { app: app.id }, ctx.signal);
       const view = await readSettled(rpc, app.id, ctx.signal);

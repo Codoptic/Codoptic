@@ -258,6 +258,17 @@ input {
     display: none;
   }
 }
+/* Many tabs in one row: the closed ones give up their words sooner. */
+@container (max-width: 640px) {
+  .ui-fit-many .ui-fit-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 @container (max-width: 660px) {
   .ui-fit-roomy {
     display: none;
@@ -634,4 +645,10 @@ input {
   border: 1px solid rgb(var(--ink-700));
   padding: 0.375rem 0.625rem;
   text-align: left;
+}
+
+/* A click in the live view: a ring that spreads from the pointer. */
+@keyframes screen-press {
+  from { opacity: 0.9; transform: scale(0.3); }
+  to { opacity: 0; transform: scale(1.4); }
 }

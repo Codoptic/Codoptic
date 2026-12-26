@@ -325,7 +325,88 @@ globalThis.__codopticPage ??= (() => {
     return { ok: true, moved: 0 };
   }
 
-  const commands = { read, locate, focus, setText, choose, click, press, focused, holds, scroll };
+  /** Where a control is now, without moving the page. */
+  function where(ref) {
+    const el = find(ref);
+    if (!el) return { error: 'gone' };
+    const box = el.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return { x, y, inView: x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight };
+  }
+  /** Where the person left the cursor, so that the agent typing elsewhere does not take their next letters. */
+  let kept;
+  function caret(what) {
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    if (what === 'keep') kept = at && at !== document.body ? new WeakRef(at) : null;
+    else {
+      const el = kept?.deref();
+      if (el?.isConnected) { if (el !== at) el.focus({ preventScroll: true }); return { ok: true, held: true }; }
+      // They had clicked away from every field, so their letters must not land in the one the agent is using.
+      if (kept !== undefined) return { ok: true, nowhere: true };
+    }
+    return { ok: true };
+  }
+  /** Draws private fields as dots while a picture is taken for a model. */
+  const veiled = [];
+  function veil(on) {
+    for (const [el, was] of veiled.splice(0)) el.style.webkitTextSecurity = was;
+    if (on) for (const el of document.querySelectorAll('input,textarea,[contenteditable]')) if (secret(el)) { veiled.push([el, el.style.webkitTextSecurity]); el.style.webkitTextSecurity = 'disc'; }
+    return { ok: true };
+  }
+  /** A file, handed over in pieces because one message to the browser is limited, then given to the field as if chosen. */
+  const pieces = [];
+  function give(ref, piece, name, type, first) {
+    if (first) pieces.length = 0;
+    const el = find(ref);
+    if (!el) return { error: 'gone' };
+    if (el.type !== 'file') return { error: 'notFile' };
+    pieces.push(Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
+    if (!name) return { ok: true };
+    const box = new DataTransfer();
+    box.items.add(new File(pieces.splice(0), name, { type }));
+    el.files = box.files;
+    fire(el, 'input');
+    fire(el, 'change');
+    return { ok: true, count: el.files.length };
+  }
+  /** The sign-in form, by reference only. What the browser filled in is never read, only whether it did. */
+  function signIn() {
+    const secrets = [...document.querySelectorAll('input[type=password]')].filter(visible);
+    const password = secrets.length === 1 ? secrets[0] : null;
+    const scope = password?.form ?? document;
+    const user = [...scope.querySelectorAll('input')].filter((el) => visible(el) && /^(text|email|tel|)$/.test(el.getAttribute('type') || '') && (!password || el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING)).pop();
+    const buttons = [...scope.querySelectorAll('button,input[type=submit],[role=button]')].filter((el) => visible(el) && !el.disabled);
+    const submit = buttons.find((el) => el.type === 'submit' && el.form === password?.form) ?? buttons.find((el) => /^(sign|log) ?in|^continue|^next/i.test(nameOf(el)));
+    const filled = (el) => Boolean(el && (el.matches(':autofill') || el.value));
+    // A form for a new password or a new account is not a sign-in.
+    const fresh = secrets.length > 1 || /new-password/.test(password?.autocomplete ?? '');
+    return { user: user && refOf(user), password: password && refOf(password), submit: submit && refOf(submit), userFilled: filled(user), passwordFilled: filled(password), fresh };
+  }
+  /** Puts the cursor in a sign-in field. Only the sign-in step uses this; typing by the agent still refuses such fields. */
+  function focusPrivate(ref) {
+    const el = find(ref);
+    if (!el) return { error: 'gone' };
+    if (el.type !== 'password') return { error: 'notPassword' };
+    el.focus();
+    el.select();
+    return document.activeElement === el ? { ok: true } : { error: 'noFocus' };
+  }
+
+  /** Fills one sign-in field, on this address only. Checked and filled in one step, so nothing can swap the field or take the cursor between. */
+  function fillSignIn(ref, text, only) {
+    const el = find(ref);
+    if (!el) return { error: 'gone' };
+    if (location.origin !== only || window !== top) return { error: 'moved' };
+    if (el.tagName !== 'INPUT' || !visible(el)) return { error: 'changed' };
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text);
+    fire(el, 'input');
+    fire(el, 'change');
+    return el.value === text ? { ok: true } : { error: 'changed' };
+  }
+
+  const commands = { fillSignIn, read, locate, focus, setText, choose, click, press, focused, holds, scroll, where, caret, veil, give, signIn, focusPrivate };
   return (name, ...args) => {
     // Codoptic's own page approves the agent's actions, so the agent may never read or use it.
     if (document.querySelector('meta[name="codoptic-app"]')) return { error: 'codoptic', url: location.href };
