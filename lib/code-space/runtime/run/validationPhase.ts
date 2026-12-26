@@ -1,4 +1,4 @@
-import { faultLines, faultsForAgent, independentRound, RUN_ROUNDS } from '../independentTests/round';
+import { faultLines, faultsForAgent, independentRound, requestText, RUN_ROUNDS } from '../independentTests/round';
 import { hashContent } from '../patchReview';
 import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
 import { isTestPath } from '../completionEvidence';
@@ -53,6 +53,8 @@ import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { ContextLedger } from '../contextLedger';
 import { BrowserController } from '../browserController';
 import { runScreenCheck, type ScreenShot } from '../screenCheck/runScreenCheck';
+import { brokenForAgent, useFeature, type UseResult } from '../screenCheck/useFeature';
+import { triedNote } from './helperNotes';
 import { describeScreenshot } from '../screenCheck/describeScreenshot';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -426,7 +428,34 @@ export async function runValidationPhase(
     validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
     independent = await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, answer: fixed.summary, signal });
   }
-  const independentFaults = independent?.result.status === 'failed' ? faultLines(independent.result) : [];
+  // What only shows on a page is tried on the page, as the person will. What does not work goes back once.
+  const tryOnPage = async (): Promise<UseResult | null> => {
+    const session = loopOptions.session;
+    if (documentationOnly || signal?.aborted || !session || ctx.autonomy === 'suggest_only') return null;
+    const status = (title: string, state: 'running' | 'success' | 'warning') => emit({ type: 'agent_status', status: { id: `status:${runId}:use`, title, phase: 'independent_check', status: state, createdAt: Date.now() } });
+    await status('Trying it in a browser', 'running');
+    await emitRuntime('review.started', { critic: 'browser-use' });
+    const used = await useFeature({ session, root, runId, request: requestText(prompt, ctx.personSaid), changedPaths: Array.from(ctx.ledger.keys()), browser: ctx.browser ?? new BrowserController(), terminal: ctx.terminal ?? new TerminalRunner(), signal }).catch((error: unknown): UseResult | null => (signal?.aborted ? null : { status: 'unavailable', tried: [], note: error instanceof Error ? error.message : String(error) }));
+    const broken = used?.tried.filter((item) => item.verdict === 'broken').length ?? 0;
+    const title = !used ? 'No page to try' : used.status === 'unavailable' ? `Not tried in a browser: ${used.note}` : broken ? `Tried in a browser: ${broken} of ${used.tried.length} did not work` : `Tried in a browser: ${used.tried.filter((item) => item.verdict === 'works').length} of ${used.tried.length} work`;
+    await emitRuntime('review.completed', { critic: 'browser-use', summary: title, success: used?.status !== 'unavailable', verdict: broken ? 'concerns' : used?.status === 'done' ? 'pass' : 'unknown', tried: used?.tried, transcript: false });
+    await status(title, broken || used?.status === 'unavailable' ? 'warning' : 'success');
+    return used;
+  };
+  let used = await tryOnPage();
+  if (used?.tried.some((item) => item.verdict === 'broken') && !signal?.aborted) {
+    corrections += 1;
+    const fixed = await loop.continueWith(brokenForAgent(used), ctx, loopOptions);
+    if (fixed.summary.trim()) summary = fixed.summary;
+    if (!signal?.aborted) {
+      validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
+      used = await tryOnPage();
+    }
+  }
+  const independentFaults = [
+    ...(independent?.result.status === 'failed' ? faultLines(independent.result) : []),
+    ...(used?.tried ?? []).filter((item) => item.verdict === 'broken').map((item) => `${item.asked} ${item.seen}`.slice(0, 400)),
+  ];
 
   // Re-review coherence after any repair edits shifted the diff.
   const finalCoherence = await verifier.reviewDiffCoherence(ctx);
@@ -521,7 +550,7 @@ export async function runValidationPhase(
       checkpointRef: revertCheckpoint?.id,
     }),
     independentFaults.length ? `An independent check of the result found:\n${bulletList(independentFaults)}` : '',
-    independent?.result.status === 'unavailable' ? 'The result was not checked independently against your request: that check could not run here.' : '',
+    triedNote(independent?.result, used),
     openItems.length ? `Still open after two reminders:\n${bulletList(openItems)}` : '',
     reasoned.length ? `Left as it is, for you to check:\n${bulletList(reasoned)}` : '',
     // One blocker at most, in the user's terms (the rest are in the run details); helper test scripts

@@ -32,6 +32,8 @@ export interface CommandRun {
   line?: string;
   /** Exit codes the line printed for its own parts (`npm test; echo "EXIT: $?"`). */
   printed?: Record<number, number>;
+  /** What each command of its last pipe exited with. */
+  stages?: number[];
   exitCode: number | null;
   seq: number;
 }
@@ -169,7 +171,7 @@ export class WorkTracker {
       const line = command.trim();
       const known = normalizeCommand(command, this.root);
       const printed = name === 'run_command' ? printedCodes(line, result.content) : {};
-      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), exitCode, seq: s.seq }].slice(-COMMANDS_KEPT);
+      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), ...(name === 'run_command' && result.stages ? { stages: result.stages } : {}), exitCode, seq: s.seq }].slice(-COMMANDS_KEPT);
       changed = true;
     }
     if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
@@ -367,7 +369,7 @@ export class WorkTracker {
   }
 
   private ran(): RanLine[] {
-    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed }));
+    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed, stages: run.stages }));
   }
 
   private declared(): boolean {

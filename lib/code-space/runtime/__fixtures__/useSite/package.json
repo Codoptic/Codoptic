@@ -1,0 +1,7 @@
+{
+  "name": "use-site-fixture",
+  "private": true,
+  "scripts": {
+    "dev": "node server.js"
+  }
+}

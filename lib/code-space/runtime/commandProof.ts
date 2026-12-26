@@ -23,6 +23,8 @@ export interface Step {
 /** Words that make a line more than a list of commands; it is then compared whole. */
 const COMPOUND = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'function', '{', '}', '!', 'exec', 'trap', 'eval']);
 const MAX_LINE = 4_000;
+/** The exit code of a program whose output nobody read any more. */
+const SIGPIPE_STATUS = 141;
 /** What keeps two commands in one part of a line. */
 const JOINS = ['&&', '||', '|', '|&'];
 
@@ -46,7 +48,7 @@ export function printedCodes(line: string, output: string): Record<number, numbe
   return out;
 }
 
-export function commandSteps(line: string, root?: string | null, printed: Record<number, number> = {}): Step[] {
+export function commandSteps(line: string, root?: string | null, printed: Record<number, number> = {}, stages: number[] = []): Step[] {
   const plain = line.trim();
   const whole = (): Step[] => [{ key: plain.replace(/\s+/g, ' '), label: plain.replace(/\s+/g, ' '), exit: 'known' }];
   if (!plain || plain.length > MAX_LINE) return whole();
@@ -57,6 +59,13 @@ export function commandSteps(line: string, root?: string | null, printed: Record
   let part = 0;
   const parts = parsed.commands.map((_, index) => (index && !JOINS.includes(parsed.operators[index - 1]!) ? (part += 1) : part));
   const unsure = new Set(parsed.operators.flatMap((operator, index) => (operator === '||' ? [parts[index]!] : [])));
+  // The codes the shell kept are those of the last pipe that ran. They are matched to the last pipe of the line only when nothing after an
+  // `||` could have run in its place, and their number fits.
+  let pipeFrom = parsed.commands.length - 1;
+  while (pipeFrom > 0 && ['|', '|&'].includes(parsed.operators[pipeFrom - 1]!)) pipeFrom -= 1;
+  const staged = stages.length > 1 && stages.length === parsed.commands.length - pipeFrom && !unsure.has(part)
+    // After a failed `a | b &&` the last pipe never ran, and the codes are those of the one before it.
+    && (stages.at(-1) === 0 || !parsed.operators.slice(0, pipeFrom).includes('&&'));
   const base = root ?? '/';
   let cwd = base;
   const steps: Step[] = [];
@@ -70,11 +79,13 @@ export function commandSteps(line: string, root?: string | null, printed: Record
     const argv = (name === 'npm' || name === 'pnpm' || name === 'yarn') && command.argv[1] === 'run' && command.argv[2] === 'test' ? [name, ...command.argv.slice(2)] : command.argv;
     const words = [...command.assignments, ...argv];
     const folder = path.relative(base, cwd);
+    // Cut short by a reader that had enough (`| head`): it says nothing about the command itself.
+    const own = staged && index >= pipeFrom && stages[index - pipeFrom] !== SIGPIPE_STATUS ? stages[index - pipeFrom] : undefined;
     steps.push({
       key: JSON.stringify([folder, ...words]),
       label: `${folder ? `cd ${folder} && ` : ''}${[...command.assignments, ...argv.map(quoted)].join(' ')}`,
-      exit: piped || unsure.has(parts[index]!) || (parts[index] !== part && printed[parts[index]!] === undefined) ? 'hidden' : 'known',
-      ...(parts[index] !== part && printed[parts[index]!] !== undefined ? { code: printed[parts[index]!] } : {}),
+      exit: own !== undefined ? 'known' : piped || unsure.has(parts[index]!) || (parts[index] !== part && printed[parts[index]!] === undefined) ? 'hidden' : 'known',
+      ...(own !== undefined ? { code: own } : parts[index] !== part && printed[parts[index]!] !== undefined ? { code: printed[parts[index]!] } : {}),
     });
   });
   return steps.length ? steps : whole();
@@ -88,6 +99,8 @@ export interface RanLine {
   seq: number;
   /** From printedCodes, when the line printed any. */
   printed?: Record<number, number>;
+  /** What each command of the line's last pipe exited with (`npm test | tail -5` runs both, and the shell reports only the last). */
+  stages?: number[];
 }
 
 export type StepResult = { state: 'never' } | { state: 'passed' | 'failed' | 'hidden'; seq: number; exitCode: number | null; line: string };
@@ -97,7 +110,7 @@ export function commandResult(cited: string, ran: readonly RanLine[], root?: str
   const results = commandSteps(cited, root).map((wanted): StepResult => {
     for (let index = ran.length - 1; index >= 0; index -= 1) {
       const run = ran[index]!;
-      const step = commandSteps(run.line, root, run.printed).filter((candidate) => candidate.key === wanted.key).at(-1);
+      const step = commandSteps(run.line, root, run.printed, run.stages).filter((candidate) => candidate.key === wanted.key).at(-1);
       if (!step) continue;
       const exitCode = step.code ?? run.exitCode;
       return { state: step.exit === 'hidden' ? 'hidden' : exitCode === 0 ? 'passed' : 'failed', seq: run.seq, exitCode, line: run.line };
@@ -113,7 +126,7 @@ export function commandResult(cited: string, ran: readonly RanLine[], root?: str
 
 /** The commands proven to have exited 0 after `cutoff`, newest first, for a refusal to name what could be cited instead. */
 export function provenCommands(ran: readonly RanLine[], cutoff: number, root?: string | null, max = 5): string[] {
-  const labels = [...ran].reverse().filter((run) => run.seq > cutoff).flatMap((run) => commandSteps(run.line, root, run.printed).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));
+  const labels = [...ran].reverse().filter((run) => run.seq > cutoff).flatMap((run) => commandSteps(run.line, root, run.printed, run.stages).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));
   return [...new Set(labels)].filter((label) => !/^(?:echo|true|ls|cat|pwd|sleep)\b/.test(label)).slice(0, max);
 }
 

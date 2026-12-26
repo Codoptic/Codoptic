@@ -38,6 +38,8 @@ export interface ToolExecutionResult {
   command?: string;
   /** The exit status of a command that ran (null when it was killed or never ran). */
   exitCode?: number | null;
+  /** What each command of the line's last pipe exited with, when it had one. */
+  stages?: number[];
   artifactId?: string;
   parked?: boolean;
   /** Pictures for a model that takes images (read_file on a screenshot). */

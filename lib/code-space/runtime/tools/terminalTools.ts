@@ -513,6 +513,7 @@ export async function runCommand(
       (result.status === 'failed' && isValidationLikeCommand(result.command, result.output)),
     command: result.command,
     exitCode: result.timedOut || result.status === 'skipped' ? null : (hidden?.code ?? result.exitCode ?? null),
+    ...(stages && stages.length > 1 && result.status !== 'skipped' && !result.timedOut ? { stages } : {}),
     artifactId: artifact.artifactId,
   };
 }

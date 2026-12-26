@@ -16,3 +16,22 @@ export const EXTRA_CHECKS_UNFINISHED_NOTE =
 export function reviewUnavailableReason(cause: 'no-verdict' | 'failed', detail = ''): string {
   return cause === 'no-verdict' ? 'the automated review recorded no verdict' : `the automated review failed: ${detail}`.slice(0, 200);
 }
+
+/** What was checked against the request by calling the code and by using the page, and what was not, so nothing unchecked reads as checked. */
+export function triedNote(
+  called: { status: string; points: Array<{ id: string; requirement: string }>; held: string[]; open: string[] } | undefined,
+  used: { status: string; tried: Array<{ asked: string; verdict: string }>; note?: string } | null,
+): string {
+  const lines: string[] = [];
+  const works = used?.tried.filter((item) => item.verdict === 'works') ?? [];
+  const missed = used?.tried.filter((item) => item.verdict === 'not_tried') ?? [];
+  if (works.length) lines.push(`Tried in a browser and working: ${works.map((item) => item.asked.replace(/[.\s]+$/, '')).join('; ')}.`);
+  if (missed.length) lines.push(`Not settled in the browser: ${missed.map((item) => item.asked.replace(/[.\s]+$/, '')).join('; ')}.`);
+  if (used?.status === 'unavailable') lines.push(`It was not tried in a browser: ${used.note?.replace(/[.\s]+$/, '') || 'no reason was given'}.`);
+  if (called?.status === 'unavailable') {
+    lines.push(called.points.length
+      ? `Checking the code against your request settled ${called.held.length} of ${called.points.length} points${works.length ? '' : '; the rest were not checked'}.`
+      : 'The code was not checked against your request: that check could not run here.');
+  }
+  return lines.join('\n');
+}

@@ -36,6 +36,8 @@ interface BrowserSession {
   pageErrors: string[];
   /** HTTP responses with a status of 400 or more, as "STATUS METHOD URL". */
   responseErrors: string[];
+  /** A file window the page has opened and nobody has answered yet. */
+  chooser?: import('@playwright/test').FileChooser;
   createdAt: number;
   lastActiveAt: number;
 }
@@ -55,6 +57,18 @@ export async function launchBrowser(chromium: Launcher): Promise<import('@playwr
   } catch {
     throw new Error('No browser is available for the browser tools. Install Google Chrome, or run "npx playwright install chromium" in the Codoptic folder.');
   }
+}
+
+export interface PageStep {
+  do: 'click' | 'type' | 'choose_file' | 'press' | 'reload' | 'open';
+  role?: string;
+  name?: string;
+  /** Which one, when several match; 0 is the first. */
+  nth?: number;
+  /** What to type or choose, or the key to press. */
+  text?: string;
+  path?: string;
+  file?: { name: string; mimeType: string; buffer: Buffer };
 }
 
 /** What a page reported while it loaded, for the screen check: console lines, failed requests and uncaught exceptions. */
@@ -102,6 +116,10 @@ export class BrowserController {
       if (response.status() < 400) return;
       session.responseErrors.push(`${response.status()} ${response.request().method()} ${response.url()}`);
       session.lastActiveAt = Date.now();
+    });
+    // Always listened for: a window opened by a plain click and left unanswered kept every later one from opening.
+    page.on('filechooser', (chooser) => {
+      session.chooser = chooser;
     });
     page.on('requestfailed', (request) => {
       session.networkErrors.push(`${request.method()} ${request.url()} ${request.failure()?.errorText ?? 'failed'}`);
@@ -161,6 +179,72 @@ export class BrowserController {
     }, expression);
     session.lastActiveAt = Date.now();
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  }
+
+  /** What a person can find on the page: its roles, names and text, as a screen reader gives them. */
+  async view(sessionId: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    session.lastActiveAt = Date.now();
+    return session.page.locator('body').ariaSnapshot({ timeout: 10_000 });
+  }
+
+  /** Whether the page is waiting for a file. */
+  asksForFile(sessionId: string): boolean {
+    return Boolean(this.sessions.get(sessionId)?.chooser);
+  }
+
+  /** One step a person takes, on a control named as `view` names it. Throws when the control is not there or cannot be used. */
+  async act(sessionId: string, step: PageStep): Promise<boolean> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    session.lastActiveAt = Date.now();
+    const { page } = session;
+    const timeout = 8_000;
+    if (step.do === 'reload') await page.reload({ waitUntil: 'load', timeout: 30_000 });
+    else if (step.do === 'open') await page.goto(new URL(step.path ?? '/', page.url()).href, { waitUntil: 'load', timeout: 30_000 });
+    else if (step.do === 'press') await page.keyboard.press(step.text ?? 'Escape');
+    else {
+      const control = page.getByRole(step.role as Parameters<typeof page.getByRole>[0], step.name ? { name: step.name } : {}).nth(step.nth ?? 0);
+      // As a person does it: the button is pressed and the window it opens is answered. Addressed by number, the file went to
+      // another part of the page that also takes pictures.
+      if (step.do === 'choose_file') {
+        if (!session.chooser) {
+          await control.click({ timeout });
+          for (let waited = 0; waited < 3_000 && !session.chooser; waited += 100) await page.waitForTimeout(100);
+        }
+        const chooser = session.chooser;
+        session.chooser = undefined;
+        if (!chooser) throw new Error('Pressing it opened no file window.');
+        await chooser.setFiles(step.file!);
+      } else if (step.do === 'click') await control.click({ timeout });
+      else if ((await control.evaluate((element) => element.tagName, undefined, { timeout })) === 'SELECT') await control.selectOption({ label: step.text ?? '' }, { timeout });
+      else await control.fill(step.text ?? '', { timeout });
+    }
+    await page.waitForLoadState('networkidle', { timeout: 3_000 }).catch(() => undefined);
+    await page.waitForTimeout(300);
+    return true;
+  }
+
+  /** What is on the screen now, as PNG bytes: the part a person sees without scrolling. */
+  async picture(sessionId: string): Promise<Buffer | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    session.lastActiveAt = Date.now();
+    return session.page.screenshot({ type: 'png' });
+  }
+
+  /** From here on the page may read from other sites but send them nothing. */
+  async keepWritesAtHome(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    const home = new URL(session.page.url()).origin;
+    await session.page.route('**/*', async (route) => {
+      const request = route.request();
+      if (['GET', 'HEAD', 'OPTIONS'].includes(request.method()) || request.url().startsWith(`${home}/`)) return route.fallback();
+      session.networkErrors.push(`BLOCKED ${request.method()} ${request.url()}`);
+      return route.abort('blockedbyclient');
+    });
   }
 
   async screenshot(root: string, runId: string, sessionId: string, label = 'screenshot'): Promise<BrowserSessionSnapshot | null> {

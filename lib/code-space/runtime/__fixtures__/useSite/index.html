@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head><title>Backgrounds</title></head>
+  <body>
+    <label>Another part of the page <input type="file" id="other" /></label>
+    <button id="pick">Upload background</button>
+    <input type="file" id="file" hidden />
+    <button id="paint">Paint it blue</button>
+    <button id="send">Send to another site</button>
+    <p id="status">Nothing chosen</p>
+    <script>
+      const status = document.getElementById('status');
+      document.getElementById('pick').onclick = () => document.getElementById('file').click();
+      document.getElementById('file').onchange = (event) => { status.textContent = `Background is ${event.target.files[0].name}`; };
+      document.getElementById('paint').onclick = () => { status.textContent = 'Nothing happened'; };
+      document.getElementById('send').onclick = () => fetch('http://example.com/', { method: 'POST', body: 'x' }).then(() => { status.textContent = 'Sent'; }, () => { status.textContent = 'Not sent'; });
+    </script>
+  </body>
+</html>
