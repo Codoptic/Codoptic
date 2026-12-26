@@ -1,7 +1,8 @@
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
-import { isOutage, judgeGoal, type GoalVerdict } from '../goalJudge';
+import { isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
+import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
 import { faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
@@ -41,12 +42,26 @@ const LONG_OUTAGE_WAIT_MIN = 60;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
 const UNUSABLE_WAITS_MIN = [1, 5];
 
+/** Other failures in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
+const MAX_OTHER_FAILURES = 3;
+
+/**
+ * No model can be had now, but may be later: NVIDIA answers 404 on every key while a deployment is down, and a pool whose keys are all
+ * resting recovers by itself. An account without credit does not.
+ */
+function comesBack(error: unknown): boolean {
+  if (isPermanentQuota(error)) return false;
+  return isOutage(error) || providerFailureKind(error) === 'model_missing' || (error as { code?: string } | null)?.code === 'key_pool_exhausted';
+}
+
 /**
  * Runs the loop, and waits out a provider that cannot answer (rate limits on every key, a gateway that is down): the
- * conversation is intact, so the loop carries on from the same place. Any other failure is thrown as before.
+ * conversation is intact, so the loop carries on from the same place. Any other failure is tried again a few times, since a goal
+ * runs with nobody watching; `refused` is called first when the provider would not take the request as it is.
  */
-async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, signal?: AbortSignal, waitUnitMs = 60_000, tellLong?: (note: string) => Promise<void>): Promise<T> {
+async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, signal?: AbortSignal, waitUnitMs = 60_000, tellLong?: (note: string) => Promise<void>, refused?: () => void): Promise<T> {
   let failures = 0;
+  let others = 0;
   let told = false;
   let waited = 0;
   let next = work;
@@ -55,12 +70,23 @@ async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>
     try {
       return await next();
     } catch (error) {
-      if (signal?.aborted || !isOutage(error)) throw error;
+      if (signal?.aborted || (error as { name?: string } | null)?.name === 'AbortError' || isPermanentQuota(error)) throw error;
       // It worked for a while before this one, so it is a new outage, not the same one going on.
       if (Date.now() - startedAt > 10 * waitUnitMs) {
         failures = 0;
+        others = 0;
         waited = 0;
         told = false;
+      }
+      if (!comesBack(error)) {
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 401 || status === 402 || status === 403 || (others += 1) > MAX_OTHER_FAILURES) throw error;
+        if (status === 400 || status === 413 || status === 422) refused?.();
+        await ctx.emitRuntime('turn.retried', { attempt: others, waitMs: waitUnitMs, reason: shortFailure(error) });
+        await abortableSleep(waitUnitMs, signal ?? new AbortController().signal).catch(() => undefined);
+        if (signal?.aborted) return stopped();
+        next = again;
+        continue;
       }
       const long = waited >= LONG_OUTAGE_MIN;
       if (long && !told) {
@@ -121,7 +147,7 @@ export async function driveToGoal(input: {
   const judge = input.judge ?? judgeGoal;
   const tellLong = input.tellStuck && ((note: string) => input.tellStuck!(ctx.runId, note));
   const work = (start: () => Promise<CodeAgentLoopResult>) =>
-    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, signal, input.waitUnitMs, tellLong);
+    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, signal, input.waitUnitMs, tellLong, () => loop.startAfresh());
   let result = await work(() => loop.run(ctx, options));
   let idle = 0;
   let rests = 0;

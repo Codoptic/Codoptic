@@ -110,11 +110,11 @@ describe('a run with a goal', () => {
   }, 20_000);
 
   it('is picked up again by the next message after an error ended its run (goal-long2)', async () => {
-    mocked.mockRejectedValue(Object.assign(new Error('400 messages: Too big'), { status: 400 }));
+    mocked.mockRejectedValue(Object.assign(new Error('401 the key was refused'), { status: 401 }));
     await new AgentRuntime().run(request('build it', { goal: { condition: 'a.txt exists' } }), () => undefined).catch(() => undefined);
     const stopped = await loadGoal('s-goal');
     expect(stopped).toMatchObject({ status: 'waiting' });
-    expect(stopped!.note).toMatch(/stopped on an error: .*Too big.*Send a message to go on/);
+    expect(stopped!.note).toMatch(/stopped on an error: .*Send a message to go on/);
     script([write('a.txt', 'x'), done()], [verdict(true, 'a.txt was written')]);
     await new AgentRuntime().run(request('go on'), () => undefined);
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', condition: 'a.txt exists' });
@@ -215,7 +215,7 @@ describe('a goal whose server stopped', () => {
 });
 
 describe('waiting out a provider outage', () => {
-  it('tries again from the same place, and passes any other failure on', async () => {
+  it('tries again from the same place, and gives any other failure a few tries before it passes it on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
     const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
     const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
@@ -227,6 +227,27 @@ describe('waiting out a provider outage', () => {
     expect(run).toHaveBeenCalledTimes(3);
     run.mockReset().mockRejectedValue(new TypeError('a bug'));
     await expect(driveToGoal(input)).rejects.toThrow('a bug');
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  // An unattended goal ended on these: NVIDIA answers 404 on every key while a deployment is down, and a long thread was refused with a 400.
+  it('waits for a model that is gone for now, and starts afresh when the request itself is refused', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
+    const gone = Object.assign(new Error('Function not found for account'), { status: 404 });
+    const refused = Object.assign(new Error('400 messages: Too big'), { status: 400 });
+    const run = vi.fn();
+    for (let i = 0; i < 6; i += 1) run.mockRejectedValueOnce(gone);
+    run.mockRejectedValueOnce(refused).mockResolvedValue(ok);
+    const startAfresh = vi.fn();
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const input = { goal, loop: { run, exportThread: () => [], startAfresh, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 0.1 };
+    expect(await driveToGoal(input)).toBe(ok);
+    expect(run).toHaveBeenCalledTimes(8);
+    expect(startAfresh).toHaveBeenCalledTimes(1);
+    run.mockReset().mockRejectedValue(Object.assign(new Error('bad key'), { status: 401 }));
+    await expect(driveToGoal(input)).rejects.toThrow('bad key');
     expect(run).toHaveBeenCalledTimes(1);
   });
 
