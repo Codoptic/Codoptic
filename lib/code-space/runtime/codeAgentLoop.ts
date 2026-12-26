@@ -1324,7 +1324,8 @@ export class CodeAgentLoop {
             // Claude Code style: the model's words reach the chat as it writes them, one message per turn.
             await ctx.emit({ type: 'text_delta', delta: first ? event.delta.trimStart() : event.delta, newMessage: first || undefined });
           }
-          if (!acting && streamedText.length > talkLimit) enough.abort();
+          // A file written out as plain text is work, not talk, whether or not create_files asked for it first.
+          if (!acting && streamedText.length > talkLimit && !streamedText.includes(LONG_WRITE_START)) enough.abort();
         } else if (event.type === 'reasoning_delta') {
           firstOutputAt ??= Date.now();
           reasoningChars += event.delta.length;
@@ -1939,10 +1940,11 @@ const REPLY_DEADLINE_MS: Record<string, number> = { freerouter: 265_000 };
  */
 const HELPER_TURN_OUTPUT = 6_000;
 /**
- * A reply this long that has not started a tool call is stopped and answered with "act on it". Of 7,049 replies in the kept
- * traces that went on to call a tool, 35 were longer, and they took an hour between them: 51,706 characters before one search.
+ * A reply this long that has not started a tool call is stopped and answered with "act on it". Of 7,286 replies in the kept
+ * traces that went on to call a tool, 96 (1.3%) were longer. At 12,000 one run still spent half its model time talking up to
+ * the limit, 45 s a time, and acted within seconds of each stop.
  */
-const LONG_TALK_CHARS = 12_000;
+const LONG_TALK_CHARS = 6_000;
 /** After this many in a row the model may finish its reply, so a run cannot be held here. */
 const MAX_LONG_TALKS = 2;
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */

@@ -9,7 +9,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 
-// 35 replies in the kept benchmark traces talked past 12,000 characters before one small tool call: an hour between them.
+// Replies in the kept benchmark traces talked for thousands of characters before one small tool call: two hours between them.
 
 const script: Array<(signal: AbortSignal) => AsyncIterable<ChatWithToolsStreamEvent>> = [];
 const seen: ChatMessage[][] = [];
@@ -70,9 +70,9 @@ const run = async (requireCompletionCall = true) => {
 it('stops a reply that only talks, keeps what it said, and asks for the next action', async () => {
   script.push(talk(60_000), talk(0));
   expect((await run()).summary).toContain('Stopping here.');
-  expect(sent).toBeLessThan(15_000);
-  expect(seen[1]!.at(-2)!.content.length).toBeGreaterThan(12_000);
-  expect(seen[1]!.at(-1)!.content).toMatch(/stopped at 12,000 characters/);
+  expect(sent).toBeLessThan(9_000);
+  expect(seen[1]!.at(-2)!.content.length).toBeGreaterThan(6_000);
+  expect(seen[1]!.at(-1)!.content).toMatch(/stopped at 6,000 characters/);
 });
 
 it('lets the third long reply in a row finish, and never stops one that may answer in words', async () => {
@@ -82,4 +82,13 @@ it('lets the third long reply in a row finish, and never stops one that may answ
   script.push(talk(60_000, final({ text: 'x'.repeat(60_000), stopReason: 'end_turn' })));
   await run(false);
   expect(sent).toBe(60_000);
+});
+
+it('never stops a file written out as plain text', async () => {
+  script.push(async function* () {
+    yield { type: 'text_delta', delta: 'Let me write the test file.\n\n@@FILE_TEXT@@\n' };
+    yield* talk(20_000)(new AbortController().signal);
+  });
+  await run();
+  expect(sent).toBe(20_000);
 });
