@@ -4,6 +4,7 @@ import type { AgentEventType } from '../events';
 import { isOutage, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
+import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
@@ -92,6 +93,10 @@ export async function driveToGoal(input: {
     if (signal?.aborted || result.stopReason === 'aborted') return result;
     if (result.stopReason === 'awaiting_user') {
       await settle(goal.sessionId, 'waiting', 'The agent asked you a question. Your answer continues the goal.', ctx.emitRuntime);
+      return result;
+    }
+    if (takeFinishRequest(ctx.runId)) {
+      await settle(goal.sessionId, 'waiting', 'You asked it to stop after its step. Send a message to go on.', ctx.emitRuntime);
       return result;
     }
     if (result.stopReason === 'spend_exhausted') {

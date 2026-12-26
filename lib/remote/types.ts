@@ -59,5 +59,6 @@ export interface FeedItem {
 
 export interface PlanStep { id: string; text: string; done: boolean }
 export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; nextRunId?: string }
-export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean }
+export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean; now?: 'changed' | 'undone' | 'moved_on' }
+export interface ChangesView { files: ChangedFile[]; more: number; waiting: boolean }
 export type ActResult = { ok: true; said: string; runId?: string } | { ok: false; code: string; said: string };

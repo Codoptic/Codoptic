@@ -42,9 +42,9 @@ export async function GET(req: Request) {
       req.signal.addEventListener('abort', () => { close(); try { controller.close(); } catch { /* closed already */ } }, { once: true });
 
       let homeTimer: ReturnType<typeof setTimeout> | undefined;
+      // At a steady pace, not after a quiet moment: a run that has just started is never quiet, and its screen stayed empty.
       const sendHome = () => {
-        clearTimeout(homeTimer);
-        homeTimer = setTimeout(() => void home().then((view) => send('home', view)).catch((error: unknown) => console.error('[phone] the list was not read', error)), HOME_AFTER_MS);
+        homeTimer ??= setTimeout(() => void ((homeTimer = undefined), home()).then((view) => send('home', view)).catch((error: unknown) => console.error('[phone] the list was not read', error)), HOME_AFTER_MS);
       };
       stops.push(onRunSignal(sendHome), () => clearTimeout(homeTimer));
       const ping = setInterval(() => send('ping', Date.now()), PING_MS);

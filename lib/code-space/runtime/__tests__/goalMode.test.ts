@@ -219,6 +219,22 @@ describe('waiting out a provider outage', () => {
     expect(ctx.emitRuntime).toHaveBeenCalledWith('turn.retried', expect.objectContaining({ attempt: 1 }));
   });
 
+  it('stops after a step when the person asked, without checking and going on', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { createGoal } = await import('../goalStore');
+    const { requestFinish } = await import('../finishRequest');
+    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const run = vi.fn(async () => {
+      requestFinish('r');
+      return { completed: true, success: true, summary: 'half done', stopReason: 'completed' as const };
+    });
+    const judge = vi.fn(async () => ({ met: false, reason: 'half is missing' }));
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    await driveToGoal({ goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge, waitUnitMs: 1 });
+    expect(judge).not.toHaveBeenCalled();
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', note: expect.stringMatching(/asked it to stop/) });
+  });
+
   // 26 Dec 2026: a goal stopped after two hours because one check came back unusable.
   it('asks again when a check is unusable, and never takes one as met', async () => {
     const { driveToGoal } = await import('../run/goalDriver');

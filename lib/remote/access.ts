@@ -95,7 +95,7 @@ export async function pairingOptions(site: Site, code: string) {
   const challenge = newChallenge(`pair:${hash(code)}`);
   const options = await generateRegistrationOptions({
     rpName: 'Codoptic',
-    rpID: site.host,
+    rpID: new URL(site.origin).hostname,
     userName: 'Codoptic on your Mac',
     userID: new Uint8Array(Buffer.from(userId, 'base64url')),
     challenge: new Uint8Array(Buffer.from(challenge.value, 'base64url')),
@@ -109,7 +109,7 @@ export async function pairingOptions(site: Site, code: string) {
 export async function finishPairing(site: Site, input: { code: string; challengeId: string; name: string; response: RegistrationResponseJSON }): Promise<{ token: string; phone: Phone }> {
   checkPairing(input.code);
   const expectedChallenge = takeChallenge(input.challengeId, `pair:${hash(input.code)}`);
-  const result = await verifyRegistrationResponse({ response: input.response, expectedChallenge, expectedOrigin: site.origin, expectedRPID: site.host, requireUserVerification: true }).catch(() => null);
+  const result = await verifyRegistrationResponse({ response: input.response, expectedChallenge, expectedOrigin: site.origin, expectedRPID: new URL(site.origin).hostname, requireUserVerification: true }).catch(() => null);
   if (!result?.verified || !result.registrationInfo) throw new AccessError(400, 'passkey_refused', 'The passkey could not be checked. Try again.');
   // Checked again and closed before anything is saved: two phones racing for one link cannot both have it.
   checkPairing(input.code);
@@ -137,7 +137,7 @@ export async function signInOptions(site: Site, confirming?: { token: string; re
   if (confirming && !session) throw new AccessError(401, 'locked', 'Unlock Codoptic first.');
   const challenge = newChallenge(confirming ? `confirm:${hash(confirming.token)}:${confirming.request}` : 'sign-in');
   const options = await generateAuthenticationOptions({
-    rpID: site.host,
+    rpID: new URL(site.origin).hostname,
     userVerification: 'required',
     challenge: new Uint8Array(Buffer.from(challenge.value, 'base64url')),
     // Signing in names no passkey: a stranger who opens the address learns nothing about the phones. A confirmation names this phone's.
@@ -156,7 +156,7 @@ export async function finishSignIn(site: Site, input: { challengeId: string; res
     response: input.response,
     expectedChallenge,
     expectedOrigin: site.origin,
-    expectedRPID: site.host,
+    expectedRPID: new URL(site.origin).hostname,
     requireUserVerification: true,
     credential: { id: phone.credentialId, publicKey: new Uint8Array(Buffer.from(phone.publicKey, 'base64url')), counter: phone.counter, transports: phone.transports as AuthenticatorTransport[] | undefined },
   }).catch(() => null);

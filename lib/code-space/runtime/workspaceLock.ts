@@ -10,7 +10,7 @@ export function acquireWorkspaceLock(root: string, runId: string, paths: string[
   const key = normalizeRoot(root);
   const existing = locks.get(key);
   if (existing && existing.runId !== runId) {
-    throw new Error(`Workspace is locked by run ${existing.runId}.`);
+    throw new Error('An agent is already working in this project. Wait until it has finished, or stop that run first.');
   }
   locks.set(key, { runId, paths: new Set(paths) });
 }

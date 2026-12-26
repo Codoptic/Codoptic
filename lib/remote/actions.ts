@@ -14,6 +14,8 @@ import { settleReview } from '@/lib/code-space/runtime/settleReview';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { guardPath } from '@/lib/security/pathGuard';
+import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
+import { setFileChange } from './changes';
 import { isCritical } from './critical';
 import { isLive } from './inbox';
 import type { ActResult } from './types';
@@ -33,6 +35,8 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('say'), requestId, runId: id, text }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
 export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional() });
@@ -100,6 +104,11 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : action.text);
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
+    case 'finish':
+      if (!isLive(action.runId)) return no('gone', 'The run had already ended.');
+      requestFinish(action.runId);
+      return yes('It will stop after this step.', action.runId);
+    case 'file': return setFileChange(action.runId, action.path, action.undo);
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
   }

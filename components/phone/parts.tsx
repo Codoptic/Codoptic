@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { RunView } from '@/lib/remote/types';
+import { lineNumbers, type LineRef } from './brief';
 
 /** A number that changes, so "3 min ago" stays true. */
 export function useNow(every = 15_000): number {
@@ -69,13 +70,16 @@ export function Words({ text }: { text: string }) {
 }
 
 /** Lines of a change. The sign says what the colour does. Long lines wrap: sideways scrolling hides code on a phone. */
-export function Diff({ text }: { text: string }) {
-  const lines = text.split('\n').filter((line) => !/^(---|\+\+\+|diff |index )/.test(line));
+export function Diff({ text, onLine }: { text: string; onLine?: (at: LineRef) => void }) {
+  const places = onLine ? lineNumbers(text) : [];
+  const lines = text.split('\n').map((line, index) => ({ line, at: places[index] ?? null })).filter(({ line }) => !/^(---|\+\+\+|diff |index )/.test(line));
   return (
-    <pre className="overflow-hidden whitespace-pre-wrap break-words py-1 font-mono text-[13px] leading-5 text-ink-300 [overflow-wrap:anywhere]">
-      {lines.map((line, index) => {
+    <pre className="overflow-hidden whitespace-pre-wrap break-words py-1 font-mono [font-variant-ligatures:none] text-[13px] leading-5 text-ink-300 [overflow-wrap:anywhere]">
+      {lines.map(({ line, at }, index) => {
         const look = line.startsWith('+') ? 'bg-[var(--rl-added)] text-ink-100' : line.startsWith('-') ? 'bg-[var(--rl-removed)] text-ink-100' : line.startsWith('@@') ? 'mt-2 text-ink-500' : '';
-        return <span key={index} className={`block pl-5 pr-3 -indent-2 ${look}`}>{line || ' '}</span>;
+        const shape = `block w-full pl-5 pr-3 text-left -indent-2 ${look}`;
+        // A tap on the line itself. Out of the tab order: with a keyboard, the file's Comment button is one stop, not hundreds.
+        return at && onLine ? <button key={index} type="button" tabIndex={-1} aria-label={`Comment on line ${at.line}`} onClick={() => onLine(at)} className={`${shape} whitespace-pre-wrap [overflow-wrap:anywhere] active:brightness-125`}>{line || ' '}</button> : <span key={index} className={shape}>{line || ' '}</span>;
       })}
     </pre>
   );

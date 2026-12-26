@@ -8,7 +8,8 @@ import { lock, send, usePhoneLine, type Line } from './connection';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readPush, restore, turnOff, turnOn, type PushState } from './notify';
 import { ago, StateWord, useNow } from './parts';
-import { ChangesSheet, RunScreen } from './RunScreen';
+import { ChangesSheet } from './ChangesSheet';
+import { RunScreen } from './RunScreen';
 
 type Tab = 'needs' | 'runs' | 'new' | 'more';
 const TABS = [
@@ -107,7 +108,7 @@ export function PhoneApp() {
         </div>
       )}
       {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} />}
-      {reading && <ChangesSheet runId={reading} onClose={() => setReading(null)} />}
+      {reading && <ChangesSheet runId={reading} canSay={home?.runs.find((item) => item.runId === reading)?.canSay ?? false} live={live} onClose={() => setReading(null)} onSaid={done} />}
       <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[max(12px,env(safe-area-inset-top))] z-50 flex justify-center px-5">
         {said && <p className="rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-950 shadow-lg">{said}</p>}
       </div>

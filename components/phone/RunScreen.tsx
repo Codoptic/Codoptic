@@ -1,13 +1,26 @@
 'use client';
 
-import { ArrowDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, FileDiff, Loader2, Send, Square, Wrench } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, FileDiff, Loader2, Send, Square, Wrench } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
-import type { ActResult, ChangedFile, FeedItem, NeedView, RunView } from '@/lib/remote/types';
+import type { ActResult, FeedItem, NeedView, PlanStep, RunView } from '@/lib/remote/types';
+import { brief, doing } from './brief';
+import { ChangesSheet } from './ChangesSheet';
 import { send, type RunFeedState } from './connection';
 import { Counts, Diff, lasted, StateWord, useNow, Words } from './parts';
 
 const NEAR = 96;
+const ALL_STEPS = 'codoptic:phone-all-steps';
+
+/** One tap, one message. The words the agent gets are fuller than the button. */
+const WHILE_WORKING = [
+  { label: 'What are you doing?', say: 'In two or three plain sentences: what are you doing right now, why, and what is left? Then carry on with the work.' },
+  { label: 'Run the tests now', say: 'Run the project’s tests now, tell me the result in one sentence, fix what your changes broke, then carry on.' },
+] as const;
+const WHEN_ENDED = [
+  { label: 'Explain the changes', say: 'Explain what you changed and why, in plain words, file by file and shortly. Do not change anything.' },
+  { label: 'Run the tests', say: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
+] as const;
 
 export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; onBack: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
   const now = useNow(1_000);
@@ -17,6 +30,9 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [stopping, setStopping] = useState(false);
   const [changes, setChanges] = useState(false);
   const [text, setText] = useState('');
+  const [all, setAll] = useState(false);
+  useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
+  const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
   const writing = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +43,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
     if (!el) return;
     if (following.current) el.scrollTop = el.scrollHeight;
     else setBehind(true);
-  }, [feed.items]);
+  }, [items]);
 
   // The box is as tall as its words, up to a few lines.
   useLayoutEffect(() => {
@@ -60,7 +76,6 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   };
 
   const files = feed.items.some((item) => item.kind === 'file') || Boolean(run?.filesChanged);
-  const done = feed.plan.filter((step) => step.done).length;
   return (
     <div className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <header className="shrink-0 border-b border-ink-700 pb-2 pl-1 pr-2 pt-[max(6px,env(safe-area-inset-top))]">
@@ -76,26 +91,14 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           {files && <IconButton icon={FileDiff} label="Changed files" tone="change" className="!h-11 !w-11" onClick={() => setChanges(true)} />}
           {run?.live && <IconButton icon={Square} label="Stop the run" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
         </div>
+        {feed.loaded && !feed.missing && <Progress plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
       </header>
 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-        {feed.plan.length > 0 && (
-          <details className="mb-4 rounded-xl bg-ink-850 px-4 py-2.5" open={feed.plan.length <= 4 && done < feed.plan.length}>
-            <summary className="flex min-h-7 cursor-pointer items-center justify-between text-sm font-medium text-ink-100">Plan<span className="tabular-nums text-ink-400">{done} of {feed.plan.length} done</span></summary>
-            <ol className="space-y-1.5 py-2">
-              {feed.plan.map((step) => (
-                <li key={step.id} className={`flex gap-2 text-sm leading-5 ${step.done ? 'text-ink-400' : 'text-ink-200'}`}>
-                  {step.done ? <CircleCheck size={16} aria-label="Done" className="mt-0.5 shrink-0 text-accent-cool" /> : <CircleDashed size={16} aria-label="To do" className="mt-0.5 shrink-0 text-ink-500" />}
-                  {step.text}
-                </li>
-              ))}
-            </ol>
-          </details>
-        )}
         {!feed.loaded && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading the run…</p>}
         {feed.missing && <p className="text-ink-300">This run is no longer in the list.</p>}
         <ol className="space-y-4" aria-label="What happened">
-          {feed.items.map((item) => <Item key={item.id} item={item} />)}
+          {items.map((item, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} />)}
         </ol>
         {run?.state === 'working' && feed.loaded && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />Working{run.model ? ` with ${run.model.split('/').pop()}` : ''}</p>}
         {run?.state === 'blocked' && <p role="status" className="mt-4 text-sm leading-5 text-warn">{run.note ?? 'The model is not answering. Codoptic keeps trying.'}</p>}
@@ -116,6 +119,12 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           </button>
         ))}
         {error && <p role="alert" className="px-1 text-sm text-danger">{error}</p>}
+        {run?.canSay && live && !needs.length && !text && feed.loaded && (
+          <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
+            {(run.live ? WHILE_WORKING : WHEN_ENDED).map(({ label, say: words }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words }).then((ok) => ok && toEnd())} />)}
+            {run.live && <Quick label="Stop after this step" disabled={busy} onClick={() => void act({ do: 'finish', runId: feed.runId })} />}
+          </div>
+        )}
         {run && (run.canSay ? (
           <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim() && !busy && live) void say(); }}>
             <label className="min-w-0 flex-1">
@@ -132,15 +141,49 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           <p className="text-base leading-6">Files it has already written stay as they are. You can carry on in the same conversation later.</p>
         </Dialog>
       )}
-      {changes && <ChangesSheet runId={feed.runId} onClose={() => setChanges(false)} />}
+      {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
     </div>
   );
 }
 
-function Item({ item }: { item: FeedItem }) {
+function Quick({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+  return <button type="button" disabled={disabled} onClick={onClick} className="min-h-11 shrink-0 rounded-full border border-ink-600 px-4 text-sm text-ink-200 active:bg-ink-800 disabled:opacity-50">{label}</button>;
+}
+
+/** Where the run is: how much of its plan is done, what it is doing now, and the rest of the plan one tap away. */
+function Progress({ plan, now, all, onAll }: { plan: PlanStep[]; now: string | null; all: boolean; onAll: () => void }) {
+  const done = plan.filter((step) => step.done).length;
+  const next = plan.find((step) => !step.done);
+  if (!plan.length && !now) return null;
+  return (
+    <details className="group pl-3 pr-1">
+      <summary className="cursor-pointer py-1 before:!hidden">
+        {plan.length > 0 && <span role="progressbar" aria-label="Plan" aria-valuemin={0} aria-valuemax={plan.length} aria-valuenow={done} className="mb-1.5 mt-1 block h-1 overflow-hidden rounded-full bg-ink-700"><span className="block h-full rounded-full bg-accent-cool transition-[width] duration-300" style={{ width: `${(done / plan.length) * 100}%` }} /></span>}
+        <span className="flex min-h-8 items-center gap-2 text-sm leading-5">
+          {plan.length > 0 && <span className="shrink-0 tabular-nums text-ink-400">{done} of {plan.length}</span>}
+          <span className="min-w-0 flex-1 truncate text-ink-200">{now ?? (next ? `Next: ${next.text}` : 'Every step is done')}</span>
+          <ChevronDown size={18} aria-hidden className="shrink-0 text-ink-400 transition-transform group-open:rotate-180" />
+        </span>
+      </summary>
+      <div className="max-h-[45dvh] overflow-y-auto pb-2 pr-2">
+        <ol className="space-y-2 py-2" aria-label="Plan">
+          {plan.map((step) => (
+            <li key={step.id} className={`flex gap-2 text-sm leading-5 ${step === next ? 'font-medium text-ink-100' : step.done ? 'text-ink-400' : 'text-ink-300'}`}>
+              {step.done ? <CircleCheck size={16} aria-label="Done" className="mt-0.5 shrink-0 text-accent-cool" /> : <CircleDashed size={16} aria-label={step === next ? 'Next' : 'To do'} className={`mt-0.5 shrink-0 ${step === next ? 'text-accent' : 'text-ink-500'}`} />}
+              {step.text}
+            </li>
+          ))}
+        </ol>
+        <label className="flex min-h-11 items-center gap-3 text-sm text-ink-200"><input type="checkbox" checked={all} onChange={onAll} className="!h-5 !w-5" />Show every step the agent takes</label>
+      </div>
+    </details>
+  );
+}
+
+function Item({ item, short }: { item: FeedItem; short?: boolean }) {
   switch (item.kind) {
     case 'you': return <li className="ml-8 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : item.text}</li>;
-    case 'agent': return <li><Words text={item.text} /></li>;
+    case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}</li>;
     case 'steps': {
       const steps = item.steps ?? [];
       const failed = steps.filter((step) => step.state === 'failed').length;
@@ -183,35 +226,13 @@ function Item({ item }: { item: FeedItem }) {
   }
 }
 
+/** Something the agent said earlier, down to its first lines. */
+function Said({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return <>{open ? <Words text={text} /> : <div className="line-clamp-3"><Words text={text} /></div>}<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="block min-h-11 text-sm font-medium text-accent">{open ? 'Show less' : 'Show all'}</button></>;
+}
+
 function Long({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return <>{open ? text : `${text.slice(0, 500).trimEnd()}…`}<button type="button" onClick={() => setOpen(!open)} className="mt-1 block min-h-11 text-sm font-medium text-accent">{open ? 'Show less' : 'Show all'}</button></>;
-}
-
-export function ChangesSheet({ runId, onClose }: { runId: string; onClose: () => void }) {
-  const [view, setView] = useState<{ files: ChangedFile[]; more: number } | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    let gone = false;
-    fetch(`/api/phone/runs/${encodeURIComponent(runId)}/changes`).then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error()))).then((value) => !gone && setView(value), () => !gone && setError(true));
-    return () => { gone = true; };
-  }, [runId]);
-  const total = view?.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 });
-  return (
-    <Dialog title="Changed files" description={view && total ? <span className="flex gap-2">{view.files.length} {view.files.length === 1 ? 'file' : 'files'} <Counts {...total} /></span> : undefined} onClose={onClose} width={900}>
-      {error && <p role="alert" className="text-danger">The changes could not be loaded. Close this and try again.</p>}
-      {!view && !error && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading…</p>}
-      {view && !view.files.length && <p className="text-base text-ink-300">This run has not changed any files.</p>}
-      <ul className="-mx-5 divide-y divide-ink-700">
-        {view?.files.map((file) => (
-          <li key={file.path}><details open={view.files.length === 1}>
-            <summary className="sticky top-0 flex min-h-12 cursor-pointer items-center gap-3 bg-ink-900 px-5"><span className="min-w-0 flex-1 truncate text-left font-mono text-[13px] text-ink-100" dir="rtl"><bdi>{file.path}</bdi></span>{file.deleted && <span className="text-[13px] text-danger">deleted</span>}<Counts added={file.added} removed={file.removed} /></summary>
-            <Diff text={file.diff} />
-            {file.cut && <p className="px-5 pb-3 text-sm text-ink-400">The rest is too long for a phone. Read it on your Mac.</p>}
-          </details></li>
-        ))}
-      </ul>
-      {view && view.more > 0 && <p className="pt-3 text-sm text-ink-400">And {view.more} more files.</p>}
-    </Dialog>
-  );
 }

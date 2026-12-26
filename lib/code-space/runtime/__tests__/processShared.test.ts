@@ -35,7 +35,7 @@ it('lets the routes stop, steer, approve and see a run the start-up hook started
 
   routes.steer.enqueueSteer('boot-run', 'use tabs', 'steer');
   expect(boot.steer.drainSteerQueue('boot-run').map((item) => item.text)).toEqual(['use tabs']);
-  expect(() => routes.lock.acquireWorkspaceLock('/p', 'other')).toThrow(/locked/);
+  expect(() => routes.lock.acquireWorkspaceLock('/p', 'other')).toThrow(/already working in this project/);
   expect(routes.capacity.holdsRunSlot('boot-run')).toBe(true);
   expect(routes.clients.listActiveRuns().map((run) => run.runId)).toEqual(['boot-run']);
   expect(routes.abort.abortRun('boot-run')).toBe(true);
