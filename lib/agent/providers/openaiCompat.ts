@@ -16,7 +16,7 @@ interface OpenAIToolCall {
 
 type OpenAIContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
-interface OpenAIMessageOut {
+export interface OpenAIMessageOut {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | OpenAIContentPart[] | null;
   tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;

@@ -1,6 +1,7 @@
 import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 import { NvidiaProvider } from './nvidia';
+import { foldOldMessages } from './foldOldMessages';
 import { codopticEnv, collectPoolKeys, KeyPoolExhaustedError, POOL_PREFIXES } from './keyPool';
 import { processShared } from '@/lib/processShared';
 import { hasPictures, picturesAsText } from './picturesAsText';
@@ -29,6 +30,8 @@ export const FREE_ROUTER_STEADY_MODEL = 'nvidia/nvidia/nemotron-3.5-super-vl-120
  * (25 Dec 2026), whatever its name says, while this alias read a test picture and called a tool about it.
  */
 export const FREE_ROUTER_PICTURE_MODEL = 'fr-vision';
+/** The gateway answers 400 to a request with more messages than this. */
+const MOST_MESSAGES = 500;
 const TEXT_ALIASES = new Set(['fr-code', 'fr-quality', 'fr-auto']);
 
 /**
@@ -180,6 +183,7 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       'top_p', 'stop', 'tools', 'tool_choice', 'parallel_tool_calls', 'response_format', 'reasoning_effort',
       'user', 'prompt_cache_key', 'store',
     ]);
-    return Object.fromEntries(Object.entries(body).filter(([key]) => allowed.has(key)));
+    const out = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.has(key)));
+    return Array.isArray(out.messages) ? { ...out, messages: foldOldMessages(out.messages, MOST_MESSAGES) } : out;
   }
 }

@@ -155,8 +155,10 @@ export async function closeGoalRun(sessionId: string, runId: string, signal: Abo
       record.status = 'stopped';
       record.note = 'You stopped the run.';
     } else {
-      record.status = failure ? 'failed' : 'waiting';
-      record.note = failure ?? 'The run ended before the goal was checked. Send a message to go on.';
+      // An error (a model that refused, a lost connection) ends the run, not the goal: as 'failed' it could not be picked up
+      // again, and the next message started an ordinary run instead (goal-long2, 26 Dec 2026, 100 minutes in).
+      record.status = 'waiting';
+      record.note = failure ? `The run stopped on an error: ${failure.replace(/[.\s]+$/, '')}. Send a message to go on.` : 'The run ended before the goal was checked. Send a message to go on.';
     }
   });
   if (goal && goal.runId === runId) await emitRuntime('goal.updated', goalView(goal));

@@ -111,6 +111,17 @@ describe('a run with a goal', () => {
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', checkCount: 0 });
   }, 20_000);
 
+  it('is picked up again by the next message after an error ended its run (goal-long2)', async () => {
+    mocked.mockRejectedValue(Object.assign(new Error('400 messages: Too big'), { status: 400 }));
+    await new AgentRuntime().run(request('build it', { goal: { condition: 'a.txt exists' } }), () => undefined).catch(() => undefined);
+    const stopped = await loadGoal('s-goal');
+    expect(stopped).toMatchObject({ status: 'waiting' });
+    expect(stopped!.note).toMatch(/stopped on an error: .*Too big.*Send a message to go on/);
+    script([write('a.txt', 'x'), done()], [verdict(true, 'a.txt was written')]);
+    await new AgentRuntime().run(request('go on'), () => undefined);
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', condition: 'a.txt exists' });
+  });
+
   it('records a stop by the person and a time-out differently', async () => {
     for (const [reason, status] of [[undefined, 'stopped'], [new DOMException('t', 'TimeoutError'), 'out_of_time']] as const) {
       script([], [], 'hang');
