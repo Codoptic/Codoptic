@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
-import { ownPort } from '@/lib/security/ownServer';
+import { ownPorts } from '@/lib/security/ownServer';
 import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
 
 /**
@@ -178,9 +178,9 @@ function stateDenials(home: string, stateFiles: string[]): string[] {
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
   // The per-launch token and the approval cookies live in a .codoptic-cache folder wherever the server runs.
   rules.push('(deny file-write* (regex #"/\\.codoptic-cache(/|$)"))');
-  // Codoptic itself: a page load there gives out the approval cookie (ownServer.ts). Other local ports stay open.
-  const port = ownPort();
-  if (port !== null) rules.push(`(deny network-outbound (remote ip "localhost:${port}"))`);
+  // Codoptic itself: a page load there gives out the approval cookie (ownServer.ts). Other local ports stay open. The port is
+  // denied at every address, because "localhost" let [::ffff:127.0.0.1] through (measured 26 Dec 2026).
+  for (const port of ownPorts()) rules.push(`(deny network-outbound (remote ip "*:${port}"))`);
   return rules;
 }
 
