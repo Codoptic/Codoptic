@@ -50,7 +50,13 @@ export async function startRemote(): Promise<void> {
     });
     server.listen(secrets.port ?? PHONE_GATEWAY_PORT, '127.0.0.1', () => resolve(true));
   });
-  if (!listening) return;
+  if (!listening) {
+    // The copy being replaced may still be closing. Giving up here left the owner's phone on a dead server (26 Dec 2026).
+    state.retry = setTimeout(() => void startRemote().catch(() => undefined), RETRY_MS[Math.min(state.tries++, RETRY_MS.length - 1)]);
+    state.retry.unref?.();
+    return;
+  }
+  leaveOnSignal();
   server.on('error', (error) => console.error('[phone]', error.message));
   state.server = server;
   state.problem = null;
@@ -58,6 +64,24 @@ export async function startRemote(): Promise<void> {
   openTunnel(secrets.tunnelToken);
   if (process.platform === 'darwin') state.awake = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => undefined);
 }
+
+/**
+ * Next.js waits for open requests before it exits, and a phone's live stream never ends by itself: the old server stayed for
+ * hours, holding the gateway's port. So the phones are let go first, and nothing may hold the exit for long.
+ */
+const leaveOnSignal = processShared('remote.leave', () => {
+  let set = false;
+  return () => {
+    if (set) return;
+    set = true;
+    for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]] as const) {
+      process.once(signal, () => {
+        void stopRemote();
+        setTimeout(() => process.exit(code), 8_000).unref();
+      });
+    }
+  };
+});
 
 function openTunnel(token: string): void {
   const command = cloudflared();
