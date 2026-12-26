@@ -21,11 +21,19 @@ interface Link {
   tabs: Map<number, Set<(message: Record<string, unknown>) => void>>;
 }
 
-const state = processShared('browserBridge', () => ({ server: null as net.Server | null, links: new Set<Link>(), updated: new Set<string>() }));
+const state = processShared('browserBridge', () => ({ server: null as net.Server | null, retry: undefined as NodeJS.Timeout | undefined, links: new Set<Link>(), updated: new Set<string>() }));
+
+/** A server that is closing down still answers for a moment, and one try would leave every browser unconnected until the next restart. */
+const TRY_AGAIN_MS = 2_000;
 
 export async function startBridge(currentVersion?: string, allowed: (browser: BrowserId) => boolean = () => true): Promise<boolean> {
   if (state.server) return true;
+  clearTimeout(state.retry);
   state.server = await listenPrivately(socketPath(), (socket) => accept(socket, allowed, currentVersion));
+  if (!state.server && process.platform !== 'win32') {
+    state.retry = setTimeout(() => void startBridge(currentVersion, allowed).catch((error: unknown) => console.error('[browsers] the browser link did not start', error)), TRY_AGAIN_MS);
+    state.retry.unref();
+  }
   return state.server !== null;
 }
 
@@ -103,6 +111,7 @@ export async function stopBridge(): Promise<void> {
   for (const link of state.links) link.rpc.socket.destroy();
   state.links.clear();
   state.updated.clear();
+  clearTimeout(state.retry);
   const server = state.server;
   state.server = null;
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,6 +65,17 @@ describe('the link to a browser', () => {
     await expect(waiting).rejects.toMatchObject({ code: 'gone' });
     expect(linkStatus('chrome').connected).toBe(false);
   });
+
+  it('starts once the server before it has let go of the file', async () => {
+    mkdirSync(path.dirname(socketPath()), { recursive: true });
+    const before = net.createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => before.listen(socketPath(), resolve));
+    expect(await startBridge()).toBe(false);
+    await new Promise<void>((resolve) => before.close(() => resolve()));
+    await vi.waitFor(() => expect(existsSync(socketPath())).toBe(true), { timeout: 6_000 });
+    await browser(() => ({ result: [] }));
+    await expect(extensionDriver('chrome')!.call('tabs')).resolves.toEqual([]);
+  }, 10_000);
 
   it('asks an older extension to load the new files, once', async () => {
     await startBridge('2.0.0');
