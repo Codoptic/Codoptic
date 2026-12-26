@@ -5,7 +5,7 @@ import {
   APPROVAL_COOKIE,
   checkApprovalAuthority,
   getApprovalNonce,
-  requiresApprovalAuthority,
+  requiresApprovalNonce,
 } from '@/lib/security/approvalAuthority';
 
 // Every API route is local-only, same-origin only (lib/security/requestGuard.ts) and needs the
@@ -36,8 +36,8 @@ export function proxy(req: NextRequest) {
         { status: 401 },
       );
     }
-    if (requiresApprovalAuthority(req.nextUrl.pathname)) {
-      // The API token alone cannot approve: a shell can read the token file (audit API-H1).
+    if (requiresApprovalNonce(req.method, req.nextUrl.pathname)) {
+      // The API token alone cannot change anything: a shell can read the token file (audit API-H1, F-08).
       const approval = checkApprovalAuthority({
         cookie: req.headers.get('cookie'),
         secFetchSite: req.headers.get('sec-fetch-site'),

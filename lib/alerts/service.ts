@@ -15,9 +15,9 @@ import { questionLabels, readClarificationAnswer } from '@/lib/code-space/clarif
 import { noteSent } from './sentLog';
 import { notifyMac, sendEmail, sendNtfy } from './channels';
 import { brief, mailMessage, ntfyMessage, questionMessage, type AlertMessage } from './message';
-import { NtfyReplies } from './ntfyReplies';
+import { NtfyReplies, type NtfyReply } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
-import { dropReplyCodes, openReplyCode, peekReplyCode, readAction, replyCandidates, restoreReplyCodes, soleReplyCode, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
+import { dropReplyCodes, openReplyCode, peekReplyCode, readAction, replyCandidates, restoreReplyCodes, sentBeforeOpened, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
 import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
@@ -325,23 +325,49 @@ export function phone(): NtfyReplies {
       const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
       return settings.ntfy.enabled && settings.ntfy.replies && secrets.ntfyReplyTopic ? { server: settings.ntfy.server, topic: secrets.ntfyReplyTopic, token: secrets.ntfyToken } : null;
     },
-    onReply: async ({ code: named, text }) => {
-      const code = named ?? soleReplyCode();
-      if (!code) return askWhich(text);
-      const target = peekReplyCode(code);
-      const answer = await applyReply({ code, text: heldWords(text) }).catch((error: unknown) => {
-        report(error);
-        return 'Your answer arrived but could not be applied. Open Codoptic to answer.';
-      });
-      // Empty: the next question is on its way, and that says it.
-      if (answer === '') return;
-      const run = target && target.kind !== 'test' ? await readRunRecord(target.runId, () => true) : null;
-      await tellPhone(answer ?? 'That was already answered, or its time ran out.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined, run ? `${run.projectName}: ${brief(run.title)}` : undefined);
-    },
+    onReply: answerFromPhone,
   }));
 }
 
+/**
+ * Applies a word from the phone. With its code it answers that request. Without one, only a single waiting request can take it,
+ * and never a review of changes; more than one open means the person has to name it. A word sent before its request was shown
+ * is a replay and does nothing.
+ */
+export async function answerFromPhone({ code: named, text, sentAt }: NtfyReply): Promise<void> {
+  const usable = (code: string) => {
+    const target = peekReplyCode(code);
+    return target !== null && !sentBeforeOpened(target, sentAt);
+  };
+  if (named) {
+    if (peekReplyCode(named) && !usable(named)) return;
+    return answerWithCode(named, text);
+  }
+  const all = replyCandidates();
+  const fresh = all.filter(usable);
+  // Nothing new is open, but something was: this word is stale, so it does nothing.
+  if (all.length && !fresh.length) return;
+  if (fresh.length !== 1) return askWhich(text, fresh.slice(0, 3));
+  const target = peekReplyCode(fresh[0]!);
+  if (target?.kind === 'review') return tellPhone('Nothing was changed. Name the code on the alert to keep or drop changes.');
+  return answerWithCode(fresh[0]!, text);
+}
+
+async function answerWithCode(code: string, text: string): Promise<void> {
+  const target = peekReplyCode(code);
+  const answer = await applyReply({ code, text: heldWords(text) }).catch((error: unknown) => {
+    report(error);
+    return 'Your answer arrived but could not be applied. Open Codoptic to answer.';
+  });
+  // Empty: the next question is on its way, and that says it.
+  if (answer === '') return;
+  const run = target && target.kind !== 'test' ? await readRunRecord(target.runId, () => true) : null;
+  await tellPhone(answer ?? 'That was already answered, or its time ran out.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined, run ? `${run.projectName}: ${brief(run.title)}` : undefined);
+}
+
 const HELD_MS = 60 * 60_000;
+/** Words kept while the person picks a conversation. The oldest goes first, so the list cannot grow without limit (F-15). */
+const MAX_HELD = 50;
 const HELD = /^WORDS-([0-9A-F]{8})$/;
 
 /** The words a button stands for, when it was offered by askWhich. */
@@ -351,11 +377,11 @@ function heldWords(text: string): string {
 }
 
 /** Words that could be meant for more than one conversation: the person picks, and nothing has to be written twice. */
-async function askWhich(text: string): Promise<void> {
-  const codes = replyCandidates().slice(0, 3);
+async function askWhich(text: string, codes: string[]): Promise<void> {
   if (!codes.length || !text.trim()) return tellPhone('Nothing is waiting for that answer.');
   const now = Date.now();
   for (const [id, words] of state.held) if (words.until < now) state.held.delete(id);
+  while (state.held.size >= MAX_HELD) state.held.delete(state.held.keys().next().value as string);
   const id = randomBytes(4).toString('hex').toUpperCase();
   state.held.set(id, { text, until: now + HELD_MS });
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);

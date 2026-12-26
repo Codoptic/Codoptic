@@ -105,6 +105,9 @@ function persistParked(now = Date.now()): void {
 /** Removes a parked call and records the change on disk. */
 function forgetParked(toolCallId: string): void {
   parked.delete(toolCallId);
+  // A decision that arrived before the wait began belongs to this call only. Once the call is gone, a later call with the
+  // same id must not inherit it (audit F-10).
+  early.delete(toolCallId);
   persistParked();
 }
 
@@ -165,6 +168,9 @@ export function takeParkedToolCall(toolCallId: string): ParkedToolCall | undefin
 export function getParkedToolCall(toolCallId: string): ParkedToolCall | undefined {
   return parked.get(toolCallId);
 }
+
+/** Whether a call is still waiting for its answer, parked or with a waiter. */
+export const isAwaitingAnswer = (toolCallId: string): boolean => parked.has(toolCallId) || waiters.has(toolCallId);
 
 export const listEveryParkedToolCall = (): ParkedToolCall[] => [...parked.values()];
 

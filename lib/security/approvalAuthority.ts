@@ -41,6 +41,16 @@ export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);
 }
 
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/**
+ * Every write under /api needs the approval nonce, not only the routes above. A route added later is covered by default, and
+ * the list above is no longer the only guard on what changes. The page holds the nonce, so no page action loses a power.
+ */
+export function requiresApprovalNonce(method: string, pathname: string): boolean {
+  return WRITE_METHODS.has(method.toUpperCase()) || requiresApprovalAuthority(pathname);
+}
+
 function readCookie(cookie: string | null | undefined, name: string): string {
   for (const part of (cookie ?? '').split(';')) {
     const eq = part.indexOf('=');
@@ -62,7 +72,7 @@ export interface ApprovalCheck {
 
 export function checkApprovalAuthority(input: ApprovalInput, expected = getApprovalNonce()): ApprovalCheck {
   if (input.secFetchSite?.trim().toLowerCase() !== 'same-origin') {
-    return { ok: false, reason: 'This decision must come from the Codoptic page in your browser.' };
+    return { ok: false, reason: 'This must come from the Codoptic page in your browser.' };
   }
   const presented = readCookie(input.cookie, APPROVAL_COOKIE);
   if (!presented || !safeEqual(presented, expected)) {
