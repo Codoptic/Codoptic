@@ -87,7 +87,11 @@ async function folderProblem(folder: string, entries: Array<{ name: string; isDi
   return null;
 }
 
-async function scanSkillRoot(baseDir: string, label: string, findings: string[]): Promise<ProjectSkillFile[]> {
+/**
+ * `own` is the person's folder. Their skills may bring references and scripts in folders of their own, as Claude's do; those
+ * are named to the agent, not loaded. A repository's skill stays one flat set of plain files.
+ */
+async function scanSkillRoot(baseDir: string, label: string, findings: string[], own = false): Promise<ProjectSkillFile[]> {
   const kind = await isRealDirectory(baseDir);
   if (kind === 'absent') return [];
   if (kind === 'other') {
@@ -114,7 +118,7 @@ async function scanSkillRoot(baseDir: string, label: string, findings: string[])
       findings.push(`${folderLabel}: has ${folderEntries.length} files; the limit is ${MAX_SKILL_FOLDER_ENTRIES}`);
       continue;
     }
-    const problem = await folderProblem(folder, folderEntries);
+    const problem = own ? null : await folderProblem(folder, folderEntries);
     if (problem) {
       findings.push(`${folderLabel}: ${problem}`);
       continue;
@@ -142,11 +146,14 @@ async function scanSkillRoot(baseDir: string, label: string, findings: string[])
       path: `${folderLabel}/SKILL.md`,
       content: read.text,
       description: indexDescription(parsed.description),
-      body: parsed.body,
+      body: own && folderEntries.some((item) => item.name !== 'SKILL.md' && !item.name.startsWith('.')) ? withFolder(parsed.body, folder) : parsed.body,
     });
   }
   return skills;
 }
+
+/** A skill's own files are read from where they are, so the agent is told where that is. */
+const withFolder = (body: string, folder: string) => `${body}\n\nThis skill's other files are in ${folder}. Paths in it are relative to that folder.`;
 
 /** The repository's skill files. Used both to build the trust hash and, once trusted, to load the skills. */
 export async function scanProjectSkills(projectRoot: string): Promise<SkillScan> {
@@ -171,7 +178,7 @@ export async function scanPendingSkills(projectRoot: string): Promise<SkillScan>
 
 export async function scanUserSkills(userRoot: string, label = '~/.codoptic/skills'): Promise<{ skills: DiskSkill[]; findings: string[] }> {
   const findings: string[] = [];
-  const files = await scanSkillRoot(userRoot, label, findings);
+  const files = await scanSkillRoot(userRoot, label, findings, true);
   return {
     skills: files.map((file) => ({ id: file.id, origin: 'user', description: file.description, body: file.body, path: file.path })),
     findings,
@@ -231,7 +238,7 @@ export async function resolveDiskSkills(options: {
     else if (builtin.has(file.name) || taken.has(file.name)) findings.push(`${file.name}: plugin skill is not used, as the name is taken`);
     else {
       taken.add(file.name);
-      kept.push({ id: file.name, origin: file.source, description: indexDescription(parsed.description), body: `${parsed.body}\n\nThis skill's other files are in ${path.dirname(file.path)}.`, path: file.path });
+      kept.push({ id: file.name, origin: file.source, description: indexDescription(parsed.description), body: withFolder(parsed.body, path.dirname(file.path)), path: file.path });
     }
   }
   return { skills: kept, findings };

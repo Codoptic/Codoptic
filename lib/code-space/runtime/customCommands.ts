@@ -271,7 +271,8 @@ export async function expandSlashCommands(text: string, options: CommandOptions)
   const { commands } = await resolveCommands(options);
   const skills = callableSkills(options, new Set(commands.map((command) => command.name)));
   const known = (name: string) => commands.some((command) => command.name === name) || skills.some((skill) => skill.id === name);
-  let rest = text.trim();
+  // Claude writes a pack's skill as /pack:skill; here it is /pack-skill, and both are understood.
+  let rest = text.trim().replace(/(^|\s)\/([a-z][a-z0-9-]*):([a-z][a-z0-9-]*)(?=\s|$|[.,;!?])/g, (all, before: string, pack: string, skill: string) => (known(`${pack}-${skill}`) ? `${before}/${pack}-${skill}` : all));
   const stacked: string[] = [];
   for (let match = STACKED.exec(rest); match && known(match[1]!) && stacked.length < MAX_COMMANDS_PER_MESSAGE; match = STACKED.exec(rest)) {
     if (!stacked.includes(match[1]!)) stacked.push(match[1]!);

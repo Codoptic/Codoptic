@@ -40,7 +40,7 @@ describe('filterCommands', () => {
   });
 
   it('returns every command for an empty query, up to the cap', () => {
-    const many = Array.from({ length: 60 }, (_, index) => command(`cmd-${index}`));
+    const many = Array.from({ length: MAX_PICKER_OPTIONS + 20 }, (_, index) => command(`cmd-${index}`));
     const result = filterCommands(many, '');
     expect(result).toHaveLength(MAX_PICKER_OPTIONS);
     expect(result[0]?.name).toBe('cmd-0');

@@ -66,7 +66,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
         {messages.length ? (
           <>
             <p className="text-ink-400">Waiting. The agent reads these after its current step.</p>
-            <ul>
+            <ul className="max-h-[18dvh] overflow-y-auto">
               {messages.map((message) => (
                 <li key={message.id} className="flex items-start gap-1 border-b border-ink-700 py-1 last:border-0">
                   {editing?.id === message.id ? (

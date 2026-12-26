@@ -430,6 +430,9 @@ export function structuredCompactSummary(input: {
 /** Longest slice of the seed brief that survives a summary compaction. */
 const SEED_BRIEF_CHARS = 10_000;
 
+/** A conversation with fewer messages than this is left as it is. */
+export const SHORTEST_COMPACTED = 8;
+
 /**
  * Compact a thread. Root Cause vs Logic (H13): the kept tail was `slice(-6)`, which could begin
  * with a tool message whose assistant tool_calls had been cut; OpenAI and Anthropic reject that
@@ -442,7 +445,7 @@ export function applyLayeredCompact(
   opaque?: string,
   opts: { keepTail?: number; seedPrefix?: string } = {},
 ): CompactResult {
-  if (messages.length < 8) return { messages, layer: 'none', flushed: false };
+  if (messages.length < SHORTEST_COMPACTED) return { messages, layer: 'none', flushed: false };
   const wiped = wipeOldToolResults(messages);
   if (!summary && !opaque) return { messages: wiped, layer: 'wipe', flushed: true };
   let start = Math.max(1, wiped.length - (opts.keepTail ?? 6));

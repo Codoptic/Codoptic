@@ -27,6 +27,8 @@ interface SideQuestionPanelProps {
   runId: string;
   sessionId: string;
   projectRoot: string;
+  /** A question typed as /btw. A new `at` asks it; with no words it only opens the box. */
+  asked?: { text: string; at: number } | null;
 }
 
 /**
@@ -34,7 +36,7 @@ interface SideQuestionPanelProps {
  * be sent to the run as a note (the same queue the steer box uses). Closing the panel or leaving the page stops any answer
  * still arriving.
  */
-export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestionPanelProps) {
+export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null }: SideQuestionPanelProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [items, setItems] = useState<SideItem[]>([]);
@@ -129,6 +131,20 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestio
     }
   };
 
+  const section = useRef<HTMLElement>(null);
+  const lastAsked = useRef(0);
+  useEffect(() => {
+    if (!asked || asked.at === lastAsked.current) return;
+    lastAsked.current = asked.at;
+    setOpen(true);
+    if (asked.text) void ask(asked.text.slice(0, 1_000));
+    requestAnimationFrame(() => {
+      section.current?.scrollIntoView({ block: 'end' });
+      if (!asked.text) box.current?.focus();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new question asks again
+  }, [asked]);
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = draft.trim();
@@ -157,7 +173,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestio
   };
 
   return (
-    <section aria-label="Side questions about this run" className="text-[13px] leading-5">
+    <section ref={section} aria-label="Side questions about this run" className="text-[13px] leading-5">
       <div className="-ml-1 flex items-center">
         <button type="button" title="Ask on the side (⌘;)" aria-keyshortcuts="Meta+; Control+;" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="ui-row flex min-h-8 items-center gap-2 rounded-md px-1 text-ink-400 hover:text-ink-100">
           <MessageCircleQuestion size={16} aria-hidden className="text-accent" />

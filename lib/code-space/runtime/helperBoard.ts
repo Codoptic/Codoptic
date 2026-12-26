@@ -93,15 +93,15 @@ export function frameSubagentResult(result: SubagentResult): ToolExecutionResult
   };
 }
 
-/** Records one helper's start and end from the run's events, for a run that is no longer live. */
-export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payload: unknown; createdAt?: number }>): Array<HelperView & { report?: string }> {
+/** Records one helper's start and end from the run's events, for a run that is no longer live. `all` counts those the main agent waited for too. */
+export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payload: unknown; createdAt?: number }>, all = false): Array<HelperView & { report?: string }> {
   const started = new Map<string, { role: string; task: string; files?: string[]; timeoutSeconds?: number; createdAt?: number }>();
   const ended = new Map<string, { state: HelperState; summary: string; createdAt?: number }>();
   for (const event of events) {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     const id = typeof payload.helperId === 'string' ? payload.helperId : '';
     if (!id || typeof payload.role !== 'string') continue;
-    if (event.type === 'subagent.started' && payload.background === true) {
+    if (event.type === 'subagent.started' && (all || payload.background === true)) {
       started.set(id, {
         role: payload.role,
         task: typeof payload.task === 'string' ? payload.task : '',

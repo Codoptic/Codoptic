@@ -1,7 +1,7 @@
 import type { SlashCommand } from './commandRequests';
 
 /** The most options the picker holds. It scrolls. */
-export const MAX_PICKER_OPTIONS = 40;
+export const MAX_PICKER_OPTIONS = 200;
 
 /**
  * The command name being typed before the caret, or null when there is none. A name starts with `/` at the start of the
@@ -9,7 +9,7 @@ export const MAX_PICKER_OPTIONS = 40;
  * stand before it: there it runs, further on it is named for the agent to judge.
  */
 export function slashToken(beforeCaret: string): { query: string; leading: boolean } | null {
-  const match = /(?:^|\s)\/([A-Za-z0-9-]*)$/.exec(beforeCaret);
+  const match = /(?:^|\s)\/([A-Za-z0-9:-]*)$/.exec(beforeCaret);
   if (!match) return null;
   const before = beforeCaret.slice(0, beforeCaret.length - match[1]!.length - 1);
   return { query: match[1]!, leading: /^\s*(?:\/[a-z][a-z0-9-]*\s+)*$/.test(before) };
@@ -17,8 +17,9 @@ export function slashToken(beforeCaret: string): { query: string; leading: boole
 
 /** Commands whose name starts with the query, then, at the start of a message, those containing it. */
 export function filterCommands(commands: readonly SlashCommand[], query: string, leading = true): SlashCommand[] {
-  const needle = query.toLowerCase();
-  const prefix = commands.filter((command) => command.name.toLowerCase().startsWith(needle));
+  // A pack's skill is typed /pack:skill in Claude.
+  const needle = query.toLowerCase().replace(':', '-');
+  const prefix = commands.filter((command) => [command.name, ...(needle ? (command.aliases ?? []) : [])].some((name) => name.toLowerCase().startsWith(needle)));
   const inside = leading ? commands.filter((command) => !prefix.includes(command) && command.name.toLowerCase().includes(needle)) : [];
   return [...prefix, ...inside].slice(0, MAX_PICKER_OPTIONS);
 }

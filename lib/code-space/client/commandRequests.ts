@@ -7,7 +7,10 @@ export interface SlashCommand {
   name: string;
   description: string;
   argumentHint?: string;
-  origin: 'project' | 'user' | 'skill';
+  /** `app` is a command of the app itself (appCommands.ts); the server never sends one. */
+  origin: 'app' | 'project' | 'user' | 'skill';
+  /** Other names it answers to. */
+  aliases?: string[];
 }
 
 export type FetchCommandsOutcome =

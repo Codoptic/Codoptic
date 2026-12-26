@@ -1,0 +1,74 @@
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TaskRow } from '@/lib/code-space/runtime/taskBoard';
+import { clock, TasksPane } from '../TasksPane';
+import type { Tasks } from '../useTasks';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+let root: Root | null = null;
+let container: HTMLDivElement;
+afterEach(() => {
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+});
+
+const row = (over: Partial<TaskRow>): TaskRow => ({ id: 'command:1', kind: 'command', title: 'npm run dev', state: 'running', startedAt: Date.now() - 65_000, canStop: true, ...over });
+const board = (over: Partial<Tasks>): Tasks => ({ running: [], finished: [], error: null, refresh: async () => {}, read: async () => ({ text: 'ready on 3000' }), stop: vi.fn(async () => {}), message: vi.fn(async () => 'Sent.'), ...over });
+
+async function show(tasks: Tasks, onOpenConversation = vi.fn()) {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<TasksPane tasks={tasks} onOpenConversation={onOpenConversation} />));
+}
+const button = (text: string) => Array.from(document.querySelectorAll('button')).find((node) => (node.getAttribute('aria-label') ?? node.textContent ?? '').includes(text))!;
+const press = (text: string) => act(async () => button(text).click());
+
+describe('TasksPane', () => {
+  it('says how to start one when there is nothing', async () => {
+    await show(board({}));
+    expect(container.textContent).toContain('/subtask');
+  });
+
+  it('counts what runs, opens a command on its output and stops that one', async () => {
+    const tasks = board({ running: [row({})], finished: [row({ id: 'command:2', title: 'npm test', state: 'failed', note: 'Exit code 1', endedAt: Date.now(), canStop: false })] });
+    await show(tasks);
+    expect(container.textContent).toContain('Running 1');
+    expect(container.textContent).toContain('Finished 1');
+    expect(container.textContent).toContain('Failed · Exit code 1');
+    await press('npm run dev');
+    expect(container.textContent).toContain('ready on 3000');
+    await press('Stop: npm run dev');
+    expect(tasks.stop).toHaveBeenCalledWith('command:1');
+  });
+
+  it('asks before it stops them all', async () => {
+    const tasks = board({ running: [row({}), row({ id: 'command:3', title: 'sleep 9' })] });
+    await show(tasks);
+    await press('Stop all');
+    expect(tasks.stop).not.toHaveBeenCalled();
+    await press('Stop them');
+    expect(tasks.stop).toHaveBeenCalledWith();
+  });
+
+  it('shows what a helper said and did, and links a run to its conversation', async () => {
+    const open = vi.fn();
+    await show(board({
+      running: [row({ id: 'helper:1', kind: 'helper', title: 'Check links' }), row({ id: 'run:1', kind: 'run', title: 'Docs', sessionId: 's9' })],
+      read: async (id) => (id === 'helper:1' ? { text: 'Check links', steps: [{ kind: 'said', text: 'Reading the README.' }, { kind: 'did', text: 'read_file README.md', detail: 'hello' }] } : { text: 'Working' }),
+    }), open);
+    await press('Check links');
+    expect(container.textContent).toContain('Reading the README.');
+    expect(container.textContent).toContain('read_file README.md');
+    await press('Docs');
+    await press('Open its conversation');
+    expect(open).toHaveBeenCalledWith('s9');
+  });
+
+  it('writes times short', () => {
+    expect([clock(4_000), clock(65_000), clock(3_720_000)]).toEqual(['4s', '1m 5s', '1h 2m']);
+  });
+});

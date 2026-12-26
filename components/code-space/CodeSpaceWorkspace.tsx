@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
@@ -66,6 +67,8 @@ import { SessionSidebar } from './SessionSidebar';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
 import { DetailsPane } from './DetailsPane';
+import { TasksPane } from './TasksPane';
+import { useTasks } from './useTasks';
 import { WorkPanel, type WorkTab } from './WorkPanel';
 import { Button, IconButton } from '@/components/ui';
 import { X } from 'lucide-react';
@@ -83,6 +86,7 @@ function useViewportWidth(): number {
 }
 
 export function CodeSpaceWorkspace() {
+  const router = useRouter();
   const setMode = useDiagramStore((s) => s.setMode);
   const theme = useDiagramStore((s) => s.theme);
   const provider = useDiagramStore((s) => s.provider);
@@ -705,6 +709,7 @@ export function CodeSpaceWorkspace() {
     if (seenId) patchSession(seenId, (current) => ((current.seenAt ?? 0) >= current.updatedAt ? current : { ...current, seenAt: Date.now() }));
   }, [seenId, seenUpdate, patchSession]);
 
+  const tasks = useTasks(activeSession?.id, activeSession?.runCursor?.runId, agentRunning);
   const showLeft = leftVisible && !drawer;
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
   const showConversation = !rightVisible || (!narrow && !workExpanded);
@@ -878,6 +883,11 @@ export function CodeSpaceWorkspace() {
           onShowSessions={showLeft ? undefined : toggleSessions}
           onShowWork={rightVisible ? undefined : () => setRightVisible(true)}
           onShowChanges={() => showWork('changes')}
+          onShowTasks={() => showWork('tasks')}
+          onShowDetails={() => showWork('details')}
+          onNewSession={() => newConversation()}
+          onNavigate={(path) => router.push(path)}
+          taskCount={{ running: tasks.running.length, all: tasks.running.length + tasks.finished.length }}
           changeCount={changeCount}
           onOpenPlanFile={editor.openPlanFile}
           onOpenKnowledgeGraph={() => setKnowledgeGraphModalOpen(true)}
@@ -915,6 +925,7 @@ export function CodeSpaceWorkspace() {
           tab={workTab}
           onTab={setWorkTab}
           changeCount={changeCount}
+          taskCount={tasks.running.length}
           expanded={workExpanded}
           fullScreen={narrow}
           onExpand={() => setWorkExpanded(!workExpanded)}
@@ -924,6 +935,18 @@ export function CodeSpaceWorkspace() {
           }}
           hasOpenFile={Boolean(activeTab)}
           openedCount={openedCount}
+          tasks={
+            <TasksPane
+              key={activeSession?.id ?? 'none'}
+              tasks={tasks}
+              onOpenConversation={(sessionId) => {
+                const known = sessions.find((session) => session.id === sessionId);
+                const elsewhere = conversationStates.find((state) => state.sessionId === sessionId);
+                if (known) openConversation(known);
+                else if (elsewhere) void openFromElsewhere(elsewhere);
+              }}
+            />
+          }
           details={
             <DetailsPane
               project={activeProject}

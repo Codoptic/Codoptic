@@ -1,9 +1,10 @@
 /**
  * SKILL.md parsing for skills loaded from disk (skills.md audit, R6 and group A).
  *
- * This is a deliberately small YAML subset, not a YAML parser. It accepts single-line `key: value` pairs, quoted
- * strings without escapes, and ignores unknown keys. It refuses anchors, aliases, tags, duplicate keys, indented
- * continuation lines and flow collections anywhere but `allowed-tools`, which is recorded and never grants anything.
+ * This is a deliberately small YAML subset, not a YAML parser. It accepts `key: value` pairs, quoted strings, and a
+ * description that runs over several indented lines (folded into one). What is indented under any other key is ignored
+ * with that key. It refuses anchors, aliases, tags, duplicate keys, and flow collections anywhere but `allowed-tools`,
+ * which is recorded and never grants anything.
  */
 
 export const SKILL_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
@@ -37,8 +38,12 @@ function unquote(value: string): string | null {
   const quote = value[0];
   if ((quote !== '"' && quote !== "'") || value.length < 2 || value[value.length - 1] !== quote) return value;
   const inner = value.slice(1, -1);
-  if (inner.includes('\\') || inner.includes(quote)) return null;
-  return inner;
+  if (quote === "'") return /(?<!')'(?:'')*(?!')/.test(inner) ? null : inner.replace(/''/g, "'");
+  try {
+    return String(JSON.parse(value));
+  } catch {
+    return null;
+  }
 }
 
 export function parseSkillDocument(text: string): ParsedSkill {
@@ -55,14 +60,26 @@ export function parseSkillDocument(text: string): ParsedSkill {
 
   const values = new Map<string, string>();
   const ignoredKeys: string[] = [];
-  for (const line of frontLines) {
+  for (let index = 0; index < frontLines.length; index += 1) {
+    const line = frontLines[index]!;
     if (line.trim() === '' || line.startsWith('#')) continue;
-    if (/^\s/.test(line)) return fail('indented continuation lines are not supported in frontmatter');
+    if (/^\s/.test(line)) return fail('an indented line belongs to no key');
     const match = /^([a-z][a-z-]*):(?:\s+(.*))?$/.exec(line);
     if (!match) return fail(`unsupported frontmatter line: ${line.slice(0, 40)}`);
     const key = match[1] ?? '';
     if (values.has(key)) return fail(`duplicate frontmatter key: ${key}`);
-    const raw = (match[2] ?? '').trim();
+    let raw = (match[2] ?? '').trim();
+    const under: string[] = [];
+    while (index + 1 < frontLines.length && (/^\s+\S/.test(frontLines[index + 1]!) || (under.length && frontLines[index + 1]!.trim() === ''))) under.push(frontLines[(index += 1)]!.trim());
+    if (under.length) {
+      if (key === 'name') return fail('the name must be on one line');
+      if (key === 'description') raw = [/^[>|][+-]?$/.test(raw) ? '' : raw, ...under].filter(Boolean).join(' ');
+      else {
+        ignoredKeys.push(key);
+        values.set(key, '');
+        continue;
+      }
+    }
     if (/^[&*!]/.test(raw)) return fail(`anchors, aliases and tags are not allowed (${key})`);
     if (raw.startsWith('[') || raw.startsWith('{')) {
       if (key === 'allowed-tools') {

@@ -4,7 +4,7 @@ import { readableAnswers } from '@/lib/code-space/clarificationAnswers';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Layers, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -19,7 +19,8 @@ import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
-import { HelpersPanel } from './HelpersPanel';
+import { compactConversation, HelpDialog, SkillsDialog, UsageDialog } from './CommandDialogs';
+import { APP_COMMANDS, INIT_REQUEST, parseAppCommand, subtaskRequest, type AppCommandName } from '@/lib/code-space/client/appCommands';
 import { RequirementChecklist } from './RequirementChecklist';
 import { Elapsed, RunHeader } from './RunHeader';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -70,9 +71,10 @@ import { BranchBanner } from './BranchBanner';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
-const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'skill' };
+const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
 
-const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR]', origin: 'skill' };
+const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR]', origin: 'app' };
+const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, ...APP_COMMANDS];
 
 export type RuntimeScaleProfile = 'standard' | 'deep' | 'massive' | 'full_access_local';
 
@@ -113,6 +115,12 @@ interface AgentPanelProps {
   onShowSessions?: () => void;
   onShowWork?: () => void;
   onShowChanges?: () => void;
+  onShowTasks?: () => void;
+  onShowDetails?: () => void;
+  onNewSession?: () => void;
+  onNavigate?: (path: string) => void;
+  /** Background tasks of this conversation: working now, and all that are listed. */
+  taskCount?: { running: number; all: number };
   changeCount?: number;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
   /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
@@ -449,6 +457,11 @@ export function AgentPanel({
   onShowSessions,
   onShowWork,
   onShowChanges,
+  onShowTasks,
+  onShowDetails,
+  onNewSession,
+  onNavigate,
+  taskCount = { running: 0, all: 0 },
   changeCount = 0,
   onSubmitPrompt,
   onSteer,
@@ -497,6 +510,8 @@ export function AgentPanel({
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
+  const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | null>(null);
+  const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
   const [slash, setSlash] = useState<{ query: string; leading: boolean } | null>(null);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -507,9 +522,10 @@ export function AgentPanel({
   const messageBox = useRef<MessageBox>(null);
   const voice = useVoiceInput(useCallback((text: string) => messageBox.current?.insertText(text), []));
   const slashRootRequested = useRef<string | null>(null);
-  const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : [];
+  const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : BUILT_IN;
   // Shown once the list has loaded: with matches, or (for a bare "/") to say there are none and why.
-  const slashLoaded = slashCatalog !== null && slashCatalog.rootPath === projectRootPath;
+  // Without a project there is nothing more to wait for: the app's own commands are all there are.
+  const slashLoaded = !projectRootPath || slashCatalog?.rootPath === projectRootPath;
   // Palette: each slash command the picker offers can be used from the palette too (it fills the prompt, as the picker does).
   useRegisterPaletteCommands(() =>
     slashCommands.map((command) => ({
@@ -535,7 +551,7 @@ export function AgentPanel({
   const alone = !/\s/.test(prompt.trim());
   const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
   const offeredCommands = useMemo(
-    () => slashCommands.filter((command) => (command === REVIEW_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : true)),
+    () => slashCommands.filter((command) => (command === REVIEW_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
     [slash?.leading, alone, goalTaken, slashCommands],
   );
   const showSlashPicker = slash !== null && !slashDismissed && slashLoaded && (filterCommands(offeredCommands, slash.query, slash.leading).length > 0 || (slash.query === '' && slash.leading));
@@ -543,14 +559,21 @@ export function AgentPanel({
 
   const hasSlash = slash !== null || prompt.includes('/');
   // Load the project's commands once per root, the first time a slash is typed.
-  useEffect(() => {
-    if (!projectRootPath || !hasSlash) return;
-    if (slashRootRequested.current === projectRootPath) return;
+  const loadCommands = useCallback(() => {
+    if (!projectRootPath) return;
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
-      if (outcome.ok) setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, ...outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name)] });
+      // The app's own commands work also when the project's could not be read.
+      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name) : [];
+      const taken = new Set(theirs.filter((command) => command.origin !== 'skill').map((command) => command.name));
+      const own = APP_COMMANDS.filter((command) => !taken.has(command.name));
+      const names = new Set<string>(own.map((command) => command.name));
+      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
     });
-  }, [hasSlash, projectRootPath]);
+  }, [projectRootPath]);
+  useEffect(() => {
+    if (hasSlash && slashRootRequested.current !== projectRootPath) loadCommands();
+  }, [hasSlash, projectRootPath, loadCommands]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const offline = useOffline();
   const [steerError, setSteerError] = useState<string | null>(null);
@@ -697,10 +720,100 @@ export function AgentPanel({
     send(prompt, promptMentions);
   };
 
+  /** Does what an app command says. Nothing of it reaches the agent, except the three that are requests in short form. */
+  const runAppCommand = (name: AppCommandName, rest: string) => {
+    const say = (text: string) => setReviewNotice({ text });
+    const conversation = session && projectRootPath ? { sessionId: session.id, projectRoot: projectRootPath, runId: session.runCursor?.runId } : null;
+    const request = (text: string) => (isRunning && onSteer ? sendSteer(text, []) : onSubmitPrompt(text, []));
+    setPrompt('');
+    setPromptMentions([]);
+    setSlash(null);
+    setReviewNotice(null);
+    switch (name) {
+      case 'btw':
+        if (!session?.runCursor?.runId || !projectRootPath) return say('There is nothing to ask about yet. Send a message first.');
+        return setSideAsked({ text: rest, at: Date.now() });
+      case 'tasks':
+      case 'agents':
+        return onShowTasks?.();
+      case 'subtask':
+        if (!rest) return say('Say what the helper should do: /subtask check that every link in the README works');
+        onShowTasks?.();
+        return request(subtaskRequest(rest));
+      case 'compact':
+        if (!conversation) return say('There is nothing to shorten yet.');
+        say('Shortening the conversation…');
+        void compactConversation(conversation, rest).then(say, (error: Error) => say(error.message));
+        return;
+      case 'context':
+      case 'usage':
+        return setCommandDialog('usage');
+      case 'help':
+      case 'skills':
+        // Skills may have been added or removed since the list was read.
+        loadCommands();
+        return setCommandDialog(name);
+      case 'clear':
+        return onNewSession?.();
+      case 'resume':
+        return onShowSessions ? onShowSessions() : say('Your conversations are in the list on the left.');
+      case 'rename':
+        return session ? onRenameSession(session) : say('There is no conversation to name yet.');
+      case 'branch': {
+        const from = session && [...session.messages].reverse().find((message) => planBranch(session, message.id).ok);
+        return from && onBranchFromMessage ? onBranchFromMessage(from.id) : say('There is no finished reply to branch from yet.');
+      }
+      case 'rewind':
+        if (isRunning) return say('Stop the agent first, then go back.');
+        return session?.messages.some((message) => message.role === 'user') ? setCommandDialog('rewind') : say('There is no message to go back to yet.');
+      case 'export':
+        return session?.messages.length ? downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(session.title), 'text/markdown;charset=utf-8') : say('There is nothing to save yet.');
+      case 'copy': {
+        const last = [...(session?.messages ?? [])].reverse().find((message) => message.role === 'assistant' && message.content.trim());
+        if (!last) return say('There is no answer to copy yet.');
+        void navigator.clipboard.writeText(renderMessageText(last)).then(() => say('Copied the last answer.'), () => say('The browser did not allow copying.'));
+        return;
+      }
+      case 'diff':
+        return onShowChanges?.();
+      case 'plan':
+        if (isRunning) return say('The mode can be changed once the agent has finished.');
+        onAgentModeChange('plan');
+        return rest ? onSubmitPrompt(rest, [], { modeOverride: 'plan' }) : say('Plan mode is on. Say what to plan.');
+      case 'init':
+        return projectRootPath ? request(INIT_REQUEST) : say('Open a project first.');
+      case 'memory':
+        return onShowDetails?.();
+      case 'model':
+        return onOpenModelConfig();
+      case 'effort': {
+        const level = ({ quick: 'standard', deep: 'deep', large: 'massive' } as const)[rest.toLowerCase() as 'quick' | 'deep' | 'large'];
+        if (!level) return say('Choose one: /effort quick, /effort deep or /effort large.');
+        if (isRunning) return say('Effort can be changed once the agent has finished.');
+        onScaleProfileChange(level);
+        return say(`Effort is now ${rest.toLowerCase()}.`);
+      }
+      case 'permissions':
+        return projectRootPath ? setRulesOpen(true) : say('Open a project first.');
+      case 'mcp':
+        return projectRootPath ? setToolServersOpen(true) : say('Open a project first.');
+      case 'schedule':
+        return onNavigate?.('/runs');
+      case 'config':
+        return onNavigate?.('/settings');
+      case 'stop':
+        return isRunning ? askStop() : say('The agent is not working.');
+    }
+  };
+  /** A name the project or the person gave a command of their own keeps its meaning. */
+  const ownCommandNames = slashCommands.filter((command) => command.origin === 'project' || command.origin === 'user').map((command) => command.name);
+
   /** The one way out of the message box, for Enter and for the button. */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
     if (!value) return;
+    const app = parseAppCommand(value, ownCommandNames);
+    if (app) return runAppCommand(app.name, app.rest);
     const review = parseReviewCommand(value);
     if (review && projectRootPath) {
       void runReview(review, projectRootPath);
@@ -941,6 +1054,7 @@ export function AgentPanel({
             { id: 'model', label: 'Model and instructions', hint: shortModelName(providerSummary.slice(providerSummary.indexOf('/') + 1)), icon: Cpu, tone: 'go', onSelect: onOpenModelConfig },
             ...(projectRootPath ? [{ id: 'rules', label: 'Permission rules', hint: 'What the agent may do without asking', icon: ShieldCheck, tone: 'good' as const, onSelect: () => setRulesOpen(true) }] : []),
             ...(projectRootPath ? [{ id: 'tool-servers', label: 'Tool servers', hint: 'Sign in, and see what each server offers', icon: Plug, tone: 'go' as const, onSelect: () => setToolServersOpen(true) }] : []),
+            ...(projectRootPath ? [{ id: 'skills', label: 'Skills', hint: 'What the agent has, and what Claude has to add', icon: BookOpen, tone: 'good' as const, onSelect: () => { loadCommands(); setCommandDialog('skills'); } }] : []),
             ...(visibleKnowledgeGraph && onOpenKnowledgeGraph ? [{ id: 'graph', label: 'Knowledge graph', hint: `${visibleKnowledgeGraph.nodeCount} files, ${visibleKnowledgeGraph.edgeCount} links`, icon: Share2, onSelect: onOpenKnowledgeGraph }] : []),
             { id: 'diagram', label: 'Draw this project as a diagram', icon: Workflow, disabled: !canGenerateDiagram || isRunning, onSelect: onGenerateDiagram },
             ...(session ? [{ id: 'rename', label: 'Rename conversation', icon: Pencil, tone: 'change' as const, separated: true, onSelect: () => onRenameSession(session) }] : []),
@@ -948,6 +1062,12 @@ export function AgentPanel({
           ]}
           trigger={(menu) => <IconButton {...menu} icon={Ellipsis} label="More" side="bottom" />}
         />
+        {onShowTasks && taskCount.all > 0 && (
+          <span className="relative">
+            <IconButton icon={Layers} label={taskCount.running ? `Background tasks. ${taskCount.running} working` : `Background tasks. ${taskCount.all} finished`} tip={taskCount.running ? `${taskCount.running} working in the background` : 'Background tasks'} tone={taskCount.running ? 'change' : 'plain'} side="bottom" onClick={onShowTasks} />
+            {taskCount.running > 0 && <span aria-hidden className="pointer-events-none absolute right-0 top-0 min-w-[18px] rounded-full bg-accent-warm px-1 text-center text-[13px] font-semibold leading-[18px] tabular-nums text-on-accent">{taskCount.running}</span>}
+          </span>
+        )}
         {onShowWork && (
           <span className="relative">
             <IconButton icon={PanelRightOpen} label={changeCount ? `Show changes, files and terminal. ${changeCount} changed` : 'Show changes, files and terminal'} shortcut="⌘I" tone={changeCount ? 'change' : 'plain'} side="bottom" onClick={onShowWork} />
@@ -958,7 +1078,6 @@ export function AgentPanel({
 
       {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} /> : null}
       <RequirementChecklist contract={session?.coverageLedger} />
-      {session?.runCursor?.runId ? <HelpersPanel key={session.runCursor.runId} runId={session.runCursor.runId} revision={session.runFeed?.length ?? 0} /> : null}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={chatRef} onScroll={noteScroll} className="min-h-0 flex-1 overflow-y-auto">
@@ -999,7 +1118,7 @@ export function AgentPanel({
               ) : null}
               </PlanLink>
               {session?.runCursor?.runId && session.id && projectRootPath ? (
-                <SideQuestionPanel runId={session.runCursor.runId} sessionId={session.id} projectRoot={projectRootPath} />
+                <SideQuestionPanel runId={session.runCursor.runId} sessionId={session.id} projectRoot={projectRootPath} asked={sideAsked} />
               ) : null}
               {isRunning && (
                 <div className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">
@@ -1102,13 +1221,19 @@ export function AgentPanel({
             commands={offeredCommands}
             query={slash.query}
             leading={slash.leading}
-            onPick={(name) => messageBox.current?.insertCommand(name)}
+            onPick={(name) => {
+              // One that needs nothing more is done at once; one that takes words waits for them.
+              const picked = offeredCommands.find((command) => command.name === name);
+              const ready = !picked?.argumentHint || (picked.argumentHint.startsWith('[') && slash?.query === name);
+              if (picked?.origin === 'app' && ready && parseAppCommand(`/${name}`)) runAppCommand(name as AppCommandName, '');
+              else messageBox.current?.insertCommand(name);
+            }}
             onDismiss={() => setSlashDismissed(true)}
           />
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
@@ -1151,6 +1276,28 @@ export function AgentPanel({
         onConfirm={() => {
           setStopAsked(false);
           onCancelRun();
+        }}
+      />
+      {commandDialog === 'usage' && (
+        <UsageDialog
+          conversation={session && projectRootPath ? { sessionId: session.id, projectRoot: projectRootPath, runId: session.runCursor?.runId } : null}
+          run={session?.runInfo}
+          onCompact={() => { setCommandDialog(null); runAppCommand('compact', ''); }}
+          onClose={() => setCommandDialog(null)}
+        />
+      )}
+      {commandDialog === 'help' && <HelpDialog commands={slashCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'skills' && <SkillsDialog skills={slashCommands.filter((command) => command.origin === 'skill')} onChanged={loadCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
+      <ConfirmDialog
+        open={commandDialog === 'rewind'}
+        title="Go back to your last message?"
+        message="It returns to the message box to edit. What the agent said after it is dropped, and the files it changed go back to how they were."
+        confirmLabel="Go back"
+        onCancel={() => setCommandDialog(null)}
+        onConfirm={() => {
+          setCommandDialog(null);
+          const last = [...(session?.messages ?? [])].reverse().find((message) => message.role === 'user');
+          if (last) onEditPrompt(last.id);
         }}
       />
       {rulesOpen && projectRootPath && (

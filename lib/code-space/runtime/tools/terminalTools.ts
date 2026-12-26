@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { isRecognisedCheckCommand } from '../checkCommands';
-import { waitForJob, backgroundJobsOfRun, jobControllers, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
+import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { createFileCheckpoint } from '../checkpointManager';
@@ -234,13 +234,26 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
   };
 }
 
+/** `serve &` as `serve`. An `&&`, an escaped `\&` and an `&` inside the line stay. */
+export const withoutTrailingAmpersand = (line: string): string => line.replace(/(?<![&\\|>])\s*&$/, '');
+
+/**
+ * Whether a foreground line starts a process and leaves it behind: `serve > log & echo $!`. Nothing lists or stops such a process,
+ * and the person was asked to approve it. A line that also waits for it or ends it (`serve & sleep 2; curl …; kill $!`) is fine.
+ */
+export const leavesProcessBehind = (line: string): boolean => /(?<![&>|\\])&[ \t]*(?:$|\n|disown\b|echo\b[^\n]*\$!)/.test(line) && !/\b(?:kill|wait)\b/.test(line);
+
 export async function runCommand(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const raw = str(call.input.command).trim();
+  const background = call.input.background === true || call.input.run_in_background === true;
+  // A shell's own `&` at the end of a background command would end the job at once and leave the process running where nothing
+  // can see or stop it.
+  const raw = background ? withoutTrailingAmpersand(str(call.input.command).trim()) : str(call.input.command).trim();
   if (!raw) return { content: 'run_command requires "command" (a shell command line, e.g. "npm test 2>&1").', isError: true, recoverable: true };
+  if (!background && leavesProcessBehind(raw)) return { content: 'Not run: the & leaves a process behind that nothing lists or stops. Run the command itself with background: true, without & or a redirect; read its output with job_output and stop it with job_kill.', isError: true, recoverable: true };
   const args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
   // Older callers pass a program plus argv; quote the argv so it means exactly what it meant before.
   const line = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
@@ -314,7 +327,6 @@ export async function runCommand(
   const escapes = ctx.autonomy === 'full_access_local' ? [] : await symlinkEscapes(line, cwd, ctx.root);
   const unresolved = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
   // Code on the line runs unasked, in the sandbox and with no network, unless the agent asks to leave it (QA B: runs waited for a person over `node -e`).
-  const background = call.input.background === true || call.input.run_in_background === true;
   const offline = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && !background && call.input.escalateSandbox !== true && readOnlyShellAvailable();
   const needsApproval =
     decision.permission === 'approval_required' ||
@@ -536,9 +548,10 @@ export function hiddenFailure(line: string, stages: number[]): { stage: number; 
 /** Records a background job's end: its result, a note for the next turn, and its control released. */
 function finishJob(jobId: string, line: string, ctx: CodeAgentContext, result: TerminalRunResult, stop?: () => void): void {
   jobResults.set(jobId, result);
-  completeJob(jobId);
+  const signal = jobControllers.get(jobId)?.controller.signal;
+  completeJob(jobId, { exitCode: result.exitCode ?? null, stopped: signal?.aborted ?? false });
   // The model is told at its next turn, so it need not ask again and again whether the job is done.
-  (ctx.finishedJobs ??= []).push({ jobId, command: line, exitCode: result.exitCode ?? null });
+  (ctx.finishedJobs ??= []).push({ jobId, command: line, exitCode: result.exitCode ?? null, ...(signal?.reason === STOPPED_BY_PERSON ? { byPerson: true } : {}) });
   jobControllers.delete(jobId);
   if (stop) ctx.signal?.removeEventListener('abort', stop);
 }

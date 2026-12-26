@@ -1,3 +1,4 @@
+import { beginHelperWork } from './helperWork';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { WriterSlots } from './writerSchedule';
@@ -1044,6 +1045,8 @@ export class SubagentRunner implements HelperControls {
       helperId: helper.id,
       ...(record ? { background: true, timeoutSeconds: record.timeoutMs !== undefined ? Math.round(record.timeoutMs / 1000) : undefined, ...(record.callId ? { callId: record.callId } : {}) } : {}),
     });
+    const seen = beginHelperWork({ runId: this.parentCtx.runId, id: helper.id, role, task: opts.task, files: ownedFiles, read: () => loop.exportThread() });
+    const signal = opts.signal ? AbortSignal.any([opts.signal, seen.signal]) : seen.signal;
     const session = { ...this.session, model: helper.model };
     // The child's edits are on disk whether or not its run finishes, so they are merged in a finally (audit F6).
     let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
@@ -1066,7 +1069,10 @@ export class SubagentRunner implements HelperControls {
             note: `Write now: ${toWrite.join(', ')}. Only create_files, edit_file and attempt_completion work until each exists; reading and checking open again afterwards.`,
           }
         : undefined;
-      result = await loop.run(childCtx, { session, budget, signal: opts.signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      result = await loop.run(childCtx, { session, budget, signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+    } catch (error) {
+      seen.end(seen.signal.aborted ? 'stopped' : 'failed', error instanceof Error ? error.message : String(error));
+      throw error;
     } finally {
       helper.busy = false;
       helper.thread = loop.exportThread();
@@ -1086,9 +1092,10 @@ export class SubagentRunner implements HelperControls {
     // The whole report: the main agent acts on it. A display cleaner here cut each report to 260 characters.
     let summary = agentMessageText(result.summary) || result.summary;
     // Ended by a stop or its time limit: the report is what it had done, not the aborted run's message.
-    if (record?.stopReason) {
-      const why = record.stopReason === 'timed_out'
-        ? `It reached its time limit (${Math.round((record.timeoutMs ?? 0) / 1000)} s) and was ended.`
+    const byPerson = seen.signal.aborted;
+    if (record?.stopReason || byPerson) {
+      const why = byPerson ? 'The person stopped it. Start it again only if they ask.' : record?.stopReason === 'timed_out'
+        ? `It reached its time limit (${Math.round((record?.timeoutMs ?? 0) / 1000)} s) and was ended.`
         : 'The main agent stopped it.';
       // The loop's own message ("Run aborted.") says nothing the person can use; the files it left are the work that counts.
       const changed = Array.from(childCtx.ledger.keys());
@@ -1103,7 +1110,8 @@ export class SubagentRunner implements HelperControls {
         summary += '\n\nThis helper worked in its own copy and changed no files.';
       }
     }
-    const state: HelperState = record?.stopReason ?? (this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
+    const state: HelperState = record?.stopReason ?? (byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
+    seen.end(state, summary);
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state });
 
     // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.

@@ -459,6 +459,28 @@ describe('AgentPanel', () => {
       expect(container.querySelector('[role="alert"][class*="5b1d1d"]')).toBeNull();
     });
 
+    it('does an app command itself, also while the agent works, and never sends it on', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: true });
+      const onShowTasks = vi.fn();
+      const onSubmitPrompt = vi.fn();
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, onShowTasks, onSubmitPrompt, draftPrompt: '/subtasks', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(onShowTasks).toHaveBeenCalledTimes(1);
+      expect(onSteer).not.toHaveBeenCalled();
+      expect(onSubmitPrompt).not.toHaveBeenCalled();
+      expect(composerText(container)).not.toContain('/subtasks');
+    });
+
+    it('turns /subtask into a request for a background helper', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: true });
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: '/subtask check the links', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(onSteer.mock.calls[0]?.[0]).toContain('background: true');
+      expect(onSteer.mock.calls[0]?.[0]).toContain('check the links');
+    });
+
     it('Send now steers the run immediately instead of queueing the message', async () => {
       const onSteer = vi.fn().mockResolvedValue({ ok: true });
       const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'switch to postgres', draftPromptVersion: 1 });

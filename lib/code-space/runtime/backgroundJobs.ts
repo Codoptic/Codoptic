@@ -24,6 +24,9 @@ export interface BackgroundJob {
   totalChars?: number;
   done: boolean;
   finishedAt?: number;
+  exitCode?: number | null;
+  /** Ended by the person, the agent or the end of its run. */
+  stopped?: boolean;
   /** Still running when the server restarted: its process was not re-attached (audit E2). */
   lost?: boolean;
   /** The model has been told this job was lost, so the report is not repeated on every later run. */
@@ -33,6 +36,9 @@ export interface BackgroundJob {
 const jobs = processShared('backgroundJobs.jobs', () => new Map<string, BackgroundJob>());
 /** Fires with a job's id when its output grows or it finishes, so a reader can wait instead of polling. */
 const jobEvents = processShared('backgroundJobs.events', () => new EventEmitter().setMaxListeners(0));
+
+/** Why a job's control was ended when the person did it from the task list, so the agent does not start it again. */
+export const STOPPED_BY_PERSON = 'stopped by the person';
 
 /** What stops a running job. Shared with the jobs, so a wait that outlives its run can still end or hand over what it left. */
 export const jobControllers = processShared('backgroundJobs.controllers', () => new Map<string, { runId: string; controller: AbortController }>());
@@ -241,9 +247,10 @@ export function appendJobOutput(jobId: string, chunk: string): BackgroundJob | u
   return job;
 }
 
-export function completeJob(jobId: string): BackgroundJob | undefined {
+export function completeJob(jobId: string, end: { exitCode?: number | null; stopped?: boolean } = {}): BackgroundJob | undefined {
   const job = jobs.get(jobId);
   if (!job) return undefined;
+  Object.assign(job, end);
   job.done = true;
   job.finishedAt = Date.now();
   persistJobs();

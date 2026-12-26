@@ -22,7 +22,7 @@ export interface CodeSpaceLayoutPreferences {
   rightSidebarVisible?: boolean;
   leftWidth?: number;
   rightWidth?: number;
-  workTab?: 'changes' | 'files' | 'terminal' | 'details';
+  workTab?: 'changes' | 'files' | 'terminal' | 'tasks' | 'details';
   minimapEnabled?: boolean;
   wordWrap?: boolean;
   revealHiddenFiles?: boolean;

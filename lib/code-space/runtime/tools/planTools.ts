@@ -79,7 +79,7 @@ export async function spawnSubagentTool(
 ): Promise<ToolExecutionResult> {
   if (!ctx.spawnSubagent)
     return { content: 'Subagent spawning is not available in this run.', isError: true };
-  const role = str(call.input.role);
+  let role = str(call.input.role);
   const task = str(call.input.task);
   // Going on with a finished helper: only its new task and turn cap are taken. Its role, tools and files stay as they were.
   const continueId = str(call.input.continue).trim();
@@ -94,7 +94,12 @@ export async function spawnSubagentTool(
     });
     return frameSubagentResult(continued);
   }
-  const agentName = str(call.input.agent);
+  let agentName = str(call.input.agent);
+  // Models often name a built-in role as the agent. Unless a file defines an agent of that name, the role is what is meant.
+  if (agentName && !ctx.customAgents?.some((item) => item.name === agentName) && parseSubagentRole(agentName)) {
+    role ||= agentName;
+    agentName = '';
+  }
   if (!task || (!role && !agentName))
     return { content: 'spawn_subagent requires "task" and either "role" or "agent".', isError: true };
   if (agentName) {

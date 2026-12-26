@@ -81,6 +81,13 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 3. Prove one run longer than two hours.
 Definition of done: `fretboard-guards` level with Claude Code (116/122) inside 45 minutes.
 
+### Background tasks, Claude's commands and Claude's skills (26 December, side chat)
+- **Tasks tab** (`components/code-space/TasksPane.tsx`, `useTasks.ts`; `lib/code-space/runtime/taskBoard.ts`, `helperWork.ts`; `/api/code-space/tasks`): helpers, background commands and runs a conversation started, live. Open one for its steps or output, send a helper a note, stop one or all. It replaces `HelpersPanel`. A task the person stops is reported to the agent as stopped by them, so it is not started again.
+- **App commands** (`lib/code-space/client/appCommands.ts`, `runAppCommand` in `AgentPanel.tsx`): `/btw /tasks /agents /subtasks /subtask /compact /context /usage /clear /resume /rename /branch /rewind /export /copy /diff /plan /init /memory /model /effort /permissions /mcp /skills /schedule /config /stop /help`. They act at once and are never sent as text. A project or personal command of the same name wins.
+- **Compaction by hand** (`contextControl.ts`, `/api/code-space/context`): between runs a model writes the summary; during a run the loop shortens at its next step.
+- **Claude's skills** (`claudeSkills.ts`, `/skills`): copied into `~/.codoptic/skills` and `~/.codoptic/plugins`, never into the repo. Hooks, servers and symlinks are left behind. Tests must not depend on what is installed there.
+- **Not done:** the phone page has no task list yet; the side chat is a fold in the conversation, not a saved pane of its own.
+
 ## 7. Relevant Files & Skills
 - Inspect first: `lib/code-space/runtime/codeAgentLoop.ts`, `lib/agent/providers/openaiCompatibleProvider.ts`, `scripts/agent-bench/`.
 - Skills: `continuous-refine-loop`, `qa-tester`.

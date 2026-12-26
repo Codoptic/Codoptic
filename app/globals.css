@@ -235,6 +235,16 @@ input {
 .ui-fit {
   container-type: inline-size;
 }
+@container (max-width: 600px) {
+  .ui-fit-tab {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 @container (max-width: 390px) {
   .ui-fit-word {
     position: absolute;

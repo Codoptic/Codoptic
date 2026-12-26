@@ -142,7 +142,7 @@ export interface CodeAgentContext {
   /** Runs a script the model wrote; set by the loop, which puts each call the script makes through its own gates. */
   runScript?: (call: import('@/lib/agent/providers').ToolCall) => Promise<ToolExecutionResult>;
   /** Background jobs that ended since the last turn, told to the model at the start of the next one. */
-  finishedJobs?: Array<{ jobId: string; command: string; exitCode: number | null }>;
+  finishedJobs?: Array<{ jobId: string; command: string; exitCode: number | null; byPerson?: boolean }>;
   /** Immutable per-edit history for Cursor-like live patch cards. */
   patchHistory?: PatchHistoryEntry[];
   /** Requirement coverage ledger for build-from-plan and large implementation runs. */

@@ -244,16 +244,20 @@ export async function revokeMcpServerApproval(root: string, name: string): Promi
   });
 }
 
+/** Where a plugin in the person's own folder is approved: once, for every project. A project's plugin is approved for that project. */
+export const EVERY_PROJECT = '*';
+const pluginKey = async (root: string) => (root === EVERY_PROJECT ? EVERY_PROJECT : workspaceKey(root));
+
 /** Whether the person approved this plugin folder, at exactly this digest of its files. A changed file asks again. */
 export async function isPluginApproved(root: string, pluginDir: string, digest: string): Promise<boolean> {
   const store = await readStore();
-  const record = store.plugins?.[await workspaceKey(root)]?.[path.resolve(pluginDir)];
+  const record = store.plugins?.[await pluginKey(root)]?.[path.resolve(pluginDir)];
   return Boolean(record) && typeof record?.digest === 'string' && safeEqual(record.digest, digest);
 }
 
 export async function grantPluginApproval(root: string, pluginDir: string, digest: string): Promise<void> {
-  assertStoreOutside(root);
-  const key = await workspaceKey(root);
+  if (root !== EVERY_PROJECT) assertStoreOutside(root);
+  const key = await pluginKey(root);
   await updateStore((store) => {
     const plugins = { ...(store.plugins ?? {}) };
     plugins[key] = { ...(plugins[key] ?? {}), [path.resolve(pluginDir)]: { digest, approvedAt: new Date().toISOString() } };
@@ -262,7 +266,7 @@ export async function grantPluginApproval(root: string, pluginDir: string, diges
 }
 
 export async function revokePluginApproval(root: string, pluginDir: string): Promise<void> {
-  const key = await workspaceKey(root);
+  const key = await pluginKey(root);
   await updateStore((store) => {
     const plugins = { ...(store.plugins ?? {}) };
     const mine = { ...(plugins[key] ?? {}) };

@@ -930,7 +930,7 @@ export async function createFiles(
     .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
     .map((file) => ({
       path: normalizeContextPath(str(file.path)),
-      content: str(file.content),
+      content: withoutEndMark(str(file.content)),
       reason: str(file.reason) || 'Create file',
       uses: Array.isArray(file.uses) ? file.uses.map((used) => normalizeContextPath(str(used))).filter(Boolean) : [],
       // A file too long for one reply is written in parts: the first part creates it, each later part is appended.
@@ -1134,6 +1134,9 @@ export function longWriteEnd(reply: string): number {
     .filter((at) => (opened ? at > start : !reply.slice(reply.lastIndexOf('\n', at) + 1, at).trim()));
   return ends[0] ?? -1;
 }
+
+/** Text given inside a call without the closing mark a model puts there too: it ends a plain-text reply and is never part of a file. */
+export const withoutEndMark = (content: string): string => content.replace(new RegExp(`(^|\\n)[^\\S\\n]*${LONG_WRITE_END}\\s*$`), '$1');
 
 /** The file's text in a reply: what follows the opening line, or the whole reply when there is none. */
 export function longWriteText(reply: string): string {

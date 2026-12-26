@@ -256,8 +256,12 @@ describe('prompt rendering and budget (group D)', () => {
     expect(prompt).toContain('read_skill');
   });
 
-  it('keeps the index within its budget with 200 skills and says how many were left out (test 29)', () => {
-    const entries: Array<{ id: string; description: string; origin: 'user' }> = Array.from({ length: 200 }, (_, index) => ({
+  it('names every skill while the names fit, with shorter descriptions, and then says how many were left out (test 29)', () => {
+    const some = Array.from({ length: 90 }, (_, index) => ({ id: `skill-${index}`, description: 'd'.repeat(160) }));
+    const all = formatSkillIndex(some, 8000);
+    expect(all.length).toBeLessThanOrEqual(8000);
+    expect(all).toContain('- skill-89: ddd');
+    const entries: Array<{ id: string; description: string; origin: 'user' }> = Array.from({ length: 900 }, (_, index) => ({
       id: `skill-${index}`,
       description: 'd'.repeat(160),
       origin: 'user',
@@ -265,6 +269,39 @@ describe('prompt rendering and budget (group D)', () => {
     const text = formatSkillIndex(entries, 4000);
     expect(text.length).toBeLessThanOrEqual(4000 + 200);
     expect(text).toMatch(/more skill/);
+  });
+});
+
+describe('skills written for Claude Code', () => {
+  it('reads a description over several lines, ignores nested keys, and still refuses a folded name', () => {
+    const folded = parseSkillDocument(doc(['name: tdd', 'description: >-', '  First line', '  second line.', 'metadata:', '  version: "63"']));
+    expect(folded).toMatchObject({ ok: true, description: 'First line second line.' });
+    expect(parseSkillDocument(doc(['name: tdd', 'description: Starts here', '  and goes on.']))).toMatchObject({ ok: true, description: 'Starts here and goes on.' });
+    expect(parseSkillDocument(doc(['name: >', '  tdd', 'description: x'])).ok).toBe(false);
+    expect(parseSkillDocument(doc(['name: tdd', 'description: "Say \\"hi\\" first."']))).toMatchObject({ ok: true, description: 'Say "hi" first.' });
+  });
+
+  it("loads the person's own skill with folders of files and says where they are; a repository's is still refused", async () => {
+    const base = await mkdtemp(path.join(process.cwd(), '.tmp-skills-own-'));
+    try {
+      const mine = path.join(base, 'mine');
+      const project = path.join(base, 'project');
+      for (const skills of [mine, path.join(project, '.codoptic', 'skills')]) {
+        await mkdir(path.join(skills, 'deep', 'references'), { recursive: true });
+        await writeFile(path.join(skills, 'deep', 'SKILL.md'), doc(['name: deep', 'description: x']));
+        await writeFile(path.join(skills, 'deep', 'references', 'a.md'), 'a');
+      }
+      expect((await scanUserSkills(mine)).skills[0]?.body).toContain(path.join(mine, 'deep'));
+      expect((await scanProjectSkills(project)).files).toHaveLength(0);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('says what a Claude tool is called here, only when the text names one', () => {
+    const skill = (body: string): DiskSkill => ({ id: 's', origin: 'user', description: 'd', body, path: 'x' });
+    expect(readSkillBody('s', [skill('Spawn with the Agent tool, then AskUserQuestion.')])).toMatch(/AskUserQuestion is ask_clarifying_questions; .*spawn_subagent/);
+    expect(readSkillBody('s', [skill('Read the code.')])).not.toMatch(/another agent/);
   });
 });
 

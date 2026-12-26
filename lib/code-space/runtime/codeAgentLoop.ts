@@ -48,6 +48,7 @@ import { formatDelegationReport, type DelegationReport } from './delegationPlann
 import { formatSkillIndex, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
+import { takeCompactRequest } from './contextControl';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
@@ -759,7 +760,7 @@ export class CodeAgentLoop {
         this.messages.push({
           role: 'user',
           harness: 'note',
-          content: ended.map((job) => `Background job ${job.jobId} has finished (${job.exitCode === null ? 'no exit code' : `exit code ${job.exitCode}`}): ${job.command.slice(0, 200)}. Read its output with job_output if you need it.`).join('\n'),
+          content: ended.map((job) => job.byPerson ? `The person stopped background job ${job.jobId}: ${job.command.slice(0, 200)}. Do not start it again unless they ask.` : `Background job ${job.jobId} has finished (${job.exitCode === null ? 'no exit code' : `exit code ${job.exitCode}`}): ${job.command.slice(0, 200)}. Read its output with job_output if you need it.`).join('\n'),
         });
       }
       opts.onTurn?.();
@@ -788,7 +789,9 @@ export class CodeAgentLoop {
       // the next turn: it waits until the thread has grown by a tenth. The hard limit below still holds.
       const afresh = this.fresh;
       this.fresh = false;
-      if (afresh || measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor)) {
+      // The person asked for it (/compact). A helper has a conversation of its own, which they did not mean.
+      const focus = ctx.isSubagent || !ctx.sessionId ? undefined : takeCompactRequest(ctx.sessionId);
+      if (afresh || focus !== undefined || measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor)) {
         await ctx.onBeforeCompact?.();
         // PreCompact hooks run for their effect (saving notes, a checkpoint); a main run only, and what they print is not added to the thread.
         if (!ctx.isSubagent && ctx.userHooks?.hooks?.PreCompact?.length) {
@@ -810,7 +813,7 @@ export class CodeAgentLoop {
           // Where it left off is what it was stuck on.
           workState: afresh ? { ...work, lastNote: '' } : work,
         });
-        const compacted = applyLayeredCompact(this.messages, summary, undefined, {
+        const compacted = applyLayeredCompact(this.messages, focus ? `${summary}\nThe person asked to keep: ${focus}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
           ...(afresh ? { keepTail: 1 } : {}),
         });

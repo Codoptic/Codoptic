@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mcpServerFingerprint, MCP_SERVER_NAME_PATTERN } from '../mcpApproval';
-import { grantMcpServerApproval, grantPluginApproval, isPluginApproved, revokeMcpServerApproval, revokePluginApproval } from '../workspaceTrust';
+import { EVERY_PROJECT, grantMcpServerApproval, grantPluginApproval, isPluginApproved, revokeMcpServerApproval, revokePluginApproval } from '../workspaceTrust';
 import { parseMcpConfig, type McpServerSpec } from './configFile';
 
 /**
@@ -161,7 +161,7 @@ async function readPluginFiles(dir: string, folder: string, source: 'user' | 'pr
     }
   }
 
-  const approved = !incomplete && (await isPluginApproved(root, dir, digest));
+  const approved = !incomplete && ((await isPluginApproved(root, dir, digest)) || (source === 'user' && (await isPluginApproved(EVERY_PROJECT, dir, digest))));
   return {
     dir,
     files,
@@ -198,7 +198,7 @@ export async function readPlugins(root: string, userFile = path.join(os.homedir(
   for (const { dir, source } of pluginFolders(root, userFile)) {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of [...entries].sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const read = await readPlugin(path.join(dir, entry.name), entry.name, source, root);
       if (seen.has(read.report.name)) {
         read.report.problems.push('another plugin with this name is listed first, so this one is not used');
@@ -234,7 +234,8 @@ export async function approvePlugin(root: string, name: string, shownDigest: str
   if (read.incomplete || read.report.problems.some((problem) => problem.includes('not valid JSON'))) {
     return { ok: false, code: 'plugin_invalid', reason: `${name} has a file that cannot be read. Fix it before approving.` };
   }
-  await grantPluginApproval(root, read.dir, read.report.digest);
+  // Its text (skills, commands, agents) is then used in every project; a server it starts is still approved for each one.
+  await grantPluginApproval(read.report.source === 'user' ? EVERY_PROJECT : root, read.dir, read.report.digest);
   for (const server of read.servers) await grantMcpServerApproval(root, server.name, mcpServerFingerprint(server));
   return { ok: true };
 }
@@ -243,6 +244,7 @@ export async function revokePlugin(root: string, name: string, userFile?: string
   const read = (await readPlugins(root, userFile)).find((item) => item.report.name === name);
   if (!read) return { ok: false, code: 'plugin_missing', reason: `No plugin named ${name} is in the plugin folders.` };
   await revokePluginApproval(root, read.dir);
+  if (read.report.source === 'user') await revokePluginApproval(EVERY_PROJECT, read.dir);
   for (const server of read.servers) await revokeMcpServerApproval(root, server.name);
   return { ok: true };
 }

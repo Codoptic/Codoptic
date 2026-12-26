@@ -126,9 +126,12 @@ describe('spawn_subagent with an agent', () => {
     const wrong = await new ToolExecutor().execute({ id: 'b', name: 'spawn_subagent', input: { agent: 'nope', task: 'x' } }, ctx);
     expect(wrong.isError).toBe(true);
     expect(wrong.content).toMatch(/Unknown agent "nope"\. Available: reviewer/);
+    // A built-in role given as the agent is that role.
+    await new ToolExecutor().execute({ id: 'd', name: 'spawn_subagent', input: { agent: 'explorer', task: 'look' } }, ctx);
+    expect(seen[1]).toMatchObject({ role: 'explorer', task: 'look' });
     const neither = await new ToolExecutor().execute({ id: 'c', name: 'spawn_subagent', input: { task: 'x' } }, ctx);
     expect(neither.isError).toBe(true);
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2);
   });
 
   it("the runner gives the helper the agent's brief and only its tools", async () => {

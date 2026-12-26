@@ -1,0 +1,187 @@
+import { redactSecretText } from '@/lib/security/secrets';
+import { backgroundJobsOfRun, getBackgroundJob, jobControllers, STOPPED_BY_PERSON } from './backgroundJobs';
+import { getEventStore } from './eventStore';
+import { helpersForRun, helperViewsFromEvents, type HelperState } from './helperBoard';
+import { helperWorkOf, readHelperWork, stopHelperWork, type HelperStep } from './helperWork';
+import { abortRun, getRunAbortSignal } from './runAbortRegistry';
+import { listRunRecords, type RunIndexRecord } from './runIndex';
+
+/**
+ * Everything one conversation has going beside its own reply, in one list: helpers, commands left running, and runs it started in
+ * other conversations. The person opens one to see what it is doing, and stops one or all of them.
+ */
+export type TaskState = 'running' | 'done' | 'failed' | 'stopped' | 'lost';
+
+export interface TaskRow {
+  /** `helper:<run>/<id>`, `command:<job id>` or `run:<run id>`. */
+  id: string;
+  kind: 'helper' | 'command' | 'run';
+  title: string;
+  /** Who does it: a helper's role, or the project a run works in. */
+  by?: string;
+  state: TaskState;
+  /** What it waits for or how it ended, when that adds to the state. */
+  note?: string;
+  startedAt: number;
+  endedAt?: number;
+  files?: string[];
+  canStop: boolean;
+  /** Reads a note from the person at its next step. */
+  canMessage?: boolean;
+  /** The conversation a started run has, to open it. */
+  sessionId?: string;
+}
+
+export interface TaskDetail {
+  text?: string;
+  steps?: HelperStep[];
+  report?: string;
+}
+
+const HELPER: Record<HelperState, { state: TaskState; note?: string }> = {
+  running: { state: 'running' },
+  done: { state: 'done' },
+  failed: { state: 'failed' },
+  stopped: { state: 'stopped' },
+  timed_out: { state: 'failed', note: 'Ran out of time' },
+  cut_off: { state: 'lost', note: 'Cut off by a restart' },
+};
+/** Finished rows sent to the page. The rest are in the run's own log. */
+const FINISHED_SHOWN = 100;
+
+const isLive = (runId: string) => getRunAbortSignal(runId)?.aborted === false;
+const firstLine = (text: string, limit: number) => {
+  const line = redactSecretText(text).trim().split('\n')[0] ?? '';
+  return line.length > limit ? `${line.slice(0, limit)}…` : line;
+};
+
+/** Helpers of runs that have ended, read once from their log: it does not change any more and the list is asked for every few seconds. */
+type PastHelper = ReturnType<typeof helperViewsFromEvents>[number];
+const past = new Map<string, PastHelper[]>();
+const PAST_RUNS = 12;
+async function pastHelpers(runId: string): Promise<PastHelper[]> {
+  const known = past.get(runId);
+  if (known) return known;
+  const views = helperViewsFromEvents(await getEventStore().list(runId, 0), true);
+  if (!isLive(runId)) {
+    past.set(runId, views);
+    if (past.size > 200) past.delete(past.keys().next().value!);
+  }
+  return views;
+}
+
+async function helperRows(runId: string): Promise<TaskRow[]> {
+  const controls = helpersForRun(runId);
+  await controls?.ready?.();
+  const tracked = controls ? controls.views() : await pastHelpers(runId);
+  const background = new Set(tracked.map((view) => view.id));
+  const others = helperWorkOf(runId).filter((entry) => !background.has(entry.id));
+  return [...tracked, ...others].map((helper) => ({
+    id: `helper:${runId}/${helper.id}`,
+    kind: 'helper' as const,
+    title: firstLine(helper.task, 240),
+    by: helper.role,
+    ...HELPER[helper.state],
+    startedAt: helper.startedAt ?? 0,
+    endedAt: helper.endedAt,
+    files: helper.files,
+    canStop: helper.state === 'running' && isLive(runId),
+    canMessage: helper.state === 'running' && isLive(runId) && Boolean(controls) && tracked.some((view) => view.id === helper.id),
+  }));
+}
+
+function commandRows(runId: string): TaskRow[] {
+  return backgroundJobsOfRun(runId).map((job) => ({
+    id: `command:${job.jobId}`,
+    kind: 'command' as const,
+    title: firstLine(job.command, 240),
+    state: !job.done ? 'running' : job.lost ? 'lost' : job.stopped ? 'stopped' : job.exitCode ? 'failed' : 'done',
+    ...(job.lost ? { note: 'Lost in a restart' } : job.done && job.exitCode && !job.stopped ? { note: `Exit code ${job.exitCode}` } : {}),
+    startedAt: job.startedAt,
+    endedAt: job.finishedAt,
+    canStop: !job.done && jobControllers.has(job.jobId),
+  }));
+}
+
+const RUN_STATE: Partial<Record<RunIndexRecord['state'], TaskState>> = { done: 'done', failed: 'failed', stopped: 'stopped', interrupted: 'lost' };
+const startedRow = (run: RunIndexRecord): TaskRow => ({
+  id: run.runId,
+  kind: 'run',
+  title: run.title,
+  by: run.projectName,
+  state: RUN_STATE[run.state] ?? 'running',
+  note: run.note,
+  startedAt: run.startedAt,
+  endedAt: run.endedAt,
+  canStop: isLive(run.runId),
+  sessionId: run.sessionId,
+});
+
+/** The runs of a conversation, newest first. The page's own run is among them even before its record is written. */
+async function runsOf(sessionId: string, runId?: string) {
+  const records = await listRunRecords(isLive, 300);
+  const own = records.filter((run) => run.sessionId === sessionId).map((run) => run.runId);
+  return { own: [...new Set([...(runId && isLive(runId) && !records.some((run) => run.runId === runId && run.sessionId !== sessionId) ? [runId] : []), ...own])], started: records.filter((run) => run.startedBy === sessionId) };
+}
+
+export async function listTasks(sessionId: string, runId?: string): Promise<{ running: TaskRow[]; finished: TaskRow[] }> {
+  const { own, started } = await runsOf(sessionId, runId);
+  const helpers = (await Promise.all(own.slice(0, PAST_RUNS).map(helperRows))).flat();
+  const rows = [...helpers, ...own.flatMap(commandRows), ...started.map(startedRow)];
+  return {
+    running: rows.filter((row) => row.state === 'running').sort((a, b) => a.startedAt - b.startedAt),
+    finished: rows.filter((row) => row.state !== 'running').sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt)).slice(0, FINISHED_SHOWN),
+  };
+}
+
+/** A task is only read or stopped through the conversation it belongs to. */
+async function find(sessionId: string, runId: string | undefined, id: string): Promise<TaskRow | undefined> {
+  const { running, finished } = await listTasks(sessionId, runId);
+  return [...running, ...finished].find((row) => row.id === id);
+}
+
+const helperParts = (id: string) => {
+  const at = id.lastIndexOf('/');
+  return { runId: id.slice('helper:'.length, at), helperId: id.slice(at + 1) };
+};
+
+export async function readTask(sessionId: string, runId: string | undefined, id: string): Promise<TaskDetail | null> {
+  const row = await find(sessionId, runId, id);
+  if (!row) return null;
+  if (row.kind === 'command') {
+    const job = getBackgroundJob(id.slice('command:'.length));
+    return job ? { text: `$ ${redactSecretText(job.command)}\n${redactSecretText(job.output)}` } : null;
+  }
+  if (row.kind === 'run') return { text: row.note ?? '' };
+  const helper = helperParts(id);
+  const seen = readHelperWork(helper.runId, helper.helperId);
+  const controls = helpersForRun(helper.runId);
+  const report = controls?.report(helper.helperId) ?? seen?.report ?? (seen ? undefined : (await pastHelpers(helper.runId)).find((view) => view.id === helper.helperId)?.report);
+  return { text: seen ? redactSecretText(seen.task) : undefined, steps: seen?.steps ?? [], report: report && redactSecretText(report) };
+}
+
+/** Stops one task, or with no id every one that can be. Returns how many were told to stop. */
+export async function stopTasks(sessionId: string, runId: string | undefined, id?: string): Promise<number> {
+  const { running } = await listTasks(sessionId, runId);
+  let stopped = 0;
+  for (const row of running) {
+    if (!row.canStop || (id !== undefined && row.id !== id)) continue;
+    if (row.kind === 'command') jobControllers.get(row.id.slice('command:'.length))?.controller.abort(STOPPED_BY_PERSON);
+    else if (row.kind === 'run') abortRun(row.id, 'Stopped from the conversation that started it.');
+    else {
+      const helper = helperParts(row.id);
+      // Its own control first: that is what records that the person did it, which the agent's report then says.
+      const told = stopHelperWork(helper.runId, helper.helperId);
+      if (!helpersForRun(helper.runId)?.stop(helper.helperId).ok && !told) continue;
+    }
+    stopped += 1;
+  }
+  return stopped;
+}
+
+export async function messageTask(sessionId: string, runId: string | undefined, id: string, text: string): Promise<{ ok: boolean; text: string }> {
+  const row = await find(sessionId, runId, id);
+  const helper = helperParts(id);
+  if (!row?.canMessage) return { ok: false, text: 'It has ended or cannot read messages.' };
+  return helpersForRun(helper.runId)?.message(helper.helperId, text) ?? { ok: false, text: 'It has ended.' };
+}
