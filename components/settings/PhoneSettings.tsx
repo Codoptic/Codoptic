@@ -1,6 +1,6 @@
-import { NoAnswer } from './NoAnswer';
 'use client';
 
+import { NoAnswer } from './NoAnswer';
 import { Copy, Lock, QrCode, Smartphone, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton, Switch } from '@/components/ui';
