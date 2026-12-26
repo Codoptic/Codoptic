@@ -28,7 +28,7 @@ export function WakeStrip({ sessionId, running }: { sessionId?: string; running:
   const look = useCallback(async () => {
     if (!sessionId) return setWake(null);
     const answer = await fetch(`/api/code-space/wakes?session=${encodeURIComponent(sessionId)}`).catch(() => null);
-    if (answer?.ok) setWake(((await answer.json()) as { wakes: WakeView[] }).wakes[0] ?? null);
+    if (answer?.ok) setWake(((await answer.json()) as { wakes: WakeView[] }).wakes?.[0] ?? null);
   }, [sessionId]);
   useEffect(() => {
     setWake(null);

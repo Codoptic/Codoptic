@@ -29,7 +29,6 @@ const VIEWS: Array<{ id: DiagramView; label: string }> = [
 ];
 
 type Load =
-  | { state: 'idle' }
   | { state: 'loading' }
   | { state: 'error'; message: string }
   | { state: 'ready'; graph: ChangeGraphResult };
@@ -55,15 +54,10 @@ async function loadGraph(projectRoot: string, changes: ChangeDiagramChange[]): P
   }
 }
 
-/** Entry under the run header: a button that opens the change diagram for the session's applied changes. */
-export function ChangeDiagramEntry({ projectRoot, projectName, changes }: Props) {
-  const [open, setOpen] = useState(false);
-  const [load, setLoad] = useState<Load>({ state: 'idle' });
-  const count = new Set(changes.map((change) => change.filePath)).size;
-
-  // Builds the graph each time the diagram opens, and again if the session's changes change while it is open.
+/** The conversation's applied changes drawn as a diagram. It is built when shown, and again when the changes change. */
+export function ChangeDiagram({ projectRoot, projectName, changes }: Props) {
+  const [load, setLoad] = useState<Load>({ state: 'loading' });
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setLoad({ state: 'loading' });
     void loadGraph(projectRoot, changes).then((next) => {
@@ -72,28 +66,17 @@ export function ChangeDiagramEntry({ projectRoot, projectName, changes }: Props)
     return () => {
       cancelled = true;
     };
-  }, [open, projectRoot, changes]);
-
-  if (count === 0) return null;
+  }, [projectRoot, changes]);
   return (
-    <section aria-label="Change diagram" className="border-b border-ink-700 px-3 py-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex h-8 items-center rounded-md border border-ink-700 bg-ink-900 px-3 text-[13px] text-ink-100 hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        {open ? 'Hide the change diagram' : 'See the change as a diagram'}
-        <span className="ml-2 text-ink-400">{count} {count === 1 ? 'file' : 'files'}</span>
-      </button>
-      {open ? <ChangeDiagramBody projectRoot={projectRoot} projectName={projectName} load={load} /> : null}
+    <section aria-label="Change diagram" className="border-b border-ink-700 px-4 pb-3 pt-1">
+      <ChangeDiagramBody projectRoot={projectRoot} projectName={projectName} load={load} />
     </section>
   );
 }
 
 function ChangeDiagramBody({ projectRoot, projectName, load }: { projectRoot: string; projectName?: string; load: Load }) {
   const [view, setView] = useState<DiagramView>('both');
-  if (load.state === 'idle' || load.state === 'loading') {
+  if (load.state === 'loading') {
     return <p className="mt-2 text-[13px] text-ink-300" role="status">Building the diagram from the files…</p>;
   }
   if (load.state === 'error') return <p className="mt-2 text-[13px] text-danger" role="alert">{load.message}</p>;

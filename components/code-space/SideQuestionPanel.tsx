@@ -39,6 +39,23 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestio
   const [draft, setDraft] = useState('');
   const [items, setItems] = useState<SideItem[]>([]);
   const controllers = useRef(new Map<string, AbortController>());
+  const box = useRef<HTMLInputElement>(null);
+
+  // The same key as a side chat in Claude. It opens the question box, or closes it when the box already has the caret.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== ';' || !(event.metaKey || event.ctrlKey) || event.repeat) return;
+      event.preventDefault();
+      if (document.activeElement === box.current && box.current) return setOpen(false);
+      setOpen(true);
+      requestAnimationFrame(() => {
+        box.current?.scrollIntoView({ block: 'nearest' });
+        box.current?.focus();
+      });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // A different run, or leaving the page, stops every answer still arriving for the old one.
   useEffect(() => {
@@ -142,7 +159,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestio
   return (
     <section aria-label="Side questions about this run" className="text-[13px] leading-5">
       <div className="-ml-1 flex items-center">
-        <button type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="ui-row flex min-h-8 items-center gap-2 rounded-md px-1 text-ink-400 hover:text-ink-100">
+        <button type="button" title="Ask on the side (⌘;)" aria-keyshortcuts="Meta+; Control+;" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="ui-row flex min-h-8 items-center gap-2 rounded-md px-1 text-ink-400 hover:text-ink-100">
           <MessageCircleQuestion size={16} aria-hidden className="text-accent" />
           Ask about this run
           <ChevronRight size={14} aria-hidden className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
@@ -176,6 +193,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot }: SideQuestio
           )}
           <form onSubmit={onSubmit} className="flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-900 pl-3 pr-1 focus-within:border-accent">
             <input
+              ref={box}
               type="text"
               aria-label="Side question about this run"
               value={draft}

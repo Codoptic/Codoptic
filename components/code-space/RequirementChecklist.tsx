@@ -22,7 +22,7 @@ export function RequirementChecklist({ contract }: { contract?: ImplementationCo
   const unchecked = applies.filter((item) => item.status === 'unchecked').length;
   const note = next ? `Next: ${next.text}` : unchecked ? `${unchecked} not checked in this run` : applies.length ? 'All shown to work' : 'None apply to this change';
   return (
-    <RunFold icon={ListChecks} tone={next ? 'text-accent' : unchecked ? 'text-warn' : 'text-accent-cool'} title={applies.length ? `${met} of ${applies.length} requirements shown to work` : 'Requirements'} note={met === applies.length && applies.length ? undefined : note}>
+    <RunFold icon={ListChecks} tone={next ? 'text-accent' : unchecked ? 'text-warn' : 'text-accent-cool'} title={applies.length ? `${met} of ${applies.length} shown to work` : 'Requirements'} note={met === applies.length && applies.length ? undefined : note}>
       <ul>
         {requirements.map((item) => {
           const { word, icon: Icon, tone } = STATUS[item.status];

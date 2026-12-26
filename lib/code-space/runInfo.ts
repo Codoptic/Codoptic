@@ -7,6 +7,9 @@ import type { AgentEvent } from './runtime/events';
 
 export type RunLane = 'plan' | 'edit' | 'test';
 
+/** Questions about trusting a folder, its hooks or a tool server. The run goes on without them until they are answered. */
+const BESIDE_THE_RUN = /^(trust|hooks|mcp):/;
+
 /** One point on the run line. `end` closes a stretch of the same kind of work. */
 export interface RunStretch {
   lane: RunLane;
@@ -146,7 +149,8 @@ function reduceKnown(info: RunInfo, type: string, payload: Record<string, unknow
       return { ...info, stretches: extend(info, laneForTool(text(payload.tool)), at) };
     case 'tool.approval.required': {
       const id = text(payload.toolCallId);
-      if (!id || info.waiting?.ids.includes(id)) return info;
+      // Asked beside the run, which carries on without an answer: nothing stands still for these.
+      if (!id || BESIDE_THE_RUN.test(id) || info.waiting?.ids.includes(id)) return info;
       return { ...info, waiting: { ids: [...(info.waiting?.ids ?? []), id], since: info.waiting?.since ?? at } };
     }
     case 'tool.approved':

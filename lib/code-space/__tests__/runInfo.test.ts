@@ -27,6 +27,11 @@ describe('run info', () => {
     expect(info.waiting).toBeUndefined();
   });
 
+  it('does not count a trust or tool-server question as standing still: the run goes on beside it', () => {
+    const info = run([event(1, 'run.created'), event(2, 'tool.approval.required', { toolCallId: 'trust:ab' }), event(3, 'tool.approval.required', { toolCallId: 'mcp:cd' })])!;
+    expect(info.waiting).toBeUndefined();
+  });
+
   it('counts a replayed event once', () => {
     const events = [event(1, 'run.created'), turn(2, 'a/x'), turn(3, 'a/x')];
     const once = run(events)!;

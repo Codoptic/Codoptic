@@ -732,6 +732,11 @@ export function CodeSpaceWorkspace() {
     await editor.reloadCleanTabs(activeProject);
   };
   /** The agent changed files, some through commands the page is not told about: the open folders and files are read again, where they stand. */
+  const openPanelDialog = (which: 'rules' | 'servers') => {
+    setPanelDialog({ which, at: Date.now() });
+    // The dialog belongs to the conversation, which is out of view while the work panel is the whole page.
+    if (rightVisible && (narrow || workExpanded)) { setWorkExpanded(false); if (narrow) setRightVisible(false); }
+  };
   const readAgain = useEffectEvent(() => {
     if (!activeProject) return;
     void refreshGitStatus(activeProject);
@@ -896,8 +901,8 @@ export function CodeSpaceWorkspace() {
               busy={agentRunning}
               onShowChanges={() => setWorkTab('changes')}
               onOpenFile={(path) => { if (activeProject) void editor.openFile(activeProject, path); }}
-              onOpenRules={() => setPanelDialog({ which: 'rules', at: Date.now() })}
-              onOpenServers={() => setPanelDialog({ which: 'servers', at: Date.now() })}
+              onOpenRules={() => openPanelDialog('rules')}
+              onOpenServers={() => openPanelDialog('servers')}
               onAsk={(text) => {
                 setPromptDraft(text);
                 setPromptDraftVersion((version) => version + 1);
@@ -905,7 +910,7 @@ export function CodeSpaceWorkspace() {
               }}
             />
           }
-          changes={<ChangesPane pending={pendingDiffs} applied={agentChangesets} onOpenFile={openDiffFile} onKeep={(id) => void patchReview.acceptAllPendingHunks(id)} onUndo={patchReview.rejectAllPendingHunks} />}
+          changes={<ChangesPane pending={pendingDiffs} applied={agentChangesets} projectRoot={activeProject?.rootPath ?? undefined} projectName={activeProject?.name} onOpenFile={openDiffFile} onKeep={(id) => void patchReview.acceptAllPendingHunks(id)} onUndo={patchReview.rejectAllPendingHunks} />}
           tree={
             activeProject ? (
               <FileTree

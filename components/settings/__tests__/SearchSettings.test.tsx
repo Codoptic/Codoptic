@@ -56,6 +56,8 @@ describe('SearchSettings', () => {
       return json(VIEW);
     });
     const el = await render(fetchMock);
+    expect(el.querySelector('input[type="password"]')).toBeNull();
+    act(() => el.querySelector<HTMLButtonElement>('button[aria-label="Add a key for Exa"]')!.click());
     const input = el.querySelector<HTMLInputElement>('input[type="password"]')!;
     expect(input.getAttribute('autocomplete')).toBe('off');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -76,7 +78,7 @@ describe('SearchSettings', () => {
   it('keeps DuckDuckGo off by default and labels it experimental', async () => {
     const el = await render(vi.fn(async () => json(VIEW)));
     expect(el.textContent).toContain('experimental, unofficial');
-    expect(el.textContent).toContain('Off');
+    expect(el.querySelector<HTMLInputElement>('section[aria-label="DuckDuckGo"] input')?.checked).toBe(false);
     const ddg = Array.from(el.querySelectorAll('section')).find((s) => s.getAttribute('aria-label') === 'DuckDuckGo')!;
     expect(Array.from(ddg.querySelectorAll('button')).some((b) => b.textContent === 'Test')).toBe(false);
   });

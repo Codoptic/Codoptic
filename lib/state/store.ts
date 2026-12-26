@@ -142,6 +142,9 @@ export interface Viewport {
   scale: number;
 }
 
+/** What was typed for each provider since the page opened. In memory only: a key is never written to the browser's storage. */
+const typedFor = new Map<ProviderId, Partial<ProviderConfig>>();
+
 export interface ProviderConfig {
   provider: ProviderId;
   model: string;
@@ -512,7 +515,12 @@ export const useDiagramStore = create<State>()(
       setViewport: (v) => set({ viewport: v }),
       setProvider: (cfg) =>
         set((state) => {
-          const provider = { ...state.provider, ...cfg };
+          const before = state.provider;
+          const moved = cfg.provider !== undefined && cfg.provider !== before.provider;
+          if (moved) typedFor.set(before.provider, { apiKey: before.apiKey, endpoint: before.endpoint, customModel: before.customModel });
+          // A key, address or model name typed for one provider is never sent to another. It comes back with its own provider.
+          const own = moved ? { apiKey: '', endpoint: undefined, customModel: undefined, ...typedFor.get(cfg.provider!) } : {};
+          const provider = { ...before, ...own, ...cfg };
           writeUiPreference('provider', {
             provider: provider.provider,
             model: provider.model,

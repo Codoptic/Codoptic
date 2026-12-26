@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import type { SearchSettingsView } from '@/lib/search/store';
-import { Check, CircleAlert, Send } from 'lucide-react';
-import { Button, Field, Switch, field } from '@/components/ui';
+import { Check, CircleAlert, FlaskConical, KeyRound, Plus, Send, Trash2, X } from 'lucide-react';
+import { Button, Field, IconButton, Switch, field } from '@/components/ui';
 
 type View = SearchSettingsView;
 type Provider = SearchSettingsView['providers'][number]['id'];
@@ -39,6 +39,7 @@ export function SearchSettings() {
   const [view, setView] = useState<View | null>(null);
   const [result, setResult] = useState<Partial<Record<Provider | 'duckduckgo', Result>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
+  const [open, setOpen] = useState<Provider | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -98,59 +99,55 @@ export function SearchSettings() {
   return (
     <div className="space-y-6">
       <p className="text-[13px] leading-5 text-ink-400">
-        Search uses your own keys first, then FreeRouter. A key typed here is saved on this computer, not in a repository, and is never shown again. Keys in .env.local work as well.
+        Your own keys are used first, in this order, then FreeRouter. A key stays on this Mac and is never shown again.
       </p>
 
-      {view.providers.map((row) => {
-        const added = view.providers.find((p) => p.id === row.id)!;
-        const keys = Array.from({ length: added.added }, (_, index) => index);
-        return (
-          <section key={row.id} aria-label={NAMES[row.id]} className="space-y-3 border-t border-ink-700 pt-5 first:border-0 first:pt-0">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-medium text-ink-100">{NAMES[row.id]}</h3>
-                <p className="text-[13px] text-ink-400">{STATE_WORDS[row.state]}{added.added ? ` · ${added.added} added here` : ''}</p>
-              </div>
-              <Button icon={Send} disabled={busy !== null || row.state === 'none'} busy={busy === row.id} onClick={() => void test(row.id)}>
-                Test
-              </Button>
+      <div>
+        {view.providers.map((row) => (
+          <section key={row.id} aria-label={NAMES[row.id]} className="border-t border-ink-700 py-2 last:border-b">
+            <div className="flex min-h-11 items-center gap-1">
+              <span aria-hidden className={`mr-2 h-2 w-2 shrink-0 rounded-full ${row.state === 'none' ? 'border border-ink-500' : 'bg-accent-cool'}`} />
+              <h3 className="min-w-0 flex-1 text-sm font-medium text-ink-100">
+                {NAMES[row.id]} <span className="block text-[13px] font-normal text-ink-400">{STATE_WORDS[row.state]}{row.added && row.state === 'env' ? `, ${row.added} added here` : row.added > 1 ? ` (${row.added})` : ''}</span>
+              </h3>
+              {row.state !== 'none' && <IconButton icon={FlaskConical} busy={busy === row.id} label={`Test ${NAMES[row.id]} with one search`} disabled={busy !== null} onClick={() => void test(row.id)} />}
+              <IconButton icon={open === row.id ? X : Plus} tone="go" label={open === row.id ? 'Close' : `Add a key for ${NAMES[row.id]}`} aria-expanded={open === row.id} onClick={() => setOpen(open === row.id ? null : row.id)} />
             </div>
-            {keys.map((index) => (
-              <div key={index} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-ink-700 px-3 py-2 text-[13px] text-ink-300">
-                <span>Key {index + 1}, added here</span>
-                <Button tone="stop" disabled={busy !== null} onClick={() => void removeKey(row.id, index)}>
-                  Remove key {index + 1}
-                </Button>
+            {Array.from({ length: row.added }, (_, index) => (
+              <div key={index} className="flex min-h-11 items-center gap-2 pl-4 text-[13px] text-ink-300">
+                <KeyRound size={14} aria-hidden className="shrink-0 text-ink-500" />
+                <span className="flex-1">Key {index + 1}, added here</span>
+                <IconButton icon={Trash2} tone="stop" label={`Remove key ${index + 1}`} disabled={busy !== null} onClick={() => void removeKey(row.id, index)} />
               </div>
             ))}
-            <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-              <Field label={`${NAMES[row.id]} key`}>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className={field}
-                  value={drafts[row.id] ?? ''}
-                  onChange={(event) => setDrafts((all) => ({ ...all, [row.id]: event.target.value }))}
-                />
-              </Field>
-              <Button tone="good" disabled={busy !== null} busy={busy === row.id && !keys.length} onClick={() => void addKey(row.id)}>
-                Add key
-              </Button>
-            </div>
+            {open === row.id && (
+              <form
+                className="flex items-end gap-2 pb-2 pl-4 pt-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void addKey(row.id);
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <Field label={`${NAMES[row.id]} key`}>
+                    <input type="password" autoComplete="off" autoFocus spellCheck={false} className={field} value={drafts[row.id] ?? ''} onChange={(event) => setDrafts((all) => ({ ...all, [row.id]: event.target.value }))} />
+                  </Field>
+                </div>
+                <Button type="submit" tone="good" disabled={busy !== null} busy={busy === row.id}>Add key</Button>
+              </form>
+            )}
             <Say result={result[row.id] ?? null} />
           </section>
-        );
-      })}
+        ))}
+      </div>
 
-      <section aria-label="DuckDuckGo" className="space-y-3 border-t border-ink-700 pt-5">
+      <section aria-label="DuckDuckGo" className="space-y-3">
         <Switch
           label="DuckDuckGo, last resort (experimental, unofficial)"
-          hint="Used only when no key and FreeRouter both fail. DuckDuckGo has no official search API for this, so it can be refused or change at any time. Results are cached for 15 minutes and requests are spaced two seconds apart."
+          hint="Used only when no key and FreeRouter both fail. It reads their public results page, so it can stop working at any time."
           checked={view.duckduckgo}
           onChange={(on) => void setDuckDuckGo(on)}
         />
-        <p className="text-[13px] text-ink-400">{view.duckduckgo ? 'On' : 'Off'}</p>
         {view.duckduckgo && (
           <div className="flex flex-wrap items-center gap-3">
             <Button icon={Send} disabled={busy !== null} busy={busy === 'duckduckgo'} onClick={() => void test('duckduckgo')}>

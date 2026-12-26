@@ -13,6 +13,7 @@ import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
 import { TokenUsageSpinbar } from './TokenUsageSpinbar';
 import { AccessPicker } from './AccessPicker';
+import { ModelPicker, shortModelName } from './ModelPicker';
 import { EffortPicker, ModePicker } from './RunSettings';
 import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
@@ -23,7 +24,7 @@ import { RequirementChecklist } from './RequirementChecklist';
 import { Elapsed, RunHeader } from './RunHeader';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { formatDuration } from '@/lib/code-space/runInfo';
-import { FileMentionInput, type MessageBox } from './FileMentionInput';
+import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { usePictureDraft } from './pictures/pictureDraft';
 import { BrowserEvidenceCard } from './BrowserEvidenceCard';
@@ -65,7 +66,6 @@ import { getApiKey } from './workspace/helpers';
 import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { BranchBanner } from './BranchBanner';
-import { ChangeDiagramEntry } from './ChangeDiagram';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
@@ -483,6 +483,14 @@ export function AgentPanel({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
   const [stopAsked, setStopAsked] = useState(false);
+  // Said once: after a few seconds it is a run like any other.
+  const [reattachNoted, setReattachNoted] = useState(false);
+  useEffect(() => {
+    setReattachNoted(false);
+    if (!reattached) return;
+    const timer = setTimeout(() => setReattachNoted(true), 6_000);
+    return () => clearTimeout(timer);
+  }, [reattached, session?.id]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
   const askStop = () => (Date.now() - (session?.runInfo?.startedAt ?? Date.now()) > ASK_BEFORE_STOP_MS ? setStopAsked(true) : onCancelRun());
   const pictures = usePictureDraft();
@@ -919,12 +927,16 @@ export function AgentPanel({
     <div className="flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
-        <h1 className="min-w-0 flex-1 truncate px-1.5 text-sm font-semibold text-ink-100" title={session?.title}>{session?.title ?? activeProjectName ?? 'Code'}</h1>
+        <h1 className="flex min-w-0 flex-1 text-sm font-semibold text-ink-100">
+          {session && onRenameSession ? (
+            <button type="button" title={`${session.title}. Click to rename`} onClick={() => onRenameSession(session)} className="ui-row min-h-8 min-w-0 truncate rounded-md px-1.5 text-left hover:bg-ink-800">{session.title}</button>
+          ) : <span className="truncate px-1.5">{activeProjectName ?? 'Code'}</span>}
+        </h1>
         <Menu
           label="Conversation actions"
           width={270}
           items={[
-            { id: 'model', label: 'Model and instructions', hint: providerSummary.split('/').pop(), icon: Cpu, tone: 'go', onSelect: onOpenModelConfig },
+            { id: 'model', label: 'Model and instructions', hint: shortModelName(providerSummary.slice(providerSummary.indexOf('/') + 1)), icon: Cpu, tone: 'go', onSelect: onOpenModelConfig },
             ...(projectRootPath ? [{ id: 'rules', label: 'Permission rules', hint: 'What the agent may do without asking', icon: ShieldCheck, tone: 'good' as const, onSelect: () => setRulesOpen(true) }] : []),
             ...(projectRootPath ? [{ id: 'tool-servers', label: 'Tool servers', hint: 'Sign in, and see what each server offers', icon: Plug, tone: 'go' as const, onSelect: () => setToolServersOpen(true) }] : []),
             ...(visibleKnowledgeGraph && onOpenKnowledgeGraph ? [{ id: 'graph', label: 'Knowledge graph', hint: `${visibleKnowledgeGraph.nodeCount} files, ${visibleKnowledgeGraph.edgeCount} links`, icon: Share2, onSelect: onOpenKnowledgeGraph }] : []),
@@ -945,9 +957,6 @@ export function AgentPanel({
       {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} /> : null}
       <RequirementChecklist contract={session?.coverageLedger} />
       {session?.runCursor?.runId ? <HelpersPanel key={session.runCursor.runId} runId={session.runCursor.runId} revision={session.runFeed?.length ?? 0} /> : null}
-      {!isRunning && projectRootPath && appliedDiffs.length > 0 ? (
-        <ChangeDiagramEntry projectRoot={projectRootPath} projectName={activeProjectName} changes={appliedDiffs} />
-      ) : null}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={chatRef} onScroll={noteScroll} className="min-h-0 flex-1 overflow-y-auto">
@@ -1001,7 +1010,7 @@ export function AgentPanel({
                         : session?.waitingForSlot
                         ? 'Approved. Waiting for a free run slot; the task continues when one opens.'
                         : reattached
-                          ? 'Reconnected to the running task'
+                          ? reattachNoted ? getWorkingLabel(agentMode) : 'Reconnected to the running task'
                           : getWorkingLabel(agentMode)}
                   </span>
                   {session?.runInfo && <Elapsed since={session.runInfo.startedAt} />}
@@ -1088,7 +1097,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Add to the work. ⌘⏎ sends it now' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
@@ -1113,7 +1122,10 @@ export function AgentPanel({
         </div>
         <div className="mt-1.5 flex min-w-0 items-start justify-between gap-2 px-1">
           {projectBar ? <ProjectBar {...projectBar} locked={isRunning} /> : <span />}
-          <AccessPicker policy={executionPolicy} locked={isRunning} onPolicy={onExecutionPolicyChange} />
+          <span className="flex min-w-0 shrink-0 items-center gap-1">
+            <ModelPicker locked={isRunning} onMore={onOpenModelConfig} />
+            <AccessPicker policy={executionPolicy} locked={isRunning} onPolicy={onExecutionPolicyChange} />
+          </span>
         </div>
         </div>
       </form>

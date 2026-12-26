@@ -4,7 +4,7 @@
 Browser [color: sky, icon: monitor] {
   Diagram Workspace [icon: layout, color: sky, source: "components/diagram/DiagramWorkspace.tsx:127", note: "the diagram page and its panels"]
   Agent Panel [icon: bot, color: sky, source: "components/agent/AgentPanel.tsx:32", note: "starts a diagram run"]
-  Project Store [icon: database, color: sky, source: "lib/state/store.ts:351", note: "projects, undo and saved versions"]
+  Project Store [icon: database, color: sky, source: "lib/state/store.ts:354", note: "projects, undo and saved versions"]
 }
 
 Diagram Pipeline [color: teal, icon: workflow] {

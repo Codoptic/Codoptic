@@ -1,10 +1,11 @@
 'use client';
 
-import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, CheckCheck, FileMinus2, FilePen, FilePlus2, Pencil, Undo2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, CheckCheck, FileMinus2, FilePen, FilePlus2, Pencil, Undo2, Workflow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { IconButton } from '@/components/ui';
 import { countChanges, unifiedDiff } from '@/lib/code-space/lineDiff';
+import { ChangeDiagram } from './ChangeDiagram';
 import { DiffView } from './DiffView';
 import type { CodeSpacePendingDiff } from './diffHunks';
 
@@ -42,10 +43,11 @@ const ICON = { new: FilePlus2, deleted: FileMinus2, changed: FilePen };
 const COLOUR = { new: 'text-accent-cool', deleted: 'text-danger', changed: 'text-accent-warm' };
 const WORD = { new: 'New file', deleted: 'Deleted', changed: 'Changed' };
 
-export function ChangesPane({ pending, applied, onOpenFile, onKeep, onUndo }: { pending: CodeSpacePendingDiff[]; applied: AppliedChange[]; onOpenFile: (path: string) => void; onKeep: (diffId: string) => void; onUndo: (diffId: string) => void }) {
+export function ChangesPane({ pending, applied, projectRoot, projectName, onOpenFile, onKeep, onUndo }: { pending: CodeSpacePendingDiff[]; applied: AppliedChange[]; projectRoot?: string; projectName?: string; onOpenFile: (path: string) => void; onKeep: (diffId: string) => void; onUndo: (diffId: string) => void }) {
   const files = useMemo(() => fileChanges(pending, applied).map((file) => ({ ...file, ...countChanges(file.diff) })), [pending, applied]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [undoAsked, setUndoAsked] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   if (!files.length) {
     return <p className="mx-auto max-w-xs px-4 py-10 text-center text-[13px] leading-5 text-ink-400">Nothing has changed in this conversation yet. Each file the agent edits appears here with what it changed.</p>;
   }
@@ -77,10 +79,12 @@ export function ChangesPane({ pending, applied, onOpenFile, onKeep, onUndo }: { 
               <IconButton icon={CheckCheck} label="Keep all waiting changes" tone="good" size="sm" onClick={() => waiting.forEach((file) => onKeep(file.pendingId!))} />
             </>
           )}
+          {projectRoot && applied.length > 0 && <IconButton icon={Workflow} label={drawn ? 'Hide the diagram' : 'See the changes as a diagram'} pressed={drawn} size="sm" onClick={() => setDrawn(!drawn)} />}
           <IconButton icon={allClosed ? ChevronsUpDown : ChevronsDownUp} label={allClosed ? 'Open every file' : 'Close every file'} size="sm" onClick={() => setClosed(allClosed ? new Set() : new Set(files.map((file) => file.path)))} />
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {drawn && projectRoot && applied.length > 0 && <ChangeDiagram projectRoot={projectRoot} projectName={projectName} changes={applied} />}
         {files.map((file) => {
           const open = !closed.has(file.path);
           const Icon = ICON[file.kind];

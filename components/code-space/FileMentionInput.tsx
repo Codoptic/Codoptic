@@ -217,7 +217,7 @@ function imageFilesOf(files: FileList | null | undefined): File[] {
 }
 
 /** The person types on glass: no mouse or trackpad is attached. */
-const touchKeyboard = () => window.matchMedia?.('(pointer: coarse)').matches ?? false;
+export const touchKeyboard = () => typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
 
 export function FileMentionInput({
   value,

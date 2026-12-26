@@ -230,6 +230,21 @@ function inputOf(call: CodeSpaceAgentSession['toolCalls'][number]): Record<strin
   return call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
 }
 
+/** Steps whose name says nothing to a person who does not know the tools. */
+const STEP_WORDS: Record<string, string> = {
+  declare_work: 'Listed what the work must deliver', mark_requirement: 'Marked a requirement', todo_write: 'Wrote the plan', todo_update: 'Updated the plan',
+  propose_work_graph: 'Split up the work', record_decision: 'Noted a decision', scan_code_quality: 'Checked the code quality', read_lints: 'Checked for lint errors',
+  dependency_trace: 'Traced what depends on it', repo_map: 'Mapped the project', harness_context: 'Looked at its own set-up', lsp: 'Asked the language server',
+  git_status: 'Looked at what changed', git_diff: 'Looked at the changes', git_commit: 'Committed the changes', create_pull_request: 'Opened a pull request',
+  read_artifact: 'Read saved output', grep_artifact: 'Searched saved output', read_skill: 'Read a skill', load_tools: 'Loaded more tools', run_script: 'Ran a script of steps',
+  list_memories: 'Looked at its notes', read_memory: 'Read a note', propose_memory_update: 'Suggested a note', search_sessions: 'Searched earlier conversations',
+  wait_for: 'Waited', wait_subagents: 'Waited for its helpers', message_subagent: 'Messaged a helper', stop_subagent: 'Stopped a helper', consult_advisor: 'Asked a stronger model',
+  list_runs: 'Looked at other runs', read_run: 'Read another run', message_run: 'Messaged another run', start_run: 'Started another run', manage_schedule: 'Changed a schedule',
+  job_list: 'Listed background jobs', restore_checkpoint: 'Went back to a checkpoint', create_directory: 'Made a folder', compile_diagram: 'Drew the diagram',
+  terminal_start: 'Opened a terminal', terminal_write: 'Typed in the terminal', terminal_read: 'Read the terminal', terminal_wait: 'Waited for the terminal', terminal_signal: 'Interrupted the terminal', terminal_close: 'Closed the terminal',
+  browser_open: 'Opened its test browser', browser_click: 'Clicked in its test browser', browser_type: 'Typed in its test browser', browser_scroll: 'Scrolled its test browser', browser_screenshot: 'Took a picture of the page', browser_console: 'Read the page errors', browser_eval: 'Checked the page', browser_preview_check: 'Checked the page', browser_close: 'Closed its test browser',
+};
+
 /** "Read src/app.ts", "Search \"fetchUser\"", "Ran npm test": what a person would write in a log. */
 export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number]): AgentToolLine {
   const input = inputOf(call);
@@ -288,7 +303,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       break;
     }
     default:
-      label = call.name.replace(/_/g, ' ') + (path ? ` ${path}` : '');
+      label = (STEP_WORDS[call.name] ?? call.name.replace(/_/g, ' ')) + (path ? ` ${path}` : '');
   }
   const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
   const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;

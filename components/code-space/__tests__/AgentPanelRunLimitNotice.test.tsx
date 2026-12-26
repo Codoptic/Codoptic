@@ -103,7 +103,7 @@ describe('AgentPanel run-limit notice', () => {
 
     expect(rendered?.querySelector('[aria-label="Active runs"]')).toBeNull();
     expect(rendered?.textContent).not.toContain('Runs holding the slots');
-    // The always-visible summary lists runs on its own, so the only requests allowed are reads (active runs, access, a sleeping run), never a cancel.
-    expect(fetchMock.mock.calls.map((call) => (call as unknown[])[0]).filter((url) => url !== '/api/code-space/access' && !String(url).startsWith('/api/code-space/wakes?'))).toEqual(['/api/code-space/runs/active']);
+    // The always-visible summary lists runs on its own, so the only requests allowed are reads (active runs, access, which providers have a key, a sleeping run), never a cancel.
+    expect(fetchMock.mock.calls.map((call) => (call as unknown[])[0]).filter((url) => url !== '/api/code-space/access' && url !== '/api/agent/keys' && !String(url).startsWith('/api/code-space/wakes?'))).toEqual(['/api/code-space/runs/active']);
   });
 });

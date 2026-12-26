@@ -13,6 +13,9 @@ const LEVELS = {
 } as const;
 type Level = keyof typeof LEVELS;
 
+/** One word where there is no room for more: how much it may do is never left to a colour. */
+const SHORT: Record<Level, string> = { manual: 'Review', auto: 'Safe', full: 'Full' };
+
 /** Under the message box, always in words: how much the agent may do without asking. */
 export function AccessPicker({ policy, locked, onPolicy }: { policy: CodeSpaceExecutionPolicy; locked: boolean; onPolicy: (policy: CodeSpaceExecutionPolicy) => void }) {
   const { access, change } = useAccess();
@@ -49,7 +52,8 @@ export function AccessPicker({ policy, locked, onPolicy }: { policy: CodeSpaceEx
         trigger={(props) => (
           <button {...props} type="button" disabled={busy} aria-label={`Permissions: ${label}`} className={`ui-row inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium hover:bg-ink-800 aria-expanded:bg-ink-800 disabled:opacity-50 ${colour}`}>
             <Icon size={16} strokeWidth={1.9} aria-hidden className="shrink-0" />
-            <span className="max-[419px]:sr-only">{label}</span>
+            <span className="max-[419px]:hidden">{label}</span>
+            <span className="min-[420px]:hidden">{SHORT[level]}</span>
             <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500" />
           </button>
         )}

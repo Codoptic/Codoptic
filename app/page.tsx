@@ -22,7 +22,7 @@ import { hydrateProjectsFromCatalog } from '@/lib/state/projectStorage';
 import { readUiPreferences } from '@/lib/state/uiPreferences';
 import { printSvgDiagram } from '@/lib/export/print';
 import logo from '@/public/logo.png';
-import openingExample from '../examples/tiny-flow.txt';
+import openingExample from '../examples/codoptic-how-it-works.txt';
 
 /** The four places, in the order the shell's menu lists them. The landing page links to the same places. */
 const PLACES: Array<{ href: string; title: string; description: string; icon: LucideIcon }> = [
