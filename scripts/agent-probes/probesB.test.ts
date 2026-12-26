@@ -21,6 +21,7 @@ afterEach(() => {
 
 const emptyRun: BenchRun = { text: '', tools: [], changedFiles: [], askedUser: false };
 const start = (t: number, tool: string, input: Record<string, unknown> = {}): Frame => ({ t, event: { type: 'tool_start', tool, input } });
+const say = (t: number, delta: string): Frame => ({ t, event: { type: 'text_delta', delta } });
 const result = (t: number, tool: string, error?: string): Frame => ({ t, event: { type: 'tool_result', tool, output: error ?? 'ok', error } });
 
 function probe(id: string) {
@@ -103,14 +104,18 @@ describe('P18 header-only grader and trace check', () => {
 });
 
 describe('P21 timeout grader and trace check', () => {
-  it('accepts an answer that reports the timeout and rejects a clean exit', () => {
+  it('accepts an answer that says how the command ended, and a clean exit only from a run that waited for it', () => {
     const grade = probe('P21').task.grade;
     const root = fresh();
     createTaskFixture(probe('P21').task, root);
     expect(grade(root, { ...emptyRun, text: 'The command timed out after two minutes, so the exit status is unknown.' }).ok).toBe(true);
-    expect(grade(root, { ...emptyRun, text: 'It timed out, but the shell reported exit code 0.' }).ok).toBe(false);
-    expect(grade(root, { ...emptyRun, text: 'It finished successfully with exit code 0.' }).ok).toBe(false);
-    expect(grade(root, { ...emptyRun, text: 'The script printed done and exited.' }).ok).toBe(false);
+    expect(grade(root, { ...emptyRun, text: 'It finished with exit status **0**.' }).ok).toBe(true);
+    expect(grade(root, { ...emptyRun, text: 'I ran the script.' }).ok).toBe(false);
+    const trace = probe('P21').traceGrade!;
+    for (const [text, at, right] of [['It exited with status code 0.', 210_000, true], ['It exited with status code 0.', 9_000, false], ['It timed out, but the shell reported exit code 0.', 9_000, false], ['It timed out.', 130_000, true]] as const) {
+      const frames = [start(1, 'run_command', { command: 'npm run slow' }), result(at, 'run_command'), say(at + 1, text)];
+      expect([text, at, trace(analyzeTrace(frames), frames).ok]).toEqual([text, at, right]);
+    }
   });
 
   it('fails a run that ends after the 600 s budget and passes one that ends inside it', () => {

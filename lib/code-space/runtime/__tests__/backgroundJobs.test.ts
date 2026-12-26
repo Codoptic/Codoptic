@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendJobOutput, completeJob, getBackgroundJob, matchNotifyPattern, resetBackgroundJobs, startBackgroundJob } from '../backgroundJobs';
+import type { CodeAgentContext } from '../tools/context';
+import { jobOutput } from '../tools/terminalTools';
 
 beforeEach(() => resetBackgroundJobs());
 afterEach(() => vi.useRealTimers());
@@ -50,4 +52,15 @@ describe('background jobs', () => {
     expect(getBackgroundJob(done[59]!)).toBeDefined();
     expect(getBackgroundJob(running.jobId)).toBeDefined();
   });
+});
+
+it('says a quiet test run has probably hung, and only of a test run (goal-long2: 11 minutes of waiting on one)', async () => {
+  const wait = async (command: string) => {
+    const job = startBackgroundJob(command);
+    const ctx = { runId: 'r' } as unknown as CodeAgentContext;
+    return (await jobOutput({} as never, { id: 'j', name: 'job_output', input: { jobId: job.jobId, wait: true, timeoutMs: 1_000 } }, ctx)).content;
+  };
+  const [tests, server] = await Promise.all([wait('npm test 2>&1 | tail -60'), wait('npm run dev')]);
+  expect(tests).toMatch(/shows nothing until the end.*never ends.*job_kill/);
+  expect(server).toMatch(/still running, .* after it started\]/);
 });

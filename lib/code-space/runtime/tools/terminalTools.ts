@@ -7,6 +7,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
+import { isRecognisedCheckCommand } from '../checkCommands';
 import { waitForJob, backgroundJobsOfRun, type BackgroundJob } from '../backgroundJobs';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
@@ -518,6 +519,13 @@ function jobState(job: BackgroundJob): string {
 }
 
 /** New output from a background job since the last read, plus whether it is still running. With wait:true, first waits up to timeoutMs for new output or the end. */
+/** What silence from this command may mean. In a six-hour goal the agent waited 11 minutes, three times over, on a test run that never ended. */
+function silentJobNote(command: string): string {
+  const held = /\|\s*(?:tail|sort|wc)\b[^|]*$/.test(command) ? '. Its output goes through a pipe that shows nothing until the end' : '';
+  const hung = isRecognisedCheckCommand(command) ? '. A test run that goes quiet has usually left a server, timer or connection open, and then never ends: rather than wait again, stop it with job_kill and run the test files one at a time to find which one does not finish' : '';
+  return held + hung;
+}
+
 export async function jobOutput(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const jobId = str(call.input.jobId) || str(call.input.id);
   let job = getBackgroundJob(jobId);
@@ -526,8 +534,8 @@ export async function jobOutput(_host: ToolHost, call: ToolCall, ctx: CodeAgentC
   if (call.input.wait === true) {
     const timeoutMs = Math.min(MAX_JOB_WAIT_MS, typeof call.input.timeoutMs === 'number' && call.input.timeoutMs > 0 ? call.input.timeoutMs : DEFAULT_JOB_WAIT_MS);
     const outcome = await waitForJob(jobId, jobReadOffsets.get(jobId) ?? 0, timeoutMs, ctx.signal);
-    if (outcome === 'timeout') waited = `[waited ${formatSeconds(timeoutMs)}: no new output and the job is still running]\n`;
     job = getBackgroundJob(jobId) ?? job;
+    if (outcome === 'timeout') waited = `[waited ${formatSeconds(timeoutMs)}: no new output and the job is still running, ${formatSeconds(Date.now() - job.startedAt)} after it started${silentJobNote(job.command)}]\n`;
   }
   const total = job.totalChars ?? job.output.length;
   const offset = jobReadOffsets.get(jobId) ?? 0;

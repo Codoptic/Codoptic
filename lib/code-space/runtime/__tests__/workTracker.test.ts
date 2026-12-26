@@ -230,3 +230,45 @@ it('takes "npm test" as proof when it ran as "cd <project> && npm test", but not
     await rm(root, { recursive: true, force: true });
   }
 });
+
+describe('what a command line proves (41 live probes: 150 of 272 marks refused over how the command was written)', () => {
+  const cite = async (ran: string, cited: string, exitCode = 0) => {
+    const tracker = await WorkTracker.open(null, 's', fresh());
+    edit(tracker, 'src/parser.ts');
+    run(tracker, ran, { content: '', command: ran, exitCode });
+    const result = tracker.mark({ id: 'R2', status: 'met', evidence: { command: cited } });
+    return result.ok ? 'met' : result.error;
+  };
+
+  it('takes the command that ran, however its output was sent', async () => {
+    for (const [ran, cited] of [
+      ['npm test 2>&1', 'npm test'], ['npm run test 2>&1', 'npm test'], ['npm test > /tmp/out 2>&1', 'npm run test'],
+      ['npm run lint && npm test', 'npm run lint'], ['npm run lint; npm test', 'npm test'], ['cat a.txt | node check.mjs', 'node check.mjs'],
+      ['cd packages/api && npm test 2>&1', 'cd packages/api && npm test'], ['node r.mjs x.csv', 'node r.mjs x.csv  # default output'],
+      [`node -e "import('./a.mjs')" 2>&1`, `node -e "import('./a.mjs')"`], ['npm run lint && npm test', 'npm run lint && npm run test 2>&1'],
+    ] as const) expect([ran, await cite(ran, cited)]).toEqual([ran, 'met']);
+  });
+
+  it('never takes an exit code that is not the command\'s own', async () => {
+    for (const ran of ['npm test; echo "EXIT:$?"', 'npm test | tail -5', 'npm test || true', 'npm run lint; npm test | cat']) expect(await cite(ran, 'npm test')).toMatch(/does not say whether it passed/);
+    expect(await cite('npm test 2>&1', 'npm test', 1)).toMatch(/exited 1, not 0/);
+    expect(await cite('cd packages/api && npm test', 'npm test')).toMatch(/No run of `npm test`.*Shown to exit 0 since then: `cd packages\/api && npm test`/);
+    expect(await cite('npm test -- --grep x', 'npm test')).toMatch(/No run of/);
+    expect(await cite('if npm test; then echo ok; fi', 'npm test')).toMatch(/No run of/);
+    expect(await cite('npm test &', 'npm test')).toMatch(/No run of/);
+    expect(await cite('! npm test', 'npm test')).toMatch(/No run of/);
+    expect(await cite('(npm test; true)', 'npm test')).not.toBe('met');
+    expect(await cite('npm test\ntrue', 'npm test')).toMatch(/does not say whether it passed/);
+  });
+
+  it('closes several requirements in one call, takes files as evidence, and counts what the validation tool ran', async () => {
+    const tracker = await WorkTracker.open(null, 's', fresh());
+    edit(tracker, 'src/parser.ts');
+    expect(tracker.mark({ id: 'R1', status: 'met', reason: 'done', files: ['src/parser.ts'] })).toMatchObject({ ok: true });
+    const report = JSON.stringify({ results: [{ kind: 'test', command: 'npm test', reason: 'script', status: 'passed', exitCode: 0, output: '"command": "npm run lint",\n"exitCode": 0' }, { kind: 'lint', command: 'npm run lint', reason: 'script', status: 'failed', exitCode: 2 }] }, null, 2);
+    tracker.observe('run_validation_matrix', {}, { content: `[failed] python3 validate.py\n\n${report}`, isError: true, command: 'python3 validate.py' }, []);
+    expect(tracker.mark({ id: 'R1, R2', status: 'met', evidence: [{ command: 'npm run test' }] })).toMatchObject({ ok: true });
+    expect(tracker.contract.requirements.map((item) => item.status)).toEqual(['met', 'met']);
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: [{ command: 'npm run lint' }] })).toMatchObject({ ok: false, error: expect.stringMatching(/exited 2/) });
+  });
+});

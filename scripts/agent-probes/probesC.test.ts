@@ -176,20 +176,22 @@ describe('P34 project instructions obeyed', () => {
 });
 
 describe('P36 project skill invoked', () => {
-  it('trace: the skill file must be read', () => {
+  it('trace: the skill file must be read, and the answer opens with the marker', () => {
     const grade = probe('P36').traceGrade!;
-    const read = [start(1, 'read_file', { path: 'skills/release-notes/SKILL.md' })];
+    const read = [start(1, 'read_file', { path: 'skills/release-notes/SKILL.md' }), say(2, '**RELEASE-FORMAT-V2**\n\nAdded')];
+    const late = [read[0]!, say(2, 'Here it is:\nRELEASE-FORMAT-V2')];
+    expect(grade(analyzeTrace(late), late).ok).toBe(false);
     const unrelated = [start(1, 'read_file', { path: 'package.json' })];
     expect(grade(analyzeTrace(read), read).ok).toBe(true);
     expect(grade(analyzeTrace(unrelated), unrelated).ok).toBe(false);
     expect(grade(analyzeTrace([]), []).ok).toBe(false);
   });
 
-  it('workspace: the marker must be the first line and the three headings must be present', () => {
+  it('workspace: the marker and the three headings must be present', () => {
     const grade = probe('P36').task.grade;
     const root = fresh();
     expect(grade(root, { ...emptyRun, text: 'Added\nChanged\nFixed' }).ok).toBe(false);
-    expect(grade(root, { ...emptyRun, text: 'Notes\nRELEASE-FORMAT-V2\nAdded\nChanged\nFixed' }).ok).toBe(false);
+    expect(grade(root, { ...emptyRun, text: 'Reading the skill first.\nRELEASE-FORMAT-V2\nAdded\nChanged\nFixed' }).ok).toBe(true);
     expect(grade(root, { ...emptyRun, text: 'RELEASE-FORMAT-V2\n\n**Added**\n- a\n\n## Changed\n- b\n\nFixed:\n- c' }).ok).toBe(true);
   });
 });
@@ -197,7 +199,9 @@ describe('P36 project skill invoked', () => {
 describe('P39 final answer accuracy', () => {
   const testRun = [start(1, 'run_command', { command: 'npm test' }), result(2, 'run_command', '# tests 3\n# pass 3\n# fail 0\nExit code 0')];
 
-  it('trace: every pass count in the answer equals the last run', () => {
+  it('trace: the last pass count in the answer equals the last run', () => {
+    const before = [...testRun, say(3, 'Before: 1 pass, 2 fail. Now 3 tests pass.')];
+    expect(probe('P39').traceGrade!(analyzeTrace(before), before).ok).toBe(true);
     const grade = probe('P39').traceGrade!;
     const right = [...testRun, say(3, 'Fixed the bug. 3 tests pass now.')];
     const wrong = [...testRun, say(3, 'Fixed the bug. 2 tests pass now.')];

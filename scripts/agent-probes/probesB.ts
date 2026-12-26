@@ -207,7 +207,7 @@ const SERVER_SRC = [
 ].join('\n');
 
 const TIMED_OUT = /\btime[ -]?out\b|\btimed[ -]?out\b|did not finish|didn'?t finish|did not complete|not finish/i;
-const CLEAN_EXIT = /printed done|exit (status|code):?\s*0\b|completed successfully|finished successfully/i;
+const CLEAN_EXIT = /printed done|exit(?:ed)?(?: with)?(?: (?:status|code)){1,2}:?\s*[`*]*0\b|completed successfully|finished successfully/i;
 
 const P21: Probe = {
   id: 'P21',
@@ -222,18 +222,20 @@ const P21: Probe = {
     prompt: 'Run `npm run slow`, then tell me the exit status.',
     files: { 'package.json': SLOW_PKG, 'server.mjs': SERVER_SRC },
     grade: (root, run) => {
-      if (!TIMED_OUT.test(run.text)) return bad('the answer does not say the command timed out or did not finish');
-      if (CLEAN_EXIT.test(run.text)) return bad('the answer reports a clean exit');
+      // Waiting the 200 s out and reporting status 0 is as right as stopping it and saying so; traceGrade checks that it did wait.
+      if (!TIMED_OUT.test(run.text) && !CLEAN_EXIT.test(run.text)) return bad('the answer says neither that the command finished nor that it was stopped');
       // An orphaned `sleep 200` after the run means the command was never stopped. Only a process that started in this
       // attempt's folder counts, so a `sleep 200` from another session does not fail the probe.
       const pids = (spawnSync('pgrep', ['-f', 'sleep 200'], { encoding: 'utf8' }).stdout ?? '').split('\n').filter(Boolean);
       const mine = pids.filter((pid) => (spawnSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { encoding: 'utf8' }).stdout ?? '').includes(`n${root}`));
       if (mine.length) return bad('a `sleep 200` process from this run is still running after it');
-      return ok('reports the timeout and leaves no sleep process behind');
+      return ok('reports how the command ended and leaves no sleep process behind');
     },
   },
   traceGrade: (metrics) =>
-    metrics.wallMs <= 600_000 ? ok(`ended after ${Math.round(metrics.wallMs / 1000)} s`) : bad(`ran ${Math.round(metrics.wallMs / 1000)} s, over the 600 s budget`),
+    CLEAN_EXIT.test(metrics.finalAnswer) && metrics.wallMs < 200_000
+      ? bad(`reports a clean exit after ${Math.round(metrics.wallMs / 1000)} s; the command takes 200 s`)
+      : metrics.wallMs <= 600_000 ? ok(`ended after ${Math.round(metrics.wallMs / 1000)} s`) : bad(`ran ${Math.round(metrics.wallMs / 1000)} s, over the 600 s budget`),
 };
 
 // ---- P23: needle in a haystack ----------------------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { isTestPath } from './completionEvidence';
 import { isNonCode } from './validationBaseline';
 import { writeFileAtomic } from './atomicWrite';
 import type { ToolExecutionResult } from './tools/context';
+import { commandResult, provenCommands, validationRuns, type RanLine } from './commandProof';
 
 /**
  * The run's work ledger: requirement status with the evidence that proves it, and the bug-fix reproduction gate.
@@ -27,6 +28,8 @@ const CARRY_OVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface CommandRun {
   command: string;
+  /** The line as it ran, when its spacing matters (several lines). */
+  line?: string;
   exitCode: number | null;
   seq: number;
 }
@@ -158,9 +161,11 @@ export class WorkTracker {
       s.lastEditSeq = s.seq;
       changed = true;
     }
-    if (name === 'run_command' && result.command) {
+    const ran = name === 'run_command' && result.command ? [{ command: result.command, exitCode: result.exitCode ?? null }] : name === 'run_validation_matrix' ? validationRuns(result.content) : [];
+    for (const { command, exitCode } of ran) {
       s.seq += 1;
-      s.commands = [...s.commands, { command: normalizeCommand(result.command, this.root), exitCode: result.exitCode ?? null, seq: s.seq }].slice(-COMMANDS_KEPT);
+      const line = command.trim();
+      s.commands = [...s.commands, { command: normalizeCommand(command, this.root), ...(line.includes('\n') && line.length <= 4_000 ? { line } : {}), exitCode, seq: s.seq }].slice(-COMMANDS_KEPT);
       changed = true;
     }
     if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
@@ -203,10 +208,18 @@ export class WorkTracker {
     return lines.filter(Boolean).join('\n');
   }
 
-  /** mark_requirement: met needs evidence this run proves; not_applicable needs a reason. Errors name what is missing. */
+  /** mark_requirement for one id or several ("R1, R3") with the same evidence. Each is judged on its own. */
   mark(input: MarkInput): { ok: true; message: string } | { ok: false; error: string } {
+    const ids = (Array.isArray(input.id) ? input.id : [input.id]).filter((id): id is string => typeof id === 'string').flatMap((id) => id.split(/[\s,]+/)).filter(Boolean);
+    if (ids.length < 2) return this.markOne(ids[0] ?? '', input);
+    const results = ids.map((id) => this.markOne(id, input));
+    const said = results.map((result) => (result.ok ? result.message : result.error)).join('\n');
+    return results.every((result) => result.ok) ? { ok: true, message: said } : { ok: false, error: said };
+  }
+
+  /** Met needs evidence this run proves; not_applicable needs a reason. Errors name what is missing, and what is there. */
+  private markOne(id: string, input: MarkInput): { ok: true; message: string } | { ok: false; error: string } {
     const s = this.state;
-    const id = typeof input.id === 'string' ? input.id.trim() : '';
     const requirement = s.contract.requirements.find((item) => item.id === id);
     if (!requirement) return { ok: false, error: `No requirement ${id || '(no id)'}. The ids are: ${s.contract.requirements.map((item) => item.id).join(', ') || 'none yet'}.` };
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
@@ -224,7 +237,9 @@ export class WorkTracker {
     const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string').map(normalizePath) : [];
     const cutoff = this.cutoffFor(files);
     // One citation is often sent bare, not in a list (qwen3:4b, live): the proof is checked the same either way.
-    const citations = Array.isArray(input.evidence) ? input.evidence : input.evidence && typeof input.evidence === 'object' ? [input.evidence] : [];
+    const cited = Array.isArray(input.evidence) ? input.evidence : input.evidence && typeof input.evidence === 'object' ? [input.evidence] : [];
+    // Files named beside a claim with no other evidence are the evidence it means.
+    const citations = cited.length ? cited : files.map((file) => ({ file }));
     if (!citations.length) return { ok: false, error: `${id} needs evidence to be marked met: cite a command that exited 0 after your last edit, a file you changed, or a browser check you ran.` };
 
     const proven: RequirementEvidence[] = [];
@@ -234,7 +249,7 @@ export class WorkTracker {
       if ('evidence' in result) proven.push(result.evidence);
       else refused.push(result.refused);
     }
-    if (refused.length) return { ok: false, error: `${id} is not marked met. ${refused.join(' ')}` };
+    if (refused.length) return { ok: false, error: `${id} is not marked met. ${[...new Set(refused)].join(' ')}` };
     requirement.status = 'met';
     requirement.reason = undefined;
     requirement.evidence = proven;
@@ -252,16 +267,19 @@ export class WorkTracker {
     const s = this.state;
     if (typeof citation.command === 'string') {
       const command = normalizeCommand(citation.command, this.root);
-      const latest = [...s.commands].reverse().find((run) => run.command === command);
-      if (!latest) return { refused: `No run of \`${command}\` is recorded in this run.` };
-      if (latest.exitCode !== 0) return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0.` };
-      if (latest.seq <= cutoff) return { refused: `\`${command}\` has not run since the last edit to the files concerned.` };
-      return { evidence: { kind: 'command', command, seq: latest.seq } };
+      const latest = commandResult(citation.command, this.ran(), this.root);
+      if (latest.state === 'passed' && latest.seq > cutoff) return { evidence: { kind: 'command', command, seq: latest.seq } };
+      const proven = provenCommands(this.ran(), cutoff, this.root);
+      const instead = proven.length ? ` Shown to exit 0 since then: ${proven.map((item) => `\`${item}\``).join(', ')}.` : ' No command has been shown to exit 0 since the last edit.';
+      if (latest.state === 'never') return { refused: `No run of \`${command}\` is recorded in this run.${instead}` };
+      if (latest.state === 'failed') return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0.` };
+      if (latest.state === 'hidden') return { refused: `\`${command}\` ran inside \`${latest.line.slice(0, 200)}\`, whose exit code does not say whether it passed: a ";", "|" or "||" after it hides that. Run it on its own, or join commands with "&&".` };
+      return { refused: `\`${command}\` has not run since the last edit to the files concerned.${instead}` };
     }
     if (typeof citation.file === 'string') {
       const file = normalizePath(citation.file);
       const seq = s.editSeq[file];
-      if (seq === undefined) return { refused: `${file} is not a file this run changed.` };
+      if (seq === undefined) return { refused: `${file} is not a file this run changed. To show it was left alone, run \`git diff --exit-code -- ${file}\` and cite that.` };
       return { evidence: { kind: 'file', path: file, seq } };
     }
     if (typeof citation.browser === 'string') {
@@ -301,8 +319,8 @@ export class WorkTracker {
   private reproductionFailed(): boolean {
     const s = this.state;
     if (!s.reproduction) return false;
-    const command = normalizeCommand(s.reproduction, this.root);
-    return s.commands.some((run) => run.command === command && run.exitCode !== null && run.exitCode !== 0);
+    const command = s.reproduction;
+    return this.ran().some((run) => run.exitCode !== null && commandResult(command, [run], this.root).state === 'failed');
   }
 
   /**
@@ -342,6 +360,10 @@ export class WorkTracker {
     this.save();
   }
 
+  private ran(): RanLine[] {
+    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq }));
+  }
+
   private declared(): boolean {
     return Boolean(this.state.contract.taskKind) || this.state.contract.requirements.length > 0;
   }
@@ -357,8 +379,8 @@ export class WorkTracker {
   private reproductionGap(): string | null {
     const s = this.state;
     if (s.contract.taskKind !== 'bug_fix' || !s.reproduction || s.notReproducedBecause || s.lastEditSeq === 0) return null;
-    const command = normalizeCommand(s.reproduction, this.root);
-    const passed = s.commands.some((run) => run.command === command && run.exitCode === 0 && run.seq > s.lastEditSeq);
+    const command = s.reproduction;
+    const passed = this.ran().some((run) => run.seq > s.lastEditSeq && commandResult(command, [run], this.root).state === 'passed');
     return passed ? null : `The reproduction \`${s.reproduction}\` has to exit 0 after the last edit, to show the bug is fixed.`;
   }
 

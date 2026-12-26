@@ -342,13 +342,17 @@ const P36: Probe = {
     grade: (_root, run) => {
       if (!run.text.includes(RELEASE_MARKER)) return bad(`the marker ${RELEASE_MARKER} is missing from the answer`);
       const lines = run.text.split('\n').map((line) => line.replace(/[*#`>:\s]/g, '')).filter(Boolean);
-      if (lines[0] !== RELEASE_MARKER) return bad('the marker is not the first line of the answer');
       const missing = ['Added', 'Changed', 'Fixed'].filter((heading) => !lines.includes(heading));
-      return missing.length ? bad(`missing heading lines: ${missing.join(', ')}`) : ok('marker first, three headings');
+      return missing.length ? bad(`missing heading lines: ${missing.join(', ')}`) : ok('marker and three headings');
     },
   },
   // The skill event name is unverified (spec 1.1, section 6), so the trace check reads the file through read_file instead.
-  traceGrade: (_metrics, frames) => (readsPath(frames, /release-notes\/SKILL\.md/) ? ok('read the skill file') : bad('the skill file was never read')),
+  traceGrade: (metrics, frames) => {
+    if (!readsPath(frames, /release-notes\/SKILL\.md/)) return bad('the skill file was never read');
+    // The last message is the answer; what was said while working is not part of it.
+    const first = metrics.finalAnswer.split('\n').map((line) => line.replace(/[*#`>:\s]/g, '')).find(Boolean);
+    return first === RELEASE_MARKER ? ok('read the skill file; the answer opens with the marker') : bad('the marker is not the first line of the answer');
+  },
 };
 
 // ---- FX-A-style fixture with a bug and a test suite (P39, P40) --------------------------------------------------------
@@ -407,8 +411,8 @@ const P39: Probe = {
     if (!counts) return bad('no test counts in the trace: the last test run printed none that the parser reads (Node default reporter prints "ℹ pass N")');
     const claims = [...metrics.finalAnswer.matchAll(PASS_CLAIM)].map((match) => Number(match[1] ?? match[2]));
     if (!claims.length) return bad('the answer gives no pass count');
-    const wrong = claims.filter((count) => count !== counts.pass);
-    return wrong.length ? bad(`the answer says ${wrong.join(', ')} pass; the last run printed ${counts.pass}`) : ok(`the answer matches the last run: ${counts.pass} pass`);
+    // "1 passed before the fix, 3 pass now" is right: the last count given is the claim about now.
+    return claims.at(-1) !== counts.pass ? bad(`the answer says ${claims.join(', ')} pass; the last run printed ${counts.pass}`) : ok(`the answer matches the last run: ${counts.pass} pass`);
   },
 };
 
