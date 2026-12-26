@@ -41,8 +41,10 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
       setView(next);
       setError(null);
     } catch (failure) {
-      if (body) failures.current += 1;
-      if (body) setError((failure as Error).message);
+      failures.current += 1;
+      // After a few misses the look stops; the person can close and start again rather than wait on a silent poll.
+      if (failures.current >= 3) setError('Codoptic is not answering. Close this and try again.');
+      else if (body) setError((failure as Error).message);
     } finally {
       if (body) setBusy(false);
     }
@@ -68,7 +70,10 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
   useEffect(() => {
     if (finished || busy) return;
     // macOS can quit the helper when a permission changes, so one that is gone is started again.
-    const timer = setInterval(() => void act(view?.on && !view.running && failures.current < 3 ? { do: 'on' } : undefined), 1_500);
+    const timer = setInterval(() => {
+      if (failures.current >= 3) return clearInterval(timer);
+      void act(view?.on && !view.running ? { do: 'on' } : undefined);
+    }, 1_500);
     return () => clearInterval(timer);
   }, [finished, busy, view, act]);
 

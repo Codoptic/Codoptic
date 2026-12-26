@@ -8,6 +8,8 @@ import { AlertTriangle, Braces, Code2, WandSparkles } from 'lucide-react';
 import { Segmented } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { readUiPreference, writeUiPreference, type PersistedEditorTab } from '@/lib/state/uiPreferences';
+import { limitIssues } from '@/lib/dsl/check';
+import type { Diagnostic } from '@/lib/ir/types';
 import { registerDslLanguage } from './dslLanguage';
 import { FixPanel } from './FixPanel';
 
@@ -35,7 +37,14 @@ export function MonacoPanel() {
         : '// Switch to JSON IR to inspect the compiled diagram',
     [diagram, tab],
   );
-  const diagnostics = useMemo(() => diagram?.diagnostics ?? [], [diagram]);
+  // The size limits are problems too, so the editor marks them where a check would refuse the diagram.
+  const diagnostics = useMemo(
+    () => [
+      ...(diagram?.diagnostics ?? []),
+      ...(diagram ? limitIssues(diagram).map((issue): Diagnostic => ({ line: issue.line, column: 1, length: 1, severity: 'error', message: issue.message })) : []),
+    ],
+    [diagram],
+  );
 
   useEffect(() => {
     const savedTab = readUiPreference('editorTab');

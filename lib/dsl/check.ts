@@ -27,7 +27,21 @@ export interface DiagramCheck {
 
 /** Problems that would drop or misdraw part of the system: an unknown shape is drawn as a box, so it is an error too. */
 const DATA_LOSS = /^(Unknown edge (source|target)|Duplicate name|Unknown shape|Unknown participant)/;
-const PATH_LIKE = /[\\/]|\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|cs|kt|swift)$/i;
+// A file path: backslashes, a leading ./ or ~/, two or more slashes, or a source file extension. One slash alone (CI/CD, TCP/IP) is a name.
+const PATH_LIKE = /\\|^(?:\.{1,2}|~)?\/|\/.*\/|\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|cs|kt|swift)$/i;
+
+/** The size limits as errors on line 1. The editor shows the same ones, so what it marks matches what a check refuses. */
+export function limitIssues(diagram: Diagram, limits: { maxEdges?: number; maxElements?: number } = {}): DiagramIssue[] {
+  const maxEdges = limits.maxEdges ?? DIAGRAM_MAX_EDGES;
+  const maxElements = limits.maxElements ?? DIAGRAM_MAX_ELEMENTS;
+  const issues: DiagramIssue[] = [];
+  const elements = diagram.nodes.length + diagram.groups.length;
+  if (diagram.edges.length > maxEdges)
+    issues.push({ line: 1, message: `${diagram.edges.length} edges is more than ${maxEdges}: merge parallel edges, or split the view into layers.` });
+  if (elements > maxElements)
+    issues.push({ line: 1, message: `${elements} nodes and groups is more than ${maxElements}: group detail into fewer, larger components.` });
+  return issues;
+}
 
 export function checkDiagramDsl(dsl: string, limits: { maxEdges?: number; maxElements?: number } = {}): DiagramCheck {
   const maxEdges = limits.maxEdges ?? DIAGRAM_MAX_EDGES;
@@ -41,10 +55,7 @@ export function checkDiagramDsl(dsl: string, limits: { maxEdges?: number; maxEle
   }
   const elements = diagram.nodes.length + diagram.groups.length;
   if (elements === 0) errors.push({ line: 1, message: 'The diagram declares no nodes or groups.' });
-  if (diagram.edges.length > maxEdges)
-    errors.push({ line: 1, message: `${diagram.edges.length} edges is more than ${maxEdges}: merge parallel edges, or split the view into layers.` });
-  if (elements > maxElements)
-    errors.push({ line: 1, message: `${elements} nodes and groups is more than ${maxElements}: group detail into fewer, larger components.` });
+  errors.push(...limitIssues(diagram, { maxEdges, maxElements }));
   const connected = new Set<string>();
   for (const e of diagram.edges) {
     connected.add(e.source);

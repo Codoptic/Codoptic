@@ -95,6 +95,35 @@ async function drainDraftSaveQueue(): Promise<void> {
   return _draftSaveInFlight;
 }
 
+// Typing does not rewrite the stored preference on every key: the latest text is written after a short pause, and when the page hides.
+const DSL_PREFERENCE_DELAY_MS = 300;
+let _dslPreferenceTimer: ReturnType<typeof setTimeout> | null = null;
+let _dslPreferencePending: string | null = null;
+
+function flushDslPreference(): void {
+  if (_dslPreferenceTimer) clearTimeout(_dslPreferenceTimer);
+  _dslPreferenceTimer = null;
+  if (_dslPreferencePending === null) return;
+  writeUiPreference('dslText', _dslPreferencePending);
+  _dslPreferencePending = null;
+}
+
+function queueDslPreference(text: string): void {
+  _dslPreferencePending = text;
+  if (_dslPreferenceTimer) clearTimeout(_dslPreferenceTimer);
+  _dslPreferenceTimer = setTimeout(flushDslPreference, DSL_PREFERENCE_DELAY_MS);
+}
+
+/** A whole-text change (opening, restoring, layers) is written at once, so an older typed text cannot land after it. */
+function writeDslNow(text: string): void {
+  _dslPreferencePending = null;
+  if (_dslPreferenceTimer) clearTimeout(_dslPreferenceTimer);
+  _dslPreferenceTimer = null;
+  writeUiPreference('dslText', text);
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', flushDslPreference);
+
 function scheduleDraftSave(): void {
   if (typeof window === 'undefined' || !_getState) return;
   _pendingDraftSnapshot = snapshotDraft(_getState());
@@ -463,7 +492,7 @@ export const useDiagramStore = create<State>()(
         set({ theme });
       },
       setDsl: (text) => {
-        writeUiPreference('dslText', text);
+        queueDslPreference(text);
         set((state) => {
           const now = Date.now();
           if (state.activeProjectId) {
@@ -659,7 +688,7 @@ export const useDiagramStore = create<State>()(
           const newDslText = wasActive ? state.multiLayer.overview.dsl : state.dslText;
           if (wasActive) {
             writeUiPreference('activeLayer', 'overview');
-            writeUiPreference('dslText', newDslText);
+            writeDslNow(newDslText);
           }
 
           // Persist to localStorage if there is an active project tab
@@ -694,7 +723,7 @@ export const useDiagramStore = create<State>()(
       addGeneratedProject: async (name, dsl, multiLayer?, instructionMarkdown?, source?) => {
         const project = addStoredProject(name, dsl, multiLayer, instructionMarkdown, source);
         writeActiveProjectId(project.id);
-        writeUiPreference('dslText', dsl);
+        writeDslNow(dsl);
         writeUiPreference('activeLayer', 'overview');
         writeUiPreference('instructionMarkdown', instructionMarkdown ?? '');
         const now = Date.now();
@@ -714,7 +743,7 @@ export const useDiagramStore = create<State>()(
         return project.id;
       },
       openProject: (project) => {
-        writeUiPreference('dslText', project.dsl);
+        writeDslNow(project.dsl);
         writeUiPreference('instructionMarkdown', project.instructionMarkdown ?? '');
         writeActiveProjectId(project.id);
         // Start with clean overrides so the canonical layout is shown immediately,

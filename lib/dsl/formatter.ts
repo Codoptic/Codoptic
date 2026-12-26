@@ -10,6 +10,7 @@
  */
 
 import type { Diagram, IREdge, IRGroup, IRNode } from '../ir/types';
+import { slugify } from './slug';
 
 function quote(text: string): string {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r\n?|\n/g, '\\n')}"`;
@@ -43,6 +44,8 @@ function nodeProps(n: IRNode): string {
   if (n.color) entries.push(['color', n.color]);
   if (n.icon) entries.push(['icon', n.icon]);
   if (n.label) entries.push(['label', n.label]);
+  // Keep an id that the name would not give, or overrides keyed by it detach on the next rewrite.
+  if (n.id !== slugify(n.name)) entries.push(['id', n.id]);
   if (n.width) entries.push(['width', n.width]);
   if (n.height) entries.push(['height', n.height]);
   if (n.shape) entries.push(['shape', n.shape]);
@@ -63,6 +66,7 @@ function groupProps(g: IRGroup): string {
   if (g.collapsed) entries.push(['collapsed', true]);
   if (g.padding && g.padding !== 24) entries.push(['padding', g.padding]);
   if (g.note) entries.push(['note', g.note]);
+  if (g.id !== slugify(g.name)) entries.push(['id', g.id]);
   if (!entries.length) return '';
   return ` [${entries.map(([k, v]) => `${k}: ${fmtPropValue(v)}`).join(', ')}]`;
 }

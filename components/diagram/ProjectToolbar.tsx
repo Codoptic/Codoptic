@@ -1,5 +1,6 @@
 'use client';
 
+import { useShortcutLabel } from './useShortcutLabel';
 import { useCallback, useEffect, useState } from 'react';
 import { Clipboard, Download, Eye, FileJson, FileCode2, FolderOpen, GitBranch, Image as ImageIcon, Link, Save, ScanSearch, RotateCcw, X, Files } from 'lucide-react';
 import { IconButton, Menu, type MenuItem } from '@/components/ui';
@@ -40,6 +41,7 @@ export function ProjectToolbar({
   onResetLayout,
   onCheckAgainstCode,
 }: ProjectToolbarProps) {
+  const saveKey = useShortcutLabel('Ctrl+S');
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -114,7 +116,7 @@ export function ProjectToolbar({
 
   return (
     <div role="toolbar" aria-label="Project actions" className="flex shrink-0 items-center gap-1">
-      <IconButton icon={Save} label="Save project" shortcut="Ctrl+S" tone="good" busy={busy} onClick={() => void save()} />
+      <IconButton icon={Save} label="Save project" shortcut={saveKey} tone="good" busy={busy} onClick={() => void save()} />
       <Menu
         label="Export"
         items={exportItems}

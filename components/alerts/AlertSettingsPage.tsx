@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { SentEntry } from '@/lib/alerts/sentLog';
 import type { AlertEvent, AlertSettings, AlertSettingsView } from '@/lib/alerts/settings';
-import { Check, CircleAlert, Send, Shuffle } from 'lucide-react';
+import { Check, CircleAlert, RefreshCw, Send, Shuffle } from 'lucide-react';
 import { Button, Field, Switch, field } from '@/components/ui';
 import { PERMISSION_EVENT } from './AlertListener';
 
@@ -53,10 +53,12 @@ export function AlertSettingsPage() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [tests, setTests] = useState<Partial<Record<Channel, Result>>>({});
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     let left = false;
-    void call('/api/alerts/settings').then((read) => {
+    // A server that never answers must not leave the page on "Loading…" forever.
+    void call('/api/alerts/settings', { signal: AbortSignal.timeout(10_000) }).then((read) => {
       if (left) return;
       if (read.ok) {
         const next = read.value as View;
@@ -73,7 +75,7 @@ export function AlertSettingsPage() {
     return () => {
       left = true;
     };
-  }, []);
+  }, [reads]);
 
   const changed = Boolean(view && draft) && (password !== '' || token !== '' || JSON.stringify(draft) !== JSON.stringify(view!.settings));
   useEffect(() => {
@@ -81,6 +83,13 @@ export function AlertSettingsPage() {
   }, [view, draft, password, token, ownServer, changed]);
 
   if (!view || !draft) {
+    if (result && !result.ok)
+      return (
+        <div role="alert" className="space-y-3 p-6 text-[13px] text-ink-100">
+          <p className="text-danger">{result.text}</p>
+          <Button icon={RefreshCw} onClick={() => { setResult(null); setReads((n) => n + 1); }}>Try again</Button>
+        </div>
+      );
     return <div className="p-6 text-[13px] text-ink-100">{result ? <Say result={result} /> : 'Loading…'}</div>;
   }
 
@@ -151,7 +160,14 @@ export function AlertSettingsPage() {
 
         {view.problem && <p role="alert" className="rounded-md border border-warn px-3 py-2 text-[13px]">{view.problem}</p>}
 
-        {section('mac', 'This Mac', 'A notification, and a mark on the Codoptic tab. Shows the project and task name.', null)}
+        {section(
+          'mac',
+          'This Mac',
+          'A notification, and a mark on the Codoptic tab. Shows the project and task name.',
+          typeof Notification !== 'undefined' && Notification.permission === 'denied' ? (
+            <p className="text-[13px] leading-5 text-warn">Notifications are blocked for this site in the browser. Allow them in the site settings; until then only the tab mark shows.</p>
+          ) : null,
+        )}
 
         {section(
           'email',
@@ -163,7 +179,7 @@ export function AlertSettingsPage() {
             </Field>
             <Switch
               label="Let me answer by replying"
-              hint="Reply links answer a run in one tap, and can approve anything it asks for, including risky commands. Anyone who can use your mailbox could too, so keep it private. Each works once, within 24 hours."
+              hint="Reply links answer a run in one tap. Anyone with your mailbox can approve a run, so keep it private. Each works once, within 24 hours."
               checked={draft.email.replies}
               onChange={(replies) => edit('email', { replies })}
             />
@@ -206,7 +222,7 @@ export function AlertSettingsPage() {
             </div>
             <Switch
               label="Let me answer from the phone"
-              hint="Buttons approve, decline, stop or answer, including risky commands. Each works once, within 24 hours."
+              hint="Buttons approve, decline, stop or answer. Each works once, within 24 hours."
               checked={draft.ntfy.replies}
               onChange={(replies) => edit('ntfy', { replies })}
             />

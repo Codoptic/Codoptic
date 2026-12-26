@@ -19,13 +19,13 @@ export function MacControlSettings() {
   const [error, setError] = useState<string | null>(null);
   const [settingUp, setSettingUp] = useState<'all' | 'accessibility' | 'screen' | null>(null);
   const load = useCallback(async () => {
-    const response = await fetch('/api/mac-control').catch(() => null);
+    const response = await fetch('/api/mac-control', { signal: AbortSignal.timeout(10_000) }).catch(() => null);
     if (response?.ok) setView((await response.json()) as MacControlView);
     setUnreachable(!response?.ok);
   }, []);
   useEffect(() => void load(), [load]);
-  // The person answers in System Settings, so the page looks again while something is missing.
-  const waiting = Boolean(view?.running && (!view.accessibility || !view.screen));
+  // The person answers in System Settings, so the page looks again while the required permission is missing. The optional screen permission is not waited for.
+  const waiting = Boolean(view?.running && !view.accessibility);
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => { if (!document.hidden) void load(); }, 2_000);
@@ -49,7 +49,7 @@ export function MacControlSettings() {
     <div className="space-y-6">
       <Switch
         label="Let the agent use apps on this Mac"
-        hint={busy && !view.on ? 'Adding the Codoptic app. A few seconds the first time.' : 'Asks once per app, to look or to use. Full access skips this.'}
+        hint={busy && !view.on ? 'Adding the Codoptic app. A few seconds the first time.' : 'Asks once per app: to look, or to use. Full access skips this.'}
         checked={view.on || (busy && !view.on)}
         disabled={busy}
         onChange={(next) => (next ? setSettingUp('all') : void send({ do: 'off' }))}

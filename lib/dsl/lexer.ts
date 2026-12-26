@@ -40,6 +40,8 @@ export interface Token {
   length: number;
   /** The text was in quotes, so it is text even when it reads as a number or as true. */
   quoted?: boolean;
+  /** A double quote opened here and never closed on the line, so the name runs to the end of the line. */
+  unclosedQuote?: boolean;
 }
 
 const EDGE_OPS: Array<{ src: string; kind: TokenKind }> = [
@@ -197,12 +199,14 @@ export function lex(source: string): Token[] {
       const raw = line.slice(startCol, end);
       const trimmed = raw.replace(/\s+$/, '');
       if (trimmed.length > 0) {
+        const unclosedQuote = line[startCol] === '"' && line.indexOf('"', startCol + 1) === -1;
         tokens.push({
           kind: 'IDENT',
           value: trimmed,
           line: lineNo,
           col: startCol + 1,
           length: trimmed.length,
+          ...(unclosedQuote ? { unclosedQuote: true } : {}),
         });
       }
       i = end;

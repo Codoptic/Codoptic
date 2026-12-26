@@ -4,12 +4,12 @@
 Browser [color: sky, icon: monitor] {
   Diagram Workspace [icon: layout, color: sky, source: "components/diagram/DiagramWorkspace.tsx:127", note: "the diagram page and its panels"]
   Agent Panel [icon: bot, color: sky, source: "components/agent/AgentPanel.tsx:32", note: "starts a diagram run"]
-  Project Store [icon: database, color: sky, source: "lib/state/store.ts:354", note: "projects, undo and saved versions"]
+  Project Store [icon: database, color: sky, source: "lib/state/store.ts:383", note: "projects, undo and saved versions"]
 }
 
 Diagram Pipeline [color: teal, icon: workflow] {
-  DSL Compiler [icon: code, color: teal, source: "lib/dsl/compiler.ts:342", note: "text to a diagram"]
-  DSL Check [icon: shield, color: teal, source: "lib/dsl/check.ts:32", note: "syntax and limits"]
+  DSL Compiler [icon: code, color: teal, source: "lib/dsl/compiler.ts:333", note: "text to a diagram"]
+  DSL Check [icon: shield, color: teal, source: "lib/dsl/check.ts:46", note: "syntax and limits"]
   Layout [icon: layers, color: teal, source: "lib/layout/strategies.ts:62", note: "places the boxes"]
   Renderer [icon: pencil, color: teal, source: "lib/render/svgScene.tsx:79", note: "draws the SVG"]
   Drift Check [icon: search, color: teal, source: "lib/diagram-drift/checkDrift.ts:145", note: "diagram against code"]

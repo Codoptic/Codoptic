@@ -234,7 +234,7 @@ export function ModelsSettings() {
 
 function KeyNote({ status, checkedWhen, error, ok }: { status: ProviderStatus; checkedWhen: string; error?: string; ok: boolean }) {
   if (ok) return <p className="mt-1 text-[13px] text-accent-cool" role="status">Provider accepted the key · checked at {checkedWhen}</p>;
-  if (error) return <p className="mt-1 break-words text-[13px] text-danger" role="status">Not ready at {checkedWhen}: {error}</p>;
+  if (error) return <p className="mt-1 break-words text-[13px] text-danger" role="alert">Not ready at {checkedWhen}: {error}</p>;
   if (status === 'key-set') return <p className="mt-1 text-[13px] text-accent-cool">The key in .env.local is used.</p>;
   if (status === 'needs-key') return <p className="mt-1 text-[13px] text-warn">No key in .env.local. Type one here.</p>;
   return null;
