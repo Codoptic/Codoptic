@@ -984,6 +984,11 @@ export class CodeAgentLoop {
         if (grew) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
         continue;
       }
+      if (this.talkedTooLong) {
+        this.longTalks += 1;
+        this.messages.push({ role: 'user', harness: 'note', content: `Your reply was stopped at ${LONG_TALK_CHARS.toLocaleString('en-AU')} characters because it had not called a tool. What you worked out is kept above. Do not go over it again: act on it now with your next tool call, and check it by running it rather than by reasoning.` });
+        continue;
+      }
       if (!turn.toolCalls.length) {
         const recoverableFeedback = buildRecoverableFailureDirective(ctx);
         if (recoverableFeedback && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
@@ -1032,6 +1037,7 @@ export class CodeAgentLoop {
       }
 
       this.textOnlyTurnBacks = 0;
+      this.longTalks = 0;
       // A tool call cut off at the output limit is not run (executeToolCalls says so); the retry gets more room.
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
       const completion = await this.executeToolCalls(turn, ctx, opts);
@@ -1231,6 +1237,10 @@ export class CodeAgentLoop {
     notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
   }
 
+  /** The last reply was stopped for talking past LONG_TALK_CHARS, and how many were in a row. */
+  private talkedTooLong = false;
+  private longTalks = 0;
+
   /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */
   private stoppedThinking = false;
 
@@ -1254,79 +1264,92 @@ export class CodeAgentLoop {
     let attemptStartedAt = startedAt;
     let reasoningChars = 0;
     let answered: ModelAttempt | undefined;
-    for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
-          signal,
-          toolChoice: 'auto',
-          // One key for the whole session: its requests share a prefix, which a provider's prompt cache can reuse.
-          promptCacheKey: ctx.sessionId,
-          maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
-          maxStatedWaitMs: opts.unattendedWaitMs,
-          // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
-          // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
-          ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),
-    })) {
-      if (event.type === 'status') {
-        if (firstOutputAt === undefined) attemptStartedAt = Date.now();
-        await ctx.emit({
-          type: 'agent_status',
-          status: {
-            id: `status:${ctx.runId}:model:${Date.now()}`,
-            title: event.message,
-            phase: 'model_turn',
-            status: 'running',
-            createdAt: Date.now(),
-          },
-        });
-      } else if (event.type === 'attempt') {
-        if (event.attempt.outcome === 'answered') answered = event.attempt;
-        if (event.attempt.thinkingOff && ctx.thinking !== 'off') await this.stopThinking(ctx);
-        // Only what went wrong gets its own line; the attempt that answered is in the turn's record.
-        else await ctx.emitRuntime('model.attempt', event.attempt);
-      } else if (event.type === 'text_delta') {
-        firstOutputAt ??= Date.now();
-        const first = !streamedText;
-        streamedText += event.delta;
-        if (ctx.longWrite) {
-          // A file's text, written as a reply: shown as progress, not as a chat message.
-          if (first || streamedText.length % 4_000 < event.delta.length) {
-            await ctx.emit({
-              type: 'agent_status',
-              status: { id: `status:${ctx.runId}:long-write:${ctx.longWrite.path}`, title: ctx.longWrite.path ? `Writing ${ctx.longWrite.path}` : 'Writing a file', detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
-            });
+    // Only where every reply must act: a run that ends through attempt_completion never needs a long plain reply.
+    const talkLimit = opts.requireCompletionCall && !ctx.isSubagent && !ctx.longWrite && tools.length && this.longTalks < MAX_LONG_TALKS ? LONG_TALK_CHARS : Infinity;
+    const enough = new AbortController();
+    let acting = false;
+    this.talkedTooLong = false;
+    try {
+      for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
+            signal: signal ? AbortSignal.any([signal, enough.signal]) : enough.signal,
+            toolChoice: 'auto',
+            // One key for the whole session: its requests share a prefix, which a provider's prompt cache can reuse.
+            promptCacheKey: ctx.sessionId,
+            maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
+            maxStatedWaitMs: opts.unattendedWaitMs,
+            // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
+            // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
+            ...(ctx.longWrite || ctx.thinking === 'off' ? { thinking: 'off' as const } : {}),
+      })) {
+        if (event.type === 'status') {
+          if (firstOutputAt === undefined) attemptStartedAt = Date.now();
+          await ctx.emit({
+            type: 'agent_status',
+            status: {
+              id: `status:${ctx.runId}:model:${Date.now()}`,
+              title: event.message,
+              phase: 'model_turn',
+              status: 'running',
+              createdAt: Date.now(),
+            },
+          });
+        } else if (event.type === 'attempt') {
+          if (event.attempt.outcome === 'answered') answered = event.attempt;
+          if (event.attempt.thinkingOff && ctx.thinking !== 'off') await this.stopThinking(ctx);
+          // Only what went wrong gets its own line; the attempt that answered is in the turn's record.
+          else await ctx.emitRuntime('model.attempt', event.attempt);
+        } else if (event.type === 'text_delta') {
+          firstOutputAt ??= Date.now();
+          const first = !streamedText;
+          streamedText += event.delta;
+          if (ctx.longWrite) {
+            // A file's text, written as a reply: shown as progress, not as a chat message.
+            if (first || streamedText.length % 4_000 < event.delta.length) {
+              await ctx.emit({
+                type: 'agent_status',
+                status: { id: `status:${ctx.runId}:long-write:${ctx.longWrite.path}`, title: ctx.longWrite.path ? `Writing ${ctx.longWrite.path}` : 'Writing a file', detail: `${streamedText.length.toLocaleString('en-AU')} characters in this reply`, phase: 'model_turn', status: 'running', createdAt: Date.now() },
+              });
+            }
+          } else if (ctx.isSubagent) {
+            // A helper's narration is not the conversation: show it as a status line only.
+            const sentence = latestProgressSentence(streamedText);
+            if (sentence) {
+              await ctx.emit({
+                type: 'agent_status',
+                status: { id: `status:${ctx.runId}:model:text`, title: sentence, phase: 'model_turn', status: 'running', createdAt: Date.now() },
+              });
+            }
+          } else {
+            // Claude Code style: the model's words reach the chat as it writes them, one message per turn.
+            await ctx.emit({ type: 'text_delta', delta: first ? event.delta.trimStart() : event.delta, newMessage: first || undefined });
           }
-        } else if (ctx.isSubagent) {
-          // A helper's narration is not the conversation: show it as a status line only.
-          const sentence = latestProgressSentence(streamedText);
-          if (sentence) {
-            await ctx.emit({
-              type: 'agent_status',
-              status: { id: `status:${ctx.runId}:model:text`, title: sentence, phase: 'model_turn', status: 'running', createdAt: Date.now() },
-            });
-          }
-        } else {
-          // Claude Code style: the model's words reach the chat as it writes them, one message per turn.
-          await ctx.emit({ type: 'text_delta', delta: first ? event.delta.trimStart() : event.delta, newMessage: first || undefined });
+          if (!acting && streamedText.length > talkLimit) enough.abort();
+        } else if (event.type === 'reasoning_delta') {
+          firstOutputAt ??= Date.now();
+          reasoningChars += event.delta.length;
+          if (!ctx.isSubagent) await ctx.emit({ type: 'agent_reasoning_delta', delta: event.delta });
+        } else if (event.type === 'tool_call_delta') {
+          acting = true;
+          firstOutputAt ??= Date.now();
+          await ctx.emit({
+            type: 'agent_status',
+            status: {
+              id: `status:${ctx.runId}:tool-draft:${event.toolCallId}`,
+              title: event.name ? `Preparing ${event.name}` : 'Preparing tool call',
+              detail: event.inputDelta,
+              phase: 'model_turn',
+              status: 'running',
+              createdAt: Date.now(),
+            },
+          });
+        } else if (event.type === 'final') {
+          finalTurn = event.turn;
         }
-      } else if (event.type === 'reasoning_delta') {
-        firstOutputAt ??= Date.now();
-        reasoningChars += event.delta.length;
-        if (!ctx.isSubagent) await ctx.emit({ type: 'agent_reasoning_delta', delta: event.delta });
-      } else if (event.type === 'tool_call_delta') {
-        firstOutputAt ??= Date.now();
-        await ctx.emit({
-          type: 'agent_status',
-          status: {
-            id: `status:${ctx.runId}:tool-draft:${event.toolCallId}`,
-            title: event.name ? `Preparing ${event.name}` : 'Preparing tool call',
-            detail: event.inputDelta,
-            phase: 'model_turn',
-            status: 'running',
-            createdAt: Date.now(),
-          },
-        });
-      } else if (event.type === 'final') {
-        finalTurn = event.turn;
       }
+    } catch (err) {
+      if (!enough.signal.aborted || signal?.aborted) throw err;
+      this.talkedTooLong = true;
+      finalTurn = { text: streamedText, toolCalls: [], stopReason: 'end_turn' };
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
     this.lastAttemptMs = Date.now() - attemptStartedAt;
@@ -1913,6 +1936,13 @@ const REPLY_DEADLINE_MS: Record<string, number> = { freerouter: 265_000 };
  * 44,000 characters with no tool call, 602 s).
  */
 const HELPER_TURN_OUTPUT = 6_000;
+/**
+ * A reply this long that has not started a tool call is stopped and answered with "act on it". Of 7,049 replies in the kept
+ * traces that went on to call a tool, 35 were longer, and they took an hour between them: 51,706 characters before one search.
+ */
+const LONG_TALK_CHARS = 12_000;
+/** After this many in a row the model may finish its reply, so a run cannot be held here. */
+const MAX_LONG_TALKS = 2;
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
 const ASSUMED_OUTPUT_RATE = 60;
 
