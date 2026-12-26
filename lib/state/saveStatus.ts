@@ -43,6 +43,7 @@ export function useSaveFailures(): readonly string[] {
 
 /** A short, plain message for the "not saved" notice, or null when nothing has failed. */
 export function saveFailureMessage(kinds: readonly string[]): string | null {
-  if (kinds.length === 0) return null;
+  // The browser database is the copy that counts. A full quick store alone loses nothing.
+  if (!kinds.includes('catalog')) return null;
   return 'Your latest changes are not saved on this device. Export the diagram to keep a copy, then free up some space.';
 }

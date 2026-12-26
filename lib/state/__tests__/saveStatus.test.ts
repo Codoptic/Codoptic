@@ -6,7 +6,11 @@ describe('save status', () => {
     reportSaveFailed('projects');
     reportSaveFailed('projects');
     expect(getSaveFailures()).toEqual(['projects']);
+    // The database copy still saved, so nothing is lost and nothing is said.
+    expect(saveFailureMessage(getSaveFailures())).toBeNull();
+    reportSaveFailed('catalog');
     expect(saveFailureMessage(getSaveFailures())).toMatch(/not saved/);
+    reportSaveOk('catalog');
     reportSaveOk('projects');
     expect(getSaveFailures()).toEqual([]);
     expect(saveFailureMessage(getSaveFailures())).toBeNull();

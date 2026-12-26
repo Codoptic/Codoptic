@@ -1,11 +1,10 @@
 'use client';
 
+import { reportSaveFailed, reportSaveOk } from './saveStatus';
 import type { LayoutStrategy } from '@/lib/layout/strategies';
 import type { ProviderId } from '@/lib/agent/providers/types';
 
 const UI_PREFERENCES_KEY = 'codoptic:ui-preferences:v1';
-
-import { reportSaveFailed, reportSaveOk } from './saveStatus';
 
 export type PersistedMode = 'editor' | 'code-space' | 'agent' | 'multi-layer' | 'custom-prompt' | 'runs' | 'settings';
 export type PersistedTheme = 'dark' | 'light';
