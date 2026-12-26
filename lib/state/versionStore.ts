@@ -25,6 +25,8 @@ export interface NewVersion {
 }
 
 export const VERSION_LABEL_MAX = 120;
+/** Older versions of one project are dropped past this, so the store does not grow without end. */
+export const MAX_VERSIONS_PER_PROJECT = 50;
 
 const versionRecordSchema = z.object({
   id: z.string().min(1).max(200),
@@ -65,7 +67,25 @@ export async function saveVersion(input: NewVersion): Promise<DiagramVersion> {
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error ?? new Error('The version save was cancelled.'));
   });
+  await pruneVersions(db, input.projectName);
   return checked;
+}
+
+/** Deletes the oldest versions of a project beyond the cap. Failing to prune does not undo the save. */
+function pruneVersions(db: IDBDatabase, projectName: string): Promise<void> {
+  return new Promise((resolve) => {
+    const tx = db.transaction(VERSIONS_STORE, 'readwrite');
+    const store = tx.objectStore(VERSIONS_STORE);
+    const all = store.index('projectName').getAll(projectName);
+    all.onsuccess = () => {
+      const rows = (all.result as Array<{ id: string; createdAt: number }>).filter((row) => typeof row.createdAt === 'number');
+      rows.sort((a, b) => b.createdAt - a.createdAt);
+      for (const old of rows.slice(MAX_VERSIONS_PER_PROJECT)) store.delete(old.id);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+    tx.onabort = () => resolve();
+  });
 }
 
 /** Versions of one project, newest first. Damaged records are skipped. */

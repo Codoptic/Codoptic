@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { ProjectDialogShell } from './ProjectDialogShell';
 import { formatSavedAt } from './ProjectDialog';
-import { applySnapshot, currentSnapshot, type DiagramSnapshot } from '@/lib/state/projectSnapshot';
+import { currentSnapshot, openSnapshot, type DiagramSnapshot } from '@/lib/state/projectSnapshot';
 import { compareDiagramDsl, type ChangedItem, type DiagramComparison, type ElementSummary } from '@/lib/state/diagramVersions';
 import { listVersions, saveVersion, VERSION_LABEL_MAX, type DiagramVersion } from '@/lib/state/versionStore';
 
@@ -191,7 +191,8 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
       const safetyLabel = `Before restoring "${version.label}"`.slice(0, VERSION_LABEL_MAX);
       await saveVersion({ projectName, label: safetyLabel, ...currentSnapshot() });
       const snapshot: DiagramSnapshot = { dsl: version.dsl, overrides: version.overrides, diagramType: version.diagramType };
-      applySnapshot(snapshot);
+      // Same as opening another diagram: a generated project that is open is left first, so the old text does not land in it.
+      openSnapshot(snapshot);
       setPendingRestore(null);
       onStatus(`Restored "${version.label}". The state before the restore is saved as a version.`, 'info');
       onClose();
@@ -239,14 +240,14 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
               }}
               aria-invalid={labelError ? true : undefined}
               placeholder="For example, Before the payments change"
-              className="h-9 rounded-md border border-accent/20 bg-ink-850 px-3 text-[13px] text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="ui-target h-9 rounded-md border border-accent/20 bg-ink-850 px-3 text-[13px] text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             />
           </label>
           <button
             type="button"
             onClick={nameVersion}
             disabled={busy}
-            className="inline-flex h-9 items-center rounded-full border border-accent/45 bg-accent/15 px-4 text-[13px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="ui-target inline-flex h-9 items-center rounded-full border border-accent/45 bg-accent/15 px-4 text-[13px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             Save version
           </button>
@@ -286,7 +287,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                       type="button"
                       onClick={() => setPendingRestore(null)}
                       disabled={busy}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="ui-target inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Cancel
                     </button>
@@ -294,7 +295,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                       type="button"
                       onClick={() => restore(version)}
                       disabled={busy}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/45 bg-accent/15 px-3 text-[13px] font-medium text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="ui-target inline-flex h-9 items-center rounded-full border border-accent/45 bg-accent/15 px-3 text-[13px] font-medium text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Restore
                     </button>
@@ -305,7 +306,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                     onClick={() => setPendingRestore(version.id)}
                     disabled={busy}
                     aria-label={`Restore ${version.label}`}
-                    className="inline-flex h-9 items-center rounded-full border border-accent/30 bg-accent/10 px-3 text-[13px] text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                    className="ui-target inline-flex h-9 items-center rounded-full border border-accent/30 bg-accent/10 px-3 text-[13px] text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     Restore
                   </button>
@@ -328,7 +329,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                 id={fromSelectId}
                 value={fromId}
                 onChange={(e) => setFromChoice(e.target.value)}
-                className="h-9 rounded-md border border-accent/20 bg-ink-850 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="ui-target h-9 rounded-md border border-accent/20 bg-ink-850 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -343,7 +344,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
                 id={toSelectId}
                 value={toId}
                 onChange={(e) => setToChoice(e.target.value)}
-                className="h-9 rounded-md border border-accent/20 bg-ink-850 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="ui-target h-9 rounded-md border border-accent/20 bg-ink-850 px-2 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -355,7 +356,7 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
             <button
               type="button"
               onClick={compare}
-              className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="ui-target inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Compare
             </button>

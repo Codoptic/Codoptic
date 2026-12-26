@@ -31,13 +31,15 @@ export function rewriteDeclProp(dsl: string, name: string, key: string, value: s
   const at = findDeclaration(tokens, name);
   if (at === -1) return dsl;
   const lines = sourceLines(dsl);
+  // Join with the file's own line ending, so a Windows file keeps its CRLF after an edit.
+  const eol = dsl.includes('\r\n') ? '\r\n' : '\n';
   const starts: number[] = [];
   let offset = 0;
   for (const line of lines) {
     starts.push(offset);
-    offset += line.length + 1;
+    offset += line.length + eol.length;
   }
-  const source = lines.join('\n');
+  const source = lines.join(eol);
   const startOf = (t: Token) => starts[t.line - 1]! + t.col - 1;
   const endOf = (t: Token) => startOf(t) + t.length;
   const splice = (from: number, to: number, text: string) => source.slice(0, from) + text + source.slice(to);

@@ -10,6 +10,8 @@ export function HealthPanel() {
   const [report, setReport] = useState<HealthReport | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when a new run failed, so the rows below are not mistaken for the current state.
+  const [stale, setStale] = useState(false);
 
   async function run() {
     setRunning(true);
@@ -19,11 +21,14 @@ export function HealthPanel() {
       const body = (await response.json().catch(() => null)) as HealthReport | { error?: string } | null;
       if (!response.ok || !body || !('results' in body)) {
         setError((body && 'error' in body && body.error) || 'The checks did not run. Restart Codoptic and try again.');
+        setStale(true);
         return;
       }
       setReport(body);
+      setStale(false);
     } catch {
       setError('Codoptic could not be reached. Check that it is running.');
+      setStale(true);
     } finally {
       setRunning(false);
     }
@@ -47,6 +52,8 @@ export function HealthPanel() {
           {error}
         </p>
       ) : null}
+
+      {report && stale ? <p className="text-sm text-warn">These results are from an earlier run. The last run did not finish.</p> : null}
 
       {report ? (
         <ul className="flex flex-col divide-y divide-ink-700 rounded-lg border border-ink-700">
@@ -81,7 +88,7 @@ function HealthRow({ result }: { result: HealthResult }) {
       <Icon size={18} strokeWidth={1.9} className={`mt-0.5 shrink-0 ${tone}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-ink-100">
-          {result.name} <span className="sr-only">({word})</span>
+          {result.name} <span className={`ml-1 text-[13px] font-normal ${tone}`}>{word}</span>
         </p>
         <p className="text-sm text-ink-300 [overflow-wrap:anywhere]">{result.found}</p>
         {result.fix ? <p className="mt-1 text-sm text-ink-100 [overflow-wrap:anywhere]">Fix: {result.fix}</p> : null}
