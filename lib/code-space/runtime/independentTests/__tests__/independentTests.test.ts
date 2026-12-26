@@ -1,3 +1,4 @@
+import { nodeTestFlags } from '../testBench';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -138,4 +139,11 @@ describe('one round inside a run', () => {
     expect(requestText('Fix the typo.', ['Build the app.', 'Fix the typo.'])).toMatch(/Background only[\s\S]*Build the app\.[\s\S]*<\/earlier>\n\nFix the typo\.$/);
     expect(requestText('Only this.', ['Only this.'], 'tests pass')).toBe('Only this.\n\nIt is finished when: tests pass');
   });
+});
+
+it('starts node as the project\'s own test script does', () => {
+  expect(nodeTestFlags({ test: 'node --require ./tests/setup.cjs --import tsx --test tests/*.test.ts' })).toEqual(['--require', './tests/setup.cjs', '--import', 'tsx']);
+  expect(nodeTestFlags({ test: 'npm run lint', 'test:unit': 'NODE_ENV=test tsx --test --test-reporter=dot src' })).toEqual(['--import', 'tsx']);
+  expect(nodeTestFlags({ test: 'node --test' })).toEqual([]);
+  expect(nodeTestFlags({ test: 'node scripts/run.js' })).toEqual([]);
 });

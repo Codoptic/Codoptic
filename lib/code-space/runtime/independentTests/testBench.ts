@@ -20,6 +20,8 @@ export interface TestBench {
   extension: string;
   /** Python's own command, such as a project's .venv. */
   python?: { command: string; args: string[] };
+  /** What the project's own test script gives node before the files: a loader for TypeScript, a set-up file. */
+  flags?: string[];
   /** An older test of the project, for its style and imports. Never one this run wrote. */
   sample?: { path: string; text: string };
 }
@@ -62,7 +64,7 @@ export async function findBench(root: string, input: { projectFiles: string[]; c
   let home = path.posix.dirname(script);
   while (home !== '.' && !projectFiles.includes(`${home}/package.json`)) home = path.posix.dirname(home);
   if (home === '.') home = '';
-  const manifest = JSON.parse(await readFile(path.join(root, home, 'package.json'), 'utf8').catch(() => '{}')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; type?: string };
+  const manifest = JSON.parse(await readFile(path.join(root, home, 'package.json'), 'utf8').catch(() => '{}')) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; type?: string };
   const has = (name: string) => Boolean(manifest.dependencies?.[name] ?? manifest.devDependencies?.[name]);
   const kind: BenchKind = has('vitest') ? 'vitest' : has('jest') ? 'jest' : 'node';
   const tests = older.filter((file) => inside(home, file) && /\.[cm]?[jt]sx?$/.test(file));
@@ -70,7 +72,32 @@ export async function findBench(root: string, input: { projectFiles: string[]; c
   const typed = /\.[cm]?tsx?$/.test(sample?.path ?? script);
   // Node runs TypeScript itself only for plain syntax; a project that tests with node:test and .ts files shows how in its sample.
   const extension = kind === 'node' ? (sample ? path.posix.basename(sample.path).replace(/^[^.]*/, '') : '.test.mjs') : `.test.${typed ? 'ts' : 'js'}`;
-  return { kind, home, folder: folderOf(sample?.path ?? tests[0], path.posix.join(home || '.', 'tests')), extension, sample };
+  const flags = kind === 'node' ? nodeTestFlags(manifest.scripts) : [];
+  return { kind, home, folder: folderOf(sample?.path ?? tests[0], path.posix.join(home || '.', 'tests')), extension, ...(flags.length ? { flags } : {}), sample };
+}
+
+/** Flags of node that take the next word as their value. */
+const WITH_VALUE = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
+
+/**
+ * How the project's own script starts node for its tests. Without these every probe that used the project's import paths failed to load,
+ * three times over, and 4 of 24 points were settled in 193 seconds.
+ */
+export function nodeTestFlags(scripts: Record<string, string> = {}): string[] {
+  const lines = [scripts.test, ...Object.entries(scripts).filter(([name]) => name !== 'test' && /test/.test(name)).map(([, line]) => line)];
+  for (const line of lines) {
+    const words = (line ?? '').trim().split(/\s+/);
+    const at = words.findIndex((word) => word === 'node' || word === 'tsx');
+    if (at < 0 || !words.slice(at).includes('--test')) continue;
+    const flags = words[at] === 'tsx' ? ['--import', 'tsx'] : [];
+    for (let index = at + 1; index < words.length && words[index]!.startsWith('-'); index += 1) {
+      const word = words[index]!;
+      if (WITH_VALUE.has(word)) flags.push(word, words[(index += 1)] ?? '');
+      else if (!/^--(?:test|watch|experimental-test)/.test(word)) flags.push(word);
+    }
+    return flags.filter(Boolean);
+  }
+  return [];
 }
 
 const folderOf = (file: string | undefined, otherwise: string) => (file ? path.posix.dirname(file) : otherwise);
@@ -125,7 +152,7 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
   const commands: Record<BenchKind, { command: string; args: string[] }> = {
     vitest: { command: 'npx', args: ['--no-install', 'vitest', 'run', local] },
     jest: { command: 'npx', args: ['--no-install', 'jest', '--runTestsByPath', local] },
-    node: { command: 'node', args: ['--test', local] },
+    node: { command: 'node', args: [...(bench.flags ?? []), '--test', local] },
     pytest: { command: bench.python?.command ?? 'python3', args: [...(bench.python?.args ?? ['-m', 'pytest']), local, '-q', '-p', 'no:cacheprovider'] },
   };
   try {

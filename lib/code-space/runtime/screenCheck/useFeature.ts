@@ -186,6 +186,9 @@ export async function useFeature(input: UseInput): Promise<UseResult | null> {
   let sessionId: string | undefined;
   try {
     sessionId = (await input.browser.open({ root: input.root, runId: input.runId, url: `${server.origin}${targets.routes[0]}`, viewport: { width: 1280, height: 800 }, capture: false })).sessionId;
+    const opened = input.browser.diagnostics(sessionId);
+    const refused = opened?.responseErrors.find((line) => line.endsWith(` GET ${opened.pageUrl}`));
+    if (refused) return { status: 'unavailable', tried: [], note: `the page ${targets.routes[0]} answers with an error (${refused.split(' ')[0]}) here` };
     await input.browser.keepWritesAtHome(sessionId);
     return await tryEach(input, sessionId, targets.routes, signal);
   } catch (error) {
