@@ -28,6 +28,12 @@ function useNow(running: boolean): number {
   return now;
 }
 
+/** How long the run has been going, ticking. */
+export function Elapsed({ since }: { since: number }) {
+  const now = useNow(true);
+  return <span className="tabular-nums text-ink-500">{formatDuration(Math.max(0, now - since))}</span>;
+}
+
 /** The run as a line over time, moving between planning, editing and testing. */
 function RunLine({ info, end }: { info: RunInfo; end: number }) {
   const span = Math.max(1000, end - info.startedAt);

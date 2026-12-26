@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
@@ -65,6 +65,7 @@ import { useConversationStates, type ConversationState } from '@/lib/code-space/
 import { SessionSidebar } from './SessionSidebar';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
+import { DetailsPane } from './DetailsPane';
 import { WorkPanel, type WorkTab } from './WorkPanel';
 import { IconButton } from '@/components/ui';
 import { X } from 'lucide-react';
@@ -105,6 +106,7 @@ export function CodeSpaceWorkspace() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [workExpanded, setWorkExpanded] = useState(false);
   const [workTab, setWorkTab] = useState<WorkTab>('changes');
+  const [panelDialog, setPanelDialog] = useState<{ which: 'rules' | 'servers'; at: number } | null>(null);
   const [openedCount, setOpenedCount] = useState(0);
   const viewportWidth = useViewportWidth();
   const narrow = viewportWidth < 768;
@@ -706,6 +708,12 @@ export function CodeSpaceWorkspace() {
   const showLeft = leftVisible && !drawer;
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
   const showConversation = !rightVisible || (!narrow && !workExpanded);
+  const errorBanner = error ? (
+          <p role="alert" className="flex shrink-0 items-center gap-2 border-b border-danger/50 bg-danger/10 py-1 pl-4 pr-2 text-[13px] text-danger">
+            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <IconButton icon={X} label="Dismiss" size="sm" onClick={() => setError(null)} />
+          </p>
+  ) : null;
   const newConversation = (projectId = activeProjectId) => {
     if (!projectId) return;
     if (projectId !== activeProjectId) setActiveProjectId(projectId);
@@ -723,6 +731,23 @@ export function CodeSpaceWorkspace() {
     void loadTree(activeProject, '');
     await editor.reloadCleanTabs(activeProject);
   };
+  /** The agent changed files, some through commands the page is not told about: the open folders and files are read again, where they stand. */
+  const readAgain = useEffectEvent(() => {
+    if (!activeProject) return;
+    void refreshGitStatus(activeProject);
+    void loadTree(activeProject, '');
+    for (const [key, open] of Object.entries(expanded)) if (open && key.startsWith(`${activeProject.id}:`)) void loadTree(activeProject, key.slice(activeProject.id.length + 1));
+    void editor.reloadCleanTabs(activeProject);
+  });
+  const filesShown = rightVisible && workTab === 'files';
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !agentRunning) readAgain();
+    wasRunning.current = agentRunning;
+    if (!agentRunning || !filesShown) return;
+    const timer = setInterval(() => readAgain(), 15_000);
+    return () => clearInterval(timer);
+  }, [agentRunning, filesShown]);
   const openConversation = (session: CodeSpaceAgentSession) => {
     // A conversation belongs to its project, so its files and branch come along.
     if (session.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
@@ -785,12 +810,7 @@ export function CodeSpaceWorkspace() {
       )}
 
       <section aria-label="Conversation" className={`min-w-0 flex-1 flex-col ${showConversation ? 'flex' : 'hidden'}`}>
-        {error && (
-          <p role="alert" className="flex shrink-0 items-center gap-2 border-b border-danger/50 bg-danger/10 py-1 pl-4 pr-2 text-[13px] text-danger">
-            <span className="min-w-0 flex-1 break-words">{error}</span>
-            <IconButton icon={X} label="Dismiss" size="sm" onClick={() => setError(null)} />
-          </p>
-        )}
+        {errorBanner}
         <AgentPanel
           session={activeSession}
           pendingApprovals={agentRun.pendingApprovals}
@@ -848,11 +868,14 @@ export function CodeSpaceWorkspace() {
           filePaths={flatFilePaths}
           draftPrompt={promptDraft}
           draftPromptVersion={promptDraftVersion}
+          openDialog={panelDialog}
         />
       </section>
 
       {rightVisible && !narrow && !workExpanded && <ResizeHandle label="Width of the work panel" grows="left" width={panels.right} {...WORK_WIDTH} onChange={setRightWidth} />}
       <aside aria-label="Work" className={`min-h-0 min-w-0 flex-col ${rightVisible ? 'flex' : 'hidden'} ${narrow || workExpanded ? 'flex-1' : 'shrink-0'}`} style={narrow || workExpanded ? undefined : { width: panels.right }}>
+        {/* Where the work panel is the whole page, a fault says so here. */}
+        {!showConversation && errorBanner}
         <WorkPanel
           tab={workTab}
           onTab={setWorkTab}
@@ -866,6 +889,22 @@ export function CodeSpaceWorkspace() {
           }}
           hasOpenFile={Boolean(activeTab)}
           openedCount={openedCount}
+          details={
+            <DetailsPane
+              project={activeProject}
+              changeCount={changeCount}
+              busy={agentRunning}
+              onShowChanges={() => setWorkTab('changes')}
+              onOpenFile={(path) => { if (activeProject) void editor.openFile(activeProject, path); }}
+              onOpenRules={() => setPanelDialog({ which: 'rules', at: Date.now() })}
+              onOpenServers={() => setPanelDialog({ which: 'servers', at: Date.now() })}
+              onAsk={(text) => {
+                setPromptDraft(text);
+                setPromptDraftVersion((version) => version + 1);
+                if (narrow) setRightVisible(false);
+              }}
+            />
+          }
           changes={<ChangesPane pending={pendingDiffs} applied={agentChangesets} onOpenFile={openDiffFile} onKeep={(id) => void patchReview.acceptAllPendingHunks(id)} onUndo={patchReview.rejectAllPendingHunks} />}
           tree={
             activeProject ? (

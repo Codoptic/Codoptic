@@ -20,7 +20,9 @@ import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
 import { HelpersPanel } from './HelpersPanel';
 import { RequirementChecklist } from './RequirementChecklist';
-import { RunHeader } from './RunHeader';
+import { Elapsed, RunHeader } from './RunHeader';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { formatDuration } from '@/lib/code-space/runInfo';
 import { FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { usePictureDraft } from './pictures/pictureDraft';
@@ -136,6 +138,8 @@ interface AgentPanelProps {
   onBuildFromPlan?: (filePath: string) => void;
   draftPrompt?: string;
   draftPromptVersion?: number;
+  /** A dialog another part of the page asks for. A new `at` opens it again. */
+  openDialog?: { which: 'rules' | 'servers'; at: number } | null;
   mentionIndex?: FileMentionIndex;
   indexStatus?: MentionIndexStatus;
   indexError?: string;
@@ -297,6 +301,9 @@ function LongText({ children }: { children: React.ReactNode }) {
     </>
   );
 }
+
+/** A run younger than this stops at once. */
+const ASK_BEFORE_STOP_MS = 120_000;
 
 function getWorkingLabel(mode: CodeSpaceAgentMode) {
   if (mode === 'plan') return 'Planning…';
@@ -461,6 +468,7 @@ export function AgentPanel({
   onBuildFromPlan,
   draftPrompt,
   draftPromptVersion = 0,
+  openDialog,
   mentionIndex,
   indexStatus = 'ready',
   indexError,
@@ -474,6 +482,9 @@ export function AgentPanel({
   const [prompt, setPrompt] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
+  const [stopAsked, setStopAsked] = useState(false);
+  /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
+  const askStop = () => (Date.now() - (session?.runInfo?.startedAt ?? Date.now()) > ASK_BEFORE_STOP_MS ? setStopAsked(true) : onCancelRun());
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
@@ -604,6 +615,10 @@ export function AgentPanel({
     setPrompt(draftPrompt);
     setPromptMentions([]);
   }, [draftPrompt, draftPromptVersion]);
+  useEffect(() => {
+    if (openDialog?.which === 'rules') setRulesOpen(true);
+    if (openDialog?.which === 'servers') setToolServersOpen(true);
+  }, [openDialog]);
 
   // Estimate token usage from new messages and record to the usage tracker
   useEffect(() => {
@@ -989,6 +1004,7 @@ export function AgentPanel({
                           ? 'Reconnected to the running task'
                           : getWorkingLabel(agentMode)}
                   </span>
+                  {session?.runInfo && <Elapsed since={session.runInfo.startedAt} />}
                 </div>
               )}
               {!isRunning && session?.status === 'interrupted' && session.connectionLost && onReconnect && (
@@ -1072,7 +1088,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Tell the agent something' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? 'Add to the work. ⌘⏎ sends it now' : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
@@ -1086,7 +1102,7 @@ export function AgentPanel({
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {voice.state === 'idle' && <span className="ui-fit-extra flex"><TokenUsageSpinbar /></span>}
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service through FreeRouter." shortcut="⌥V" onClick={voice.start} />}
-              {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={onCancelRun} />}
+              {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
               ) : isRunning ? null : (
@@ -1101,6 +1117,17 @@ export function AgentPanel({
         </div>
         </div>
       </form>
+      <ConfirmDialog
+        open={stopAsked && isRunning}
+        title="Stop this run?"
+        message={`It has worked for ${formatDuration(Date.now() - (session?.runInfo?.startedAt ?? Date.now()))}. Edits already made stay. You can send a message later to carry on.`}
+        confirmLabel="Stop the run"
+        onCancel={() => setStopAsked(false)}
+        onConfirm={() => {
+          setStopAsked(false);
+          onCancelRun();
+        }}
+      />
       {rulesOpen && projectRootPath && (
         <Dialog title="Permission rules" description="What the agent may do in this project without asking you." onClose={() => setRulesOpen(false)}>
           <PermissionRulesPanel rootPath={projectRootPath} />

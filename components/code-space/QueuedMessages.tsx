@@ -79,7 +79,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
                         onChange={(event) => setEditing({ id: message.id, draft: event.target.value })}
                         onKeyDown={(event) => {
                           if (event.key === 'Escape') setEditing(null);
-                          if (event.key === 'Enter' && !event.shiftKey) {
+                          if (event.key === 'Enter' && !event.shiftKey && !window.matchMedia?.('(pointer: coarse)').matches) {
                             event.preventDefault();
                             void save();
                           }

@@ -22,6 +22,9 @@ export function MissionBoard({ runFeed = [] }: MissionBoardProps) {
   const blockers = coworking.filter((entry) => entry.status === 'warning').slice(-3);
   const evidence = coworking.filter((entry) => entry.status === 'success').slice(-4);
 
+  // With nothing handed out, held up or proved there is nothing to say that the run line does not.
+  if (!packages.length && !blockers.length && !evidence.length) return null;
+
   return (
     <section className="mb-3 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 font-sans">
       <div className="flex items-center justify-between gap-2">

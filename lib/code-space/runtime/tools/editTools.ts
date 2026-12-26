@@ -1,3 +1,4 @@
+import { readEdits } from './editShapes';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { runInDependencyOrder } from '../writerSchedule';
 import { isDeniedWritePath, isProtectedWritePath, liveSkillWriteRefusal } from '../protectedPaths';
@@ -236,11 +237,12 @@ export async function editFile(
   // New files named like throwaway checks: written, with a note in the result (see looksLikeScratchFile).
   const scratchLike: string[] = [];
   const topPath = str(call.input.path) || str(call.input.file_path);
+  const listed = readEdits(call.input.edits);
   const flat =
-    !Array.isArray(call.input.edits) && typeof call.input.search === 'string' && typeof call.input.replace === 'string'
+    !listed && typeof call.input.search === 'string' && typeof call.input.replace === 'string'
       ? [{ path: topPath, search: call.input.search, replace: call.input.replace, reason: call.input.reason, replaceAll: call.input.replaceAll ?? call.input.replace_all }]
       : [];
-  const rawEdits = (Array.isArray(call.input.edits) ? (call.input.edits as unknown[]) : flat).map((edit) =>
+  const rawEdits = (listed ?? flat).map((edit) =>
     topPath && edit && typeof edit === 'object' && !str((edit as Record<string, unknown>).path)
       ? { ...(edit as Record<string, unknown>), path: topPath }
       : edit,

@@ -183,9 +183,9 @@ export function SessionSidebar(props: SessionSidebarProps) {
   return (
     <aside aria-label="Conversations" style={{ width: props.width }} className="flex min-h-0 shrink-0 flex-col bg-ink-900">
       <div className="flex h-12 shrink-0 items-center gap-1 px-2">
-        <button type="button" disabled={!activeProject} onClick={() => props.onNewSession()} className="ui-target flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-40">
+        <button type="button" aria-label="New conversation" title="New conversation" disabled={!activeProject} onClick={() => props.onNewSession()} className="ui-target flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-40">
           <SquarePen size={16} aria-hidden className="shrink-0 text-accent" />
-          <span className="truncate">New conversation</span>
+          <span className="truncate">New</span>
         </button>
         <IconButton icon={searching ? X : Search} label={searching ? 'Close the search' : 'Find a conversation'} side="bottom" onClick={() => { setSearching(!searching); setFilter(''); }} />
         <Menu

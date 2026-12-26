@@ -1,11 +1,11 @@
 'use client';
 
-import { ArrowLeft, FileDiff, FolderTree, Maximize2, Minimize2, PanelLeftOpen, PanelRightClose, SquareTerminal } from 'lucide-react';
+import { ArrowLeft, FileDiff, Info, FolderTree, Maximize2, Minimize2, PanelLeftOpen, PanelRightClose, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton, Segmented } from '@/components/ui';
 
-export type WorkTab = 'changes' | 'files' | 'terminal';
+export type WorkTab = 'changes' | 'files' | 'terminal' | 'details';
 
 /** Wide enough for the file list and the editor side by side. */
 const SIDE_BY_SIDE = 640;
@@ -25,6 +25,7 @@ export function WorkPanel({
   hasOpenFile,
   openedCount,
   terminal,
+  details,
 }: {
   tab: WorkTab;
   onTab: (tab: WorkTab) => void;
@@ -41,6 +42,7 @@ export function WorkPanel({
   /** Goes up each time a file is opened, the current one included. */
   openedCount: number;
   terminal: ReactNode;
+  details: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
@@ -70,12 +72,14 @@ export function WorkPanel({
             { id: 'changes', label: 'Changes', icon: FileDiff, count: changeCount },
             { id: 'files', label: 'Files', icon: FolderTree },
             { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+            { id: 'details', label: 'Details', icon: Info },
           ]}
         />
         {!fullScreen && <IconButton icon={expanded ? Minimize2 : Maximize2} label={expanded ? 'Back beside the conversation' : 'Use the whole width'} side="bottom" onClick={onExpand} />}
         {!fullScreen && <IconButton icon={PanelRightClose} label="Hide this panel" shortcut="⌘I" side="bottom" onClick={onClose} />}
       </div>
       {tab === 'changes' && changes}
+      {tab === 'details' && details}
       {/* Kept mounted, so the editor keeps its place and the terminal its session while another tab shows. */}
       <div className={`min-h-0 flex-1 ${tab === 'files' ? 'flex' : 'hidden'}`}>
         {(showList || browsing) && <div className={`flex min-h-0 flex-col ${wide && hasOpenFile ? 'w-60 shrink-0 border-r border-ink-700' : 'flex-1'}`}>{tree}</div>}

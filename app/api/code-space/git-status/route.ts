@@ -12,6 +12,7 @@ export const runtime = 'nodejs';
 
 const execFileAsync = promisify(execFile);
 const Body = z.object({ rootPath: z.string().min(1) });
+const NO_GIT = { branch: null, changedFiles: 0, stagedFiles: 0, untrackedFiles: 0, ahead: 0, behind: 0, latestCommit: '' };
 
 async function git(rootPath: string, args: string[]): Promise<string> {
   const result = await execFileAsync('git', hardenGitArgs(['-C', rootPath, ...args]), {
@@ -32,7 +33,8 @@ export async function POST(req: Request) {
   if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid repository path' }, { status: 400 });
 
   try {
-    await git(guarded.resolved, ['rev-parse', '--is-inside-work-tree']);
+    // A folder without git is an ordinary answer, not a failure to log each time the page looks.
+    if (!(await git(guarded.resolved, ['rev-parse', '--is-inside-work-tree']).catch(() => ''))) return NextResponse.json({ ...NO_GIT, unavailable: 'This folder is not a git repository.' });
     const [branch, porcelain, latestCommit] = await Promise.all([
       git(guarded.resolved, ['branch', '--show-current']).catch(() => 'detached'),
       git(guarded.resolved, ['status', '--porcelain=v1', '--branch']),
@@ -58,15 +60,6 @@ export async function POST(req: Request) {
       files: fileLines.map((line) => ({ status: line.slice(0, 2), path: line.slice(3) })),
     });
   } catch (err) {
-    return NextResponse.json({
-      branch: null,
-      changedFiles: 0,
-      stagedFiles: 0,
-      untrackedFiles: 0,
-      ahead: 0,
-      behind: 0,
-      latestCommit: '',
-      unavailable: toPublicError(err, 'Could not read the git status.').message,
-    });
+    return NextResponse.json({ ...NO_GIT, unavailable: toPublicError(err, 'Could not read the git status.').message });
   }
 }

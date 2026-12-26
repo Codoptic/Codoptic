@@ -216,6 +216,9 @@ function imageFilesOf(files: FileList | null | undefined): File[] {
   return files ? Array.from(files).filter((file) => file.type.startsWith('image/')) : [];
 }
 
+/** The person types on glass: no mouse or trackpad is attached. */
+const touchKeyboard = () => window.matchMedia?.('(pointer: coarse)').matches ?? false;
+
 export function FileMentionInput({
   value,
   mentions: _externalMentions,
@@ -510,7 +513,8 @@ export function FileMentionInput({
           return;
         }
       }
-      if (event.key === 'Enter' && !event.shiftKey && !dropdownOpen) {
+      // A phone's keyboard has no Shift+Enter, so there Return starts a new line and the Send button sends.
+      if (event.key === 'Enter' && !event.shiftKey && !dropdownOpen && (event.metaKey || event.ctrlKey || !touchKeyboard())) {
         event.preventDefault();
         const root = editorRef.current;
         if (!root) return;

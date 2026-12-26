@@ -2,6 +2,7 @@
 
 import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, CheckCheck, FileMinus2, FilePen, FilePlus2, Pencil, Undo2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { IconButton } from '@/components/ui';
 import { countChanges, unifiedDiff } from '@/lib/code-space/lineDiff';
 import { DiffView } from './DiffView';
@@ -44,6 +45,7 @@ const WORD = { new: 'New file', deleted: 'Deleted', changed: 'Changed' };
 export function ChangesPane({ pending, applied, onOpenFile, onKeep, onUndo }: { pending: CodeSpacePendingDiff[]; applied: AppliedChange[]; onOpenFile: (path: string) => void; onKeep: (diffId: string) => void; onUndo: (diffId: string) => void }) {
   const files = useMemo(() => fileChanges(pending, applied).map((file) => ({ ...file, ...countChanges(file.diff) })), [pending, applied]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const [undoAsked, setUndoAsked] = useState(false);
   if (!files.length) {
     return <p className="mx-auto max-w-xs px-4 py-10 text-center text-[13px] leading-5 text-ink-400">Nothing has changed in this conversation yet. Each file the agent edits appears here with what it changed.</p>;
   }
@@ -53,6 +55,17 @@ export function ChangesPane({ pending, applied, onOpenFile, onKeep, onUndo }: { 
   const allClosed = files.every((file) => closed.has(file.path));
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <ConfirmDialog
+        open={undoAsked && waiting.length > 0}
+        title={`Undo ${waiting.length} waiting changes?`}
+        message={`${waiting.slice(0, 4).map((file) => file.path).join(', ')}${waiting.length > 4 ? ` and ${waiting.length - 4} more` : ''}. The agent's edits to these files are dropped.`}
+        confirmLabel="Undo them"
+        onCancel={() => setUndoAsked(false)}
+        onConfirm={() => {
+          setUndoAsked(false);
+          waiting.forEach((file) => onUndo(file.pendingId!));
+        }}
+      />
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-ink-700 pl-4 pr-2 text-[13px]">
         <span className="text-ink-200">{files.length === 1 ? '1 file' : `${files.length} files`}</span>
         <span className="tabular-nums text-accent-cool">+{added}</span>
@@ -60,7 +73,7 @@ export function ChangesPane({ pending, applied, onOpenFile, onKeep, onUndo }: { 
         <span className="ml-auto flex">
           {waiting.length > 1 && (
             <>
-              <IconButton icon={Undo2} label="Undo all waiting changes" tone="stop" size="sm" onClick={() => waiting.forEach((file) => onUndo(file.pendingId!))} />
+              <IconButton icon={Undo2} label="Undo all waiting changes" tone="stop" size="sm" onClick={() => setUndoAsked(true)} />
               <IconButton icon={CheckCheck} label="Keep all waiting changes" tone="good" size="sm" onClick={() => waiting.forEach((file) => onKeep(file.pendingId!))} />
             </>
           )}
