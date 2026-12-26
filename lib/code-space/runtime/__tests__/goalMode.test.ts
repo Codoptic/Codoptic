@@ -222,7 +222,7 @@ describe('waiting out a provider outage', () => {
     const down = Object.assign(new Error('all keys rate limited'), { status: 429 });
     const run = vi.fn().mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValue(ok);
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    const input = { goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 2 };
+    const input = { goal, loop: { run, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 2 };
     expect(await driveToGoal(input)).toBe(ok);
     expect(run).toHaveBeenCalledTimes(3);
     run.mockReset().mockRejectedValue(new TypeError('a bug'));
@@ -238,7 +238,7 @@ describe('waiting out a provider outage', () => {
     mocked.mockReset();
     mocked.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 })).mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 })).mockResolvedValue(verdict(true, 'holds'));
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    const input = { goal, loop: { run: async () => ok, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 2 };
+    const input = { goal, loop: { run: async () => ok, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 2 };
     expect(await driveToGoal(input)).toBe(ok);
     expect(ctx.emitRuntime).toHaveBeenCalledWith('turn.retried', expect.objectContaining({ attempt: 1 }));
   });
@@ -250,7 +250,7 @@ describe('waiting out a provider outage', () => {
     const quota = Object.assign(new Error('insufficient_quota: you exceeded your current quota'), { status: 429 });
     const run = vi.fn().mockRejectedValue(quota);
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    const input = { goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 1 };
+    const input = { goal, loop: { run, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 1 };
     await expect(driveToGoal(input)).rejects.toThrow('insufficient_quota');
     expect(run).toHaveBeenCalledTimes(1);
   });
@@ -266,7 +266,7 @@ describe('waiting out a provider outage', () => {
     });
     const tellStuck = vi.fn(async () => undefined);
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    await driveToGoal({ goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 1 });
+    await driveToGoal({ goal, loop: { run, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 1 });
     expect(run).toHaveBeenCalledTimes(34);
     expect(tellStuck).toHaveBeenCalledTimes(1);
     expect(tellStuck.mock.calls[0]).toEqual(['r', expect.stringMatching(/has not answered for 6 hours/)]);
@@ -287,7 +287,7 @@ describe('waiting out a provider outage', () => {
     });
     const judge = vi.fn(async () => ({ met: false, reason: 'half is missing' }));
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    await driveToGoal({ goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge, waitUnitMs: 1 });
+    await driveToGoal({ goal, loop: { run, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge, waitUnitMs: 1 });
     expect(judge).not.toHaveBeenCalled();
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', note: expect.stringMatching(/asked it to stop/) });
   });
@@ -302,7 +302,7 @@ describe('waiting out a provider outage', () => {
       let round = 0;
       const continueWith = vi.fn(async () => ok);
       const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'tests pass' }), independent: (async () => independent((round += 1))) as never, waitUnitMs: 1 });
+      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'tests pass' }), independent: (async () => independent((round += 1))) as never, waitUnitMs: 1 });
       return { continueWith, goal: await loadGoal('s-goal') };
     };
     const fixed = await drive((round) => state(round, round === 1));
@@ -320,11 +320,33 @@ describe('waiting out a provider outage', () => {
     const said: string[] = [];
     const tellStuck = vi.fn(async () => undefined);
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    await driveToGoal({ goal, loop: { run: async () => ok, continueWith: async (text: string) => (said.push(text), ok), exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: (checks += 1) > 6, reason: 'not yet' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 0.01 });
+    await driveToGoal({ goal, loop: { run: async () => ok, continueWith: async (text: string) => (said.push(text), ok), exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: (checks += 1) > 6, reason: 'not yet' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 0.01 });
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', checkCount: 7 });
-    expect(said.filter((text) => /take a different way/.test(text)).length).toBeGreaterThanOrEqual(2);
-    expect(said[0]).not.toMatch(/take a different way/);
+    expect(said.filter((text) => /starting this again with a clear view/.test(text)).length).toBeGreaterThanOrEqual(2);
+    expect(said[0]).not.toMatch(/starting this again with a clear view/);
     expect(tellStuck).toHaveBeenCalledTimes(1);
+  });
+
+  // Mission 5, 26 December: "Task could not be completed." eighteen times, each answered with the same words.
+  it('tells an agent that gave up which tests fail, and starts it again without its old attempts after the second time', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const gaveUp = { completed: true, success: false, summary: 'Task could not be completed.', stopReason: 'completed' as const };
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const said: string[] = [];
+    const startAfresh = vi.fn();
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    let turn = 0;
+    const loop = {
+      run: async () => gaveUp, startAfresh, failingTests: () => 'the last test run (`npm test`) still fails: P15 round trip',
+      continueWith: async (text: string) => (said.push(text), said.length < 3 ? gaveUp : { ...gaveUp, success: true, summary: 'Fixed.' }),
+      exportThread: () => [{ role: 'assistant', content: '', toolCalls: Array.from({ length: (turn += 1) }, () => ({ id: 'a', name: 'read_file', input: {} })) }],
+    };
+    await driveToGoal({ goal, loop: loop as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async (_session, input) => ({ met: input.summary === 'Fixed.', reason: 'P15 fails', checklist: ['P15'] }), independent: (async () => null) as never, waitUnitMs: 1 });
+    expect(said).toHaveLength(3);
+    expect(said[1]).toContain('P15 round trip');
+    expect(said[1]).not.toContain('Task could not be completed');
+    expect(startAfresh).toHaveBeenCalledTimes(1);
+    expect(said.map((text) => /clear view/.test(text))).toEqual([false, true, false]);
   });
 
   it('does not ask the judge when the agent says itself that it has not finished', async () => {
@@ -334,7 +356,7 @@ describe('waiting out a provider outage', () => {
     const judge = vi.fn(async () => ({ met: true, reason: 'ok' }));
     const continueWith = vi.fn(async (_text: string) => done(true, 'Fixed.'));
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    await driveToGoal({ goal, loop: { run: async () => done(false, 'The ties are still wrong.'), continueWith, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge, independent: (async () => null) as never, waitUnitMs: 1 });
+    await driveToGoal({ goal, loop: { run: async () => done(false, 'The ties are still wrong.'), continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge, independent: (async () => null) as never, waitUnitMs: 1 });
     expect(judge).toHaveBeenCalledTimes(1);
     expect(continueWith.mock.calls[0]![0]).toContain('The ties are still wrong.');
   });
@@ -353,7 +375,7 @@ describe('waiting out a provider outage', () => {
         mocked.mockReset().mockResolvedValue(verdict(true, 'holds'));
         return ok;
       };
-      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, independent: (async () => null) as never, waitUnitMs: 1 });
+      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, independent: (async () => null) as never, waitUnitMs: 1 });
       return { ...(await loadGoal('s-goal')), said };
     };
     mocked.mockReset().mockResolvedValue(junk);

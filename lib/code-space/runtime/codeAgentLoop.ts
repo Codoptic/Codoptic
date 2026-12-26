@@ -660,6 +660,20 @@ export class CodeAgentLoop {
   }
 
   /**
+   * Drops the conversation before the next message and keeps what a newcomer would need: the brief, what was changed and what
+   * fails. For an agent that is stuck in its own earlier attempts (a goal gave up 18 times running in one 250,000-token thread).
+   */
+  startAfresh(): void {
+    this.fresh = true;
+  }
+
+  /** The tests that failed in the last run of them, in words, or '' when none did. */
+  failingTests(): string {
+    const failed = this.lastFailedCheck;
+    return failed ? `the last test run (\`${failed.command.slice(0, 300)}\`) still fails${failed.names.length ? `: ${failed.names.slice(0, 20).join('; ')}` : ''}` : '';
+  }
+
+  /**
    * Skeletonizes evidence files embedded in the initial seed user message.
    * Used on the first reducible-prompt retry to strip implementation bodies.
    */
@@ -771,7 +785,9 @@ export class CodeAgentLoop {
       // summarised a 194k-token thread on a 1M-token model, and the run spent the next minutes finding its place again.
       // A summary that could not get the thread under the threshold (large recent results, a long brief) is not made again on
       // the next turn: it waits until the thread has grown by a tenth. The hard limit below still holds.
-      if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor)) {
+      const afresh = this.fresh;
+      this.fresh = false;
+      if (afresh || measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor)) {
         await ctx.onBeforeCompact?.();
         // PreCompact hooks run for their effect (saving notes, a checkpoint); a main run only, and what they print is not added to the thread.
         if (!ctx.isSubagent && ctx.userHooks?.hooks?.PreCompact?.length) {
@@ -787,10 +803,12 @@ export class CodeAgentLoop {
           decisions: mission?.decisions,
           files: Array.from(ctx.ledger.keys()),
           failingCommands: Array.from(ctx.recoverableFailures?.values() ?? []).map((item) => item.command),
-          workState: work,
+          // Where it left off is what it was stuck on.
+          workState: afresh ? { ...work, lastNote: '' } : work,
         });
         const compacted = applyLayeredCompact(this.messages, summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
+          ...(afresh ? { keepTail: 1 } : {}),
         });
         // Only a real summary rebuilds the thread. A short thread comes back unchanged, and re-adding
         // the rules and the todo board to it stacked another copy of both on every turn (audit D1).
@@ -1356,6 +1374,8 @@ export class CodeAgentLoop {
   /** The failed checks last shown to the model, and how many replies in a row called no tool after that. */
   private failuresTold = '';
   private failureTurnBacks = 0;
+  /** The next turn starts from a summary, whatever the thread's size. */
+  private fresh = false;
   private longTalks = 0;
 
   /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */

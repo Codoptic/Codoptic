@@ -152,3 +152,19 @@ it('shows a failed check once, requires a call after each reply without one, and
   expect(choices.slice(1).every((choice) => choice === 'required')).toBe(true);
   expect(seen.length).toBeLessThan(12);
 });
+
+it('starts again from the brief when asked to, without the attempts before it', async () => {
+  const words = (text: string) => async function* () { yield final({ text, stopReason: 'end_turn' }); };
+  script.push(...Array.from({ length: 6 }, (_, index) => words(`Attempt ${index}: I moved the cursor.`)), talk(0));
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: fix the round trip');
+  const options = { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(50, 50), evidenceGate: false, requireCompletionCall: true, task: 'fix the round trip' } as never;
+  await loop.run(makeContext(), options);
+  await loop.continueWith('Again.', makeContext(), options);
+  loop.startAfresh();
+  await loop.continueWith('P15 still fails.', makeContext(), options);
+  const last = seen.at(-1)!;
+  expect(last.at(-1)!.content).toBe('P15 still fails.');
+  expect(JSON.stringify(last)).toContain('Task: fix the round trip');
+  expect(last.map((message) => message.content).join('\n')).not.toMatch(/Attempt \d/);
+});

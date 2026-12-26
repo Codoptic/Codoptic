@@ -12,6 +12,8 @@ import { ToolBudget } from '../toolBudget';
 
 /** Checks in a row with nothing done in between before the goal waits and then tries another way. */
 export const MAX_IDLE_CHECKS = 3;
+/** Times in a row the agent may say it could not finish before it starts again without its earlier attempts in view. */
+export const MAX_GIVE_UPS = 2;
 
 /**
  * How long a goal that is not getting further rests before it tries another way, in minutes; the last one repeats. It is never given
@@ -78,6 +80,14 @@ async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>
   }
 }
 
+/** What an agent that stopped short is told: the tests that fail, when a run of them says so. Its own words back to it moved nothing (mission 5). */
+function unfinished(loop: CodeAgentLoop, summary: string): string {
+  const failing = loop.failingTests();
+  return failing ? `you stopped before it was finished, and ${failing}.` : `You said it is not finished: ${summary.trim()}`.slice(0, 2_000);
+}
+
+const AFRESH = 'You are starting this again with a clear view: the earlier conversation is only summed up above, and what was tried in it did not get further. Do not rely on what it concluded. Run the checks, take one failure, read the code it goes through, and fix its cause before you look at the next. If a part of the code cannot be made right, write that part again in a simpler way.\n\n';
+
 /** What the run has done so far, as counts: equal before and after a stretch of work means it did nothing. */
 export function progressMark(ctx: CodeAgentContext, loop: CodeAgentLoop): string {
   const calls = loop.exportThread().reduce((sum, message) => sum + (message.toolCalls?.filter((call) => call.name !== 'attempt_completion').length ?? 0), 0);
@@ -116,6 +126,7 @@ export async function driveToGoal(input: {
   let idle = 0;
   let rests = 0;
   let mark = '';
+  let giveUps = 0;
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
   let checklist = goal.checklist;
   for (;;) {
@@ -145,7 +156,7 @@ export async function driveToGoal(input: {
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       verdict = result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
-        ? { met: false, reason: `You said it is not finished: ${result.summary.trim()}`.slice(0, 2_000) }
+        ? { met: false, reason: unfinished(loop, result.summary) }
         : await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs, tellLong);
       for (const minutes of UNUSABLE_WAITS_MIN) {
         if (verdict || signal?.aborted) break;
@@ -185,6 +196,8 @@ export async function driveToGoal(input: {
     if (!idle && !gaveUp) rests = 0;
     mark = now;
     const stuck = !checked.met && (gaveUp || idle >= MAX_IDLE_CHECKS - 1);
+    giveUps = result.stopReason === 'completed' && !result.success ? giveUps + 1 : 0;
+    const afresh = stuck || giveUps >= MAX_GIVE_UPS;
     const restMin = STALL_RESTS_MIN[Math.min(rests, STALL_RESTS_MIN.length - 1)]!;
     const record = await updateGoal(goal.sessionId, (current) => {
       if (current.runId !== ctx.runId) return;
@@ -209,8 +222,12 @@ export async function driveToGoal(input: {
     // A new round waits while Pause all is on; a stop still ends it.
     await waitWhilePaused(signal).catch(() => undefined);
     options.budget = input.newBudget();
+    if (afresh) {
+      loop.startAfresh();
+      giveUps = 0;
+    }
     result = await work(() => loop.continueWith(
-      `${stuck ? 'What you have tried so far did not get further. Do not repeat it. Go back to the cause, say in a sentence what you now believe is wrong, and take a different way: read what you have not read, question an assumption, or do another part first.\n\n' : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
+      `${afresh ? AFRESH : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
       ctx,
       options,
     ));
