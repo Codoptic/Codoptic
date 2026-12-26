@@ -1022,7 +1022,7 @@ export function AgentPanel({
                   <button
                     type="button"
                     onClick={onReconnect}
-                    className="rounded-md border border-ink-700 px-2 py-0.5 text-[13px] font-medium text-ink-100 hover:bg-ink-800"
+                    className="ui-row inline-flex items-center rounded-md border border-ink-700 px-2 py-0.5 text-[13px] font-medium text-ink-100 hover:bg-ink-800"
                   >
                     Try again
                   </button>
@@ -1081,7 +1081,16 @@ export function AgentPanel({
         <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] text-ink-200">
           <span className="min-w-0 flex-1">{reviewNotice.text}</span>
           {reviewNotice.done && <Link href="/runs" className="text-accent underline underline-offset-4">Open Runs</Link>}
-          <IconButton icon={Check} label="Dismiss" size="sm" onClick={() => setReviewNotice(null)} />
+          <IconButton
+            icon={Check}
+            label="Dismiss"
+            size="sm"
+            onClick={() => {
+              setReviewNotice(null);
+              // The button is removed with the notice, so focus goes to the message box rather than the page.
+              document.querySelector<HTMLElement>('[data-agent-composer] [contenteditable="true"]')?.focus();
+            }}
+          />
         </p>
       )}
       <form data-agent-composer onSubmit={handleSubmit} className="shrink-0 pb-3 pt-2">
@@ -1097,7 +1106,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / runs a skill'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
@@ -1111,7 +1120,7 @@ export function AgentPanel({
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {voice.state === 'idle' && <span className="ui-fit-extra flex"><TokenUsageSpinbar /></span>}
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service through FreeRouter." shortcut="⌥V" onClick={voice.start} />}
-              {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" onClick={askStop} />}
+              {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
               ) : isRunning ? null : (

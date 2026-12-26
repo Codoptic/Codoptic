@@ -32,6 +32,8 @@ export function SlashCommandPicker({ commands, query, onPick, onDismiss, leading
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
+      // Keys belong to the picker only while the message box has focus: elsewhere the page keeps Enter, Tab and arrows.
+      if (!document.activeElement?.closest('[data-agent-composer]')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();

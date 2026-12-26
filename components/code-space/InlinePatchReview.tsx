@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import '@/lib/util/monacoLoader';
 import type * as Monaco from 'monaco-editor';
 import { configureMonacoForCodeFiles } from '@/components/editor/monacoDefaults';
@@ -204,6 +205,8 @@ export function InlinePatchReview({
   }, [acceptedIds, diff.deleted, diff.hunkStatus, diff.hunks, diff.oldContent]);
 
   const [editorValue, setEditorValue] = useState(reviewModel.content);
+  // Dropping every waiting change in the file asks first, as the other undo-all actions do.
+  const [rejectAsked, setRejectAsked] = useState(false);
   useEffect(() => {
     setEditorValue(reviewModel.content);
   }, [reviewModel.content, diff.diffId]);
@@ -381,7 +384,7 @@ export function InlinePatchReview({
       if (!diff.applyingAll) onAcceptAll();
     });
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyN, () => {
-      if (!diff.applyingAll) onRejectAll();
+      if (!diff.applyingAll) setRejectAsked(true);
     });
 
     onEditorMount?.(editor, monaco);
@@ -403,8 +406,8 @@ export function InlinePatchReview({
         <button
           type="button"
           disabled={hasBusyDiff}
-          onClick={onRejectAll}
-          className="pointer-events-auto rounded border border-ink-700 px-2 py-0.5 text-danger hover:bg-ink-850 disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => setRejectAsked(true)}
+          className="ui-row pointer-events-auto inline-flex items-center rounded border border-ink-700 px-2 py-0.5 text-danger hover:bg-ink-850 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Reject All {modLabel}Shift+N
         </button>
@@ -412,11 +415,22 @@ export function InlinePatchReview({
           type="button"
           disabled={hasBusyDiff}
           onClick={onAcceptAll}
-          className="pointer-events-auto rounded bg-accent-cool px-2 py-0.5 text-on-accent hover:bg-accent-cool disabled:cursor-not-allowed disabled:opacity-40"
+          className="ui-row pointer-events-auto inline-flex items-center rounded bg-accent-cool px-2 py-0.5 text-on-accent hover:bg-accent-cool disabled:cursor-not-allowed disabled:opacity-40"
         >
           {hasBusyDiff ? 'Applying…' : `Accept All ${modLabel}Shift+Y`}
         </button>
       </div>
+      <ConfirmDialog
+        open={rejectAsked}
+        title={`Reject ${pendingHunks.length} waiting ${pendingHunks.length === 1 ? 'change' : 'changes'}?`}
+        message="The agent's waiting edits in this file are dropped."
+        confirmLabel="Reject them"
+        onCancel={() => setRejectAsked(false)}
+        onConfirm={() => {
+          setRejectAsked(false);
+          onRejectAll();
+        }}
+      />
       {diff.error ? (
         <div className="absolute left-3 right-3 top-10 z-20 rounded border border-danger/25 bg-ink-850 px-2 py-1 text-[13px] text-danger">
           {diff.error}

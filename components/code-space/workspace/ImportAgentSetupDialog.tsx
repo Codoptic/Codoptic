@@ -193,7 +193,7 @@ export function ImportAgentSetupDialog({ rootPath, onClose }: { rootPath: string
                             {item.scope === 'user' && <span className="rounded bg-ink-800 px-1.5 py-0.5 text-[13px] text-ink-300">Home folder</span>}
                             {item.exists && !disabled && <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[13px] text-warn">Codoptic already has this</span>}
                           </div>
-                          <p className="mt-0.5 break-all text-[13px] text-ink-500">{item.sourcePath}</p>
+                          <p className="mt-0.5 break-all text-[13px] text-ink-400">{item.sourcePath}</p>
                           {item.description && <p className="mt-1 text-sm text-ink-300">{item.description}</p>}
                           {item.mcp && (
                             <div className="mt-1 space-y-0.5 text-[13px] text-ink-300">

@@ -1,7 +1,7 @@
 'use client';
 
 import { Loader2, type LucideIcon } from 'lucide-react';
-import type { ButtonHTMLAttributes, Ref } from 'react';
+import type { ButtonHTMLAttributes, MouseEvent, Ref } from 'react';
 import type { Side } from './floating';
 import { Tooltip } from './Tooltip';
 
@@ -30,7 +30,15 @@ const FILLED: Record<Tone, string> = {
 };
 
 const BASE =
-  'inline-flex shrink-0 items-center justify-center rounded-md font-medium transition-[background-color,filter,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100';
+  'inline-flex shrink-0 items-center justify-center rounded-md font-medium transition-[background-color,filter,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:active:scale-100';
+
+/**
+ * A busy control stays focusable and says so, and ignores presses. A disabled button would drop the keyboard focus in the middle
+ * of the action.
+ */
+function busyGuard(busy: boolean, onClick: ButtonHTMLAttributes<HTMLButtonElement>['onClick']) {
+  return busy ? { 'aria-disabled': true, onClick: (event: MouseEvent<HTMLButtonElement>) => event.preventDefault() } : { onClick };
+}
 
 interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title' | 'aria-label'> {
   icon: LucideIcon;
@@ -52,7 +60,7 @@ export function IconButton({ icon: Icon, label, tip, shortcut, tone = 'plain', f
   const look = pressed ? 'bg-accent/15 text-accent' : filled ? FILLED[tone] : QUIET[tone];
   return (
     <Tooltip text={tip ?? label} shortcut={shortcut} side={side}>
-      <button {...rest} ref={ref} type={type} aria-label={label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled || busy} className={`ui-target ${BASE} ${size === 'sm' ? 'h-8 w-8' : 'h-9 w-9'} ${look} ${className}`}>
+      <button {...rest} {...busyGuard(busy, rest.onClick)} ref={ref} type={type} aria-label={label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} className={`ui-target ${BASE} ${size === 'sm' ? 'h-8 w-8' : 'h-9 w-9'} ${look} ${className}`}>
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : <Icon size={size === 'sm' ? 16 : 18} strokeWidth={1.9} aria-hidden />}
       </button>
     </Tooltip>
@@ -71,7 +79,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 /** For an action whose words matter: a decision, or the page's main action. Everything else is an IconButton. */
 export function Button({ icon: Icon, tone = 'plain', filled = false, busy = false, className = '', disabled, type = 'button', children, ref, ...rest }: ButtonProps) {
   return (
-    <button {...rest} ref={ref} type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`ui-target ${BASE} min-h-9 gap-2 px-3.5 text-sm ${filled ? FILLED[tone] : QUIET[tone]} ${className}`}>
+    <button {...rest} {...busyGuard(busy, rest.onClick)} ref={ref} type={type} aria-busy={busy || undefined} disabled={disabled} className={`ui-target ${BASE} min-h-9 gap-2 px-3.5 text-sm ${filled ? FILLED[tone] : QUIET[tone]} ${className}`}>
       {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : Icon ? <Icon size={16} strokeWidth={1.9} aria-hidden /> : null}
       {children}
     </button>

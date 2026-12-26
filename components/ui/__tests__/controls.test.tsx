@@ -34,9 +34,16 @@ describe('IconButton', () => {
     expect(document.querySelector('[role=tooltip]')).toBeNull();
   });
 
-  it('cannot be pressed twice while busy', () => {
-    render(<Button busy>Save</Button>);
-    expect(host.querySelector('button')!.disabled).toBe(true);
+  it('cannot be pressed twice while busy, and keeps its keyboard focus', () => {
+    const press = vi.fn();
+    render(<Button busy onClick={press}>Save</Button>);
+    const button = host.querySelector('button')!;
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    button.focus();
+    act(() => button.click());
+    expect(press).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
   });
 });
 

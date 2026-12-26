@@ -202,7 +202,7 @@ export function BottomPanel({
             <li key={problem.id} className="flex items-start gap-2 px-3 py-2">
               {problem.severity === 'error' ? <AlertCircle size={16} role="img" aria-label="Error" className="mt-0.5 shrink-0 text-danger" /> : <CheckCircle2 size={16} role="img" aria-label="Note" className="mt-0.5 shrink-0 text-accent-cool" />}
               <span className="min-w-0 flex-1 break-words"><span className="block text-ink-400">{problem.source}</span>{problem.message}</span>
-              {problem.timestamp ? <time className="shrink-0 tabular-nums text-ink-500">{new Date(problem.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time> : null}
+              {problem.timestamp ? <time className="shrink-0 tabular-nums text-ink-400">{new Date(problem.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time> : null}
             </li>
           ))}
         </ul>
@@ -220,7 +220,7 @@ export function BottomPanel({
                   {call.status === 'error' ? <AlertCircle size={16} role="img" aria-label="Failed" className="shrink-0 text-danger" /> : call.status === 'success' ? <CheckCircle2 size={16} role="img" aria-label="Done" className="shrink-0 text-accent-cool" /> : <LoaderCircle size={16} role="img" aria-label="Running" className="shrink-0 text-accent motion-safe:animate-spin" />}
                   <span className="shrink-0 font-mono text-ink-100">{call.name}</span>
                   <span className="min-w-0 truncate text-ink-400">{call.summary}</span>
-                  <time className="ml-auto shrink-0 tabular-nums text-ink-500">{new Date(call.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                  <time className="ml-auto shrink-0 tabular-nums text-ink-400">{new Date(call.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
                 </summary>
                 <div className="space-y-2 bg-ink-950 px-3 py-2">
                   {([['Input', call.input], ['Output', call.output]] as const).map(([name, value]) => value !== undefined && (
@@ -242,7 +242,7 @@ export function BottomPanel({
       return (
         <div className="space-y-3 text-[13px]">
           <section>
-            <div className="flex items-center justify-between text-[13px] text-ink-500">
+            <div className="flex items-center justify-between text-[13px] text-ink-400">
               <span>Plan</span>
               <span>{visibleDebug.visiblePlan.length} step{visibleDebug.visiblePlan.length === 1 ? '' : 's'}</span>
             </div>
@@ -259,7 +259,7 @@ export function BottomPanel({
             )}
           </section>
           <section>
-            <div className="flex items-center justify-between text-[13px] text-ink-500">
+            <div className="flex items-center justify-between text-[13px] text-ink-400">
               <span>Todos</span>
               <span>{visibleDebug.visibleTodos.filter((entry) => !entry.todo.done).length} active</span>
             </div>
@@ -268,7 +268,7 @@ export function BottomPanel({
                 {visibleDebug.visibleTodos.map((entry) => (
                   <div key={entry.id} className="flex items-center gap-2 text-[13px]">
                     <span className={`h-3 w-3 rounded-full border ${entry.todo.done ? 'border-accent-cool bg-accent-cool' : 'border-ink-700'}`} />
-                    <span className={entry.todo.done ? 'text-ink-500' : 'text-ink-200'}>{entry.todo.text}</span>
+                    <span className={entry.todo.done ? 'text-ink-400' : 'text-ink-200'}>{entry.todo.text}</span>
                   </div>
                 ))}
               </div>
@@ -277,7 +277,7 @@ export function BottomPanel({
             )}
           </section>
           <section>
-            <div className="flex items-center justify-between text-[13px] text-ink-500">
+            <div className="flex items-center justify-between text-[13px] text-ink-400">
               <span>Messages</span>
               <span>{visibleDebug.visibleMessages.length}</span>
             </div>
@@ -285,7 +285,7 @@ export function BottomPanel({
               <div className="mt-1 space-y-2 max-h-[120px] overflow-y-auto">
                 {visibleDebug.visibleMessages.map((entry) => (
                   <div key={entry.id} className="rounded border border-ink-700 bg-ink-950 p-2">
-                    <div className="flex items-center justify-between text-[13px] text-ink-500">
+                    <div className="flex items-center justify-between text-[13px] text-ink-400">
                       <div className="flex items-center gap-2">
                         {entry.message.role === 'assistant' ? (
                           <Bot size={12} className="text-accent" />

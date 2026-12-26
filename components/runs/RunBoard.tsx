@@ -11,7 +11,7 @@ import { ScheduledRuns } from './ScheduledRuns';
 import { LearningPanel } from './LearningPanel';
 import { LoadingRows, StatePanel } from './StatePanel';
 import { readBoard, readProjects, type Board, type ProjectChoice } from './runsApi';
-import { RUN_FILTERS, comparisonNeedsDecision, isFinished, isWorking, matchesFilter, matchesQuery, needsYou, reviewNeedsLook, type RunFilter } from './runsView';
+import { RUN_FILTERS, clock, comparisonNeedsDecision, isFinished, isWorking, matchesFilter, matchesQuery, needsYou, reviewNeedsLook, type RunFilter } from './runsView';
 
 /** How often the board is read while something is going on, and while nothing is. */
 const BUSY_MS = 3_000;
@@ -49,6 +49,9 @@ export function RunBoard() {
   const [scheduleAttention, setScheduleAttention] = useState(0);
   const [lessonAttention, setLessonAttention] = useState(0);
   const delay = useRef(IDLE_MS);
+  // Each read gets a number. An answer from an older read that arrives after a newer one is dropped, so the board never goes back.
+  const issued = useRef(0);
+  const applied = useRef(0);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
 
@@ -59,8 +62,10 @@ export function RunBoard() {
     const load = async () => {
       window.clearTimeout(timer);
       if (document.visibilityState === 'hidden') return;
+      const mine = ++issued.current;
       const read = await readBoard();
-      if (cancelled) return;
+      if (cancelled || mine < applied.current) return;
+      applied.current = mine;
       if (read.ok) {
         setBoard(read.value);
         setNow(Date.now());
@@ -169,6 +174,12 @@ export function RunBoard() {
     }
     return (
       <div className="space-y-8">
+        {!online && (
+          <p role="status" className="flex items-center gap-2 text-[13px] text-warn">
+            <WifiOff size={16} aria-hidden className="shrink-0" />
+            <span>Offline. Last updated {clock(now)}. Times and states stop changing until the connection is back.</span>
+          </p>
+        )}
         {loadError && (
           <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be refreshed" action={<Button onClick={refresh}>Try again</Button>}>
             {loadError} The list below is the last one read.

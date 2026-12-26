@@ -99,7 +99,7 @@ export function DetailsPane({ project, changeCount, busy, onShowChanges, onOpenF
       {problem && <p role="alert" className="px-4 pt-3 text-[13px] text-danger">{problem}</p>}
       <Card title="Project" action={<IconButton icon={RefreshCw} label="Look again" size="sm" side="bottom" onClick={() => { void look(); void lookFar(); }} />}>
         <Row icon={Folder} tone="text-accent-warm" label={project.name} />
-        <p className="truncate pb-1 pl-7 text-[13px] text-ink-500" title={root}>{root}</p>
+        <p className="truncate pb-1 pl-7 text-[13px] text-ink-400" title={root}>{root}</p>
         {git && <Row icon={GitBranch} tone="text-accent-cool" label={git.branch} value={git.ahead ? `${git.ahead} to push` : undefined} />}
         {details?.instructions.map((file) => <Row key={file} icon={BookOpen} label={file} value="Instructions" onClick={() => onOpenFile(file)} />)}
         {details?.notes.map((file) => <Row key={file} icon={NotebookPen} label={file.slice('memories/'.length)} value="Memory" onClick={() => onOpenFile(file)} />)}

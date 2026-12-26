@@ -67,7 +67,7 @@ import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
 import { DetailsPane } from './DetailsPane';
 import { WorkPanel, type WorkTab } from './WorkPanel';
-import { IconButton } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import { X } from 'lucide-react';
 
 /** Current window width, updated on resize. Starts wide so server and first client render agree. */
@@ -709,8 +709,14 @@ export function CodeSpaceWorkspace() {
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
   const showConversation = !rightVisible || (!narrow && !workExpanded);
   const errorBanner = error ? (
-          <p role="alert" className="flex shrink-0 items-center gap-2 border-b border-danger/50 bg-danger/10 py-1 pl-4 pr-2 text-[13px] text-danger">
+          <p role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-danger/50 bg-danger/10 py-1 pl-4 pr-2 text-[13px] text-danger">
             <span className="min-w-0 flex-1 break-words">{error}</span>
+            {editor.saveConflict ? (
+              <span className="flex shrink-0 items-center gap-2">
+                <Button onClick={() => void editor.resolveSaveConflict('keep')}>Keep mine and save</Button>
+                <Button onClick={() => void editor.resolveSaveConflict('reload')}>Reload from disk</Button>
+              </span>
+            ) : null}
             <IconButton icon={X} label="Dismiss" size="sm" onClick={() => setError(null)} />
           </p>
   ) : null;
@@ -776,6 +782,20 @@ export function CodeSpaceWorkspace() {
     setDrawerOpen(false);
     agentRun.reattachInFlightSessions();
   };
+  // The phone drawer is a modal: focus moves into it, stays in it, and goes back to the control that opened it.
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerReturnRef = useRef<HTMLElement | null>(null);
+  const drawerShown = drawer && drawerOpen;
+  useEffect(() => {
+    if (!drawerShown) return;
+    drawerReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    drawerRef.current?.querySelector<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')?.focus();
+    const returnTo = drawerReturnRef.current;
+    return () => {
+      if (returnTo?.isConnected) returnTo.focus();
+    };
+  }, [drawerShown]);
+
   const sidebar = (width: number | string) => (
     <SessionSidebar
       width={width}
@@ -809,12 +829,22 @@ export function CodeSpaceWorkspace() {
       {showLeft && sidebar(panels.left)}
       {showLeft && <ResizeHandle label="Width of the conversation list" grows="right" width={panels.left} {...SESSIONS_WIDTH} onChange={setLeftWidth} />}
       {drawer && drawerOpen && (
-        <div className="absolute inset-0 z-40 flex bg-[rgb(8_9_14/0.6)]" onMouseDown={(event) => event.target === event.currentTarget && setDrawerOpen(false)}>
+        <div
+          ref={drawerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Conversations"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setDrawerOpen(false);
+          }}
+          className="absolute inset-0 z-40 flex bg-[rgb(8_9_14/0.6)]"
+          onMouseDown={(event) => event.target === event.currentTarget && setDrawerOpen(false)}
+        >
           <div className="flex min-h-0 border-r border-ink-700 shadow-2xl">{sidebar('min(320px, calc(100vw - 56px))')}</div>
         </div>
       )}
 
-      <section aria-label="Conversation" className={`min-w-0 flex-1 flex-col ${showConversation ? 'flex' : 'hidden'}`}>
+      <section aria-label="Conversation" inert={drawerShown || undefined} className={`min-w-0 flex-1 flex-col ${showConversation ? 'flex' : 'hidden'}`}>
         {errorBanner}
         <AgentPanel
           session={activeSession}
@@ -878,7 +908,7 @@ export function CodeSpaceWorkspace() {
       </section>
 
       {rightVisible && !narrow && !workExpanded && <ResizeHandle label="Width of the work panel" grows="left" width={panels.right} {...WORK_WIDTH} onChange={setRightWidth} />}
-      <aside aria-label="Work" className={`min-h-0 min-w-0 flex-col ${rightVisible ? 'flex' : 'hidden'} ${narrow || workExpanded ? 'flex-1' : 'shrink-0'}`} style={narrow || workExpanded ? undefined : { width: panels.right }}>
+      <aside aria-label="Work" inert={drawerShown || undefined} className={`min-h-0 min-w-0 flex-col ${rightVisible ? 'flex' : 'hidden'} ${narrow || workExpanded ? 'flex-1' : 'shrink-0'}`} style={narrow || workExpanded ? undefined : { width: panels.right }}>
         {/* Where the work panel is the whole page, a fault says so here. */}
         {!showConversation && errorBanner}
         <WorkPanel

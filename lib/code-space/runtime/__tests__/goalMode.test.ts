@@ -259,13 +259,13 @@ describe('waiting out a provider outage', () => {
     const down = Object.assign(new Error('gateway down'), { status: 503 });
     let tries = 0;
     const run = vi.fn(async () => {
-      if ((tries += 1) < 90) throw down;
+      if ((tries += 1) < 34) throw down;
       return { completed: true, success: true, summary: 'done', stopReason: 'completed' as const };
     });
     const tellStuck = vi.fn(async () => undefined);
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    await driveToGoal({ goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 0.001 });
-    expect(run).toHaveBeenCalledTimes(90);
+    await driveToGoal({ goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 1 });
+    expect(run).toHaveBeenCalledTimes(34);
     expect(tellStuck).toHaveBeenCalledTimes(1);
     expect(tellStuck.mock.calls[0]).toEqual(['r', expect.stringMatching(/has not answered for 6 hours/)]);
   });

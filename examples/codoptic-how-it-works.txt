@@ -2,7 +2,7 @@
 // Each node with a source points at the declaration it names, as read in this repository.
 
 Browser [color: sky, icon: monitor] {
-  Diagram Workspace [icon: layout, color: sky, source: "components/diagram/DiagramWorkspace.tsx:127", note: "the diagram page and its panels"]
+  Diagram Workspace [icon: layout, color: sky, source: "components/diagram/DiagramWorkspace.tsx:128", note: "the diagram page and its panels"]
   Agent Panel [icon: bot, color: sky, source: "components/agent/AgentPanel.tsx:33", note: "starts a diagram run"]
   Project Store [icon: database, color: sky, source: "lib/state/store.ts:383", note: "projects, undo and saved versions"]
 }

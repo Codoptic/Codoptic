@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { FilePlus, FileText, Layers3, PanelLeft, PanelRight, Plus, Sparkles, Bot } from 'lucide-react';
+import { FilePlus, FileText, Layers3, PanelLeft, PanelRight, Plus, Sparkles, Bot, TriangleAlert } from 'lucide-react';
 import { ProjectToolbar, type ProjectToolbarProps } from '@/components/diagram/ProjectToolbar';
 import { DEFAULT_PROJECTS } from '@/components/editor/ExampleLoader';
-import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
+import { Button, IconButton, Menu, Tooltip, type MenuItem } from '@/components/ui';
+import { saveFailureMessage, useSaveFailures } from '@/lib/state/saveStatus';
 import { MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { useDiagramStore, type Mode } from '@/lib/state/store';
 
@@ -29,22 +30,31 @@ export interface TopBarProps extends Pick<
  */
 export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggleCode, onToggleInspector, ...actions }: TopBarProps) {
   const router = useRouter();
+  const notSaved = saveFailureMessage(useSaveFailures());
   const pathname = usePathname();
   const setMode = useDiagramStore((s) => s.setMode);
   const addGeneratedProject = useDiagramStore((s) => s.addGeneratedProject);
   const openProject = useDiagramStore((s) => s.openProject);
+  const activeProjectId = useDiagramStore((s) => s.activeProjectId);
+  const generatedProjects = useDiagramStore((s) => s.generatedProjects);
   const [projectName, setProjectName] = useState(DEFAULT_NAME);
   // Read after the first paint: the server renders the default, and React keeps the server's text in a field, so a saved name
   // read any earlier was in the state and never on the screen.
   useEffect(() => setProjectName(readStoredName()), []);
+  // Whichever project is open shows its own name, however it was opened. A name typed here is kept only until another opens.
+  const openName = openProjectName(activeProjectId, generatedProjects);
+  useEffect(() => {
+    if (!openName) return;
+    setProjectName(openName);
+    storeName(openName);
+  }, [openName]);
 
+  const renameGeneratedProject = useDiagramStore((s) => s.renameGeneratedProject);
   const changeName = (name: string) => {
     setProjectName(name);
-    try {
-      window.sessionStorage.setItem(NAME_KEY, name);
-    } catch {
-      // Session storage can be blocked; the name then resets on reload, which is harmless.
-    }
+    storeName(name);
+    // One name: what is typed here is what the tab and the saved project are called.
+    if (activeProjectId && name.trim() && generatedProjects.some((project) => project.id === activeProjectId)) renameGeneratedProject(activeProjectId, name);
   };
 
   const go = (mode: Mode) => {
@@ -86,8 +96,15 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
         value={projectName}
         onChange={(event) => changeName(event.target.value)}
         onBlur={() => projectName.trim() === '' && changeName(DEFAULT_NAME)}
-        className="ui-target min-w-16 flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-semibold text-ink-100 hover:border-ink-700 focus:border-accent"
+        className="ui-target min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-semibold text-ink-100 hover:border-ink-700 focus:border-accent"
       />
+      {notSaved && (
+        <Tooltip text={notSaved}>
+          <span role="alert" tabIndex={0} className="flex shrink-0 items-center gap-1.5 px-1 text-[13px] text-warn">
+            <TriangleAlert size={16} aria-hidden /> Not saved
+          </span>
+        </Tooltip>
+      )}
       {showPanelSwitches && (
         <div className="flex shrink-0 items-center gap-1">
           <IconButton icon={PanelLeft} label={isCodeOpen ? 'Hide code panel' : 'Show code panel'} pressed={isCodeOpen} onClick={onToggleCode} />
@@ -100,6 +117,22 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
 }
 
 const NAME_KEY = 'codoptic:project-name';
+
+/** The name of the project that is open: its saved name, or the label of an example. Null when no project is open. */
+export function openProjectName(activeProjectId: string | null, projects: ReadonlyArray<{ id: string; name: string }>): string | null {
+  if (!activeProjectId) return null;
+  const saved = projects.find((project) => project.id === activeProjectId);
+  if (saved) return saved.name;
+  return DEFAULT_PROJECTS.find((project) => project.id === activeProjectId)?.label ?? null;
+}
+
+function storeName(name: string) {
+  try {
+    window.sessionStorage.setItem(NAME_KEY, name);
+  } catch {
+    // Session storage can be blocked; the name then resets on reload, which is harmless.
+  }
+}
 
 function readStoredName(): string {
   if (typeof window === 'undefined') return DEFAULT_NAME;

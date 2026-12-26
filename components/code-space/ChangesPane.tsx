@@ -105,7 +105,7 @@ export function ChangesPane({ pending, applied, projectRoot, projectName, onOpen
                 >
                   <ChevronDown size={16} aria-hidden className={`shrink-0 text-ink-500 transition-transform duration-150 ${open ? '' : '-rotate-90'}`} />
                   <Icon size={16} role="img" aria-label={WORD[file.kind]} className={`shrink-0 ${COLOUR[file.kind]}`} />
-                  <span className="min-w-0 truncate font-mono" title={file.path}><span className="text-ink-500">{folder}</span><span className="text-ink-100">{name}</span></span>
+                  <span className="min-w-0 truncate font-mono" title={file.path}><span className="text-ink-400">{folder}</span><span className="text-ink-100">{name}</span></span>
                   <span className="ml-auto shrink-0 pl-2 tabular-nums text-accent-cool">+{file.additions}</span>
                   <span className="shrink-0 tabular-nums text-danger">-{file.deletions}</span>
                 </button>

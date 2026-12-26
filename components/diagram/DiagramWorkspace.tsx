@@ -12,6 +12,7 @@ import { InspectorWorkspacePanel } from '@/components/inspector/InspectorWorkspa
 import { LayerNavigator } from '@/components/multilayer/LayerNavigator';
 import { IconButton, Segmented } from '@/components/ui';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
+import { useDrawerFocus } from './useDrawerFocus';
 import { useDiagramStore } from '@/lib/state/store';
 import { readUiPreferences, writeUiPreference } from '@/lib/state/uiPreferences';
 import { copyPngToClipboard, downloadPng } from '@/lib/export/png';
@@ -151,6 +152,10 @@ export function DiagramWorkspace({ canvasRef }: { canvasRef: RefObject<DiagramCa
   }, [phonePane]);
   const [checkOpen, setCheckOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const codeDrawer = useRef<HTMLElement>(null);
+  const detailsDrawer = useRef<HTMLElement>(null);
+  useDrawerFocus(layoutMode === 'drawer' && isCodeOpen, codeDrawer);
+  useDrawerFocus(layoutMode === 'drawer' && isDetailsOpen, detailsDrawer);
 
   useEffect(() => {
     const update = () => setInnerWidth(window.innerWidth);
@@ -305,12 +310,12 @@ export function DiagramWorkspace({ canvasRef }: { canvasRef: RefObject<DiagramCa
       <div className="relative flex min-h-0 flex-1">
         {canvasSection('flex flex-1')}
         {isCodeOpen && (
-          <aside aria-label="Code" onKeyDown={dismissOnEscape(onCloseCode)} className="absolute inset-y-0 left-0 z-30 flex w-[min(420px,calc(100%-48px))] flex-col border-r border-ink-700 bg-ink-900 shadow-2xl">
+          <aside ref={codeDrawer} tabIndex={-1} aria-label="Code" onKeyDown={dismissOnEscape(onCloseCode)} className="focus:outline-none absolute inset-y-0 left-0 z-30 flex w-[min(420px,calc(100%-48px))] flex-col border-r border-ink-700 bg-ink-900 shadow-2xl">
             {codePanel(onCloseCode)}
           </aside>
         )}
         {isDetailsOpen && (
-          <aside aria-label="Details" onKeyDown={dismissOnEscape(onCloseDetails)} className="absolute inset-y-0 right-0 z-30 flex w-[min(380px,calc(100%-48px))] flex-col border-l border-ink-700 bg-ink-900 shadow-2xl">
+          <aside ref={detailsDrawer} tabIndex={-1} aria-label="Details" onKeyDown={dismissOnEscape(onCloseDetails)} className="focus:outline-none absolute inset-y-0 right-0 z-30 flex w-[min(380px,calc(100%-48px))] flex-col border-l border-ink-700 bg-ink-900 shadow-2xl">
             {detailsPanel(onCloseDetails)}
           </aside>
         )}

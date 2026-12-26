@@ -98,7 +98,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
         <button type="button" onClick={() => (session ? props.onSelectSession(session) : state && props.onOpenState(state))} aria-current={active ? 'true' : undefined} title={item.title} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 pr-2 text-left">
           <Mark {...look} />
           <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active || look.mark === 'unread' || look.mark === 'needs' ? 'text-ink-100' : 'text-ink-300'} ${look.mark === 'unread' ? 'font-medium' : ''}`}>{item.title}</span>
-          <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-500 ${session ? 'group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden' : ''}`}>{whenText(item.updatedAt, now)}</time>
+          <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-400 ${session ? 'group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden' : ''}`}>{whenText(item.updatedAt, now)}</time>
         </button>
         {session && (
           <span className="absolute right-0 flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:opacity-100">
@@ -164,10 +164,10 @@ export function SessionSidebar(props: SessionSidebarProps) {
         {open && (
           <ul className="pl-2">
             {rows.map(row)}
-            {!item.rows.length && <li className="px-2 py-1 text-[13px] text-ink-500">No conversations yet</li>}
+            {!item.rows.length && <li className="px-2 py-1 text-[13px] text-ink-400">No conversations yet</li>}
             {item.rows.length > PER_GROUP && !filter && (
               <li>
-                <button type="button" onClick={() => setWhole((now_) => { const next = new Set(now_); if (!next.delete(item.key)) next.add(item.key); return next; })} className="ui-row min-h-8 w-full rounded-md pl-8 text-left text-[13px] text-ink-500 hover:text-ink-200">
+                <button type="button" onClick={() => setWhole((now_) => { const next = new Set(now_); if (!next.delete(item.key)) next.add(item.key); return next; })} className="ui-row min-h-8 w-full rounded-md pl-8 text-left text-[13px] text-ink-400 hover:text-ink-200">
                   {whole.has(item.key) ? 'Show fewer' : `Show ${item.rows.length - PER_GROUP} more`}
                 </button>
               </li>

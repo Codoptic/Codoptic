@@ -31,6 +31,7 @@ import { getCachedLayout, cacheLayoutResult } from '@/lib/cache/indexdbCache';
 import { diagramHash } from '@/lib/layout/layoutCache';
 import { validateCompletedRoutes } from '@/lib/render/routeValidation';
 import { RenderErrorBanner } from './RenderErrorBanner';
+import { CanvasItemList } from './CanvasItemList';
 import { getEffectiveThresholds, getDetectedDevice } from '@/lib/layout/constants';
 
 export interface DiagramCanvasHandle {
@@ -919,6 +920,8 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         <svg
           ref={svgRef}
           xmlns="http://www.w3.org/2000/svg"
+          role="img"
+          aria-label={`Diagram: ${diagram.nodes.length} boxes, ${diagram.groups.length} groups, ${diagram.edges.length} links`}
           data-diagram-theme={theme}
           className="absolute left-0 top-0 max-w-none overflow-visible"
           width={frame.width + PAD * 2}
@@ -949,6 +952,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
       {scene && evidence && evidenceVisible && diagram && viewport.scale >= OVERVIEW_SCALE && (
         <EvidenceBadges evidence={evidence} nodes={diagram.nodes} boxes={scene.nodeBoxes} viewport={viewport} />
       )}
+      {diagram && <CanvasItemList diagram={diagram} />}
       <div
         data-canvas-control
         role="toolbar"
