@@ -127,6 +127,11 @@ export interface ChatWithToolsParams {
    */
   thinking?: 'off' | 'on';
   /**
+   * The first words of the reply, already written for the model where the provider can go on from them; ignored otherwise, and
+   * with tools. The turn's text has them either way they were used, so a caller reads one shape.
+   */
+  begin?: string;
+  /**
    * A key that is the same on every request of one session, so a provider's prompt cache can reuse the shared prefix. Sent
    * only to providers known to accept it (see OpenAICompatibleProvider.acceptsPromptCacheKey).
    */

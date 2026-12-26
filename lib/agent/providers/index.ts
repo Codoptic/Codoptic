@@ -249,6 +249,8 @@ type StreamTurnOptions = {
   maxStatedWaitMs?: number;
   /** See ChatWithToolsParams.thinking. */
   thinking?: 'off' | 'on';
+  /** See ChatWithToolsParams.begin. */
+  begin?: string;
   /** See ChatWithToolsParams.promptCacheKey. */
   promptCacheKey?: string;
 };
@@ -309,6 +311,7 @@ async function* liveChatTurnWithToolsStream(
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
     ...(opts.thinking ? { thinking: opts.thinking } : {}),
+    ...(opts.begin ? { begin: opts.begin } : {}),
     ...(opts.promptCacheKey ? { promptCacheKey: opts.promptCacheKey } : {}),
   };
   // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).

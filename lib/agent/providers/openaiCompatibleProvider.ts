@@ -397,11 +397,18 @@ export abstract class OpenAICompatibleProvider implements Provider {
     };
   }
 
+  /** The fields that make `model` go on from a last assistant message instead of answering it. Undefined where that is not known to work. */
+  protected beginSwitch(_model: string): Record<string, unknown> | undefined {
+    return undefined;
+  }
+
   private toolBody(params: ChatWithToolsParams, stream: boolean): Record<string, unknown> {
+    const begun = params.begin && !params.tools.length ? this.beginSwitch(params.model) : undefined;
     const body: Record<string, unknown> = {
       model: params.model,
-      messages: buildOpenAIToolMessages(params.messages),
+      messages: [...buildOpenAIToolMessages(params.messages), ...(begun ? [{ role: 'assistant', content: params.begin }] : [])],
       max_tokens: this.outputTokens(params.maxTokens),
+      ...begun,
       ...this.thinkingOffFields(params),
     };
     if (stream) {

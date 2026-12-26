@@ -1,4 +1,4 @@
-import type { ProviderConfig } from './types';
+import type { ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 
 export const NVIDIA_NIM_DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
@@ -59,6 +59,29 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
   completeJson(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const { reasoning_effort: effort, prompt_cache_key: _key, ...rest } = body;
     return this.postJson({ ...rest, ...(effort === 'minimal' ? this.thinkingSwitch(String(body.model)) : {}) }, signal);
+  }
+
+  /**
+   * NIM continues a reply that has been begun for it. Asked for a file's text without tools, Nemotron 3.5 Super announced the file
+   * and then called create_files, which NIM drops without a word when no tools were offered: 40 replies of one goal, one of
+   * them a whole module. From the points where that run was stuck, 0 of 6 plain requests brought the file and 6 of 6 begun ones.
+   */
+  protected override beginSwitch(model: string): Record<string, unknown> | undefined {
+    return /nemotron/i.test(model) ? { add_generation_prompt: false, continue_final_message: true } : undefined;
+  }
+
+  /** NIM sends only what follows the beginning, so it is put back in front. */
+  override async *chatWithToolsStream(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
+    const begin = params.begin && !params.tools.length && this.beginSwitch(params.model) ? params.begin : '';
+    let shown = !begin;
+    for await (const event of super.chatWithToolsStream(params)) {
+      if (event.type === 'text_delta' && !shown) {
+        shown = true;
+        yield { type: 'text_delta', delta: begin + event.delta };
+      } else if (event.type === 'final' && begin) {
+        yield { type: 'final', turn: { ...event.turn, text: begin + event.turn.text } };
+      } else yield event;
+    }
   }
 
   /** NIM's Nemotron chat template takes enable_thinking; low or high reasoning effort did not reduce the thinking (23 Dec 2026). */

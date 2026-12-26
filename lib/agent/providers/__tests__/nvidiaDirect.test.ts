@@ -44,6 +44,27 @@ describe('NVIDIA models are asked at NVIDIA first', () => {
     expect(calls[0]!.body.reasoning_effort).toBeUndefined();
   });
 
+  it('begins the reply for the model, and hands the text back with its beginning', async () => {
+    nvidia = () => says('const a = 1;');
+    const turnFor = async (tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>) => {
+      const events: ChatWithToolsStreamEvent[] = [];
+      for await (const event of new FreeRouterProvider({ apiKey: '' }).chatWithToolsStream({ model: FREE_ROUTER_STEADY_MODEL, messages: [{ role: 'user', content: 'hi' }], tools, begin: '@@FILE_TEXT@@\n' })) events.push(event);
+      return { shown: events.flatMap((event) => (event.type === 'text_delta' ? [event.delta] : [])).join(''), final: events.flatMap((event) => (event.type === 'final' ? [event.turn.text] : []))[0] };
+    };
+    expect(await turnFor([])).toEqual({ shown: '@@FILE_TEXT@@\nconst a = 1;', final: '@@FILE_TEXT@@\nconst a = 1;' });
+    expect(calls[0]!.body).toMatchObject({ continue_final_message: true, add_generation_prompt: false });
+    expect((calls[0]!.body.messages as unknown[]).at(-1)).toEqual({ role: 'assistant', content: '@@FILE_TEXT@@\n' });
+    // With tools on offer the model must be free to call one.
+    expect((await turnFor([{ name: 'read_file', description: 'x', inputSchema: { type: 'object', properties: {} } }])).final).toBe('const a = 1;');
+    expect(calls[1]!.body.continue_final_message).toBeUndefined();
+  });
+
+  it('does not send the beginning to the gateway, which is not known to go on from it', async () => {
+    nvidia = () => fails(503);
+    for await (const _ of new FreeRouterProvider({ apiKey: '' }).chatWithToolsStream({ model: FREE_ROUTER_STEADY_MODEL, messages: [{ role: 'user', content: 'hi' }], tools: [], begin: 'x' })) void _;
+    expect((calls.at(-1)!.body.messages as unknown[])).toHaveLength(1);
+  });
+
   it('asks the gateway when NVIDIA fails, and goes straight there for the next minute', async () => {
     nvidia = () => fails(503);
     const provider = new FreeRouterProvider({ apiKey: '' });

@@ -1114,7 +1114,10 @@ export function longWriteEnd(reply: string): number {
 export function longWriteText(reply: string): string {
   const lines = reply.split('\n');
   const at = lines.findIndex((line) => line.trim() === LONG_WRITE_START);
-  return at === -1 ? reply : lines.slice(at + 1).join('\n');
+  if (at === -1) return reply;
+  // A model whose reply was begun with the line may write it once more.
+  const from = lines[at + 1]?.trim() === LONG_WRITE_START ? at + 2 : at + 1;
+  return lines.slice(from).join('\n');
 }
 
 /** New files in a run (made before plus listed now, their text to follow) from which each further one goes to a writer. */
