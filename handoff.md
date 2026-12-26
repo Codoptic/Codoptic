@@ -16,7 +16,17 @@ _Written: 26 December 2026. Replaces the 25 December handoff (in git history). F
 - Alerts: a real approval email was answered from the user's phone and the run carried on. Answers are named Approve, Decline, Stop and Other (user's wording). Settings > Alerts lists what was sent and what the mail server said (`lib/alerts/sentLog.ts`).
 - Uncommitted on purpose: `AGENTS.md`, `docs/architecture/agent-bench.md`, `reports/`, `research_notes/`, `scripts/agent-bench/results/`, `scripts/agent-probes/results/`.
 
+- Phone access: `lib/remote` (gateway on 127.0.0.1:3290), `components/phone`, a Cloudflare tunnel and a forwarding Worker (`scripts/remote`). One-time pairing, then a passkey. Used by the user on their own phone. A restart of Codoptic locks the phone.
+- Photos and files sent with a message show in the chat on phone and Mac (`lib/remote/attachments.ts`). The agent sees them as `@attached/...` and copies them with `create_files` `copyFrom`. Checked on a simulated phone; the user has not confirmed it on theirs.
+- Runs can sleep and wake themselves, see and message each other, and be scheduled. Tool servers have sign-in, plugins are used once approved, and search takes the user's own keys. Sign-in has not been tried against a real server.
+- Every code run is checked by an independent tester that sees the request, not the agent's tests (`lib/code-space/runtime/independentTests`).
+- A goal starts from its facts and a checklist. When it is stuck, it starts again from a summary and is told which tests fail (`run/goalDriver.ts`, `startAfresh` in `codeAgentLoop.ts`). Unit-tested only; no live goal has used it yet.
+
 ## 3. Key Decisions
+- Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
+- A goal or self-waking run ends when the work is done, not on a time or budget. Paid providers keep their dollar limits. Messages between runs are delivered at once and can approve nothing.
+- DuckDuckGo search is off until the user turns it on, and it currently refuses automated searches. Do not work around that.
+- Restart the user's Codoptic only between runs, and never run `next build` in this checkout while it is serving from `.next`.
 - An email reply may approve anything, critical commands included (user's choice). Only the newest mail stamp proves the sender.
 - Code on the command line (`node -e`) runs unasked in the sandbox with the network off. Approving it used to run it outside the sandbox. A secret file it names still asks. `lib/code-space/runtime/shell/policy.ts` (`offlineInstead`). The user confirmed this on 25 December 2026.
 - Pictures are described once by `fr-vision` and go on as text, so the strong model keeps the run. `lib/agent/providers/picturesAsText.ts`.
@@ -42,6 +52,8 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 
 ## 5. Gotchas and open items
 - DeepSeek V4.1 Flash is listed again but answers 429 (quota used up), so `fretboard-guards` cannot be compared with Codoptic's earlier 101/122.
+- A run can announce a tool call and make none ("OK calling edit_file now:"). Such replies are cut, and the next one must be a call (`repeatedReply.ts`, `mustAct`).
+- NVIDIA drops large tool-call arguments, so file text is sent as a plain reply between `@@FILE_TEXT@@` and `@@END_OF_FILE@@`.
 - With thinking off, Nemotron sometimes reasons aloud for 20,000 characters, hits the reply limit and starts again.
 - Unverified: a proof check left open after two send-backs ending in `needs review`; a run longer than two hours since these changes.
 - `npm audit`: two findings, both DOMPurify inside monaco-editor. `npm audit fix` ran and changes nothing (the version is pinned there). The flaw needs `SAFE_FOR_TEMPLATES`, which is not used.
