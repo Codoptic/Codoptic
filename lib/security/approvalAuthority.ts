@@ -41,14 +41,20 @@ export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);
 }
 
+/**
+ * What the command line and other agents (lib/code-space/cli, lib/mcp-server) may do with the token alone: start a run, talk to it,
+ * stop it, answer its check of changes and put back its files. None of these decides what a run is allowed to do.
+ */
+const TOKEN_WRITE = /^\/api\/code-space\/(agent|runs\/(start|validate|[^/]+\/(cancel|steer))|checkpoints\/by-run\/[^/]+\/restore)$/;
+
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /**
- * Every write under /api needs the approval nonce, not only the routes above. A route added later is covered by default, and
- * the list above is no longer the only guard on what changes. The page holds the nonce, so no page action loses a power.
+ * Every write under /api needs the approval nonce unless it is on the short list above, so a route added later is covered by
+ * default. The page holds the nonce, so no page action loses a power.
  */
 export function requiresApprovalNonce(method: string, pathname: string): boolean {
-  return WRITE_METHODS.has(method.toUpperCase()) || requiresApprovalAuthority(pathname);
+  return requiresApprovalAuthority(pathname) || (WRITE_METHODS.has(method.toUpperCase()) && !TOKEN_WRITE.test(pathname));
 }
 
 function readCookie(cookie: string | null | undefined, name: string): string {

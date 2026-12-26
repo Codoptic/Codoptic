@@ -106,10 +106,14 @@ describe('proxy and the approval routes (audit API-H1)', () => {
     expect(res.headers.get('x-middleware-next')).toBe('1');
   });
 
-  it('refuses a write to a route nobody listed: the API token alone cannot cancel a run (audit F-08)', async () => {
-    const refused = await proxy(request(CANCEL, { authorization: `Bearer ${PINNED}`, 'sec-fetch-site': 'same-origin' }));
+  it('refuses a write to a route nobody listed, and lets another agent start, steer and stop a run (audit F-08)', async () => {
+    const UNLISTED = 'http://localhost:3000/api/code-space/a-route-added-later';
+    const refused = await proxy(request(UNLISTED, { authorization: `Bearer ${PINNED}`, 'sec-fetch-site': 'same-origin' }));
     expect(refused.status).toBe(403);
-    const allowed = await proxy(request(CANCEL, { authorization: `Bearer ${PINNED}`, cookie: `${APPROVAL_COOKIE}=${getApprovalNonce()}`, 'sec-fetch-site': 'same-origin' }));
+    for (const url of [CANCEL, 'http://localhost:3000/api/code-space/runs/start', 'http://localhost:3000/api/code-space/runs/r1/steer', 'http://localhost:3000/api/code-space/agent']) {
+      expect((await proxy(request(url, { authorization: `Bearer ${PINNED}` }))).headers.get('x-middleware-next'), url).toBe('1');
+    }
+    const allowed = await proxy(request(UNLISTED, { authorization: `Bearer ${PINNED}`, cookie: `${APPROVAL_COOKIE}=${getApprovalNonce()}`, 'sec-fetch-site': 'same-origin' }));
     expect(allowed.headers.get('x-middleware-next')).toBe('1');
   });
 
@@ -119,7 +123,8 @@ describe('proxy and the approval routes (audit API-H1)', () => {
   });
 
   it('asks for the nonce on every write and on the listed routes, and never on a plain read', () => {
-    expect(requiresApprovalNonce('POST', '/api/code-space/runs/r1/steer')).toBe(true);
+    expect(requiresApprovalNonce('POST', '/api/code-space/runs/r1/rewind')).toBe(true);
+    expect(requiresApprovalNonce('POST', '/api/code-space/runs/start/../../access')).toBe(true);
     expect(requiresApprovalNonce('delete', '/api/code-space/reviews/r1')).toBe(true);
     expect(requiresApprovalNonce('GET', '/api/code-space/projects/p1/tree')).toBe(false);
     expect(requiresApprovalNonce('GET', '/api/code-space/tool-calls/call-1/approve')).toBe(true);

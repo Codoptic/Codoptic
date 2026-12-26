@@ -135,7 +135,7 @@ describe('a word from the phone', () => {
     park();
     const answer = waitForApproval('c1');
     const code = openReplyCode({ kind: 'run', runId: 'r1', toolCallId: 'c1' });
-    const earlier = Date.now() - 60_000;
+    const earlier = Date.now() - 5 * 60_000;
     await answerFromPhone({ code: null, text: 'APPROVE', sentAt: earlier });
     await answerFromPhone({ code, text: 'APPROVE', sentAt: earlier });
     expect(getParkedToolCall('c1')).toBeDefined();
