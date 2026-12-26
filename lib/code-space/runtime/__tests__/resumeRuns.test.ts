@@ -7,6 +7,8 @@ import { createGoal, createRun, loadGoal, loadRun, updateRun, type GoalRecord } 
 import { closeRunRecord } from '../run/goalDriver';
 import { resumeGoals, MAX_RESTARTS_WITHOUT_PROGRESS } from '../goalResume';
 import { resetPendingApprovals, restoreParkedApprovals } from '../pendingToolApproval';
+import { readRunRecord, RunRecorder } from '../runIndex';
+import type { AgentEvent } from '../events';
 import { clearRunAbort, registerRunAbort } from '../runAbortRegistry';
 import { resetPauseForTests, setPaused } from '../pauseSwitch';
 
@@ -62,6 +64,26 @@ describe('resuming Code-mode runs after a server stop', () => {
     expect(started[0]?.kind).toBe('run');
     expect(started[0]?.runId).toBe('run:1');
     expect(JSON.stringify(started[0])).not.toContain('secret-key-value');
+  });
+
+  it('counts the time helpers worked, though the main agent took no turn meanwhile (goal-long2: 28 minutes counted as 27 seconds)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const began = Date.now();
+      await createRun({ runId: 'run:h', root: ROOT, request: request('sh') });
+      const recorder = new RunRecorder({ runId: 'run:h', sessionId: 'sh', projectRoot: ROOT, projectName: 'Demo', mode: 'code', request: 'Build' });
+      const worked = began + 28 * 60_000;
+      vi.setSystemTime(worked);
+      recorder.event({ id: 'e1', type: 'model.turn', runId: 'run:h', projectId: 'Demo', sessionId: 'sh', createdAt: worked, payload: {} } as AgentEvent);
+      await vi.waitFor(async () => expect((await readRunRecord('run:h', () => true))?.updatedAt).toBe(worked));
+      // Down for an hour, which is not working time.
+      vi.setSystemTime(began + 88 * 60_000);
+      await restart();
+      expect(started[0]!.usedMs).toBeGreaterThanOrEqual(28 * 60_000);
+      expect(started[0]!.usedMs).toBeLessThan(29 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not start a run that ended on its own or was stopped', async () => {

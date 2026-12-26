@@ -10,6 +10,7 @@ import { resolveProviderCredentials } from './run/shared';
 import { savedProposals } from './savedProposals';
 import { noteAwayRun } from './sessionContinuation';
 import { trackRun, untrackRun } from './runClients';
+import { readRunRecord } from './runIndex';
 
 /** Restarts in a row that never completed a turn before a run is left for the person: whatever stops it is not chance. */
 export const MAX_RESTARTS_WITHOUT_PROGRESS = 2;
@@ -31,9 +32,15 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
     // A run this process is still driving was not cut off; that happens when the switch is turned off after a pause.
     if (goal.runId && isRunLive(goal.runId)) continue;
     const unanswered = goal.runId ? takeRestoredApprovals(goal.runId) : [];
+    // The run's own record is marked at every reply, its helpers' included. The goal's is marked only between the main agent's
+    // turns, and one turn that hands out a build can last half an hour: that time counted as 27 seconds after a restart.
+    const cutOff = goal.runId ? await readRunRecord(goal.runId, () => false) : null;
     const next = await updateOwnRecord(goal, (record) => {
       // The last mark is the last time it was known to be working; the time the server was down is not counted.
-      closeRunTime(record, record.updatedAt);
+      const worked = Math.max(record.updatedAt, cutOff?.updatedAt ?? 0);
+      closeRunTime(record, worked);
+      // Credited once: a restart marks the record, so a run that then cannot start is not taken for the one that worked.
+      if (cutOff && cutOff.turns >= 2 && worked > record.updatedAt) record.restartsWithoutProgress = 0;
       if (goalTimeLeft(record) <= 0) {
         record.status = 'out_of_time';
         record.note = record.kind === 'run'
