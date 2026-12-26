@@ -4,6 +4,7 @@ import { layout, terminateElkWorker, type LayoutOptions, type LayoutResult } fro
 import { cacheGet, cacheSet, diagramHash } from './layoutCache';
 import { layoutWithGraphviz, prewarmGraphvizWasm, terminateGraphvizWorker } from './graphviz';
 import { layoutForceDirected } from './forceDirected';
+import { layoutPacked, mayPack, packedIsBetter } from './packedLayout';
 import { diagramComplexity, getEffectiveThresholds } from './constants';
 
 export type LayoutStrategy = 'auto' | 'layered' | 'force-lite' | 'grid-cluster' | 'manual';
@@ -12,6 +13,8 @@ export interface LayoutRunControl {
   deadlineMs?: number;
   signal?: AbortSignal;
 }
+
+const PACKED_TIMEOUT_MS = 5_000;
 
 function remainingBudget(deadlineMs: number | undefined, fallbackMs: number): number {
   if (deadlineMs === undefined) return fallbackMs;
@@ -100,6 +103,7 @@ export async function runLayout(
       terminateElkWorker,
       control.signal,
     );
+    if (mayPack(diagram)) result = await packedIfBetter(diagram, result, control);
   } catch (elkErr) {
     throwIfAborted(control.signal);
     console.warn(
@@ -136,6 +140,19 @@ export async function runLayout(
 
   cacheSet(cacheKey, result);
   return result;
+}
+
+/** The layered drawing already works, so running out of time here keeps it. */
+async function packedIfBetter(diagram: Diagram, layered: LayoutResult, control: LayoutRunControl): Promise<LayoutResult> {
+  try {
+    const budget = Math.min(PACKED_TIMEOUT_MS, remainingBudget(control.deadlineMs, PACKED_TIMEOUT_MS));
+    const packed = await withAbortableTimeout(layoutPacked(diagram), budget, 'Packed layout timed out.', terminateElkWorker, control.signal);
+    return packedIsBetter(packed, layered) ? packed : layered;
+  } catch (error) {
+    throwIfAborted(control.signal);
+    console.info('[Layout] Kept the layered drawing:', error instanceof Error ? error.message : error);
+    return layered;
+  }
 }
 
 /** Resolves layout options for the given strategy and diagram size. */

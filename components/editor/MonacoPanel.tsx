@@ -9,6 +9,7 @@ import { Segmented } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { readUiPreference, writeUiPreference, type PersistedEditorTab } from '@/lib/state/uiPreferences';
 import { limitIssues } from '@/lib/dsl/check';
+import { getEffectiveThresholds } from '@/lib/layout/constants';
 import type { Diagnostic } from '@/lib/ir/types';
 import { registerDslLanguage } from './dslLanguage';
 import { FixPanel } from './FixPanel';
@@ -37,13 +38,14 @@ export function MonacoPanel() {
         : '// Switch to JSON IR to inspect the compiled diagram',
     [diagram, tab],
   );
-  // The size limits are problems too, so the editor marks them where a check would refuse the diagram.
+  // Too big to draw is a problem too, so it is marked here. The smaller limits are advice for a model writing a diagram.
+  const canvasLimit = getEffectiveThresholds().renderElementLimit;
   const diagnostics = useMemo(
     () => [
       ...(diagram?.diagnostics ?? []),
-      ...(diagram ? limitIssues(diagram).map((issue): Diagnostic => ({ line: issue.line, column: 1, length: 1, severity: 'error', message: issue.message })) : []),
+      ...(diagram ? limitIssues(diagram, { maxEdges: canvasLimit, maxElements: canvasLimit }).map((issue): Diagnostic => ({ line: issue.line, column: 1, length: 1, severity: 'error', message: issue.message })) : []),
     ],
-    [diagram],
+    [diagram, canvasLimit],
   );
 
   useEffect(() => {

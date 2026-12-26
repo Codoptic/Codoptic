@@ -18,7 +18,7 @@ export interface DefaultProject {
 }
 
 export const DEFAULT_PROJECTS: DefaultProject[] = [
-  { id: 'default:how-codoptic-works', label: 'How Codoptic works', dsl: codopticExample as unknown as string },
+  { id: 'default:how-codoptic-works', label: 'Codoptic', dsl: codopticExample as unknown as string },
   { id: 'default:saas', label: 'SaaS', dsl: flowExample as unknown as string },
   { id: 'default:flow', label: 'Flow', dsl: tinyExample as unknown as string },
   { id: 'default:sequence', label: 'Sequence', dsl: sequenceExample as unknown as string },

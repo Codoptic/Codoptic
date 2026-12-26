@@ -41,6 +41,13 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
   // Read after the first paint: the server renders the default, and React keeps the server's text in a field, so a saved name
   // read any earlier was in the state and never on the screen.
   useEffect(() => setProjectName(readStoredName()), []);
+  // The first visit shows an example without opening it as a project, so it is known by its text. A name already given stays.
+  const exampleName = useDiagramStore((s) => (s.activeProjectId ? null : exampleNameFor(s.dslText)));
+  useEffect(() => {
+    if (!exampleName || readStoredName() !== DEFAULT_NAME) return;
+    setProjectName(exampleName);
+    storeName(exampleName);
+  }, [exampleName]);
   // Whichever project is open shows its own name, however it was opened. A name typed here is kept only until another opens.
   const openName = openProjectName(activeProjectId, generatedProjects);
   useEffect(() => {
@@ -124,6 +131,11 @@ export function openProjectName(activeProjectId: string | null, projects: Readon
   const saved = projects.find((project) => project.id === activeProjectId);
   if (saved) return saved.name;
   return DEFAULT_PROJECTS.find((project) => project.id === activeProjectId)?.label ?? null;
+}
+
+/** The label of the example this text is, unchanged; null for any other text. */
+export function exampleNameFor(dsl: string): string | null {
+  return DEFAULT_PROJECTS.find((project) => project.dsl === dsl)?.label ?? null;
 }
 
 function storeName(name: string) {

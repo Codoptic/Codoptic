@@ -212,6 +212,20 @@ flowchart LR
   Studio --> Models
 ```
 
+That is the outline. Here is the whole of it, drawn by Codoptic itself: 181 parts and 222 connections, from the page you type in to the model that answers and the checks that prove the work.
+
+<p align="center">
+  <a href="docs/media/architecture.png"><img src="docs/media/architecture.png" alt="Codoptic's own architecture in its diagram editor: browser app, diagram engine, diagram makers, front door, ways to start a run, agent core, tool gate, tools, proof, model calls, reach and records, each with its parts and the connections between them" width="100%" /></a>
+</p>
+
+Zoom in and every box has a name, and opens the file that does the job.
+
+<p align="center">
+  <a href="docs/media/architecture-close-up.png"><img src="docs/media/architecture-close-up.png" alt="A closer view of the agent core, tool gate and model calls, showing each part and what passes between them" width="100%" /></a>
+</p>
+
+It is the diagram you see when you first open Diagrams, and its source is [examples/codoptic-how-it-works.txt](examples/codoptic-how-it-works.txt).
+
 ## You stay in control
 
 - **Modes are enforced by the server.** Ask mode refuses edits even if the model tries.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { openProjectName } from '../TopBar';
+import { DEFAULT_PROJECTS } from '@/components/editor/ExampleLoader';
+import { exampleNameFor, openProjectName } from '../TopBar';
 
 describe('openProjectName', () => {
   const saved = [{ id: 'p1', name: 'Payments' }];
@@ -14,5 +15,13 @@ describe('openProjectName', () => {
 
   it('keeps the typed name when no project is open', () => {
     expect(openProjectName(null, saved)).toBeNull();
+  });
+});
+
+describe('exampleNameFor', () => {
+  it('names an example shown on a first visit, and nothing once its text is changed', () => {
+    const first = DEFAULT_PROJECTS[0]!;
+    expect(exampleNameFor(first.dsl)).toBe('Codoptic');
+    expect(exampleNameFor(`${first.dsl}\nMine`)).toBeNull();
   });
 });

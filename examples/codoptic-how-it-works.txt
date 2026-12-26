@@ -1,44 +1,527 @@
-// How Codoptic works: the main parts, grouped by layer.
-// Each node with a source points at the declaration it names, as read in this repository.
+// Codoptic: every working part and how they call each other.
+// Each box with a source opens the file that does the job. Thick arrows are the main path of a run or a drawing.
 
-Browser [color: sky, icon: monitor] {
-  Diagram Workspace [icon: layout, color: sky, source: "components/diagram/DiagramWorkspace.tsx:128", note: "the diagram page and its panels"]
-  Agent Panel [icon: bot, color: sky, source: "components/agent/AgentPanel.tsx:33", note: "starts a diagram run"]
-  Project Store [icon: database, color: sky, source: "lib/state/store.ts:383", note: "projects, undo and saved versions"]
+People and Machines [color: gray, icon: users] {
+  You [icon: user, note: "at the Mac"]
+  Your Phone [icon: smartphone, note: "signed in with a passkey"]
+  Other Agents [icon: bot, note: "Claude Code, Codex and others over MCP"]
 }
 
-Diagram Pipeline [color: teal, icon: workflow] {
-  DSL Compiler [icon: code, color: teal, source: "lib/dsl/compiler.ts:333", note: "text to a diagram"]
-  DSL Check [icon: shield, color: teal, source: "lib/dsl/check.ts:46", note: "syntax and limits"]
-  Layout [icon: layers, color: teal, source: "lib/layout/strategies.ts:62", note: "places the boxes"]
-  Renderer [icon: pencil, color: teal, source: "lib/render/svgScene.tsx:79", note: "draws the SVG"]
-  Drift Check [icon: search, color: teal, source: "lib/diagram-drift/checkDrift.ts:159", note: "diagram against code"]
+Browser App [color: sky, icon: monitor] {
+  Pages [icon: layout] {
+    Workbench Shell [icon: layout, source: "app/page.tsx", note: "mounts Code, Diagrams, Runs, Settings"]
+    Code Space [icon: code, source: "components/code-space/CodeSpaceWorkspace.tsx", note: "sessions, conversation, work panel"]
+    Diagram Workspace [icon: pencil, source: "components/diagram/DiagramWorkspace.tsx", note: "editor beside the picture"]
+    Source Editor [icon: code, source: "components/editor/MonacoPanel.tsx", note: "marks errors as you type"]
+    Diagram Generator [icon: sparkles, source: "components/agent/GeneratePage.tsx", note: "from a repository or an idea"]
+    Runs Board [icon: activity, source: "components/runs/RunBoard.tsx", note: "runs, reviews, schedules"]
+    Settings Page [icon: settings, source: "components/settings/SettingsPage.tsx", note: "models, keys, phone, alerts"]
+  }
+  Conversation [icon: message-square] {
+    Session List [icon: list, source: "components/code-space/SessionSidebar.tsx", note: "conversations by project"]
+    Agent Panel [icon: message-circle, source: "components/code-space/AgentPanel.tsx", note: "timeline and composer"]
+    Run Lifecycle [icon: refresh-cw, source: "components/code-space/workspace/useAgentRun.ts", note: "start, steer, stop, reattach"]
+    Stream Reconnector [icon: radio, source: "lib/code-space/client/streamReconnect.ts", note: "resumes from the last event"]
+    Event Handler [icon: zap, source: "components/code-space/workspace/agentEvents.ts", note: "applies each event to the session"]
+    Approval Card [icon: check-square, source: "components/code-space/ToolApprovalCard.tsx", note: "approve or decline a call"]
+  }
+  Work Tabs [icon: columns] {
+    Work Panel [icon: columns, source: "components/code-space/WorkPanel.tsx", note: "changes, files, terminal, tasks, screen"]
+    Editor Files [icon: file-code, source: "components/code-space/workspace/useEditorFiles.ts", note: "opens and saves files"]
+    Patch Review [icon: edit, source: "components/code-space/workspace/usePatchReview.ts", note: "keep or undo each edit"]
+    Terminal Tab [icon: terminal, source: "components/code-space/CodeSpaceTerminal.tsx", note: "live shell"]
+    Live Screen [icon: eye, source: "components/screen/ScreenPane.tsx", note: "watch or take over the browser"]
+  }
+  Browser Storage [icon: hard-drive] {
+    Session Store [icon: archive, source: "components/code-space/workspace/useSessionStore.ts", note: "conversations in IndexedDB"]
+    Diagram Store [icon: database, source: "lib/state/store.ts", note: "source, undo, projects"]
+  }
 }
 
-Agent and Server [color: purple, icon: server] {
-  Analyze Route [icon: plug, color: purple, source: "app/api/agent/analyze/route.ts:60", note: "receives a run"]
-  Diagram Agent [icon: bot, color: purple, source: "lib/agent/diagram/diagramAgent.ts:132", note: "writes and checks a draft"]
-  Agent Loop [icon: cpu, color: purple, source: "lib/code-space/runtime/codeAgentLoop.ts:253", note: "plans and calls tools"]
-  Read-only Tools [icon: search, color: purple, source: "lib/code-space/runtime/tools/readTools.ts:131", note: "read_file, glob, search_text"]
-  Model Providers [icon: cloud, color: purple, source: "lib/agent/providers/index.ts:271", note: "one call to the chosen model"]
+Diagram Engine [color: teal, icon: workflow] {
+  Language [icon: code] {
+    Mermaid Importer [icon: download, source: "lib/import/mermaid.ts", note: "Mermaid to Codoptic source"]
+    DSL Lexer [icon: hash, source: "lib/dsl/lexer.ts", note: "text to tokens"]
+    DSL Parser [icon: list, source: "lib/dsl/parser.ts", note: "tokens to a syntax tree"]
+    DSL Compiler [icon: cpu, source: "lib/dsl/compiler.ts", note: "tree to nodes, groups, edges"]
+    DSL Checker [icon: shield, source: "lib/dsl/check.ts", note: "syntax and size limits"]
+  }
+  Layout [icon: layers] {
+    Layout Dispatcher [icon: router, source: "lib/layout/strategies.ts", note: "tries each engine in turn"]
+    Layout Cache [icon: archive, source: "lib/layout/layoutCache.ts", note: "last 20 results"]
+    ELK Layout [icon: network, source: "lib/layout/elk.ts", note: "first choice, in a worker"]
+    Graphviz Layout [icon: network, source: "lib/layout/graphviz.ts", note: "second, in WebAssembly"]
+    Force Layout [icon: network, source: "lib/layout/forceDirected.ts", note: "last resort, up to 350 parts"]
+    Sequence Layout [icon: columns, source: "lib/layout/sequenceLayout.ts", note: "lifelines and messages"]
+  }
+  Drawing [icon: pencil] {
+    Diagram Canvas [icon: eye, source: "components/diagram/DiagramCanvas.tsx", note: "zoom, pan, drag"]
+    Edge Router [icon: git-branch, source: "lib/render/edgeRouter.ts", note: "routes edges in a worker"]
+    Edge Path Finder [icon: git-branch, source: "lib/render/edgePath.ts", note: "paths around boxes"]
+    Scene Builder [icon: layout, source: "lib/render/svgScene.tsx", note: "builds the picture"]
+    Label Placement [icon: tag, source: "lib/render/labelPlacement.ts", note: "keeps labels clear"]
+    Shape Drawer [icon: box, source: "lib/render/shapes.ts", note: "boxes, cylinders, classes"]
+    SVG Export [icon: download, source: "lib/render/svgString.ts", note: "picture as text"]
+    PNG Export [icon: download, source: "lib/export/png.ts", note: "picture as pixels"]
+  }
 }
 
-External [color: gray, icon: cloud] {
-  Git Repo [icon: folder, color: gray, note: "your local repository"]
-  Model API [icon: globe, color: gray, note: "receives code excerpts"]
+Diagram Makers [color: green, icon: sparkles] {
+  From a Repository [icon: folder] {
+    Analyze Route [icon: plug, source: "app/api/agent/analyze/route.ts", note: "agent or quick mode"]
+    Diagram Agent [icon: bot, source: "lib/agent/diagram/diagramAgent.ts", note: "explores, draws, checks itself"]
+    Quick Pipeline [icon: zap, source: "lib/agent/planning/pipeline.ts", note: "one pass, no exploring"]
+    Layers Pipeline [icon: layers, source: "lib/agent/planning/multilayer.ts", note: "one diagram per layer, usually 3 to 10"]
+    Repo Resolver [icon: folder, source: "lib/agent/repo/repoSource.ts", note: "local path or GitHub clone"]
+    Repo Scanner [icon: scan, source: "lib/agent/repo/repoScanner.ts", note: "allowed files only"]
+    Import Graph [icon: network, source: "lib/agent/repo/importGraph.ts", note: "which file uses which"]
+    Relevance Filter [icon: filter, source: "lib/agent/analysis/classifier.ts", note: "scores files by topic"]
+    File Summaries [icon: file-text, source: "lib/agent/analysis/analysisRunner.ts", note: "one per file, within a budget"]
+  }
+  From an Idea [icon: brain] {
+    Idea Planner [icon: brain, source: "lib/agent/planning/customPipeline.ts", note: "from your answers"]
+    Plan Generator [icon: list, source: "lib/agent/planning/planner.ts", note: "structured plan from a model"]
+    Plan to DSL [icon: code, source: "lib/agent/planning/dslCompiler.ts", note: "plan to diagram source"]
+    Diagram Repair [icon: tool, source: "lib/agent/planning/repair.ts", note: "fixes a broken draft"]
+  }
+  Against the Code [icon: search] {
+    Drift Checker [icon: search, source: "lib/diagram-drift/checkDrift.ts", note: "what the diagram missed"]
+    Change Diagram [icon: git-branch, source: "lib/code-space/changeDiagram/changeGraph.ts", note: "a run's changes, drawn"]
+    Knowledge Graph [icon: network, source: "lib/code-space/runtime/knowledgeGraph.ts", note: "whole codebase, no model"]
+  }
 }
 
-Diagram Workspace > DSL Compiler: compiles
-DSL Compiler > Layout: positions
-Layout > Renderer: draws
-Diagram Workspace > Project Store: reads and writes
-Diagram Workspace > Drift Check: checks against code
-Drift Check > Git Repo: reads sources
-Agent Panel > Analyze Route: posts a run
-Analyze Route > Diagram Agent: runs
-Diagram Agent > Agent Loop: explores with
-Diagram Agent > DSL Check: checks each draft
-Agent Loop > Read-only Tools: calls
-Read-only Tools > Git Repo: reads files
-Agent Loop > Model Providers: asks
-Model Providers > Model API: sends excerpts
+Front Door [color: indigo, icon: shield] {
+  Local Server [icon: server, source: "scripts/local-server.mjs", note: "this Mac only"]
+  API Proxy [icon: shield, source: "proxy.ts", note: "every API call passes here"]
+  API Token [icon: key, source: "lib/security/apiToken.ts", note: "new on each launch"]
+  Approval Check [icon: lock, source: "lib/security/approvalAuthority.ts", note: "only the page can approve"]
+  Path Guard [icon: shield, source: "lib/security/pathGuard.ts", note: "refuses system folders"]
+}
+
+Ways to Start a Run [color: blue, icon: rocket] {
+  Command Line [icon: terminal, source: "scripts/codoptic.ts", note: "runs and sessions from a terminal"]
+  Agent Route [icon: plug, source: "app/api/code-space/agent/route.ts", note: "live stream to the page"]
+  Run Start Route [icon: plug, source: "app/api/code-space/runs/start/route.ts", note: "for other agents"]
+  Detached Run [icon: rocket, source: "lib/code-space/runtime/detachedRun.ts", note: "keeps going with no page open"]
+  Schedule Runner [icon: calendar, source: "lib/code-space/runtime/schedules/scheduler.ts", note: "once, timed, or on changes"]
+  Wake Dispatcher [icon: clock, source: "lib/code-space/runtime/wakes/dispatcher.ts", note: "wakes sleeping runs"]
+  Code Reviews [icon: search, source: "lib/code-space/runtime/codeReview.ts", note: "several reviewers, one report"]
+  Run Comparison [icon: columns, source: "lib/code-space/runtime/compareRuns.ts", note: "same task, several models"]
+  Session Continuation [icon: refresh-cw, source: "lib/code-space/runtime/sessionContinuation.ts", note: "carries on from an answer"]
+  Goal Resume [icon: refresh-cw, source: "lib/code-space/runtime/goalResume.ts", note: "after a crash or restart"]
+  Pause Switch [icon: circle, source: "lib/code-space/runtime/pauseSwitch.ts", note: "pauses everything"]
+}
+
+Agent Core [color: purple, icon: bot] {
+  Run Setup [icon: settings] {
+    Agent Runtime [icon: cpu, source: "lib/code-space/runtime/agentRuntime.ts", note: "sets up one run"]
+    Run Capacity [icon: sliders, source: "lib/code-space/runtime/runCapacity.ts", note: "how many at once"]
+    Workspace Lock [icon: lock, source: "lib/code-space/runtime/workspaceLock.ts", note: "one writer per project"]
+    Workspace Trust [icon: shield, source: "lib/code-space/runtime/workspaceTrust.ts", note: "project instructions need your yes"]
+    Instruction Loader [icon: file-text, source: "lib/code-space/runtime/instructionLoader.ts", note: "AGENTS.md, CLAUDE.md and rules"]
+    Context Assembler [icon: package, source: "lib/code-space/runtime/contextAssembler.ts", note: "instructions, files, skills"]
+  }
+  Modes [icon: sliders] {
+    Ask Mode [icon: help-circle, source: "lib/code-space/runtime/run/askMode.ts", note: "answers, changes nothing"]
+    Plan Mode [icon: clipboard, source: "lib/code-space/runtime/run/planMode.ts", note: "asks, then writes a plan"]
+    Code Mode [icon: code, source: "lib/code-space/runtime/run/codeMode.ts", note: "builds, then proves"]
+  }
+  Loop [icon: refresh-cw] {
+    Code Agent Loop [icon: refresh-cw, source: "lib/code-space/runtime/codeAgentLoop.ts", note: "ask the model, run tools, repeat"]
+    Context Budget [icon: scale, source: "lib/code-space/runtime/contextWindowManager.ts", note: "fits the model's window"]
+    Compaction [icon: archive, source: "lib/code-space/runtime/compactionEngine.ts", note: "shortens long conversations"]
+    Steer Queue [icon: message-square, source: "lib/code-space/runtime/steerQueue.ts", note: "what you say mid-run"]
+    Repeat Guard [icon: shield, source: "lib/code-space/runtime/repeatGuard.ts", note: "stops going in circles"]
+  }
+  Helpers and Goals [icon: users] {
+    Helper Runner [icon: users, source: "lib/code-space/runtime/subagentRunner.ts", note: "explorers, writers, critics"]
+    Your Agents [icon: bot, source: "lib/code-space/runtime/customAgents.ts", note: "helper roles you define"]
+    Worktree Manager [icon: git-branch, source: "lib/code-space/runtime/worktreeManager.ts", note: "a private copy per writer"]
+    Goal Driver [icon: map-pin, source: "lib/code-space/runtime/run/goalDriver.ts", note: "keeps going until it is met"]
+    Goal Judge [icon: scale, source: "lib/code-space/runtime/goalJudge.ts", note: "a separate model decides"]
+  }
+}
+
+Tool Gate [color: red, icon: shield] {
+  Tool Executor [icon: tool, source: "lib/code-space/runtime/toolExecutor.ts", note: "one call: check, run, record"]
+  Tool Registry [icon: list, source: "lib/code-space/runtime/toolRegistry.ts", note: "names, inputs, risk"]
+  Your Hooks [icon: webhook, source: "lib/code-space/runtime/userHooks.ts", note: "before and after each tool"]
+  Permission Rules [icon: filter, source: "lib/code-space/runtime/permissionRules.ts", note: "your allow, ask, deny"]
+  Risk Decision [icon: scale, source: "lib/code-space/runtime/permissionManager.ts", note: "run, ask or refuse"]
+  Full Access [icon: key, source: "lib/code-space/runtime/fullAccess.ts", note: "never ask"]
+  Parked Approval [icon: clock, source: "lib/code-space/runtime/pendingToolApproval.ts", note: "waits for your answer"]
+}
+
+Tools [color: orange, icon: tool] {
+  Read and Edit [icon: file-code] {
+    Read Tools [icon: search, source: "lib/code-space/runtime/tools/readTools.ts", note: "read, list, glob, search"]
+    Edit Tools [icon: edit, source: "lib/code-space/runtime/tools/editTools.ts", note: "edit and create files"]
+    Patch Writer [icon: pencil, source: "lib/code-space/runtime/patchApply.ts", note: "every edit goes through here"]
+    Symbol Index [icon: hash, source: "lib/code-space/runtime/symbols/store.ts", note: "ranks functions and classes"]
+    Language Servers [icon: check-circle, source: "lib/code-space/runtime/lsp/manager.ts", note: "types and errors after an edit"]
+  }
+  Shell [icon: terminal] {
+    Terminal Tools [icon: terminal, source: "lib/code-space/runtime/tools/terminalTools.ts", note: "commands and shells"]
+    Shell Policy [icon: shield, source: "lib/code-space/runtime/shell/policy.ts", note: "parses and judges each line"]
+    Command Runner [icon: terminal, source: "lib/code-space/runtime/terminalRunner.ts", note: "limits time and output"]
+    OS Sandbox [icon: box, source: "lib/code-space/runtime/sandboxRuntime.ts", note: "macOS Seatbelt, Linux bubblewrap"]
+    Shared Shells [icon: terminal, source: "lib/code-space/runtime/ptySessionManager.ts", note: "stay open between commands"]
+    Background Jobs [icon: activity, source: "lib/code-space/runtime/backgroundJobs.ts", note: "servers and watchers"]
+  }
+  Extensions [icon: plug] {
+    MCP Manager [icon: plug, source: "lib/code-space/runtime/mcp/manager.ts", note: "any MCP server's tools"]
+    MCP Sign-in [icon: key, source: "lib/code-space/runtime/mcp/oauth.ts", note: "OAuth with stored tokens"]
+    Skills [icon: book-open, source: "lib/code-space/runtime/skillLoader.ts", note: "yours, the project's, Claude's"]
+    Script Sandbox [icon: box, source: "lib/code-space/runtime/scriptSandbox.ts", note: "many tool calls in one turn"]
+    Slash Commands [icon: hash, source: "lib/code-space/runtime/customCommands.ts", note: "your own shortcuts"]
+  }
+  Outside World [icon: globe] {
+    Web Tools [icon: globe, source: "lib/code-space/runtime/freeRouterTools.ts", note: "search, research, documents, images"]
+    Your Browser Tool [icon: globe, source: "lib/code-space/runtime/tools/userBrowserTool.ts", note: "your signed-in browser"]
+    Mac Apps Tool [icon: monitor, source: "lib/code-space/runtime/tools/computerTool.ts", note: "sees and clicks allowed apps"]
+    Messages Between Runs [icon: message-circle, source: "lib/code-space/runtime/tools/runsTools.ts", note: "also across projects"]
+    Page Tester [icon: flask, source: "lib/code-space/runtime/browserController.ts", note: "opens pages with Playwright"]
+  }
+}
+
+Proof [color: lime, icon: check-circle] {
+  While It Works [icon: clock] {
+    Work Tracker [icon: check-square, source: "lib/code-space/runtime/workTracker.ts", note: "requirements, reproduce first"]
+    Completion Evidence [icon: clipboard, source: "lib/code-space/runtime/completionEvidence.ts", note: "no proof, no finish"]
+  }
+  At the End [icon: check-circle] {
+    Validation Phase [icon: workflow, source: "lib/code-space/runtime/run/validationPhase.ts", note: "runs every check in order"]
+    Check Runner [icon: check-square, source: "lib/code-space/runtime/validationRunner.ts", note: "your tests, types, lint, build"]
+    Baseline [icon: scale, source: "lib/code-space/runtime/validationBaseline.ts", note: "was it broken before?"]
+    Repair Loop [icon: tool, source: "lib/code-space/runtime/repairLoop.ts", note: "fix, check again, stop in time"]
+    Screen Check [icon: smartphone, source: "lib/code-space/runtime/screenCheck/runScreenCheck.ts", note: "desktop and phone widths"]
+    Feature Trial [icon: flask, source: "lib/code-space/runtime/screenCheck/useFeature.ts", note: "uses the new feature"]
+    Independent Tester [icon: flask, source: "lib/code-space/runtime/independentTests/round.ts", note: "tests from your request alone"]
+    Clean Critic [icon: eye, source: "lib/code-space/runtime/cleanCritic.ts", note: "reviews with fresh eyes"]
+    Whole-change Review [icon: search, source: "lib/code-space/runtime/integrationVerifier.ts", note: "do the parts fit?"]
+    Final Verdict [icon: scale, source: "lib/code-space/runtime/supervisor.ts", note: "verified or needs review"]
+  }
+}
+
+Model Calls [color: amber, icon: brain] {
+  Choosing a Model [icon: router] {
+    Turn Stream [icon: radio, source: "lib/agent/providers/index.ts", note: "one model reply, streamed"]
+    Failover Ladder [icon: trending-up, source: "lib/agent/providers/fallback.ts", note: "next model when one fails"]
+    Retry Engine [icon: refresh-cw, source: "lib/agent/providers/retry.ts", note: "waits, then tries again"]
+    Key Pool [icon: key, source: "lib/agent/providers/keyPool.ts", note: "rotates keys, rests tired ones"]
+  }
+  Adapters [icon: plug] {
+    FreeRouter Adapter [icon: router, source: "lib/agent/providers/freerouter.ts", note: "NVIDIA direct first"]
+    NVIDIA Adapter [icon: cpu, source: "lib/agent/providers/nvidia.ts", note: "own keys"]
+    Picture Reader [icon: eye, source: "lib/agent/providers/picturesAsText.ts", note: "for models that cannot see"]
+    OpenAI-style Engine [icon: code, source: "lib/agent/providers/openaiCompatibleProvider.ts", note: "shared by most providers"]
+    OpenAI Adapter [icon: plug, source: "lib/agent/providers/openai.ts"]
+    Anthropic Adapter [icon: plug, source: "lib/agent/providers/anthropic.ts", note: "with prompt caching"]
+    Gemini Adapter [icon: plug, source: "lib/agent/providers/gemini.ts"]
+    Local Model Adapter [icon: hard-drive, source: "lib/agent/providers/local.ts", note: "models on this Mac"]
+  }
+  Other AI Services [icon: sparkles] {
+    FreeRouter Client [icon: globe, source: "lib/agent/freerouter/client.ts", note: "search, OCR, vision, speech"]
+    Web Search [icon: search, source: "lib/search/webSearch.ts", note: "your keys, then FreeRouter"]
+    Voice to Text [icon: radio, source: "lib/agent/freerouter/transcribe.ts", note: "the microphone button"]
+    Spend Meter [icon: dollar-sign, source: "lib/code-space/runtime/spendMeter.ts", note: "tokens and cost limits"]
+  }
+}
+
+Reach [color: pink, icon: smartphone] {
+  Phone Access [icon: smartphone] {
+    Cloudflare Worker [icon: cloud, source: "scripts/remote/worker.js", note: "the fixed web address"]
+    Phone Gateway [icon: shield, source: "lib/remote/gateway.ts", note: "only phone routes pass"]
+    Phone Sign-in [icon: lock, source: "lib/remote/access.ts", note: "pair once, then Face ID"]
+    Phone App [icon: smartphone, source: "components/phone/PhoneApp.tsx", note: "follow, start, decide"]
+    Phone Actions [icon: zap, source: "lib/remote/actions.ts", note: "one press, one action"]
+  }
+  Alerts [icon: bell] {
+    Alert Engine [icon: bell, source: "lib/alerts/service.ts", note: "finished, stuck, needs you"]
+    Alert Channels [icon: mail, source: "lib/alerts/channels.ts", note: "Mac, email, ntfy"]
+    Push Sender [icon: bell, source: "lib/remote/push.ts", note: "lock-screen notifications"]
+    Reply Readers [icon: mail, source: "lib/alerts/mailbox.ts", note: "answers by email or ntfy"]
+    Reply Codes [icon: key, source: "lib/alerts/replies.ts", note: "each works once"]
+  }
+  Browser and Mac Control [icon: monitor] {
+    Browser Bridge [icon: plug, source: "lib/browser-bridge/bridge.ts", note: "private socket"]
+    Browser Extension [icon: globe, source: "extensions/browser/background.js", note: "Chrome, Edge, Brave"]
+    Native Host [icon: plug, source: "extensions/browser-host.mjs", note: "joins the extension to this Mac"]
+    Saved Sign-ins [icon: key, source: "lib/browser-bridge/logins.ts", note: "passwords stay in the Keychain"]
+    Mac Helper [icon: monitor, source: "lib/mac-control/helper.ts", note: "the Codoptic app"]
+    Live View Hub [icon: eye, source: "lib/live-view/hub.ts", note: "streams the page, shares control"]
+  }
+  MCP Server [icon: server, source: "lib/mcp-server/diagramServer.ts", note: "diagrams and runs for other agents"]
+}
+
+Records [color: slate, icon: database] {
+  Event Store [icon: list, source: "lib/code-space/runtime/eventStore.ts", note: "every step, replayable"]
+  Run Index [icon: table, source: "lib/code-space/runtime/runIndex.ts", note: "one summary per run"]
+  Goal Store [icon: map-pin, source: "lib/code-space/runtime/goalStore.ts", note: "goals and their checks"]
+  Memory [icon: brain, source: "lib/code-space/runtime/memoryManager.ts", note: "facts kept per project"]
+  Lesson Proposer [icon: sparkles, source: "lib/code-space/runtime/learning/proposeLessons.ts", note: "you approve each lesson"]
+  Past Sessions [icon: search, source: "lib/code-space/runtime/learning/sessionSearch.ts", note: "how was this solved before?"]
+  Server Store [shape: cylinder, icon: database, source: "lib/code-space/runtime/serverStore.ts", note: "SQLite"]
+  File Checkpoints [icon: archive, source: "lib/code-space/runtime/checkpointManager.ts", note: "undo one edit"]
+  Run Snapshots [icon: archive, source: "lib/code-space/runtime/snapshots/shadowGit.ts", note: "rewind a whole run"]
+}
+
+Outside Codoptic [color: gray, icon: cloud] {
+  Your Project [icon: folder, note: "files and git history"]
+  Model Services [icon: brain, note: "FreeRouter, NVIDIA, OpenAI, Anthropic, Google"]
+  Local Models [icon: hard-drive, note: "Ollama and other local servers"]
+  Search Services [icon: search, note: "Exa, Tavily, Brave, Firecrawl"]
+  MCP Servers [icon: plug, note: "any tool server you add"]
+  Mail and ntfy [icon: mail, note: "alerts out, answers back"]
+}
+
+// Who starts things
+You => Workbench Shell: opens
+Your Phone > Cloudflare Worker: over HTTPS
+Other Agents > MCP Server: call tools
+You > Command Line: or a terminal
+Command Line > API Proxy
+
+// Inside the page
+Workbench Shell > Code Space
+Workbench Shell > Diagram Workspace
+Workbench Shell > Diagram Generator
+Workbench Shell > Runs Board
+Workbench Shell > Settings Page
+Code Space > Session List
+Code Space > Agent Panel
+Code Space > Work Panel
+Code Space => Run Lifecycle: sends your request
+Agent Panel > Approval Card: asks you
+Run Lifecycle > Stream Reconnector: follows the run
+Run Lifecycle > Event Handler: applies events
+Event Handler > Session Store: updates
+Work Panel > Terminal Tab
+Work Panel > Live Screen
+Code Space > Editor Files
+Code Space > Patch Review
+
+// Into the server
+Run Lifecycle => API Proxy: every API call
+Local Server > API Proxy: serves
+API Proxy > API Token: checks
+API Proxy > Approval Check: for decisions
+API Proxy => Agent Route: starts a run
+API Proxy > Analyze Route: makes a diagram
+API Proxy > Layers Pipeline: makes layers
+API Proxy > Idea Planner: from an idea
+API Proxy > Drift Checker
+API Proxy > Change Diagram
+API Proxy > Knowledge Graph
+API Proxy > Voice to Text
+API Proxy > Code Reviews
+API Proxy > Run Comparison
+Agent Route > Path Guard: checks the folder
+
+// Drawing a diagram
+Diagram Workspace => Diagram Canvas
+Diagram Workspace > Source Editor
+Source Editor > Diagram Store: your text
+Diagram Generator > API Proxy: asks for a diagram
+Diagram Workspace > PNG Export
+Diagram Workspace > Mermaid Importer: opens a file
+Mermaid Importer > Diagram Store: converted source
+Diagram Workspace > SVG Export
+Diagram Canvas => DSL Compiler: 1. compile
+DSL Compiler > DSL Parser
+DSL Parser > DSL Lexer
+DSL Checker > DSL Compiler
+Diagram Canvas => Layout Dispatcher: 2. place
+Layout Dispatcher > Layout Cache: seen before?
+Layout Dispatcher => ELK Layout: first
+Layout Dispatcher > Graphviz Layout: then
+Layout Dispatcher > Force Layout: last
+Layout Dispatcher > Sequence Layout: sequences
+Diagram Canvas => Edge Router: 4. add the lines
+Edge Router > Edge Path Finder
+Diagram Canvas => Scene Builder: 3. draw the boxes
+Scene Builder > Label Placement
+Scene Builder > Shape Drawer
+SVG Export > Shape Drawer
+
+// Making a diagram
+Analyze Route => Diagram Agent: normal
+Analyze Route > Quick Pipeline: quick
+Analyze Route > Repo Resolver: which code
+Diagram Agent => Code Agent Loop: explores with tools
+Diagram Agent > DSL Checker: checks each draft
+Repo Resolver > Repo Scanner
+Quick Pipeline > Import Graph
+Quick Pipeline > Relevance Filter
+Quick Pipeline > File Summaries
+Quick Pipeline > Plan Generator
+Quick Pipeline > Plan to DSL
+Quick Pipeline > Diagram Repair
+Layers Pipeline > Plan Generator: once per layer
+Layers Pipeline > File Summaries
+Idea Planner > Plan to DSL
+Idea Planner > Diagram Repair
+Plan Generator > Turn Stream: asks a model
+Diagram Repair > DSL Compiler: tries it
+Drift Checker > DSL Compiler
+Drift Checker > Your Project: reads git history
+Change Diagram > Your Project: reads changed files
+Knowledge Graph > Your Project: reads all imports
+
+// Ways a run starts
+Agent Route => Agent Runtime: runs it
+Run Start Route > Detached Run
+Detached Run > Agent Runtime
+Schedule Runner > Agent Runtime: when due
+Schedule Runner > Pause Switch: paused?
+Code Reviews > Code Agent Loop: read-only
+Run Comparison > Agent Runtime: one run per model
+Goal Resume > Agent Runtime: restarts a goal
+Goal Resume > Pause Switch
+Wake Dispatcher > Session Continuation: time to wake
+Session Continuation > Agent Runtime: next turn
+MCP Server > Run Start Route: starts a run
+MCP Server > DSL Checker: checks diagrams
+
+// One run
+Agent Runtime > Run Capacity: takes a slot
+Agent Runtime > Workspace Lock: takes the project
+Agent Runtime > Workspace Trust: trusted?
+Agent Runtime > Slash Commands: expands
+Agent Runtime > Event Store: records every step
+Agent Runtime > Run Index: updates the summary
+Agent Runtime > Ask Mode
+Agent Runtime > Plan Mode
+Agent Runtime => Code Mode
+Ask Mode > Code Agent Loop
+Plan Mode > Code Agent Loop
+Code Mode => Code Agent Loop
+Code Mode > Context Assembler: gathers what it needs
+Code Mode > Skills: loads
+Code Mode > Your Agents: loads
+Code Mode > Server Store: saves progress
+Code Mode > Spend Meter: counts tokens
+Agent Runtime > Instruction Loader: reads your rules
+Agent Runtime > Memory: recalls
+Tool Executor > Messages Between Runs
+Tool Executor > Past Sessions
+Code Agent Loop > Script Sandbox: runs a script
+Terminal Tools > Shared Shells
+Terminal Tab > Shared Shells: types and reads
+FreeRouter Adapter > Picture Reader
+Code Mode > Run Snapshots: before the first edit
+Code Mode > Helper Runner
+Code Mode > Goal Driver
+Helper Runner > Code Agent Loop: a loop each
+Helper Runner > Worktree Manager
+Goal Driver > Goal Judge: is it met?
+Goal Driver > Goal Store
+Code Agent Loop > Context Budget
+Code Agent Loop > Compaction
+Code Agent Loop > Steer Queue
+Code Agent Loop > Repeat Guard
+Code Agent Loop => Turn Stream: asks the model
+Code Agent Loop => Tool Executor: runs a tool
+Code Agent Loop > Your Hooks
+Code Agent Loop > Work Tracker: what is still open
+Code Agent Loop > Completion Evidence: may it finish?
+
+// One tool call
+Tool Executor > Tool Registry: known tool?
+Tool Executor > Permission Rules: 1. your rules
+Tool Executor > Risk Decision: 2. how risky
+Tool Executor > Full Access: 3. may it skip asking
+Tool Executor > Parked Approval: 4. ask and wait
+Tool Executor => Read Tools
+Tool Executor => Edit Tools
+Tool Executor => Terminal Tools
+Tool Executor > MCP Manager
+Tool Executor > Web Tools
+Tool Executor > Your Browser Tool
+Tool Executor > Mac Apps Tool
+Tool Executor > Page Tester
+Read Tools > Symbol Index
+Edit Tools => Patch Writer
+Edit Tools > Language Servers: new errors?
+Patch Writer > File Checkpoints: keeps the old version
+Patch Writer => Your Project: writes files
+Terminal Tools > Shell Policy: safe?
+Terminal Tools => Command Runner
+Terminal Tools > Background Jobs
+Command Runner > OS Sandbox: wraps
+Command Runner => Your Project: runs commands
+MCP Manager > MCP Sign-in
+MCP Manager > MCP Servers
+Web Tools > Web Search
+Web Tools > FreeRouter Client
+Your Browser Tool > Browser Bridge
+Your Browser Tool > Saved Sign-ins
+Your Browser Tool > Live View Hub: shows you
+Mac Apps Tool > Mac Helper
+
+// Proving the work
+Code Mode => Validation Phase: when it says it is done
+Validation Phase > Whole-change Review: 1. fits together?
+Validation Phase => Check Runner: 2. your checks
+Validation Phase > Baseline: broken before?
+Validation Phase > Screen Check: 3. and the pages
+Validation Phase > Clean Critic: 4. review
+Validation Phase > Repair Loop: 5. fix failures
+Validation Phase > Independent Tester: 6. outside tests
+Validation Phase > Feature Trial: 7. try it out
+Validation Phase => Final Verdict: 8. decide
+Validation Phase > Lesson Proposer: what was learned
+Screen Check > Page Tester
+Feature Trial > Page Tester
+
+// Model calls
+Turn Stream => FreeRouter Adapter
+Turn Stream > OpenAI Adapter
+Turn Stream > Anthropic Adapter
+Turn Stream > Gemini Adapter
+Turn Stream > Local Model Adapter
+Turn Stream > Failover Ladder
+Turn Stream > Retry Engine
+Failover Ladder > NVIDIA Adapter: when FreeRouter fails
+FreeRouter Adapter > NVIDIA Adapter: asked first
+FreeRouter Adapter > OpenAI-style Engine
+NVIDIA Adapter > OpenAI-style Engine
+OpenAI-style Engine > Key Pool
+OpenAI-style Engine => Model Services
+OpenAI Adapter > Model Services
+Anthropic Adapter > Model Services
+Gemini Adapter > Model Services
+Local Model Adapter > Local Models
+Web Search > Search Services
+Web Search > FreeRouter Client
+Voice to Text > FreeRouter Client
+FreeRouter Client > Model Services
+
+// From your phone
+Cloudflare Worker > Phone Gateway: private tunnel
+Phone Gateway > Phone Sign-in: signed in?
+Phone Gateway > Phone App: shows
+Phone App > Phone Actions: your tap
+Phone Actions > Parked Approval: approve or decline
+Phone Actions > Session Continuation: answers and messages
+
+// Alerts and answers
+Alert Engine > Alert Channels
+Alert Engine > Push Sender
+Alert Engine > Reply Codes
+Alert Channels > Mail and ntfy
+Push Sender > Your Phone: notifies
+Mail and ntfy > Reply Readers: your reply
+Reply Readers > Alert Engine: checked by code
+Alert Engine > Parked Approval: applies your answer
+
+// Browser and Mac
+Browser Extension > Native Host
+Native Host > Browser Bridge
+Live View Hub > Live Screen: streams
+
+// Where it is kept
+Approval Card > Parked Approval: your answer
+Independent Tester > Turn Stream: writes tests
+Goal Judge > Turn Stream
