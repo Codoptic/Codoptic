@@ -250,6 +250,9 @@ async function pass(req: http.IncomingMessage, res: http.ServerResponse, to: { b
   // Set only by a file download, which says whether it is a download or a picture to show.
   const disposition = answer.headers.get('content-disposition');
   if (disposition) headers['content-disposition'] = disposition;
+  // A file download carries its own sandbox policy from Codoptic; it is passed on so the phone enforces it too.
+  const policy = answer.headers.get('content-security-policy');
+  if (policy && !to.page) headers['content-security-policy'] = policy;
   if (to.page) {
     const html = await answer.text();
     const inline = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((match) => sha(match[1]!));

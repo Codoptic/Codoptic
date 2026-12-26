@@ -61,7 +61,7 @@ describe('files a run made, sent to the phone', () => {
     expect(await runFile('r', 'link.txt')).toMatchObject({ ok: false, status: 403 });
   });
 
-  it('refuses a file over 20 MB', async () => {
+  it('refuses a file over 25 MB', async () => {
     truncateSync(path.join(m.root, 'chart.png'), FILE_MAX_BYTES + 1);
     expect(await runFile('r', 'chart.png')).toMatchObject({ ok: false, status: 413 });
   });
