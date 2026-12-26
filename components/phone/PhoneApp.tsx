@@ -6,6 +6,7 @@ import { Button, Segmented } from '@/components/ui';
 import type { ActResult, HomeView, NeedView, RunView } from '@/lib/remote/types';
 import { lock, send, usePhoneLine, type Line } from './connection';
 import { DecisionSheet } from './DecisionSheet';
+import { canNotify, readPush, restore, turnOff, turnOn, type PushState } from './notify';
 import { ago, StateWord, useNow } from './parts';
 import { ChangesSheet, RunScreen } from './RunScreen';
 
@@ -30,6 +31,7 @@ export function PhoneApp() {
   const [need, setNeed] = useState<NeedView | null>(null);
   const [reading, setReading] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const notify = useNotify();
 
   useEffect(() => {
     const read = () => setPlace(readPlace());
@@ -84,10 +86,11 @@ export function PhoneApp() {
             <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
           </header>
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
+            {place.tab === 'needs' && <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />}
             {place.tab === 'needs' && <Needs home={home} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
             {place.tab === 'runs' && <Runs runs={home?.runs ?? null} onRun={(id) => go({ ...place, run: id })} />}
             {place.tab === 'new' && <NewRun live={live} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
-            {place.tab === 'more' && <More />}
+            {place.tab === 'more' && <More notify={notify} />}
           </main>
           <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
             {TABS.map(({ id, label, icon: Icon }) => {
@@ -248,48 +251,60 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
   );
 }
 
-const toBytes = (key: string) => Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
+interface Notify { push: PushState | null; able: 'yes' | 'install' | 'no'; busy: boolean; error: string | null; toggle: () => void }
 
-function More() {
-  const [push, setPush] = useState<{ key: string; on: boolean; name: string } | null>(null);
+function useNotify(): Notify {
+  const [push, setPush] = useState<PushState | null>(null);
+  const [able, setAble] = useState<Notify['able']>('yes');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setAble(canNotify());
+    void readPush().then(async (state) => setPush(state && { ...state, on: await restore(state) }));
+  }, []);
+  const toggle = () => {
+    if (!push) return;
+    setBusy(true);
+    setError(null);
+    (push.on ? turnOff() : turnOn(push.key))
+      .then((on) => setPush({ ...push, on }), (problem) => setError(problem instanceof Error ? problem.message : 'That did not work.'))
+      .finally(() => setBusy(false));
+  };
+  return { push, able, busy, error, toggle };
+}
+
+/** Offered where people look first, until it is on. "Not now" is remembered on this phone. */
+function NotifyOffer({ notify: { push, able, busy, error, toggle }, onHow }: { notify: Notify; onHow: () => void }) {
+  const [hidden, setHidden] = useState(true);
+  useEffect(() => setHidden(localStorage.getItem('codoptic:phone-notify-later') === '1'), []);
+  if (hidden || !push || push.on || able === 'no') return null;
+  const later = () => {
+    localStorage.setItem('codoptic:phone-notify-later', '1');
+    setHidden(true);
+  };
+  return (
+    <section aria-label="Notifications" className="mb-6 space-y-3 border-b border-ink-700 pb-5">
+      <p className="flex gap-3 text-[15px] leading-[22px] text-ink-200"><Bell size={20} aria-hidden className="mt-0.5 shrink-0 text-accent" />Notifications are off, so this phone stays quiet when a run needs you.</p>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <div className="flex gap-3">
+        <Button tone="go" filled className="min-h-11 flex-1" busy={busy} onClick={able === 'yes' ? toggle : onHow}>{able === 'yes' ? 'Turn on' : 'Show me how'}</Button>
+        <Button className="min-h-11" onClick={later}>Not now</Button>
+      </div>
+    </section>
+  );
+}
+
+function More({ notify: { push, able, busy, error, toggle } }: { notify: Notify }) {
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
-  const [able, setAble] = useState<'yes' | 'install' | 'no'>('yes');
   useEffect(() => {
     const saved = localStorage.getItem('codoptic:phone-theme');
     setTheme(saved === 'light' || saved === 'dark' ? saved : 'system');
-    const apple = /iPhone|iPad/.test(navigator.userAgent);
-    if (!('PushManager' in window)) setAble(apple ? 'install' : 'no');
-    fetch('/api/phone/push').then((answer) => (answer.ok ? answer.json() : null)).then(setPush, () => undefined);
   }, []);
   const choose = (next: 'system' | 'light' | 'dark') => {
     setTheme(next);
     if (next === 'system') localStorage.removeItem('codoptic:phone-theme');
     else localStorage.setItem('codoptic:phone-theme', next);
     document.documentElement.dataset.theme = next === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : next;
-  };
-  const toggle = async () => {
-    if (!push) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const worker = await navigator.serviceWorker.ready;
-      const known = await worker.pushManager.getSubscription();
-      let subscription: PushSubscriptionJSON | null = null;
-      if (push.on) await known?.unsubscribe();
-      else {
-        if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this app. Allow them in your phone’s settings.');
-        subscription = (known ?? (await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(push.key) }))).toJSON();
-      }
-      const answer = await fetch('/api/phone/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subscription: subscription && { endpoint: subscription.endpoint, keys: subscription.keys } }) });
-      const value = await answer.json();
-      if (!answer.ok) throw new Error(value?.error?.message ?? 'Your Mac did not answer.');
-      setPush({ ...push, on: value.on });
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'That did not work.');
-    }
-    setBusy(false);
   };
   return (
     <div className="space-y-8 pt-1">
@@ -298,7 +313,7 @@ function More() {
         <p className="text-sm leading-5 text-ink-300">Hear when a run needs you, finishes or gets stuck. The text is encrypted for this phone.</p>
         {able === 'install' && <p className="text-sm leading-5 text-ink-200">On an iPhone, first add Codoptic to your home screen: tap Share, then Add to Home Screen. Open it from there and come back here.</p>}
         {able === 'no' && <p className="text-sm leading-5 text-ink-200">This browser cannot show them. Use Chrome or Safari, or the ntfy and email alerts.</p>}
-        {able === 'yes' && <Button icon={push?.on ? BellOff : Bell} tone={push?.on ? 'plain' : 'go'} filled className="min-h-12 w-full !text-base" busy={busy} disabled={!push} onClick={() => void toggle()}>{push?.on ? 'Turn notifications off' : 'Turn notifications on'}</Button>}
+        {able === 'yes' && <Button icon={push?.on ? BellOff : Bell} tone={push?.on ? 'plain' : 'go'} filled className="min-h-12 w-full !text-base" busy={busy} disabled={!push} onClick={toggle}>{push?.on ? 'Turn notifications off' : 'Turn notifications on'}</Button>}
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </section>
       <section aria-labelledby="look" className="space-y-3">
