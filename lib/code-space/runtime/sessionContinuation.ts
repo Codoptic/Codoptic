@@ -11,6 +11,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { writeFileAtomic } from './atomicWrite';
 import { withFileLock } from './fileLock';
 import { trackRun, untrackRun } from './runClients';
+import { clampAutonomy } from './autonomyCeiling';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from './run/schemas';
 
 /**
@@ -55,8 +56,12 @@ const KEPT_MS = 100 * 24 * 60 * 60_000;
 const folder = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_continue');
 const fileFor = (sessionId: string) => path.join(folder(), `${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}.json`);
 
+/** A saved conversation is a few megabytes at most. A bigger file is not read (F-15). */
+const MAX_CONTINUATION_BYTES = 8 * 1024 * 1024;
+
 async function readFile(file: string): Promise<Continuation | null> {
   try {
+    if ((await fs.stat(file)).size > MAX_CONTINUATION_BYTES) return null;
     const parsed = ContinuationSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')));
     return parsed.success ? (parsed.data as Continuation) : null;
   } catch {
@@ -199,7 +204,8 @@ export async function continueSession(sessionId: string, runId: string, say?: st
         resolve({ ok: true, runId: started });
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
-    void start({ ...record.request, ...(build ? { mode: 'code' as const } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    // The operator's ceiling is checked again each time: a run saved before it was lowered does not keep the old level.
+    void start({ ...record.request, autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

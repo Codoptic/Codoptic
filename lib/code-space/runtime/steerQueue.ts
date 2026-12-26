@@ -38,7 +38,11 @@ export function hasPendingSteer(runId: string): boolean {
   return (queues.get(runId) ?? []).some((item) => item.mode === 'steer' && item.text);
 }
 
+/** Messages a run can have waiting. Past this the newest is refused, so a flood cannot grow the queue without limit (F-15). */
+export const MAX_WAITING_STEERS = 100;
+
 export function enqueueSteer(runId: string, text: string, mode: SteerMode = 'queue'): SteerMessage {
+  if ((queues.get(runId) ?? []).length >= MAX_WAITING_STEERS) throw new Error('Too many messages are waiting for this run. Let it take the ones it has first.');
   const message: SteerMessage = {
     id: `steer:${runId}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
     text: text.trim(),

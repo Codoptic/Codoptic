@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   approveForSession,
   getParkedToolCall,
+  takeParkedToolCall,
   isApprovedForSession,
   parkToolCall,
   resetPendingApprovals,
@@ -20,6 +21,17 @@ describe('pending tool approval', () => {
     expect(resolveApproval('a', 'approved')).toBe(true);
     await expect(waitForApproval('a')).resolves.toBe('approved');
     expect(getParkedToolCall('a')).toBeUndefined();
+  });
+
+  it('an approval buffered for a call that was taken back does not answer a later call with the same id (audit F-10)', async () => {
+    park('reused');
+    // The emit after parking failed, so the call was taken back before its waiter registered.
+    resolveApproval('reused', 'approved');
+    takeParkedToolCall('reused');
+    park('reused');
+    const pending = waitForApproval('reused', undefined, 0);
+    resolveApproval('reused', 'rejected');
+    await expect(pending).resolves.toBe('rejected');
   });
 
   it('a Stop beats an approval that was buffered before the waiter registered (QA P-2)', async () => {

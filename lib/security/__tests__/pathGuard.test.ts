@@ -13,6 +13,13 @@ describe('guardPath', () => {
   it('rejects ~/.ssh', () => {
     expect(guardPath('~/.ssh').ok).toBe(false);
   });
+  it("refuses Codoptic's own folder, and a folder inside it, as a project (audit F-16)", () => {
+    expect(guardPath(path.join(os.homedir(), '.codoptic')).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), '.codoptic', 'alerts')).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), 'projects', 'app', '.codoptic')).ok).toBe(true);
+    // A run's isolated copy lives under the state folder, and must still be usable.
+    expect(guardPath(path.join(os.homedir(), '.codoptic', 'projects', 'app-1234', 'worktrees', 'w1')).ok).toBe(true);
+  });
   it('accepts a reasonable user path', () => {
     const r = guardPath('/Users/test/projects/foo');
     expect(r.ok).toBe(true);

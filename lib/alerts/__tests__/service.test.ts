@@ -33,7 +33,7 @@ import { RunRecorder, type RunIndexRecord } from '@/lib/code-space/runtime/runIn
 import { sendRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { clearSteerQueue, peekSteerQueue } from '@/lib/code-space/runtime/steerQueue';
 import { openReplyCode, openReplyCodes, replyCodesSaved, resetReplyCodes, restoreReplyCodes, soleReplyCode } from '../replies';
-import { STUCK_MS, alertFor, applyReply, composeAlert, startAlerts } from '../service';
+import { STUCK_MS, alertFor, answerFromPhone, applyReply, composeAlert, startAlerts } from '../service';
 import { mailMessage, ntfyMessage } from '../message';
 import { parseNtfyReply, NtfyReplies } from '../ntfyReplies';
 import { continueSession, listAwayRuns, readContinuation, saveContinuation } from '@/lib/code-space/runtime/sessionContinuation';
@@ -115,6 +115,46 @@ describe('a reply', () => {
   });
 });
 
+describe('a word from the phone', () => {
+  it('takes a word with no code for the one request waiting, once it was shown', async () => {
+    park();
+    const answer = waitForApproval('c1');
+    openReplyCode({ kind: 'run', runId: 'r1', toolCallId: 'c1' });
+    await answerFromPhone({ code: null, text: 'APPROVE', sentAt: Date.now() });
+    await expect(answer).resolves.toBe('approved');
+  });
+
+  it('never applies a word with no code to a review of changes, which stays open', async () => {
+    const code = openReplyCode({ kind: 'review', runId: 'r1', sessionId: 's' });
+    await answerFromPhone({ code: null, text: 'KEEP', sentAt: Date.now() });
+    expect(openReplyCodes()).toEqual([code]);
+    expect(sent.ntfy.at(-1)?.title).toMatch(/Nothing was changed/);
+  });
+
+  it('does nothing with a replayed word sent before its request was shown, with or without the code', async () => {
+    park();
+    const answer = waitForApproval('c1');
+    const code = openReplyCode({ kind: 'run', runId: 'r1', toolCallId: 'c1' });
+    const earlier = Date.now() - 60_000;
+    await answerFromPhone({ code: null, text: 'APPROVE', sentAt: earlier });
+    await answerFromPhone({ code, text: 'APPROVE', sentAt: earlier });
+    expect(getParkedToolCall('c1')).toBeDefined();
+    expect(openReplyCodes()).toEqual([code]);
+    await answerFromPhone({ code, text: 'APPROVE', sentAt: Date.now() });
+    await expect(answer).resolves.toBe('approved');
+  });
+
+  it('asks which conversation when several are open and no code is given, and applies nothing', async () => {
+    park();
+    const first = openReplyCode({ kind: 'run', runId: 'r1', toolCallId: 'c1' });
+    openReplyCode({ kind: 'followUp', runId: 'r2', sessionId: 's2' });
+    await answerFromPhone({ code: null, text: 'APPROVE', sentAt: Date.now() });
+    expect(getParkedToolCall('c1')).toBeDefined();
+    expect(openReplyCodes()).toContain(first);
+    expect(sent.ntfy.at(-1)?.title).toBe('Who is this for?');
+  });
+});
+
 describe('what is worth an alert', () => {
   const settings = { minRunMinutes: 2 };
   it('tells about waiting, blocked and longer finished runs only', () => {
@@ -152,7 +192,7 @@ describe('what is worth an alert', () => {
 
 describe('sending', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
-  const on = AlertSettingsSchema.parse({ delaySeconds: 0, email: { enabled: true, to: 'me@example.com' }, ntfy: { enabled: true, topic: 't' } });
+  const on = AlertSettingsSchema.parse({ delaySeconds: 0, email: { enabled: true, to: 'me@example.com' }, ntfy: { enabled: true, topic: 'a-topic-of-at-least-24-letters' } });
 
   it('sends a request by email and to the phone with one code, so the first answer counts', async () => {
     await saveAlertSettings(on);
@@ -284,8 +324,8 @@ describe('sending', () => {
 
 describe('answers from the phone', () => {
   it('reads a button and plain words', () => {
-    expect(parseNtfyReply('AAAA-BBBB-CCCC-DDDD APPROVE')).toEqual({ code: 'AAAA-BBBB-CCCC-DDDD', text: 'APPROVE' });
-    expect(parseNtfyReply('use the second one')).toEqual({ code: null, text: 'use the second one' });
+    expect(parseNtfyReply('AAAA-BBBB-CCCC-DDDD APPROVE', 5)).toEqual({ code: 'AAAA-BBBB-CCCC-DDDD', text: 'APPROVE', sentAt: 5 });
+    expect(parseNtfyReply('use the second one')).toEqual({ code: null, text: 'use the second one', sentAt: 0 });
   });
 
   it('answers the one thing waiting, and guesses at nothing when two are', () => {
@@ -320,13 +360,32 @@ describe('answers from the phone', () => {
 
 describe('settings', () => {
   it('keeps the ntfy topics with the secrets, because whoever reads one can answer', async () => {
-    await saveAlertSettings(AlertSettingsSchema.parse({ ntfy: { enabled: true, topic: 'my-topic' } }));
-    expect(await readFile(path.join(dir, 'alerts', 'settings.json'), 'utf8')).not.toContain('my-topic');
-    expect((await readAlertSettings()).ntfy.topic).toBe('my-topic');
+    await saveAlertSettings(AlertSettingsSchema.parse({ ntfy: { enabled: true, topic: 'my-private-alert-topic-2026' } }));
+    expect(await readFile(path.join(dir, 'alerts', 'settings.json'), 'utf8')).not.toContain('my-private-alert-topic-2026');
+    expect((await readAlertSettings()).ntfy.topic).toBe('my-private-alert-topic-2026');
     const first = (await readAlertSecrets()).ntfyReplyTopic!;
     expect(first).toMatch(/^codoptic-reply-[0-9a-f]{32}$/);
-    await saveAlertSettings(AlertSettingsSchema.parse({ ntfy: { enabled: true, topic: 'other' } }));
+    await saveAlertSettings(AlertSettingsSchema.parse({ ntfy: { enabled: true, topic: 'other-private-alert-topic-2026' } }));
     expect((await readAlertSecrets()).ntfyReplyTopic).not.toBe(first);
+  });
+
+  it('keeps both secrets when two saves run at the same time', async () => {
+    await Promise.all([saveAlertSettings(AlertSettingsSchema.parse({}), { smtpPassword: 'pw-one' }), saveAlertSettings(AlertSettingsSchema.parse({}), { ntfyToken: 'tok-two' })]);
+    expect(await readAlertSecrets()).toMatchObject({ smtpPassword: 'pw-one', ntfyToken: 'tok-two' });
+  });
+
+  it('does not read a settings or secrets file that is far too large', async () => {
+    await saveAlertSettings(AlertSettingsSchema.parse({}), { smtpPassword: 'pw' });
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(path.join(dir, 'alerts', 'secrets.json'), JSON.stringify({ smtpPassword: 'pw', pad: 'x'.repeat(300 * 1024) }));
+    expect(await readAlertSecrets()).toEqual({});
+  });
+
+  it('does not use a short alert topic saved before the rule', async () => {
+    await saveAlertSettings(AlertSettingsSchema.parse({}));
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(path.join(dir, 'alerts', 'secrets.json'), JSON.stringify({ ntfyTopic: 'short' }));
+    expect((await readAlertSettings()).ntfy.topic).toBe('');
   });
 
   it('keeps secrets in their own private file, out of what the page sees, and never sends one to a new server', async () => {
@@ -349,6 +408,9 @@ describe('settings', () => {
     expect(AlertSettingsSchema.safeParse({ ntfy: { server: 'http://ntfy.sh' } }).success).toBe(false);
     expect(AlertSettingsSchema.safeParse({ ntfy: { server: 'http://localhost:8080' } }).success).toBe(true);
     expect(AlertSettingsSchema.safeParse({ ntfy: { topic: '../x' } }).success).toBe(false);
+    // A topic anyone can guess lets them read approval codes, so a short one is refused.
+    expect(AlertSettingsSchema.safeParse({ ntfy: { topic: 'short-topic' } }).success).toBe(false);
+    expect(AlertSettingsSchema.safeParse({ ntfy: { topic: 'a-topic-of-at-least-24-letters' } }).success).toBe(true);
     expect(AlertSettingsSchema.safeParse({ email: { to: 'a@b.test\nBcc: x@y.test' } }).success).toBe(false);
     expect((await readAlertSettings()).email.enabled).toBe(false);
   });

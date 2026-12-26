@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getCodeSpaceStore } from '@/lib/code-space/runtime';
 import { answerToolCall } from '../answerToolCall';
 import { projectRootForRun } from '../approvalRoots';
 import { parkToolCall, resetPendingApprovals } from '../pendingToolApproval';
@@ -61,5 +62,16 @@ describe('answering a waiting call', () => {
   it('says so when the project is not known, instead of reporting a memory that was not saved', async () => {
     parkToolCall({ toolCallId: 'm2', runId: 'run-ghost', name: 'propose_memory_update', input: { path: 'PROJECT_MEMORY.md', content: 'x' }, createdAt: 1 });
     expect((await answerToolCall('m2', { decision: 'approved', scope: 'once' })).status).toBe(409);
+  });
+});
+
+describe('answering a call that shares an id with another run\'s record (audit F-14)', () => {
+  it('does not change the other run\'s record', async () => {
+    const store = getCodeSpaceStore();
+    await store.upsert('toolCalls', { id: 'shared', runId: 'run-other', name: 'run_command', approvalStatus: 'pending', input: {}, createdAt: 1, updatedAt: 1 } as never);
+    parkToolCall({ toolCallId: 'shared', runId: 'run-1', name: 'run_command', input: { command: 'npm test' }, createdAt: 1 });
+    expect((await answerToolCall('shared', { decision: 'approved', scope: 'once' })).status).toBe(200);
+    const record = (await store.read()).toolCalls.find((item) => item.id === 'shared' && item.runId === 'run-other');
+    expect(record?.approvalStatus).toBe('pending');
   });
 });
