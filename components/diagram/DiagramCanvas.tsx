@@ -21,6 +21,7 @@ import { runLayout } from '@/lib/layout/strategies';
 import { buildScene, type SceneResult } from '@/lib/render/svgScene';
 import { EvidenceBadges } from './EvidenceBadges';
 import { useNodeEvidence } from './useNodeEvidence';
+import { OverviewLabels, OVERVIEW_SCALE } from './OverviewLabels';
 import { TrustLine } from './TrustLine';
 import type { LayoutResult } from '@/lib/layout/elk';
 import type { Point } from '@/lib/ir/types';
@@ -942,7 +943,10 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
       {projectSource && diagram && (
         <TrustLine source={projectSource} boxes={diagram.nodes.length} links={diagram.edges.length} evidence={evidence} />
       )}
-      {scene && evidence && evidenceVisible && diagram && (
+      {scene && diagram && viewport.scale < OVERVIEW_SCALE && (
+        <OverviewLabels groups={diagram.groups} boxOf={(id) => findRectFor(id, 'group') ?? null} viewport={viewport} />
+      )}
+      {scene && evidence && evidenceVisible && diagram && viewport.scale >= OVERVIEW_SCALE && (
         <EvidenceBadges evidence={evidence} nodes={diagram.nodes} boxes={scene.nodeBoxes} viewport={viewport} />
       )}
       <div

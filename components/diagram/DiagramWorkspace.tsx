@@ -134,7 +134,8 @@ export function DiagramWorkspace({ canvasRef }: { canvasRef: RefObject<DiagramCa
   const clamp = (width: number) => clampWidth(width, innerWidth);
 
   const [isCodeOpen, setIsCodeOpen] = useState(true);
-  const [isDetailsOpen, setIsDetailsOpen] = useState(true);
+  // Closed until asked for: with nothing selected it is an empty column taken from the picture.
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [codeWidth, setCodeWidth] = useState(DEFAULT_CODE_WIDTH);
   const [detailsWidth, setDetailsWidth] = useState(DEFAULT_DETAILS_WIDTH);
   const [phonePane, setPhonePane] = useState<PhonePane>('canvas');

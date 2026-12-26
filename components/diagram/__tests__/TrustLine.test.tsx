@@ -35,23 +35,25 @@ describe('TrustLine', () => {
     const el = render(<TrustLine source={source} boxes={3} links={2} evidence={null} />);
     expect(el.textContent).toContain('Not checked');
     expect(el.textContent).not.toContain('Checked');
-    expect(el.textContent).toContain('against abcdef1');
-    expect(el.textContent).toContain('3 boxes · 2 links');
+    expect(el.textContent).not.toContain('Matches');
+    act(() => (el.querySelector('button[aria-expanded]') as HTMLButtonElement).click());
+    expect(el.textContent).toContain('3 boxes, 2 links.');
+    expect(el.textContent).toContain('Drawn at commit abcdef1');
   });
 
-  it('says Drifted and counts the moved boxes when any box moved', () => {
+  it('says how many boxes no longer match when any moved', () => {
     const evidence = {
       A: { state: 'linked' as const, text: 'Linked to its source' },
       B: { state: 'moved' as const, text: 'Moved: the code moved or its line changed' },
     };
     const el = render(<TrustLine source={source} boxes={2} links={1} evidence={evidence} />);
-    expect(el.textContent).toContain('Drifted');
-    expect(el.textContent).toContain('1 linked to source · 1 moved');
+    expect(el.textContent).toContain('1 of 2 boxes no longer match the code');
   });
 
   it('opens to show the summary and the files read, with the full count', () => {
     const evidence = { A: { state: 'linked' as const, text: 'Linked to its source' } };
     const el = render(<TrustLine source={source} boxes={1} links={0} evidence={evidence} />);
+    expect(el.textContent).toContain('Matches the code');
     expect(el.textContent).not.toContain('Mapped the store.');
     const toggle = el.querySelector('button[aria-expanded]') as HTMLButtonElement;
     act(() => toggle.click());
