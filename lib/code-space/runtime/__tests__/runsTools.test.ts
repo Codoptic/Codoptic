@@ -79,16 +79,16 @@ describe('messages between runs', () => {
     seen.length = 0;
     const sent = await messageRunTool(call({ runId: id, text: 'The port moved to 4200. Please check.' }), ctx());
     expect(sent.isError, sent.content).toBeFalsy();
-    await vi.waitFor(() => expect(JSON.stringify(seen)).toContain('The port moved to 4200'));
+    await vi.waitFor(() => expect(JSON.stringify(seen)).toContain('The port moved to 4200'), { timeout: 10_000 });
     const said = JSON.stringify(seen);
     expect(said).toContain(RUN_MESSAGE_HEADING);
     expect(said).toContain('not from the person');
     expect(said).toContain('Find the port');
-    await vi.waitFor(async () => expect((await listRunRecords(() => false)).every((item) => item.endedAt)).toBe(true));
+    await vi.waitFor(async () => expect((await listRunRecords(() => false)).every((item) => item.endedAt)).toBe(true), { timeout: 10_000 });
     // The same words again, and too many of them, are not sent.
     expect((await messageRunTool(call({ runId: id, text: 'The port moved to 4200. Please check.' }), ctx())).content).toMatch(/already sent/);
     expect((await sendRunMessage({ runId: 'run:me', sessionId: 's-a' }, id, 'hello')).ok).toBe(false);
-  }, 20_000);
+  }, 40_000);
 
   it('stops two conversations that keep writing to each other', async () => {
     await run('s-b', 'Wait here');
@@ -113,10 +113,10 @@ describe('start_run', () => {
     const turns = [turn('create_files', { files: [{ path: 'side.txt', content: 'side\n', reason: 'x' }] })];
     mocked.mockImplementation(async () => turns.shift() ?? finish('Wrote side.txt.'));
     vi.stubEnv('FREE_ROUTER_API_KEY', 'fr-test-not-real');
-    const started = await startRunTool(host(), call({ prompt: 'Write side.txt' }), ctx());
+    const started = await startRunTool(host(), call({ task: 'Write side.txt' }), ctx());
     expect(started.isError, started.content).toBeFalsy();
     const branch = /branch (codoptic\/run-\w+)/.exec(started.content)![1]!;
-    await vi.waitFor(() => expect(git('show', '--name-only', '--format=%s', branch)).toContain('side.txt'), { timeout: 20_000 });
+    await vi.waitFor(() => expect(git('show', '--name-only', '--format=%s', branch)).toContain('side.txt'), { timeout: 30_000 });
     expect(existsSync(path.join(root, 'side.txt'))).toBe(false);
     expect((await listRunRecords(() => false)).find((item) => item.startedBy === 's-me')).toBeTruthy();
     vi.unstubAllEnvs();

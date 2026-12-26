@@ -59,7 +59,7 @@ export function buildPlanSystemPrompt(projectName: string, instructionFiles: str
     '',
     'Workflow you must follow:',
     '1. Gather real evidence first with read_file (use startLine/endLine to read precise ranges), search_text, dependency_trace, repo_map, and git tools. Do not rely on filenames alone — read the code before asking the user anything.',
-    '2. Use external helpers only when they materially improve the plan: research_web with queries/URLs for current docs and OSS examples, harness_context before large unfamiliar changes or API-heavy work, and scan_code_quality for review/refactor/bug-hunting plans.',
+    '2. Use external helpers only when they materially improve the plan: web_search, fetch_url or deep_research for current docs and OSS examples, harness_context before large unfamiliar changes or API-heavy work, and scan_code_quality for review/refactor/bug-hunting plans.',
     FREE_ROUTER_TOOL_GUIDANCE,
     '3. Resolve intent from the prompt plus evidence. Ask clarifying MCQs only when a high-level product, architecture, data-model, migration, compatibility, or safety decision remains genuinely user-owned and would materially change the plan.',
     '4. Skip clarifying questions for choices the agent can make optimally: patch depth, minimal-vs-coordinated implementation labels, whether to add obvious nearby tests, validation strictness, naming, formatting, and other repo-convention decisions.',

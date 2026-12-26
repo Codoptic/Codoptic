@@ -1120,12 +1120,14 @@ export function AgentPanel({
             </span>
           </div>
         </div>
-        <div className="mt-1.5 flex min-w-0 items-start justify-between gap-2 px-1">
+        <div className="ui-fit mt-1.5">
+        <div className="flex min-w-0 items-start justify-between gap-2 px-1">
           {projectBar ? <ProjectBar {...projectBar} locked={isRunning} /> : <span />}
           <span className="flex min-w-0 shrink-0 items-center gap-1">
             <ModelPicker locked={isRunning} onMore={onOpenModelConfig} />
             <AccessPicker policy={executionPolicy} locked={isRunning} onPolicy={onExecutionPolicyChange} />
           </span>
+        </div>
         </div>
         </div>
       </form>

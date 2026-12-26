@@ -83,6 +83,17 @@ describe('plugin reader (item 8)', () => {
 });
 
 describe('plugin approval by content (item 8)', () => {
+  it('leaves the rest of a repository alone when the plugin starts no program, and reads it whole when it does', async () => {
+    await mkdir(path.join(plugin, 'docs'));
+    await symlink('/etc/hosts', path.join(plugin, 'docs', 'link'));
+    const program = (await readPlugins(root, userFile))[0]!;
+    expect(program.incomplete).toBe(true);
+    await rm(path.join(plugin, '.mcp.json'));
+    const texts = (await readPlugins(root, userFile))[0]!;
+    expect(texts.report).toMatchObject({ skills: ['lint'], problems: [] });
+    expect([...texts.files.keys()].some((file) => file.startsWith('docs/') || file === 'server.mjs')).toBe(false);
+  });
+
   it('approves the digest the person saw, starts the servers with the plugin folder resolved, and approves each server', async () => {
     const digest = await digestOf();
     expect(await approvePlugin(root, 'tools', digest, userFile)).toEqual({ ok: true });

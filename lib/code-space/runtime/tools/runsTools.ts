@@ -56,8 +56,9 @@ export async function messageRunTool(call: ToolCall, ctx: CodeAgentContext): Pro
 
 /** start_run: a new conversation of its own. In a project that is busy it works in a copy, on a branch. */
 export async function startRunTool(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
-  const prompt = str(call.input.prompt).trim();
-  if (!prompt) return refuse('Say in prompt what the run should do. It sees nothing of this conversation, so name the files and what done means.');
+  // `prompt` is what it was called before, and what a saved conversation may still use.
+  const prompt = (str(call.input.task) || str(call.input.prompt)).trim();
+  if (!prompt) return refuse('Say in task what the run should do. It sees nothing of this conversation, so name the files and what done means.');
   const mode = (['ask', 'plan', 'code'] as const).find((item) => item === call.input.mode) ?? 'code';
   const { phoneProjects } = await import('@/lib/remote/actions');
   const wanted = str(call.input.project).trim();

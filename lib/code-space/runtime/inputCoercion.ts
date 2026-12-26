@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
  * costs nothing and turns a wasted turn into a working call. Only a value that parses to the
  * expected type is replaced; anything else is passed through for the tool's own validation.
  */
-type Schema = { properties?: Record<string, { type?: string | string[] }> } | undefined;
+type Schema = { properties?: Record<string, { type?: string | string[] }>; required?: string[] } | undefined;
 
 function wanted(type: string | string[] | undefined): string[] {
   return Array.isArray(type) ? type : type ? [type] : [];
@@ -233,9 +233,40 @@ function nameToolInput(input: Record<string, unknown>, properties: Record<string
   return next;
 }
 
+/**
+ * A required argument sent under a longer or shorter form of its own name: `id` for artifactId, `urls` for url, `edit` for edits.
+ * Only when exactly one is missing its value and exactly one unknown name fits it, so nothing is guessed. A list of one becomes
+ * the one, where one is wanted.
+ */
+function nameRequiredInput(input: Record<string, unknown>, properties: Record<string, { type?: string | string[] }>, required: readonly string[]): Record<string, unknown> {
+  const strays = Object.keys(input).filter((key) => !Object.hasOwn(properties, key));
+  if (!strays.length) return input;
+  const next = { ...input };
+  let changed = false;
+  for (const name of required) {
+    if (next[name] !== undefined) continue;
+    const fits = strays.filter((stray) => Object.hasOwn(next, stray) && (bareName(name).includes(bareName(stray)) || bareName(stray).includes(bareName(name))));
+    if (fits.length !== 1) continue;
+    const wants = wanted(properties[name]?.type);
+    let value = next[fits[0]!];
+    if (wants.includes('string')) {
+      const list = typeof value === 'string' && value.trim().startsWith('[') ? parseLooseJson(value.trim()) : value;
+      if (Array.isArray(list)) {
+        if (list.length !== 1) continue;
+        value = list[0];
+      }
+      if (typeof value !== 'string') continue;
+    } else if (!wants.includes('array')) continue;
+    next[name] = value;
+    delete next[fits[0]!];
+    changed = true;
+  }
+  return changed ? next : input;
+}
+
 export function coerceToolInput(input: Record<string, unknown> | undefined, schema: Schema, opts: { cutOff?: boolean } = {}): Record<string, unknown> {
   if (!input || typeof input !== 'object' || !schema?.properties) return input ?? {};
-  const named = nameToolInput(input, schema.properties);
+  const named = nameRequiredInput(nameToolInput(input, schema.properties), schema.properties, schema.required ?? []);
   let changed = named !== input;
   input = named;
   const next: Record<string, unknown> = { ...input };
@@ -354,6 +385,11 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
   // Left out here, "replace every one" came back as "matched 8 times": three turns of a run went on it (26 Dec 2026).
   const all = pick(input, 'replaceAll', 'replace_all');
   const everywhere = all === undefined ? {} : { replaceAll: all };
+  // Saved output has tools of its own; a file tool pointed at it means those.
+  if (typeof path === 'string' && path.startsWith('artifact:')) {
+    if (key === 'read_file') return { name: 'read_artifact', input: { artifactId: path, startLine: input.startLine, endLine: input.endLine } };
+    if (key === 'search_text' || key === 'grep') return { name: 'grep_artifact', input: { artifactId: path, pattern: pick(input, 'query', 'pattern', 'regex') } };
+  }
   switch (key) {
     case 'write':
     case 'write_file':

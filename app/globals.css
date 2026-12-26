@@ -248,6 +248,11 @@ input {
     display: none;
   }
 }
+@container (max-width: 660px) {
+  .ui-fit-roomy {
+    display: none;
+  }
+}
 @container (max-width: 326px) {
   .ui-fit-extra {
     display: none;

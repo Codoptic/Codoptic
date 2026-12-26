@@ -89,7 +89,7 @@ describe('duckDuckGoSearch', () => {
 
   it('reports an HTTP refusal as an error with its status', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 202 }));
-    await expect(duckDuckGoSearch('x', { fetchImpl: fetchImpl as unknown as typeof fetch, now: () => 9_000_000, sleep: async () => undefined })).rejects.toMatchObject({ code: 'http', status: 202 });
+    await expect(duckDuckGoSearch('x', { fetchImpl: fetchImpl as unknown as typeof fetch, now: () => 9_000_000, sleep: async () => undefined })).rejects.toMatchObject({ code: 'challenge', status: 202 });
   });
 
   it('does not cache a challenged page', async () => {

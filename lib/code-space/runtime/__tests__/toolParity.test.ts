@@ -7,7 +7,8 @@ import { createDefaultToolRegistry } from '../toolRegistry';
  * is denied by ToolExecutor.decide, so it could never run; a registry entry with no spec is a tool the model never
  * sees. The registry-only names below are known and under review; add to this list only with a reason.
  */
-const REGISTRY_ONLY_UNDER_REVIEW = ['validation_strategy', 'risk_assessment', 'propose_patch', 'apply_patch'];
+// research_web did what web_search, fetch_url and deep_research do, and models chose it over all three. Saved conversations may still call it.
+const REGISTRY_ONLY_UNDER_REVIEW = ['research_web', 'validation_strategy', 'risk_assessment', 'propose_patch', 'apply_patch'];
 // record_verdict is offered only to the critic subagent (CRITIC_VERDICT_SPEC in subagentRunner.ts), not in the main spec list.
 // report_findings and rule_on_findings are offered only to the reviewers and the checker of a code review (codeReview.ts).
 const REGISTRY_ONLY_SUBAGENT = ['record_verdict', 'report_findings', 'rule_on_findings'];

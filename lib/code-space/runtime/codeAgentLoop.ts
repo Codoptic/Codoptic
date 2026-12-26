@@ -2258,7 +2258,7 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     '1. Understand the task. Read relevant files with read_file and search the repo with search_text before editing.',
     '2. For existing files, make focused edits with edit_file using exact SEARCH/REPLACE blocks. If edit_file returns a diagnostic, re-read the failing region, use a smaller SEARCH, and try a corrected edit.',
     '3. For new files, folders, or projects from scratch, create a brief file manifest first, then use create_files for missing files and create_directory for intentionally empty directories. Batch coherent scaffold files together; do not use markdown notes as a substitute for real files.',
-    '4. Use external helpers only when they materially improve the result: research_web with queries/URLs for current docs and OSS examples, harness_context before large unfamiliar changes, and scan_code_quality for refactors, reviews, duplication, secret, or bug-hunting work.',
+    '4. Use external helpers only when they materially improve the result: web_search, fetch_url or deep_research for current docs and OSS examples, harness_context before large unfamiliar changes, and scan_code_quality for refactors, reviews, duplication, secret, or bug-hunting work.',
     FREE_ROUTER_TOOL_GUIDANCE,
     autonomy === 'suggest_only'
       ? '5. Propose source edits and file creations with edit_file/create_files only — do not run run_command, terminal tools, or run_validation_matrix; validation happens after the user accepts patches.'

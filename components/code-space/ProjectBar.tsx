@@ -94,7 +94,7 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
               <button {...props} type="button" disabled={busy} aria-label={`Branch: ${branch}${changed ? `, ${changed} files changed` : ''}. Switch`} className={CHIP}>
                 {busy ? <LoaderCircle size={16} aria-hidden className="shrink-0 animate-spin" /> : <GitBranch size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent-cool" />}
                 <span className="truncate">{branch}</span>
-                {changed > 0 && <span className="shrink-0 tabular-nums text-ink-500 max-[479px]:hidden">{changed} changed</span>}
+                {changed > 0 && <span className="shrink-0 tabular-nums text-ink-500 ui-fit-roomy">{changed} changed</span>}
                 <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500" />
               </button>
             )}

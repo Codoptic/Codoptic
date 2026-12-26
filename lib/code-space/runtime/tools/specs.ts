@@ -137,22 +137,6 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
   },
   {
-    name: 'research_web',
-    description:
-      'Fetch and summarize current web pages or GitHub repository metadata for up-to-date docs, best practices, and OSS research. Use only when current external context is useful.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        queries: { type: 'array', items: { type: 'string' } },
-        urls: { type: 'array', items: { type: 'string' } },
-        githubRepo: { type: 'string' },
-        useBrowser: { type: 'boolean' },
-        maxResults: { type: 'number' },
-        maxChars: { type: 'number' },
-      },
-    },
-  },
-  {
     name: 'harness_context',
     description:
       'Audit AGENTS.md/context files, pack repo context with Repomix if installed, or fetch library docs with Context7 if installed. Use before large unfamiliar changes or API-heavy work.',
@@ -205,7 +189,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         startLine: { type: 'number' },
         endLine: { type: 'number' },
       },
-      required: ['artifactId', 'startLine', 'endLine'],
+      required: ['artifactId'],
     },
   },
   {
@@ -268,13 +252,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'A complete brief: the task, the files, what done means. It sees nothing of this conversation.' },
+        task: { type: 'string', description: 'A complete brief: what to do, the files, what done means. It sees nothing of this conversation.' },
         project: { type: 'string', description: 'The project\'s name or folder. Default: this one.' },
         mode: { type: 'string', enum: ['code', 'plan', 'ask'] },
         goal: { type: 'string', description: 'Keep it going until this condition holds, checked by a separate model.' },
         ownCopy: { type: 'boolean', description: 'Work in a copy on a branch even when the project is free.' },
       },
-      required: ['prompt'],
+      required: ['task'],
     },
   },
   {
@@ -923,7 +907,6 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
     'semantic_search',
     'analyze_image',
     'ocr_document',
-    'research_web',
     'compile_diagram',
     'user_browser',
     'computer',
@@ -958,7 +941,9 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'wait_subagents',
   'message_subagent',
   'stop_subagent',
-  'research_web',
+  'web_search',
+  'fetch_url',
+  'deep_research',
   'run_script',
   'load_tools',
   'attempt_completion',
