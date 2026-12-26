@@ -110,6 +110,25 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const d = 4;\n');
   });
 
+  it('begins the reply that carries a file, and takes an empty content field as "the text comes next" (fretboard mission 5)', async () => {
+    const begun: Array<string | undefined> = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: '', reason: 'a' }, { path: 'pkg/__init__.py', content: '', reason: 'package' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\n${LONG_WRITE_START}\nconst a = 1;\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote it.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      begun.push((args[3] as { begin?: string }).begin);
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const a = 1;\n');
+    expect(await readFile(path.join(tmpDir, 'pkg/__init__.py'), 'utf8')).toBe('');
+    expect(begun.slice(0, 3)).toEqual([undefined, `${LONG_WRITE_START}\n`, undefined]);
+  });
+
   it('takes a marked file that comes right after the tools were given back', async () => {
     const remark = (text: string) => turn({ stopReason: 'end_turn', text });
     const replies: AssistantTurn[] = [
@@ -472,7 +491,7 @@ describe('a file written with create_files more: true', () => {
     });
     const loop = new CodeAgentLoop();
     loop.seed('System contract.', 'Task: write the spec');
-    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
+    await loop.run(context(), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 10), evidenceGate: false });
     expect(requests[2]!.tools).toEqual([]);
     expect(requests[2]!.last).toMatch(/^Your last reply reached the output limit .* SPEC\.md continues in your next replies/);
     expect(await readFile(path.join(tmpDir, 'SPEC.md'), 'utf8')).toBe('# Spec\nAll of it.\n');

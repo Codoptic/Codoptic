@@ -20,7 +20,7 @@ Agent and Server [color: purple, icon: server] {
   Diagram Agent [icon: bot, color: purple, source: "lib/agent/diagram/diagramAgent.ts:132", note: "writes and checks a draft"]
   Agent Loop [icon: cpu, color: purple, source: "lib/code-space/runtime/codeAgentLoop.ts:251", note: "plans and calls tools"]
   Read-only Tools [icon: search, color: purple, source: "lib/code-space/runtime/tools/readTools.ts:131", note: "read_file, glob, search_text"]
-  Model Providers [icon: cloud, color: purple, source: "lib/agent/providers/index.ts:269", note: "one call to the chosen model"]
+  Model Providers [icon: cloud, color: purple, source: "lib/agent/providers/index.ts:271", note: "one call to the chosen model"]
 }
 
 External [color: gray, icon: cloud] {

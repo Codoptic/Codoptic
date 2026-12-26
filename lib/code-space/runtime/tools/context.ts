@@ -194,6 +194,8 @@ export interface CodeAgentContext {
    * 10/12 hidden tests); with thinking on, 3 of 4 tries ran out of tokens or hit the gateway's 275 s limit with no file.
    */
   thinking?: 'off';
+  /** This connection takes a file's text as plain replies and not inside create_files (see deadlineCreateFilesSpec). */
+  fileTextFollows?: boolean;
   /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */
   stopHookBlocks?: number;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */

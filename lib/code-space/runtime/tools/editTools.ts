@@ -918,7 +918,8 @@ export async function createFiles(
       // No content at all: the whole file follows as plain replies. On a connection that ends replies after a few minutes
       // a tool call is sent only once complete, so one cut off is lost whole (re-bench sysC2: 14 create_files calls, 120,536
       // tokens and about 2,800 s); plain text streams, and a cut keeps every complete line.
-      textFollows: file.content === undefined || file.content === null,
+      // Where the tool offers no content field, an empty one says the same: a goal's module was created empty and its text, sent next, was lost.
+      textFollows: file.content === undefined || file.content === null || Boolean(ctx.fileTextFollows && file.content === '' && !/(^|\/)(\.\w*keep|__init__\.py)$/.test(str(file.path))),
     }))
     .filter((file) => file.path);
   // Several entries for one path in one call are its parts, in order (re-bench sys7: two parts of SPEC.md in one call
