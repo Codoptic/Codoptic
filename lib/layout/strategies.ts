@@ -127,7 +127,7 @@ export async function runLayout(
       const elementCount = diagram.nodes.length + diagram.groups.length + diagram.edges.length;
       if (elementCount > 350) {
         throw new Error(
-          `Fallback layout skipped for ${elementCount} elements to keep the browser responsive.`,
+          `This diagram has ${elementCount} parts, too many to lay out in the browser. Split it into layers or groups.`,
         );
       }
       result = layoutForceDirected(diagram, { iterations: thresholds.forceDirectedIterations });

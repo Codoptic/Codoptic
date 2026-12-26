@@ -1,7 +1,7 @@
 /**
  * In-memory LRU cache for ELK layout results.
  *
- * Keyed by a djb2 hash of the diagram's structural data (nodes, groups, edges,
+ * Keyed by the diagram's structural data as text (nodes, groups, edges,
  * roots) and the layout options. Avoids rerunning the full ELK layout when the
  * DSL hasn't changed in a way that moves anything (e.g. colours, theme switches).
  *
@@ -17,16 +17,6 @@ const ROUTING_CACHE_VERSION = 3;
 
 // The cache — plain Map used as an LRU (Map insertion order is stable in V8).
 const cache = new Map<string, LayoutResult>();
-
-// ── Hash ──────────────────────────────────────────────────────────────────────
-/** djb2 string hash — browser-safe, no crypto API needed. Returns unsigned int. */
-function djb2(s: string): number {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) {
-    h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  }
-  return h >>> 0;
-}
 
 /**
  * Computes a stable cache key from the diagram's structural shape and layout
@@ -46,7 +36,8 @@ export function diagramHash(diagram: Diagram, opts: LayoutOptions): string {
     // differently: without this a cached flow layout was replayed for it.
     sequence: diagram.sequence,
   };
-  return String(djb2(JSON.stringify(structural) + '|' + JSON.stringify(opts)));
+  // The full text is the key, not a 32-bit hash of it: two different diagrams must never share a cached layout.
+  return JSON.stringify(structural) + '|' + JSON.stringify(opts);
 }
 
 // ── Cache API ─────────────────────────────────────────────────────────────────

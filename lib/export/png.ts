@@ -5,6 +5,17 @@ export interface PngExportOptions {
   includeBackground?: boolean;
 }
 
+// Browsers refuse or silently blank canvases above these sizes, so a very large diagram exports at a smaller scale.
+const PNG_MAX_SIDE = 16384;
+const PNG_MAX_AREA = 100_000_000;
+
+/** The scale to use so the PNG canvas stays within the browser limits; never above the requested scale. */
+export function pngScaleFor(vbWidth: number, vbHeight: number, scale: number): number {
+  const w = Math.max(1, vbWidth);
+  const h = Math.max(1, vbHeight);
+  return Math.min(scale, PNG_MAX_SIDE / w, PNG_MAX_SIDE / h, Math.sqrt(PNG_MAX_AREA / (w * h)));
+}
+
 export async function svgToPngBlob(source: SVGSVGElement, opts: PngExportOptions = {}): Promise<Blob> {
   const scale = opts.scale ?? 2;
   const svgString = serializeSvg(source, { includeBackground: opts.includeBackground ?? true });
@@ -22,8 +33,9 @@ export async function svgToPngBlob(source: SVGSVGElement, opts: PngExportOptions
     const vbHeight = parts[3] ?? source.clientHeight;
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(vbWidth * scale);
-    canvas.height = Math.ceil(vbHeight * scale);
+    const fitted = pngScaleFor(vbWidth, vbHeight, scale);
+    canvas.width = Math.ceil(vbWidth * fitted);
+    canvas.height = Math.ceil(vbHeight * fitted);
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Failed to get 2D canvas context');
     ctx.imageSmoothingEnabled = true;
@@ -57,8 +69,9 @@ export async function svgMarkupToPngBlob(svgMarkup: string, opts: PngExportOptio
     const vbHeight = parts[3] ?? source.clientHeight;
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(vbWidth * scale);
-    canvas.height = Math.ceil(vbHeight * scale);
+    const fitted = pngScaleFor(vbWidth, vbHeight, scale);
+    canvas.width = Math.ceil(vbWidth * fitted);
+    canvas.height = Math.ceil(vbHeight * fitted);
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Failed to get 2D canvas context');
     ctx.imageSmoothingEnabled = true;

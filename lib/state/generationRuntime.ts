@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { GenerationKind, GenerationRunRecord } from '../cache/draftCache';
 import type { DiagramSource, MultiLayerOutput } from './projectStorage';
 import { useDiagramStore } from './store';
+import { reportSaveFailed, reportSaveOk } from './saveStatus';
 
 export type { GenerationKind, GenerationStatus } from '../cache/draftCache';
 export type GenerationRun = GenerationRunRecord;
@@ -27,7 +28,10 @@ function schedulePersist(): void {
     if (!snapshot) return;
     void import('../cache/draftCache')
       .then((mod) => mod.saveGenerationRun(snapshot))
-      .catch(() => undefined);
+      .then(
+        () => reportSaveOk('generation'),
+        () => reportSaveFailed('generation'),
+      );
   }, 0);
 }
 
