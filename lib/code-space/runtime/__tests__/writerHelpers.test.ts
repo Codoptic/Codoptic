@@ -432,6 +432,24 @@ describe('a build whose files are named one at a time (re-bench sysC12)', () => 
     await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'only' }] } }, ctx);
     expect(ctx.longWrite?.path).toBe('a.js');
   });
+  it('writes a file outside the listed build itself, however many files the run has made (fretboard mission 3)', async () => {
+    const ctx = makeParent();
+    const owned: string[] = [];
+    ctx.spawnSubagent = async (request) => { owned.push(request.ownedFiles![0]!); return { role: 'implementer', summary: 'done', success: true, toolCalls: 1 }; };
+    ctx.planBuildList = async () => [];
+    const executor = new ToolExecutor();
+    const write = (file: string, text?: string) => executor.execute({ id: file, name: 'create_files', input: { files: [{ path: file, reason: 'x', ...(text === undefined ? {} : { content: text }) }] } }, ctx);
+    ctx.buildListed = true;
+    ctx.buildPaths = new Set(['a.js', 'b.js', 'late.js']);
+    await write('a.js', '// a\n');
+    await write('b.js', '// b\n');
+    await write('tests/dump.test.js');
+    expect(owned).toEqual([]);
+    expect(ctx.longWrite?.path).toBe('tests/dump.test.js');
+    ctx.longWrite = undefined;
+    await write('late.js');
+    expect(owned).toEqual(['late.js']);
+  });
 });
 
 describe('what a writer starts with', () => {

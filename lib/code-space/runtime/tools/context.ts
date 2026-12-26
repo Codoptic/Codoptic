@@ -111,6 +111,8 @@ export interface CodeAgentContext {
   writtenVersions?: Map<string, string[]>;
   /** The whole build was listed once, before the run's first writers started. */
   buildListed?: boolean;
+  /** The files of that list. A file outside it (a check, a dump) is small work the main agent writes itself. Unset when the list failed. */
+  buildPaths?: Set<string>;
   /** Asks a model, in a call of its own, for every file the build still needs (buildList.ts). */
   planBuildList?: (started: import('../buildList').BuildFile[]) => Promise<import('../buildList').BuildFile[]>;
   root: string;

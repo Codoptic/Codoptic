@@ -951,14 +951,15 @@ export async function createFiles(
     : [];
   const newDelegated: typeof files = [];
   for (const file of candidates) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
-  const enough = () => newDelegated.length > 0 && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN;
+  const enough = () => newDelegated.length > 0 && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN && partOfBuild(newDelegated.map((file) => file.path), ctx);
   // Writers work at the same time only on files listed together, so the whole build is listed before the first start.
   // Also asked when a single new file is about to be written in plain replies: a model that names a build's files one at
   // a time otherwise writes the first ones itself (re-bench sysC12: six minutes repairing the first of nineteen).
   if (newDelegated.length && !ctx.buildListed && ctx.planBuildList && (enough() || newDelegated.some((file) => file.textFollows))) {
       ctx.buildListed = true;
-      const planned = await ctx.planBuildList(newDelegated.map((file) => ({ path: file.path, reason: file.reason, uses: file.uses }))).catch(() => []);
-      for (const found of planned) {
+      const planned = await ctx.planBuildList(newDelegated.map((file) => ({ path: file.path, reason: file.reason, uses: file.uses }))).catch(() => null);
+      if (planned) ctx.buildPaths = new Set([...newDelegated, ...planned].map((file) => file.path));
+      for (const found of planned ?? []) {
         const listed = files.find((file) => file.path === found.path);
         if (listed) {
           if (!listed.uses.length) listed.uses = found.uses;
@@ -1130,6 +1131,15 @@ function newFilesThisRun(ctx: CodeAgentContext): number {
   return count;
 }
 
+/**
+ * Whether these new files are work for writers: several at once, or files of the build that was listed. In a small job four
+ * throwaway tests each went to a writer that read the whole job again and debugged it on its own: 12 of the first 40 minutes
+ * (fretboard mission 3).
+ */
+function partOfBuild(paths: string[], ctx: CodeAgentContext): boolean {
+  return paths.length >= WRITER_FANOUT_MIN || !ctx.buildPaths || paths.some((filePath) => ctx.buildPaths!.has(filePath));
+}
+
 /** Marks the inner create_files call that writes drafts before their writers run, so it does not hand them on again. */
 const DIRECT_WRITE = Symbol('create_files.direct');
 
@@ -1145,7 +1155,7 @@ export function mayHandToWriters(call: ToolCall, ctx: CodeAgentContext): boolean
       .filter((filePath) => filePath && !isAgentScratchPath(filePath) && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
   );
   const textFollows = files.some((file) => Boolean(file) && typeof file === 'object' && (file as { content?: unknown }).content == null);
-  return paths.size > 0 && (paths.size + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN || (textFollows && !ctx.buildListed && Boolean(ctx.planBuildList)));
+  return paths.size > 0 && ((paths.size + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN && partOfBuild([...paths], ctx)) || (textFollows && !ctx.buildListed && Boolean(ctx.planBuildList)));
 }
 
 /**
