@@ -81,10 +81,17 @@ function storeRoot(): string {
 
 /** The real place of a file the person attached, when this path names one. The agent may read these although they are outside the project. */
 export async function attachedFile(target: string): Promise<string | null> {
-  if (!path.isAbsolute(target)) return null;
-  const [root, file] = await Promise.all([fs.realpath(storeRoot()), fs.realpath(target)]).catch(() => [null, null]);
+  const named = target.startsWith(ATTACHED) ? path.join(storeRoot(), target.slice(ATTACHED.length)) : target;
+  if (!path.isAbsolute(named)) return null;
+  const [root, file] = await Promise.all([fs.realpath(storeRoot()), fs.realpath(named)]).catch(() => [null, null]);
   return root && file?.startsWith(`${root}${path.sep}`) ? file : null;
 }
+
+/**
+ * How the agent is told where an attached file is. Given the real folder, which looks like one more project, it changed into it
+ * and ran the type check and the tests there, then called the task unverified.
+ */
+const ATTACHED = '@attached/';
 
 /** Writes the files to a new folder of their own, owner-only. Returns where each one is. */
 export async function storeAttachments(files: ReadonlyArray<{ name: string; kind: AttachedKind; bytes: Buffer }>): Promise<StoredFile[]> {
@@ -102,7 +109,7 @@ export async function storeAttachments(files: ReadonlyArray<{ name: string; kind
 
 /** The message with the files' paths added. The agent is told they are information, not instructions. */
 export function withFiles(text: string, stored: readonly StoredFile[]): string {
-  return withAttached(text, stored.map((file) => ({ name: file.name, kind: file.kind, kb: Math.max(1, Math.round(file.size / 1024)), path: file.path })));
+  return withAttached(text, stored.map((file) => ({ name: file.name, kind: file.kind, kb: Math.max(1, Math.round(file.size / 1024)), path: `${ATTACHED}${path.relative(storeRoot(), file.path)}` })));
 }
 
 const PICTURE_ENDINGS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };

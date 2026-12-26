@@ -136,3 +136,19 @@ it('makes a helper that talked to its limit act next, and keeps what it worked o
   expect(seen[1]!.at(-2)!.content).toHaveLength(18_000);
   expect(seen[1]!.at(-1)!.content).toMatch(/act on it now/);
 });
+
+// Wallpaper run, 26 December: sixteen replies in a row announced an edit and made none, each answered with the same 6,000 characters.
+it('shows a failed check once, requires a call after each reply without one, and does not go on for ever', async () => {
+  const words = () => async function* () { yield final({ text: 'I will fix it now.', stopReason: 'end_turn' }); };
+  script.push(...Array.from({ length: 12 }, words));
+  const ctx = makeContext();
+  ctx.recoverableFailures = new Map([['npm test', { tool: 'run_command', command: 'npm test', output: 'FAIL a.test.ts', at: 1 }]]);
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: fix it');
+  const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(50, 50), evidenceGate: false, requireCompletionCall: true });
+  expect(result.success).toBe(false);
+  const notes = seen.at(-1)!.filter((message) => message.role === 'user').map((message) => message.content);
+  expect(notes.filter((note) => note.includes('FAIL a.test.ts'))).toHaveLength(1);
+  expect(choices.slice(1).every((choice) => choice === 'required')).toBe(true);
+  expect(seen.length).toBeLessThan(12);
+});

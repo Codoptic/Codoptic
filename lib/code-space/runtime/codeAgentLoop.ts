@@ -1081,8 +1081,14 @@ export class CodeAgentLoop {
       }
       if (!turn.toolCalls.length) {
         const recoverableFeedback = buildRecoverableFailureDirective(ctx);
-        if (recoverableFeedback && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
-          this.messages.push({ role: 'user', harness: 'note', content: recoverableFeedback });
+        if (recoverableFeedback && this.failureTurnBacks < MAX_FAILURE_TURN_BACKS && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+          // The failures are shown once. Sent again after every reply without a call, 6,000 characters each time, they filled the
+          // conversation while the run announced edits for nine minutes and made none.
+          const told = this.failuresTold === recoverableFeedback;
+          this.failuresTold = recoverableFeedback;
+          this.failureTurnBacks += 1;
+          this.mustAct = true;
+          this.messages.push({ role: 'user', harness: 'note', content: told ? 'That reply called no tool, so nothing changed. Your next reply must be a tool call.' : recoverableFeedback });
           continue;
         }
         // A reply without a tool call does not end a run that must finish through attempt_completion: models narrate the next step
@@ -1129,6 +1135,7 @@ export class CodeAgentLoop {
       }
 
       this.textOnlyTurnBacks = 0;
+      this.failureTurnBacks = 0;
       this.longTalks = 0;
       // A tool call cut off at the output limit is not run (executeToolCalls says so); the retry gets more room.
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
@@ -1346,6 +1353,9 @@ export class CodeAgentLoop {
   private repeating = false;
   /** The next reply must be a tool call: the last one was stopped for not making one. */
   private mustAct = false;
+  /** The failed checks last shown to the model, and how many replies in a row called no tool after that. */
+  private failuresTold = '';
+  private failureTurnBacks = 0;
   private longTalks = 0;
 
   /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */
@@ -2075,6 +2085,8 @@ const HELPER_TURN_OUTPUT = 6_000;
 const LONG_TALK_CHARS = 6_000;
 /** After this many in a row the model may finish its reply, so a run cannot be held here. */
 const MAX_LONG_TALKS = 2;
+/** Replies in a row that call no tool while a check is failing, before the run is ended as any other would be. */
+const MAX_FAILURE_TURN_BACKS = 6;
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
 const ASSUMED_OUTPUT_RATE = 60;
 
