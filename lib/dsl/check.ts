@@ -61,17 +61,18 @@ export function checkDiagramDsl(dsl: string, limits: { maxEdges?: number; maxEle
     connected.add(e.source);
     connected.add(e.target);
   }
+  const lineOf = declarationLines(dsl);
   const isolated = diagram.edges.length ? diagram.nodes.filter((n) => !connected.has(n.id)) : [];
   if (isolated.length)
-    warnings.push({ line: 1, message: `Nodes with no edge: ${isolated.slice(0, 10).map((n) => n.name).join(', ')}${isolated.length > 10 ? ', …' : ''}. Connect them or drop them.` });
+    warnings.push({ line: lineOf(isolated[0]!.name), message: `Nodes with no edge: ${isolated.slice(0, 10).map((n) => n.name).join(', ')}${isolated.length > 10 ? ', …' : ''}. Connect them or drop them.` });
   const pathNames = [...diagram.nodes, ...diagram.groups].filter((item) => !item.label && PATH_LIKE.test(item.name));
   if (pathNames.length)
-    warnings.push({ line: 1, message: `Names that read as file paths: ${pathNames.slice(0, 6).map((n) => n.name).join(', ')}. Name components by what they do; put the path in a note.` });
+    warnings.push({ line: lineOf(pathNames[0]!.name), message: `Names that read as file paths: ${pathNames.slice(0, 6).map((n) => n.name).join(', ')}. Name components by what they do; put the path in a note.` });
   const known = new Set(knownIconNames());
   const unknownIcons = [...new Set([...diagram.nodes, ...diagram.groups].map((item) => item.icon).filter((icon): icon is string => Boolean(icon) && !known.has(icon!)))];
   if (unknownIcons.length)
     warnings.push({
-      line: 1,
+      line: lineOf([...diagram.nodes, ...diagram.groups].find((item) => item.icon === unknownIcons[0])!.name),
       message: `Icons the editor cannot draw (shown as a plain shape): ${unknownIcons
         .slice(0, 8)
         .map((icon) => {
@@ -86,6 +87,15 @@ export function checkDiagramDsl(dsl: string, limits: { maxEdges?: number; maxEle
     errors,
     warnings,
     diagram,
+  };
+}
+
+/** The line a node or group is declared on, for a warning about it: the first one that starts with its name. Line 1 when it is not found. */
+function declarationLines(dsl: string): (name: string) => number {
+  const lines = dsl.split('\n').map((line) => line.trim().replace(/^group\s+/i, '').replace(/^"/, ''));
+  return (name) => {
+    const at = lines.findIndex((line) => line.startsWith(name) && !/^[\w-]/.test(line.slice(name.length)));
+    return at === -1 ? 1 : at + 1;
   };
 }
 

@@ -59,7 +59,11 @@ const defaultDeps: WakeDeps = {
     const live = (await listRunRecords(isLive)).find((run) => run.sessionId === wake.sessionId && !hasEnded(run.state));
     // The person is already talking to it: the event is told to that run, and starts none of its own.
     if (live) {
-      enqueueSteer(live.runId, message);
+      try {
+        enqueueSteer(live.runId, message);
+      } catch {
+        return 'busy';
+      }
       return 'started';
     }
     const runId = await latestContinuation(wake.sessionId);

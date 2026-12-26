@@ -503,7 +503,11 @@ async function act(target: ReplyTarget, action: ReplyInstruction): Promise<strin
     return action.type === 'approve' ? 'The request was approved, once.' : 'The request was declined.';
   }
   // The instruction goes first, so the run finds it as soon as the refusal lets it go on.
-  enqueueSteer(runId, action.text, 'steer');
+  try {
+    enqueueSteer(runId, action.text, 'steer');
+  } catch (error) {
+    return `Your instruction was not sent. ${(error as Error).message}`;
+  }
   const declined = toolCallId ? (await answerToolCall(toolCallId, { decision: 'rejected', reason: 'Declined: the person answered with an instruction instead.' })).status === 200 : false;
   return declined ? 'Your instruction was sent to the run. The waiting request was declined.' : 'Your instruction was sent to the run.';
 }

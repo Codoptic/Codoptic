@@ -52,7 +52,11 @@ export async function sendRunMessage(from: { runId: string; sessionId: string },
   }
   if (isRunLive(to.runId)) {
     // As the person's own words do: read at the next step, without cutting the reply being written.
-    enqueueSteer(to.runId, message);
+    try {
+      enqueueSteer(to.runId, message);
+    } catch (error) {
+      return { ok: false, said: (error as Error).message };
+    }
     sent.push({ pair, text, at: now });
     return { ok: true, runId: to.runId, said: `Sent to "${to.title}" in ${to.projectName}. It reads it at its next step.` };
   }

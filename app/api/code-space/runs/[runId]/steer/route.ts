@@ -27,7 +27,12 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   if (!live || live.aborted) {
     return NextResponse.json({ error: 'This run is not active, so it cannot be steered. Send your message as a new task.' }, { status: 404 });
   }
-  const message = enqueueSteer(params.runId, parsed.data.text, parsed.data.mode);
+  let message: ReturnType<typeof enqueueSteer>;
+  try {
+    message = enqueueSteer(params.runId, parsed.data.text, parsed.data.mode);
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 429 });
+  }
   if (parsed.data.mode === 'interrupt') abortRun(params.runId, parsed.data.text);
   const run = await readRunRecord(params.runId, () => true);
   await getEventStore().emit({ type: 'user.steering', projectId: run?.projectName, sessionId: run?.sessionId, runId: params.runId, payload: message });

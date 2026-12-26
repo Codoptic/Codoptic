@@ -105,9 +105,17 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       const call = getParkedToolCall(action.toolCallId);
       if (!call) return no('gone', 'That is no longer waiting for an answer.');
       // The words go first, so the run finds them as soon as the refusal lets it go on.
-      if (action.say && call.runId) enqueueSteer(call.runId, action.say, 'steer');
+      let told = false;
+      if (action.say && call.runId) {
+        try {
+          enqueueSteer(call.runId, action.say, 'steer');
+          told = true;
+        } catch {
+          // Too many messages are waiting. The refusal still goes through, and the answer says the words did not.
+        }
+      }
       const answer = await answerToolCall(action.toolCallId, { decision: 'rejected', reason: action.say ? 'Declined: the person answered with an instruction instead.' : 'Declined by the person, from their phone.' });
-      return answer.status === 200 ? yes(action.say ? 'Declined. The agent has your words.' : 'Declined.') : no('gone', String(answer.body.error ?? 'That was already answered.'));
+      return answer.status === 200 ? yes(told ? 'Declined. The agent has your words.' : action.say ? 'Declined, but your words were not sent: too many messages are waiting.' : 'Declined.') : no('gone', String(answer.body.error ?? 'That was already answered.'));
     }
     case 'answer': return answerFor(action);
     case 'review': {
@@ -121,7 +129,11 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (action.do === 'say' && isLive(action.runId)) {
         // A message reaches a working agent as words only, on the Mac too.
         if (action.images?.length) return no('not_possible', 'Pictures can be sent once this run has ended. Your words were not sent either.');
-        enqueueSteer(action.runId, action.text, 'steer');
+        try {
+          enqueueSteer(action.runId, action.text, 'steer');
+        } catch (error) {
+          return no('not_possible', (error as Error).message);
+        }
         return yes('Sent. The agent reads it now.', action.runId);
       }
       const run = await readRunRecord(action.runId, isLive);

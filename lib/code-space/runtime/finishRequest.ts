@@ -10,7 +10,12 @@ const asked = processShared('run.finish', () => new Set<string>());
 
 export function requestFinish(runId: string): void {
   asked.add(runId);
-  enqueueSteer(runId, 'Finish only the step you are on. Leave the project in a working state and start nothing new. Then stop, and tell me in a few sentences what is done and what is left.', 'steer');
+  // With too many messages waiting the words are left out; the mark alone still stops the run.
+  try {
+    enqueueSteer(runId, 'Finish only the step you are on. Leave the project in a working state and start nothing new. Then stop, and tell me in a few sentences what is done and what is left.', 'steer');
+  } catch {
+    // Nothing to do: see above.
+  }
 }
 
 /** Whether this run was asked to stop, without taking the mark away. */
