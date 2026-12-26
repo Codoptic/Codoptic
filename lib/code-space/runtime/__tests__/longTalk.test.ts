@@ -125,3 +125,14 @@ it('knows a repeat from a list, a table or a file', () => {
   expect(withoutRepeats('}\n'.repeat(20))).toBeUndefined();
   expect(withoutRepeats('intro\n' + 'a\nb\n'.repeat(30))).toBe('intro\na\nb');
 });
+
+// Fretboard mission, 26 December: file-writing helpers talked to the limit three times running, and each reply was thrown away.
+it('makes a helper that talked to its limit act next, and keeps what it worked out', async () => {
+  script.push(async function* () { yield final({ text: 'y'.repeat(18_000), stopReason: 'max_tokens' }); }, talk(0));
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: write it');
+  await loop.run({ ...makeContext(), isSubagent: true } as CodeAgentContext, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), evidenceGate: false });
+  expect(choices).toEqual(['auto', 'required']);
+  expect(seen[1]!.at(-2)!.content).toHaveLength(18_000);
+  expect(seen[1]!.at(-1)!.content).toMatch(/act on it now/);
+});

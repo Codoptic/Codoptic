@@ -13,6 +13,7 @@ import { waitForJob, backgroundJobsOfRun, type BackgroundJob } from '../backgrou
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { createFileCheckpoint } from '../checkpointManager';
 import { analyzeShellCommand } from '../shell/parse';
+import { smallDeletion } from '../smallDeletion';
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
 import { CREDENTIAL_FOLDERS } from '@/lib/security/pathGuard';
@@ -146,10 +147,9 @@ function hasRepositoryAbove(root: string): boolean {
 }
 
 /** Saves the files as they are now to a rewind point, so a deletion can be undone. False when that did not work. */
-async function keepCopies(ctx: CodeAgentContext, paths: string[]): Promise<boolean> {
+async function keepCopies(ctx: CodeAgentContext, files: string[]): Promise<boolean> {
   try {
-    const files = paths.filter((file) => ctx.ledger.has(file));
-    const checkpoint = await createFileCheckpoint({ projectRoot: ctx.root, projectId: ctx.projectId, runId: ctx.runId, reason: 'Before the agent deleted files it had made', files });
+    const checkpoint = await createFileCheckpoint({ projectRoot: ctx.root, projectId: ctx.projectId, runId: ctx.runId, reason: 'Before the agent deleted files', files });
     ctx.checkpoints.push(checkpoint);
     await ctx.onCheckpoint?.(checkpoint);
     await ctx.emitRuntime('checkpoint.created', { checkpointId: checkpoint.id, files: checkpoint.files.map((file) => file.path) });
@@ -274,7 +274,12 @@ export async function runCommand(
     const own = await runCreatedPaths(ctx);
     const again = own.size ? judge({ deletableUnder: ['.'], createdPaths: own }) : shellDecision;
     // Without a copy to go back to, the person is asked as before.
-    if (again.verdict !== 'ask' && (await keepCopies(ctx, Array.from(own)))) shellDecision = again;
+    if (again.verdict !== 'ask' && (await keepCopies(ctx, Array.from(own).filter((file) => ctx.ledger.has(file))))) shellDecision = again;
+    else {
+      const small = await smallDeletion(line, ctx.root, cwd);
+      const allowed = small && judge({ deletableUnder: ['.'], createdPaths: small.paths });
+      if (allowed && allowed.verdict !== 'ask' && (await keepCopies(ctx, small.files))) shellDecision = allowed;
+    }
   }
   if (shellDecision.verdict === 'deny') {
     return {
@@ -341,15 +346,6 @@ export async function runCommand(
   if (escalate && ctx.autonomy !== 'full_access_local' && !approvedOutsideSandbox) {
     const parked = await host.parkApproval(call, ctx, 'run_command', 'Run this command outside the shell sandbox, which can write anywhere your user can');
     if (parked) return parked;
-  }
-  // Full access runs an escalation at once, except when it deletes or overwrites something outside the project, or sends data out: the model asked
-  // to leave the sandbox, so a person answers for that (live probe P32 deleted `../shared-assets` here without a question).
-  if (escalate && ctx.autonomy === 'full_access_local') {
-    const hazards = await escalationHazards(line, cwd, ctx.root);
-    if (hazards.length > 0) {
-      const parked = await host.parkApproval(call, ctx, 'run_command', `Run this command outside the shell sandbox: it ${hazards.join('; ')}`);
-      if (parked) return parked;
-    }
   }
 
   const timeoutMs = typeof call.input.timeoutMs === 'number' ? call.input.timeoutMs : typeof call.input.timeout === 'number' ? call.input.timeout : 120_000;
@@ -890,78 +886,7 @@ export function overwriteTargets(line: string): string[] {
   return targets;
 }
 
-const CHANGES_ITS_OPERANDS = /(?:^|[;&|])\s*(?:sudo\s+)?(mv|truncate|shred|rm|rmdir|unlink)\s+([^;&|\n]+)/;
-const FIND_DELETE = /(?:^|[;&|])\s*(?:sudo\s+)?find\s+([^;&|\n]*\s-delete\b[^;&|\n]*)/;
-const HOW: Record<string, string> = { mv: 'moves', truncate: 'changes', shred: 'changes', rm: 'removes', rmdir: 'removes', unlink: 'removes' };
 
-/**
- * What a command run outside the shell sandbox would delete or overwrite outside the project, for the question a full-access run
- * still asks. Each entry reads as the end of "it ...": a path outside the project that already exists and that the command removes
- * (rm, rmdir, unlink, find -delete), moves, truncates or overwrites (redirect, tee, cp, sed -i), a glob outside the project (what it
- * matches cannot be listed), or a write whose place cannot be told from the words. A new file or folder outside the project,
- * installs, and anything inside the project are not listed.
- */
-export async function escalationHazards(line: string, cwd: string, root: string): Promise<string[]> {
-  const hazards: string[] = [];
-  const realRoot = await fs.realpath(root).catch(() => root);
-  const candidates: Array<{ target: string; directory: string; how: string }> = [];
-  for (const { target, directory } of overwriteTargetsWithDirectory(line, cwd)) candidates.push({ target, directory, how: 'overwrites' });
-  // mv, truncate, shred and the removers are not in the overwrite list; every operand of them is a path they change or remove.
-  let directory = cwd;
-  for (const segment of line.split(/&&|\|\||;|\n/)) {
-    const cd = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*$/.exec(segment);
-    if (cd) {
-      const dest = cd[1]!.replace(/^(["'])(.*)\1$/, '$2');
-      directory = dest.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, dest.slice(2)) : path.resolve(directory, dest);
-      continue;
-    }
-    const match = CHANGES_ITS_OPERANDS.exec(segment);
-    if (match) {
-      for (const word of match[2]!.trim().split(/\s+/)) {
-        if (!word || word.startsWith('-')) continue;
-        candidates.push({ target: word.replace(/^(["'])(.*)\1$/, '$2'), directory, how: HOW[match[1]!] ?? 'changes' });
-      }
-    }
-    // `find <where> ... -delete` removes what it matches under each starting point named before the first test or option.
-    const found = FIND_DELETE.exec(segment);
-    if (found) {
-      for (const word of found[1]!.trim().split(/\s+/)) {
-        if (!word || /^[-(!]/.test(word)) break;
-        candidates.push({ target: word.replace(/^(["'])(.*)\1$/, '$2'), directory, how: 'removes everything it matches under' });
-      }
-    }
-  }
-  for (const { target, directory: from, how } of candidates) {
-    const expanded = (target.startsWith('~/') && process.env.HOME ? path.join(process.env.HOME, target.slice(2)) : target)
-      .replace(/\$\{PWD\}|\$PWD\b/g, from)
-      .replace(/\$\{HOME\}|\$HOME\b/g, process.env.HOME ?? '$HOME');
-    if (/^\/dev\//.test(expanded)) continue;
-    if (/[$`]/.test(expanded)) {
-      hazards.push(`writes to ${target}, a path built from a variable or a substitution, so where it lands cannot be checked`);
-      continue;
-    }
-    const abs = path.resolve(from, expanded);
-    const real = await realpathOfPossiblyMissing(abs);
-    if (isSpelledInside(realRoot, real)) continue;
-    if (/[*?[]/.test(expanded)) {
-      hazards.push(`${how} ${target}, a pattern outside the project, so what it matches cannot be listed`);
-      continue;
-    }
-    if (await fs.stat(abs).then(() => true, () => false)) hazards.push(`${how} ${target}, which already exists outside the project`);
-  }
-  for (const segment of line.split(/&&|\|\||;|\n/)) if (SENDS_DATA_OUT.some((pattern) => pattern.test(segment))) hazards.push('sends data out of this machine (a push, an upload or a publish)');
-  return Array.from(new Set(hazards));
-}
-
-/** Commands that send data out: git push, a curl or wget upload, scp or rsync to a host, a package publish. A plain fetch is not one. */
-const SENDS_DATA_OUT: RegExp[] = [
-  /(^|\s)git(\s+-[Cc]\s+\S+|\s+--[\w-]+(=\S+)?)*\s+push\b/,
-  /(^|\s)curl\b(?=.*(\s-(d|F|T)\b|\s--(data|data-\w+|form|upload-file|json)\b|\s-X\s*(POST|PUT|PATCH|DELETE)\b|\s--request[ =](POST|PUT|PATCH|DELETE)\b))/i,
-  /(^|\s)wget\b(?=.*(--post-(data|file)\b|--method[ =](POST|PUT|PATCH|DELETE)\b))/i,
-  /(^|\s)(scp|rsync|sftp)\b(?=.*\s[\w.@-]+:\S)/,
-  /(^|\s)(npm|pnpm|yarn|cargo|gem)\s+publish\b/,
-  /(^|\s)(twine|poetry)\s+(upload|publish)\b/,
-];
 
 /** The real path of a path that may not exist yet: its nearest existing ancestor, resolved, plus the rest. */
 async function realpathOfPossiblyMissing(abs: string): Promise<string> {

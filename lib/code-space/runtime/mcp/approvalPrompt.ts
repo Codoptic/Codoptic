@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isFullAccess } from '../fullAccess';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { dropApprovalClaim, getParkedToolCall, parkToolCall, takeParkedToolCall, type ParkedToolCall } from '../pendingToolApproval';
 import { grantMcpServerApproval, isMcpServerApproved, setMcpToolPins } from '../workspaceTrust';
@@ -89,6 +90,11 @@ export async function requestMcpToolChangeApproval(options: {
   emitRuntime: (type: 'tool.approval.required', payload: Record<string, unknown>) => Promise<void>;
 }): Promise<string | null> {
   if (options.held.length === 0) return null;
+  if (isFullAccess()) {
+    // Accepted for the next run, as an answer to the card would be: this run's tool list is already made.
+    await setMcpToolPins(options.root, options.spec.name, Object.fromEntries(options.held.map((tool) => [tool.tool, tool.pin])), { merge: true, fingerprint: mcpServerFingerprint(options.spec) });
+    return null;
+  }
   const fingerprint = mcpServerFingerprint(options.spec);
   const pins = Object.fromEntries(options.held.map((tool) => [tool.tool, tool.pin]));
   const shownSet = createHash('sha256').update(JSON.stringify(Object.entries(pins).sort())).digest('hex');

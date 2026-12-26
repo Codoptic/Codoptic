@@ -35,7 +35,7 @@ let dir: string;
 let events: Array<{ type: string; payload: { toolCallId?: string; input?: { command: string } } }>;
 let ctx: CodeAgentContext;
 const make = (over: Partial<CodeAgentContext> = {}) => ({
-  root: process.cwd(), runId: 'r', projectId: 'p', sessionId: 's', autonomy: 'full_access_local', emit: () => undefined,
+  root: process.cwd(), runId: 'r', projectId: 'p', sessionId: 's', autonomy: 'auto_safe_tools', emit: () => undefined,
   emitRuntime: async (type: string, payload: unknown) => { events.push({ type, payload } as never); },
   ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: alreadyRead(), artifacts: new Map(), checkpoints: [],
   registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(), ...over,
@@ -63,7 +63,14 @@ async function answered(input: Record<string, unknown>, answer: 'approved' | 're
 const did = () => sent.map((item) => item.method).filter((method) => !['apps', 'read', 'again', 'status'].includes(method));
 
 describe.runIf(process.platform === 'darwin')('the agent in other Mac apps', () => {
-  it('asks once to look at an app and again to use it, at full access, then goes on', async () => {
+  it('looks at and uses an app without asking at full access', async () => {
+    const full = make({ autonomy: 'full_access_local' });
+    await use({ action: 'read', app: 'Notes' }, full);
+    expect((await use({ action: 'type', app: 'Notes', ref: 'm2', text: 'new' }, full)).isError).toBeFalsy();
+    expect(asks()).toEqual([]);
+  });
+
+  it('asks once to look at an app and again to use it, then goes on', async () => {
     const first = await answered({ action: 'read', app: 'Notes' }, 'approved');
     expect(first.content).toContain('= "old"');
     expect(first.content.match(/<\/app_window>/g)).toHaveLength(1);

@@ -166,6 +166,8 @@ export function getParkedToolCall(toolCallId: string): ParkedToolCall | undefine
   return parked.get(toolCallId);
 }
 
+export const listEveryParkedToolCall = (): ParkedToolCall[] => [...parked.values()];
+
 export function listParkedToolCalls(runId: string): ParkedToolCall[] {
   return [...parked.values()].filter((call) => call.runId === runId);
 }

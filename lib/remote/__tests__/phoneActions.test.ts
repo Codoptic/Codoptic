@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
+  changeAccess: vi.fn(async (full: boolean) => ({ full, possible: true, changedAt: 1, released: 0 })),
   pauseAll: vi.fn(async (paused: boolean) => ({ paused })), start: vi.fn(async (_input: Record<string, unknown>) => ({ ok: true, runId: 'run:2' })), next: vi.fn(async () => ({ ok: true, runId: 'run:3' })), live: false,
   record: { id: 's', name: 'Nightly', projectRoot: '/p', projectName: 'p', enabled: false, nextRunAt: null as number | null, anchorAt: 0, createdAt: 0, timing: { kind: 'daily', time: '02:00' } as Record<string, unknown> },
 }));
+vi.mock('@/lib/code-space/runtime/changeAccess', () => ({ changeAccess: m.changeAccess }));
 vi.mock('@/lib/code-space/runtime/pauseAll', () => ({ pauseAll: m.pauseAll }));
 vi.mock('@/lib/code-space/runtime/schedules/scheduler', () => ({ refreshScheduler: vi.fn(async () => undefined), runScheduleNow: vi.fn(async (id: string) => (id === 's' ? { ok: true } : { ok: false, status: 404, error: 'No such schedule.' })) }));
 vi.mock('@/lib/code-space/runtime/schedules/store', () => ({
@@ -40,6 +42,17 @@ describe('schedules and pausing from the phone', () => {
   it('pauses and resumes everything', async () => {
     expect(await act(ActSchema.parse({ do: 'pause', requestId, paused: true }), {} as never)).toMatchObject({ ok: true });
     expect(m.pauseAll).toHaveBeenCalledWith(true);
+  });
+
+  it('turns Full access on only with the passkey for exactly that, and off without one', async () => {
+    const ask = (full: boolean) => ActSchema.parse({ do: 'access', requestId, full, toolCallId: 'full-access' });
+    expect(await act(ask(true), null)).toMatchObject({ ok: false, code: 'confirm' });
+    expect(await act(ask(true), 'some-other-call')).toMatchObject({ ok: false, code: 'confirm' });
+    expect(m.changeAccess).not.toHaveBeenCalled();
+    expect(await act(ask(true), 'full-access')).toMatchObject({ ok: true });
+    expect(await act(ask(false), null)).toMatchObject({ ok: true });
+    expect(m.changeAccess.mock.calls).toEqual([[true], [false]]);
+    expect(ActSchema.safeParse({ do: 'access', requestId, full: true, toolCallId: 'x' }).success).toBe(false);
   });
 
   it('checks what the phone sends', () => {

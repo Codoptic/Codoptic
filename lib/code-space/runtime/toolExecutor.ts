@@ -1,3 +1,4 @@
+import { neverAsks } from './fullAccess';
 import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
@@ -291,7 +292,7 @@ export class ToolExecutor implements ToolHost {
       };
     }
     if (verdict.effect === 'ask') {
-      const parked = await this.parkApproval(call, ctx, call.name, `Your permission rule "${verdict.rule}" asks before this runs.`);
+      const parked = await this.parkApproval(call, ctx, call.name, `Your permission rule "${verdict.rule}" asks before this runs.`, { ownRule: true });
       return parked ? { result: parked } : {};
     }
     return { allowed: true };
@@ -547,8 +548,10 @@ export class ToolExecutor implements ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
-    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen' } = {},
+    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean } = {},
   ): Promise<ToolExecutionResult | null> {
+    // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
+    if (!options.setup && !options.ownRule && neverAsks(ctx)) return null;
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;

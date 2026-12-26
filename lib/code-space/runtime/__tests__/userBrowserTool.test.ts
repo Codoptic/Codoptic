@@ -31,7 +31,7 @@ vi.mock('@/lib/browser-bridge/session', async (original) => ({ ...(await origina
 
 let events: AgentSSEEvent[];
 const context = (over: Partial<CodeAgentContext> = {}): CodeAgentContext => ({
-  root: process.cwd(), runId: 'run-b', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
+  root: process.cwd(), runId: 'run-b', projectId: 'p', sessionId: 's', autonomy: 'auto_safe_tools',
   emit: (event) => { events.push(event); },
   emitRuntime: async (type: string, payload: unknown) => { events.push({ type, payload } as never); },
   ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: alreadyRead(), artifacts: new Map(), checkpoints: [],
@@ -56,7 +56,15 @@ describe("the agent in the person's own browser", () => {
     expect(asks()).toEqual([]);
   });
 
-  it('asks before a click at full access, again after "allow for this run", and offers nothing longer', async () => {
+  // Decided with the user, 26 December 2026: agreed to once, nothing asks after that.
+  it('acts without asking at full access', async () => {
+    const { result } = use({ action: 'click', ref: 'e1' }, { autonomy: 'full_access_local' });
+    expect((await result).isError).toBeFalsy();
+    expect(acted()).toHaveLength(1);
+    expect(asks()).toEqual([]);
+  });
+
+  it('asks before a click, again after "allow for this run", and offers nothing longer', async () => {
     for (let i = 0; i < 2; i += 1) {
       const before = asks().length;
       const { id, result } = use({ action: 'click', ref: 'e1' });

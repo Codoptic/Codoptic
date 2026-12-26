@@ -15,6 +15,7 @@ import { settleReview } from '@/lib/code-space/runtime/settleReview';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { guardPath } from '@/lib/security/pathGuard';
+import { changeAccess } from '@/lib/code-space/runtime/changeAccess';
 import { pauseAll } from '@/lib/code-space/runtime/pauseAll';
 import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
 import { setFileChange } from './changes';
@@ -30,6 +31,9 @@ const id = z.string().min(1).max(200);
 const requestId = z.string().min(8).max(64);
 const text = z.string().trim().min(1).max(8_000);
 
+/** What the passkey is checked for when a phone turns Full access on. */
+export const ACCESS_REQUEST = 'full-access';
+
 export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional() }),
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
@@ -40,6 +44,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
   z.strictObject({ do: z.literal('pause'), requestId, paused: z.boolean() }),
+  z.strictObject({ do: z.literal('access'), requestId, full: z.boolean(), toolCallId: z.literal(ACCESS_REQUEST) }),
   z.strictObject({ do: z.literal('schedule'), requestId, id, on: z.boolean() }),
   z.strictObject({ do: z.literal('run_schedule'), requestId, id }),
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
@@ -119,6 +124,12 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'pause':
       await pauseAll(action.paused);
       return yes(action.paused ? 'Everything is paused. A command already running finishes first.' : 'Everything carries on.');
+    case 'access': {
+      if (action.full && confirmed !== ACCESS_REQUEST) return no('confirm', 'Confirm this with your passkey.');
+      const now = await changeAccess(action.full);
+      if (action.full && !now.full) return no('not_possible', 'Full access was limited on this Mac, so it cannot be turned on.');
+      return yes(now.full ? 'Full access is on. Nothing asks for permission now.' : 'Full access is off. Risky steps ask you again.');
+    }
     case 'schedule': return switchSchedule(action.id, action.on);
     case 'run_schedule': return startSchedule(action.id);
     case 'file': return setFileChange(action.runId, action.path, action.undo);

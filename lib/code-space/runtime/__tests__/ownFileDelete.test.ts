@@ -11,9 +11,8 @@ import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { missingFolder } from '../tools/terminalTools';
 
-// Decided with the user, 26 December 2026: the agent waited nine minutes for leave to delete three scratch files it had made. It may
-// delete what the same run created, inside the project and untracked by git, with a copy kept. Any other forced or
-// recursive delete still asks; a plain rm of one file never did, since the change record can undo it.
+// Decided with the user, 26 December 2026: only a big deletion asks. A small one inside the project (smallDeletion.ts) goes ahead with a
+// copy kept, whoever made the files. One that is large, outside the project, or cannot be told beforehand still asks.
 describe('deleting files', () => {
   let root: string;
   beforeEach(async () => {
@@ -54,7 +53,16 @@ describe('deleting files', () => {
     expect([await exists('dbg.mjs'), await exists('scratch/b/c.mjs')]).toEqual([true, true]);
   });
 
-  it.each(['rm -f src/keep.mjs', 'rm -f staged.mjs', 'rm -f mixed/old.mjs', 'rm -rf mixed', 'rm -rf .', 'rm -f dbg.mjs src/keep.mjs', 'rm -f dbg*.mjs', 'rm -f "$F"', 'rm -f ../other.mjs', 'mv src/keep.mjs dbg.mjs && rm -f dbg.mjs'])('still asks for: %s', async (command) => {
+  it.each(['rm -f src/keep.mjs', 'rm -f staged.mjs', 'rm -rf mixed', 'rm -f dbg.mjs src/keep.mjs'])('removes a few older files without asking, and can put them back: %s', async (command) => {
+    const ctx = context();
+    expect(await runs(command, ctx)).toBe(true);
+    const names = ['src/keep.mjs', 'staged.mjs', 'mixed/old.mjs', 'dbg.mjs'];
+    expect((await Promise.all(names.map(exists))).includes(false)).toBe(true);
+    for (const point of ctx.checkpoints) await restoreFileCheckpoint(root, await loadFileCheckpoint(point.snapshotRef));
+    expect(await Promise.all(names.map(exists))).toEqual([true, true, true, true]);
+  });
+
+  it.each(['rm -rf .', 'rm -f dbg*.mjs', 'rm -f "$F"', 'rm -f ../other.mjs', 'mv src/keep.mjs dbg.mjs && rm -f dbg.mjs'])('still asks for: %s', async (command) => {
     expect(await runs(command)).toBe(false);
     expect(await exists('src/keep.mjs')).toBe(true);
   });

@@ -970,6 +970,15 @@ export class CodeAgentLoop {
       // because the gateway sends a tool call only once it is complete).
       if (turn.stopReason === 'max_tokens' && !turn.toolCalls.length && !opts.budget.turnsExhausted() && this.cutOffNotes < MAX_CUT_OFF_NOTES) {
         const used = turn.usage?.completionTokens ?? this.outputBudget(opts);
+        // Pages of talk, not a lost file: a helper thought aloud to the limit three times running, because the note below discarded
+        // it and asked for a shorter reply (fretboard mission, 26 Dec: nine replies, ten minutes, no tool call). It is kept, and
+        // the next reply has to act.
+        if (ctx.isSubagent && !ctx.longWrite && turn.text.length > LONG_TALK_CHARS && !turn.text.includes(LONG_WRITE_START)) {
+          this.cutOffNotes += 1;
+          this.mustAct = true;
+          this.messages.push({ role: 'user', harness: 'note', content: `Your reply reached its length limit (${used ?? 'all its'} tokens) without calling a tool. What you worked out is kept above. Do not go over it again: act on it now with your next tool call, and check it by running it rather than by reasoning.` });
+          continue;
+        }
         const grew = this.escalateOutput(opts);
         this.messages.pop();
         const last = this.messages[this.messages.length - 1];

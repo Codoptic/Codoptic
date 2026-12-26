@@ -1,3 +1,4 @@
+import { neverAsks } from '../fullAccess';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
@@ -134,7 +135,7 @@ async function act(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, driver
   const grant = grantOf(driver.browser, before.tab.url);
   const allowed = siteAllowed(ctx.runId, grant);
   const sameSite = grantOf(driver.browser, asked.on) === grant;
-  const free = allowed && sameSite
+  const free = neverAsks(ctx) || allowed && sameSite
     && !(await isBigStep({ action, key, enter: Boolean(input.enter), submits: asked.at?.submits, search: asked.search, turns: asked.turns, leads: asked.at?.leads, ref, words: asked.words, site, page: before.tab.title, runId: ctx.runId }, ctx));
   const parked = free ? null : await host.parkApproval({ ...call, input: { command: `${asked.words}\n\nOn ${site} (${before.tab.title || 'no title'}), in ${nameOf(driver.browser)}` } }, ctx, 'user_browser', `The agent wants to do this on ${site}, signed in as you.`, { everyTime: true, ...(allowed || !sameSite ? {} : { site, grant }) });
   if (parked) return parked;

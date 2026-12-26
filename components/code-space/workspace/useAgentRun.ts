@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatc
 import { resolveApiKey, resolveModel, type ProviderSettings } from './runProvider';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import type { CodeSpaceAgentSession, CodeSpaceEditorTab, CodeSpaceMessage, CodeSpaceProject } from '@/lib/code-space/core';
+import { isFullAccessOn } from '@/lib/code-space/client/access';
 import { shouldAutoApplyCodeSpaceDiffs, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import type { SelectedMention } from '@/lib/code-space/mentions/types';
 import { runtimeAttachmentFor } from '@/lib/code-space/mentions/diagramMentions';
@@ -290,11 +291,8 @@ export function useAgentRun(params: UseAgentRunParams) {
               // its own, so it runs the loop in suggest_only autonomy (edits become pending diff_proposed
               // events). Auto mode applies edits during the loop with checkpoints.
               autonomy:
-                p.scaleProfileRef.current === 'full_access_local' && p.executionPolicyRef.current === 'auto'
-                  ? 'full_access_local'
-                  : p.executionPolicyRef.current === 'auto'
-                    ? 'auto_safe_tools'
-                    : 'suggest_only',
+                // With Full access on, the server raises this to it (runtime/fullAccess.ts).
+                p.executionPolicyRef.current === 'auto' || isFullAccessOn() ? 'auto_safe_tools' : 'suggest_only',
               enableThinking,
               planRevision: options.planRevision,
               // A saved diagram is sent as its DSL text, read now; a deleted or oversized one is dropped.

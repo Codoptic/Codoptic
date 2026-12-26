@@ -12,7 +12,8 @@ import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
 import { TokenUsageSpinbar } from './TokenUsageSpinbar';
-import { EffortPicker, ModePicker, PolicyPicker } from './RunSettings';
+import { AccessPicker } from './AccessPicker';
+import { EffortPicker, ModePicker } from './RunSettings';
 import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import type { DiffConfirmationState } from './workspace/types';
@@ -1074,7 +1075,6 @@ export function AgentPanel({
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
             <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
-              <PolicyPicker value={executionPolicy} disabled={isRunning} onChange={onExecutionPolicyChange} />
               <EffortPicker value={scaleProfile} disabled={isRunning} onChange={onScaleProfileChange} />
             </span>
             </>}
@@ -1090,7 +1090,10 @@ export function AgentPanel({
             </span>
           </div>
         </div>
-        {projectBar && <ProjectBar {...projectBar} locked={isRunning} />}
+        <div className="mt-1.5 flex min-w-0 items-start justify-between gap-2 px-1">
+          {projectBar ? <ProjectBar {...projectBar} locked={isRunning} /> : <span />}
+          <AccessPicker policy={executionPolicy} locked={isRunning} onPolicy={onExecutionPolicyChange} />
+        </div>
         </div>
       </form>
       {rulesOpen && projectRootPath && (

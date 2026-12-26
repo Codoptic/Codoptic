@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { composeAlert } from '@/lib/alerts/service';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
+import { accessState } from '@/lib/code-space/runtime/fullAccess';
 import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
 import { listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
@@ -65,5 +66,5 @@ export async function home(): Promise<HomeView> {
     Promise.all(listParkedToolCalls('').map((call) => approval(withoutRun(call), call))),
   ])).flat().sort((a, b) => urgency(a) - urgency(b) || a.since - b.since);
   const runs = records.slice(0, RUNS_SHOWN).map((run) => runView(run, old.has(run.runId), hasEnded(run.state)));
-  return redactSecretsDeep({ now: Date.now(), paused: isPaused(), needs, runs }) as HomeView;
+  return redactSecretsDeep({ now: Date.now(), paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, runs }) as HomeView;
 }

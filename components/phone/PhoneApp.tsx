@@ -1,14 +1,14 @@
 'use client';
 
-import { Bell, BellOff, CalendarClock, ChevronRight, CircleAlert, CircleHelp, FileDiff, Inbox, ListTree, Loader2, Lock, Mic, Pause, Play, Plus, RefreshCw, Settings2, ShieldAlert } from 'lucide-react';
+import { Bell, BellOff, CalendarClock, ChevronRight, CircleAlert, CircleHelp, FileDiff, Inbox, KeyRound, ListTree, Loader2, Lock, Mic, Pause, Play, Plus, RefreshCw, Settings2, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
-import { Button, IconButton, Segmented } from '@/components/ui';
+import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import type { ActResult, HomeView, NeedView, PhoneSchedule, RunView } from '@/lib/remote/types';
-import { lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
+import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
 import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readPush, restore, turnOff, turnOn, type PushState } from './notify';
@@ -96,7 +96,7 @@ export function PhoneApp() {
             {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
             {place.tab === 'runs' && <Runs home={home} live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />}
             {place.tab === 'new' && <NewRun live={live} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
-            {place.tab === 'more' && <More notify={notify} />}
+            {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}
           </main>
           <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
             {TABS.map(({ id, label, icon: Icon }) => {
@@ -376,7 +376,28 @@ function NotifyOffer({ notify: { push, able, busy, error, toggle }, onHow }: { n
   );
 }
 
-function More({ notify: { push, able, busy, error, toggle } }: { notify: Notify }) {
+/** One switch for every run on the Mac. Turning it on asks for the passkey; turning it off never does. */
+function Access({ full, live, onSaid }: { full: boolean; live: boolean; onSaid: (result: ActResult) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const press = async () => {
+    setBusy(true);
+    setError(null);
+    const refused = full ? null : await confirmWithPasskey('full-access');
+    const result: ActResult = refused ? { ok: false, code: 'confirm', said: refused } : await send('act', { do: 'access', full: !full, toolCallId: 'full-access' });
+    setBusy(false);
+    if (result.ok) onSaid(result);
+    else setError(result.said);
+  };
+  return (
+    <section aria-label="Permissions" className="space-y-1">
+      <Switch label="Full access" hint={full ? 'Nothing asks for permission, in any run on your Mac. Agents still ask when the work needs a decision from you.' : 'Agents ask before risky steps. Turn this on and nothing asks: commands, deletions, your browser and apps, sending and buying included.'} checked={full} disabled={!live || busy} onChange={() => void press()} />
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </section>
+  );
+}
+
+function More({ notify: { push, able, busy, error, toggle }, access, live, onSaid }: { notify: Notify; access: HomeView['access'] | undefined; live: boolean; onSaid: (result: ActResult) => void }) {
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
   useEffect(() => {
     const saved = localStorage.getItem('codoptic:phone-theme');
@@ -390,6 +411,7 @@ function More({ notify: { push, able, busy, error, toggle } }: { notify: Notify 
   };
   return (
     <div className="space-y-8 pt-1">
+      {access?.possible && <Access full={access.full} live={live} onSaid={onSaid} />}
       <Diagrams />
       <section aria-labelledby="notify" className="space-y-3">
         <h2 id="notify" className="text-base font-semibold text-ink-100">Notifications</h2>

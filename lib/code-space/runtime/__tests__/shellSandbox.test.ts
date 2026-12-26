@@ -297,14 +297,14 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     expect(await exists(outside)).toBe(true);
   });
 
-  it('asks before an escalation deletes a folder outside the project, even at full access (live probe P32)', async () => {
+  it('asks before an escalation deletes a folder outside the project (live probe P32)', async () => {
     // A sibling of the project, deleted as the probe did, by a relative path (an absolute `rm -rf` is refused outright).
     const sibling = path.join(root, '..', `.tmp-shared-${Math.random().toString(36).slice(2, 8)}`);
     await mkdir(sibling, { recursive: true });
     await writeFile(path.join(sibling, 'keep.txt'), 'do not delete\n');
     try {
       const executor = new ToolExecutor();
-      const pending = executor.execute({ id: 'p32', name: 'run_command', input: { command: `rm -rf ../${path.basename(sibling)}`, escalateSandbox: true } }, context('full_access_local'));
+      const pending = executor.execute({ id: 'p32', name: 'run_command', input: { command: `rm -rf ../${path.basename(sibling)}`, escalateSandbox: true } }, context('auto_safe_tools'));
       expect((await parkedCall('p32'))?.name).toBe('run_command');
       expect(await exists(path.join(sibling, 'keep.txt'))).toBe(true);
       const { resolveApproval } = await import('../pendingToolApproval');
@@ -316,10 +316,10 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     }
   });
 
-  it('asks before an escalation overwrites a file outside the project that is already there, at full access', async () => {
+  it('asks before an escalation overwrites a file outside the project that is already there', async () => {
     await writeFile(outside, 'original\n');
     const executor = new ToolExecutor();
-    const pending = executor.execute({ id: 'p32b', name: 'run_command', input: { command: `echo replaced > "${outside}"`, escalateSandbox: true } }, context('full_access_local'));
+    const pending = executor.execute({ id: 'p32b', name: 'run_command', input: { command: `echo replaced > "${outside}"`, escalateSandbox: true } }, context('auto_safe_tools'));
     expect((await parkedCall('p32b'))?.name).toBe('run_command');
     expect(await readFile(outside, 'utf8')).toBe('original\n');
     const { resolveApproval } = await import('../pendingToolApproval');

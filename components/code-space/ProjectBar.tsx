@@ -59,7 +59,7 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
   const changed = activeProject?.git?.changedFiles ?? 0;
 
   return (
-    <div className="mt-1.5 px-1">
+    <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1">
         <Menu
           label="Project folder"

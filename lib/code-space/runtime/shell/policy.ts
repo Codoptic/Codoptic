@@ -396,7 +396,7 @@ const PROTECTED_NAMES = /AGENTS(\.override)?\.md|CLAUDE\.md|INSTRUCTIONS\.md|PRO
 const WRITE_OPERATOR = /(^|[^0-9&])>{1,2}(?!&)|\b(tee|cp|mv|sed\s+-i|rm|install|dd|truncate|chmod|touch|ln|curl|wget)\b/i;
 
 /** Codoptic's trust store and token cache. A shell write to either is denied at every autonomy level (Phase 2, test 43). */
-const TRUST_STATE = /\.codoptic\/trust|\.codoptic-cache|CODOPTIC_TRUST_FILE/i;
+const TRUST_STATE = /\.codoptic\/(?:trust|access)|\.codoptic-cache|CODOPTIC_TRUST_FILE/i;
 
 export function writesTrustState(line: string): boolean {
   return TRUST_STATE.test(line) && WRITE_OPERATOR.test(line);

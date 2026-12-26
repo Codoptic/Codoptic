@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Fingerprint, Laptop, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
+import { Check, Fingerprint, KeyRound, Laptop, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Dialog } from '@/components/ui';
 import type { ActResult, NeedView } from '@/lib/remote/types';
@@ -46,6 +46,7 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
       case 'approval':
         return (
           <div className="flex w-full flex-col gap-2">
+            {!need.atMac && <Button icon={KeyRound} tone="stop" className="w-full" busy={busy === 'full'} disabled={off} onClick={() => void run('full', { do: 'access', full: true, toolCallId: 'full-access' }, 'full-access')}>Stop asking: turn on Full access</Button>}
             {need.site && !need.atMac && <Button tone="good" className="w-full" busy={busy === 'site'} disabled={off} onClick={() => void approve(true)}>Approve, and allow this site for this run</Button>}
             <div className="flex gap-3">
               <Button icon={X} className="flex-1" busy={busy === 'decline'} disabled={off} onClick={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })}>Decline</Button>

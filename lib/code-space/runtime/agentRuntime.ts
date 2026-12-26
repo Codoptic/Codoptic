@@ -1,3 +1,5 @@
+import { neverAsks, withAccess } from './fullAccess';
+import { trustThisFolder } from './trustThisFolder';
 import { browserRunEnded } from '@/lib/browser-bridge/session';
 import { clearContinuation, saveContinuation } from './sessionContinuation';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
@@ -219,6 +221,7 @@ export class AgentRuntime implements RuntimeHost {
   ): Promise<void> {
     // The API accepts a run with no model named; it gets the provider's default.
     if (!request.model.trim()) request = { ...request, model: getProviderDefaultModel(request.providerId) };
+    if (request.autonomy !== withAccess(request.autonomy)) request = { ...request, autonomy: withAccess(request.autonomy) };
     const guarded = guardPath(request.projectRoot);
     if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
     const root = guarded.resolved;
@@ -417,6 +420,7 @@ export class AgentRuntime implements RuntimeHost {
       await emit({ type: 'agent_status', status: { id: `status:${runId}:sandbox`, title: sandbox.summary, phase: 'setup', status: sandbox.active ? 'success' : 'warning', createdAt: Date.now() } });
 
       await setPhase('loading_project_rules');
+      if (neverAsks(request)) await trustThisFolder(root, await this.instructions.loadProjectInstructions(root));
       const loadedInstructions = await emitTool(
         emit,
         emitRuntime,

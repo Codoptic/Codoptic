@@ -43,7 +43,7 @@ export interface RunView {
   canSay: boolean;
 }
 
-export interface HomeView { now: number; paused: boolean; needs: NeedView[]; runs: RunView[] }
+export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; runs: RunView[] }
 
 export type FeedTone = 'plain' | 'good' | 'bad' | 'wait';
 export interface FeedStep { id: string; label: string; state: 'running' | 'done' | 'failed'; detail?: string }

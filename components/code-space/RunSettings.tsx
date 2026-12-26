@@ -1,9 +1,8 @@
 'use client';
 
-import { Binoculars, ChevronDown, Code2, Gauge, KeyRound, ListChecks, Rabbit, Rocket, ShieldCheck, Zap, type LucideIcon } from 'lucide-react';
+import { Binoculars, ChevronDown, Code2, Gauge, ListChecks, Rabbit, Rocket, type LucideIcon } from 'lucide-react';
 import { IconButton, Menu, Tooltip, type Tone } from '@/components/ui';
 import { CODE_SPACE_AGENT_MODES, normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
-import { CODE_SPACE_EXECUTION_POLICIES, normalizeCodeSpaceExecutionPolicy, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { RUNTIME_SCALE_PROFILES, normalizeRuntimeScaleProfile, type RuntimeScaleProfile } from '@/lib/code-space/scaleProfileMeta';
 
 type Choice = { label: string; hint: string; icon: LucideIcon; tone: Tone };
@@ -14,16 +13,12 @@ const MODES: Record<CodeSpaceAgentMode, Choice> = {
   code: { label: 'Code', hint: 'Makes the changes and checks them.', icon: Code2, tone: 'go' },
 };
 
-const POLICIES: Record<CodeSpaceExecutionPolicy, Choice> = {
-  manual: { label: 'You decide on changes', hint: 'Each edit waits until you keep it or undo it.', icon: ShieldCheck, tone: 'good' },
-  auto: { label: 'Keep safe changes', hint: 'Edits the server marks as safe are kept without asking.', icon: Zap, tone: 'warn' },
-};
-
 const SCALES: Record<RuntimeScaleProfile, Choice> = {
   standard: { label: 'Quick', hint: 'Short tasks. Few helpers and tight time limits.', icon: Rabbit, tone: 'good' },
   deep: { label: 'Deep', hint: 'Most tasks. Room for helpers and repairs.', icon: Gauge, tone: 'go' },
   massive: { label: 'Large', hint: 'Big changes across many files. More helpers, more time.', icon: Rocket, tone: 'change' },
-  full_access_local: { label: 'Full access', hint: 'The largest limits. Together with “Keep safe changes”, nothing asks first, even outside the sandbox.', icon: KeyRound, tone: 'stop' },
+  // Kept for sessions saved with it. Full access is its own switch now (AccessPicker.tsx).
+  full_access_local: { label: 'Large', hint: 'Big changes across many files. More helpers, more time.', icon: Rocket, tone: 'change' },
 };
 
 function PickOne<T extends string>({ label, value, all, choices, disabled, onChange, wide }: { label: string; value: T; all: readonly T[]; choices: Record<T, Choice>; disabled: boolean; onChange: (value: T) => void; wide?: boolean }) {
@@ -64,10 +59,6 @@ export function ModePicker({ value, disabled = false, onChange }: ChoiceProps<Co
   return <PickOne wide label="Mode" value={normalizeCodeSpaceAgentMode(value)} all={CODE_SPACE_AGENT_MODES} choices={MODES} disabled={disabled} onChange={onChange} />;
 }
 
-export function PolicyPicker({ value, disabled = false, onChange }: ChoiceProps<CodeSpaceExecutionPolicy>) {
-  return <PickOne label="Changes" value={normalizeCodeSpaceExecutionPolicy(value)} all={CODE_SPACE_EXECUTION_POLICIES} choices={POLICIES} disabled={disabled} onChange={onChange} />;
-}
-
 export function EffortPicker({ value, disabled = false, onChange }: ChoiceProps<RuntimeScaleProfile>) {
-  return <PickOne label="Effort" value={normalizeRuntimeScaleProfile(value)} all={RUNTIME_SCALE_PROFILES} choices={SCALES} disabled={disabled} onChange={onChange} />;
+  return <PickOne label="Effort" value={normalizeRuntimeScaleProfile(value)} all={RUNTIME_SCALE_PROFILES.filter((scale) => scale !== 'full_access_local')} choices={SCALES} disabled={disabled} onChange={onChange} />;
 }
