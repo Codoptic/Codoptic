@@ -11,6 +11,24 @@ import { MAX_OPEN_FILE_BYTES, nameFromFile, openDiagramText, OpenFileError, type
 
 export const PROJECT_NAME_MAX = 120;
 
+/**
+ * Reads a file as text. A UTF-16 file (Windows editors save that) reads as two replacement characters when decoded as
+ * UTF-8, so only then are its bytes read again and decoded by the byte-order mark.
+ */
+async function readFileText(file: File): Promise<string> {
+  const text = await file.text();
+  if (!text.startsWith('\uFFFD\uFFFD')) return text;
+  const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+  return text;
+}
+
 export interface ProjectDialogProps {
   open: boolean;
   onClose: () => void;
@@ -33,7 +51,6 @@ const NOTICE_KIND: Record<OpenNotice['kind'], string> = {
   warning: 'Warning',
 };
 
-const NOT_KEPT = ' The diagram before it could not be saved as a version; Undo brings its text back.';
 
 export function validProjectName(raw: string): string | null {
   const name = raw.trim();
@@ -189,25 +206,26 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
     }
     setBusy(true);
     try {
-      const text = await file.text();
+      const text = await readFileText(file);
       const opened = openDiagramText(text, file.name);
       if (opened.kind === 'project') {
-        const kept = await keepCurrent(projectName, `Before opening ${file.name}`);
+        // Same rule as opening a saved project: if the diagram on screen cannot be kept, do not replace it.
+        if (!(await keepCurrent(projectName, `Before opening ${file.name}`))) throw new Error('The diagram on screen could not be kept first.');
         const name = await freeProjectName(opened.project.name);
         openSnapshot({ dsl: opened.project.dsl, overrides: opened.project.overrides, diagramType: opened.project.diagramType }, opened.project.viewport);
         onProjectNameChange(name);
-        onStatus(`Opened the project "${name}" from ${file.name}.${kept ? '' : NOT_KEPT}`, 'info');
+        onStatus(`Opened the project "${name}" from ${file.name}.`, 'info');
         onClose();
         return;
       }
-      const kept = await keepCurrent(projectName, `Before opening ${file.name}`);
+      if (!(await keepCurrent(projectName, `Before opening ${file.name}`))) throw new Error('The diagram on screen could not be kept first.');
       const name = await freeProjectName(nameFromFile(file.name));
       openSnapshot({ dsl: opened.dsl, overrides: emptyOverrides(), diagramType: currentSnapshot().diagramType }, currentViewport());
       onProjectNameChange(name);
       setNameDraft(name);
       const kind = opened.kind === 'mermaid' ? `Mermaid ${opened.diagramKind}` : 'DSL text';
       const noteCount = opened.notices.length;
-      onStatus(`Opened ${file.name} as ${kind}${noteCount ? `, with ${noteCount} note${noteCount === 1 ? '' : 's'}` : ''}.${kept ? '' : NOT_KEPT}`, 'info');
+      onStatus(`Opened ${file.name} as ${kind}${noteCount ? `, with ${noteCount} note${noteCount === 1 ? '' : 's'}` : ''}.`, 'info');
       setNotices({ source: file.name, items: opened.notices });
     } catch (err) {
       setFileError(err instanceof OpenFileError ? err.message : `The file could not be opened. ${errorText(err)}`);
@@ -236,7 +254,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
               }}
               aria-invalid={nameError ? true : undefined}
               aria-describedby={nameError ? `${nameId}-error` : undefined}
-              className="h-9 rounded-md border border-accent/20 bg-ink-850 px-3 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="ui-target h-9 rounded-md border border-accent/20 bg-ink-850 px-3 text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             />
           </label>
           <div className="flex flex-wrap gap-2">
@@ -244,7 +262,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
               type="button"
               onClick={save}
               disabled={busy}
-              className="inline-flex h-9 items-center rounded-full border border-accent/45 bg-accent/15 px-4 text-[13px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="ui-target inline-flex h-9 items-center rounded-full border border-accent/45 bg-accent/15 px-4 text-[13px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Save project
             </button>
@@ -252,7 +270,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
               type="button"
               onClick={rename}
               disabled={busy || nameDraft.trim() === projectName}
-              className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="ui-target inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-4 text-[13px] text-ink-200 hover:border-accent/45 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Rename saved project
             </button>
@@ -296,7 +314,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
                       type="button"
                       onClick={() => setPendingDelete(null)}
                       disabled={busy}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="ui-target inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Cancel
                     </button>
@@ -304,7 +322,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
                       type="button"
                       onClick={() => confirmDelete(project.name)}
                       disabled={busy}
-                      className="inline-flex h-9 items-center rounded-full border border-accent-warm/50 bg-accent-warm/15 px-3 text-[13px] font-medium text-accent-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="ui-target inline-flex h-9 items-center rounded-full border border-accent-warm/50 bg-accent-warm/15 px-3 text-[13px] font-medium text-accent-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Delete
                     </button>
@@ -316,7 +334,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
                       onClick={() => openSaved(project.name)}
                       disabled={busy}
                       aria-label={`Open ${project.name}`}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/30 bg-accent/10 px-3 text-[13px] text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="ui-target inline-flex h-9 items-center rounded-full border border-accent/30 bg-accent/10 px-3 text-[13px] text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Open
                     </button>
@@ -325,7 +343,7 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
                       onClick={() => setPendingDelete(project.name)}
                       disabled={busy}
                       aria-label={`Delete ${project.name}`}
-                      className="inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-300 hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="ui-target inline-flex h-9 items-center rounded-full border border-accent/15 bg-ink-850 px-3 text-[13px] text-ink-300 hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       Delete
                     </button>

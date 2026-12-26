@@ -232,3 +232,21 @@ describe('a single edit sent flat', () => {
     expect(edit({ path: 'a', search: 'x', replace: 'y' })).not.toHaveProperty('replaceAll');
   });
 });
+
+describe('a required argument under a form of its own name', () => {
+  const one = (type: string, name: string) => ({ properties: { [name]: { type }, maxChars: { type: 'number' } }, required: [name] });
+  it('is given the name the tool uses', () => {
+    expect(coerceToolInput({ id: 'artifact:x' }, one('string', 'artifactId'))).toEqual({ artifactId: 'artifact:x' });
+    expect(coerceToolInput({ edit: '[{"search":"a","replace":"b"}]' }, one('array', 'edits'))).toEqual({ edits: [{ search: 'a', replace: 'b' }] });
+    expect(coerceToolInput({ urls: '["https://example.com/a"]', maxChars: '9' }, one('string', 'url'))).toEqual({ url: 'https://example.com/a', maxChars: 9 });
+  });
+  it('is not guessed from an unrelated name, from two that fit, or from a list of several', () => {
+    expect(coerceToolInput({ explanation: 'rm -rf x' }, one('string', 'command'))).toEqual({ explanation: 'rm -rf x' });
+    expect(coerceToolInput({ url1: 'a', url2: 'b' }, one('string', 'url'))).toEqual({ url1: 'a', url2: 'b' });
+    expect(coerceToolInput({ urls: ['a', 'b'] }, one('string', 'url'))).toEqual({ urls: ['a', 'b'] });
+  });
+  it('sends a file tool pointed at saved output to the tool for saved output', () => {
+    expect(mapForeignToolCall('search_text', { path: 'artifact:r:docs:1', query: 'x' })).toEqual({ name: 'grep_artifact', input: { artifactId: 'artifact:r:docs:1', pattern: 'x' } });
+    expect(mapForeignToolCall('read_file', { path: 'artifact:r:docs:1' }).name).toBe('read_artifact');
+  });
+});

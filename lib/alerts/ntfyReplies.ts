@@ -13,6 +13,8 @@ const MOST_CHARS = 8_000;
 export interface NtfyReply {
   code: string | null;
   text: string;
+  /** When ntfy received it, in ms. A word sent before its code was made answers nothing. */
+  sentAt: number;
 }
 
 export interface NtfySource {
@@ -23,9 +25,9 @@ export interface NtfySource {
 
 const CODE = /^([0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3})\s+/;
 
-export function parseNtfyReply(message: string): NtfyReply {
+export function parseNtfyReply(message: string, sentAt = 0): NtfyReply {
   const match = CODE.exec(message);
-  return { code: match?.[1] ?? null, text: message.slice(match?.[0].length ?? 0).trim().slice(0, MOST_CHARS) };
+  return { code: match?.[1] ?? null, text: message.slice(match?.[0].length ?? 0).trim().slice(0, MOST_CHARS), sentAt };
 }
 
 export class NtfyReplies {
@@ -106,7 +108,11 @@ export class NtfyReplies {
         const lines = rest.split('\n');
         rest = lines.pop() ?? '';
         if (rest.length > 64 * 1024) throw new Error('ntfy sent a line that is too long');
-        for (const line of lines) await this.take(line);
+        // A whole line is capped too, not only the part still arriving (F-15).
+        for (const line of lines) {
+          if (line.length > 64 * 1024) throw new Error('ntfy sent a line that is too long');
+          await this.take(line);
+        }
         if (!openReplyCodes().length) return;
       }
     } finally {
@@ -115,7 +121,7 @@ export class NtfyReplies {
   }
 
   private async take(line: string): Promise<void> {
-    let event: { id?: unknown; event?: unknown; message?: unknown };
+    let event: { id?: unknown; event?: unknown; message?: unknown; time?: unknown };
     try {
       event = JSON.parse(line) as typeof event;
     } catch {
@@ -124,6 +130,7 @@ export class NtfyReplies {
     if (event.event !== 'message' || typeof event.message !== 'string') return;
     // Marked before it is applied: an answer is never taken twice.
     if (typeof event.id === 'string') this.since = event.id;
-    await this.deps.onReply(parseNtfyReply(event.message));
+    const sentAt = typeof event.time === 'number' ? event.time * 1000 : 0;
+    await this.deps.onReply(parseNtfyReply(event.message, sentAt));
   }
 }

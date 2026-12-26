@@ -895,7 +895,7 @@ describe('ToolExecutor.edit_file robustness (edit audit)', () => {
     await writeFile(path.join(tmpDir, 'a.txt'), 'keep me\nremove me\n');
     const noReplace = await run([{ path: 'a.txt', search: 'remove me\n' }]);
     expect(noReplace.isError).toBe(true);
-    expect(noReplace.content).toContain('edit #1 has no "replace"');
+    expect(noReplace.content).toContain('has no new_string');
     const noPath = await run([
       { path: 'a.txt', search: 'keep me', replace: 'kept', reason: 'x' },
       { search: 'remove me', replace: '', reason: 'y' },

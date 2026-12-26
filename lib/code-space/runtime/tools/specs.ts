@@ -137,22 +137,6 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
   },
   {
-    name: 'research_web',
-    description:
-      'Fetch and summarize current web pages or GitHub repository metadata for up-to-date docs, best practices, and OSS research. Use only when current external context is useful.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        queries: { type: 'array', items: { type: 'string' } },
-        urls: { type: 'array', items: { type: 'string' } },
-        githubRepo: { type: 'string' },
-        useBrowser: { type: 'boolean' },
-        maxResults: { type: 'number' },
-        maxChars: { type: 'number' },
-      },
-    },
-  },
-  {
     name: 'harness_context',
     description:
       'Audit AGENTS.md/context files, pack repo context with Repomix if installed, or fetch library docs with Context7 if installed. Use before large unfamiliar changes or API-heavy work.',
@@ -205,7 +189,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         startLine: { type: 'number' },
         endLine: { type: 'number' },
       },
-      required: ['artifactId', 'startLine', 'endLine'],
+      required: ['artifactId'],
     },
   },
   {
@@ -268,13 +252,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'A complete brief: the task, the files, what done means. It sees nothing of this conversation.' },
+        task: { type: 'string', description: 'A complete brief: what to do, the files, what done means. It sees nothing of this conversation.' },
         project: { type: 'string', description: 'The project\'s name or folder. Default: this one.' },
         mode: { type: 'string', enum: ['code', 'plan', 'ask'] },
         goal: { type: 'string', description: 'Keep it going until this condition holds, checked by a separate model.' },
         ownCopy: { type: 'boolean', description: 'Work in a copy on a branch even when the project is free.' },
       },
-      required: ['prompt'],
+      required: ['task'],
     },
   },
   {
@@ -309,27 +293,19 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'edit_file',
+    // Flat, one change a call: the shape other coding agents use. Given as a list of {path, search, replace, reason}, a run left a
+    // field out of 46 calls in two missions (26 Dec 2026); lists are still read (editShapes.ts).
     description:
-      'Apply exact SEARCH/REPLACE edit blocks to existing files on disk. Each edit\'s "search" must match current file content exactly and uniquely. Put every change you already know in one call, one entry each. The server checkpoints, conflict-checks, syntax-validates, and writes. Returns diffs or actionable diagnostics to fix and retry. Prefer create_files for new files and scratch-project scaffolds.',
+      'Replace exact text in one existing file. old_string must be copied from the file exactly, indentation included, and occur once: add a line around it if it does not. For several changes send several edit_file calls in the same reply; they run in order. The change is checked for syntax and can be undone. Returns the diff, or what to correct. For a new file use create_files.',
     inputSchema: {
       type: 'object',
       properties: {
-        edits: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              path: { type: 'string' },
-              search: { type: 'string' },
-              replace: { type: 'string' },
-              reason: { type: 'string' },
-              replaceAll: { type: 'boolean', description: 'Replace every occurrence of search (for renames); default false requires exactly one match.' },
-            },
-            required: ['path', 'search', 'replace', 'reason'],
-          },
-        },
+        path: { type: 'string' },
+        old_string: { type: 'string', description: 'The text to replace.' },
+        new_string: { type: 'string', description: 'What to put in its place. Empty deletes it.' },
+        replace_all: { type: 'boolean', description: 'Replace every occurrence, for a rename. Default false.' },
       },
-      required: ['edits'],
+      required: ['path', 'old_string', 'new_string'],
     },
   },
   {
@@ -923,7 +899,6 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
     'semantic_search',
     'analyze_image',
     'ocr_document',
-    'research_web',
     'compile_diagram',
     'user_browser',
     'computer',
@@ -958,7 +933,9 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'wait_subagents',
   'message_subagent',
   'stop_subagent',
-  'research_web',
+  'web_search',
+  'fetch_url',
+  'deep_research',
   'run_script',
   'load_tools',
   'attempt_completion',

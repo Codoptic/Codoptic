@@ -83,6 +83,13 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean; allow
           return { ok: false, resolved, reason: `Path inside ${prefix} is blocked by default` };
         }
       }
+      // Codoptic's own folder cannot be a project, and its alert and approval stores never can (audit F-16). Its per-project
+      // state stays allowed: isolated worktrees live there.
+      for (const stateRoot of [path.join(os.homedir(), '.codoptic'), process.env.CODOPTIC_STATE_DIR].filter((item): item is string => Boolean(item))) {
+        const refuse = { ok: false, resolved, reason: 'Codoptic keeps its own files in that folder, so it cannot be used as a project.' };
+        if (candidate === realOrSelf(stateRoot)) return refuse;
+        for (const store of ['alerts', 'approvals', 'remote']) if (isInside(realOrSelf(path.join(stateRoot, store)), candidate)) return refuse;
+      }
       const segments = candidate.split(path.sep).filter(Boolean);
       for (const seg of segments) {
         if (FORBIDDEN_NAMES.includes(seg)) {

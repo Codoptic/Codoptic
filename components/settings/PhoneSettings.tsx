@@ -1,5 +1,6 @@
 'use client';
 
+import { NoAnswer } from './NoAnswer';
 import { Copy, Lock, QrCode, Smartphone, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton, Switch } from '@/components/ui';
@@ -16,9 +17,11 @@ export function PhoneSettings() {
   const [error, setError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [known, setKnown] = useState(0);
+  const [unreachable, setUnreachable] = useState(false);
   const load = useCallback(async () => {
-    const answer = await fetch('/api/remote').catch(() => null);
+    const answer = await fetch('/api/remote', { signal: AbortSignal.timeout(10_000) }).catch(() => null);
     if (answer?.ok) setView((await answer.json()) as RemoteStatus);
+    setUnreachable(!answer?.ok);
   }, []);
   useEffect(() => void load(), [load]);
   // The tunnel takes a few seconds to connect, and a phone pairs while this is open.
@@ -46,13 +49,14 @@ export function PhoneSettings() {
     }
   };
 
+  if (!view && unreachable) return <NoAnswer onRetry={() => void load()} />;
   if (!view) return <p className="text-sm text-ink-400">Checking…</p>;
-  if (!view.configured) return <p className="text-sm leading-6 text-ink-300">The address is not set up yet. Put a Cloudflare API token and account ID in <code>.env.local</code>, then run <code>node scripts/remote/setup-cloudflare.mjs</code> once.</p>;
+  if (!view.configured) return <p className="text-sm leading-6 text-ink-300">Set a Cloudflare token and account ID in <code>.env.local</code>, then run <code>node scripts/remote/setup-cloudflare.mjs</code>.</p>;
   const state = !view.enabled ? null : view.problem ? { words: view.problem, look: 'text-danger' } : view.connected ? { words: 'Connected. Your phone can reach this Mac.', look: 'text-accent-cool' } : { words: 'Connecting to Cloudflare…', look: 'text-ink-400' };
   return (
     <div className="space-y-6">
       {dialogs}
-      <Switch label="Let paired phones reach this Mac" hint="Through your own Cloudflare address. The Mac stays awake while this is on; closing the lid still puts it to sleep." checked={view.enabled} disabled={busy} onChange={(next) => void send({ do: next ? 'on' : 'off' })} />
+      <Switch label="Let paired phones reach this Mac" hint="Via your Cloudflare address. Keeps the Mac awake. A closed lid still sleeps it." checked={view.enabled} disabled={busy} onChange={(next) => void send({ do: next ? 'on' : 'off' })} />
       {state && <p role="status" className={`text-[13px] leading-5 ${state.look}`}>{state.words}{view.connected && view.address && <span className="block break-all text-ink-400">{view.address}</span>}</p>}
       {error && <p role="alert" className="text-[13px] leading-5 text-danger">{error}</p>}
       {view.enabled && <Button icon={QrCode} tone="go" filled busy={busy} disabled={!view.running} onClick={() => void send({ do: 'pair' })}>Pair a phone</Button>}
@@ -84,7 +88,7 @@ export function PhoneSettings() {
       </ul>
       {pairing && (
         <Dialog title="Pair a phone" description={`Works once, until ${new Date(pairing.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}.`} onClose={() => setPairing(null)} width={420} actions={<Button icon={Copy} onClick={() => void navigator.clipboard.writeText(pairing.link).catch(() => setError('The link could not be copied.'))}>Copy the link</Button>}>
-          <p className="mb-4 text-sm leading-6">Point your phone’s camera at this and open the link. Whoever opens it first is paired, so do not share it.</p>
+          <p className="mb-4 text-sm leading-6">Open the link on your phone. Whoever opens it first is paired.</p>
           <div role="img" aria-label="QR code with the pairing link" className="mx-auto w-full max-w-[280px] rounded-lg bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: pairing.qr }} />
         </Dialog>
       )}

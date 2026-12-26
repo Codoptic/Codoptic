@@ -29,7 +29,7 @@ export function BrowsersSettings() {
   const [said, setSaid] = useState<{ id: BrowserId; text: string; bad: boolean } | null>(null);
 
   const load = useCallback(async () => {
-    const response = await fetch('/api/browsers').catch(() => null);
+    const response = await fetch('/api/browsers', { signal: AbortSignal.timeout(10_000) }).catch(() => null);
     if (response?.ok) setView((await response.json()) as BrowsersView);
     setUnreachable(!response?.ok);
   }, []);
@@ -98,7 +98,7 @@ export function BrowsersSettings() {
                 )}
               </div>
               {state.next && guide !== browser.id && <p className="mt-1 text-[13px] leading-5 text-ink-400">{state.next}</p>}
-              {said?.id === browser.id && <p role="status" className={`mt-2 text-[13px] leading-5 ${said.bad ? 'text-danger' : 'text-accent-cool'}`}>{said.text}</p>}
+              {said?.id === browser.id && <p role={said.bad ? 'alert' : 'status'} className={`mt-2 text-[13px] leading-5 ${said.bad ? 'text-danger' : 'text-accent-cool'}`}>{said.text}</p>}
               {guide === browser.id && <Guide browser={browser} view={view} done={browser.connected} onOpen={() => void send(browser.id, { do: 'openExtensions', browser: browser.id })} onFolder={() => void send(browser.id, { do: 'showFolder' })} onClose={() => setGuide(null)} />}
             </li>
           );
@@ -121,7 +121,7 @@ export function BrowsersSettings() {
               <li>In the Developer tab, turn on <strong>Allow JavaScript from Apple Events</strong>.</li>
               <li>Turn it on here, then press the test button. macOS asks once whether Codoptic may control Safari.</li>
             </ol>
-            <p className="text-ink-400">Works only in windows it opened. Some sites ignore its clicks in Safari. Chrome works better.</p>
+            <p className="text-ink-400">Works only in windows it opened. Chrome works better than Safari.</p>
           </div>
         </Dialog>
       )}
@@ -157,7 +157,7 @@ function Guide({ browser, view, done, onOpen, onFolder, onClose }: { browser: Br
           <p className="text-ink-400">Using another copy? <a href="/api/browsers/extension" download className="inline-flex items-center gap-1 text-accent underline underline-offset-2"><Download size={14} aria-hidden />Download it as a zip</a>. The folder above updates itself; a download does not.</p>
         </Step>
         <Step n={3} title="Wait for the green dot" picture="popup" alt="The Codoptic button's menu in the toolbar, saying it is connected">
-          <p>This page notices within a few seconds. Pin the Codoptic button in the toolbar so you can pause the agent at any time.</p>
+          <p>Pin the Codoptic button in the toolbar so you can pause the agent at any time.</p>
           <p role="status" className="flex items-center gap-2 text-ink-300"><span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-warn motion-reduce:animate-none" />Waiting for {browser.name}…</p>
         </Step>
       </ol>

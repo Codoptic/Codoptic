@@ -10,7 +10,8 @@ import { parseMcpConfig, type McpServerSpec } from './configFile';
  * Claude-format plugins, read as data (plugins study section 5). A plugin is a folder with skills, commands, agents, hooks and MCP
  * servers. Codoptic reads only three places: the person's ~/.codoptic/plugins (next to their mcp.json), and a project's
  * .claude/plugins and .codoptic/plugins. Nothing in it is used until the person approved this folder's exact files: a changed file
- * asks again. A folder that cannot be read whole (a symlink, too many files or bytes) is refused, as its digest would not cover it.
+ * asks again. What is read, hashed and approved is what Codoptic uses (PARTS). A plugin that starts a program of its own is read
+ * whole, since that program can load any file beside it. A part that cannot be read (a symlink, too many files or bytes) refuses it.
  */
 
 const MAX_FILES = 2_000;
@@ -42,7 +43,10 @@ interface PluginRead {
   incomplete: boolean;
 }
 
-async function readFolder(dir: string): Promise<{ files: Map<string, Buffer>; problems: string[] }> {
+/** Everything Codoptic takes from a plugin. The rest of the folder (docs, tests, a whole repository) is never used. */
+const PARTS = new Set(['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks']);
+
+async function readFolder(dir: string, only?: ReadonlySet<string>): Promise<{ files: Map<string, Buffer>; problems: string[] }> {
   const files = new Map<string, Buffer>();
   const problems: string[] = [];
   let bytes = 0;
@@ -55,6 +59,7 @@ async function readFolder(dir: string): Promise<{ files: Map<string, Buffer>; pr
     }
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (stopped) return;
+      if (!rel && only && !only.has(entry.name)) continue;
       const relPath = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) {
         problems.push(`${relPath} is a symlink, which is refused`);
@@ -114,7 +119,12 @@ function jsonOf(text: string | undefined): { ok: true; value: unknown } | { ok: 
 }
 
 async function readPlugin(dir: string, folder: string, source: 'user' | 'project', root: string): Promise<PluginRead> {
-  const { files, problems } = await readFolder(dir);
+  const parts = await readPluginFiles(dir, folder, source, root, PARTS);
+  return parts.servers.some((server) => 'command' in server) || parts.report.problems.some((problem) => problem.startsWith('MCP servers:')) ? readPluginFiles(dir, folder, source, root) : parts;
+}
+
+async function readPluginFiles(dir: string, folder: string, source: 'user' | 'project', root: string, only?: ReadonlySet<string>): Promise<PluginRead> {
+  const { files, problems } = await readFolder(dir, only);
   const incomplete = problems.length > 0;
   const textOf = (rel: string) => files.get(rel)?.toString('utf8');
   const digest = digestOf(files);

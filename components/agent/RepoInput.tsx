@@ -162,6 +162,8 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ rootPath: path, parent }),
+          // A server that never answers must not leave the list on "Loading…".
+          signal: AbortSignal.timeout(10_000),
         });
         const data = await res.json();
         if (!res.ok) {
@@ -177,7 +179,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             : [];
         setEntries(next);
       } catch (err) {
-        setBrowseError(err instanceof Error ? err.message : String(err));
+        setBrowseError(err instanceof DOMException && err.name === 'TimeoutError' ? 'Codoptic did not answer. Try again.' : err instanceof Error ? err.message : String(err));
         setEntries([]);
       } finally {
         setLoadingEntries(false);

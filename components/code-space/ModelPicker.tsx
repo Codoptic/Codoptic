@@ -51,7 +51,7 @@ export function ModelPicker({ locked, onMore }: { locked: boolean; onMore: () =>
       trigger={(props) => (
         <button {...props} type="button" aria-label={`Model: ${shortModelName(now)}. Change`} className="ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 aria-expanded:bg-ink-800">
           <Cpu size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent" />
-          <span className="max-w-[11rem] truncate max-[559px]:hidden">{shortModelName(now)}</span>
+          <span className="max-w-[11rem] truncate ui-fit-roomy">{shortModelName(now)}</span>
           <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500" />
         </button>
       )}

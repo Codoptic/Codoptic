@@ -272,12 +272,12 @@ describe('ntfy server', () => {
 
   it('asks the health endpoint with GET and never posts a message', async () => {
     const fetchImpl = vi.fn(async (_url: string, _init: unknown) => new Response(JSON.stringify({ healthy: true }), { status: 200 }));
-    const result = await checkNtfy(ntfyDeps(settingsWith({ enabled: true, topic: 'private-topic-123' }), fetchImpl));
+    const result = await checkNtfy(ntfyDeps(settingsWith({ enabled: true, topic: 'private-topic-1234567890-abcdef' }), fetchImpl));
     expect(result.status).toBe('ok');
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, { redirect: string }];
     expect(url).toMatch(/\/v1\/health$/);
     expect(init.redirect).toBe('error');
-    expect(JSON.stringify(result)).not.toContain('private-topic-123');
+    expect(JSON.stringify(result)).not.toContain('private-topic-1234567890-abcdef');
   });
 
   it('fails a server that answers with an error status or cannot be reached', async () => {

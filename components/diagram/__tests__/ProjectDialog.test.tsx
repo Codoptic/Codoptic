@@ -12,6 +12,14 @@ vi.mock('../../../lib/cache/draftCache', () => ({
   saveGenerationRun: vi.fn(async () => undefined),
 }));
 
+// No IndexedDB in this environment: keeping the current diagram is stubbed to succeed, and one test makes it fail.
+vi.mock('../../../lib/state/projectSnapshot', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/state/projectSnapshot')>()),
+  keepCurrent: vi.fn(async () => true),
+}));
+
+import { keepCurrent } from '../../../lib/state/projectSnapshot';
+import { useDiagramStore } from '../../../lib/state/store';
 import { ProjectDialog } from '../ProjectDialog';
 import { VersionsDialog } from '../VersionsDialog';
 import { ProjectToolbar } from '../ProjectToolbar';
@@ -127,6 +135,23 @@ describe('ProjectDialog', () => {
     });
     await settle();
     expect(container.querySelector('[role="region"]')?.textContent).toContain('Unknown edge source "A"');
+  });
+
+  it('does not replace the diagram on screen when it cannot be kept first', async () => {
+    vi.mocked(keepCurrent).mockResolvedValueOnce(false);
+    useDiagramStore.setState({ dslText: 'Keep me' });
+    await mount(
+      <ProjectDialog open onClose={() => undefined} projectName="Shop" onProjectNameChange={() => undefined} onStatus={() => undefined} />,
+    );
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['Other\n'], 'other.txt', { type: 'text/plain' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(useDiagramStore.getState().dslText).toBe('Keep me');
+    expect(container.textContent).toContain('could not be kept first');
   });
 
   it('shows a Mermaid line that was left out, with its line number', async () => {

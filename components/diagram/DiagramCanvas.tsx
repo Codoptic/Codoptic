@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { useStore } from 'zustand';
+import { useShortcutLabel } from './useShortcutLabel';
 import { Undo2, Redo2, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { FIT_PAD, MAX_SCALE, MIN_SCALE, fitViewport, keepCentre, unionBox, zoomAbout, type Box } from './canvasView';
@@ -71,6 +72,8 @@ function remainingMs(deadlineMs: number): number {
 }
 
 export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCanvas(_, ref) {
+  const undoKey = useShortcutLabel('Ctrl+Z');
+  const redoKey = useShortcutLabel('Ctrl+Shift+Z');
   const dsl = useDiagramStore((s) => s.dslText);
   const evidenceVisible = useDiagramStore((s) => s.evidenceVisible);
   const projectSource = useDiagramStore((s) => s.generatedProjects.find((p) => p.id === s.activeProjectId)?.source ?? null);
@@ -948,8 +951,8 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         aria-label="Canvas controls"
         className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900/95 p-1 text-ink-200 shadow-lg backdrop-blur-sm"
       >
-        <IconButton icon={Undo2} label="Undo" shortcut="Ctrl+Z" size="sm" disabled={undoCount === 0} onClick={() => stepHistory('undo')} />
-        <IconButton icon={Redo2} label="Redo" shortcut="Ctrl+Shift+Z" size="sm" disabled={redoCount === 0} onClick={() => stepHistory('redo')} />
+        <IconButton icon={Undo2} label="Undo" shortcut={undoKey} size="sm" disabled={undoCount === 0} onClick={() => stepHistory('undo')} />
+        <IconButton icon={Redo2} label="Redo" shortcut={redoKey} size="sm" disabled={redoCount === 0} onClick={() => stepHistory('redo')} />
         <span aria-hidden className="mx-0.5 h-5 w-px bg-ink-700" />
         <IconButton icon={ZoomOut} label="Zoom out" tip="Zoom out" size="sm" onClick={() => zoomTo((scale) => scale / ZOOM_STEP)} />
         <button

@@ -33,6 +33,11 @@ describe('redactSecretText', () => {
     'AIzaSyA1234567890abcdefghijklmnopqrstu',
     'gsk_abcdefghijklmnopqrstuvwxyz',
     'github_pat_abcdefghijklmnopqrstuvwxyz',
+    'sk_live_abcdefghijklmnop1234',
+    'rk_test_abcdefghijklmnop1234',
+    'npm_abcdefghijklmnopqrstuvwxyz0123456789',
+    'SG.abcdefghijklmnop.qrstuvwxyz0123456789',
+    'ya29.a0AfH6SMBabcdefghijklmnopqrstuv',
   ])('removes key shape %s', (key) => {
     resetSecretCache();
     expect(redactSecretText(`value ${key} end`, {} as never)).toBe('value [REDACTED] end');
@@ -42,6 +47,17 @@ describe('redactSecretText', () => {
     resetSecretCache();
     expect(redactSecretText('FREE_ROUTER_API_KEY=abc123def456 Authorization: Bearer abcdefghijklmnop', {} as never))
       .toBe('FREE_ROUTER_API_KEY=[REDACTED] Authorization: Bearer [REDACTED]');
+  });
+});
+
+describe('credentials inside a URL', () => {
+  it('removes the password and user, and keeps the host', () => {
+    resetSecretCache();
+    expect(redactSecretText('DATABASE_URL=postgres://app:hunter2hunter2@db.example.com/prod', {} as never)).toBe('DATABASE_URL=[REDACTED]db.example.com/prod');
+    expect(redactSecretText('git clone https://bot:ghtoken123@git.example.com/repo.git', {} as never)).toBe('git clone [REDACTED]git.example.com/repo.git');
+  });
+  it('leaves an address without a password alone', () => {
+    expect(redactSecretText('open https://example.com/a?b=c and mailto:me@example.com', {} as never)).toBe('open https://example.com/a?b=c and mailto:me@example.com');
   });
 });
 

@@ -16,6 +16,7 @@ import {
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
 import { RepoInput } from '@/components/agent/RepoInput';
+import { repoName, repoTarget } from '@/components/agent/repoTarget';
 import type { RepoSourceConfig } from '@/lib/agent/repo/repoTypes';
 import { FocusPromptBox } from '@/components/agent/FocusPromptBox';
 import { QuickModeToggle } from '@/components/agent/QuickModeToggle';
@@ -49,13 +50,15 @@ export function MultiLayerPanel() {
   const [scanInfo, setScanInfo] = useState<{ resolved: string; fileCount: number } | null>(null);
   const [repoSource, setRepoSource] = useState<RepoSourceConfig>({ sourceType: 'local', repoPath: '', authMode: 'none' });
 
+  const target = repoTarget(repoSource, rootPath);
+
   const onStart = async () => {
-    if (!rootPath) {
-      pushLog({ stage: 'init', level: 'error', message: 'Preview a repo path first' });
+    if (!target) {
+      pushLog({ stage: 'init', level: 'error', message: 'Choose a folder or a repository first' });
       return;
     }
     const sessionId = `ml-${Date.now()}`;
-    const projectName = rootPath.split('/').filter(Boolean).pop() || 'diagram';
+    const projectName = repoName(target);
     startAgent(sessionId);
     setInstructionMarkdown('');
     setMultiLayer(null);
@@ -214,8 +217,10 @@ export function MultiLayerPanel() {
                 {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored` : ''}
                 {modelFlags.length ? ` · ${modelFlags.join(' · ')}` : ''}
               </>
+            ) : target ? (
+              <span className="break-all font-mono text-ink-200">{target}</span>
             ) : (
-              'Choose a repository to begin'
+              'Choose a folder or a repository'
             )}
           </div>
           <Button
@@ -223,7 +228,7 @@ export function MultiLayerPanel() {
             filled
             icon={Layers3}
             busy={agentRunning || multiRun?.status === 'running'}
-            disabled={!scanInfo || agentRunning || multiRun?.status === 'running'}
+            disabled={!target || agentRunning || multiRun?.status === 'running'}
             onClick={onStart}
           >
             {agentRunning || multiRun?.status === 'running' ? 'Generating' : 'Generate layered diagrams'}

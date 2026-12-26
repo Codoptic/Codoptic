@@ -16,12 +16,12 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
   models: { label: 'Models and keys', hint: '', icon: KeyRound },
   search: { label: 'Search', hint: '', icon: Search },
-  browsers: { label: 'Browsers', hint: 'Let the agent work in your own browser, where you are signed in', icon: AppWindow },
-  mac: { label: 'Mac apps', hint: 'Let the agent look at and use other apps on this Mac', icon: Laptop },
-  phone: { label: 'Phone', hint: 'Follow and steer runs from your phone, wherever you are', icon: Smartphone },
+  browsers: { label: 'Browsers', hint: '', icon: AppWindow },
+  mac: { label: 'Mac apps', hint: '', icon: Laptop },
+  phone: { label: 'Phone', hint: '', icon: Smartphone },
   alerts: { label: 'Alerts', hint: '', icon: Bell },
   health: { label: 'Health', hint: '', icon: HeartPulse },
-  about: { label: 'About', hint: 'How Codoptic handles your code', icon: Info },
+  about: { label: 'About', hint: '', icon: Info },
 };
 
 /** The section named in a URL hash such as #models. Anything else opens Models. */
@@ -78,8 +78,11 @@ export function SettingsPage() {
         <button
           type="button"
           aria-expanded={menuOpen}
-          aria-controls="settings-section-menu"
+          aria-controls={menuOpen ? 'settings-section-menu' : undefined}
           onClick={() => setMenuOpen((v) => !v)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && menuOpen) setMenuOpen(false);
+          }}
           className="ui-target flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-ink-700 bg-ink-900 px-3 text-sm"
         >
           <span className="flex items-center gap-2">
@@ -104,7 +107,6 @@ export function SettingsPage() {
           <section id={section} aria-labelledby={`${section}-heading`} className="space-y-4">
             <div>
               <h2 id={`${section}-heading`} className="text-base font-medium text-ink-100">{current.label}</h2>
-              {current.hint && <p className="text-sm text-ink-400">{current.hint}</p>}
             </div>
             {section === 'models' && <ModelsSettings />}
             {section === 'search' && <SearchSettings />}

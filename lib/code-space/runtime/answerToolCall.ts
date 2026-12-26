@@ -3,7 +3,7 @@ import { allowSite } from '@/lib/browser-bridge/session';
 import { projectRootForRun } from './approvalRoots';
 import { answerMcpServerApproval, isMcpApprovalPrompt } from './mcp/approvalPrompt';
 import { applyMemoryProposal } from './memoryManager';
-import { approveForSession, claimApprovalDecision, getParkedToolCall, recordRejectionReason, releaseApprovalDecision, resolveApproval, sessionApprovalKey } from './pendingToolApproval';
+import { approveForSession, claimApprovalDecision, getParkedToolCall, isAwaitingAnswer, recordRejectionReason, releaseApprovalDecision, resolveApproval, sessionApprovalKey } from './pendingToolApproval';
 import { addAllowRule } from './permissionRules';
 import { answerWorkspaceTrust, isTrustPrompt } from './trustPrompt';
 
@@ -19,9 +19,10 @@ export interface AnswerResult {
  */
 export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer): Promise<AnswerResult> {
   const store = getCodeSpaceStore();
-  const data = await store.read();
-  const toolCall = data.toolCalls.find((item) => item.id === toolCallId);
   const parked = getParkedToolCall(toolCallId);
+  const data = await store.read();
+  // A record of another run that happens to share the id is never the one answered (audit F-14).
+  const toolCall = data.toolCalls.find((item) => item.id === toolCallId && (!parked || item.runId === parked.runId));
   // Parked calls live only in memory, so one can be answered even when the store has no record of it.
   if (!toolCall && !parked) return { status: 404, body: { error: 'Tool call not found' } };
 
@@ -33,6 +34,12 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
 
   const { decision } = answer;
   const approved = decision === 'approved';
+  // The call can stop waiting while an earlier step of this answer is awaited (a stop, a timeout). Then nothing runs, and the record stays as it was.
+  const lost = async (): Promise<AnswerResult> => {
+    releaseApprovalDecision(toolCallId);
+    if (toolCall) await store.upsert('toolCalls', toolCall);
+    return { status: 409, body: { error: 'This tool call is no longer waiting for approval.' } };
+  };
   try {
     // The trust question for a workspace's instruction files is answered here, and runs no tool (audit SK-1).
     if (isTrustPrompt(parked?.name ?? '')) {
@@ -65,6 +72,8 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
           releaseApprovalDecision(toolCallId);
           return { status: 400, body: { error: 'Always allow is not available for this action. Approve it once instead.' } };
         }
+        // The rule is saved only for a call still waiting, so a stopped call leaves no rule behind (audit F-14).
+        if (!isAwaitingAnswer(toolCallId)) return lost();
         await addAllowRule(root, parked.suggestedRule);
       }
       if (answer.scope === 'session' && parked.grant) allowSite(parked.runId, parked.grant);
@@ -84,6 +93,7 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
         });
       }
     }
+    if (!isAwaitingAnswer(toolCallId)) return lost();
     const resumed = resolveApproval(toolCallId, 'approved');
     await getEventStore().emit({ type: 'tool.approved', runId, payload: { toolCallId, resumed } });
     return { status: 200, body: { toolCallId, resumed } };

@@ -29,6 +29,7 @@ import {
   type PropList,
 } from './ast';
 import { parse } from './parser';
+import { slugify } from './slug';
 
 const KNOWN_NODE_PROPS = new Set([
   'color',
@@ -68,16 +69,6 @@ interface Ctx {
   byName: Map<string, string>; // name → id
   byId: Set<string>;
   edgeCounter: number;
-}
-
-function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/\|/g, '-')
-    .replace(/&/g, 'and')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64);
 }
 
 function ensureUniqueId(ctx: Ctx, base: string): string {

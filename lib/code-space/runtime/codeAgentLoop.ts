@@ -2304,9 +2304,9 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     '',
     'Workflow you must follow:',
     '1. Understand the task. Read relevant files with read_file and search the repo with search_text before editing.',
-    '2. For existing files, make focused edits with edit_file using exact SEARCH/REPLACE blocks. If edit_file returns a diagnostic, re-read the failing region, use a smaller SEARCH, and try a corrected edit.',
+    '2. For existing files, make focused edits with edit_file, one call for each change and all the changes you already know in the same reply. If it returns a diagnostic, read the failing region again and send a shorter old_string.',
     '3. For new files, folders, or projects from scratch, create a brief file manifest first, then use create_files for missing files and create_directory for intentionally empty directories. Batch coherent scaffold files together; do not use markdown notes as a substitute for real files.',
-    '4. Use external helpers only when they materially improve the result: research_web with queries/URLs for current docs and OSS examples, harness_context before large unfamiliar changes, and scan_code_quality for refactors, reviews, duplication, secret, or bug-hunting work.',
+    '4. Use external helpers only when they materially improve the result: web_search, fetch_url or deep_research for current docs and OSS examples, harness_context before large unfamiliar changes, and scan_code_quality for refactors, reviews, duplication, secret, or bug-hunting work.',
     FREE_ROUTER_TOOL_GUIDANCE,
     autonomy === 'suggest_only'
       ? '5. Propose source edits and file creations with edit_file/create_files only — do not run run_command, terminal tools, or run_validation_matrix; validation happens after the user accepts patches.'
@@ -2337,7 +2337,7 @@ export function buildCodeSystemPrompt(projectName: string, instructionFiles: str
     '- attempt_completion.summary MUST be at most 4 short sentences (~240 chars). One paragraph, no markdown headings, no bullet sections.',
     '- Never produce sectioned reports like "Summary of intent and actions", "Evidence inspected", "DoD status vs checklist", "Validation plan", "Next steps / Options for you", "If you want me to proceed".',
     '- Never offer the user a menu ("Option A: retry edit / Option B: repair & edit / Option C: apply manually"). If the next step needs a real human decision, surface it as a single sentence blocker — do not list options.',
-    '- Do not narrate tool internals (e.g. "the edit tool rejected the change with a syntax pre-validation error"). Either retry the edit with a smaller SEARCH or report the exact unresolved blocker.',
+    '- Do not narrate tool internals (e.g. "the edit tool rejected the change with a syntax pre-validation error"). Either retry the edit or report the exact unresolved blocker.',
     '- Lead with what changed (or that nothing matched), then validation status, then the single blocker if any. Skip preambles like "I will now…" / "Let me…".',
     '',
     // Motivation vs Logic: the previous failure mode was the agent searching once for the literal

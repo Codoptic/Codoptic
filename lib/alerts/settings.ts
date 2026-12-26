@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import { processShared } from '@/lib/processShared';
 
 /**
  * How a person wants to hear from their runs. The choices and the secrets are two files in the user's Codoptic folder;
@@ -30,6 +31,14 @@ const port = z.number().int().min(1).max(65_535);
 const host = z.string().trim().max(253).regex(/^[A-Za-z0-9.-]*$/, 'Enter a server name such as smtp.example.com.');
 const oneLine = (max: number) => z.string().trim().max(max).regex(/^[^\r\n]*$/);
 
+/**
+ * A topic is a password: anyone who can guess it reads the codes that approve a request sent to it. So a short one is refused.
+ * An empty topic is allowed (ntfy is off).
+ */
+export const MIN_TOPIC_LENGTH = 24;
+const isLongEnough = (topic: string) => topic.length === 0 || topic.length >= MIN_TOPIC_LENGTH;
+const topicTooShort = `Use at least ${MIN_TOPIC_LENGTH} letters or digits. A short topic can be guessed, and then anyone can read your approval codes.`;
+
 export const AlertSettingsSchema = z.object({
   /** Email and ntfy wait this long, so an answer given at the desk sends nothing. */
   delaySeconds: z.number().int().min(0).max(3_600).default(60),
@@ -52,7 +61,7 @@ export const AlertSettingsSchema = z.object({
     .object({
       enabled: z.boolean().default(false),
       server: z.url().max(300).refine(isSafeNtfyServer, 'Use an https address.').default('https://ntfy.sh'),
-      topic: z.string().trim().max(64).regex(/^[A-Za-z0-9_-]*$/, 'Use letters, digits, - and _ only.').default(''),
+      topic: z.string().trim().max(64).regex(/^[A-Za-z0-9_-]*$/, 'Use letters, digits, - and _ only.').refine(isLongEnough, topicTooShort).default(''),
       /** Answer from the phone, with buttons or words. */
       replies: z.boolean().default(true),
       events: EventsSchema.prefault({}),
@@ -81,9 +90,14 @@ export function alertsFolder(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'alerts');
 }
 
+/** Settings and secrets are small. A file far larger than that is not read, so a bloated one cannot exhaust memory (F-15). */
+const MAX_JSON_BYTES = 256 * 1024;
+
 async function readJson(name: string): Promise<unknown> {
   try {
-    return JSON.parse(await fs.readFile(path.join(alertsFolder(), name), 'utf8'));
+    const file = path.join(alertsFolder(), name);
+    if ((await fs.stat(file)).size > MAX_JSON_BYTES) return {};
+    return JSON.parse(await fs.readFile(file, 'utf8'));
   } catch {
     return {};
   }
@@ -93,8 +107,9 @@ export async function readAlertSettings(): Promise<AlertSettings> {
   const parsed = AlertSettingsSchema.safeParse(await readJson('settings.json'));
   const settings = parsed.success ? parsed.data : AlertSettingsSchema.parse({});
   const { ntfyTopic } = await readAlertSecrets();
-  // A file saved before the topic moved still holds it.
-  return ntfyTopic === undefined ? settings : { ...settings, ntfy: { ...settings.ntfy, topic: ntfyTopic } };
+  // A file saved before the topic moved still holds it. A short one saved before the rule is not used.
+  if (ntfyTopic === undefined) return settings;
+  return { ...settings, ntfy: { ...settings.ntfy, topic: isLongEnough(ntfyTopic) ? ntfyTopic : '' } };
 }
 
 /** 128 random bits: a topic's name is its only lock. */
@@ -105,8 +120,15 @@ export async function readAlertSecrets(): Promise<AlertSecrets> {
   return parsed.success ? parsed.data : {};
 }
 
-/** Saves the choices. A secret left undefined keeps its value; an empty one is removed. */
-export async function saveAlertSettings(next: AlertSettings, secrets: AlertSecrets = {}): Promise<void> {
+/** Saves the choices. A secret left undefined keeps its value; an empty one is removed. Saves run one after another, so two never lose each other's secret. */
+const saves = processShared('alerts.saves', () => ({ last: Promise.resolve() }));
+export function saveAlertSettings(next: AlertSettings, secrets: AlertSecrets = {}): Promise<void> {
+  const run = saves.last.then(() => writeAlertSettings(next, secrets));
+  saves.last = run.catch(() => undefined);
+  return run;
+}
+
+async function writeAlertSettings(next: AlertSettings, secrets: AlertSecrets): Promise<void> {
   const [before, stored] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
   const merged: AlertSecrets = { ...stored };
   // A stored secret belongs to the server it was typed for. It is never sent to a new one.

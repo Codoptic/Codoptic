@@ -45,7 +45,7 @@ export function buildEditEscalationDirective(ctx: CodeAgentContext): string {
     '',
     detail,
     '',
-    'After 2 failed retries on the same file: read_file the target range, replan with a smaller SEARCH, and retry edit_file.',
+    'After 2 failed retries on the same file: read_file the target range, choose a shorter old_string, and retry edit_file.',
   ].join('\n');
 }
 

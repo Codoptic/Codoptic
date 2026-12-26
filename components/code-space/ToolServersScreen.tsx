@@ -245,7 +245,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
 
   return (
     <div className="space-y-4 text-sm text-ink-100">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <p className="text-ink-400">Each row shows what a run gets from that server right now.</p>
         <IconButton icon={RefreshCw} label="Refresh" tip="Refresh the list" tone="plain" busy={loading} onClick={() => void load()} />
       </div>

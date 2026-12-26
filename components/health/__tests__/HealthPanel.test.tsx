@@ -58,3 +58,18 @@ it('shows the route error when the checks cannot run', async () => {
   await act(async () => runButton().click());
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('The health checks could not run.');
 });
+
+it('says the rows are from an earlier run when a new run fails', async () => {
+  await act(async () => runButton().click());
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'The health checks could not run.' }, { status: 500 }));
+  await act(async () => runButton().click());
+  expect(container.textContent).toContain('These results are from an earlier run.');
+  expect(container.textContent).toContain('Git was not found.');
+  expect(container.textContent).not.toContain('Every check passed');
+});
+
+it('shows the word for each result, not only its colour', async () => {
+  await act(async () => runButton().click());
+  expect(container.textContent).toContain('Passed');
+  expect(container.textContent).toContain('Failed');
+});

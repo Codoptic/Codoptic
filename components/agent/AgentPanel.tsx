@@ -17,6 +17,7 @@ import {
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
 import { RepoInput } from './RepoInput';
+import { repoName, repoTarget } from '@/components/agent/repoTarget';
 import type { RepoSourceConfig } from '@/lib/agent/repo/repoTypes';
 import { DiagramTypePicker } from './DiagramTypePicker';
 import { FocusPromptBox } from './FocusPromptBox';
@@ -54,13 +55,15 @@ export function AgentPanel() {
   const [scan, setScan] = useState<ScanResult | null>(null);
   const [repoSource, setRepoSource] = useState<RepoSourceConfig>({ sourceType: 'local', repoPath: '', authMode: 'none' });
 
+  const target = repoTarget(repoSource, rootPath);
+
   const onStart = async () => {
-    if (!rootPath) {
-      pushLog({ stage: 'init', level: 'error', message: 'Choose a repo path first' });
+    if (!target) {
+      pushLog({ stage: 'init', level: 'error', message: 'Choose a folder or a repository first' });
       return;
     }
     const sessionId = `s-${Date.now()}`;
-    const projectName = rootPath.split('/').filter(Boolean).pop() || 'diagram';
+    const projectName = repoName(target);
     startAgent(sessionId);
     setInstructionMarkdown('');
     let sawResult = false;
@@ -210,8 +213,10 @@ export function AgentPanel() {
                 {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored` : ''}
                 {modelFlags.length ? ` · ${modelFlags.join(' · ')}` : ''}
               </>
+            ) : target ? (
+              <span className="break-all font-mono text-ink-200">{target}</span>
             ) : (
-              'Choose a repository to begin'
+              'Choose a folder or a repository'
             )}
           </div>
           <Button
@@ -219,7 +224,7 @@ export function AgentPanel() {
             filled
             icon={Sparkles}
             busy={agentRunning || singleRun?.status === 'running'}
-            disabled={!scan || agentRunning || singleRun?.status === 'running'}
+            disabled={!target || agentRunning || singleRun?.status === 'running'}
             onClick={onStart}
           >
             {agentRunning || singleRun?.status === 'running' ? 'Generating' : 'Generate diagram'}

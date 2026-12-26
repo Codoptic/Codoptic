@@ -124,6 +124,8 @@ export async function duckDuckGoSearch(query: string, opts: DdgOptions = {}): Pr
       if ((err as { name?: string }).name === 'AbortError') throw err;
       throw new DuckDuckGoError('network', 'DuckDuckGo could not be reached.');
     }
+    // 202 comes with its "prove you are a person" page. That is a no, and is left at that.
+    if (res.status === 202) throw new DuckDuckGoError('challenge', 'DuckDuckGo wants proof that a person is searching, so it cannot be used right now. Your own keys and FreeRouter still work.', 202);
     if (res.status !== 200) throw new DuckDuckGoError('http', `DuckDuckGo answered HTTP ${res.status}.`, res.status);
     const results = parseDuckDuckGoHtml(await res.text());
     cache.set(key, { at: now(), results });

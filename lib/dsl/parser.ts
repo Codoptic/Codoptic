@@ -153,7 +153,7 @@ class Parser {
     const first = this.peek();
     if (first.kind !== 'IDENT') {
       throw new ParseError({
-        message: `Expected identifier, got "${first.value || first.kind}"`,
+        message: `Expected a name here, got "${first.value || describeToken(first.kind)}"`,
         line: first.line,
         column: first.col,
         length: first.length,
@@ -443,7 +443,7 @@ class Parser {
       if (this.peek().kind !== 'IDENT') {
         const t = this.peek();
         this.diagnostics.push({
-          message: `Expected property name, got "${t.value || t.kind}"`,
+          message: `Expected a property name here, got "${t.value || describeToken(t.kind)}"`,
           line: t.line,
           column: t.col,
           length: t.length,
@@ -517,9 +517,21 @@ function parseValue(raw: string): PropValue {
   return s;
 }
 
+/** The words for a token with no text of its own, so a message never shows an internal name such as RBRACKET. */
+function describeToken(kind: string): string {
+  const words: Record<string, string> = {
+    LBRACKET: '[', RBRACKET: ']', LBRACE: '{', RBRACE: '}', COMMA: ',', COLON: ':', NEWLINE: 'end of line', EOF: 'end of file',
+  };
+  return words[kind] ?? 'a symbol';
+}
+
 export function parse(source: string): { program: Program; diagnostics: Diagnostic[] } {
   const tokens = lex(source);
   const parser = new Parser(tokens, sourceLines(source));
   const program = parser.parse();
+  for (const t of tokens) {
+    if (t.unclosedQuote)
+      parser.diagnostics.push({ message: `Unclosed quote on line ${t.line}: the name runs to the end of the line`, line: t.line, column: t.col, length: t.length, severity: 'warning' });
+  }
   return { program, diagnostics: parser.diagnostics };
 }

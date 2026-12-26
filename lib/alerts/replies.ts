@@ -136,6 +136,17 @@ export function peekReplyCode(code: string, now = Date.now()): ReplyTarget | nul
   return open.get(code) ?? null;
 }
 
+/**
+ * Whether a reply sent at `sentAt` (ms) predates the code, so it cannot be an answer to it: a replayed word, or one meant for
+ * an earlier request. A reply can only answer a request the person had already been shown.
+ */
+/** ntfy's clock and this Mac's are not the same clock. */
+const CLOCK_SLACK_MS = 60_000;
+
+export function sentBeforeOpened(target: ReplyTarget, sentAt: number): boolean {
+  return sentAt < target.expiresAt - REPLY_CODE_MS - CLOCK_SLACK_MS;
+}
+
 /** Uses the code up and returns what it was for. A second reply finds nothing. */
 export function takeReplyCode(code: string, now = Date.now()): ReplyTarget | null {
   dropExpired(now);

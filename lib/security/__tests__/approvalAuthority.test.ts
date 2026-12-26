@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { proxy } from '../../../proxy';
-import { APPROVAL_COOKIE, checkApprovalAuthority, getApprovalNonce, requiresApprovalAuthority } from '../approvalAuthority';
+import { APPROVAL_COOKIE, checkApprovalAuthority, getApprovalNonce, requiresApprovalAuthority, requiresApprovalNonce } from '../approvalAuthority';
 import { NextRequest } from 'next/server';
 
 const PINNED = 'pinned-test-token';
@@ -106,9 +106,37 @@ describe('proxy and the approval routes (audit API-H1)', () => {
     expect(res.headers.get('x-middleware-next')).toBe('1');
   });
 
-  it('does not change other routes: the API token alone still works for a run cancel', async () => {
-    const res = await proxy(request(CANCEL, { authorization: `Bearer ${PINNED}` }));
+  it('refuses a write to a route nobody listed, and lets another agent start, steer and stop a run (audit F-08)', async () => {
+    const UNLISTED = 'http://localhost:3000/api/code-space/a-route-added-later';
+    const refused = await proxy(request(UNLISTED, { authorization: `Bearer ${PINNED}`, 'sec-fetch-site': 'same-origin' }));
+    expect(refused.status).toBe(403);
+    for (const url of [CANCEL, 'http://localhost:3000/api/code-space/runs/start', 'http://localhost:3000/api/code-space/runs/r1/steer', 'http://localhost:3000/api/code-space/agent']) {
+      expect((await proxy(request(url, { authorization: `Bearer ${PINNED}` }))).headers.get('x-middleware-next'), url).toBe('1');
+    }
+    const allowed = await proxy(request(UNLISTED, { authorization: `Bearer ${PINNED}`, cookie: `${APPROVAL_COOKIE}=${getApprovalNonce()}`, 'sec-fetch-site': 'same-origin' }));
+    expect(allowed.headers.get('x-middleware-next')).toBe('1');
+  });
+
+  it('lets a read through with the API token alone', async () => {
+    const res = await proxy(request('http://localhost:3000/api/code-space/runs/active', { authorization: `Bearer ${PINNED}` }, 'GET'));
     expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
+
+  it('asks for the nonce on every write and on the listed routes, and never on a plain read', () => {
+    expect(requiresApprovalNonce('POST', '/api/code-space/runs/r1/rewind')).toBe(true);
+    expect(requiresApprovalNonce('POST', '/api/code-space/runs/start/../../access')).toBe(true);
+    expect(requiresApprovalNonce('delete', '/api/code-space/reviews/r1')).toBe(true);
+    expect(requiresApprovalNonce('GET', '/api/code-space/projects/p1/tree')).toBe(false);
+    expect(requiresApprovalNonce('GET', '/api/code-space/tool-calls/call-1/approve')).toBe(true);
+  });
+
+  it.each([
+    ['PATCH', 'http://localhost:3000/api/code-space/projects/p1'],
+    ['DELETE', 'http://localhost:3000/api/code-space/reviews/r1'],
+    ['POST', 'http://localhost:3000/api/code-space/patches/p1/apply'],
+  ])('refuses a %s to %s with the token alone', async (method, url) => {
+    const res = await proxy(request(url, { authorization: `Bearer ${PINNED}`, 'sec-fetch-site': 'same-origin' }, method));
+    expect(res.status).toBe(403);
   });
 
   it('gives a page load both cookies, and only to a same-origin document request', async () => {

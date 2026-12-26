@@ -57,6 +57,12 @@ const KEY_SHAPES: RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
+  /\bnpm_[A-Za-z0-9]{30,}\b/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g,
+  /\bya29\.[0-9A-Za-z_-]{20,}\b/g,
+  // A password in a URL, such as postgres://user:pass@host. The scheme and user go with it; the host stays readable.
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/'"`]+:[^\s@/'"`]+@/gi,
 ];
 
 const ASSIGNMENT = /\b([A-Za-z0-9]+_pass|[A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|authorization|cookie|private[_-]?key)[A-Za-z0-9_]*)(\s*[=:]\s*)("?)(?!(?:Bearer|Basic)\s)[^\s"',;`*]+\3/gi;

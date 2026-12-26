@@ -4,7 +4,8 @@ import { fixRefusal, fixTarget } from '@/lib/state/fixResult';
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
-import { AlertTriangle, Layers, RotateCw, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Layers, Wand2, X } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import { compile } from '@/lib/dsl/compiler';
 import { splitDiagramIntoLayers } from '@/lib/agent/planning/splitLayer';
@@ -166,7 +167,12 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
       const subLayers = splitDiagramIntoLayers(diagram, baseName);
       if (subLayers.length === 0) return;
 
-      addSubLayers(subLayers);
+      try {
+        addSubLayers(subLayers);
+      } catch (err) {
+        setFixError(`The diagram could not be split. ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
 
       // Remove the original (error-bearing) layer so it doesn't persist in the
       // tab bar. Only applies to named layers — the overview is never removed.
@@ -201,7 +207,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
           <div className="text-[13px] font-semibold text-danger">{title}</div>
 
           {/* Full error messages — no truncation */}
-          <div className="mt-1 space-y-0.5">
+          <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
             {errors.map((e, i) => (
               <div key={i} className="break-words font-mono text-[13px] text-ink-400">
                 {e}
@@ -245,52 +251,21 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
         <div className="flex flex-shrink-0 items-center gap-2">
           {/* Split Layer — only shown for complexity / ELK errors, not plain syntax errors */}
           {showSplitLayer && (
-            <button
-              type="button"
+            <Button
+              tone="warn"
+              icon={Layers}
+              busy={splitting}
               onClick={onSplitLayer}
-              disabled={splitting || fixing || !diagram}
-              className="flex items-center gap-1.5 rounded-md border border-warn/50 bg-warn/20 px-2.5 py-1.5 text-[13px] text-warn transition-colors hover:bg-warn/30 disabled:opacity-50"
+              disabled={fixing || !diagram}
               title="Split this diagram into smaller sub-layers within the complexity limit"
             >
-              {splitting ? (
-                <>
-                  <RotateCw size={11} className="animate-spin" />
-                  Splitting…
-                </>
-              ) : (
-                <>
-                  <Layers size={11} />
-                  Split Layer
-                </>
-              )}
-            </button>
+              {splitting ? 'Splitting…' : 'Split Layer'}
+            </Button>
           )}
-          <button
-            type="button"
-            onClick={onAiFix}
-            disabled={fixing || splitting || !dsl.trim()}
-            className="flex items-center gap-1.5 rounded-md border border-accent/50 bg-accent/20 px-2.5 py-1.5 text-[13px] text-accent transition-colors hover:bg-accent/30 disabled:opacity-50"
-          >
-            {fixing ? (
-              <>
-                <RotateCw size={11} className="animate-spin" />
-                Fixing…
-              </>
-            ) : (
-              <>
-                <Wand2 size={11} />
-                AI Fix
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onDismiss}
-            disabled={fixing || splitting}
-            className="rounded-md border border-ink-700 bg-ink-800 p-1.5 text-ink-400 transition-colors hover:bg-ink-700 disabled:opacity-40"
-          >
-            <X size={11} />
-          </button>
+          <Button tone="go" filled icon={Wand2} busy={fixing} onClick={onAiFix} disabled={splitting || !dsl.trim()}>
+            {fixing ? 'Fixing…' : 'AI Fix'}
+          </Button>
+          <IconButton icon={X} label="Dismiss error" tone="plain" size="sm" onClick={onDismiss} disabled={fixing || splitting} />
         </div>
       </div>
     </div>

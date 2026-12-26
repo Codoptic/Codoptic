@@ -206,9 +206,13 @@ export function DiagramWorkspace({ canvasRef }: { canvasRef: RefObject<DiagramCa
     if (!svg) throw new Error('The diagram is not ready yet.');
     await copyPngToClipboard(svg, { scale: 2, includeBackground: true });
   }, [canvasRef]);
+  // Kept so a pending fit is cancelled when the workspace leaves the page.
+  const fitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (fitTimer.current) clearTimeout(fitTimer.current); }, []);
   const onResetLayout = useCallback(() => {
     clearOverrides();
-    setTimeout(() => canvasRef.current?.fitView(), 50);
+    if (fitTimer.current) clearTimeout(fitTimer.current);
+    fitTimer.current = setTimeout(() => canvasRef.current?.fitView(), 50);
   }, [clearOverrides, canvasRef]);
   const onCheckAgainstCode = () => {
     setCheckOpen(true);
