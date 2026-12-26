@@ -1359,8 +1359,9 @@ export class CodeAgentLoop {
       firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
       reasoningChars,
       textChars: finalTurn.text.length,
-      provider: answered?.provider ?? opts.session.id,
-      model: answered?.servedBy ?? answered?.model ?? opts.session.model,
+      // A reply stopped for talking has no record of who wrote it: the model that answered last is the best answer.
+      provider: answered?.provider ?? (this.talkedTooLong ? this.lastTurnStats?.provider : undefined) ?? opts.session.id,
+      model: answered?.servedBy ?? answered?.model ?? (this.talkedTooLong ? this.lastTurnStats?.model : undefined) ?? opts.session.model,
     };
     if (!ctx.isSubagent && !ctx.longWrite) {
       // A provider that does not stream deltas still gets its text shown once.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FreeRouterProvider, FREE_ROUTER_STEADY_MODEL, resetDirectRoute } from '../freerouter';
-import { resetKeyPools } from '../keyPool';
+import { getKeyPool, resetKeyPools } from '../keyPool';
 import type { ChatWithToolsStreamEvent } from '../types';
 
 // Measured 26 Dec 2026: Nemotron began its reply in about 1 s at NVIDIA and in 4 to 7 s through the gateway.
@@ -50,6 +50,23 @@ describe('NVIDIA models are asked at NVIDIA first', () => {
     expect((await ask(FREE_ROUTER_STEADY_MODEL, provider)).text).toBe('from the gateway');
     calls.length = 0;
     expect(await ask(FREE_ROUTER_STEADY_MODEL, provider)).toEqual({ text: 'from the gateway', hosts: ['gateway'] });
+  });
+
+  it('does not take busy keys for an outage: the next request goes to NVIDIA again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      nvidia = () => says('from nvidia');
+      const pool = getKeyPool('nvidia');
+      const held = await Promise.all(Array.from({ length: pool.maxConcurrencyPerKey }, () => pool.acquire()));
+      const provider = new FreeRouterProvider({ apiKey: '' });
+      const busy = ask(FREE_ROUTER_STEADY_MODEL, provider);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect((await busy).text).toBe('from the gateway');
+      held.forEach((lease) => lease.release());
+      expect((await ask(FREE_ROUTER_STEADY_MODEL, provider)).text).toBe('from nvidia');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sends every other model to the gateway, and all of them when turned off', async () => {

@@ -1,7 +1,7 @@
 import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 import { NvidiaProvider } from './nvidia';
-import { codopticEnv, collectPoolKeys, POOL_PREFIXES } from './keyPool';
+import { codopticEnv, collectPoolKeys, KeyPoolExhaustedError, POOL_PREFIXES } from './keyPool';
 import { processShared } from '@/lib/processShared';
 import { hasPictures, picturesAsText } from './picturesAsText';
 
@@ -110,6 +110,13 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
     return this.nvidia && id && (directRest.get(id) ?? 0) <= Date.now() ? id : undefined;
   }
 
+  /** Rests the direct route after a failure. Keys that are only busy (many writers at once) say nothing about NVIDIA, so then it is not rested. */
+  private restDirect(id: string, err: unknown): boolean {
+    if (err instanceof KeyPoolExhaustedError && err.status === 429) return false;
+    directRest.set(id, Date.now() + DIRECT_REST_MS);
+    return true;
+  }
+
   protected override async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
     const id = this.directIdOf(params.model);
     if (id) {
@@ -119,8 +126,7 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
       } catch (err) {
         // Text already shown cannot be taken back, and a stopped run stays stopped.
         if (params.signal?.aborted || (err as { emitted?: boolean }).emitted) throw err;
-        directRest.set(id, Date.now() + DIRECT_REST_MS);
-        yield { type: 'status', message: `NVIDIA did not answer for ${id}; asking through FreeRouter.` };
+        yield { type: 'status', message: this.restDirect(id, err) ? `NVIDIA did not answer for ${id}; asking through FreeRouter.` : `NVIDIA's keys are busy; asking for ${id} through FreeRouter this once.` };
       }
     }
     yield* super.streamOnce(params, lastRung);
@@ -133,7 +139,7 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
         return await this.nvidia!.completeJson({ ...body, model: id }, signal);
       } catch (err) {
         if (signal?.aborted) throw err;
-        directRest.set(id, Date.now() + DIRECT_REST_MS);
+        this.restDirect(id, err);
       }
     }
     return super.postJson(body, signal, lastRung);

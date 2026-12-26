@@ -218,6 +218,8 @@ it('runs a command meant for an invented sandbox folder in the project (re-bench
   const command = (value: string) => rebaseToolPaths({ command: value }, '/Users/me/my app').command;
   expect(command('cd /workspace && npm test')).toBe("cd '/Users/me/my app' && npm test");
   expect(command('cd "/testbed/client" && npm test')).toBe("cd '/Users/me/my app/client' && npm test");
+  expect(command('cd "/workspace/my-app/client" && ls')).toBe("cd '/Users/me/my app/my-app/client' && ls");
+  expect(rebaseToolPaths({ command: 'cd /workspace/demo/api && ls' }, '/Users/me/demo').command).toBe("cd '/Users/me/demo/api' && ls");
   expect(command('cd /tmp && ls')).toBe('cd /tmp && ls');
   expect(command('echo /workspace')).toBe('echo /workspace');
 });

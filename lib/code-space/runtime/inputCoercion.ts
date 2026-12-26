@@ -296,7 +296,12 @@ export function rebasePath(value: string, root: string): string {
 function rebaseCommand(command: string, root: string): string {
   return command.replace(/^(\s*cd\s+)(["']?)(\/[^\s"';&|]+)\2(?=\s*(?:&&|;|$))/, (whole, cd: string, _quote: string, dir: string) => {
     if (!INVENTED_ROOT.test(dir) || existsSync(dir)) return whole;
-    const target = `${root.replace(/\/+$/, '')}${dir.replace(INVENTED_ROOT, '')}`;
+    const base = root.replace(/\/+$/, '');
+    let rest = dir.replace(INVENTED_ROOT, '');
+    // "/workspace/<project>" is the project itself, unless it really holds a folder of its own name.
+    const own = `/${base.split('/').pop()}`;
+    if ((rest === own || rest.startsWith(`${own}/`)) && !existsSync(base + own)) rest = rest.slice(own.length);
+    const target = `${base}${rest}`;
     return `${cd}'${target.replace(/'/g, `'\\''`)}'`;
   });
 }

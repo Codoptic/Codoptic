@@ -2,7 +2,7 @@
 
 _Written: 26 December 2026. Replaces the 25 December handoff (in git history). Focus: general continuation._
 
-**Start here:** browser control (the person's own Chrome, Safari), Mac apps and approval by email are all proven live with the user. What is left is speed: see section 4, and rerun `fretboard-guards` when DeepSeek answers.
+**Start here:** every feature the user asked for is built and proven live. The work left is speed and long runs: see the newest entries of `.goal-loop/production-journal.jsonl`, then section 6.
 
 ## 1. Goal & Scope
 - Bring Codoptic to commercial quality, measured against Claude Code and Codex CLI, and let its agent use real browsers and Mac apps. No built-in browser.
@@ -46,9 +46,11 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 - Unverified: a proof check left open after two send-backs ending in `needs review`; a run longer than two hours since these changes.
 - `npm audit`: two findings, both DOMPurify inside monaco-editor. `npm audit fix` ran and changes nothing (the version is pinned there). The flaw needs `SAFE_FOR_TEMPLATES`, which is not used.
 - Free models raced on 26 December: most ran out of quota or timed out, so the order stays DeepSeek, then Nemotron with thinking off.
+- Nemotron is asked at NVIDIA first, with FreeRouter behind it (user's choice; `lib/agent/providers/freerouter.ts`, off with `FREE_ROUTER_NVIDIA_DIRECT=off`). NVIDIA started a reply in about 1 s, FreeRouter in 4 s; FreeRouter `a9aa992` (live) brought that to 1.8 s.
+- A bench server restarted on the same state folder carries on the runs it was killed in, and they count towards the four-run limit. Use a new `CODOPTIC_STATE_DIR`, or stop them first.
 - `sweep.mjs` in `~/Downloads/codoptic-agent-bench/tools` checks every page at five sizes, now also for controls cut off by their own box.
-- Code Space's file tree hides `test/` and `package.json` (an earlier request); ask whether that is still wanted.
-- Small, not done: fall back to the next model on repeated empty replies, retry jitter, removal of the registry-only tools `apply_patch`, `propose_patch` and `risk_assessment`.
+- Code Space's file tree lists everything except made folders such as `node_modules`, `.git` and `dist` (user's choice, 26 December).
+- Decided against, on evidence: a model switch for empty replies (7 of 7,946 replies in the kept traces, nearly all cut off at the length limit), and key combinations in `user_browser` (a shortcut such as Cmd+Enter sends things, and changing the extension means every browser has to reload it).
 - A `git add` with one bad path stages nothing. Next.js compiles `instrumentation.ts` apart from the routes: use `processShared` for state both need.
 - Chrome cannot start the helper from a folder macOS protects (Downloads, Documents, Desktop), so a state folder there never connects. The default `~/.codoptic` is fine.
 - Changing `main.swift` changes the app's identity, and macOS then asks for both permissions again: collect fixes and rebuild once.
