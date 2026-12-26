@@ -1,5 +1,7 @@
 'use client';
 
+import { shortcutText } from '@/lib/util/shortcut';
+
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { placeBeside, type Place, type Side } from './floating';
@@ -71,7 +73,7 @@ export function Tooltip({ text, shortcut, side = 'top', children, className = ''
             className="pointer-events-none fixed z-[90] flex max-w-[min(280px,calc(100vw-16px))] items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-2 py-1 text-[13px] leading-[18px] text-ink-100 shadow-lg"
           >
             {text}
-            {shortcut && <kbd className="shrink-0 rounded border border-ink-600 px-1 font-sans text-[13px] leading-4 text-ink-400">{shortcut}</kbd>}
+            {shortcut && <kbd className="shrink-0 rounded border border-ink-600 px-1 font-sans text-[13px] leading-4 text-ink-400">{shortcutText(shortcut)}</kbd>}
           </span>,
           document.body,
         )}

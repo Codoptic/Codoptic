@@ -5,6 +5,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { IconButton } from '@/components/ui';
+import codopticExample from '../../examples/codoptic-how-it-works.txt';
 import flowExample from '../../examples/flow.txt';
 import tinyExample from '../../examples/tiny-flow.txt';
 import sequenceExample from '../../examples/sequence.txt';
@@ -17,6 +18,7 @@ export interface DefaultProject {
 }
 
 export const DEFAULT_PROJECTS: DefaultProject[] = [
+  { id: 'default:how-codoptic-works', label: 'How Codoptic works', dsl: codopticExample as unknown as string },
   { id: 'default:saas', label: 'SaaS', dsl: flowExample as unknown as string },
   { id: 'default:flow', label: 'Flow', dsl: tinyExample as unknown as string },
   { id: 'default:sequence', label: 'Sequence', dsl: sequenceExample as unknown as string },

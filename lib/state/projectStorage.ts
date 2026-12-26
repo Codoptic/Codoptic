@@ -22,6 +22,17 @@ export interface MultiLayerOutput {
 export interface DiagramSource {
   root: string;
   commit: string | null;
+  /** What the agent read and concluded, shown under the trust line. Absent on diagrams made before it existed. */
+  trust?: DiagramTrust;
+}
+
+/** The agent's run, kept with the diagram: which files it read, and its one-sentence account of them. */
+export interface DiagramTrust {
+  /** Repository-relative paths, capped when stored. */
+  filesRead: string[];
+  /** The full number read, even when the list is capped. */
+  filesReadCount: number;
+  summary: string;
 }
 
 export interface StoredProject {

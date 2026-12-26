@@ -153,7 +153,7 @@ export function ModelsSettings() {
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
-            <p className={HELP}>Listed from the most to the least capable. Pick a lower one if your account lacks the top model.</p>
+            <p className={HELP}>Most capable first. Pick a lower one if the top is not on your account.</p>
           </div>
         )}
 
@@ -205,8 +205,7 @@ export function ModelsSettings() {
             </div>
             <KeyNote status={status} checkedWhen={checkedWhen} error={check && !check.ok ? check.error : undefined} ok={check?.ok === true} />
             <p className={HELP}>
-              Keys typed here stay in this browser tab&apos;s memory and go to the local Codoptic server with each run.
-              They are not saved to disk or browser storage. Keys in .env.local are read by the server and never shown here.
+              Typed keys stay in this tab&apos;s memory, not on disk or in browser storage. They go to the local server with each run. Keys in .env.local are read by the server and never shown.
             </p>
           </div>
         )}
@@ -237,6 +236,6 @@ function KeyNote({ status, checkedWhen, error, ok }: { status: ProviderStatus; c
   if (ok) return <p className="mt-1 text-[13px] text-accent-cool" role="status">Provider accepted the key · checked at {checkedWhen}</p>;
   if (error) return <p className="mt-1 break-words text-[13px] text-danger" role="status">Not ready at {checkedWhen}: {error}</p>;
   if (status === 'key-set') return <p className="mt-1 text-[13px] text-accent-cool">The key in .env.local is used.</p>;
-  if (status === 'needs-key') return <p className="mt-1 text-[13px] text-warn">There is no key in .env.local, so type one here.</p>;
+  if (status === 'needs-key') return <p className="mt-1 text-[13px] text-warn">No key in .env.local. Type one here.</p>;
   return null;
 }

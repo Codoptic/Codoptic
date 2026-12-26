@@ -239,15 +239,15 @@ export function MultiLayerPanel() {
           onDismiss={() => patchGenerationRun({ terminalState: null })}
           terminalState={multiRun?.terminalState}
           stages={[
-            { id: 'validate', label: 'Validating credentials' },
-            { id: 'scan', label: 'Scanning repository' },
-            { id: 'classify', label: 'Selecting relevant files' },
-            { id: 'context', label: 'Reading docs + import graph' },
-            { id: 'summarize', label: 'Summarizing modules' },
-            { id: 'layers', label: 'Identifying layers' },
-            { id: 'overview', label: 'Compiling overview' },
-            { id: 'sub-plans', label: 'Generating layer diagrams' },
-            ...(instructionMode ? [{ id: 'instruction', label: 'Writing Document Mode guide' }] : []),
+            { id: 'validate', label: 'Key' },
+            { id: 'scan', label: 'Scan' },
+            { id: 'classify', label: 'Pick files' },
+            { id: 'context', label: 'Read docs' },
+            { id: 'summarize', label: 'Summarise' },
+            { id: 'layers', label: 'Layers' },
+            { id: 'overview', label: 'Overview' },
+            { id: 'sub-plans', label: 'Layer diagrams' },
+            ...(instructionMode ? [{ id: 'instruction', label: 'Guide' }] : []),
           ]}
         />
       )}

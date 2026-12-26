@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Clipboard, Download, FileJson, FileCode2, FolderOpen, GitBranch, Image as ImageIcon, Save, ScanSearch, RotateCcw, X, Files } from 'lucide-react';
+import { Clipboard, Download, Eye, FileJson, FileCode2, FolderOpen, GitBranch, Image as ImageIcon, Link, Save, ScanSearch, RotateCcw, X, Files } from 'lucide-react';
 import { IconButton, Menu, type MenuItem } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { ProjectDialog } from './ProjectDialog';
 import { VersionsDialog } from './VersionsDialog';
 import { downloadProject, saveProject } from '@/lib/state/persistence';
 import { buildProjectFile } from '@/lib/state/projectSnapshot';
+import { useDiagramStore } from '@/lib/state/store';
 
 type Tone = 'info' | 'error';
 
@@ -98,6 +99,12 @@ export function ProjectToolbar({
     { id: 'more', label: 'Code, instructions and more…', hint: 'Choose formats and layers', icon: Files, separated: true, onSelect: onOpenExport },
   ];
 
+  const evidenceVisible = useDiagramStore((s) => s.evidenceVisible);
+  const setEvidenceVisible = useDiagramStore((s) => s.setEvidenceVisible);
+  const viewItems: MenuItem[] = [
+    { id: 'evidence', label: 'Show source state', hint: 'A small icon on each box: linked, moved, removed or no source', icon: Link, checked: evidenceVisible, onSelect: () => setEvidenceVisible(!evidenceVisible) },
+  ];
+
   const projectItems: MenuItem[] = [
     { id: 'projects', label: 'Open or import a project…', hint: 'Saved projects, DSL, Mermaid files', icon: FolderOpen, onSelect: () => setProjectsOpen(true) },
     { id: 'versions', label: 'Version history', hint: 'Compare or restore earlier saves', icon: GitBranch, onSelect: () => setVersionsOpen(true) },
@@ -113,6 +120,12 @@ export function ProjectToolbar({
         items={exportItems}
         width={260}
         trigger={(props) => <IconButton icon={Download} label="Export" tone="go" {...props} />}
+      />
+      <Menu
+        label="View"
+        items={viewItems}
+        width={280}
+        trigger={(props) => <IconButton icon={Eye} label="View" tone="plain" {...props} />}
       />
       <Menu
         label="Project"

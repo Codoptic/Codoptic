@@ -9,7 +9,7 @@ export function QuickModeToggle() {
   return (
     <Switch
       label="Quick mode"
-      hint={quickMode ? 'Draws from folders, imports and routes only. Faster, with less detail.' : 'Faster, with less detail: draws from folders, imports and routes without reading each file.'}
+      hint="Faster, less detail. Reads folders, imports and routes, not each file."
       checked={quickMode}
       onChange={setQuickMode}
     />

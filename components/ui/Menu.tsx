@@ -184,7 +184,7 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
                     close();
                     item.onSelect();
                   }}
-                  className={`ui-row flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left hover:bg-ink-800 focus:bg-ink-800 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${item.checked ? 'bg-accent/10' : ''}`}
+                  className={`ui-row flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left hover:bg-ink-800 focus:bg-ink-800 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${item.checked ? 'bg-accent/10' : ''}`}
                 >
                   {item.icon && <item.icon size={16} strokeWidth={1.9} aria-hidden className={`mt-0.5 shrink-0 ${TEXT[item.tone ?? 'plain']}`} />}
                   <span className="min-w-0 flex-1">

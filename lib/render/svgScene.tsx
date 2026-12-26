@@ -66,6 +66,8 @@ export interface SceneResult {
   layers: React.ReactElement[];
   /** Bounding box of the content (no padding) */
   bbox: { x: number; y: number; width: number; height: number };
+  /** Where each node is drawn, in scene units, after overrides. Overlays use it to sit beside a box. */
+  nodeBoxes: Record<string, LayoutRect>;
 }
 
 const ICON_SIZE = 14;
@@ -97,6 +99,7 @@ export function buildScene(
         />,
       ],
       bbox: { x: layout.bbox.x, y: layout.bbox.y, width: layout.bbox.width, height: layout.bbox.height },
+      nodeBoxes: {},
     };
   }
   const nodesById = new Map(diagram.nodes.map((n) => [n.id, n]));
@@ -411,5 +414,11 @@ export function buildScene(
       width: layout.bbox.width,
       height: layout.bbox.height,
     },
+    nodeBoxes: Object.fromEntries(
+      diagram.nodes.flatMap((n) => {
+        const box = rectFor(n.id);
+        return box ? [[n.id, box] as const] : [];
+      }),
+    ),
   };
 }

@@ -122,6 +122,12 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
         return;
       }
 
+      // Typing while the fix ran would be lost if the repaired text replaced it: keep the edit and ask for the fix again.
+      if (useDiagramStore.getState().dslText !== dsl) {
+        flushSync(() => setFixError('The diagram changed while AI Fix ran, so its fix was not applied. Run AI Fix again.'));
+        return;
+      }
+
       // Apply the repaired DSL regardless; surface any residual errors so the
       // user can see them in the banner rather than losing all progress.
       const diagram = compile(resultDsl);
@@ -144,7 +150,9 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
   };
 
   const onSplitLayer = () => {
-    if (!diagram || splitting || fixing) return;
+    // The text in the editor is the source, so split what is there now, not the last diagram that drew.
+    const diagram = compile(dsl);
+    if (!dsl.trim() || splitting || fixing) return;
 
     setSplitting(true);
     try {

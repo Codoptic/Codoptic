@@ -69,7 +69,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 /** For an action whose words matter: a decision, or the page's main action. Everything else is an IconButton. */
-export function Button({ icon: Icon, tone = 'plain', filled = tone === 'plain', busy = false, className = '', disabled, type = 'button', children, ref, ...rest }: ButtonProps) {
+export function Button({ icon: Icon, tone = 'plain', filled = false, busy = false, className = '', disabled, type = 'button', children, ref, ...rest }: ButtonProps) {
   return (
     <button {...rest} ref={ref} type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`ui-target ${BASE} min-h-9 gap-2 px-3.5 text-sm ${filled ? FILLED[tone] : QUIET[tone]} ${className}`}>
       {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : Icon ? <Icon size={16} strokeWidth={1.9} aria-hidden /> : null}

@@ -149,7 +149,7 @@ export function AgentPanel() {
         const instructionMarkdown = ev.instructionMarkdown ?? '';
         setInstructionMarkdown(instructionMarkdown);
         commitPromise = (async () => {
-          const source = ev.sourceRoot ? { root: ev.sourceRoot, commit: ev.sourceCommit ?? null } : undefined;
+          const source = ev.sourceRoot ? { root: ev.sourceRoot, commit: ev.sourceCommit ?? null, trust: ev.trust } : undefined;
           await commitGenerationResult({ name: projectName, dsl: ev.dsl, instructionMarkdown, source });
           setMode('editor');
           router.push('/diagram');
@@ -165,7 +165,7 @@ export function AgentPanel() {
     agentRunning ||
     Boolean(singleRun && (singleRun.status === 'running' || singleRun.terminalState));
 
-  const modelFlags = [quickMode && 'Quick Mode', maxMode && 'MAX', instructionMode && 'Document Mode'].filter(Boolean);
+  const modelFlags = [quickMode && 'Quick', maxMode && 'Max', instructionMode && 'Doc'].filter(Boolean);
   return (
     <>
       <div className="space-y-4">

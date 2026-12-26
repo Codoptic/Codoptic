@@ -232,6 +232,9 @@ interface State {
   setMode: (mode: Mode) => void;
   setTheme: (theme: ThemeMode) => void;
   setDsl: (text: string) => void;
+  /** Whether each box on the canvas shows its source state (linked, moved, removed, no source). */
+  evidenceVisible: boolean;
+  setEvidenceVisible: (visible: boolean) => void;
   setDiagram: (diagram: Diagram | null) => void;
   setLayoutResult: (result: LayoutResult | null) => void;
   setStrategy: (strategy: LayoutStrategy) => void;
@@ -326,6 +329,25 @@ export function stepHistory(direction: 'undo' | 'redo'): void {
   lastTextStepAt = 0;
 }
 
+const EVIDENCE_KEY = 'codoptic:evidence-visible';
+
+/** Shown unless the person has turned it off from the Project menu. */
+function readEvidenceVisible(): boolean {
+  try {
+    return typeof window === 'undefined' || window.localStorage.getItem(EVIDENCE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function writeEvidenceVisible(visible: boolean): void {
+  try {
+    window.localStorage.setItem(EVIDENCE_KEY, visible ? 'on' : 'off');
+  } catch {
+    // Private mode can refuse storage; the choice then lasts for this page only.
+  }
+}
+
 export const useDiagramStore = create<State>()(
   temporal(
     (set, get) => {
@@ -335,6 +357,11 @@ export const useDiagramStore = create<State>()(
       return {
       mode: 'editor',
       theme: 'dark',
+      evidenceVisible: readEvidenceVisible(),
+      setEvidenceVisible: (visible) => {
+        writeEvidenceVisible(visible);
+        set({ evidenceVisible: visible });
+      },
       dslText: '',
       diagram: null,
       layoutResult: null,

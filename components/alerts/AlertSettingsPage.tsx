@@ -163,13 +163,13 @@ export function AlertSettingsPage() {
             </Field>
             <Switch
               label="Let me answer by replying"
-              hint="Each alert has links that open a reply with the answer already written, or write your own words: an answer, an instruction, or what to do next after a run finishes. A reply can approve anything a run asks for, including risky commands, so anyone who can use your mailbox could too. Each reply works once, for one request, within 24 hours."
+              hint="Reply links answer a run in one tap, and can approve anything it asks for, including risky commands. Anyone who can use your mailbox could too, so keep it private. Each works once, within 24 hours."
               checked={draft.email.replies}
               onChange={(replies) => edit('email', { replies })}
             />
             <Switch
               label="Send from a different mailbox"
-              hint={view.serverMailbox ? `Off: alerts are sent from ${view.serverMailbox.user}, set in .env.local.` : 'No mailbox is set in .env.local, so enter one here.'}
+              hint={view.serverMailbox ? `From ${view.serverMailbox.user} (.env.local).` : 'Enter a mailbox.'}
               checked={ownServer}
               onChange={(on) => {
                 setOwnServer(on);
@@ -206,7 +206,7 @@ export function AlertSettingsPage() {
             </div>
             <Switch
               label="Let me answer from the phone"
-              hint="Buttons approve, decline, stop or pick an answer, including for risky commands. Tap a message to write your own words. Each answer works once, within 24 hours."
+              hint="Buttons approve, decline, stop or answer, including risky commands. Each works once, within 24 hours."
               checked={draft.ntfy.replies}
               onChange={(replies) => edit('ntfy', { replies })}
             />
@@ -251,7 +251,7 @@ export function AlertSettingsPage() {
                 );
               })}
             </ul>
-            <p className="mt-2 text-[13px] text-ink-400">Accepted means the server took it. If it is not in your inbox, look in spam.</p>
+            <p className="mt-2 text-[13px] text-ink-400">Accepted: the server took it. Check spam.</p>
           </section>
         )}
 

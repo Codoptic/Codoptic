@@ -47,7 +47,7 @@ it('leads from Connect through the steps, and notices the browser by itself', as
 it('says what Safari’s setting allows before turning it on', async () => {
   await act(async () => buttons('Connect')[1]!.click());
   expect(posts).toEqual([]);
-  expect(document.body.textContent).toContain('can run code in your open pages');
+  expect(document.body.textContent).toContain('can run code in your signed-in pages');
   await act(async () => buttons('Turn on')[0]!.click());
   expect(posts).toEqual([{ do: 'connect', browser: 'safari' }]);
 });

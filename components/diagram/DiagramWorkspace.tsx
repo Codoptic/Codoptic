@@ -108,7 +108,7 @@ function PanelResizer({ label, width, direction, clamp, onResize, onCommit }: { 
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onKeyDown={onKeyDown}
-      className="group relative w-2 shrink-0 cursor-col-resize touch-none focus-visible:outline-none"
+      className="group relative w-2 shrink-0 cursor-col-resize touch-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
     >
       <span aria-hidden className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-ink-700 transition-colors group-hover:bg-accent group-focus-visible:bg-accent group-focus-visible:w-0.5" />
     </div>
@@ -138,6 +138,16 @@ export function DiagramWorkspace({ canvasRef }: { canvasRef: RefObject<DiagramCa
   const [codeWidth, setCodeWidth] = useState(DEFAULT_CODE_WIDTH);
   const [detailsWidth, setDetailsWidth] = useState(DEFAULT_DETAILS_WIDTH);
   const [phonePane, setPhonePane] = useState<PhonePane>('canvas');
+  // On a phone, moving to another pane moves focus there, so a screen reader and the keyboard follow it.
+  const paneRefs = useRef<Record<PhonePane, HTMLElement | null>>({ canvas: null, code: null, details: null });
+  const paneMounted = useRef(false);
+  useEffect(() => {
+    if (!paneMounted.current) {
+      paneMounted.current = true;
+      return;
+    }
+    paneRefs.current[phonePane]?.focus({ preventScroll: true });
+  }, [phonePane]);
   const [checkOpen, setCheckOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -319,11 +329,11 @@ export function DiagramWorkspace({ canvasRef }: { canvasRef: RefObject<DiagramCa
           />
         </div>
         {/* All three stay mounted, so the canvas keeps its view and Monaco keeps its place when the pane changes. */}
-        <div className={`min-h-0 flex-1 flex-col ${phonePane === 'canvas' ? 'flex' : 'hidden'}`}>{canvasSection('flex flex-1 flex-col')}</div>
-        <aside aria-label="Code" className={`min-h-0 flex-1 flex-col bg-ink-900 ${phonePane === 'code' ? 'flex' : 'hidden'}`}>
+        <div ref={(el) => { paneRefs.current.canvas = el; }} tabIndex={-1} className={`min-h-0 flex-1 flex-col focus:outline-none ${phonePane === 'canvas' ? 'flex' : 'hidden'}`}>{canvasSection('flex flex-1 flex-col')}</div>
+        <aside ref={(el) => { paneRefs.current.code = el; }} tabIndex={-1} aria-label="Code" className={`min-h-0 flex-1 flex-col bg-ink-900 focus:outline-none ${phonePane === 'code' ? 'flex' : 'hidden'}`}>
           {codePanel()}
         </aside>
-        <aside aria-label="Details" className={`min-h-0 flex-1 flex-col bg-ink-900 ${phonePane === 'details' ? 'flex' : 'hidden'}`}>
+        <aside ref={(el) => { paneRefs.current.details = el; }} tabIndex={-1} aria-label="Details" className={`min-h-0 flex-1 flex-col bg-ink-900 focus:outline-none ${phonePane === 'details' ? 'flex' : 'hidden'}`}>
           {detailsPanel()}
         </aside>
       </div>

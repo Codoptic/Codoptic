@@ -1,6 +1,7 @@
 'use client';
 
 import { NodeSourceLink } from '@/components/diagram/NodeSourceLink';
+import { NodeSnippet } from '@/components/diagram/NodeSnippet';
 import { Field, field } from '@/components/ui';
 import { NODE_SHAPES, type IRNode } from '@/lib/ir/types';
 import { useDiagramStore } from '@/lib/state/store';
@@ -18,6 +19,7 @@ export function NodeInspector({ node }: { node: IRNode }) {
     <div className="space-y-4 p-4">
       <InspectorHeader kind="Node">{node.name}</InspectorHeader>
       <NodeSourceLink node={node} />
+      <NodeSnippet node={node} />
       <Field label="Label">
         <input key={node.id} defaultValue={node.label ?? ''} onBlur={(event) => event.target.value !== (node.label ?? '') && update('label', event.target.value)} className={field} placeholder="Uses the name" />
       </Field>

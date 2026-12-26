@@ -9,6 +9,7 @@
  */
 import type { ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import { gitContext } from '@/lib/diagram-drift/git';
+import type { DiagramTrust } from '@/lib/state/projectStorage';
 import { checkDiagramDsl, formatDiagramCheck } from '@/lib/dsl/check';
 import { dslReference } from '@/lib/dsl/reference';
 import { CodeAgentLoop, buildCodeSystemPrompt, buildCodeSeedMessage } from '@/lib/code-space/runtime/codeAgentLoop';
@@ -21,12 +22,24 @@ import { ToolBudget } from '@/lib/code-space/runtime/toolBudget';
 import { ToolExecutor, ASK_MODE_TOOL_SPECS, type CodeAgentContext, type LedgerEntry } from '@/lib/code-space/runtime/toolExecutor';
 import { createDefaultToolRegistry } from '@/lib/code-space/runtime/toolRegistry';
 
+/** Files listed in the trust line are capped; the count is still the full number read. */
+const MAX_TRUST_FILES = 50;
+const MAX_SUMMARY_CHARS = 240;
+
+/** The agent's closing words without any pasted diagram, cut to its first sentence. */
+export function oneSentence(text: string): string {
+  const prose = text.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/\s+/g, ' ').trim();
+  const end = prose.search(/[.!?](\s|$)/);
+  const first = end === -1 ? prose : prose.slice(0, end + 1);
+  return first.length > MAX_SUMMARY_CHARS ? `${first.slice(0, MAX_SUMMARY_CHARS - 1).trimEnd()}…` : first;
+}
+
 export type DiagramKind = 'architecture' | 'sequence' | 'class' | 'data-flow' | 'deployment';
 
 export type DiagramEvent =
   | { type: 'stage'; stage: string; status: 'start' | 'progress' | 'done'; message: string }
   | { type: 'log'; stage: string; level: 'info' | 'warn'; message: string }
-  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null }
+  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null; trust?: DiagramTrust }
   | { type: 'error'; stage: string; message: string }
   | { type: 'done' };
 
@@ -171,7 +184,13 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
   send({ type: 'stage', stage: 'validate-dsl', status: 'done', message: `Diagram checked: ${stats.groups} groups, ${stats.nodes} nodes, ${stats.edges} edges` });
   // The repository root and commit travel with the result, so `source` attributes can be checked for drift later.
   const sourceCommit = (await gitContext(input.root).catch(() => null))?.head ?? null;
-  send({ type: 'result', dsl, sourceRoot: input.root, sourceCommit });
+  // What the agent read, and its own account of it, so the person can see how far the diagram was checked.
+  const trust: DiagramTrust = {
+    filesRead: [...ctx.readFiles].sort().slice(0, MAX_TRUST_FILES),
+    filesReadCount: ctx.readFiles.size,
+    summary: oneSentence(summary),
+  };
+  send({ type: 'result', dsl, sourceRoot: input.root, sourceCommit, trust });
   send({ type: 'done' });
   return { dsl };
 }

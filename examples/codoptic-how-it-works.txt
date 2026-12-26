@@ -1,0 +1,44 @@
+// How Codoptic works: the main parts, grouped by layer.
+// Each node with a source points at the declaration it names, as read in this repository.
+
+Browser [color: sky, icon: monitor] {
+  Diagram Workspace [icon: layout, color: sky, source: "components/diagram/DiagramWorkspace.tsx:127", note: "the diagram page and its panels"]
+  Agent Panel [icon: bot, color: sky, source: "components/agent/AgentPanel.tsx:32", note: "starts a diagram run"]
+  Project Store [icon: database, color: sky, source: "lib/state/store.ts:351", note: "projects, undo and saved versions"]
+}
+
+Diagram Pipeline [color: teal, icon: workflow] {
+  DSL Compiler [icon: code, color: teal, source: "lib/dsl/compiler.ts:342", note: "text to a diagram"]
+  DSL Check [icon: shield, color: teal, source: "lib/dsl/check.ts:32", note: "syntax and limits"]
+  Layout [icon: layers, color: teal, source: "lib/layout/strategies.ts:62", note: "places the boxes"]
+  Renderer [icon: pencil, color: teal, source: "lib/render/svgScene.tsx:79", note: "draws the SVG"]
+  Drift Check [icon: search, color: teal, source: "lib/diagram-drift/checkDrift.ts:145", note: "diagram against code"]
+}
+
+Agent and Server [color: purple, icon: server] {
+  Analyze Route [icon: plug, color: purple, source: "app/api/agent/analyze/route.ts:60", note: "receives a run"]
+  Diagram Agent [icon: bot, color: purple, source: "lib/agent/diagram/diagramAgent.ts:114", note: "writes and checks a draft"]
+  Agent Loop [icon: cpu, color: purple, source: "lib/code-space/runtime/codeAgentLoop.ts:229", note: "plans and calls tools"]
+  Read-only Tools [icon: search, color: purple, source: "lib/code-space/runtime/tools/readTools.ts:123", note: "read_file, glob, search_text"]
+  Model Providers [icon: cloud, color: purple, source: "lib/agent/providers/index.ts:269", note: "one call to the chosen model"]
+}
+
+External [color: gray, icon: cloud] {
+  Git Repo [icon: folder, color: gray, note: "your local repository"]
+  Model API [icon: globe, color: gray, note: "receives code excerpts"]
+}
+
+Diagram Workspace > DSL Compiler: compiles
+DSL Compiler > Layout: positions
+Layout > Renderer: draws
+Diagram Workspace > Project Store: reads and writes
+Diagram Workspace > Drift Check: checks against code
+Drift Check > Git Repo: reads sources
+Agent Panel > Analyze Route: posts a run
+Analyze Route > Diagram Agent: runs
+Diagram Agent > Agent Loop: explores with
+Diagram Agent > DSL Check: checks each draft
+Agent Loop > Read-only Tools: calls
+Read-only Tools > Git Repo: reads files
+Agent Loop > Model Providers: asks
+Model Providers > Model API: sends excerpts

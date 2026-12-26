@@ -18,7 +18,7 @@ import type { FitResult } from '@/lib/local-models/fit';
 const INPUT = 'w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-sm text-ink-100';
 const LABEL = 'mb-1 block text-[13px] text-ink-300';
 const HELP = 'mt-1 text-[13px] leading-5 text-ink-400';
-const BADGE = 'shrink-0 rounded border px-1.5 py-0.5 text-[12px] leading-4';
+const BADGE = 'shrink-0 rounded border px-1.5 py-0.5 text-[13px] leading-5';
 /** Below this the agent's instructions, tools and one file do not fit together. */
 const SMALL_WINDOW = 16_000;
 
@@ -284,17 +284,16 @@ export function LocalModelSettings() {
           </div>
           <Switch
             label="Let the model think before answering"
-            hint="Slower. Turn off only for a model that supports it; some write their reasoning into the answer instead."
+            hint="Slower. Off for models that write reasoning into the answer."
             checked={provider.localThinking ?? true}
             onChange={(value) => setProvider({ localThinking: value })}
           />
           <p className={HELP}>
-            Automatic asks Ollama for 16k to 64k by this computer&apos;s memory, and reads the size from other servers. A window set
-            here is applied to Ollama; other servers set theirs when they start.
+            Automatic sizes the window from memory. Other servers set their own.
           </p>
         </div>
       </details>
-      <p className={HELP}>The server address, model name, context window, temperature and thinking switch are remembered in this browser. The API key is not.</p>
+      <p className={HELP}>Remembered in this browser, except the API key.</p>
     </div>
   );
 }
@@ -361,7 +360,14 @@ function Suggestions({ runtime, onUse }: { runtime: RuntimeId; onUse: (modelId: 
         {result && !result.ok && (
           <>
             <p className="text-[13px] text-warn" role="status">{result.error}</p>
-            {result.missing && <Command text="brew install llmfit || curl -fsSL https://llmfit.axjns.dev/install.sh | sh" />}
+            {result.missing && (
+              <>
+                <Command text="brew install llmfit" />
+                <p className={HELP}>
+                  <a className="text-accent underline-offset-2 hover:underline" href="https://llmfit.axjns.dev" target="_blank" rel="noreferrer">Vendor docs</a>
+                </p>
+              </>
+            )}
             <Button icon={RefreshCw} onClick={load}>Try again</Button>
           </>
         )}
@@ -371,7 +377,7 @@ function Suggestions({ runtime, onUse }: { runtime: RuntimeId; onUse: (modelId: 
               For {result.machine.name}{result.machine.memoryGb ? `, ${Math.round(result.machine.memoryGb)} GB memory` : ''}. Ranked by llmfit among models that call tools;
               speeds are its estimates.
             </p>
-            {result.models.length === 0 && <p className={HELP}>llmfit found no tool-calling coding model in a format this server takes.</p>}
+            {result.models.length === 0 && <p className={HELP}>No tool-calling model found for this server.</p>}
             <ul className="space-y-2">
               {result.models.map((m) => (
                 <li key={m.name} className="rounded-md border border-ink-700 bg-ink-850 p-2">

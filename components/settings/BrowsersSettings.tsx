@@ -62,7 +62,7 @@ export function BrowsersSettings() {
   return (
     <div className="max-w-3xl space-y-6">
       <p className="text-sm leading-6 text-ink-300">
-        The agent opens and reads pages in its own tab group without asking. It asks you before every click and everything it types, and it never fills in passwords or card numbers. What it reads goes to your model provider.
+        Reads pages in its own tabs. Asks before each click and each typed word, unless Full access is on. Never fills passwords or card numbers. What it reads goes to your model.
       </p>
       <ul className="divide-y divide-ink-700 border-y border-ink-700">
         {view.browsers.map((browser) => {
@@ -105,23 +105,23 @@ export function BrowsersSettings() {
         })}
       </ul>
       <p className="text-[13px] leading-5 text-ink-400">
-        To let the agent use a tab you already have open, press the Codoptic button in the browser&apos;s toolbar and choose <span className="text-ink-200">Let Codoptic use this tab</span>.
+        To use an open tab: Codoptic button in the toolbar, then <span className="text-ink-200">Let Codoptic use this tab</span>.
       </p>
       {askSafari && (
         <Dialog
           title="Let Codoptic use Safari?"
-          description="Safari has no extension for this yet, so it uses Apple's own scripting. That needs a Safari setting with a real risk."
+          description="Safari uses Apple's scripting. Needs a Safari setting, below."
           onClose={() => setAskSafari(false)}
           actions={<><Button onClick={() => setAskSafari(false)}>Cancel</Button><Button tone="go" filled busy={busy === 'safari:connect'} onClick={async () => { if (await send('safari', { do: 'connect', browser: 'safari' })) setAskSafari(false); }}>Turn on</Button></>}
         >
           <div className="space-y-3 text-sm leading-6 text-ink-200">
-            <p className="text-warn">While that setting is on, any app you have allowed to control Safari can run code in your open pages, signed in as you. Turn it off when you are not using this.</p>
+            <p className="text-warn">Any allowed app can run code in your signed-in pages while this is on. Turn it off afterwards.</p>
             <ol className="list-decimal space-y-1 pl-5">
               <li>In Safari, open Settings, then Advanced, and turn on <strong>Show features for web developers</strong>.</li>
               <li>In the Developer tab, turn on <strong>Allow JavaScript from Apple Events</strong>.</li>
               <li>Turn it on here, then press the test button. macOS asks once whether Codoptic may control Safari.</li>
             </ol>
-            <p className="text-ink-400">The agent works only in windows it opened. Some sites ignore its clicks in Safari; Chrome works better.</p>
+            <p className="text-ink-400">Works only in windows it opened. Some sites ignore its clicks in Safari. Chrome works better.</p>
           </div>
         </Dialog>
       )}

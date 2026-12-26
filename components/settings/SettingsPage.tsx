@@ -13,12 +13,12 @@ export const SETTINGS_SECTIONS = ['models', 'browsers', 'mac', 'phone', 'alerts'
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
-  models: { label: 'Models and keys', hint: 'Which provider and model answer, and where keys live', icon: KeyRound },
+  models: { label: 'Models and keys', hint: '', icon: KeyRound },
   browsers: { label: 'Browsers', hint: 'Let the agent work in your own browser, where you are signed in', icon: AppWindow },
   mac: { label: 'Mac apps', hint: 'Let the agent look at and use other apps on this Mac', icon: Laptop },
   phone: { label: 'Phone', hint: 'Follow and steer runs from your phone, wherever you are', icon: Smartphone },
-  alerts: { label: 'Alerts', hint: 'Mac, email and ntfy alerts for finished and failed runs', icon: Bell },
-  health: { label: 'Health', hint: 'Checks that the local server and its tools are working', icon: HeartPulse },
+  alerts: { label: 'Alerts', hint: '', icon: Bell },
+  health: { label: 'Health', hint: '', icon: HeartPulse },
   about: { label: 'About', hint: 'How Codoptic handles your code', icon: Info },
 };
 
@@ -102,7 +102,7 @@ export function SettingsPage() {
           <section id={section} aria-labelledby={`${section}-heading`} className="space-y-4">
             <div>
               <h2 id={`${section}-heading`} className="text-base font-medium text-ink-100">{current.label}</h2>
-              <p className="text-sm text-ink-400">{current.hint}</p>
+              {current.hint && <p className="text-sm text-ink-400">{current.hint}</p>}
             </div>
             {section === 'models' && <ModelsSettings />}
             {section === 'browsers' && <BrowsersSettings />}
@@ -126,8 +126,8 @@ function AlertsSection() {
 function AboutSection() {
   return (
     <div className="space-y-3 text-sm text-ink-300">
-      <p>Codoptic runs on this computer. Your repository is read here, and the diagrams and code it produces are saved here.</p>
-      <p>When you generate a diagram, the repository content needed for it is sent to the provider you chose. Nothing else leaves this computer for a model.</p>
+      <p>Runs on this computer. Repository files stay here.</p>
+      <p>Code goes only to the model provider you chose. Alerts and the phone link send run text through the services you set up.</p>
     </div>
   );
 }

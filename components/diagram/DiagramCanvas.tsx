@@ -18,6 +18,9 @@ import { beginHistoryGesture, endHistoryGesture, flushDraftSave, stepHistory, us
 import { compile } from '@/lib/dsl/compiler';
 import { runLayout } from '@/lib/layout/strategies';
 import { buildScene, type SceneResult } from '@/lib/render/svgScene';
+import { EvidenceBadges } from './EvidenceBadges';
+import { useNodeEvidence } from './useNodeEvidence';
+import { TrustLine } from './TrustLine';
 import type { LayoutResult } from '@/lib/layout/elk';
 import type { Point } from '@/lib/ir/types';
 import { edgeLaneOffsets, hasNodeGroupOverrides, routeEdgePath } from '@/lib/render/edgePath';
@@ -69,6 +72,10 @@ function remainingMs(deadlineMs: number): number {
 
 export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCanvas(_, ref) {
   const dsl = useDiagramStore((s) => s.dslText);
+  const evidenceVisible = useDiagramStore((s) => s.evidenceVisible);
+  const projectSource = useDiagramStore((s) => s.generatedProjects.find((p) => p.id === s.activeProjectId)?.source ?? null);
+  // The check runs for every repository diagram, so the trust line is true even when the badges are hidden.
+  const evidence = useNodeEvidence(projectSource, dsl, true);
   const overrides = useDiagramStore((s) => s.overrides);
   const setOverride = useDiagramStore((s) => s.setOverride);
   const selection = useDiagramStore((s) => s.selection);
@@ -185,7 +192,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         setLayoutResult(null);
         setPreRoutedEdges(null);
         setIsRoutingComplete(false);
-        layoutRef.current = null;
+        // The last good layout stays until the new one is ready, so a failed layout keeps a picture on screen.
       }
 
       // A syntax error costs the line it is on, not the picture: the compiler returns what it could read, and that is laid
@@ -425,6 +432,30 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     const cy = anchor?.y ?? wrapperRef.current.clientHeight / 2;
     setViewport((v) => zoomAbout(v, nextScale(v.scale), { x: cx, y: cy }));
   }, []);
+
+  const onCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Keys pressed on the buttons inside the canvas belong to those buttons.
+    if (e.target !== e.currentTarget) return;
+    const pan = (dx: number, dy: number) => {
+      e.preventDefault();
+      viewMoved.current = true;
+      setViewport((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+    };
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      zoomTo((scale) => scale * ZOOM_STEP);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      zoomTo((scale) => scale / ZOOM_STEP);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      viewMoved.current = false;
+      fitView();
+    } else if (e.key === 'ArrowLeft') pan(40, 0);
+    else if (e.key === 'ArrowRight') pan(-40, 0);
+    else if (e.key === 'ArrowUp') pan(0, 40);
+    else if (e.key === 'ArrowDown') pan(0, -40);
+  };
 
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -855,7 +886,11 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   return (
     <div
       ref={wrapperRef}
-      className={`diagram-canvas relative h-full w-full overflow-hidden border-x border-ink-700/70 ${drag.current ? 'dragging' : ''}`}
+      tabIndex={0}
+      role="group"
+      aria-label="Diagram canvas. Plus and minus zoom, 0 fits the whole diagram, arrow keys pan."
+      className={`diagram-canvas relative h-full w-full overflow-hidden border-x border-ink-700/70 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${drag.current ? 'dragging' : ''}`}
+      onKeyDown={onCanvasKeyDown}
       onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -900,6 +935,12 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
             ? 'Nothing could be drawn. Fix the error shown above, or use Undo to go back to the last version that drew.'
             : 'Nothing to draw yet. Write a diagram in the code panel, or open an example from the bar above.'}
         </div>
+      )}
+      {projectSource && diagram && (
+        <TrustLine source={projectSource} boxes={diagram.nodes.length} links={diagram.edges.length} evidence={evidence} />
+      )}
+      {scene && evidence && evidenceVisible && diagram && (
+        <EvidenceBadges evidence={evidence} nodes={diagram.nodes} boxes={scene.nodeBoxes} viewport={viewport} />
       )}
       <div
         data-canvas-control

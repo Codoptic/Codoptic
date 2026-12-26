@@ -1,3 +1,4 @@
+import type { DiagramTrust } from '@/lib/state/projectStorage';
 /**
  * SSE helpers — encodes objects as server-sent event lines and lets the
  * agent pipeline push progress notices to the browser.
@@ -23,7 +24,7 @@ export type SseEvent =
   | { type: 'stage'; stage: string; status: 'start' | 'progress' | 'done' | 'error'; percent?: number; message?: string; counters?: Record<string, number> }
   | { type: 'retry'; stage: string; attempt: number; delayMs: number; reason: string }
   | { type: 'log'; stage: string; level: 'info' | 'warn' | 'error'; message: string }
-  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null }
+  | { type: 'result'; dsl: string; instructionMarkdown?: string; sourceRoot?: string; sourceCommit?: string | null; trust?: DiagramTrust }
   | { type: 'result-multilayer'; output: MultiLayerStreamOutput; instructionMarkdown?: string }
   | { type: 'result-clarify'; output: ClarifyStreamOutput }
   | { type: 'error'; stage: string; message: string }
