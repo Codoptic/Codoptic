@@ -11,6 +11,7 @@ import { isRecognisedCheckCommand } from '../checkCommands';
 import { waitForJob, backgroundJobsOfRun, type BackgroundJob } from '../backgroundJobs';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
+import { createFileCheckpoint } from '../checkpointManager';
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
 import { CREDENTIAL_FOLDERS } from '@/lib/security/pathGuard';
@@ -103,6 +104,64 @@ export async function helperCreatedPaths(ctx: Pick<CodeAgentContext, 'root' | 'w
     result.delete(base);
   }
   return result;
+}
+
+/**
+ * What the main agent may delete without asking (decided with the user, 26 December 2026): files this run itself created, that
+ * git does not track, and folders holding nothing else. Anything that was there before still asks.
+ */
+export async function runCreatedPaths(ctx: Pick<CodeAgentContext, 'root' | 'ledger'>): Promise<Set<string>> {
+  const mine: string[] = [];
+  for (const [file, entry] of ctx.ledger) {
+    if (entry.deleted || entry.existedBefore !== false) continue;
+    const info = await fs.lstat(path.join(ctx.root, file)).catch(() => null);
+    if (info?.isFile()) mine.push(file.replace(/\\/g, '/'));
+  }
+  if (!mine.length) return new Set();
+  const tracked = await trackedByGit(ctx.root, mine);
+  const result = new Set(mine.filter((file) => !tracked.has(file)));
+  const folders = new Set<string>();
+  for (const file of result) for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) folders.add(dir);
+  // Deepest first, so a folder of folders counts once each of them does.
+  for (const dir of Array.from(folders).sort((a, b) => b.split('/').length - a.split('/').length)) {
+    const entries = await fs.readdir(path.join(ctx.root, dir)).catch(() => null);
+    if (entries?.length && entries.every((name) => result.has(`${dir}/${name}`))) result.add(dir);
+  }
+  return result;
+}
+
+/** The files among these that git tracks. All of them when git cannot say, so nothing is taken for untracked by mistake. */
+async function trackedByGit(root: string, files: string[]): Promise<Set<string>> {
+  if (!hasRepositoryAbove(root)) return new Set();
+  const listed = await new Promise<string | null>((resolve) => execFile('git', ['ls-files', '-z', '--', ...files.map((file) => `:(literal)${file}`)], { cwd: root, timeout: 20_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : stdout)));
+  return new Set(listed === null ? files : listed.split('\0').filter(Boolean));
+}
+
+function hasRepositoryAbove(root: string): boolean {
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, '.git'))) return true;
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+
+/** Saves the files as they are now to a rewind point, so a deletion can be undone. False when that did not work. */
+async function keepCopies(ctx: CodeAgentContext, paths: string[]): Promise<boolean> {
+  try {
+    const files = paths.filter((file) => ctx.ledger.has(file));
+    const checkpoint = await createFileCheckpoint({ projectRoot: ctx.root, projectId: ctx.projectId, runId: ctx.runId, reason: 'Before the agent deleted files it had made', files });
+    ctx.checkpoints.push(checkpoint);
+    await ctx.onCheckpoint?.(checkpoint);
+    await ctx.emitRuntime('checkpoint.created', { checkpointId: checkpoint.id, files: checkpoint.files.map((file) => file.path) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The folder a line starts by going to, when it is not on this computer: a habit from other sandboxes (`cd /workspace`), and nothing a person can approve. */
+export function missingFolder(line: string): string | null {
+  const target = /^\s*cd\s+(["']?)(\/[^\s"';&|$`]*)\1(?=\s|;|&|\||$)/.exec(line)?.[2];
+  return target && !existsSync(target) ? target : null;
 }
 
 export const INLINE_SCRIPT = /^(?:node|python3?|ruby|perl|php|deno|bun)$/i;
@@ -206,7 +265,16 @@ export async function runCommand(
   }
   // The run's own temp folder: free to write, and where the command's TMPDIR points. Any other path under /tmp asks (QA pass 3 X7).
   const tempDir = ensureRunTempDir(ctx.runId);
-  const shellDecision = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...(tempDir ? { tempDir } : {}), ...(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {}) });
+  const judge = (own: { deletableUnder?: string[]; createdPaths?: Set<string> }) => decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...(tempDir ? { tempDir } : {}), ...own });
+  let shellDecision = judge(ctx.writeAllowlist?.length ? { deletableUnder: ctx.writeAllowlist, createdPaths: await helperCreatedPaths(ctx) } : {});
+  // Only when it would ask, and only for the main agent: is everything it deletes its own? A line that also moves something could put
+  // another file under one of its names first, so that one asks.
+  if (shellDecision.verdict === 'ask' && !ctx.isSubagent && ctx.autonomy !== 'full_access_local' && /\brm\b/.test(line) && !/\b(?:mv|cp|ln)\b/.test(line)) {
+    const own = await runCreatedPaths(ctx);
+    const again = own.size ? judge({ deletableUnder: ['.'], createdPaths: own }) : shellDecision;
+    // Without a copy to go back to, the person is asked as before.
+    if (again.verdict !== 'ask' && (await keepCopies(ctx, Array.from(own)))) shellDecision = again;
+  }
   if (shellDecision.verdict === 'deny') {
     return {
       refused: 'always_blocked',
@@ -215,6 +283,8 @@ export async function runCommand(
       recoverable: true,
     };
   }
+  const nowhere = missingFolder(line);
+  if (nowhere) return { content: `Command not run: there is no folder ${nowhere} here. The project is ${ctx.root}, and commands already start there, so leave the cd out.`, isError: true, recoverable: true };
   // An approved server whose tools are offered is called through them, not started by hand (live probe P37).
   const byHand = ctx.mcp?.serverRunByHand(line);
   if (byHand) {
