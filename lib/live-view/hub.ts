@@ -1,6 +1,6 @@
 import { processShared } from '@/lib/processShared';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
-import type { ControlMode, Doing, Frame, PersonInput, ScreenMessage, ScreenState, SourceView } from './types';
+import type { ControlMode, Doing, Frame, PageBox, PersonInput, ScreenMessage, ScreenState, SourceView } from './types';
 
 /**
  * What a run has on screen, for the person watching. Pictures are asked for only while somebody watches, are passed on and
@@ -8,7 +8,7 @@ import type { ControlMode, Doing, Frame, PersonInput, ScreenMessage, ScreenState
  */
 export interface Source extends SourceView {
   /** Starts sending pictures; the result stops it. `onGone` says they ended by themselves. */
-  watch?: (onFrame: (frame: Frame) => void, onGone: () => void) => Promise<() => void | Promise<void>>;
+  watch?: (onFrame: (frame: Frame) => void, onGone: () => void, onBox?: (box: PageBox | null) => void) => Promise<() => void | Promise<void>>;
   /** `together` when the agent may be typing elsewhere on the same page. */
   input?: (input: PersonInput, together: boolean) => Promise<void>;
   reveal?: () => Promise<void>;
@@ -32,12 +32,14 @@ interface Screen {
   last: { source: string; frame: Frame } | null;
   turn: Set<() => void>;
   announced: boolean;
+  box: PageBox | null;
+  need: { words: string; done: () => void; skip: () => void } | null;
 }
 
 const screens = processShared('liveView.screens', () => new Map<string, Screen>());
 const screenOf = (runId: string): Screen => {
   let screen = screens.get(runId);
-  if (!screen) screens.set(runId, (screen = { sources: new Map(), current: null, mode: 'agent', doing: null, waiting: 0, personAt: 0, personUsed: false, viewers: new Set(), casting: null, stopped: Promise.resolve(), held: null, last: null, turn: new Set(), announced: false }));
+  if (!screen) screens.set(runId, (screen = { sources: new Map(), current: null, mode: 'agent', doing: null, waiting: 0, personAt: 0, personUsed: false, viewers: new Set(), casting: null, stopped: Promise.resolve(), held: null, last: null, turn: new Set(), announced: false, box: null, need: null }));
   return screen;
 };
 
@@ -53,7 +55,9 @@ export function screenState(runId: string): ScreenState {
     current: screen.current,
     mode: screen.mode,
     doing: screen.doing,
-    waiting: screen.waiting > 0,
+    waiting: screen.waiting > 0 || screen.need !== null,
+    ...(screen.box ? { box: screen.box } : {}),
+    ...(screen.need ? { need: screen.need.words } : {}),
   };
 }
 
@@ -72,6 +76,7 @@ function aim(screen: Screen): void {
   const before = screen.casting;
   if (before) screen.stopped = before.stop.then((stop) => stop?.()).catch(() => undefined);
   screen.casting = null;
+  screen.box = null;
   const source = wanted ? screen.sources.get(wanted) : undefined;
   if (!source?.watch) return;
   const mine = { id: source.id, stop: Promise.resolve<(() => void | Promise<void>) | null>(null) };
@@ -81,7 +86,11 @@ function aim(screen: Screen): void {
     if (screen.casting !== mine) return;
     screen.last = { source: source.id, frame };
     say(screen, { type: 'frame', source: source.id, frame });
-  }, gone) : null)).catch(() => {
+  }, gone, (box) => {
+    if (screen.casting !== mine) return;
+    screen.box = box;
+    for (const [runId, one] of screens) if (one === screen) sayState(runId);
+  }) : null)).catch(() => {
     // Not possible just now, such as a tab that is closing: the next thing the agent does tries again.
     gone();
     return null;
@@ -109,6 +118,8 @@ export function dropSource(runId: string, id: string): void {
   if (screen.current === id) {
     screen.current = [...screen.sources.keys()].at(-1) ?? null;
     // What the person was using is gone, so there is nothing left for the agent to wait for.
+    screen.need?.skip();
+    screen.need = null;
     if (screen.mode !== 'agent') setMode(runId, 'agent');
   }
   aim(screen);
@@ -131,9 +142,32 @@ export function pickSource(runId: string, id: string): boolean {
   return true;
 }
 
+/** Puts the page in the person's hands for something only they can do. Handing it back says it is done. The result takes the request down. */
+export function askPerson(runId: string, words: string, done: () => void, skip: () => void): () => void {
+  const screen = screenOf(runId);
+  const mine = { words, done, skip };
+  screen.need = mine;
+  screen.mode = 'person';
+  sayState(runId);
+  return () => {
+    if (screen.need !== mine) return;
+    screen.need = null;
+    setMode(runId, 'agent');
+    sayState(runId);
+  };
+}
+
+export function skipNeed(runId: string): boolean {
+  const need = screens.get(runId)?.need;
+  need?.skip();
+  return Boolean(need);
+}
+
 export function setMode(runId: string, mode: ControlMode): void {
   const screen = screens.get(runId);
   if (!screen || screen.mode === mode) return;
+  // Handed back: whoever asked hears it, and takes the request down.
+  if (mode === 'agent' && screen.need) return screen.need.done();
   screen.mode = mode;
   if (mode === 'person') screen.personUsed = true;
   else {
@@ -154,6 +188,7 @@ export async function personInput(runId: string, input: PersonInput): Promise<st
   if (!screen || !source) return 'Nothing is on screen any more.';
   if (!source.input) return 'This can only be watched from here.';
   if (screen.mode === 'agent') return 'Take over first, or choose Together.';
+  if (input.kind === 'answer') screen.box = null;
   if (input.kind !== 'move') {
     screen.personAt = Date.now();
     screen.personUsed = true;
@@ -215,7 +250,7 @@ export function watchScreen(runId: string, viewer: (message: ScreenMessage) => v
     screen.viewers.delete(viewer);
     if (!screen.viewers.size) screen.last = null;
     // Nobody is left who could hand it back.
-    if (!screen.viewers.size && screen.mode !== 'agent') setTimeout(() => { if (!screen.viewers.size && screen.mode !== 'agent') setMode(runId, 'agent'); }, LEFT_MS).unref?.();
+    if (!screen.viewers.size && screen.mode !== 'agent') setTimeout(() => { if (!screen.viewers.size && !screen.need && screen.mode !== 'agent') setMode(runId, 'agent'); }, LEFT_MS).unref?.();
     aim(screen);
     if (!screen.viewers.size && !screen.sources.size) screens.delete(runId);
   };
@@ -226,6 +261,7 @@ const LEFT_MS = 60_000;
 export function screenEnded(runId: string): void {
   const screen = screens.get(runId);
   if (!screen) return;
+  screen.need = null;
   setMode(runId, 'agent');
   screen.sources.clear();
   screen.current = null;

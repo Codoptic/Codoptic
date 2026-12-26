@@ -563,10 +563,10 @@ export class ToolExecutor implements ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
-    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean } = {},
+    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
   ): Promise<ToolExecutionResult | null> {
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
-    if (!options.setup && !options.ownRule && neverAsks(ctx)) return null;
+    if (!options.setup && !options.ownRule && !options.yours && neverAsks(ctx)) return null;
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
@@ -574,14 +574,14 @@ export class ToolExecutor implements ToolHost {
     const asked = sessionApprovalKey(name, input, ctx.runId);
     if (options.everyTime && declinedActs.get(ctx)?.has(asked))
       return { refused: 'rejected', content: 'The person already said no to exactly this in this run, so they were not asked again and nothing was done. Go on without it, or finish and say what is left for them to decide.', isError: true, recoverable: true };
-    if (!options.everyTime && isApprovedForSession(asked)) return null;
+    if (!options.everyTime && !options.yours && isApprovedForSession(asked)) return null;
     // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
     // a protected file or a sandbox escalation is not something a saved rule answers.
-    const suggestedRule = !options.everyTime && isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
+    const suggestedRule = !options.everyTime && !options.yours && isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
     const timeoutMs = ctx.approvalTimeoutMs ?? approvalTimeoutMs();
     const expiresAt = timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
     // Park first so a decision arriving during the emits below is buffered, not lost.
-    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), expiresAt, suggestedRule, grant: options.grant, everyTime: options.everyTime, setup: options.setup })) {
+    if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), expiresAt, suggestedRule, grant: options.grant, everyTime: options.everyTime, setup: options.setup, yours: options.yours })) {
       return { content: `${name} was not run: another call with the id ${call.id} is still waiting for an answer.`, isError: true, recoverable: true };
     }
     try {
@@ -596,6 +596,7 @@ export class ToolExecutor implements ToolHost {
         everyTime: options.everyTime,
         site: options.site,
         setup: options.setup,
+        yours: options.yours,
         expiresAt,
         // Where it runs: the persistent shell's directory for commands, otherwise the project root (audit API-H2).
         cwd: ctx.shellCwd ?? ctx.root,

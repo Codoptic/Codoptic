@@ -1,4 +1,5 @@
 import { isFallingAsleep } from './tools/waitTool';
+import { pageHeld } from '@/lib/browser-bridge/session';
 import { loadWake } from './wakes/store';
 import { withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
@@ -603,6 +604,7 @@ export class CodeAgentLoop {
   /** A successful completion with open task-list items was sent back once this run. */
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
+  private heldTurnedBack = false;
 
   /**
    * Folds the oldest messages into one, from the first message that is not a system one. A tool result stays with its call:
@@ -1937,6 +1939,14 @@ export class CodeAgentLoop {
       this.reaskTurnedBack = true;
       result = {
         content: 'The person already answered your earlier question; their reply is above. Do not ask again. Use what the reply settled, take the most reasonable reading of the code for anything it leaves open (the option you listed first, or the one with the most effect), go on with the work, and say what you assumed so they can correct it. Ask again only if you cannot continue at all without the answer.',
+        isError: true,
+        recoverable: true,
+      };
+    } else if (call.name === 'ask_clarifying_questions' && !this.heldTurnedBack && pageHeld(ctx.runId)) {
+      // A question ends the turn and puts the answer in the chat, where a password or code must never go.
+      this.heldTurnedBack = true;
+      result = {
+        content: 'Not asked yet. The page you have open waits for something only the person may enter. If your question is about that, use user_browser with action "hand_over" and text saying what to do: they do it on the live page and you go on by yourself. If it is about something else, ask again.',
         isError: true,
         recoverable: true,
       };

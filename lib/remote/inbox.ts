@@ -33,7 +33,7 @@ async function approval(run: RunIndexRecord, call: ParkedToolCall): Promise<Need
   const { message } = await composeAlert({ event: 'needsYou', run, call });
   return {
     id: call.toolCallId, kind: 'approval', runId: run.runId, project: run.projectName, task: run.title, since: call.createdAt, message, toolCallId: call.toolCallId,
-    critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, atMac: call.setup !== undefined, expiresAt: call.expiresAt,
+    critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, atMac: call.setup !== undefined, ...(call.yours ? { yours: true } : {}), expiresAt: call.expiresAt,
   };
 }
 

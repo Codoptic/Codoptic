@@ -649,6 +649,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
         action: { type: 'string' }, url: { type: 'string' }, tab: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' }, enter: { type: 'boolean' },
         key: { type: 'string' }, query: { type: 'string' }, offset: { type: 'number' }, amount: { type: 'number' }, browser: { type: 'string' },
         to: { type: 'string' }, path: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' },
+        fields: { type: 'array' }, x: { type: 'number' }, y: { type: 'number' }, accept: { type: 'boolean' }, sideways: { type: 'boolean' },
       }, ['action']),
       riskLevel: 'medium',
       // Reading is free. The handler itself asks before every click and typed text, whatever the level.

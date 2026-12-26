@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Check, CheckCheck, ChevronDown, Settings2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, Hand, MonitorPlay, Settings2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { Button, IconButton, Menu } from '@/components/ui';
 import { MacSetupDialog } from '@/components/settings/MacSetupDialog';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
@@ -149,14 +149,15 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 // Escape declines the same way the Decline button does: it opens the reason step, so nothing is refused unseen.
                 if (event.key === 'Escape') return setReasons((current) => ({ ...current, [item.toolCallId]: current[item.toolCallId] ?? '' }));
                 if (item.setup) return setSettingUp(item.toolCallId);
+                if (item.yours) return showScreen();
                 void decide(item.toolCallId, 'once');
               }}
               className="grid gap-2 rounded-md py-3 first:pt-0 last:pb-0"
             >
               <p className="flex items-start gap-2">
-                <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+                {item.yours ? <Hand size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-warm" /> : <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />}
                 <span className="min-w-0">
-                  <span id={titleId} className="block font-semibold text-ink-100">{item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
+                  <span id={titleId} className="block font-semibold text-ink-100">{item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
                   <span className="block text-ink-400">{item.reason}</span>
                 </span>
               </p>
@@ -205,10 +206,11 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 </form>
               ) : (
                 <div className="flex items-center gap-1">
+                  {item.yours && <Button icon={MonitorPlay} tone="go" filled onClick={showScreen}>Open the screen</Button>}
                   {item.setup
                     ? <Button icon={Settings2} tone="go" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => setSettingUp(item.toolCallId)}>Set up</Button>
-                    : <Button icon={Check} tone="good" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>Allow once</Button>}
-                  {(!item.everyTime || item.site) && <Menu
+                    : <Button icon={Check} tone="good" filled={!item.yours} busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>{item.yours ? 'Done' : 'Allow once'}</Button>}
+                  {!item.yours && (!item.everyTime || item.site) && <Menu
                     label="Allow for longer"
                     side="top"
                     align="start"
@@ -220,7 +222,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                     trigger={(props) => <IconButton {...props} icon={ChevronDown} label="Allow for longer" disabled={disabled} />}
                   />}
                   <span className="flex-1" />
-                  <IconButton icon={X} label="Decline" tone="stop" disabled={disabled} onClick={() => setReasons((current) => ({ ...current, [item.toolCallId]: '' }))} />
+                  <IconButton icon={X} label={item.yours ? 'Skip it' : 'Decline'} tone="stop" disabled={disabled} onClick={() => item.yours ? void decide(item.toolCallId, 'reject') : setReasons((current) => ({ ...current, [item.toolCallId]: '' }))} />
                 </div>
               )}
             </li>
@@ -243,6 +245,9 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
     </section>
   );
 }
+
+/** The workspace listens for this and shows its Screen tab. */
+const showScreen = () => void window.dispatchEvent(new Event('codoptic:show-screen'));
 
 /** The question in words, for the actions people are asked about most. */
 /** Actions outside the project, asked in words: no command to show, and the project's folder says nothing. */

@@ -12,9 +12,11 @@ export function tabSource(driver: BrowserDriver, tab: TabBrief, kind: 'browser' 
     ...base,
     usable: true,
     revealable: true,
-    watch: async (onFrame, onGone) => {
+    watch: async (onFrame, onGone, onBox) => {
       const off = onTab(tab.tabId, (message) => {
         if (message.event === 'frame') onFrame({ data: String(message.data), width: Number(message.width), height: Number(message.height) } satisfies Frame);
+        else if (message.event === 'dialog') onBox?.({ kind: message.kind === 'prompt' ? 'prompt' : message.kind === 'alert' ? 'alert' : 'confirm', message: String(message.message ?? ''), value: String(message.value ?? '') });
+        else if (message.event === 'dialogGone') onBox?.(null);
         else if (message.event === 'castGone' || message.event === 'cdpGone') { off(); onGone(); }
       });
       try {

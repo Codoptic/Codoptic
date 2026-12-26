@@ -16,8 +16,33 @@ const allowedSites = processShared('browserBridge.allowedSites', () => new Map<s
 export const allowSite = (runId: string, site: string) => void allowedSites.set(runId, (allowedSites.get(runId) ?? new Set()).add(site));
 export const siteAllowed = (runId: string, site: string): boolean => allowedSites.get(runId)?.has(site) ?? false;
 
+/**
+ * Whose each tab is, as "chrome:12". Several runs and helpers share one tab group, and without this each took the others'
+ * tabs for its own. `agent` is the context object of one agent, so helpers of one run are told apart too.
+ */
+const claims = processShared('browserBridge.claims', () => new Map<string, { runId: string; agent: WeakRef<object>; at: number }>());
+let claimed = 0;
+export function claimTab(runId: string, agent: object, tab: string): void {
+  claims.set(tab, { runId, agent: new WeakRef(agent), at: (claimed += 1) });
+}
+export function tabOwner(runId: string, agent: object, tab: string): 'mine' | 'free' | 'sameRun' | 'other' {
+  const claim = claims.get(tab);
+  return !claim ? 'free' : claim.agent.deref() === agent ? 'mine' : claim.runId === runId ? 'sameRun' : 'other';
+}
+/** The tab this agent used last, of those still open. */
+export function lastTab(agent: object, open: string[]): string | undefined {
+  return open.filter((tab) => claims.get(tab)?.agent.deref() === agent).sort((a, b) => claims.get(b)!.at - claims.get(a)!.at)[0];
+}
+
+/** Runs whose page, as last read, waits for something only the person may do there. */
+const held = processShared('browserBridge.held', () => new Set<string>());
+export const pageHeld = (runId: string) => held.has(runId);
+export const setPageHeld = (runId: string, on: boolean) => void (on ? held.add(runId) : held.delete(runId));
+
 export function browserRunEnded(runId: string): void {
+  held.delete(runId);
   screenEnded(runId);
+  for (const [tab, claim] of claims) if (claim.runId === runId) claims.delete(tab);
   allowedSites.delete(runId);
   if (users.delete(runId) && users.size === 0) void restBrowsers();
 }
@@ -79,6 +104,11 @@ export interface PageView {
   lines: string[];
   /** The page says it is still loading something. */
   busy: boolean;
+  /** "reCAPTCHA" and the like, when one waits on the page. */
+  check?: string;
+  stillMs?: number;
+  /** Counts up when something changes its look but not its words. */
+  looks?: number;
 }
 
 /** The page as lines. A control in a frame gets the frame's number in front of its reference. */
@@ -99,12 +129,16 @@ export async function readPage(driver: BrowserDriver, tabId: number, signal?: Ab
     for (const line of shown) lines.push(frame === top ? line : line.replace(/^\[(e\d+)\]/, `[f${frame.frameId}$1]`));
     if (frame.cut) lines.push('(the rest is too long to read here)');
   }
-  return { tab: { tabId, url: top.url, title: top.title }, lines, busy: frames.some((frame) => frame.busy) };
+  return { tab: { tabId, url: top.url, title: top.title }, lines, busy: frames.some((frame) => frame.busy), check: top.check, stillMs: top.stillMs, looks: top.looks };
 }
 
 /** Reads until two readings agree, so a result is what the page settled on. A page that never rests is read as it is. */
-export async function readSettled(driver: BrowserDriver, tabId: number, signal?: AbortSignal, limitMs = 5_000): Promise<PageView> {
-  const until = Date.now() + limitMs;
+export async function readSettled(driver: BrowserDriver, tabId: number, signal?: AbortSignal, { limitMs = 5_000, before, moreComing = false }: { limitMs?: number; /** The page before a step that ought to change it. */ before?: string[]; /** The step makes the page fetch something, such as suggestions. */ moreComing?: boolean } = {}): Promise<PageView> {
+  const began = Date.now();
+  const until = began + limitMs;
+  const text = (view: PageView) => view.lines.join('\n');
+  const was = before?.join('\n');
+  const first = moreComing ? await readPage(driver, tabId, signal).then(text, () => '') : '';
   let last: PageView | null = null;
   for (;;) {
     const view = await readPage(driver, tabId, signal).catch((error: BrowserError) => {
@@ -112,7 +146,16 @@ export async function readSettled(driver: BrowserDriver, tabId: number, signal?:
       if (Date.now() < until && error.code === 'failed') return null;
       throw error;
     });
-    if (view && ((!view.busy && last && view.tab.url === last.tab.url && view.lines.join('\n') === last.lines.join('\n')) || Date.now() >= until)) return view;
+    if (view) {
+      const now = text(view);
+      const passed = Date.now() - began;
+      const same = last !== null && view.tab.url === last.tab.url && now === text(last);
+      // A clock or a counter never rests, so after a while only what is not a number has to agree.
+      const calm = same || (last !== null && passed > 1_200 && view.tab.url === last.tab.url && now.replace(/\d+/g, '0') === text(last).replace(/\d+/g, '0'));
+      // A page with nothing to use is mostly one that is still drawing, and a step that did nothing yet may still be on its way.
+      const early = (passed < 2_500 && now.length < 400 && !view.lines.some((line) => line.startsWith('['))) || (passed < 1_500 && (moreComing ? now === first : now === was));
+      if ((calm && !view.busy && !early) || Date.now() >= until) return view;
+    }
     last = view;
     await new Promise((resolve) => setTimeout(resolve, 350));
   }
@@ -125,15 +168,22 @@ const REASONS: Record<string, string> = {
   covered: 'Something else moved in front of it, so nothing was clicked. Read the page again.',
   changed: 'What it does changed just before the click, so nothing was clicked. Read the page again.',
   moved: 'The page moved the cursor to another field, so nothing was typed. Read the page again.',
+  many: 'More than one part of the page has exactly those words. Use a reference from the last read.',
+  noWords: 'Those words are not in it, or not in one piece. Give them exactly as they stand there.',
+  notField: 'That holds no text to mark.',
+  readOnly: 'That field cannot be typed into. Click it: the page then shows its own way to choose.',
+  badValue: 'The browser does not take that value there.',
+  inFrame: 'Dragging inside a frame does not work. Look for buttons or keys that move it.',
   noFocus: 'That does not take text itself. Click it first, then read the page and type into the field that has focus.',
   notFile: 'That is not a file field. Read the page and use the reference of the file picker itself.',
   notPassword: 'That is not a password field any more. Read the page again.',
   apart: 'The two are too far apart to be on the screen together. Make the page taller with size, or use its buttons.',
+  check: 'That is a check for a person, so only the person may do it. Use action "hand_over" and they are asked at once.',
   notDropdown: 'That is not a dropdown. Click it, then read the page to see its choices.',
 };
 
-export async function locate(driver: BrowserDriver, tabId: number, ref: string, signal?: AbortSignal): Promise<Located> {
-  const found = await driver.call<Located>('page', { tabId, name: 'locate', ref }, signal);
+export async function locate(driver: BrowserDriver, tabId: number, ref: string, signal?: AbortSignal, spot?: { x: number; y: number }): Promise<Located> {
+  const found = await driver.call<Located>('page', { tabId, name: 'locate', ref, ...(spot ? { args: [spot] } : {}) }, signal);
   if (found.error) throw new BrowserError(found.error, REASONS[found.error] ?? (found.error === 'codoptic' ? 'That page is Codoptic itself.' : 'That control could not be found.'));
   return found;
 }
@@ -154,7 +204,12 @@ export function changes(before: string[], after: string[], max = 40): string {
     else added.push(line);
   }
   const removed = [...had].flatMap(([line, count]) => Array.from({ length: count }, () => line));
-  if (!added.length && !removed.length) return '';
+  if (!added.length && !removed.length) {
+    if (before.length === after.length && before.every((line, i) => line === after[i])) return '';
+    // Sorted, or moved: the same lines another way round.
+    const from = Math.max(0, after.findIndex((line, i) => line !== before[i]));
+    return `The order changed. From there it now reads:\n${after.slice(from, from + max).map((line) => line.slice(0, 300)).join('\n')}`;
+  }
   const part = (sign: string, list: string[]) => [...list.slice(0, max).map((line) => `${sign} ${line.slice(0, 300)}`), ...(list.length > max ? [`${sign} … ${list.length - max} more lines`] : [])];
   return [...part('+', added), ...part('-', removed)].join('\n');
 }

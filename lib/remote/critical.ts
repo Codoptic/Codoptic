@@ -11,7 +11,9 @@ let registry: ReturnType<typeof createDefaultToolRegistry> | undefined;
  * Whether a waiting request needs the passkey again before a phone may approve it: anything that leaves the project, acts
  * as the person, or that this code does not know. The list is of what is *not* critical, so a new tool is until someone says otherwise.
  */
-export function isCritical(call: Pick<ParkedToolCall, 'name' | 'input' | 'everyTime' | 'setup' | 'cwd'>, root: string | null): boolean {
+export function isCritical(call: Pick<ParkedToolCall, 'name' | 'input' | 'everyTime' | 'setup' | 'yours' | 'cwd'>, root: string | null): boolean {
+  // Nothing is allowed by it: it says the person has done their part.
+  if (call.yours) return false;
   if (call.everyTime || call.setup) return true;
   if (call.name === 'run_command') {
     const command = call.input.command;

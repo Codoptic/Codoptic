@@ -22,7 +22,12 @@ export type PersonInput =
   | { kind: 'down' | 'up'; x: number; y: number; button?: 'left' | 'right'; count?: number; held?: number }
   | { kind: 'wheel'; x: number; y: number; dx: number; dy: number }
   | { kind: 'text'; text: string }
-  | { kind: 'key'; key: string };
+  | { kind: 'key'; key: string }
+  /** The answer to a box the page put up. */
+  | { kind: 'answer'; ok: boolean; text?: string };
+
+/** "Are you sure?" and the like, brought up by the person's own click. */
+export interface PageBox { kind: 'alert' | 'confirm' | 'prompt'; message: string; value: string }
 
 export interface SourceView {
   id: string;
@@ -46,6 +51,10 @@ export interface ScreenState {
   doing: Doing | null;
   /** The agent is holding still until the person hands back. */
   waiting: boolean;
+  /** Something only the person can do, such as a CAPTCHA or a code. */
+  need?: string;
+  /** The page waits for the person to answer this. */
+  box?: PageBox;
 }
 
 export type ScreenMessage = { type: 'state'; state: ScreenState } | { type: 'frame'; source: string; frame: Frame } | { type: 'ended' };

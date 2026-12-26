@@ -30,6 +30,8 @@ export interface ParkedToolCall {
   everyTime?: boolean;
   /** The macOS permission to set up first, which has to be done at the Mac. */
   setup?: 'accessibility' | 'screen';
+  /** Not a permission: something only the person can do on a page, in these words. Answered when it is done. */
+  yours?: string;
 }
 
 export type ApprovalDecision = 'approved' | 'rejected';

@@ -144,6 +144,11 @@ describe('what may be opened, and what changed', () => {
     for (const url of ['http://localhost:3000/', 'http://127.0.0.1:3000/x', 'file:///etc/hosts', 'javascript:alert(1)', 'http://169.254.169.254/']) expect(() => assertAllowed(url), url).toThrow();
     expect(() => assertAllowed('http://localhost:5173/')).not.toThrow();
   });
+  it('says when a list is only in another order', () => {
+    expect(changes(['Price', 'A', 'B', 'C'], ['Price', 'C', 'B', 'A'])).toBe('The order changed. From there it now reads:\nC\nB\nA');
+    expect(changes(['A', 'B'], ['A', 'B'])).toBe('');
+  });
+
   it('lists only the lines that differ, counting repeats', () => {
     expect(changes(['a', 'b', 'b'], ['a', 'b', 'c'])).toBe('+ c\n- b');
     expect(changes(['a'], ['a'])).toBe('');

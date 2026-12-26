@@ -780,6 +780,11 @@ export function CodeSpaceWorkspace() {
     screenOpenedFor.current = screenRunId;
     showWork('screen');
   }, [onScreen, narrow, screenRunId, showWork]);
+  useEffect(() => {
+    const show = () => showWork('screen');
+    window.addEventListener('codoptic:show-screen', show);
+    return () => window.removeEventListener('codoptic:show-screen', show);
+  }, [showWork]);
   const showLeft = leftVisible && !drawer;
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
   const showConversation = !rightVisible || (!narrow && !workExpanded);

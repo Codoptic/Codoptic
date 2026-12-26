@@ -17,6 +17,7 @@ export interface Screen {
   setMode: (mode: ControlMode) => void;
   pick: (source: string) => void;
   reveal: () => void;
+  skip: () => void;
   input: (input: PersonInput) => void;
 }
 
@@ -106,5 +107,6 @@ export function useScreen(address: string | null, paint: (frame: Frame) => void)
     setMode: useCallback((mode) => void post({ do: 'mode', mode }), [post]),
     pick: useCallback((source) => void post({ do: 'pick', source }), [post]),
     reveal: useCallback(() => void post({ do: 'reveal' }), [post]),
+    skip: useCallback(() => void post({ do: 'skip' }), [post]),
   };
 }

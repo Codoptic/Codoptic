@@ -20,6 +20,8 @@ export interface NeedView {
   site?: string;
   /** Can only be done at the Mac. */
   atMac?: boolean;
+  /** Something to do on the live screen, not a permission. */
+  yours?: boolean;
   expiresAt?: number;
   questionId?: string;
   several?: boolean;

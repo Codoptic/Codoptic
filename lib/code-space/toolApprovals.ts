@@ -29,6 +29,8 @@ export interface PendingToolApproval {
   site?: string;
   /** A macOS permission is missing: the card opens the set-up, and going ahead is the answer. */
   setup?: 'accessibility' | 'screen';
+  /** Something for the person to do on the live screen, not a permission. */
+  yours?: boolean;
   /** The rule "Always allow" would save, when the server offers it. */
   suggestedRule?: string;
 }
@@ -134,7 +136,7 @@ function visible(text: string): { text: string; count: number } {
 }
 
 export function reduceToolApprovals(state: PendingToolApproval[], event: ApprovalStructuredEvent): PendingToolApproval[] {
-  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown>; suggestedRule?: string; everyTime?: boolean; site?: string; setup?: string; expiresAt?: number };
+  const payload = (event.payload ?? {}) as { toolCallId?: string; tool?: string; reason?: string; cwd?: string; input?: Record<string, unknown>; suggestedRule?: string; everyTime?: boolean; site?: string; setup?: string; yours?: string; expiresAt?: number };
   switch (event.type) {
     case 'tool.approval.required': {
       if (!payload.toolCallId) return state; // propose-only notices carry no call to approve
@@ -164,6 +166,7 @@ export function reduceToolApprovals(state: PendingToolApproval[], event: Approva
           everyTime: payload.everyTime === true || undefined,
           site: typeof payload.site === 'string' ? visible(payload.site).text : undefined,
           setup: payload.setup === 'accessibility' || payload.setup === 'screen' ? payload.setup : undefined,
+          yours: typeof payload.yours === 'string' || undefined,
           suggestedRule: typeof payload.suggestedRule === 'string' ? visible(payload.suggestedRule).text : undefined,
         },
       ];

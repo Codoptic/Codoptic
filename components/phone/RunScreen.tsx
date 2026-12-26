@@ -42,6 +42,9 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [changes, setChanges] = useState(false);
   const [asking, setAsking] = useState(false);
   const [screen, setScreen] = useState(false);
+  const turn = needs.find((need) => need.yours)?.id;
+  // Asked to do something on the page: opening the run puts it in their hands, with nothing more to find.
+  useEffect(() => { if (turn) setScreen(true); }, [turn]);
   const [text, setText] = useState('');
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
@@ -158,7 +161,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         )}
         {run?.live && run.screen && !screen && <ScreenPeek address={`/api/phone/runs/${encodeURIComponent(feed.runId)}/screen`} onOpen={() => setScreen(true)} />}
         {needs.map((need) => (
-          <button key={need.id} type="button" onClick={() => onNeed(need)} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-warn/60 bg-warn/10 px-4 py-2 text-left active:bg-warn/20">
+          <button key={need.id} type="button" onClick={() => (need.yours ? setScreen(true) : onNeed(need))} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-warn/60 bg-warn/10 px-4 py-2 text-left active:bg-warn/20">
             <CircleAlert size={20} aria-hidden className="shrink-0 text-warn" />
             <span className="min-w-0 flex-1"><span className="block font-semibold text-ink-100">{need.message.headline}</span><span className="block truncate text-sm text-ink-300">{need.message.detail?.split('\n')[0] ?? need.message.body?.split('\n')[0]}</span></span>
             <ChevronRight size={20} aria-hidden className="shrink-0 text-ink-400" />

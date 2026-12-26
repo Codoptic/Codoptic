@@ -23,6 +23,15 @@ const PAGES: Record<string, string> = {
   '/login': `<title>Log in</title><form onsubmit="event.preventDefault();document.body.textContent=(u.value==='mia'&&w.value==='${PASSWORD}')?'Welcome Mia':'Wrong'"><label>User <input id=u></label><label>Password <input id=w type=password></label><button>Log in</button></form>`,
   '/two': `<title>Two steps</title><form id=f onsubmit="event.preventDefault();if(!document.getElementById('w')){f.innerHTML='<label>Password <input id=w type=password></label><button>Sign in</button>'}else document.body.textContent=w.value==='${PASSWORD}'?'Inside':'Wrong'"><label>Email <input id=u type=email></label><button>Next</button></form>`,
   '/wide': `<title>Wide</title><p id=w></p><script>const say=()=>w.textContent='width '+innerWidth;say();onresize=say;console.log('hello from the page');setTimeout(()=>{throw new Error('boom')},50)</script>`,
+  '/ask': `<title>Ask</title><button style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="o.textContent+=confirm('Delete 7?')?' yes':' no'">Delete</button><button onclick="o.textContent+=confirm('Pay $900?')?' paid':' kept'" style="position:absolute;left:200px;top:20px">Later</button><p id=o style="position:absolute;top:80px"></p>`,
+  // The address only looks like a provider's: enough for the extension to take it for a check, with nobody else's site involved.
+  '/checked': `<title>Checked</title><div id=w style="width:320px">Verify you<iframe src="/hcaptcha.com/box" width=300 height=80></iframe></div>`,
+  '/hcaptcha.com/box': `<body onclick="parent.document.title='PRESSED'"><button>I am human</button>`,
+  '/victim': `<title>Victim</title><button onclick="top.postMessage('right','*')">Agree</button>`,
+  '/forger': `<title>Forger</title><body onclick="parent.postMessage('stolen','*')" style="background:#fdd"><script>onmessage=e=>e.data.codopticFrame&&parent.postMessage(e.data,'*')</script>`,
+  '/honest': `<title>Honest</title><p>Terms</p><iframe id=t src="OTHER/victim" width=300 height=120></iframe><p id=o></p><script>onmessage=e=>{if(typeof e.data==='string')o.textContent+=e.data}</script>`,
+  // The page around keeps the frame's call to itself and lets its own frame call instead.
+  '/forged': `<title>Forged</title><script>addEventListener('message',e=>{if(typeof e.data==='string')return void(o.textContent+=e.data);if(e.source===t.contentWindow){e.stopImmediatePropagation();p.contentWindow.postMessage(e.data,'*')}},true)</script><iframe id=t src="OTHER/victim" width=300 height=120></iframe><iframe id=p src="/forger" width=300 height=120></iframe><p id=o></p>`,
   '/card': `<title>Card</title><input name=cardnumber value=4111111111111111 style="font:40px monospace;width:700px">`,
 };
 
@@ -45,7 +54,8 @@ async function main() {
   const site = http.createServer((req, res) => {
     const page = PAGES[req.url ?? ''];
     res.writeHead(page ? 200 : 404, { 'content-type': 'text/html' });
-    res.end(`<!doctype html><meta charset=utf-8>${page ?? '<title>Other</title>Other page'}`);
+    const other = `http://localhost:${(site.address() as AddressInfo).port}`;
+    res.end(`<!doctype html><meta charset=utf-8>${page?.replaceAll('OTHER', other) ?? '<title>Other</title>Other page'}`);
   });
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
@@ -172,7 +182,7 @@ async function main() {
     await act({ action: 'open', url: `${base.replace('127.0.0.1', 'localhost')}/moving` });
     const came: number[] = [];
     for (let i = 0; i < 8; i += 1) { frames = 0; await sleep(300); came.push(frames); }
-    check('still streams on another site', came.slice(-3).every((many) => many >= 1), came.join(' '));
+    check('still streams on another site', came.slice(-4).reduce((sum, many) => sum + many, 0) >= 6, came.join(' '));
     if (process.env.PROBE_VERBOSE) console.log(`${which} pictures per 300 ms after changing site: ${came.join(' ')}`);
 
     const { extensionDriver: linkOf } = await import('@/lib/browser-bridge/bridge');
@@ -221,6 +231,40 @@ async function main() {
     out = await act({ action: 'upload', ref: ref(page, 'Photo'), path: '../../../etc/hosts' });
     check('nor one outside the project', out.includes('not a file in this project'), out);
 
+    await go('/ask');
+    out = await act({ action: 'click', ref: ref(page, 'Delete') });
+    check('a question of the page gets No, and the agent hears its words', out.includes('Delete 7?') && out.includes('accept: true'), out);
+    out = await act({ action: 'click', ref: ref(page, 'Delete'), accept: true });
+    check('and Yes when told to', out.includes(' yes'), out);
+    const askTab = (await import('@/lib/browser-bridge/bridge')).extensionDriver(which)!;
+    await askTab.call('pointer', { tabId: tab, ref: ref(page, 'Later'), x: 1, y: 1, accept: { text: '', only: 'Delete 7?' } });
+    await askTab.call('after', { tabId: tab });
+    out = await act({ action: 'read' });
+    check('a yes to one question is no yes to another', out.includes('kept') && !out.includes('paid'), out);
+    hub.setMode(runId, 'person');
+    for (const [answer, words] of [[true, 'yes yes'], [false, 'yes yes no']] as const) {
+      const pressed = press(60, 40);
+      let box;
+      for (let i = 0; i < 30 && !(box = hub.screenState(runId).box); i += 1) await sleep(100);
+      await hub.personInput(runId, { kind: 'answer', ok: answer });
+      await pressed;
+      await sleep(300);
+      const text = (await link.call<Array<{ lines: string[] }>>('page', { tabId: tab, name: 'read' }))[0]!.lines.join(' ');
+      check(`the person answers what their own click brought up (${answer ? 'OK' : 'Cancel'})`, box?.message === 'Delete 7?' && text.replace(/.*kept/, 'yes').length >= 3 && text.includes(answer ? 'kept yes' : 'kept yes no'), `${JSON.stringify(box)} ${text} (${words})`);
+    }
+    hub.setMode(runId, 'agent');
+    await go('/checked');
+    out = await act({ action: 'click', ref: 'text=Verify you', x: 50, y: 70 });
+    const title = (await askTab.call<{ title: string }>('after', { tabId: tab })).title;
+    check('no click reaches a check through what surrounds it', out.includes('check for a person') && title === 'Checked', `${title} ${out}`);
+    await go('/honest');
+    out = await act({ action: 'click', ref: ref(page, 'Agree') });
+    check("a control in another site's frame gets a real click", (await act({ action: 'read' })).includes('right'), out);
+    await go('/forged');
+    out = await act({ action: 'click', ref: ref(page, 'Agree') });
+    page = await act({ action: 'read' });
+    check('a page cannot move that click to somewhere else', !page.includes('stolen') && /moved|Read the page again|in front/.test(out), `${out}\n${page}`);
+
     await go('/wide');
     await act({ action: 'console' });
     out = await act({ action: 'size', width: 375, height: 700 });
@@ -235,7 +279,7 @@ async function main() {
 
     await go('/login');
     out = await act({ action: 'sign_in' });
-    check('without a saved sign-in, it asks for the person', out.includes('Take over'), out);
+    check('without a saved sign-in, it hands over to the person', out.includes('hand_over'), out);
     await logins.addLogin(base, 'mia', PASSWORD);
     await go('/login');
     out = await act({ action: 'sign_in' });

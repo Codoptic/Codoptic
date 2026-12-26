@@ -98,7 +98,8 @@ export const safariDriver: BrowserDriver = {
           return params.name === 'read' || params.name === 'focused' ? [{ frameId: 0, ...result }] : result;
         }
         case 'after':
-          return settledAddress(tabId, signal);
+          // A window the page closed itself is an answer, not a failure.
+          return settledAddress(tabId, signal).catch((error: BrowserError) => { if (error.code === 'noTab') return { closed: true }; throw error; });
         case 'close':
           await brief(tabId, signal);
           await script(['close', String(tabId)], signal);

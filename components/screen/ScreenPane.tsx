@@ -1,9 +1,9 @@
 'use client';
 
-import { AppWindow, Bot, ChevronDown, ExternalLink, FlaskConical, Globe, Hand, Keyboard, Loader2, MonitorPlay, Users } from 'lucide-react';
+import { AppWindow, Bot, Check, ChevronDown, ExternalLink, FlaskConical, Globe, Hand, Keyboard, Loader2, MonitorPlay, Users, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Button, IconButton, Menu, Segmented } from '@/components/ui';
-import type { ControlMode, PersonInput } from '@/lib/live-view/types';
+import type { ControlMode, PageBox, PersonInput } from '@/lib/live-view/types';
 import { useScreen } from './useScreen';
 
 const KIND = { browser: Globe, tests: FlaskConical, app: AppWindow } as const;
@@ -16,7 +16,7 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
   const picture = useRef<HTMLImageElement>(null);
   const latest = useRef('');
   const paint = () => { if (picture.current && latest.current) picture.current.src = latest.current; };
-  const { state, size, over, lost, problem, setMode, pick, reveal, input } = useScreen(address, (frame) => {
+  const { state, size, over, lost, problem, setMode, pick, reveal, skip, input } = useScreen(address, (frame) => {
     latest.current = `data:image/jpeg;base64,${frame.data}`;
     paint();
   });
@@ -177,6 +177,7 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
             {source?.note ?? (source ? <span role="status" className="inline-flex items-center gap-2"><Loader2 size={16} aria-hidden className="animate-spin" />Waiting for the first picture…</span> : over ? 'Nothing was on screen when the run ended.' : 'When the agent uses a browser or a Mac app, you watch it here and can take over.')}
           </div>
         )}
+        {state.box && using && <PageQuestion key={state.box.message} box={state.box} where={source?.url ?? ''} touch={touch} onAnswer={(ok, text) => { input({ kind: 'answer', ok, ...(text === undefined ? {} : { text }) }); if (!touch) keys.current?.focus({ preventScroll: true }); }} />}
         {lost && !over && <p role="status" className="absolute inset-x-0 top-0 bg-warn/15 px-3 py-1.5 text-center text-[13px] text-warn">Lost the line. Trying again…</p>}
         {/* What the person types goes through this field, so that accents, other alphabets, paste and a phone's keyboard all work. */}
         <textarea
@@ -199,8 +200,9 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
       </div>
 
       <div className="shrink-0 space-y-2 border-t border-ink-700 px-3 py-2">
-        <p aria-live="polite" className="truncate text-[13px] leading-5 text-ink-300">
+        <p aria-live="polite" title={state.need} className={`text-[13px] leading-5 text-ink-300 ${state.need ? 'line-clamp-2' : 'truncate'}`}>
           {problem ? <span role="alert" className="text-danger">{problem}</span>
+            : state.need && !(touch && typing) ? <span className="font-medium text-accent-warm">Your turn: {state.need}</span>
             : touch && using && !typing ? 'Tap a field, then the keyboard button, to type.'
               : state.waiting ? <span className="text-accent-warm">The agent is waiting for you.{touch ? '' : ' Press Esc twice to hand back.'}</span>
               : state.mode === 'person' ? touch ? 'You have the page. What you type stays private.' : 'What you type stays private. Press Esc twice to hand back.'
@@ -220,7 +222,8 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
               />
             )}
             {touch && using && <IconButton icon={Keyboard} label="Type on the page" className="!h-11 !w-11" onClick={() => keys.current?.focus()} />}
-            {state.mode === 'person' && <Button icon={Bot} tone="go" filled className="ml-auto" onClick={() => change('agent')}>Hand back</Button>}
+            {state.need && <IconButton icon={X} label="Skip it" tone="stop" className={`ml-auto ${touch ? '!h-11 !w-11' : ''}`} onClick={skip} />}
+            {state.mode === 'person' && <Button icon={state.need ? Check : Bot} tone="go" filled className={state.need ? '' : 'ml-auto'} onClick={() => change('agent')}>{state.need ? 'Done' : 'Hand back'}</Button>}
           </div>
         )}
       </div>
@@ -248,5 +251,28 @@ export function ScreenPeek({ address, onOpen }: { address: string; onOpen: () =>
       <span className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden bg-ink-950"><img ref={picture} alt="" width={96} height={64} src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" className="h-full w-full object-cover object-top" /></span>
       <span className="min-w-0 flex-1 pr-3"><span className="block text-sm font-medium text-ink-100">{state.waiting ? 'Waiting for you' : 'Live screen'}</span><span className="block truncate text-[13px] leading-5 text-ink-400">{state.doing?.words ?? source?.where ?? 'Connecting…'}</span></span>
     </button>
+  );
+}
+
+/** A box the page put up after the person's own click. A picture of the page does not show it, so it is asked here. */
+function PageQuestion({ box, where, touch, onAnswer }: { box: PageBox; where: string; touch?: boolean; onAnswer: (ok: boolean, text?: string) => void }) {
+  const [text, setText] = useState(box.value);
+  const size = touch ? 'min-h-11' : '';
+  return (
+    <form
+      role="alertdialog"
+      aria-label="The page asks"
+      onSubmit={(event) => { event.preventDefault(); onAnswer(true, box.kind === 'prompt' ? text : undefined); }}
+      onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onAnswer(false); } }}
+      className="absolute inset-x-3 top-3 mx-auto max-w-sm space-y-3 rounded-xl border border-ink-600 bg-ink-850 p-4 shadow-lg"
+    >
+      <p className="truncate text-[13px] text-ink-400">{where.replace(/^https?:\/\//, '').split('/')[0]} asks</p>
+      <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words text-sm leading-5 text-ink-100">{box.message || 'Go on?'}</p>
+      {box.kind === 'prompt' && <input autoFocus value={text} onChange={(event) => setText(event.target.value)} aria-label="Your answer" className={`w-full rounded-md border border-ink-600 bg-ink-950 px-3 text-base text-ink-100 ${touch ? 'h-11' : 'h-9'}`} />}
+      <div className="flex justify-end gap-2">
+        {box.kind !== 'alert' && <Button className={size} onClick={() => onAnswer(false)}>Cancel</Button>}
+        <Button type="submit" tone="go" filled className={size} autoFocus={box.kind !== 'prompt'}>OK</Button>
+      </div>
+    </form>
   );
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { setPageHeld } from '@/lib/browser-bridge/session';
 import { CodeAgentLoop } from '../codeAgentLoop';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -86,5 +87,13 @@ describe('asking again after the person answered', () => {
     const { results, ctx } = await run(false);
     expect(results.join('\n')).not.toMatch(/already answered/);
     expect(ctx.planClarification?.questions).toHaveLength(1);
+  });
+
+  // Found live, 27 December 2026: at a one-time code field the agent asked for the code in the chat and offered to type it in.
+  it('turns a question back once while the open page waits for something only the person may enter', async () => {
+    setPageHeld('run-reask', true);
+    const { results } = await run(false);
+    setPageHeld('run-reask', false);
+    expect(results.filter((text) => text.includes('hand_over'))).toHaveLength(1);
   });
 });

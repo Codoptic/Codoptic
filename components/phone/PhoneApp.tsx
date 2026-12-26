@@ -98,7 +98,7 @@ export function PhoneApp() {
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
             {place.tab === 'needs' && <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'needs', run: id })} />}
             {place.tab === 'needs' && <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />}
-            {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
+            {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
             {place.tab === 'runs' && <Runs home={home} live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />}
             {place.tab === 'new' && <NewRun live={live} full={Boolean(home?.access?.full)} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}

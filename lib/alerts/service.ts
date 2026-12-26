@@ -181,6 +181,20 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   const base = { project: run.projectName, task: run.title };
   const signal = getRunAbortSignal(run.runId);
   const live = signal !== undefined && !signal.aborted;
+  if (call?.yours) {
+    return {
+      message: {
+        ...base,
+        headline: 'Your turn on the live screen',
+        body: `${call.yours}\nOpen the run in Codoptic, on your phone or Mac: the page is ready for you there. The agent carries on by itself when it is done.`,
+        choices: [{ label: 'Done', say: 'APPROVE', tone: 'go' }, { label: 'Skip', say: 'DECLINE', tone: 'stop' }, { label: 'Stop', say: 'STOP', tone: 'stop' }],
+        ownWords: 'Done says you have finished it. Skip lets the agent go on without it. Stop ends the run.',
+        otherwise: call.expiresAt ? `Skipped at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody does it, and the run carries on without it.` : 'The run waits for you.',
+        urgent: true,
+      },
+      target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
+    };
+  }
   if (call) {
     const { command: line, description, ...more } = call.input;
     // A command is shown as it will run. Anything it carries besides its own description is shown too, so nothing is approved unseen.

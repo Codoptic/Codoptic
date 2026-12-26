@@ -4,7 +4,8 @@
  */
 const HOST = 'com.codoptic.bridge';
 const GROUP = 'Codoptic';
-const MAX_TABS = 12;
+/** Several runs share the group, so this only stops one that opens tabs without end. */
+const MAX_TABS = 40;
 let port = null;
 let status = 'offline';
 /** Why the helper last went away, and how long to wait before the next try. */
@@ -16,6 +17,18 @@ const dialogs = new Map();
 const casting = new Map();
 const relayed = new Set();
 const logs = new Map();
+/** Windows a page of ours opened. A pop-up window cannot be in a tab group, so they are remembered instead. */
+const popups = new Set();
+const expected = new Map();
+/** Which tabs a tab opened since it was last asked. */
+const openedBy = new Map();
+/** What the agent said to answer when its own next step makes the page ask, files the page gave, and file choosers it opened. */
+const answers = new Map();
+const downloads = new Map();
+const choosers = new Set();
+/** When the person last used a tab through Codoptic, and a box the page has put up to them there. */
+const hands = new Map();
+const asking = new Set();
 /** One thing at a time in a tab, so the person's click and the agent's never mix into each other. */
 const queues = new Map();
 function inTurn(tabId, work) {
@@ -81,8 +94,34 @@ async function join(tab) {
 }
 async function ours() {
   const groups = new Set((await chrome.tabGroups.query({ title: GROUP })).map((g) => g.id));
-  return (await chrome.tabs.query({})).filter((tab) => groups.has(tab.groupId));
+  return (await chrome.tabs.query({})).filter((tab) => groups.has(tab.groupId) || popups.has(tab.id));
 }
+/** A page of ours opened a tab or a window: it belongs to the same work. */
+const blank = (url) => !url || url === 'about:blank';
+async function adopt(tab) {
+  const window = await chrome.windows.get(tab.windowId).catch(() => null);
+  if (!window) return;
+  if (window.type === 'normal') await join(tab).catch(() => undefined);
+  else popups.add(tab.id);
+}
+chrome.tabs.onCreated.addListener(async (tab) => {
+  const live = () => [...expected.values()].some((at) => at.until > Date.now());
+  // A new tab often does not say yet where it goes, and only the address tells whose it is.
+  for (let i = 0; i < 20 && tab && blank(tab.pendingUrl) && blank(tab.url) && tab.openerTabId === undefined && live() && ![...expected.values()].some((at) => blank(at.url)); i += 1) {
+    await new Promise((r) => setTimeout(r, 60));
+    tab = await chrome.tabs.get(tab.id).catch(() => null);
+  }
+  if (!tab) return;
+  const from = [...expected].find(([, at]) => at.until > Date.now() && [tab.pendingUrl, tab.url].some((url) => blank(url) ? blank(at.url) : url === at.url));
+  const opener = tab.openerTabId !== undefined && attached.has(tab.openerTabId);
+  if (!from && !opener) return;
+  // Said before anything is waited for, so that the step that opened it hears of it.
+  const by = from ? from[0] : tab.openerTabId;
+  openedBy.set(by, [...(openedBy.get(by) ?? []), tab.id]);
+  expected.delete(by);
+  await adopt(tab);
+});
+chrome.tabs.onRemoved.addListener((tabId) => { popups.delete(tabId); for (const kept of [downloads, choosers, answers, hands, asking, openedBy, expected, dialogs, logs, queues]) kept.delete(tabId); });
 /** The tab, if it is still in the group and shows a web page. Everything that touches a page goes through here. */
 async function mine(tabId) {
   const tab = (await ours()).find((t) => t.id === tabId);
@@ -117,6 +156,7 @@ function within(ms, message, work) {
 }
 /** "e5" is in the page itself; "f12e5" is in frame 12. */
 function split(ref) {
+  if (/^text=./.test(ref ?? '')) return { frameId: 0, ref: ref.slice(0, 200) };
   const m = /^(?:f(\d+))?(e\d+)$/.exec(ref ?? '');
   if (!m) throw fail('badRef', 'Use a reference from the last read, such as e5.');
   return { frameId: Number(m[1] ?? 0), ref: m[2] };
@@ -210,13 +250,65 @@ chrome.debugger.onEvent.addListener(({ tabId, sessionId }, method, params) => {
   if (method === 'Page.frameNavigated' && !params.frame.parentId && casting.has(tabId)) expectPicture(tabId);
   if (relayed.has(tabId)) return void port?.postMessage({ event: 'cdp', tabId, sessionId, method, params });
   heard(tabId, method, params);
+  if (method === 'Page.javascriptDialogClosed' && asking.delete(tabId)) return void port?.postMessage({ event: 'dialogGone', tabId });
+  if (method === 'Page.windowOpen') return void expected.set(tabId, { url: params.url, until: Date.now() + 3_000 });
+  if (method === 'Page.fileChooserOpened') return void choosers.add(tabId);
+  if (method === 'Input.dragIntercepted') return void dragged.get(tabId)?.(params.data);
+  if (method === 'Page.downloadWillBegin') {
+    const list = downloads.get(tabId) ?? [];
+    downloads.set(tabId, [...list, { guid: params.guid, url: params.url, name: params.suggestedFilename, state: 'started' }].slice(-5));
+    return;
+  }
+  if (method === 'Page.downloadProgress') {
+    const file = downloads.get(tabId)?.find((one) => one.guid === params.guid);
+    if (file) Object.assign(file, { state: params.state === 'inProgress' ? 'started' : params.state, size: params.receivedBytes });
+    return;
+  }
   if (method !== 'Page.javascriptDialogOpening') return;
-  // Leaving a page with unsaved work is the person's decision too.
-  const accept = params.type === 'alert';
-  dialogs.set(tabId, `${params.type}: ${String(params.message).slice(0, 300)}${accept ? '' : ' (answered Cancel)'}`);
-  // "Are you sure?" is a decision for the person, so it is answered no and reported.
-  chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept }).catch(() => undefined);
+  // "Are you sure?" is answered no and reported, unless the step just agreed to was to say yes. Leaving a page with unsaved work is never that.
+  // The person's own click brought it up, so it is theirs to answer, wherever they are watching from.
+  if (params.type !== 'beforeunload' && Date.now() - (hands.get(tabId) ?? 0) < 3_000) {
+    asking.add(tabId);
+    port?.postMessage({ event: 'dialog', tabId, kind: params.type, message: String(params.message).slice(0, 500), value: String(params.defaultPrompt ?? '').slice(0, 500) });
+    return;
+  }
+  let yes = params.type !== 'beforeunload' && answers.get(tabId);
+  // Agreed to for one question, in its own words: another one is not that.
+  if (yes?.only !== undefined && yes.only !== String(params.message).slice(0, 300)) yes = null;
+  if (yes) answers.delete(tabId);
+  const accept = params.type === 'alert' || Boolean(yes);
+  dialogs.set(tabId, `${params.type}: ${String(params.message).slice(0, 300)}${params.type === 'alert' ? '' : accept ? ' (answered OK)' : ' (answered Cancel)'}`);
+  chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept, ...(accept && params.type === 'prompt' ? { promptText: yes.text ?? '' } : {}) }).catch(() => undefined);
 });
+
+const dragged = new Map();
+/**
+ * A frame of another site cannot tell where it sits, so it calls out and the page around it, which knows the caller, answers
+ * for it. Level by level up to the window.
+ */
+async function placed(tabId, frameId, found) {
+  let at = { ...found, frameId };
+  for (let level = 0; level < 4 && !at.placed; level += 1) {
+    const once = crypto.randomUUID();
+    await inPage(tabId, 'callOut', [once], at.frameId);
+    await new Promise((r) => setTimeout(r, 30));
+    const answer = (await inPage(tabId, 'placeOf', [once, at.x, at.y])).find((frame) => frame.result && !frame.result.none);
+    if (!answer) return found;
+    if (answer.result.error) return { ...found, error: answer.result.error };
+    at = { x: answer.result.x, y: answer.result.y, placed: answer.result.placed, covered: at.covered ?? answer.result.covered, frameId: answer.frameId };
+  }
+  return { ...found, x: at.x, y: at.y, covered: at.covered, placed: Boolean(at.placed), inner: { x: found.x, y: found.y } };
+}
+/** Steps that may open a file chooser: it is caught, or it would come up on the person's screen and wait. */
+async function withChooserCaught(tabId, work) {
+  // A page that hangs answers nothing; the step itself finds that out and says so.
+  await within(1_500, '', cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: true })).catch(() => undefined);
+  let went = false;
+  try { const result = await work(); went = !result?.error; return result; } finally {
+    if (!went) answers.delete(tabId);
+    setTimeout(() => attached.has(tabId) && cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => undefined), 700);
+  }
+}
 
 const KEYS = { Enter: [13, '\r'], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], ArrowUp: [38], ArrowDown: [40], ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35], PageUp: [33], PageDown: [34], Space: [32, ' '] };
 const HELD = { alt: 1, option: 1, ctrl: 2, control: 2, cmd: 4, command: 4, meta: 4, shift: 8 };
@@ -264,23 +356,42 @@ const methods = {
   },
   async page({ tabId, name, args = [], ref }) {
     await mine(tabId);
+    if (name === 'personCheck') {
+      const frames = (await inPage(tabId, name, args)).filter((f) => f.result);
+      return { ...frames.find((f) => f.frameId === 0)?.result, secrets: frames.some((f) => f.result.secrets) };
+    }
     if (name === 'read' || name === 'focused') {
       const frames = await inPage(tabId, name, args);
       return frames.filter((f) => f.result).sort((a, b) => a.frameId - b.frameId).map((f) => ({ frameId: f.frameId, ...f.result }));
     }
+    // A page in the background is told it is on show only while it is attached; until then it never hears that it was scrolled.
+    if (name === 'scroll' || name === 'scrollIn') await attach(tabId);
     const at = ref === undefined ? { frameId: 0 } : split(ref);
     const [frame] = await inPage(tabId, name, ref === undefined ? args : [at.ref, ...args], at.frameId);
     if (!frame?.result) throw fail('failed', 'The page did not answer.');
+    if (name === 'locate' && !frame.result.error && frame.result.placed === false) return placed(tabId, at.frameId, frame.result);
     return frame.result;
   },
-  async pointer({ tabId, ref, x, y, submits, leads, button = 'left', count = 1, hover = false }) {
+  async pointer({ tabId, ref, x, y, submits, leads, button = 'left', count = 1, hover = false, spot, accept }) {
     await mine(tabId);
     await attach(tabId);
-    return inTurn(tabId, async () => {
+    return inTurn(tabId, () => withChooserCaught(tabId, async () => {
+    hands.delete(tabId);
+    if (accept) answers.set(tabId, accept);
+    const { frameId } = split(ref);
+    if (frameId) await inPage(tabId, 'pointerAt', [true], frameId);
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     // A page sees the pointer arrive and can put something else there, so it is looked at again right before the press.
-    const now = await methods.page({ tabId, name: 'locate', ref });
+    const now = await methods.page({ tabId, name: 'locate', ref, args: spot ? [spot] : [] });
     if (now.error) return { error: now.error };
+    if (now.placed === false) return { error: 'moved' };
+    if (frameId && now.inner) {
+      // The page around the frame said where it is. The frame itself has to have felt the pointer there, or the press would land elsewhere.
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: now.x, y: now.y });
+      let felt = null;
+      for (let i = 0; i < 10 && !felt; i += 1) { await new Promise((r) => setTimeout(r, 40)); felt = (await inPage(tabId, 'pointerAt', [false], frameId))[0]?.result?.at; }
+      if (!felt || Math.abs(felt.x - now.inner.x) > 3 || Math.abs(felt.y - now.inner.y) > 3) return { error: 'moved' };
+    }
     if (now.covered) return { error: 'covered' };
     if ((submits !== undefined && now.submits !== submits) || (leads !== undefined && now.leads !== leads)) return { error: 'changed' };
     if (hover) return { ok: true };
@@ -290,26 +401,65 @@ const methods = {
       await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
     }
     return { ok: true };
-    });
+    }));
   },
   /** From one control to another, in steps, as a hand moves it. */
-  async drag({ tabId, from, to }) {
+  /** A slider the page drew: held, moved and let go where the value lies, then nudged with the arrow keys if it is a step off. */
+  async slide({ tabId, ref, value }) {
     await mine(tabId);
     await attach(tabId);
     return inTurn(tabId, async () => {
-      const end = await methods.page({ tabId, name: 'locate', ref: to });
+      const mouse = (type, at, more) => cdp(tabId, 'Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1, ...more });
+      const first = await methods.page({ tabId, name: 'track', ref, args: [value] });
+      if (first.error) return first;
+      if (!first.top) return { error: 'inFrame' };
+      const under = await methods.page({ tabId, name: 'locate', ref });
+      if (under.error || under.covered) return { error: under.error ?? 'covered' };
+      await mouse('mouseMoved', first.from, { button: 'none' });
+      await mouse('mousePressed', first.from, { buttons: 1 });
+      for (let i = 1; i <= 6; i += 1) await mouse('mouseMoved', { x: first.from.x + ((first.to.x - first.from.x) * i) / 6, y: first.from.y + ((first.to.y - first.from.y) * i) / 6 }, { buttons: 1 });
+      await mouse('mouseReleased', first.to);
+      await new Promise((r) => setTimeout(r, 80));
+      let now = (await methods.page({ tabId, name: 'track', ref, args: [value] })).now;
+      if (now !== undefined && now !== value) {
+        if ((await methods.page({ tabId, name: 'focus', ref })).ok) for (let i = 0; i < 12 && now !== value; i += 1) {
+          await pressKey(tabId, parseKey(now < value ? 'ArrowRight' : 'ArrowLeft'));
+          await new Promise((r) => setTimeout(r, 30));
+          const next = (await methods.page({ tabId, name: 'track', ref, args: [value] })).now;
+          if (next === now || (next - value) * (now - value) < 0) { now = next; break; }
+          now = next;
+        }
+      }
+      return { ok: true, now };
+    });
+  },
+  async drag({ tabId, from, to, spot }) {
+    await mine(tabId);
+    await attach(tabId);
+    return inTurn(tabId, async () => {
+      const end = await methods.page({ tabId, name: 'locate', ref: to, args: spot ? [spot] : [] });
       const start = await methods.page({ tabId, name: 'locate', ref: from });
       // Bringing the first into view can move the second, so it is measured again without scrolling.
-      const now = await methods.page({ tabId, name: 'where', ref: to });
+      const now = await methods.page({ tabId, name: 'where', ref: to, args: spot ? [spot] : [] });
       for (const at of [start, end, now]) if (at.error) return { error: at.error };
       if (start.covered) return { error: 'covered' };
+      // Measured inside a frame, these are not places in the window: the press would land on something else.
+      if (split(from).frameId || split(to).frameId) return { error: 'inFrame' };
       if (!now.inView) return { error: 'apart' };
       const move = (x, y, buttons) => cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: buttons ? 'left' : 'none', buttons });
       await move(start.x, start.y, 0);
-      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: start.x, y: start.y, button: 'left', buttons: 1, clickCount: 1 });
+      // A part the browser itself drags would otherwise take hold of the person's own mouse. It is caught, and dropped here instead.
+      let load = null;
+      dragged.set(tabId, (data) => { load = data; });
       try {
-        for (let i = 1; i <= 12; i += 1) await move(start.x + ((now.x - start.x) * i) / 12, start.y + ((now.y - start.y) * i) / 12, 1);
+        if (start.drags) await cdp(tabId, 'Input.setInterceptDrags', { enabled: true });
+        await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: start.x, y: start.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let i = 1; i <= 12 && !load; i += 1) await move(start.x + ((now.x - start.x) * i) / 12, start.y + ((now.y - start.y) * i) / 12, 1);
+        if (start.drags) for (let i = 0; i < 10 && !load; i += 1) await new Promise((r) => setTimeout(r, 30));
+        if (load) for (const type of ['dragEnter', 'dragOver', 'dragOver', 'drop']) await cdp(tabId, 'Input.dispatchDragEvent', { type, x: now.x, y: now.y, data: load });
       } finally {
+        dragged.delete(tabId);
+        if (start.drags) await cdp(tabId, 'Input.setInterceptDrags', { enabled: false }).catch(() => undefined);
         await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: now.x, y: now.y, button: 'left', clickCount: 1 });
       }
       return { ok: true };
@@ -326,14 +476,14 @@ const methods = {
       return { ok: true };
     });
   },
-  async key({ tabId, key }) {
+  async key({ tabId, key, accept }) {
     const at = parseKey(key);
     if (!at) throw fail('badKey', `Keys: ${Object.keys(KEYS).join(', ')}, a letter or digit, with cmd, ctrl, alt or shift in front, such as cmd+a.`);
     // The clipboard is the person's: copying from it would show the agent what they last copied.
     if (at.modifiers & 6 && /^[cvx]$/i.test(at.key)) throw fail('badKey', 'Copy, cut and paste use the person\'s own clipboard. Read the text and type it instead.');
     await mine(tabId);
     await attach(tabId);
-    return inTurn(tabId, async () => { await pressKey(tabId, at); return { ok: true }; });
+    return inTurn(tabId, () => withChooserCaught(tabId, async () => { hands.delete(tabId); if (accept) answers.set(tabId, accept); await pressKey(tabId, at); return { ok: true }; }));
   },
   async back({ tabId, forward }) {
     await mine(tabId);
@@ -370,10 +520,18 @@ const methods = {
     return { ok: true };
   },
   /** The person using the page through Codoptic. Their own hands, so nothing here is refused for being private. */
-  async person({ tabId, kind, x, y, dx, dy, button = 'left', count = 1, text, key, held = 0, caret }) {
+  async person({ tabId, kind, x, y, dx, dy, button = 'left', count = 1, text, key, held = 0, caret, ok }) {
     await mine(tabId);
     await attach(tabId);
+    if (kind === 'answer') {
+      if (!asking.delete(tabId)) return { ok: true };
+      await chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: ok === true, ...(ok && text !== undefined ? { promptText: text } : {}) });
+      return { ok: true };
+    }
+    // The page stands still until its box is answered.
+    if (asking.has(tabId)) return { ok: true };
     return inTurn(tabId, async () => {
+      if (kind !== 'move') hands.set(tabId, Date.now());
       const mouse = (type, more) => cdp(tabId, 'Input.dispatchMouseEvent', { type, x, y, modifiers: held, ...more });
       if (kind === 'move') await mouse('mouseMoved', { button: 'none' });
       else if (kind === 'drag') await mouse('mouseMoved', { button, buttons: 1 });
@@ -391,7 +549,7 @@ const methods = {
           if (at) await pressKey(tabId, at);
         }
       }
-      if (kind !== 'move' && kind !== 'wheel' && kind !== 'drag') await inPage(tabId, 'caret', ['keep']).catch(() => undefined);
+      if (kind !== 'move' && kind !== 'wheel' && kind !== 'drag' && !asking.has(tabId)) await inPage(tabId, 'caret', ['keep']).catch(() => undefined);
       return { ok: true };
     });
   },
@@ -429,10 +587,22 @@ const methods = {
   },
   /** Where the tab is after an action, and any box the page put up. */
   async after({ tabId }) {
-    const tab = await loaded(tabId, 10_000).catch(() => null);
+    // Some pages never say they have finished. What they show is read either way.
+    const tab = await loaded(tabId, 4_000).catch(() => null);
     const dialog = dialogs.get(tabId);
     dialogs.delete(tabId);
-    return { ...(tab ? brief(tab) : { closed: true }), dialog };
+    answers.delete(tabId);
+    const chooser = choosers.delete(tabId);
+    // A window takes a moment to appear after the page asked for it.
+    for (let i = 0; i < 20 && expected.has(tabId); i += 1) await new Promise((r) => setTimeout(r, 100));
+    expected.delete(tabId);
+    const opened = [];
+    for (const id of openedBy.get(tabId) ?? []) { const made = await loaded(id, 5_000).catch(() => null); if (made) opened.push(brief(made)); }
+    openedBy.delete(tabId);
+    let files = downloads.get(tabId);
+    for (let i = 0; i < 20 && files?.some((file) => file.state === 'started'); i += 1) await new Promise((r) => setTimeout(r, 150));
+    downloads.delete(tabId);
+    return { ...(tab ? brief(tab) : { closed: true }), dialog, chooser, downloads: files, opened };
   },
   async close({ tabId }) {
     if (!(await ours()).some((t) => t.id === tabId)) throw fail('noTab', 'That tab is not in the Codoptic group.');

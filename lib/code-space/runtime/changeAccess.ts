@@ -8,8 +8,8 @@ export async function changeAccess(full: boolean): Promise<AccessState & { possi
   let released = 0;
   if (accessState().full) {
     for (const call of listEveryParkedToolCall()) {
-      // Something only macOS can allow is not a permission Codoptic can give.
-      if (call.setup) continue;
+      // Something only macOS can allow, or only the person can do, is not a permission Codoptic can give.
+      if (call.setup || call.yours) continue;
       const answer = await answerToolCall(call.toolCallId, { decision: 'approved', scope: 'once' }).catch(() => null);
       if (answer?.status === 200) released += 1;
     }
