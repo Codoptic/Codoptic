@@ -151,6 +151,30 @@ describe('a file written with create_files more: true', () => {
     expect([...ctx.unfinishedFiles ?? []]).toEqual(['a.js']);
   });
 
+  it('keeps talk of any length out of a script, and still takes unmarked code (goal-long2: remarks of 1,600 characters became the end of a module)', async () => {
+    const talk = `My replies keep getting commentary appended. Let me read the file to see what it holds now.\n\n${'Then I will add the rest of the functions, one after another.\n'.repeat(20)}- makeItem\n- module.exports\n`;
+    const code = `  return {\n${Array.from({ length: 60 }, (_, i) => `    key${i}: ${i},`).join('\n')}\n  };\n}\nfunction next() {\n`;
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'q.js', content: 'function build() {\n', reason: 'q', more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: talk }),
+      // Unfinished code with no mark: open at its end, so it does not parse yet, but it is code.
+      turn({ stopReason: 'end_turn', text: code }),
+      turn({ stopReason: 'end_turn', text: talk }),
+      turn({ stopReason: 'end_turn', text: `}\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote q.js.' } }] }),
+    ];
+    const notes: string[] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      notes.push((args[1] as Array<{ content: string }>).at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write q.js');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'q.js'), 'utf8')).toBe(`function build() {\n${code}}\n`);
+    expect(notes[2]).toMatch(/^Nothing was added: /);
+  });
+
   it('says a file is still unfinished when the run turns to other files, until it is added to (re-bench cmp5: forgotten for 15 minutes)', async () => {
     const results: string[] = [];
     const replies: AssistantTurn[] = [

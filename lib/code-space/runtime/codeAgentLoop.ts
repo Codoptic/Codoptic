@@ -1090,7 +1090,8 @@ export class CodeAgentLoop {
     // tools: taken as file text it went into the source, 13 times in one file (re-bench cmp2). Two in a row and the model
     // gets its tools back to read what the file holds.
     const marked = text.split('\n').some((line) => line.trim() === LONG_WRITE_START);
-    const remark = !marked && !finished && text.trim().length < FILE_PART_FLOOR && (cut ? hiddenTokens(turn) > HIDDEN_THINKING_LIMIT : write.replies > 1 || Boolean(started));
+    const short = text.trim().length < FILE_PART_FLOOR && (cut ? hiddenTokens(turn) > HIDDEN_THINKING_LIMIT : write.replies > 1 || Boolean(started));
+    const remark = !marked && !finished && (short || (!cut && (write.replies > 1 || Boolean(started)) && opensAsTalk(write.path, started, text)));
     if (!carried && write.path && remark) {
       write.remarks = (write.remarks ?? 0) + 1;
       if (write.remarks < 2) {
@@ -1989,6 +1990,19 @@ function unparsedNote(filePath: string, content: string): string {
   const all = content.split('\n');
   const shown = found.slice(0, 5).map((item) => `- ${item.line ? `line ${item.line}: ${(all[item.line - 1] ?? '').trim().slice(0, 160)}\n  ` : ''}${item.message.replace(/ Fix the edit so the file parses, then retry\.$/, '')}`);
   return ` It does not parse yet:\n${shown.join('\n')}\nFix those lines with edit_file; do not write the whole file again. If a line is something you said rather than part of the file, remove it.`;
+}
+
+/**
+ * Whether the first line of a reply cannot follow what a script file holds: the model is talking, at any length. Unfinished code
+ * fails only at its end, and a slip further down is still the model's code, so only the first line decides. In a six-hour goal
+ * one helper's remarks of 700 to 1,600 characters became the end of a module, and it spent minutes taking them out again.
+ */
+function opensAsTalk(filePath: string, holds: string, text: string): boolean {
+  if (!text.trim()) return false;
+  const before = holds && !holds.endsWith('\n') ? `${holds}\n` : holds;
+  const lines = text.split('\n');
+  const first = before.split('\n').length + lines.findIndex((line) => line.trim());
+  return validateSyntaxLightweight(filePath, `${before}${text}\n`)[0]?.line === first;
 }
 
 /** The one plain relative file path a short reply names among other words, if exactly one. */
