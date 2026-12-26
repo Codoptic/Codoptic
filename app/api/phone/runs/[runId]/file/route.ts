@@ -20,6 +20,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ runId: s
       'content-disposition': dispositionOf(file.name, file.inline),
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
+      // Even a file that is opened in the page cannot run script: it has no origin of its own and no scripts.
+      'content-security-policy': "default-src 'none'; sandbox",
     },
   });
 }

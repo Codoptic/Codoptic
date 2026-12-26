@@ -206,6 +206,16 @@ describe('with a session', () => {
     expect((await call('/api/phone/transcribe', { raw: small })).status).toBe(401);
   });
 
+  it('takes a message with files, up to 90 MB, on act and start only, and refuses more', async () => {
+    const { cookie } = await pair();
+    const big = JSON.stringify({ data: 'x'.repeat(16 * 1024 * 1024) });
+    for (const address of ['/api/phone/act', '/api/phone/start']) expect([address, (await call(address, { raw: big, cookie })).status]).toEqual([address, 200]);
+    expect((await call('/api/phone/transcribe', { raw: big, cookie })).status).toBe(413);
+    // The gateway answers 413 and drops the connection while the body is still arriving, so the sender may see either.
+    const over = await call('/api/phone/act', { raw: JSON.stringify({ data: 'x'.repeat(91 * 1024 * 1024) }), cookie }).then((answer) => answer.status, () => 'cut off');
+    expect([413, 'cut off']).toContain(over);
+  });
+
   it('never lets Codoptic’s own cookies or headers out, nor the phone’s forged ones in', async () => {
     const { cookie } = await pair();
     const page = await call('/phone', { cookie: `${cookie}; ${APPROVAL_COOKIE}=forged`, headers: { [GATE_HEADER]: 'forged', [PHONE_HEADER]: 'someone', [CONFIRMED_HEADER]: 'all', authorization: 'Bearer x', 'x-codoptic-token': 'x' } });

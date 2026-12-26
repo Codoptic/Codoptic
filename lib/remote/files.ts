@@ -10,7 +10,7 @@ import { isLive } from './inbox';
  * must still be inside the run's project once links are resolved. A secret is never sent, whatever the run changed.
  */
 
-export const FILE_MAX_BYTES = 20 * 1024 * 1024;
+export const FILE_MAX_BYTES = 25 * 1024 * 1024;
 
 const IMAGES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const TEXT = new Set(['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'log', 'yaml', 'yml', 'xml', 'toml', 'ini', 'js', 'jsx', 'ts', 'tsx', 'css', 'scss', 'html', 'htm', 'svg', 'py', 'sh', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'sql', 'diff', 'patch']);
@@ -51,7 +51,7 @@ export async function runFile(runId: string, relative: string): Promise<RunFile>
   if (isSecretFilePath(inside)) return refuse(403, 'That is a secret file, so it is not sent to a phone.');
   const info = await fs.stat(full).catch(() => null);
   if (!info?.isFile()) return refuse(404, 'That is not a file.');
-  if (info.size > FILE_MAX_BYTES) return refuse(413, 'That file is larger than 20 MB, so it cannot be sent to a phone. Open it on your Mac.');
+  if (info.size > FILE_MAX_BYTES) return refuse(413, 'That file is larger than 25 MB, so it cannot be sent to a phone. Open it on your Mac.');
   const name = path.basename(full);
   const kind = contentTypeOf(name);
   return { ok: true, name, size: info.size, path: full, type: kind.type, inline: kind.inline };

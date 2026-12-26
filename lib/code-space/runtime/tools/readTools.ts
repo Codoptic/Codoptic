@@ -14,6 +14,7 @@ import {
 import { hashContent } from '../patchReview';
 import { globMatches } from '../globMatch';
 import path from 'node:path';
+import { attachedFile } from '@/lib/remote/attachments';
 import { promises as fs } from 'node:fs';
 import {
   writeAgentArtifact,
@@ -134,6 +135,9 @@ export async function readFile(
 ): Promise<ToolExecutionResult> {
   const target = str(call.input.path) || str(call.input.file_path) || str(call.input.file);
   if (!target) return { content: 'read_file requires "path".', isError: true, recoverable: true };
+  // A file the person sent from their phone sits outside the project: it is read from its own folder, as if that were the project.
+  const attached = await attachedFile(target);
+  if (attached) return readFile(host, { ...call, input: { ...call.input, path: path.basename(attached), file_path: undefined, file: undefined } }, { ...ctx, root: path.dirname(attached), proposedLedger: new Map(), readFiles: new Set() });
   call = { ...call, input: { ...call.input, ...normaliseReadRange(call.input) } };
   const normalized = normalizeContextPath(target);
   if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {

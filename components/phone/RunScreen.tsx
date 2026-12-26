@@ -9,9 +9,12 @@ import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
+import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, send, type RunFeedState } from './connection';
+import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
+import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { SideQuestion } from './SideQuestion';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
@@ -39,11 +42,27 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [text, setText] = useState('');
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
+  const [recap, setRecap] = useState<Recap | null>(null);
+  const decided = useRef<string | null>(null);
+  // The card is decided once per open, from what came after the last look. Watching the run moves that look on, so it never shows.
+  useEffect(() => {
+    if (!feed.loaded || feed.missing || decided.current === feed.runId) return;
+    decided.current = feed.runId;
+    // A run this phone has never had open is not news: there is no look to measure from.
+    const since = seenUntil(feed.runId);
+    setRecap(since ? runRecap(feed.items, since, waitsFor(needs)) : null);
+  }, [feed.loaded, feed.missing, feed.runId, feed.items, needs]);
+  useEffect(() => {
+    if (!feed.loaded || feed.missing || document.visibilityState !== 'visible') return;
+    const newest = feed.items.reduce((latest, item) => Math.max(latest, item.at), 0);
+    if (newest) markSeen(feed.runId, newest);
+  }, [feed.loaded, feed.missing, feed.runId, feed.items]);
   const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
   const writing = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pictures = usePictureDraft();
+  const attached = useFileDraft();
   const voice = useVoiceInput(useCallback((words: string) => setText((now) => addWords(now, words)), []), phoneTranscribe);
 
   // New lines are followed only while the reader is at the end. Someone reading further up is never moved.
@@ -78,9 +97,10 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
     return result.ok;
   };
   const say = async () => {
-    if (await act({ do: 'say', runId: feed.runId, text: text.trim(), ...(pictures.items.length ? { images: pictures.toRequest() } : {}) })) {
+    if (await act({ do: 'say', runId: feed.runId, text: text.trim(), ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}) })) {
       setText('');
       pictures.clear();
+      attached.clear();
       toEnd();
     }
   };
@@ -108,6 +128,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {!feed.loaded && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading the run…</p>}
         {feed.missing && <p className="text-ink-300">This run is no longer in the list.</p>}
+        {recap && <RunRecapCard recap={recap} />}
         <ol className="space-y-4" aria-label="What happened">
           {items.map((item, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} />)}
         </ol>
@@ -146,9 +167,11 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         )}
         {voice.problem && voice.state === 'idle' && <p role="alert" className="px-1 text-sm text-danger">{voice.problem}</p>}
         {run?.canSay && !run.live && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
+        {run?.canSay && !run.live && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
           <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim() && !busy && live) void say(); }}>
-            {!run.live && <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />}
+            {!run.live && <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />}
+            {!run.live && <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />}
             <label className="min-w-0 flex-1">
               <span className="sr-only">Message to the agent</span>
               <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Reconnect to write' : run.live ? 'Tell the agent something' : 'Say what to do next'} disabled={!live} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500 disabled:opacity-60" />
@@ -172,18 +195,14 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
 }
 
 /** What this run has cost so far: time, turns and tokens, with the cost as an estimate. */
+/** One line: time, turns and tokens. The cost is shown only when it is not zero, and always as an estimate. */
+export function usageText(run: Pick<RunView, 'startedAt' | 'endedAt' | 'turns' | 'tokens' | 'usd'>, now: number): string {
+  const cost = run.usd && run.usd > 0 ? `, about ${money(run.usd)} (estimate)` : '';
+  return `Usage: ${lasted((run.endedAt ?? now) - run.startedAt)}, ${run.turns} ${run.turns === 1 ? 'turn' : 'turns'}, ${tokens(run.tokens)} tokens${cost}`;
+}
+
 function Usage({ run, now }: { run: RunView; now: number }) {
-  return (
-    <details className="pl-3 pr-1 text-sm text-ink-300">
-      <summary className="flex min-h-11 cursor-pointer items-center text-ink-300">Usage: {lasted((run.endedAt ?? now) - run.startedAt)}, {run.turns} {run.turns === 1 ? 'turn' : 'turns'}, {tokens(run.tokens)} tokens</summary>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pb-2 pl-1">
-        <dt className="text-ink-400">Time</dt><dd>{lasted((run.endedAt ?? now) - run.startedAt)}</dd>
-        <dt className="text-ink-400">Turns</dt><dd>{run.turns}</dd>
-        <dt className="text-ink-400">Tokens</dt><dd>{run.tokens.toLocaleString('en-AU')}</dd>
-        <dt className="text-ink-400">Cost</dt><dd>{run.usd === undefined ? 'not known for this provider' : `about ${money(run.usd)}, estimated from list prices`}</dd>
-      </dl>
-    </details>
-  );
+  return <p className="px-3 pb-1 text-sm leading-5 text-ink-300">{usageText(run, now)}</p>;
 }
 
 /** Spoken words go after what is already written. */
