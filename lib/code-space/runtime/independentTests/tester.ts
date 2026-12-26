@@ -100,7 +100,7 @@ const REFUTE_TOOL: ToolSpec = {
 const POINTS_SYSTEM = `You plan how a piece of software will be checked, before anyone looks at how it was built.
 From the request, list every separate thing that must be true of the result and can be seen by calling its public functions.
 - One point for each demand. Where the request lists cases (sizes, kinds, inputs), give each case that could go wrong its own point.
-- When the request names a file format, protocol or standard, add points for what makes output valid in it: required parts, their order, their allowed values.
+- When the request names a file format, protocol or standard, add points for what makes output valid in it: required parts, their order, their allowed values. Copy the form of anything expected from the reference when one is given.
 - Choose examples where a careless version goes wrong: two things at once, a boundary, an uneven length, the less common case, something beside the main case that must not be lost. Keep each example small enough to read.
 - Leave out what only a person or a browser can see, what documents say, and how the code is written or tested.
 - Return an empty list when the request changes nothing that can be seen this way.
@@ -128,7 +128,7 @@ const REFUTE_SYSTEM = `A reviewer claims that software is at fault, from one pro
 - A claim that survives all of that holds.
 Call weigh_claim once.`;
 
-type Ask = { session: ProviderSession; signal?: AbortSignal };
+export type Ask = { session: ProviderSession; signal?: AbortSignal };
 
 function readInput(turn: { text: string; toolCalls: Array<{ name: string; input?: unknown }> }, tool: string): Record<string, unknown> | null {
   const input = turn.toolCalls.find((call) => call.name === tool)?.input;
@@ -141,7 +141,7 @@ function readInput(turn: { text: string; toolCalls: Array<{ name: string; input?
 }
 
 /** One tool call's input, as `read` understands it. Asked again when it is unusable; an outage is thrown. */
-async function ask<T>({ session, signal }: Ask, system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown>) => T | null, think = false): Promise<T | null> {
+export async function ask<T>({ session, signal }: Ask, system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown>) => T | null, think = false): Promise<T | null> {
   let failure: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -248,18 +248,30 @@ export interface TesterInput extends Ask {
   terminal?: Pick<TerminalRunner, 'run'>;
   /** From an earlier round: the same points and probes, run on the corrected code. */
   previous?: IndependentResult;
+  /** The points agreed before the work began. */
+  points?: Point[];
   /** What the author answered to the earlier round's faults: weighed for each one that is still there. */
   answer?: string;
 }
 
 const nothing = (status: IndependentResult['status'], note: string, points: Point[] = []): IndependentResult => ({ status, points, held: [], faults: [], open: points.map((point) => point.id), probes: {}, outputs: {}, note });
 
+/**
+ * What the finished work will be checked for, worked out before any code is written. The agent is given the list as its
+ * specification: told only at the end, it had built 75 minutes on a wrong idea of the format (26 Dec 2026: 5 of 21 outside checks).
+ */
+export async function agreePoints(input: Ask & { root: string; request: string; projectFiles: string[]; reference?: string }): Promise<Point[]> {
+  const interfaces = await interfacesFor({ root: input.root, changed: [], projectFiles: input.projectFiles, request: input.request });
+  const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
+  return (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsIn, true)) ?? [];
+}
+
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
   const { root, request, signal, previous } = input;
   const interfaces = await interfacesFor({ root, changed: input.changed, projectFiles: input.projectFiles, request });
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('unavailable', 'This kind of project has no test runner the independent check can use.');
-  const points = previous?.points.length ? previous.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, pointsIn);
+  const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, pointsIn);
   if (!points) return nothing('unavailable', 'The model did not list anything to check.');
   if (!points.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
 

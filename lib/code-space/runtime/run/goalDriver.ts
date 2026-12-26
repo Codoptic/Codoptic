@@ -168,13 +168,15 @@ export async function driveToGoal(input: {
     let gaveUp = false;
     // The judge reads what the agent showed it, tests the agent wrote included. Before "met" counts, someone who saw neither checks
     // the result against the request.
-    if (checked.met) {
+    // An agent that says it is done is told both at once: what the judge misses, and what is wrong when its code is called. Kept for
+    // after "met", the second came 75 minutes into a run that had gone wrong in its first ten.
+    if (checked.met || (result.success && ctx.agreedPoints?.length)) {
       const second = await (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal });
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
       if (second?.result.status === 'failed') {
-        sendBack = faultsForAgent(second.result);
+        sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent(second.result)}`;
         gaveUp = second.rounds > GOAL_ROUNDS;
-        checked = { ...checked, met: false, reason: `${independentSummary(second.result)}. ${second.result.faults.map((fault) => fault.why).join(' ')}`.slice(0, 2_000) };
+        checked = { ...checked, met: false, reason: `${checked.met ? '' : `${checked.reason}\n`}${independentSummary(second.result)}. ${second.result.faults.map((fault) => fault.why).join(' ')}`.slice(0, 3_000) };
       }
     }
     if (checked.checklist && !checklist) checklist = checked.checklist;

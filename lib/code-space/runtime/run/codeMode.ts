@@ -84,7 +84,8 @@ import type { RuntimeHost } from './host';
 import { driveToGoal, progressMark } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
-import { closeRunTime, updateRun, type GoalRecord } from '../goalStore';
+import { closeRunTime, updateGoal, updateRun, type GoalRecord } from '../goalStore';
+import { prepareBrief } from '../independentTests/brief';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
 /**
@@ -577,6 +578,18 @@ async function runCode(
   }
   // The pictures the person attached to this message (checked against the model by the runtime before this point).
   loop.attachUserImages(request.images ?? []);
+
+  // A goal starts from its facts: the documentation it depends on and the list its result is checked against. A goal that goes on
+  // already has both in its conversation.
+  if (goal?.points) ctx.agreedPoints = goal.points;
+  else if (goal && request.autonomy !== 'suggest_only' && !options.resumed) {
+    const brief = await prepareBrief(ctx, { session, prompt, condition: goal.condition, signal });
+    if (brief) {
+      ctx.agreedPoints = brief.points;
+      loop.appendNote(brief.text);
+      await updateGoal(goal.sessionId, (record) => { if (record.runId === runId) record.points = brief.points; }).catch(() => undefined);
+    }
+  }
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
   let loopResult = goal && request.autonomy !== 'suggest_only'

@@ -35,7 +35,8 @@ const VERDICT_TOOL: ToolSpec = {
 // Asked to judge a whole condition at once, a model passed "tests for each module" on one green test run with 14 of 18
 // modules untested. So the condition is taken apart first, without the evidence, and each item is then judged.
 const CHECKLIST_INSTRUCTIONS = `Turn a goal's finish condition into a checklist. One entry for each thing that must be true, each checkable on its own.
-Where the condition says each, every or all, write one entry for every item it covers, naming it, using the project's files.
+Where the condition says each, every or all, write one entry for every item it covers, naming it, using the request and the project's files. "Every requirement in the request" is one entry for each demand the request makes.
+A test suite or a command that must pass is one entry, however many files it runs.
 Add nothing the condition does not require, and judge nothing. Call goal_checklist once.`;
 
 const INSTRUCTIONS = `You check whether a coding agent has reached the goal a person set, item by item against a numbered checklist. You are not the agent, and you do not help it.
@@ -178,7 +179,7 @@ export async function judgeGoal(
   // Without a checklist the condition is judged whole, which is better than not judging it.
   // Derived once per goal and kept on its record (goalDriver.ts): later checks judge the same numbered items, R1, R2...
   const kept = input.checklist?.length ? input.checklist : null;
-  const derived = kept ? null : await ask(CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, files].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+  const derived = kept ? null : await ask(CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, input.request.trim() && input.request.trim() !== input.condition ? `The request it refers to:\n${clip(input.request, 12_000)}` : '', files].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
   const items = kept ?? derived ?? [input.condition];
   const content = [
     `The goal's condition, set by the person:\n${input.condition}`,

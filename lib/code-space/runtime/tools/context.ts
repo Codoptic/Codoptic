@@ -241,6 +241,8 @@ export interface CodeAgentContext {
   personSaid?: string[];
   /** The latest independent check of this run's result (independentTests/round.ts). */
   independent?: import('../independentTests/round').IndependentState;
+  /** What this run's result will be checked for, agreed before the work began (independentTests/brief.ts). */
+  agreedPoints?: import('../independentTests/tester').Point[];
   /** Throwaway files this run wrote under .agent/scratch/ (shared with its helpers); deleted when the run ends. */
   scratchFiles?: Set<string>;
   /** New files that were refused once as looking like throwaway checks; writing one again keeps it in the project. */

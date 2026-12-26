@@ -644,6 +644,11 @@ export class CodeAgentLoop {
     this.messages.push({ role: 'user', content });
   }
 
+  /** Something the harness tells the agent before it goes on. Not the person's words, so it is no message to rewind to. */
+  appendNote(content: string): void {
+    this.messages.push({ role: 'user', harness: 'note', content });
+  }
+
   /** Inject feedback (e.g. validation failures) and continue the live thread. */
   async continueWith(feedback: string, ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
     this.messages.push({ role: 'user', harness: 'note', content: feedback });

@@ -23,7 +23,7 @@ export interface IndependentState {
   rounds: number;
 }
 
-type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent'>;
+type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent' | 'agreedPoints'>;
 
 const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
 
@@ -66,6 +66,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       projectFiles: await listRepositoryFiles(ctx.root),
       validation: input.validation,
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      points: ctx.agreedPoints,
       previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
       answer: input.answer,
     });
