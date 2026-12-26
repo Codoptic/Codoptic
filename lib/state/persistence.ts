@@ -134,12 +134,21 @@ export async function deleteProject(name: string): Promise<void> {
   });
 }
 
+/** A file name that works on every system: no slashes or control characters, short, never empty. */
+export function safeDownloadName(name: string): string {
+  const cleaned = name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).trim();
+  return cleaned || 'diagram';
+}
+
 export function downloadProject(file: ProjectFile): void {
   const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${file.name || 'diagram'}.diagram.json`;
+  a.download = `${safeDownloadName(file.name)}.diagram.json`;
+  // Some browsers only follow a link that is in the page.
+  document.body.appendChild(a);
   a.click();
+  a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

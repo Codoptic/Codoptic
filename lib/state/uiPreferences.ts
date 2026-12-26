@@ -5,6 +5,8 @@ import type { ProviderId } from '@/lib/agent/providers/types';
 
 const UI_PREFERENCES_KEY = 'codoptic:ui-preferences:v1';
 
+import { reportSaveFailed, reportSaveOk } from './saveStatus';
+
 export type PersistedMode = 'editor' | 'code-space' | 'agent' | 'multi-layer' | 'custom-prompt' | 'runs' | 'settings';
 export type PersistedTheme = 'dark' | 'light';
 export type PersistedDiagramType = 'architecture' | 'sequence' | 'class' | 'data-flow' | 'deployment';
@@ -161,7 +163,9 @@ export function writeUiPreference<K extends keyof UiPreferences>(key: K, value: 
 
   try {
     window.localStorage.setItem(UI_PREFERENCES_KEY, JSON.stringify(preferences));
+    reportSaveOk('preferences');
   } catch {
-    // QuotaExceededError or similar — swallow so callers (Monaco onChange, setDsl) keep working.
+    // QuotaExceededError or similar: callers (Monaco onChange, setDsl) keep working, but the page shows a "not saved" notice.
+    reportSaveFailed('preferences');
   }
 }

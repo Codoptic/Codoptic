@@ -123,8 +123,24 @@ function approxLineWidth(line: string, fontSize: number): number {
   return total;
 }
 
+function isWideCodePoint(point: number): boolean {
+  return (
+    (point >= 0x1100 && point <= 0x115f) || // Hangul Jamo
+    (point >= 0x2e80 && point <= 0xa4cf) || // CJK radicals, kana, CJK ideographs
+    (point >= 0xac00 && point <= 0xd7a3) || // Hangul syllables
+    (point >= 0xf900 && point <= 0xfaff) || // CJK compatibility ideographs
+    (point >= 0xfe30 && point <= 0xfe4f) ||
+    (point >= 0xff00 && point <= 0xff60) || // fullwidth forms
+    (point >= 0xffe0 && point <= 0xffe6) ||
+    (point >= 0x1f300 && point <= 0x1faff) // emoji and pictographs
+  );
+}
+
 function charWidth(ch: string, fontSize: number): number {
   const code = ch.charCodeAt(0);
+  // CJK, Hangul, fullwidth forms and emoji are drawn about one em wide, not the average Latin width.
+  const point = ch.codePointAt(0) ?? 0;
+  if (isWideCodePoint(point)) return fontSize * 1;
   // Narrow chars
   if ('ilftIjI|.,:;\''.includes(ch)) return fontSize * 0.32;
   // Wide chars

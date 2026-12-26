@@ -1,5 +1,6 @@
 'use client';
 
+import { reportSaveFailed, reportSaveOk } from './saveStatus';
 const PROJECTS_KEY = 'codoptic:projects:v1';
 const ACTIVE_PROJECT_ID_KEY = 'codoptic:active-project:v1';
 const PROJECTS_UPDATED_AT_KEY = 'codoptic:projects-updated-at:v1';
@@ -132,8 +133,10 @@ function tryWriteLocalStorage(projects: StoredProject[], updatedAt: number): voi
   try {
     window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
     window.localStorage.setItem(PROJECTS_UPDATED_AT_KEY, String(updatedAt));
+    reportSaveOk('projects');
   } catch {
-    // QuotaExceededError — IndexedDB remains the durable catalog.
+    // QuotaExceededError: IndexedDB remains the durable catalog, but this copy is behind, so say so.
+    reportSaveFailed('projects');
   }
 }
 
@@ -147,7 +150,10 @@ function persistCatalog(projects: StoredProject[], updatedAt: number): void {
         updatedAt,
       }),
     )
-    .catch(() => undefined);
+    .then(
+      () => reportSaveOk('catalog'),
+      () => reportSaveFailed('catalog'),
+    );
 }
 
 export function getProjectsUpdatedAt(): number {

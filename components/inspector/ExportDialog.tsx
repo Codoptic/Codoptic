@@ -99,6 +99,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
   };
 
   const buildExportFiles = async (): Promise<ExportFile[]> => {
+    if (!dslText.trim()) throw new Error('There is nothing to export yet. Write some diagram text first.');
     const files: ExportFile[] = [];
     const currentSvg = diagramRef.current?.getSvg() ?? null;
     const currentBase = hasMultiLayer ? slugify(activeLayer) : 'diagram';
@@ -111,8 +112,10 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
           ]
         : [{ name: currentBase, dsl: dslText }];
 
-    const diagramTasks = await Promise.all(
-      diagramEntries.map(async (entry) => {
+    // One layout at a time: a timed-out layout stops the shared worker, which would fail the others too.
+    const diagramTasks: ExportFile[] = [];
+    for (const entry of diagramEntries) {
+      diagramTasks.push(await (async (): Promise<ExportFile> => {
         const svg = await buildLayerSvg(entry.name, entry.dsl, currentSvg);
         if (diagramFormat === 'png') {
           return {
@@ -125,8 +128,8 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
           content: svg,
           mimeType: 'image/svg+xml;charset=utf-8',
         } satisfies ExportFile;
-      }),
-    );
+      })());
+    }
     files.push(...diagramTasks);
 
     if (includeCode) {
@@ -165,7 +168,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
         });
       } else {
         const node = instructionPreviewRef.current;
-        if (!node) throw new Error('Instruction preview is not ready.');
+        if (!node) throw new Error('The instruction guide is not drawn yet. Wait a moment and try again.');
         files.push({
           name: 'instruction-guide.pdf',
           content: await instructionPdfBlob(node, theme),
