@@ -92,7 +92,7 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
                 {read.has(file.path) && <CircleCheck size={16} role="img" aria-label="Read" className="shrink-0 text-accent-cool" />}
                 <span className="min-w-0 flex-1 truncate text-left font-mono text-[13px] text-ink-100" dir="rtl"><bdi>{file.path}</bdi></span>
                 {file.deleted && <span className="text-[13px] text-danger">deleted</span>}
-                {file.now === 'undone' ? <span className="text-[13px] text-warn">undone</span> : <Counts added={file.added} removed={file.removed} />}
+                {file.now === 'undone' ? <span className="text-[13px] text-warn">not kept</span> : <Counts added={file.added} removed={file.removed} />}
               </button>
               {shown && (
                 <>

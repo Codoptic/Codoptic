@@ -1,3 +1,4 @@
+import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
 import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
@@ -305,6 +306,8 @@ export class ToolExecutor implements ToolHost {
         return { content: `${call.name} is not available to this subagent role. Use the tools you were given, or report what is blocked.`, isError: true, recoverable: true };
       if (ctx.writeNow && !ctx.writeNow.has(call.name))
         return { content: `${call.name} is closed until your files are written. What you were given holds what you need: write them with create_files now; you can read and check again afterwards.`, isError: true, recoverable: true };
+      if (call.name === 'spawn_subagent' && !ctx.isSubagent && finishRequested(ctx.runId))
+        return { content: 'The person asked you to stop after this step, so no helper starts now. Finish what is open yourself, then say where things stand.', isError: true, recoverable: true };
       // These handlers never call decide, so the registry's permission is enforced here (audit Phase 0).
       if (PRE_DISPATCH_GATED.has(call.name)) {
         const decision = this.decide(call.name, ctx.autonomy);

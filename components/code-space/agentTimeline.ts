@@ -249,7 +249,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       label = `Find ${str(input.pattern) || 'files'}`;
       break;
     case 'list_files':
-      label = `List ${path || '.'}`;
+      label = path && path !== '.' ? `List ${path}` : 'List the project files';
       break;
     case 'run_command':
     case 'run_validation_matrix':

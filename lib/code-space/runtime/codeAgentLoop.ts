@@ -52,6 +52,7 @@ import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, ty
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
 import { clip } from './tools/shared';
+import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
@@ -66,9 +67,11 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready' | 'user_message';
+  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish';
 }
 
+/** Turns the agent keeps its tools for after "stop after this step": enough to finish an edit and check it. */
+const FINISH_TURNS = 3;
 const MAX_TOOL_CALLS_PER_TURN = 24;
 
 /** Tools whose success ends the turn: the run pauses for the user or hands a plan back. */
@@ -573,6 +576,8 @@ export class CodeAgentLoop {
 
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
+  /** Turns taken since the person asked the run to stop after its step (finishRequest.ts). */
+  private finishTurns = 0;
   /** A successful completion with open task-list items was sent back once this run. */
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
@@ -797,6 +802,17 @@ export class CodeAgentLoop {
         attemptTools = attemptTools.filter((spec) => overdue.tools.includes(spec.name));
         if (this.loopTurn === overdue.turns + 1) this.messages.push({ role: 'user', harness: 'note', content: overdue.note });
       }
+      // Asked to stop after this step: a few turns to leave the work in order, then the tools close and the next reply is the last.
+      // A file being written as plain replies is finished first.
+      const finishing = !ctx.isSubagent && finishRequested(ctx.runId);
+      if (finishing && !ctx.longWrite) this.finishTurns += 1;
+      const lastWord = finishing && !ctx.longWrite && this.finishTurns > FINISH_TURNS;
+      // Not the step it was on: a live run handed the whole rest of the work to helpers in its last turns.
+      if (finishing) attemptTools = attemptTools.filter((spec) => spec.name !== 'spawn_subagent');
+      if (lastWord) {
+        attemptTools = [];
+        this.messages.push({ role: 'user', harness: 'note', content: 'You were asked to stop after your step, so your tools are closed now. In a few plain sentences, say what is done, what is left, and anything that is not in working order. This reply is your last.' });
+      }
       // A `steer` message cuts the model reply off at once: nothing has run yet, so dropping it loses no work. A tool
       // that is already running is never cut off; the calls after it are skipped instead (see the batch below).
       const preempt = new AbortController();
@@ -874,7 +890,7 @@ export class CodeAgentLoop {
           // The provider said the request was too long, so the current turn's own results must shrink too.
           fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step));
           opts.budget.recordTurn();
-          attemptTools = ctx.longWrite ? [] : tools;
+          attemptTools = ctx.longWrite || lastWord ? [] : tools;
         }
       }
       stopListening();
@@ -911,6 +927,8 @@ export class CodeAgentLoop {
       // Repeating itself where a file was expected: there is no file, so the tools come back.
       if (this.repeating) ctx.longWrite = undefined;
       const longWriteTurn = Boolean(ctx.longWrite);
+      // No tool was offered, so a call made anyway is not run, nor kept: a call without a result would break the next message.
+      if (lastWord) turn.toolCalls = [];
       if (longWriteTurn) await this.absorbLongWrite(turn, ctx);
       // The turn's text was already streamed to the chat in streamTurn.
       else this.messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
@@ -935,6 +953,9 @@ export class CodeAgentLoop {
       // had turns of 175 to 763 s that ended in one file read. Thinking goes off for the rest of the run.
       if (!longWriteTurn && ctx.thinking !== 'off' && hiddenTokens(turn) > HIDDEN_THINKING_LIMIT) await this.stopThinking(ctx);
       if (longWriteTurn) continue;
+      if (lastWord || (finishing && !turn.toolCalls.length && turn.stopReason === 'end_turn' && turn.text.trim())) {
+        return { completed: false, success: false, summary: turn.text.trim() || 'Stopped after its step, as you asked. It did not say what is left.', stopReason: 'user_finish' };
+      }
       if (turn.stopReason !== 'max_tokens') {
         this.outputEscalations = 0;
         this.cutOffNotes = 0;

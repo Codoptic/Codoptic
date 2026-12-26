@@ -9,6 +9,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { clearSteerQueue, enqueueSteer } from '../steerQueue';
+import { requestFinish, takeFinishRequest } from '../finishRequest';
 
 // Parity audit, Claude Code row 4: a message sent with "steer" reaches the model now, not after the whole turn.
 // A model reply still streaming is cut off (nothing has run, so nothing is lost). A tool already running is never
@@ -16,10 +17,14 @@ import { clearSteerQueue, enqueueSteer } from '../steerQueue';
 
 const script: Array<(signal?: AbortSignal) => Promise<AssistantTurn>> = [];
 const seenMessages: ChatMessage[][] = [];
+const offered: number[] = [];
+const offeredNames: string[][] = [];
 
 vi.mock('@/lib/agent/providers', () => ({
   chatTurnWithTools: vi.fn(),
-  chatTurnWithToolsStream: async function* (_session: unknown, messages: ChatMessage[], _tools: unknown, options?: { signal?: AbortSignal }) {
+  chatTurnWithToolsStream: async function* (_session: unknown, messages: ChatMessage[], tools: Array<{ name: string }>, options?: { signal?: AbortSignal }) {
+    offered.push(tools.length);
+    offeredNames.push(tools.map((tool) => tool.name));
     seenMessages.push(messages.map((message) => ({ ...message })));
     const next = script.shift();
     if (!next) throw new Error('no scripted turn left');
@@ -35,6 +40,8 @@ beforeEach(async () => {
   tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-steer-'));
   script.length = 0;
   seenMessages.length = 0;
+  offered.length = 0;
+  offeredNames.length = 0;
   clearSteerQueue(RUN);
 });
 
@@ -173,5 +180,29 @@ describe('a message sent while a helper works', () => {
     script.push(async () => DONE);
     await run(makeContext());
     expect(lastUserText(seenMessages.at(-1)!)).toContain('also update the README');
+  });
+});
+
+// Live, 26 December 2026: "Stop after this step" was only a message, and the model worked on for 25 more replies.
+describe('stop after this step', () => {
+  const look = (id: string) => async () => turn({ toolCalls: [{ id, name: 'list_files', input: { path: '.' } }] });
+
+  afterEach(() => void takeFinishRequest(RUN));
+
+  it('closes the tools after a few turns when the model just goes on', async () => {
+    script.push(async () => { requestFinish(RUN); return look('a')(); }, look('b'), look('c'), look('d'), async () => turn({ text: 'Half is done.', toolCalls: [{ id: 'x', name: 'list_files', input: {} }] }), look('never'));
+    const result = await run(makeContext());
+    expect(result).toMatchObject({ stopReason: 'user_finish', summary: 'Half is done.' });
+    expect(script).toHaveLength(1);
+    expect(offered.at(-1)).toBe(0);
+    expect(offeredNames[0]).toContain('spawn_subagent');
+    expect(offeredNames.slice(1).flat()).not.toContain('spawn_subagent');
+    expect(offered.slice(0, -1).every((count) => count > 0)).toBe(true);
+  });
+
+  it('ends at once when the agent says where it stands', async () => {
+    script.push(async () => { requestFinish(RUN); return look('a')(); }, async () => turn({ text: 'Done with that step. The rest is left.', stopReason: 'end_turn' }), look('never'));
+    expect(await run(makeContext())).toMatchObject({ stopReason: 'user_finish' });
+    expect(script).toHaveLength(1);
   });
 });

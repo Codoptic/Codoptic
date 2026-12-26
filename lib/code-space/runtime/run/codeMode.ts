@@ -81,6 +81,7 @@ import {
 } from './shared';
 import type { RuntimeHost } from './host';
 import { driveToGoal } from './goalDriver';
+import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import type { GoalRecord } from '../goalStore';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
@@ -568,6 +569,13 @@ async function runCode(
   let loopResult = goal && request.autonomy !== 'suggest_only'
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget })
     : await loop.run(ctx, loopOptions);
+  takeFinishRequest(runId);
+  // Asked to stop after its step: no checks or repairs start now. What it did is kept, with a point to rewind to.
+  if (loopResult.stopReason === 'user_finish') {
+    await streamAnswer(loopResult.summary, emit, emitRuntime);
+    await finishCancelled(ctx, emit, emitRuntime, signal);
+    return;
+  }
 
   // The model asked the user (ask_clarifying_questions): pause here. The thread is saved when this run
   // ends, and the answer arrives as the next message in the same conversation.

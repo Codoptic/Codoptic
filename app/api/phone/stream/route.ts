@@ -14,6 +14,9 @@ export const dynamic = 'force-dynamic';
 const PING_MS = 15_000;
 const HOME_AFTER_MS = 250;
 const FEED_AFTER_MS = 200;
+/** The phone opens a run it just started before its record is on disk. */
+const RECORD_WAIT_MS = 3_000;
+const RECORD_LOOK_MS = 100;
 
 /**
  * Everything the phone page follows, over one connection: what needs the person, and the run on the screen. It starts with
@@ -42,7 +45,7 @@ export async function GET(req: Request) {
       req.signal.addEventListener('abort', () => { close(); try { controller.close(); } catch { /* closed already */ } }, { once: true });
 
       let homeTimer: ReturnType<typeof setTimeout> | undefined;
-      // At a steady pace, not after a quiet moment: a run that has just started is never quiet, and its screen stayed empty.
+      // At a steady pace, not after a quiet moment, so a busy run cannot hold the list back.
       const sendHome = () => {
         homeTimer ??= setTimeout(() => void ((homeTimer = undefined), home()).then((view) => send('home', view)).catch((error: unknown) => console.error('[phone] the list was not read', error)), HOME_AFTER_MS);
       };
@@ -50,11 +53,20 @@ export async function GET(req: Request) {
       const ping = setInterval(() => send('ping', Date.now()), PING_MS);
       stops.push(() => clearInterval(ping));
       send('ping', Date.now());
-      await home().then((view) => send('home', view)).catch((error: unknown) => console.error('[phone] the list was not read', error));
+      let listed = false;
+      await home().then((view) => { listed = view.runs.some((run) => run.runId === runId); send('home', view); }).catch((error: unknown) => console.error('[phone] the list was not read', error));
 
       if (!runId || !open) return;
-      const record = await readRunRecord(runId, isLive);
+      let record = await readRunRecord(runId, isLive);
+      const lookUntil = Date.now() + RECORD_WAIT_MS;
+      while (!record && open && Date.now() < lookUntil) {
+        await new Promise((resolve) => setTimeout(resolve, RECORD_LOOK_MS));
+        record = await readRunRecord(runId, isLive);
+      }
+      if (!open) return;
       if (!record) return send('missing', { runId });
+      // The list sent above can have been read before this run was in it, and nothing else would send it again until the run ends.
+      if (!listed) sendHome();
       const store = getEventStore();
       const feed = new RunFeed(record.request ? { text: record.request, at: record.startedAt } : undefined);
       let feedTimer: ReturnType<typeof setTimeout> | undefined;
