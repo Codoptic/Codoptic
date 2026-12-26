@@ -21,6 +21,7 @@ import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoe
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
+import { modelCopy } from './rtk';
 import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
@@ -1786,7 +1787,7 @@ export class CodeAgentLoop {
         if (done.stuck && !completion) {
           completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
         }
-        const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : result.content;
+        const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : call.name === 'run_command' ? await modelCopy({ line: String(call.input.command ?? '').trim(), content: result.content, isError: result.isError, artifactId: result.artifactId }) : result.content;
         toolResults.push({ toolCallId: call.id, content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
