@@ -7,12 +7,12 @@ import { missionFor } from '../run/shared';
 // passed the mission to the loop, so plan and ask runs spent money the limits never saw.
 
 describe('missionFor', () => {
-  it('names the session as the mission and carries the turn limit and the env limits', () => {
+  it('names the session as the mission and carries the limits that are set', () => {
     const saved = process.env.CODE_SPACE_MAX_MISSION_USD;
     process.env.CODE_SPACE_MAX_MISSION_USD = '12';
     try {
-      const mission = missionFor({ sessionId: 'sess-1' }, '/work/repo', 30);
-      expect(mission).toEqual({ projectRoot: '/work/repo', missionId: 'sess-1', limits: expect.objectContaining({ turnsMax: 30, spendMaxUsd: 12 }) });
+      const mission = missionFor({ sessionId: 'sess-1' }, '/work/repo');
+      expect(mission).toEqual({ projectRoot: '/work/repo', missionId: 'sess-1', limits: { spendMaxUsd: 12 } });
     } finally {
       if (saved === undefined) delete process.env.CODE_SPACE_MAX_MISSION_USD;
       else process.env.CODE_SPACE_MAX_MISSION_USD = saved;
@@ -20,7 +20,7 @@ describe('missionFor', () => {
   });
 
   it('has no mission for a request without a session', () => {
-    expect(missionFor({}, '/work/repo', 30)).toBeUndefined();
+    expect(missionFor({}, '/work/repo')).toBeUndefined();
   });
 });
 

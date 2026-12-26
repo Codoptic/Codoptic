@@ -209,7 +209,7 @@ export function RunBoard() {
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-[22px] font-semibold leading-8">Runs</h1>
-            <p className="text-[13px] text-ink-400">{board ? `${board.slots.used} of ${board.slots.limit} run slots in use` : reading ? 'Reading the board…' : 'The board is not available'}</p>
+            <p className="text-[13px] text-ink-400">{board ? board.slots.limit ? `${board.slots.used} of ${board.slots.limit} run slots in use` : `${board.slots.used} ${board.slots.used === 1 ? 'run' : 'runs'} working` : reading ? 'Reading the board…' : 'The board is not available'}</p>
           </div>
           <PauseAllSwitch />
         </header>

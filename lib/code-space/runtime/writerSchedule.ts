@@ -1,9 +1,7 @@
-/** Writers one run may have working at once. CODE_SPACE_MAX_WRITERS lowers it, for a provider with a small quota. */
-export const MAX_WRITERS_AT_ONCE = 20;
-
+/** Writers one run may have working at once: any number, unless CODE_SPACE_MAX_WRITERS sets one for a provider with a small quota. */
 export function writersAtOnce(): number {
   const set = Number(process.env.CODE_SPACE_MAX_WRITERS);
-  return Number.isInteger(set) && set >= 1 ? Math.min(set, MAX_WRITERS_AT_ONCE) : MAX_WRITERS_AT_ONCE;
+  return Number.isInteger(set) && set >= 1 ? set : Infinity;
 }
 
 /**

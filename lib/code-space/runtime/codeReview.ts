@@ -122,8 +122,6 @@ const LENSES = [
 ] as const;
 
 const SHARD_CHARS = 90_000;
-const MAX_REVIEWERS = 12;
-const AT_ONCE = 6;
 const FINDINGS_PER_CHECKER = 5;
 const READ_TOOLS = ['read_file', 'list_files', 'glob', 'search_text', 'lsp', 'dependency_trace'];
 
@@ -131,7 +129,6 @@ const READ_TOOLS = ['read_file', 'list_files', 'glob', 'search_text', 'lsp', 'de
 export function shareOut(diffs: ReviewTarget['diffs']): { shares: ReviewTarget['diffs'][]; left: string[] } {
   const shares: ReviewTarget['diffs'][] = [];
   const left: string[] = [];
-  const most = Math.floor(MAX_REVIEWERS / LENSES.length);
   let size = 0;
   for (const item of diffs) {
     if (item.diff.length > SHARD_CHARS) {
@@ -139,10 +136,6 @@ export function shareOut(diffs: ReviewTarget['diffs']): { shares: ReviewTarget['
       continue;
     }
     if (!shares.length || size + item.diff.length > SHARD_CHARS) {
-      if (shares.length === most) {
-        left.push(item.file);
-        continue;
-      }
       shares.push([]);
       size = 0;
     }
@@ -170,7 +163,7 @@ const askReviewer: AskReviewer = async ({ root, projectName, system, task, tool,
   loop.seed(system, task);
   const answered = () => report.findings !== undefined || report.rulings !== undefined;
   await loop.run(ctx, {
-    session, signal, tools, budget: new ToolBudget(40, 24), spend: ctx.spendMeter, evidenceGate: false,
+    session, signal, tools, budget: new ToolBudget(), spend: ctx.spendMeter, evidenceGate: false,
     finalTool: { name: tool.name, done: answered, note: `This is your last turn. Call ${tool.name} now with what you have established so far.` },
   });
   return report;
@@ -247,7 +240,7 @@ async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarg
     const found: ReviewFinding[] = [];
     let lastFailure: unknown;
     let answered = 0;
-    await eachAtMost(jobs, AT_ONCE, async ({ share, lens }) => {
+    await eachAtMost(jobs, jobs.length, async ({ share, lens }) => {
       signal.throwIfAborted();
       try {
         const report = await ask({
@@ -272,7 +265,7 @@ async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarg
     await store.update(id, (record) => Object.assign(record, { stage: `Checking ${findings.length} finding${findings.length === 1 ? '' : 's'}`, findings: findings.map((item) => ({ ...item, ruling: 'unchecked' as const })) }));
     const groups: number[][] = [];
     for (let at = 0; at < findings.length; at += FINDINGS_PER_CHECKER) groups.push(findings.slice(at, at + FINDINGS_PER_CHECKER).map((_, offset) => at + offset));
-    await eachAtMost(groups, AT_ONCE, async (group) => {
+    await eachAtMost(groups, groups.length, async (group) => {
       signal.throwIfAborted();
       try {
         const report = await ask({

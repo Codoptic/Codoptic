@@ -69,7 +69,7 @@ describe('a run whose server dies part-way', () => {
     const done = new AgentRuntime().run(
       {
         sessionId: 's-crash', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: 'Write a.txt with hello.' }],
-        mode: 'code', model: 'test', providerId: 'openai', apiKey: 'sk-test-not-real', openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [],
+        mode: 'code', model: 'test', providerId: 'openai', apiKey: 'sk-test-not-real', openTabs: [], autonomy: 'full_access_local', attachments: [],
       },
       () => undefined,
       stop.signal,

@@ -24,7 +24,7 @@ import { CodeAgentLoop, buildCodeSystemPrompt, buildReadOnlySeedMessage } from '
 import { formatConstitution } from '../contextAssembler';
 import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
-import { finishCancelled, missionFor, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import { finishCancelled, missionFor, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
 
@@ -85,7 +85,7 @@ export async function finishAsk(
     userHooks: await loadUserHooks(root),
   };
 
-  const budget = new ToolBudget(request.toolBudget, resolveMaxTurns(request.toolBudget));
+  const budget = new ToolBudget(request.maxToolCalls);
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,
@@ -115,7 +115,7 @@ export async function finishAsk(
     tools: ASK_MODE_TOOL_SPECS,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
-    mission: missionFor(request, root, budget.max),
+    mission: missionFor(request, root),
   });
   if (result.stopReason === 'aborted' || signal?.aborted) {
     await finishCancelled(ctx, emit, emitRuntime);

@@ -143,7 +143,7 @@ describe("a helper's mutations charge the parent's budget as they happen (audit 
       );
     }
     mockedTurn.mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'c', name: 'attempt_completion', input: { success: true, summary: 'done' } }] }));
-    await new SubagentRunner(parent, session, 'demo').spawn({ role: 'implementer', task: 'write five files', readOnly: false, maxToolCalls: 20 });
+    await new SubagentRunner(parent, session, 'demo').spawn({ role: 'implementer', task: 'write five files', readOnly: false });
     expect(charged).toBe(2);
     const written = [1, 2, 3, 4, 5].filter((index) => existsSync(path.join(tmpDir, `f${index}.txt`)));
     expect(written.length).toBeLessThanOrEqual(2);

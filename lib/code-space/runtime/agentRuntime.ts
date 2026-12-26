@@ -419,7 +419,7 @@ export class AgentRuntime implements RuntimeHost {
     const scaleProfile = normalizeRuntimeScaleProfile(request.scaleProfile, mode);
 
     try {
-      await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
+      await emitRuntime('run.created', { mode, scaleProfile });
       await emitRuntime('run.started', { projectName: request.projectName });
       goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
       if (goal) {

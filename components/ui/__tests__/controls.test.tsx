@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Trash2 } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Button, IconButton, Menu, Segmented } from '..';
+import { Button, IconButton, Menu, Segmented, type MenuItem } from '..';
 import { placeBeside } from '../floating';
 
 let host: HTMLDivElement;
@@ -48,6 +48,38 @@ describe('IconButton', () => {
 });
 
 describe('Menu', () => {
+  const open = (items: MenuItem[]) => {
+    render(<Menu label="Actions" trigger={(props) => <button {...props}>Actions</button>} items={items} />);
+    act(() => document.querySelector('button')!.click());
+  };
+  const listed = () => [...document.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent);
+
+  it('runs an item by its key, shows the key, and leaves a disabled one alone', () => {
+    const pin = vi.fn();
+    const remove = vi.fn();
+    const items: MenuItem[] = [{ id: 'pin', label: 'Pin', shortcut: 'P', onSelect: pin }, { id: 'delete', label: 'Delete', shortcut: 'Backspace', disabled: true, onSelect: remove }];
+    open(items);
+    expect(listed()).toEqual(['PinP', 'Delete⌫']);
+    press('Backspace');
+    expect(remove).not.toHaveBeenCalled();
+    press('p');
+    expect(pin).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it('opens a second list with a way back, by click and by keyboard', () => {
+    const go = vi.fn();
+    open([{ id: 'move', label: 'Move', items: [{ id: 'a', label: 'alpha', onSelect: go }] }, { id: 'x', label: 'Other', onSelect: vi.fn() }]);
+    press('ArrowRight');
+    expect(listed()).toEqual(['Move', 'alpha']);
+    expect(document.activeElement?.textContent).toBe('alpha');
+    press('ArrowLeft');
+    expect(listed()).toEqual(['Move', 'Other']);
+    act(() => document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click());
+    act(() => document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[1]!.click());
+    expect(go).toHaveBeenCalledOnce();
+  });
+
   it('narrows a searchable list as you type, and offers to make what is missing', async () => {
     const pick = vi.fn();
     render(

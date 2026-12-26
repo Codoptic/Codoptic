@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   const autonomy = clampAutonomy(body.data.autonomy).value;
   if (autonomy === 'suggest_only') return Response.json({ error: 'Comparing models needs Auto: in Confirm no edit is made until you accept it, so there would be no result to compare. Your files are not touched until you keep one.' }, { status: 400 });
   const request = AgentRuntimeRequestSchema.parse({
-    sessionId: 'comparison', projectRoot: checked.root, projectName, messages: [{ role: 'user', content: task }], autonomy, toolBudget: 200,
+    sessionId: 'comparison', projectRoot: checked.root, projectName, messages: [{ role: 'user', content: task }], autonomy,
   });
   try {
     const { comparison } = await startComparison(request, models, maxHours * 60 * 60_000);

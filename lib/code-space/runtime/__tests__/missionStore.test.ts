@@ -133,13 +133,12 @@ describe('mission store', () => {
       m.blockers.push('tests/parse.test.ts fails');
       m.budget = { turnsUsed: 12, spendUsd: 0.4, wallMsUsed: 90_000 };
     });
-    const block = formatMissionBlock(mission, { turnsMax: 60, spendMaxUsd: 8, wallMsMax: 7_200_000 });
+    const block = formatMissionBlock(mission, { spendMaxUsd: 8, wallMsMax: 7_200_000 });
     expect(block).toContain('GOAL-7F3A');
     expect(block).toContain('parseRow returns frozen objects');
     expect(block).toContain('rm -rf dist');
     expect(block).toContain('tests/parse.test.ts fails');
-    // The 60 is what one message may use, not a cap on the whole mission, so the block says so (QA M2).
-    expect(block).toMatch(/turns 12 \(up to 60 in one message\)/);
+    expect(block).toMatch(/turns 12/);
     expect(block).not.toMatch(/turns 12 of 60/);
   });
 });

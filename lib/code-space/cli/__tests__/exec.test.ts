@@ -15,7 +15,7 @@ const ok = (args: string[], stdin?: string): ExecOptions => {
 describe('arguments', () => {
   it('takes the prompt from the words, with sensible defaults', () => {
     const options = ok(['fix', 'the', 'login bug']);
-    expect(options).toMatchObject({ prompt: 'fix the login bug', mode: 'code', outputFormat: 'text', onApproval: 'fail', cwd: '/work/project', toolBudget: 60, timeoutSeconds: 1800 });
+    expect(options).toMatchObject({ prompt: 'fix the login bug', mode: 'code', outputFormat: 'text', onApproval: 'fail', cwd: '/work/project', timeoutSeconds: 1800 });
     expect(options.baseUrl).toBe('http://127.0.0.1:3000');
   });
 
@@ -28,11 +28,11 @@ describe('arguments', () => {
 
   it('accepts options before or after the prompt, and --name=value', () => {
     const options = ok(['--mode=ask', 'what is this', '--output-format', 'stream-json', '--cwd', '../other', '--autonomy', 'sandbox_autonomy', '--timeout', '60', '--max-tool-calls', '5', '--on-approval', 'wait', '--verbose']);
-    expect(options).toMatchObject({ prompt: 'what is this', mode: 'ask', outputFormat: 'stream-json', cwd: '/work/other', autonomy: 'sandbox_autonomy', timeoutSeconds: 60, toolBudget: 5, onApproval: 'wait', verbose: true });
+    expect(options).toMatchObject({ prompt: 'what is this', mode: 'ask', outputFormat: 'stream-json', cwd: '/work/other', autonomy: 'sandbox_autonomy', timeoutSeconds: 60, maxToolCalls: 5, onApproval: 'wait', verbose: true });
   });
 
   it('refuses what it does not understand instead of guessing', () => {
-    for (const args of [[], ['--mode', 'fast', 'x'], ['--autonomy', 'yolo', 'x'], ['--output-format', 'xml', 'x'], ['--timeout', '0', 'x'], ['--max-tool-calls', '9999', 'x'], ['--bogus', 'x'], ['--cwd', '--mode', 'ask', 'x'], ['--base-url', 'ftp://x', 'x'], ['--session', 'bad id!', 'x'], ['--model']]) {
+    for (const args of [[], ['--mode', 'fast', 'x'], ['--autonomy', 'yolo', 'x'], ['--output-format', 'xml', 'x'], ['--timeout', '0', 'x'], ['--max-tool-calls', '0', 'x'], ['--bogus', 'x'], ['--cwd', '--mode', 'ask', 'x'], ['--base-url', 'ftp://x', 'x'], ['--session', 'bad id!', 'x'], ['--model']]) {
       expect(parse(args).ok, JSON.stringify(args)).toBe(false);
     }
     expect(parse(['--help'])).toEqual({ ok: false, help: true });
@@ -141,7 +141,7 @@ describe('codoptic exec against a server', () => {
   it('passes --autonomy, --mode, --model and --max-tool-calls through', async () => {
     const h = harness(() => sse([structured('run.completed')]));
     await runExec(ok(['--autonomy', 'auto_safe_tools', '--mode', 'ask', '--model', 'm2', '--max-tool-calls', '7', 'q']), h.deps);
-    expect(h.calls[0]!.body).toMatchObject({ autonomy: 'auto_safe_tools', mode: 'ask', model: 'm2', toolBudget: 7 });
+    expect(h.calls[0]!.body).toMatchObject({ autonomy: 'auto_safe_tools', mode: 'ask', model: 'm2', maxToolCalls: 7 });
   });
 
   it('writes one JSON object per line in stream-json, ending with the result', async () => {

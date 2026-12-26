@@ -176,7 +176,7 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
   );
   let summary = '';
   try {
-    const options = { session: input.session, budget: new ToolBudget(80, 80), signal, spend: ctx.spendMeter, tools: DIAGRAM_TOOLS, task, evidenceGate: false, requireCompletionCall: true };
+    const options = { session: input.session, budget: new ToolBudget(), signal, spend: ctx.spendMeter, tools: DIAGRAM_TOOLS, task, evidenceGate: false, requireCompletionCall: true };
     let result = await loop.run(ctx, options);
     // An agent that stops with nothing drawn, or with a draft no person could read, is told what is missing rather than taken at its word.
     for (let tries = 0; tries < MAX_SEND_BACKS && !signal.aborted; tries += 1) {

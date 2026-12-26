@@ -2,8 +2,7 @@
  * Tool budgeting for the agentic Code loop.
  *
  * Read-only tools are free: the agent should "keep reading, exploring, never
- * exhaust." Only mutating/command tools spend the request's tool budget. A
- * separate hard turn cap stops runaway read-only loops from spinning forever.
+ * exhaust." Only mutating/command tools spend a tool budget, and only when someone set one.
  */
 const READ_ONLY_TOOLS = new Set([
   'wait_subagents',
@@ -80,14 +79,18 @@ export function isCommandTool(name: string): boolean {
 /** Commands allowed for each change allowed: a fix is usually run more than once. */
 const COMMANDS_PER_CHANGE = 2;
 
+/**
+ * Counts a loop's turns and tool calls. No limit unless one is given: the person decided that work goes on until it is done
+ * (26 Dec 2026). The repeat guard still ends a loop that makes the same call over and over.
+ */
 export class ToolBudget {
   private mutations = 0;
   private commands = 0;
   private turns = 0;
 
   constructor(
-    private readonly maxMutations: number,
-    private readonly maxTurns: number,
+    private readonly maxMutations = Infinity,
+    private readonly maxTurns = Infinity,
   ) {}
 
   /** Count one model round-trip. */
@@ -129,12 +132,12 @@ export class ToolBudget {
     return this.mutations >= this.maxMutations;
   }
 
-  /** Model round-trips left before the hard cap. */
+  /** Model round-trips left, when a limit was set. */
   turnsRemaining(): number {
     return Math.max(0, this.maxTurns - this.turns);
   }
 
-  /** Whether the hard turn cap has been reached. */
+  /** Whether a turn limit was set and reached. */
   turnsExhausted(): boolean {
     return this.turns >= this.maxTurns;
   }

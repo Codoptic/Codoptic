@@ -8,8 +8,7 @@ import { RunWorker } from '../runWorker';
 import { JsonCodeSpaceStore } from '../serverStore';
 import { WorkGraphStore } from '../workGraphStore';
 
-// The scheduler's wall-clock limit is enforced: a package that never answers is marked failed at the limit, and the
-// run goes on (audit tool-loop F19).
+// Work packages run together and take the time they need: there is no wall-clock limit and no number at once.
 
 let scratch: string;
 
@@ -21,24 +20,27 @@ afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-describe('scheduler wall-clock limit (tool-loop F19)', () => {
-  it('marks a package that never answers as failed at the limit, and the drain returns', async () => {
+describe('work packages', () => {
+  it('all run at once, and a slow one is waited for', async () => {
     const store = new JsonCodeSpaceStore(path.join(scratch, 'store.json'));
-    const scheduler = new ExecutionScheduler(store, { maxConcurrent: 1, maxAttempts: 2, maxWallClockMs: 150 });
-    const graph = {
-      runId: 'run:wall:1',
-      packages: [{ id: 'pkg-stuck', role: 'explorer', task: 'never answers', readOnly: true, dependencies: [], depth: 0 }],
-    } as unknown as PersistedWorkGraph;
+    const scheduler = new ExecutionScheduler(store);
+    const ids = Array.from({ length: 12 }, (_, i) => `pkg-${i}`);
+    const graph = { runId: 'run:wall:1', packages: ids.map((id) => ({ id, role: 'explorer', task: id, readOnly: true, dependencies: [], depth: 0 })) } as unknown as PersistedWorkGraph;
     await new WorkGraphStore(store).save(graph);
-    await scheduler.enqueue('run:wall:1', [{ id: 'pkg-stuck', status: 'ready' } as unknown as GovernedWorkPackage]);
-
-    const worker = new RunWorker(store, scheduler, new WorkGraphStore(store));
-    const started = Date.now();
-    await worker.drain('run:wall:1', { executePackage: () => new Promise(() => undefined), heartbeatMs: 1_000 });
-    expect(Date.now() - started).toBeLessThan(5_000);
-
-    const record = (await store.read()).scheduledWork.find((item) => item.packageId === 'pkg-stuck');
-    expect(record?.status).toBe('failed');
-    expect(record?.reason).toContain('wall-clock');
+    await scheduler.enqueue('run:wall:1', ids.map((id) => ({ id, status: 'ready' }) as unknown as GovernedWorkPackage));
+    let atWork = 0;
+    let most = 0;
+    await new RunWorker(store, scheduler, new WorkGraphStore(store)).drain('run:wall:1', {
+      executePackage: async () => {
+        most = Math.max(most, (atWork += 1));
+        await new Promise((done) => setTimeout(done, 800));
+        atWork -= 1;
+        return { success: true, summary: 'ok' } as never;
+      },
+      heartbeatMs: 1_000,
+    });
+    expect(most).toBe(12);
+    const records = (await store.read()).scheduledWork.filter((item) => ids.includes(item.packageId));
+    expect(records.map((item) => item.status)).toEqual(ids.map(() => 'completed'));
   }, 20_000);
 });

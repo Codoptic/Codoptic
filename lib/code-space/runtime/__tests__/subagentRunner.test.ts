@@ -101,15 +101,32 @@ describe('SubagentRunner', () => {
     expect(parent.ledger.has('.agent/tests/run-1/t.ts')).toBe(true);
   });
 
-  it('stops a helper that keeps calling tools once its turn cap is reached', async () => {
-    await writeFile(path.join(tmpDir, 'src.ts'), 'export const x = 1;\n', 'utf8');
+  it('lets a helper take as many turns as its task needs', async () => {
+    await writeFile(path.join(tmpDir, 'src.ts'), Array.from({ length: 400 }, (_, i) => `export const x${i} = ${i};`).join('\n'), 'utf8');
     let n = 0;
-    mockedTurn.mockImplementation(async () => turn({ toolCalls: [{ id: `t${(n += 1)}`, name: 'read_file', input: { path: 'src.ts', startLine: n, endLine: n + 1 } }] }));
-    const parent = makeParent();
-    const runner = new SubagentRunner(parent, { id: 'openai', model: 'test', apiKey: '' }, 'demo');
-    const result = await runner.spawn({ role: 'test-writer', task: 'loop forever', maxTurns: 3 });
+    mockedTurn.mockImplementation(async () => {
+      n += 1;
+      return n <= 200
+        ? turn({ toolCalls: [{ id: `t${n}`, name: 'read_file', input: { path: 'src.ts', startLine: n, endLine: n + 1 } }] })
+        : turn({ toolCalls: [{ id: 'end', name: 'attempt_completion', input: { success: true, summary: 'read it all' } }] });
+    });
+    const result = await new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo').spawn({ role: 'explorer', task: 'read every line' });
+    expect(result).toMatchObject({ success: true, summary: expect.stringContaining('read it all') });
+    expect(n).toBe(201);
+  });
+
+  it('ends a helper whose finish is refused for the same reason over and over', async () => {
+    let n = 0;
+    mockedTurn.mockImplementation(async () => {
+      n += 1;
+      return n === 1
+        ? turn({ toolCalls: [{ id: 'w', name: 'create_files', input: { files: [{ path: 'made.ts', content: 'export const a = 1;\n', reason: 'a' }] } }] })
+        : turn({ toolCalls: [{ id: `d${n}`, name: 'attempt_completion', input: { success: true, summary: `done, wording ${n}` } }] });
+    });
+    const result = await new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo').spawn({ role: 'implementer', task: 'write it', readOnly: false });
     expect(result.success).toBe(false);
-    expect(mockedTurn.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(result.summary).toContain('refused 5 times in a row');
+    expect(n).toBe(6);
   });
 
   it('gives verifier run_command access without source editing tools', async () => {

@@ -35,13 +35,13 @@ afterAll(() => {
 });
 
 describe('the run board routes', () => {
-  it('answers with empty lists and the run slots when nothing has happened', async () => {
-    const body = (await (await board()).json()) as { runs: unknown[]; comparisons: unknown[]; reviews: unknown[]; slots: { used: number; limit: number } };
+  it('answers with empty lists and no run limit when nothing has happened', async () => {
+    const body = (await (await board()).json()) as { runs: unknown[]; comparisons: unknown[]; reviews: unknown[]; slots: { used: number; limit: number | null } };
     expect(body.runs).toEqual([]);
     expect(body.comparisons).toEqual([]);
     expect(body.reviews).toEqual([]);
     expect(body.slots.used).toBe(0);
-    expect(body.slots.limit).toBeGreaterThan(0);
+    expect(body.slots.limit).toBeNull();
   });
 
   it('refuses a comparison with one model, and one where no edit could be made', async () => {

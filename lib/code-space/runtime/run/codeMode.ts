@@ -75,14 +75,13 @@ import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import {
   buildAggregatedDiff,
   readPlanMarkdown,
-  resolveMaxTurns,
   resolveProviderCredentials,
   streamAnswer,
   finishCancelled,
   missionFor,
 } from './shared';
 import type { RuntimeHost } from './host';
-import { driveToGoal, progressMark } from './goalDriver';
+import { driveToGoal } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import { closeRunTime, updateGoal, updateRun, type GoalRecord } from '../goalStore';
@@ -378,16 +377,8 @@ async function runCode(
     },
   });
 
-  const newBudget = () => new ToolBudget(
-    Math.max(request.toolBudget, limits.maxSpendUnits),
-    resolveMaxTurns(Math.max(request.toolBudget, limits.maxSpendUnits)),
-  );
+  const newBudget = () => new ToolBudget(request.maxToolCalls);
   const budget = newBudget();
-  // Each round of a goal (or a checkpoint of a long run) gets a fresh turn budget and its own helper allowance.
-  const newRound = () => {
-    subagentRunner.startRound();
-    return newBudget();
-  };
   const goal = options.goal;
   // A question nobody answers is declined after the same time for a goal and for a scheduled run, so neither hangs forever.
   if (runIsUnattended({ goal: goal !== undefined, unattended: request.unattended })) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
@@ -408,7 +399,7 @@ async function runCode(
     spend: ctx.spendMeter,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
-    mission: missionFor(request, root, budget.max),
+    mission: missionFor(request, root),
     requireCompletionCall: true,
     onTurn: () => holder.onTurn?.(),
     unattendedWaitMs: unattendedWaitCeilingMs({ goal, unattended: request.unattended }),
@@ -433,7 +424,7 @@ async function runCode(
     });
     const worker = new RunWorker();
     const results = await worker.drain(runId, {
-      executePackage: async (pkg, stop) => {
+      executePackage: async (pkg) => {
         const tree =
           pkg.role === 'implementer'
             ? addWorktree(root, pkg.id)
@@ -443,12 +434,10 @@ async function runCode(
             role: pkg.role,
             task: pkg.task,
             readOnly: pkg.readOnly,
-            maxToolCalls: pkg.maxToolCalls,
             // The package's own files bound the writes, and an implementer works in its worktree (audit M-05, M-06).
             // A package with no governed ownership owns nothing: it fails closed (audit M-05).
             ownership: persisted.packages.find((governed) => governed.id === pkg.id)?.ownership ?? { allowedPaths: [], forbiddenPaths: [] },
             root: tree.ok ? tree.path : undefined,
-            signal: stop,
           });
         } finally {
           if (tree.ok) removeWorktree(root, pkg.id);
@@ -594,25 +583,16 @@ async function runCode(
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
   let loopResult = goal && request.autonomy !== 'suggest_only'
-    ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget: newRound, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
+    ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : await loop.run(ctx, loopOptions);
-  // The turn limit catches a run going in circles. One that is still getting somewhere goes on with a fresh allowance.
-  for (let mark = ''; loopResult.stopReason === 'turns_exhausted' && !signal?.aborted; ) {
-    const now = progressMark(ctx, loop);
-    if (now === mark) break;
-    mark = now;
-    loopOptions.budget = newRound();
-    loopResult = await loop.continueWith('You reached a checkpoint, not the end: you have a fresh allowance of turns. Look at what is left of the request, leave what does not help, and carry on.', ctx, loopOptions);
-  }
   takeFinishRequest(runId);
-  // An ordinary run that used its turns and made no further progress is not finished: it waits for a message to go on,
-  // rather than being recorded as done and never picked up again (goals already wait).
+  // A run that made all the changes its caller allowed is not finished: it waits for a message to go on.
   if (loopResult.stopReason === 'turns_exhausted' && !goal && request.sessionId && !signal?.aborted) {
     await updateRun(request.sessionId, (record) => {
       if (record.runId !== runId || record.status !== 'active') return;
       closeRunTime(record);
       record.status = 'waiting';
-      record.note = 'The run used its turn allowance before it finished. Send a message to go on.';
+      record.note = 'The run made all the changes it was allowed before it finished. Send a message to go on.';
     }).catch(() => undefined);
   }
   // Asked to stop after its step: no checks or repairs start now. What it did is kept, with a point to rewind to.

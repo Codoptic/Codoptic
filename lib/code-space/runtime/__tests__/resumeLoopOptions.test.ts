@@ -16,8 +16,6 @@ describe('the loop options of a resumed validation run', () => {
     const options = resumeLoopOptions({ session, budget, signal, spend, root: '/proj', sessionId: 'sess-1' });
     expect(options.spend).toBe(spend);
     expect(options.mission).toMatchObject({ projectRoot: '/proj', missionId: 'sess-1' });
-    // Same limit a first run uses: missionFor(request, root, budget.max).
-    expect(options.mission?.limits?.turnsMax).toBe(budget.max);
   });
 
   it('carry no mission for a run with no session, but still the meter', () => {

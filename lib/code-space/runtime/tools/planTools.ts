@@ -57,17 +57,17 @@ export function parseClarifyingQuestion(
 }
 
 /** A background helper's wall-clock limit: 30 s to an hour, 15 minutes when the call names none. */
-export const HELPER_TIMEOUT_MIN_SECONDS = 30;
-export const HELPER_TIMEOUT_MAX_SECONDS = 3600;
-export const HELPER_TIMEOUT_DEFAULT_SECONDS = 900;
+const HELPER_TIMEOUT_MIN_SECONDS = 30;
+/** One wait_subagents call returns after this long at most; the helpers go on and can be waited for again. */
+const WAIT_MAX_SECONDS = 3600;
 
-export function helperTimeoutMs(value: unknown): number {
-  const seconds = typeof value === 'number' && Number.isFinite(value) ? value : HELPER_TIMEOUT_DEFAULT_SECONDS;
-  return Math.min(HELPER_TIMEOUT_MAX_SECONDS, Math.max(HELPER_TIMEOUT_MIN_SECONDS, seconds)) * 1000;
+/** A helper works until it is done unless the call sets a time. */
+export function helperTimeoutMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(HELPER_TIMEOUT_MIN_SECONDS, value) * 1000 : undefined;
 }
 
 /** The fields a background spawn adds to any request. A foreground spawn gets none, so its request is unchanged. */
-function backgroundFields(call: ToolCall): { background: true; timeoutMs: number; callId: string } | Record<string, never> {
+function backgroundFields(call: ToolCall): { background: true; timeoutMs?: number; callId: string } | Record<string, never> {
   return call.input.background === true ? { background: true, timeoutMs: helperTimeoutMs(call.input.timeout_seconds), callId: call.id } : {};
 }
 
@@ -81,7 +81,7 @@ export async function spawnSubagentTool(
     return { content: 'Subagent spawning is not available in this run.', isError: true };
   let role = str(call.input.role);
   const task = str(call.input.task);
-  // Going on with a finished helper: only its new task and turn cap are taken. Its role, tools and files stay as they were.
+  // Going on with a finished helper: only its new task is taken. Its role, tools and files stay as they were.
   const continueId = str(call.input.continue).trim();
   if (continueId) {
     if (!task.trim()) return { content: 'spawn_subagent with "continue" needs "task": the new instruction for that helper.', isError: true };
@@ -89,7 +89,6 @@ export async function spawnSubagentTool(
       role: '',
       task,
       continueFrom: continueId,
-      maxToolCalls: typeof call.input.maxToolCalls === 'number' ? call.input.maxToolCalls : undefined,
       ...backgroundFields(call),
     });
     return frameSubagentResult(continued);
@@ -114,7 +113,6 @@ export async function spawnSubagentTool(
     const extraDenied = Array.isArray(call.input.disallowedTools) ? call.input.disallowedTools.filter((tool): tool is string => typeof tool === 'string').slice(0, 100) : [];
     const spawned = await ctx.spawnSubagent({
       ...base,
-      maxToolCalls: typeof call.input.maxToolCalls === 'number' ? call.input.maxToolCalls : undefined,
       disallowedTools: [...(base.disallowedTools ?? []), ...extraDenied],
       ...backgroundFields(call),
     });
@@ -143,7 +141,6 @@ export async function spawnSubagentTool(
     role,
     task,
     readOnly: call.input.readOnly === true ? true : undefined,
-    maxToolCalls: typeof call.input.maxToolCalls === 'number' ? call.input.maxToolCalls : undefined,
     allowedTools,
     disallowedTools,
     isolation,
@@ -166,7 +163,7 @@ function helperIds(value: unknown): string[] | undefined {
 export async function waitSubagentsTool(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   if (!ctx.helpers) return { content: 'Background helpers are not available in this run.', isError: true };
   const seconds = typeof call.input.timeout_seconds === 'number' && Number.isFinite(call.input.timeout_seconds) ? call.input.timeout_seconds : 300;
-  const timeoutMs = Math.min(HELPER_TIMEOUT_MAX_SECONDS, Math.max(0, seconds)) * 1000;
+  const timeoutMs = Math.min(WAIT_MAX_SECONDS, Math.max(0, seconds)) * 1000;
   const result = await ctx.helpers.wait(helperIds(call.input.ids), { mode: call.input.mode === 'any' ? 'any' : 'all', timeoutMs });
   return { content: result.text, isError: !result.ok, recoverable: !result.ok };
 }
@@ -360,7 +357,6 @@ export async function proposeWorkGraph(
         title: pkg.task || 'package',
         task: pkg.task || '',
         readOnly: true,
-        maxToolCalls: 20,
         dependencies: pkg.dependencies ?? [],
         independent: pkg.independent,
         depth: 0,
@@ -381,7 +377,6 @@ export async function proposeWorkGraph(
         title: pkg.task || 'package',
         task: pkg.task || '',
         readOnly: true,
-        maxToolCalls: 20,
         dependencies: pkg.dependencies ?? [],
         independent: pkg.independent,
         depth: 0,

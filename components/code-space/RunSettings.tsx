@@ -14,11 +14,11 @@ const MODES: Record<CodeSpaceAgentMode, Choice> = {
 };
 
 const SCALES: Record<RuntimeScaleProfile, Choice> = {
-  standard: { label: 'Quick', hint: 'Short tasks. Few helpers and tight time limits.', icon: Rabbit, tone: 'good' },
-  deep: { label: 'Deep', hint: 'Most tasks. Room for helpers and repairs.', icon: Gauge, tone: 'go' },
-  massive: { label: 'Large', hint: 'Big changes across many files. More helpers, more time.', icon: Rocket, tone: 'change' },
+  standard: { label: 'Quick', hint: 'Short tasks.', icon: Rabbit, tone: 'good' },
+  deep: { label: 'Deep', hint: 'Most tasks.', icon: Gauge, tone: 'go' },
+  massive: { label: 'Large', hint: 'Big changes across many files.', icon: Rocket, tone: 'change' },
   // Kept for sessions saved with it. Full access is its own switch now (AccessPicker.tsx).
-  full_access_local: { label: 'Large', hint: 'Big changes across many files. More helpers, more time.', icon: Rocket, tone: 'change' },
+  full_access_local: { label: 'Large', hint: 'Big changes across many files.', icon: Rocket, tone: 'change' },
 };
 
 function PickOne<T extends string>({ label, value, all, choices, disabled, onChange, wide }: { label: string; value: T; all: readonly T[]; choices: Record<T, Choice>; disabled: boolean; onChange: (value: T) => void; wide?: boolean }) {

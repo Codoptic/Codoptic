@@ -139,12 +139,11 @@ describe('mission durability inside the loop', () => {
       session: { id: 'openai', model: 'test', apiKey: '' },
       budget: new ToolBudget(40, 60),
       task: BRIEF,
-      mission: { projectRoot: tmpDir, missionId: 'sess-mission', limits: { turnsMax: 60 } },
+      mission: { projectRoot: tmpDir, missionId: 'sess-mission' },
     });
     const late = seenRequests.at(-1) ?? [];
     expect(countOf(late, 'Mission state (durable record')).toBe(1);
     expect(countOf(late, 'GOAL-TAIL-9')).toBeGreaterThanOrEqual(1);
-    expect(countOf(late, 'up to 60 in one message')).toBe(1);
     expect(countOf(late, 'GOAL-HEAD-1')).toBeGreaterThanOrEqual(1);
   });
 

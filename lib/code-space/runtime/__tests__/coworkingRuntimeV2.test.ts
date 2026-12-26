@@ -58,7 +58,7 @@ describe('coworking runtime v2', () => {
   it('schedules only profile-bounded ready packages', async () => {
     const projectRoot = await makeTmpDir('schedule');
     const store = new JsonCodeSpaceStore(path.join(projectRoot, 'store.json'));
-    const scheduler = new ExecutionScheduler(store, { maxConcurrent: 1, maxAttempts: 2, maxWallClockMs: 1000 });
+    const scheduler = new ExecutionScheduler(store, { maxConcurrent: 1, maxAttempts: 2});
     const packages = sampleGraph('run:test:2').packages.map((pkg) => new SubagentGovernor().governPackage(pkg, sampleGraph('run:test:2')));
     await scheduler.enqueue('run:test:2', packages);
 
@@ -121,7 +121,6 @@ function sampleGraph(runId: string): WorkGraph {
       title: 'Explore runtime files',
       task: 'Inspect lib/code-space/runtime/agentRuntime.ts and lib/code-space/runtime/subagentRunner.ts.',
       readOnly: true,
-      maxToolCalls: 20,
       dependencies: [],
       independent: true,
       depth: 0,
@@ -133,7 +132,6 @@ function sampleGraph(runId: string): WorkGraph {
       title: 'Verify runtime behavior',
       task: 'Run npm run test -- --run lib/code-space/runtime.',
       readOnly: true,
-      maxToolCalls: 20,
       dependencies: [`work:${runId}:1:explorer`],
       depth: 1,
       reason: 'validation review',

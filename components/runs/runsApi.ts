@@ -93,7 +93,7 @@ export interface Board {
   runs: BoardRun[];
   comparisons: BoardComparison[];
   reviews: BoardReview[];
-  slots: { used: number; limit: number };
+  slots: { used: number; limit: number | null };
 }
 
 export interface ProjectChoice { id: string; name: string; rootPath: string }

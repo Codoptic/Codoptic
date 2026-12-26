@@ -171,9 +171,9 @@ describe('the whole-mission token ceiling counts for every provider (search F8)'
     expect(calls).toBe(1);
   });
 
-  it('is off when the limit is not given, and reads a default from the environment', async () => {
+  it('is off when the limit is not given, and reads one from the environment', async () => {
     const { missionLimitsFromEnv } = await import('../missionStore');
-    expect(missionLimitsFromEnv({}).tokensMax).toBe(60_000_000);
+    expect(missionLimitsFromEnv({}).tokensMax).toBeUndefined();
     expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_TOKENS: '1234' }).tokensMax).toBe(1234);
     expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_TOKENS: '0' }).tokensMax).toBeUndefined();
     mockedTurn.mockImplementation(async () => DONE);

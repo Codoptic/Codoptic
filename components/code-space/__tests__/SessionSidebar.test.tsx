@@ -26,7 +26,7 @@ const mine = { ...createSession('p', 'src/index.ts'), id: 'mine' };
 const far: ConversationState = { sessionId: 'far', runId: 'r', projectRoot: '/gone/e2e', projectName: 'e2e', title: 'From the phone', request: 'x', mode: 'code', state: 'done', startedAt: 1, updatedAt: 2 };
 
 function show(change: Partial<SessionSidebarProps> = {}) {
-  const on = Object.fromEntries(['onSelectProject', 'onOpenFolder', 'onCloneRepository', 'onFreshStart', 'onRenameProject', 'onRemoveProject', 'onNewSession', 'onSelectSession', 'onOpenState', 'onRenameSession', 'onChangeSession', 'onDeleteSession', 'onRenameState', 'onRemoveStates', 'onRenameFolder', 'onClose'].map((name) => [name, vi.fn()])) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const on = Object.fromEntries(['onSelectProject', 'onOpenFolder', 'onCloneRepository', 'onFreshStart', 'onRenameProject', 'onRemoveProject', 'onNewSession', 'onSelectSession', 'onOpenState', 'onRenameSession', 'onChangeSession', 'onDeleteSession', 'onRenameState', 'onRemoveStates', 'onRenameFolder', 'onForkSession', 'onMoveConversation', 'onClose'].map((name) => [name, vi.fn()])) as unknown as Record<string, ReturnType<typeof vi.fn>>;
   root = createRoot(document.body.appendChild(document.createElement('div')));
   act(() => root!.render(createElement(SessionSidebar, { ...(on as unknown as SessionSidebarProps), width: 300, projects: [project], activeProject: project, sessions: [mine], states: [far], activeSessionId: 'mine', runningSessionIds: new Set<string>(), ...change })));
   return on;
@@ -74,4 +74,54 @@ it('renames and removes a project, but not while a run works in it', () => {
   show({ runningSessionIds: new Set(['mine']) });
   rightClick('/work/dls');
   expect(one('[role="menuitem"]', 'Rename').disabled).toBe(true);
+});
+
+const key = (name: string) => act(() => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
+const other = { id: 'q', name: 'writer', rootPath: '/work/writer', updatedAt: 1 } as CodeSpaceProject;
+
+it('pins, forks, renames and archives by key while the menu is open', () => {
+  const on = show({ projects: [project, other] });
+  rightClick('src/index.ts');
+  expect(one('[role="menuitem"]', 'Pin').textContent).toBe('PinP');
+  key('p');
+  expect(on.onChangeSession).toHaveBeenLastCalledWith(mine, { pinned: true });
+  rightClick('src/index.ts');
+  key('f');
+  expect(on.onForkSession).toHaveBeenCalledWith(mine);
+  rightClick('src/index.ts');
+  key('r');
+  expect(on.onRenameSession).toHaveBeenCalledWith(mine);
+  rightClick('src/index.ts');
+  key('a');
+  expect(on.onChangeSession).toHaveBeenLastCalledWith(mine, { archived: true, pinned: false });
+  rightClick('src/index.ts');
+  key('Backspace');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Delete');
+  expect(on.onDeleteSession).not.toHaveBeenCalled();
+});
+
+it('moves a conversation to another project, one never opened here too, but not while it works', () => {
+  const on = show({ projects: [project, other] });
+  choose('src/index.ts', 'Move');
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Move', 'writer']);
+  click(one('[role="menuitem"]', 'writer'));
+  expect(on.onMoveConversation).toHaveBeenLastCalledWith('mine', other);
+  choose('From the phone', 'Move');
+  click(one('[role="menuitem"]', 'writer'));
+  expect(on.onMoveConversation).toHaveBeenLastCalledWith('far', other);
+  cleanup();
+  show({ projects: [project, other], runningSessionIds: new Set(['mine']) });
+  rightClick('src/index.ts');
+  expect(one('[role="menuitem"]', 'Move').disabled).toBe(true);
+});
+
+it('marks a conversation as unread, and as read again', () => {
+  const read = { ...mine, id: 'read', title: 'Read one', messages: [{ id: 'm', role: 'user' as const, content: 'x', createdAt: 1 }], seenAt: Date.now() + 1_000 };
+  const on = show({ sessions: [mine, read] });
+  choose('Read one', 'Mark as unread');
+  expect(on.onChangeSession).toHaveBeenLastCalledWith(read, { seenAt: 0 });
+  cleanup();
+  const again = show({ sessions: [mine, { ...read, seenAt: 0 }] });
+  choose('Read one', 'Mark as read');
+  expect(again.onChangeSession!.mock.lastCall?.[1].seenAt).toBeGreaterThan(0);
 });

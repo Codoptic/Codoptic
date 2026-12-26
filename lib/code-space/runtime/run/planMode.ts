@@ -38,7 +38,7 @@ import {
 } from '../planVersions';
 import { buildPlanFinalResponse } from '../responsePolicy';
 import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
-import { emitTool, finishCancelled, missionFor, resolveMaxTurns, resolveProviderCredentials, streamAnswer } from './shared';
+import { emitTool, finishCancelled, missionFor, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
 import { registerLiveRunThread } from '../liveRunThreads';
@@ -128,7 +128,7 @@ export async function finishPlan(
     userHooks: await loadUserHooks(root),
   };
 
-  const budget = new ToolBudget(request.toolBudget, resolveMaxTurns(request.toolBudget));
+  const budget = new ToolBudget(request.maxToolCalls);
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,
@@ -146,7 +146,7 @@ export async function finishPlan(
     tools: PLAN_MODE_TOOL_SPECS,
     constitution: formatConstitution(loadedInstructions),
     task: prompt,
-    mission: missionFor(request, root, budget.max),
+    mission: missionFor(request, root),
   };
 
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));

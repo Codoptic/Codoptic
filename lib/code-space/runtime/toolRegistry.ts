@@ -565,7 +565,6 @@ export function createDefaultToolRegistry(): ToolRegistry {
           files: { type: 'array', items: { type: 'string' } },
           continue: { type: 'string' },
           readOnly: { type: 'boolean' },
-          maxToolCalls: { type: 'number' },
           background: { type: 'boolean' },
           timeout_seconds: { type: 'number' },
         },

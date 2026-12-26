@@ -54,7 +54,6 @@ export interface MissionRecord {
 }
 
 export interface MissionLimits {
-  turnsMax?: number;
   spendMaxUsd?: number;
   wallMsMax?: number;
   /** Tokens across the whole mission. Counts for every provider, including ones that record $0 (search F8). */
@@ -64,21 +63,18 @@ export interface MissionLimits {
 /**
  * Whole-mission limits, counted across every message in a session. Spend is per mission in US dollars (a provider that
  * is not billed by Codoptic records 0, so it never trips); time is the agent's own running time, not idle time between
- * messages. A value of 0 turns that limit off.
+ * messages. There is none unless one is set: work goes on until it is done.
  */
-export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env, free = false): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax' | 'tokensMax'> {
+export function missionLimitsFromEnv(env: Record<string, string | undefined> = process.env): Pick<MissionLimits, 'spendMaxUsd' | 'wallMsMax' | 'tokensMax'> {
   const read = (name: string, fallback: number): number => {
     const raw = env[name]?.trim();
     if (!raw) return fallback;
     const value = Number(raw);
     return Number.isFinite(value) && value >= 0 ? value : fallback;
   };
-  const spend = read('CODE_SPACE_MAX_MISSION_USD', 40);
-  // None unless one is set: work goes on until it is done.
+  const spend = read('CODE_SPACE_MAX_MISSION_USD', 0);
   const wall = read('CODE_SPACE_MAX_MISSION_MS', 0);
-  // Tokens bound a mission on a gateway or self-hosted model, where the dollars are $0 and the spend limit never trips.
-  // A free model has no token limit unless one is set.
-  const tokens = read('CODE_SPACE_MAX_MISSION_TOKENS', free ? 0 : 60_000_000);
+  const tokens = read('CODE_SPACE_MAX_MISSION_TOKENS', 0);
   return { ...(spend > 0 ? { spendMaxUsd: spend } : {}), ...(wall > 0 ? { wallMsMax: wall } : {}), ...(tokens > 0 ? { tokensMax: tokens } : {}) };
 }
 
@@ -253,7 +249,7 @@ export function renderMissionSummary(mission: MissionRecord, limits: MissionLimi
     list(mission.openQuestions),
     '',
     '## Budget used so far',
-    `- turns ${budget.turnsUsed}${limits.turnsMax ? ` (up to ${limits.turnsMax} in one message)` : ''}`,
+    `- turns ${budget.turnsUsed}`,
     `- spend $${budget.spendUsd.toFixed(2)}${limits.spendMaxUsd ? ` of $${limits.spendMaxUsd.toFixed(2)}` : ''}`,
     `- agent time ${Math.round(budget.wallMsUsed / 60_000)} min${limits.wallMsMax ? ` of ${Math.round(limits.wallMsMax / 60_000)} min` : ''}`,
     `- tokens ${(budget.tokensUsed ?? 0).toLocaleString('en-US')}${limits.tokensMax ? ` of ${limits.tokensMax.toLocaleString('en-US')}` : ''}`,
@@ -275,7 +271,7 @@ export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits
     ...(mission.rejections.length ? [`Single tool calls the person said no to (only those calls, not the work they were for; anything they ask for later is a yes):\n${list(mission.rejections)}`] : []),
     `Open blockers:\n${list(mission.blockers)}`,
     `Open questions (ask the user or settle them; mark each resolved with record_decision once answered):\n${list(mission.openQuestions)}`,
-    `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.turnsMax ? ` (up to ${limits.turnsMax} in one message)` : ''}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,
+    `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,
   ];
   return lines.join('\n');
 }

@@ -9,7 +9,6 @@ export interface DelegationTask {
   role: SubagentRole;
   task: string;
   readOnly: boolean;
-  maxToolCalls: number;
   reason: string;
 }
 
@@ -68,6 +67,5 @@ export function toSubagentRequest(task: DelegationTask): SubagentSpawnRequest {
     role: task.role,
     task: task.task,
     readOnly: task.readOnly,
-    maxToolCalls: task.maxToolCalls,
   };
 }

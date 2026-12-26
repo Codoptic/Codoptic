@@ -144,7 +144,7 @@ describe('advisory helpers (audit GM-3)', () => {
       coherence: [],
       validationRuns: [passingRun],
       unresolvedEditFailures: '',
-      subagentResults: [{ role: 'test-writer', summary: 'stopped', success: false, toolCalls: 16, advisory: true, limitReached: true }],
+      subagentResults: [{ role: 'test-writer', summary: 'stopped', success: false, toolCalls: 16, advisory: true }],
     });
     expect(verdict.blockers.join(' ')).not.toMatch(/Subagent\(s\) reported failure/);
   });

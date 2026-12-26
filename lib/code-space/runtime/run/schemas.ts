@@ -5,9 +5,6 @@ import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { DIAGRAM_ATTACHMENT_MAX_CHARS } from '@/lib/code-space/mentions/diagramMentions';
 import { PicturesSchema } from '@/lib/code-space/images/pictures';
 
-/** Upper bound on one run's tool calls (audit API-6): a larger budget is refused, not clamped. */
-export const MAX_TOOL_BUDGET = 200;
-
 export const ResumeValidationRequestSchema = z.object({
   runId: z.string(),
   projectRoot: z.string(),
@@ -16,7 +13,8 @@ export const ResumeValidationRequestSchema = z.object({
   providerId: ProviderIdSchema.optional().default('freerouter'),
   apiKey: z.string().optional().default(''),
   endpoint: z.string().optional(),
-  toolBudget: z.number().int().min(1).max(MAX_TOOL_BUDGET).optional().default(50),
+  /** The most changes the run may make, when the caller sets one. None otherwise. */
+  maxToolCalls: z.number().int().min(1).optional(),
   decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
   /** Files the person already kept or turned down one by one: they stay as they are on disk. */
   decided: z.array(z.string()).max(5_000).optional().default([]),
@@ -58,7 +56,8 @@ export const AgentRuntimeRequestSchema = z.object({
   localThinking: z.boolean().optional(),
   openTabs: z.array(z.string()).default([]),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
-  toolBudget: z.number().int().min(1).max(MAX_TOOL_BUDGET).default(50),
+  /** The most changes the run may make, when the caller sets one (the CLI's --max-tool-calls). None otherwise. */
+  maxToolCalls: z.number().int().min(1).optional(),
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
   scaleProfile: z.enum(['standard', 'deep', 'massive', 'full_access_local']).optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),

@@ -626,7 +626,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'spawn_subagent',
     description:
-      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary and its id. To go on with a finished helper, pass continue: its id with a new task; it keeps its conversation and reads. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time (up to 20), so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files. With background: true the helper starts and you get its id at once: keep working, then collect it with wait_subagents. Its report reaches you at your next turn after it ends. Until it ends, you cannot edit the files it owns. A background helper ends at timeout_seconds (default 900) with what it had done, and you cannot finish successfully while one still works.`,
+      `Delegate a focused subtask to an isolated subagent with a fresh context window. role is one of: ${MODEL_SPAWN_ROLES.join(', ')}, or implementer. Returns the subagent's factual summary and its id. To go on with a finished helper, pass continue: its id with a new task; it keeps its conversation and reads. Use to parallelize investigation, get an independent critique, read docs, or write tests without bloating your own context. An implementer with files writes those files in your working tree, and no others, then checks them; implementers sent in the same turn work at the same time, as many as the work divides into, so give each its own files, and start one that calls into another's file after that one has finished. A helper runs only the tools its role is given; read-only roles cannot edit files. With background: true the helper starts and you get its id at once: keep working, then collect it with wait_subagents. Its report reaches you at your next turn after it ends. Until it ends, you cannot edit the files it owns. A background helper ends at timeout_seconds (default 900) with what it had done, and you cannot finish successfully while one still works.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -636,12 +636,11 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         files: { type: 'array', items: { type: 'string' }, description: 'For an implementer: the paths from the project root it writes, in your working tree. A write to any other file is refused.' },
         continue: { type: 'string', description: 'The id of a finished helper of this run. With task, it goes on with its conversation; its role, tools and files do not change.' },
         readOnly: { type: 'boolean' },
-        maxToolCalls: { type: 'number' },
         allowedTools: { type: 'array', items: { type: 'string' } },
         disallowedTools: { type: 'array', items: { type: 'string' }, description: 'Tools this helper may not use, even if its role allows them.' },
         isolation: { type: 'string', enum: ['worktree'], description: 'worktree: the helper works in its own copy of the last commit (without your uncommitted changes), so it cannot clash with you or other helpers. Its changes come back on a branch for you to merge. Ignored for read-only helpers.' },
         background: { type: 'boolean', description: 'Start the helper and return its id at once. Its report comes to you later, and wait_subagents collects it.' },
-        timeout_seconds: { type: 'number', description: 'For a background helper: its wall-clock limit, 30 to 3600 seconds (default 900). It ends with what it had done.' },
+        timeout_seconds: { type: 'number', description: 'For a background helper: a wall-clock limit of at least 30 seconds, only when the task needs one. It then ends with what it had done.' },
       },
       required: ['task'],
     },

@@ -32,7 +32,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
-const request = (): AgentRuntimeRequest => ({ sessionId: 's', projectRoot: repo, projectName: 'p', messages: [{ role: 'user', content: 'Change a.txt' }], model: '', providerId: 'openai', apiKey: 'sk-secret-value', openTabs: [], mode: 'code', toolBudget: 10, autonomy: 'full_access_local', attachments: [] });
+const request = (): AgentRuntimeRequest => ({ sessionId: 's', projectRoot: repo, projectName: 'p', messages: [{ role: 'user', content: 'Change a.txt' }], model: '', providerId: 'openai', apiKey: 'sk-secret-value', openTabs: [], mode: 'code', autonomy: 'full_access_local', attachments: [] });
 const models = [{ providerId: 'openai' as const, model: 'first', apiKey: 'sk-secret-value' }, { providerId: 'openai' as const, model: 'second' }];
 const event = (type: AgentEventType, runId: string, payload: unknown = {}): AgentSSEEvent => ({ type: 'structured_event', event: createAgentEvent({ type, runId, payload }) }) as AgentSSEEvent;
 

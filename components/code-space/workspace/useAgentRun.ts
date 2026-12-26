@@ -285,7 +285,6 @@ export function useAgentRun(params: UseAgentRunParams) {
               localThinking: provider.provider === 'local' ? provider.localThinking : undefined,
               openTabs,
               mode: requestedMode,
-              toolBudget: sessionWithPrompt.toolBudget,
               scaleProfile: p.scaleProfileRef.current,
               // Confirm mode must always surface the accept/reject diff panel and never write to disk on
               // its own, so it runs the loop in suggest_only autonomy (edits become pending diff_proposed

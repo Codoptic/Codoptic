@@ -552,8 +552,8 @@ export function CodeSpaceWorkspace() {
   // Branch from here: a new conversation with the messages up to the chosen one, and the agent's saved memory cut
   // at the same point. Project files are not touched and the original conversation is left as it was.
   const handleBranchFromMessage = useCallback(
-    async (messageId: string) => {
-      const original = activeSession ? sessionStore.sessionsRef.current.find((item) => item.id === activeSession.id) ?? activeSession : null;
+    async (messageId: string, from: CodeSpaceAgentSession | null = activeSession) => {
+      const original = from ? sessionStore.sessionsRef.current.find((item) => item.id === from.id) ?? from : null;
       if (!original) return;
       const plan = planBranch(original, messageId);
       if (!plan.ok) {
@@ -580,10 +580,30 @@ export function CodeSpaceWorkspace() {
       }
       const branch = buildBranchSession({ original, cutIndex: plan.cutIndex, id, now: Date.now(), carriedMemory });
       sessionStore.updateSession(branch);
+      if (branch.projectId) setActiveProjectId(branch.projectId);
       setActiveSessionId(branch.id);
     },
-    [activeSession, sessionStore, setActiveSessionId],
+    [activeSession, sessionStore, setActiveProjectId, setActiveSessionId],
   );
+  const forkSession = (session: CodeSpaceAgentSession) => {
+    const from = [...session.messages].reverse().find((message) => message.role === 'assistant' && planBranch(session, message.id).ok);
+    if (!from) return setError('There is no finished reply to fork from yet.');
+    setDrawerOpen(false);
+    void handleBranchFromMessage(from.id, session);
+  };
+  /** The server moves the agent's memory first; only then does the page follow, so the two never disagree. */
+  const moveConversation = async (sessionId: string, project: CodeSpaceProject) => {
+    if (!project.rootPath) return;
+    try {
+      await changeConversationList({ action: 'place', sessionId, root: project.rootPath });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    patchSession(sessionId, (current) => ({ ...current, projectId: project.id, agentChangesets: [], filesChanged: [] }));
+    if (sessionId === activeSessionId) setActiveProjectId(project.id);
+    await lookAgain();
+  };
 
   // Command palette actions for this page. They are read when the palette opens, so they reflect the current state.
   useRegisterPaletteCommands(() =>
@@ -881,6 +901,8 @@ export function CodeSpaceWorkspace() {
         patchSession(session.id, (current) => ({ ...current, ...change }));
         if (change.archived && session.id === activeSessionId) setActiveSessionId(null);
       }}
+      onForkSession={forkSession}
+      onMoveConversation={(sessionId, project) => void moveConversation(sessionId, project)}
       onRenameSession={renameSession}
       onDeleteSession={removeSessionRecord}
       onRenameState={(state) => void renameState(state)}

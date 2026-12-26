@@ -255,7 +255,6 @@ describe('audit group A: run persistence', () => {
       apiKey: '',
       openTabs: [],
       mode: 'code',
-      toolBudget: 10,
       autonomy: 'auto_safe_tools',
       attachments: [],
       model: '',
@@ -361,7 +360,6 @@ describe('audit group A: run end', () => {
       providerId: 'openai' as const,
       apiKey: 'test-key-audit',
       openTabs: [],
-      toolBudget: 20,
       autonomy: 'full_access_local' as const,
       attachments: [],
     };

@@ -27,6 +27,6 @@ export async function GET() {
     })),
     comparisons: comparisons.map(({ pid: _pid, ...item }) => item),
     reviews: reviews.map(({ pid: _pid, ...item }) => item),
-    slots: { used: activeRunCount(), limit: maxActiveRuns() },
+    slots: { used: activeRunCount(), limit: Number.isFinite(maxActiveRuns()) ? maxActiveRuns() : null },
   });
 }

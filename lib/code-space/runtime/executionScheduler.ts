@@ -4,7 +4,6 @@ import type { GovernedWorkPackage, ScheduledWorkRecord } from './coworkingTypes'
 export interface SchedulerLimits {
   maxConcurrent: number;
   maxAttempts: number;
-  maxWallClockMs: number;
 }
 
 /** Heartbeats are written at most once per this many milliseconds, for all packages together. */
@@ -17,13 +16,8 @@ export class ExecutionScheduler {
 
   constructor(
     private readonly store: JsonCodeSpaceStore = getCodeSpaceStore(),
-    private readonly limits: SchedulerLimits = { maxConcurrent: 3, maxAttempts: 3, maxWallClockMs: 30 * 60_000 },
+    private readonly limits: SchedulerLimits = { maxConcurrent: Infinity, maxAttempts: 3 },
   ) {}
-
-  /** The wall-clock limit for one package. A package that runs longer is marked failed at the limit (audit tool-loop F19). */
-  wallClockMs(): number {
-    return this.limits.maxWallClockMs;
-  }
 
   async enqueue(runId: string, packages: GovernedWorkPackage[]): Promise<ScheduledWorkRecord[]> {
     const now = Date.now();

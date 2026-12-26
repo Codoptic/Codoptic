@@ -18,10 +18,11 @@ describe('createRunSpendMeter', () => {
     expect(meter.warnSoft()).toBe(false);
   });
 
-  it('keeps the token guard for a paid provider', () => {
-    const paid = createRunSpendMeter('openai', { CODE_SPACE_MAX_RUN_USD: '1000000' });
-    for (let turn = 0; turn < 40; turn += 1) paid.record({ promptTokens: 190_000, completionTokens: 1_000 });
-    expect(paid.exhausted()).toBe(true);
+  it('never stops a run on a paid provider unless a limit is set', () => {
+    const paid = createRunSpendMeter('openai', {});
+    for (let turn = 0; turn < 400; turn += 1) paid.record({ promptTokens: 190_000, completionTokens: 1_000 });
+    expect(paid.usd()).toBeGreaterThan(200);
+    expect(paid.exhausted()).toBe(false);
   });
 
   it('prices paid providers and honours env overrides', () => {

@@ -48,7 +48,7 @@ async function startRun(headless: boolean, killClient: boolean): Promise<{ done:
     .run(
       {
         sessionId: 's-lease', projectRoot: dir, projectName: 'bench', messages: [{ role: 'user', content: 'Say hi.' }],
-        mode: 'ask', model: 'test', providerId: 'openai', apiKey: 'sk-test-not-real', openTabs: [], toolBudget: 10, autonomy: 'auto_safe_tools', attachments: [],
+        mode: 'ask', model: 'test', providerId: 'openai', apiKey: 'sk-test-not-real', openTabs: [], autonomy: 'auto_safe_tools', attachments: [],
       },
       (event) => {
         events.push(event);

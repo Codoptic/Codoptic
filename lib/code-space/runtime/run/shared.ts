@@ -12,7 +12,6 @@ import { AgentRuntimeEmit, AgentRuntimeRequest, DiffLedgerEntry } from './schema
 import type { CodeAgentContext } from '../tools/context';
 import { noteShownText, unshownRemainder, wasAlreadyShown } from '../streamedText';
 import { missionLimitsFromEnv } from '../missionStore';
-import { isFreeOfCharge } from '../spendMeter';
 
 export async function emitTool<T>(
   emit: AgentRuntimeEmit,
@@ -116,15 +115,6 @@ export function chunkText(text: string): string[] {
   return chunks;
 }
 
-/**
- * Hard cap on model round-trips. Read-only exploration is free against the mutation
- * budget, so the turn cap (higher than the mutation budget) is what ultimately stops a
- * runaway loop while still leaving generous room to read and search.
- */
-export function resolveMaxTurns(toolBudget: number): number {
-  return Math.max(20, Math.min(160, Math.floor(Math.max(1, toolBudget) * 2) + 20));
-}
-
 export async function buildAggregatedDiff(
   root: string,
   entries: DiffLedgerEntry[],
@@ -203,6 +193,6 @@ export async function finishCancelled(
  * The mission this message belongs to: the conversation's session. The whole-mission spend and wall-clock limits are
  * counted across every message of it, in every mode, so plan and ask runs are counted too.
  */
-export function missionFor(request: { sessionId?: string; providerId?: string }, root: string, maxTurns: number) {
-  return request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: { turnsMax: maxTurns, ...missionLimitsFromEnv(process.env, isFreeOfCharge(request.providerId ?? '')) } } : undefined;
+export function missionFor(request: { sessionId?: string; providerId?: string }, root: string) {
+  return request.sessionId ? { projectRoot: root, missionId: request.sessionId, limits: missionLimitsFromEnv() } : undefined;
 }

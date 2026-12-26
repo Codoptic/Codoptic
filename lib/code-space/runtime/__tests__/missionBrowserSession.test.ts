@@ -94,7 +94,7 @@ describe('a run in a session the browser created (QA-01)', () => {
       session: { id: 'openai', model: 'test', apiKey: '' },
       budget: new ToolBudget(10, 20),
       task: 'record a decision',
-      mission: missionFor({ sessionId }, tmpDir, 10),
+      mission: missionFor({ sessionId }, tmpDir),
     });
     expect(calls).toBeGreaterThanOrEqual(1);
     const failures = events.filter((event) => event.type === 'agent_error' || JSON.stringify(event).includes('Invalid mission id'));

@@ -474,10 +474,10 @@ describe('what a writer starts with', () => {
 });
 
 describe('the documentation fact-check budget (re-bench cmp1: 25 minutes of checking after 5 of writing)', () => {
-  it('is eight minutes unless the environment names another', () => {
-    expect(factCheckBudgetMs({})).toBe(480_000);
+  it('is unlimited unless the environment names one', () => {
+    expect(factCheckBudgetMs({})).toBeUndefined();
     expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: '1000' })).toBe(1000);
-    expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: 'soon' })).toBe(480_000);
+    expect(factCheckBudgetMs({ CODE_SPACE_FACT_CHECK_BUDGET_MS: 'soon' })).toBeUndefined();
   });
 });
 

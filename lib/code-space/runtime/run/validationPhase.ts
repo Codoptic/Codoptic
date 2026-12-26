@@ -31,7 +31,7 @@ import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, CRITIC_PARALLEL, CRITIC_PART_MAX_TOOL_CALLS, CRITIC_PART_MAX_TURNS, criticShards, FACT_CHECK_MAX_TOOL_CALLS, FACT_CHECK_MAX_TURNS, FACT_CHECK_PARALLEL, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, criticShards, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
 import { runtimeScaleLimits, normalizeRuntimeScaleProfile } from '../scaleProfile';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
@@ -69,7 +69,6 @@ import { AgentRuntimeEmit, AgentRuntimeRequest, ResumeValidationRequest } from '
 import {
   buildAggregatedDiff,
   readPlanMarkdown,
-  resolveMaxTurns,
   missionFor,
   resolveProviderCredentials,
   streamAnswer,
@@ -90,7 +89,7 @@ export function resumeLoopOptions(input: {
   root: string;
   sessionId: string | undefined;
 }): CodeAgentLoopOptions {
-  const mission = missionFor({ sessionId: input.sessionId }, input.root, input.budget.max);
+  const mission = missionFor({ sessionId: input.sessionId }, input.root);
   if (mission && !input.spend) throw new Error('A resumed run with a mission needs a spend meter; its spend would not be counted.');
   return { session: input.session, budget: input.budget, signal: input.signal, spend: input.spend, mission };
 }
@@ -252,27 +251,25 @@ export async function runValidationPhase(
           deleted: entry.deleted,
         })),
       );
-      // The diff in parts of whole files, each with its own critic, a few at a time: one critic over a 20-file rebuild
+      // The diff in parts of whole files, each with its own critic, all at once: one critic over a 20-file rebuild
       // was given the first 24 KB, a lockfile and two services, and judged the change on them (re-bench sys8).
       const { manifest, shards } = criticShards(files);
       const acceptance = ctx.implementationContract?.requirements.map((item) => item.text) ?? [];
       const tests = validationRuns.map((run) => run.command);
       await emitRuntime('review.started', { critic: 'clean-context', parts: shards.length });
-      const reviews = await mapWithConcurrency(shards.length ? shards : [{ diff: '', files: [], part: 1, parts: 1 }], CRITIC_PARALLEL, async (shard) => {
+      const reviews = await Promise.all((shards.length ? shards : [{ diff: '', files: [], part: 1, parts: 1 }]).map(async (shard) => {
         if (signal?.aborted) return { shard, verdict: verdictOf(undefined), summary: '' };
         try {
           const critic = await subagentRunner.spawn({
             role: 'critic',
             task: buildCleanCriticPrompt({ diff: shard.diff, acceptance, tests, request: prompt, manifest, part: shard.part, parts: shard.parts }),
             readOnly: true,
-            maxToolCalls: shard.parts > 1 ? CRITIC_PART_MAX_TOOL_CALLS : 4,
-            maxTurns: shard.parts > 1 ? CRITIC_PART_MAX_TURNS : CRITIC_MAX_TURNS,
           });
           return { shard, verdict: verdictOf(critic.verdict), summary: critic.summary };
         } catch {
           return { shard, verdict: verdictOf(undefined), summary: '' };
         }
-      });
+      }));
       const concerns = reviews.flatMap(({ shard, verdict }) =>
         verdict.status === 'concerns' ? [shard.parts > 1 ? `In ${shard.files.join(', ')}: ${verdict.concern}` : verdict.concern] : [],
       );
@@ -328,21 +325,18 @@ export async function runValidationPhase(
       const shards = factCheckShards(changedDocuments.map(([filePath, entry]) => ({ path: filePath, text: entry.afterContent })));
       await emitRuntime('review.started', { critic: 'fact-check', parts: shards.length });
       const testFiles = await projectTestFiles(root);
-      // Each part has its own checker, a few at a time: one checker over a whole 73 KB spec read a few files and passed
+      // Each part has its own checker, all at once: one checker over a whole 73 KB spec read a few files and passed
       // claims it had not opened (re-bench sys8).
-      // Advisory work is time-boxed: on slow shared models a spec written in five minutes was still being checked twenty-five
-      // minutes later (re-bench cmp1). A part not finished in time is reported as unchecked.
-      const deadline = AbortSignal.timeout(factCheckBudgetMs());
-      const verdicts = await mapWithConcurrency(shards, FACT_CHECK_PARALLEL, async (shard) => {
+      const budgetMs = factCheckBudgetMs();
+      const deadline = budgetMs ? AbortSignal.timeout(budgetMs) : undefined;
+      const verdicts = await Promise.all(shards.map(async (shard) => {
         // One checker failing leaves its part without a verdict; the other parts' findings still count.
-        if (signal?.aborted || deadline.aborted) return { shard, verdict: verdictOf(undefined) };
+        if (signal?.aborted || deadline?.aborted) return { shard, verdict: verdictOf(undefined) };
         try {
           const checker = await subagentRunner.spawn({
             role: 'critic',
             task: buildFactCheckPrompt({ shard, testFiles }),
             readOnly: true,
-            maxToolCalls: FACT_CHECK_MAX_TOOL_CALLS,
-            maxTurns: FACT_CHECK_MAX_TURNS,
             verdictEvidence: { minChecks: shard.minChecks },
             signal: deadline,
           });
@@ -350,7 +344,7 @@ export async function runValidationPhase(
         } catch {
           return { shard, verdict: verdictOf(undefined) };
         }
-      });
+      }));
       const concerns = verdicts.flatMap(({ shard, verdict }) =>
         verdict.status === 'concerns' ? [`${shard.parts > 1 ? `${shard.path}, part ${shard.part} of ${shard.parts}` : shard.path}:\n${verdict.concern}`] : [],
       );
@@ -406,9 +400,6 @@ export async function runValidationPhase(
       emit,
       emitRuntime,
       runId,
-      maxAttempts: ctx.scaleProfile
-        ? runtimeScaleLimits(ctx.scaleProfile, 'code').maxRepairAttempts
-        : undefined,
       repeatedFailureLimit: ctx.scaleProfile
         ? runtimeScaleLimits(ctx.scaleProfile, 'code').repeatedFailureLimit
         : undefined,
@@ -754,12 +745,9 @@ export async function resumeValidation(
     checkpoints: [],
     contextLedger: new ContextLedger(
       runId,
-      normalizeRuntimeScaleProfile(request.toolBudget >= 600 ? 'massive' : 'deep', 'code'),
+      normalizeRuntimeScaleProfile('deep', 'code'),
     ),
-    scaleProfile: normalizeRuntimeScaleProfile(
-      request.toolBudget >= 600 ? 'massive' : 'deep',
-      'code',
-    ),
+    scaleProfile: normalizeRuntimeScaleProfile('deep', 'code'),
     browser: new BrowserController(),
     registry: createDefaultToolRegistry(),
     permission: new PermissionManager(),
@@ -793,7 +781,7 @@ export async function resumeValidation(
     await emitRuntime('checkpoint.created', { checkpointId: kept.checkpoint.id, files: kept.checkpoint.files.map((file) => file.path) });
   }
 
-  const budget = new ToolBudget(request.toolBudget, resolveMaxTurns(request.toolBudget));
+  const budget = new ToolBudget(request.maxToolCalls);
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,
@@ -1014,15 +1002,3 @@ export async function followUpOnReviewerConcern(args: {
 }
 
 /** Runs `work` over the items, at most `limit` at a time, keeping the items' order in the results. */
-async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await work(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}

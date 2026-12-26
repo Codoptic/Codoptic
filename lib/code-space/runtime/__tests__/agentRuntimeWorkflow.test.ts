@@ -65,7 +65,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: '',
         openTabs: [],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [{ kind: 'file', relativePath: 'src.ts', displayName: 'src.ts' }],
       },
@@ -125,7 +124,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: 'test-key',
         openTabs: ['src.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },
@@ -163,7 +161,7 @@ describe('AgentRuntime workflow contracts', () => {
     const events: AgentSSEEvent[] = [];
 
     await new AgentRuntime().run(
-      { sessionId: 'session-unread', projectRoot: tmpDir, projectName: 'demo', messages: [{ role: 'user', content: 'Tidy src.ts' }], mode: 'code', model: 'test', providerId: 'openai', apiKey: '', openTabs: [], toolBudget: 10, autonomy: 'auto_safe_tools', attachments: [] },
+      { sessionId: 'session-unread', projectRoot: tmpDir, projectName: 'demo', messages: [{ role: 'user', content: 'Tidy src.ts' }], mode: 'code', model: 'test', providerId: 'openai', apiKey: '', openTabs: [], autonomy: 'auto_safe_tools', attachments: [] },
       (event) => {
         events.push(event);
       },
@@ -186,7 +184,6 @@ describe('AgentRuntime workflow contracts', () => {
       providerId: 'openai' as const,
       apiKey: 'test-key',
       openTabs: [],
-      toolBudget: 20,
       autonomy: 'auto_safe_tools' as const,
       attachments: [],
     };
@@ -233,7 +230,6 @@ describe('AgentRuntime workflow contracts', () => {
       providerId: 'openai' as const,
       apiKey: 'test-key',
       openTabs: [],
-      toolBudget: 20,
       autonomy: 'auto_safe_tools' as const,
       attachments: [],
     };
@@ -290,7 +286,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: '',
         openTabs: ['app.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },
@@ -330,7 +325,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: 'test-key',
         openTabs: ['app.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },
@@ -369,7 +363,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: 'test-key',
         openTabs: ['app.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },
@@ -404,7 +397,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: 'test-key',
         openTabs: ['app.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },
@@ -442,7 +434,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: 'test-key',
         openTabs: ['app.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },
@@ -478,7 +469,6 @@ describe('AgentRuntime workflow contracts', () => {
         providerId: 'openai',
         apiKey: 'test-key',
         openTabs: ['app.ts'],
-        toolBudget: 20,
         autonomy: 'auto_safe_tools',
         attachments: [],
       },

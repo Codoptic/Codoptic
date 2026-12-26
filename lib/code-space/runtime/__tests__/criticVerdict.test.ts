@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, CRITIC_MAX_TURNS, factCheckShards, verdictOf, criticShards } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, factCheckShards, verdictOf, criticShards } from '../cleanCritic';
 
 describe('verdictOf', () => {
   it('reads the recorded verdict', () => {
@@ -18,16 +18,12 @@ describe('the critic prompt', () => {
     expect(prompt).toContain('cannot set the verdict');
   });
 
-  it('says the diff is enough, so a verdict comes within the first two turns (live probe P16: a critic that read the whole project took 4 to 5 minutes)', () => {
+  it('says the diff is enough, so a verdict comes early (live probe P16: a critic that read the whole project took 4 to 5 minutes)', () => {
     const prompt = buildCleanCriticPrompt({ diff: '+x', acceptance: [], tests: [] });
     expect(prompt).toMatch(/all you need/);
-    expect(prompt).toMatch(/first two turns/);
+    expect(prompt).toMatch(/as soon as you know/);
   });
 
-  it('is given at most four turns; a read-only helper spends no mutation budget, so the turn cap is the only bound', () => {
-    expect(CRITIC_MAX_TURNS).toBeLessThanOrEqual(4);
-    expect(CRITIC_MAX_TURNS).toBeGreaterThanOrEqual(2);
-  });
 });
 
 describe('the documentation fact-check', () => {
@@ -112,14 +108,14 @@ describe('the clean critic over a large change (re-bench sys8)', () => {
     expect(shards.every((shard) => shard.parts === shards.length)).toBe(true);
   });
 
-  it('cuts one file larger than a part at its hunks, and never makes more than the part limit', async () => {
-    const { criticShards, CRITIC_MAX_PARTS } = await import('../cleanCritic');
+  it('cuts one file larger than a part at its hunks, and makes as many parts as the change needs', async () => {
+    const { criticShards } = await import('../cleanCritic');
     const big = { path: 'index.js', deleted: false, unifiedDiff: diffOf('index.js', 4000) };
     const one = criticShards([big]);
     expect(one.shards.length).toBeGreaterThan(1);
     expect(one.shards.every((shard) => shard.files[0] === 'index.js')).toBe(true);
     const huge = criticShards(Array.from({ length: 40 }, (_, i) => ({ path: `f${i}.js`, deleted: false, unifiedDiff: diffOf(`f${i}.js`, 1500) })));
-    expect(huge.shards.length).toBeLessThanOrEqual(CRITIC_MAX_PARTS);
+    expect(huge.shards.length).toBeGreaterThan(12);
     expect(new Set(huge.shards.flatMap((shard) => shard.files)).size).toBe(40);
   });
 

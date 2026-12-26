@@ -255,7 +255,9 @@ export class KeyPool {
 
   /**
    * Wait for a usable slot. Throws KeyPoolExhaustedError when no key is configured or
-   * every key is invalid (status 401), or when `maxWaitMs` passes (status 429).
+   * every key is invalid (status 401), or when `maxWaitMs` passes (status 429). With no `maxWaitMs`, a caller
+   * waits as long as some key is only busy with other calls, so a large swarm queues for the keys instead of failing;
+   * it gives up after two minutes only while every key is rate limited.
    */
   async acquire(opts: { signal?: AbortSignal; maxWaitMs?: number; exclude?: Set<number>; model?: string } = {}): Promise<KeyLease> {
     if (!this.slots.length) throw new KeyPoolExhaustedError(`No API keys configured for ${this.id}.`, 401);
@@ -292,14 +294,15 @@ export class KeyPool {
       }
       const nextFree = Math.min(...usable.map((s) => (s.benchedUntil > now ? s.benchedUntil - now : Number.POSITIVE_INFINITY)));
       const remaining = deadline - now;
-      if (remaining <= 0) {
+      const onlyBusy = opts.maxWaitMs === undefined && usable.some((s) => s.benchedUntil <= now);
+      if (remaining <= 0 && !onlyBusy) {
         throw new KeyPoolExhaustedError(
           `All ${this.id} keys are busy or rate limited.`,
           429,
           Number.isFinite(nextFree) ? nextFree : 2_000,
         );
       }
-      await this.waitForChange(Math.min(remaining, Number.isFinite(nextFree) ? nextFree + 5 : 5_000, 5_000), opts.signal);
+      await this.waitForChange(Math.min(onlyBusy ? 5_000 : remaining, Number.isFinite(nextFree) ? nextFree + 5 : 5_000, 5_000), opts.signal);
     }
   }
 

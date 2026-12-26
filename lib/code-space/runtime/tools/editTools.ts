@@ -965,7 +965,7 @@ export async function createFiles(
     if (ctx.heldWrite.finished) heldFor.textFollows = false;
   }
   // A throwaway check is written here: its writer took six minutes over a 30-line script (re-bench nothink-dls-2).
-  // From a run's third new file, each new file goes to its own writer with a fresh context, up to 20 at once. A file whose
+  // From a run's third new file, each new file goes to its own writer with a fresh context, all at once. A file whose
   // text follows is written by its writer; one sent with its text is written as sent, a draft its writer then checks
   // against its part of the spec and fixes. Re-bench: one agent writing a whole build in one context passed 73 of 199
   // hidden tests (sysC3); one module written alone went from 3/12 to 10/12; and in sysC5 the main agent sent every file

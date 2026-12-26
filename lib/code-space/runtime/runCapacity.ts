@@ -1,17 +1,14 @@
 import { processShared } from '@/lib/processShared';
 
 /**
- * How many agent runs may be active in this server process at once (audit API-6). Each project has its own
- * workspace lock, so without this a single user could start many runs across projects, each holding a
- * model connection and a tool budget. The app serves one user per launch, so the cap is process-wide.
+ * The agent runs active in this server process. Any number may be, unless CODE_SPACE_MAX_ACTIVE_RUNS sets a limit; the runs
+ * over it then wait for a place.
  */
 const active = processShared('runCapacity.active', () => new Set<string>());
 
-export const DEFAULT_MAX_ACTIVE_RUNS = 4;
-
 export function maxActiveRuns(): number {
   const value = Number(process.env.CODE_SPACE_MAX_ACTIVE_RUNS);
-  return Number.isInteger(value) && value >= 1 && value <= 64 ? value : DEFAULT_MAX_ACTIVE_RUNS;
+  return Number.isInteger(value) && value >= 1 ? value : Infinity;
 }
 
 export type RunSlot = { ok: true } | { ok: false; active: number; limit: number };

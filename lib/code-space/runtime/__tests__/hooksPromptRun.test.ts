@@ -56,7 +56,7 @@ async function trustHooks(hooks: unknown) {
 async function runAsk(messages: Array<{ role: 'user' | 'assistant'; content: string }>, sessionId = 's1'): Promise<{ events: AgentSSEEvent[]; sent: string }> {
   const events: AgentSSEEvent[] = [];
   await new AgentRuntime().run(
-    { sessionId, projectRoot: root, projectName: 'demo', messages, mode: 'ask', model: 'test', providerId: 'openai', apiKey: 'test-key', openTabs: [], toolBudget: 10, autonomy: 'auto_safe_tools', attachments: [] },
+    { sessionId, projectRoot: root, projectName: 'demo', messages, mode: 'ask', model: 'test', providerId: 'openai', apiKey: 'test-key', openTabs: [], autonomy: 'auto_safe_tools', attachments: [] },
     (event) => void events.push(event),
   );
   return { events, sent: JSON.stringify(mockedTurn.mock.calls.map((call) => call.slice(1))) };

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodeAgentLoop } from '../codeAgentLoop';
 import { PermissionManager } from '../permissionManager';
-import { MAX_HELPERS_PER_RUN, SubagentRunner } from '../subagentRunner';
+import { SubagentRunner } from '../subagentRunner';
 import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext, LedgerEntry } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -59,18 +59,24 @@ describe('subagent ledger merge survives a failed helper run (audit F6)', () => 
   });
 });
 
-describe('helper fan-out is capped per run (audit F5)', () => {
-  it('refuses helpers past the cap without starting them', async () => {
-    const run = vi.spyOn(CodeAgentLoop.prototype, 'run').mockResolvedValue({ completed: true, success: true, summary: 'ok', stopReason: 'completed' } as never);
+describe('helper fan-out', () => {
+  it('has no cap: every helper asked for runs, all at once, with no turn or change limit', async () => {
+    let atWork = 0;
+    let most = 0;
+    const budgets: Array<{ maxTurns?: number; max: number }> = [];
+    const run = vi.spyOn(CodeAgentLoop.prototype, 'run').mockImplementation(async (_ctx, opts) => {
+      budgets.push(opts.budget as unknown as { maxTurns?: number; max: number });
+      most = Math.max(most, (atWork += 1));
+      await new Promise((done) => setTimeout(done, 1_000));
+      atWork -= 1;
+      return { completed: true, success: true, summary: 'ok', stopReason: 'completed' } as never;
+    });
     const runner = new SubagentRunner(makeParent(), session, 'demo');
-    const results = [];
-    for (let index = 0; index < MAX_HELPERS_PER_RUN + 3; index += 1) {
-      results.push(await runner.spawn({ role: 'explorer', task: `look ${index}` }));
-    }
-    expect(run).toHaveBeenCalledTimes(MAX_HELPERS_PER_RUN);
-    expect(results.slice(0, MAX_HELPERS_PER_RUN).every((result) => result.success)).toBe(true);
-    const refused = results.slice(MAX_HELPERS_PER_RUN);
-    expect(refused.every((result) => result.success === false && /limit reached/.test(result.summary))).toBe(true);
+    const results = await Promise.all(Array.from({ length: 200 }, (_, index) => runner.spawn({ role: 'explorer', task: `look ${index}` })));
+    expect(run).toHaveBeenCalledTimes(200);
+    expect(results.every((result) => result.success)).toBe(true);
+    expect(most).toBe(200);
+    expect(budgets.every((budget) => budget.maxTurns === Infinity && budget.max === Infinity)).toBe(true);
   });
 });
 

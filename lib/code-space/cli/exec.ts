@@ -35,7 +35,8 @@ export interface ExecOptions {
   continueLast: boolean;
   /** True when --session or --resume named the id. */
   sessionNamed: boolean;
-  toolBudget: number;
+  /** --max-tool-calls: the most changes the run may make. None unless given. */
+  maxToolCalls?: number;
   timeoutSeconds: number;
   onApproval: OnApproval;
   verbose: boolean;
@@ -65,7 +66,7 @@ Options:
                            local takes the server from LOCAL_LLM_BASE_URL (default: Ollama) and needs --model
   --session <id>           Continue a conversation by reusing its session id (--resume <id> is the same)
   --continue, -c           Continue this folder's most recent conversation
-  --max-tool-calls <n>     Tool call budget (default: 60)
+  --max-tool-calls <n>     Most changes the run may make (default: no limit)
   --timeout <seconds>      Give up and cancel after this long (default: 1800)
   --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000). Must be this machine
                            unless --allow-remote is given, because the model key and API token are sent to it.
@@ -105,7 +106,6 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     sessionId: `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     continueLast: false,
     sessionNamed: false,
-    toolBudget: 60,
     timeoutSeconds: 1800,
     onApproval: 'fail',
     verbose: false,
@@ -198,8 +198,8 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
       }
       case '--max-tool-calls': {
         const n = Number(value());
-        if (!Number.isInteger(n) || n < 1 || n > 500) return { ok: false, error: '--max-tool-calls must be a whole number from 1 to 500.' };
-        options.toolBudget = n;
+        if (!Number.isInteger(n) || n < 1) return { ok: false, error: '--max-tool-calls must be a whole number from 1 up.' };
+        options.maxToolCalls = n;
         break;
       }
       case '--timeout': {
@@ -609,13 +609,13 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       ...common,
       messages: [{ role: 'user', content: options.prompt }],
       mode: options.mode,
-      toolBudget: options.toolBudget,
+      maxToolCalls: options.maxToolCalls,
       ...(options.autonomy ? { autonomy: options.autonomy } : {}),
     });
     if (first === 'failed-request') return finish('connection');
     if (first === 'done' && state.diffGate) {
       // Validation waits for a click in the browser. A headless run confirms it, as the bench does.
-      const second = await stream('/api/code-space/runs/validate', { runId: state.diffGate.runId, ...common, toolBudget: options.toolBudget, decision: 'confirm' });
+      const second = await stream('/api/code-space/runs/validate', { runId: state.diffGate.runId, ...common, maxToolCalls: options.maxToolCalls, decision: 'confirm' });
       if (second === 'failed-request') return finish('connection');
     }
     await listPendingSkills();

@@ -41,7 +41,7 @@ const MAX_FEEDBACK_OUTPUT = 4000;
  * then validation is re-run. Repeats up to a bounded attempt count.
  */
 export class RepairLoop {
-  constructor(private readonly maxAttempts = 3) {}
+  constructor(private readonly maxAttempts = Infinity) {}
 
   shouldRepair(results: ValidationRunResult[]): boolean {
     return results.some((result) => result.status === 'failed');
@@ -51,7 +51,7 @@ export class RepairLoop {
    * Repairs until validation passes or the attempts stop making progress. Progress is measured on the code, not on
    * how the failure looks: an attempt that changed no file, or that brought the changed files back to a state an
    * earlier attempt already had, ends the loop; so does the same failure (same assertions, same values) repeated
-   * `repeatedFailureLimit` times. `maxAttempts` is only a ceiling. A fixed count of two attempts stopped re-bench
+   * `repeatedFailureLimit` times. There is no count of attempts unless one is given. A fixed count of two attempts stopped re-bench
    * round 4's writer-score run mid-fix, with the agent one edit from green.
    */
   async run(params: RepairRunParams): Promise<RepairRunResult> {

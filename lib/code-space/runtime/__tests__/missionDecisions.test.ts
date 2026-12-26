@@ -106,13 +106,10 @@ describe('the generated summary', () => {
 });
 
 describe('whole-mission limits from the environment', () => {
-  it('defaults to generous limits, reads overrides, and treats 0 as off', () => {
-    expect(missionLimitsFromEnv({})).toEqual({ spendMaxUsd: 40, tokensMax: 60_000_000 });
+  it('has none unless one is set, and treats 0 as off', () => {
+    expect(missionLimitsFromEnv({})).toEqual({});
     expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_USD: '5', CODE_SPACE_MAX_MISSION_MS: '3600000', CODE_SPACE_MAX_MISSION_TOKENS: '9000' })).toEqual({ spendMaxUsd: 5, wallMsMax: 3_600_000, tokensMax: 9000 });
     expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_USD: '0', CODE_SPACE_MAX_MISSION_MS: '0', CODE_SPACE_MAX_MISSION_TOKENS: '0' })).toEqual({});
-    expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_USD: 'nope' })).toEqual({ spendMaxUsd: 40, tokensMax: 60_000_000 });
-    // A free model has no token limit unless one is set.
-    expect(missionLimitsFromEnv({}, true)).toEqual({ spendMaxUsd: 40 });
-    expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_TOKENS: '9000' }, true).tokensMax).toBe(9000);
+    expect(missionLimitsFromEnv({ CODE_SPACE_MAX_MISSION_USD: 'nope' })).toEqual({});
   });
 });

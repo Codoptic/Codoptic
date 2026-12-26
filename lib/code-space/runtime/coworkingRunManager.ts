@@ -97,9 +97,8 @@ export class CoworkingRunManager {
     });
     const limits = runtimeScaleLimits(run.scaleProfile, 'code');
     await new ExecutionScheduler(this.store, {
-      maxConcurrent: limits.maxSubagentConcurrency,
+      maxConcurrent: Infinity,
       maxAttempts: limits.repeatedFailureLimit,
-      maxWallClockMs: limits.maxWallClockMs,
     }).enqueue(run.runId, packages);
     await this.writeRunArtifacts(
       { ...run, workGraphId: persisted.id, phase: 'workgraph_ready', latestPlanSummary: `Work graph ready with ${packages.length} governed package(s).` },

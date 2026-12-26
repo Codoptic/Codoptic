@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { PublicError, toPublicError } from '../publicErrors';
-import { DEFAULT_MAX_ACTIVE_RUNS, activeRunCount, releaseRunSlot, tryReserveRunSlot } from '../runCapacity';
+import { activeRunCount, releaseRunSlot, tryReserveRunSlot } from '../runCapacity';
 import { isRealPathInside } from '../filePaths';
 import { AgentRuntimeRequestSchema } from '../agentRuntime';
 import { GET as getAsset } from '@/app/api/code-space/assets/route';
@@ -77,18 +77,20 @@ describe('run capacity (audit API-6)', () => {
     expect(tryReserveRunSlot('cap-3').ok).toBe(true);
   });
 
-  it('uses the default cap when the setting is missing or invalid', () => {
-    process.env.CODE_SPACE_MAX_ACTIVE_RUNS = 'lots';
-    for (let i = 1; i <= DEFAULT_MAX_ACTIVE_RUNS; i += 1) expect(tryReserveRunSlot(`cap-${i}`).ok).toBe(true);
-    expect(tryReserveRunSlot('cap-5').ok).toBe(false);
+  it('has no limit unless a valid one is set', () => {
+    for (const setting of [undefined, 'lots', '0']) {
+      if (setting === undefined) delete process.env.CODE_SPACE_MAX_ACTIVE_RUNS;
+      else process.env.CODE_SPACE_MAX_ACTIVE_RUNS = setting;
+      for (let i = 1; i <= 80; i += 1) expect(tryReserveRunSlot(`free-${setting}-${i}`).ok).toBe(true);
+    }
   });
 });
 
-describe('toolBudget bound (audit API-6)', () => {
+describe('changes a run may make', () => {
   const base = { projectRoot: '/tmp/some/project', projectName: 'p', sessionId: 's1', messages: [{ role: 'user', content: 'hi' }] };
-  it('refuses a budget above the bound and accepts one at it', () => {
-    expect(AgentRuntimeRequestSchema.safeParse({ ...base, toolBudget: 201 }).success).toBe(false);
-    expect(AgentRuntimeRequestSchema.safeParse({ ...base, toolBudget: 200 }).success).toBe(true);
+  it('has no limit unless the caller sets one, and still reads a request from an older page', () => {
+    expect(AgentRuntimeRequestSchema.parse({ ...base, toolBudget: 50 }).maxToolCalls).toBeUndefined();
+    expect(AgentRuntimeRequestSchema.parse({ ...base, maxToolCalls: 5_000 }).maxToolCalls).toBe(5_000);
   });
 });
 

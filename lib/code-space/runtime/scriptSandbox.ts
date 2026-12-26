@@ -31,7 +31,6 @@ export interface ScriptOutcome {
   calls: number;
 }
 
-export const MAX_SCRIPT_CALLS = 100;
 const MAX_BUSY_MS = 10_000;
 const MEMORY_BYTES = 128 * 1024 * 1024;
 const STACK_BYTES = 512 * 1024;
@@ -65,7 +64,7 @@ export async function runScript(options: ScriptOptions): Promise<ScriptOutcome> 
   // rather than taken apart, which QuickJS refuses while promises are still open.
   const engine = await newQuickJSAsyncWASMModuleFromVariant(variant.default as Parameters<typeof newQuickJSAsyncWASMModuleFromVariant>[0]);
   const vm = engine.newContext();
-  const maxCalls = options.maxCalls ?? MAX_SCRIPT_CALLS;
+  const maxCalls = options.maxCalls ?? Infinity;
   const maxBusy = options.maxBusyMs ?? MAX_BUSY_MS;
   let busy = 0;
   let burstStart = Date.now();

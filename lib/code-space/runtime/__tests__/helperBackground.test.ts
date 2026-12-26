@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ProviderSession } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
-import { DEFAULT_HELPER_TIMEOUT_MS, MAX_LIVE_BACKGROUND_HELPERS, SubagentRunner } from '../subagentRunner';
+import { SubagentRunner } from '../subagentRunner';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
@@ -179,16 +179,13 @@ describe('background helpers: start, wait and concurrency', () => {
     expect(runner.views()).toHaveLength(1);
   });
 
-  it('refuses a helper beyond the live cap, with the reason', async () => {
+  it('has any number of helpers at work at once', async () => {
     mockedTurn.mockImplementation(NEVER);
     const runner = runnerFor(makeParent());
-    for (let i = 0; i < MAX_LIVE_BACKGROUND_HELPERS; i += 1) {
-      const started = await runner.spawn({ role: 'explorer', task: `STUCK-${i} look`, background: true });
-      expect(started.success).toBe(true);
-    }
-    const refused = await runner.spawn({ role: 'explorer', task: 'STUCK-extra look', background: true });
-    expect(refused.success).toBe(false);
-    expect(refused.summary).toContain(`at most ${MAX_LIVE_BACKGROUND_HELPERS}`);
+    const started = await Promise.all(Array.from({ length: 150 }, (_, i) => runner.spawn({ role: 'explorer', task: `STUCK-${i} look`, background: true })));
+    expect(started.every((result) => result.success)).toBe(true);
+    expect(runner.views().filter((view) => view.state === 'running')).toHaveLength(150);
+    runner.dispose();
   });
 
   it('keeps helper tools away from helpers: they cannot spawn, wait, message or stop', async () => {
@@ -260,12 +257,10 @@ describe('background helpers: stop, time limit and failure', () => {
     expect(runner.views()[0]?.state).toBe('stopped');
   });
 
-  it('uses 15 minutes unless the call names a limit, and clamps the tool limit to 30 s to 1 h', () => {
-    expect(DEFAULT_HELPER_TIMEOUT_MS).toBe(900_000);
-    expect(helperTimeoutMs(undefined)).toBe(900_000);
+  it('has no time limit unless the call names one', () => {
+    expect(helperTimeoutMs(undefined)).toBeUndefined();
     expect(helperTimeoutMs(5)).toBe(30_000);
-    expect(helperTimeoutMs(99_999)).toBe(3_600_000);
-    expect(helperTimeoutMs(120)).toBe(120_000);
+    expect(helperTimeoutMs(99_999)).toBe(99_999_000);
   });
 });
 
@@ -449,7 +444,7 @@ describe('background helpers: messages, delivery and the completion gate', () =>
     expect(result.stopReason).toBe('completed');
     expect(result.success).toBe(true);
     const seen = JSON.stringify(mockedTurn.mock.calls.map((call) => call[1]));
-    expect(seen).toContain('Cannot complete successfully yet');
+    expect(seen).toContain('Cannot finish while helpers work');
     expect(seen).toContain('helper=\\"h1\\"');
     expect(runner.views()[0]?.state).toBe('done');
   });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
-import { MAX_HELPERS_PER_RUN, MAX_RETAINED_HELPERS, SubagentRunner } from '../subagentRunner';
+import { SubagentRunner } from '../subagentRunner';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
@@ -207,46 +207,13 @@ describe('continuing a finished helper', () => {
     expect(mockedTurn).toHaveBeenCalledTimes(1);
   });
 
-  it('drops the oldest conversation past the bound and names it as dropped', async () => {
+  it('keeps every helper of a large swarm, so the first can still be continued', async () => {
     mockedTurn.mockResolvedValue(finish('done'));
     const runner = runnerFor(makeParent());
-    for (let index = 0; index < MAX_RETAINED_HELPERS + 1; index += 1) {
-      await runner.spawn({ role: 'explorer', task: `task ${index}` });
-    }
-    const dropped = await runner.spawn({ role: 'explorer', task: 'again', continueFrom: 'h1' });
-    expect(dropped.success).toBe(false);
-    expect(dropped.summary).toMatch(/dropped to keep this run's memory bounded/);
-
-    const kept = await runner.spawn({ role: 'explorer', task: 'again', continueFrom: `h${MAX_RETAINED_HELPERS + 1}` });
-    expect(kept.success).toBe(true);
+    for (let index = 0; index < 100; index += 1) expect((await runner.spawn({ role: 'explorer', task: `task ${index}` })).success).toBe(true);
+    expect((await runner.spawn({ role: 'explorer', task: 'again', continueFrom: 'h1' })).success).toBe(true);
   });
 
-  it('drops the oldest conversations when their total size passes the bound', async () => {
-    mockedTurn.mockResolvedValue(finish('done'));
-    const runner = runnerFor(makeParent());
-    // The loop clips one long brief at about 400k characters, so four of them pass the 1.5M-character total.
-    const brief = 'x'.repeat(400_000);
-    for (let index = 1; index <= 4; index += 1) {
-      await runner.spawn({ role: 'explorer', task: `${index} ${brief}` });
-    }
-    const oldest = await runner.spawn({ role: 'explorer', task: 'more', continueFrom: 'h1' });
-    expect(oldest.success).toBe(false);
-    expect(oldest.summary).toMatch(/dropped/);
-    const newest = await runner.spawn({ role: 'explorer', task: 'more', continueFrom: 'h4' });
-    expect(newest.success).toBe(true);
-  });
-
-  it('counts a continuation against the helper limit', async () => {
-    mockedTurn.mockResolvedValue(finish('done'));
-    const runner = runnerFor(makeParent());
-    for (let index = 0; index < MAX_HELPERS_PER_RUN; index += 1) {
-      await runner.spawn({ role: 'explorer', task: `task ${index}` });
-    }
-    const last = `h${MAX_HELPERS_PER_RUN}`;
-    const refused = await runner.spawn({ role: 'explorer', task: 'more', continueFrom: last });
-    expect(refused.success).toBe(false);
-    expect(refused.summary).toMatch(/Helper limit reached/);
-  });
 });
 
 describe('spawn_subagent with continue', () => {

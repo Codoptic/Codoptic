@@ -7,11 +7,7 @@ describe('runtime scale profiles', () => {
     expect(normalizeRuntimeScaleProfile(undefined, 'plan')).toBe('standard');
   });
 
-  it('expands subagent and repair limits for massive profiles', () => {
-    const deep = runtimeScaleLimits('deep', 'code');
-    const massive = runtimeScaleLimits('massive', 'code');
-    expect(massive.maxAutomaticSubagents).toBeGreaterThan(deep.maxAutomaticSubagents);
-    expect(massive.maxSubagentConcurrency).toBeGreaterThan(deep.maxSubagentConcurrency);
-    expect(massive.maxRepairAttempts).toBeGreaterThanOrEqual(deep.maxRepairAttempts);
+  it('sets no limit on helpers, tool calls, repairs, time or spend', () => {
+    for (const profile of ['standard', 'deep', 'massive', 'full_access_local'] as const) expect(Object.keys(runtimeScaleLimits(profile, 'code')).sort()).toEqual(['profile', 'repeatedFailureLimit']);
   });
 });

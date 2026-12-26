@@ -84,6 +84,28 @@ describe('a run with a final tool it has not called', () => {
     expect(thread).not.toContain('const secret');
   });
 
+  // Seen by the person, 26 Dec 2026: "Critic reported: Reached the maximum number of agent turns before completing the task."
+  it('reads for as long as it needs with no turn limit, and is asked for its verdict when it answers in words', async () => {
+    await writeFile(path.join(tmpDir, 'a.js'), Array.from({ length: 60 }, (_, i) => `const x${i} = ${i};`).join('\n'));
+    const tools: string[][] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      tools.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      const n = tools.length;
+      if (n <= 40) return turn({ toolCalls: [{ id: `r${n}`, name: 'read_file', input: { path: 'a.js', startLine: n, endLine: n } }] });
+      return turn({ text: 'It looks right to me.', stopReason: 'end_turn' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: review');
+    const result = await loop.run(context(), {
+      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(), tools: [{ ...verdictSpec, name: 'read_file' }, verdictSpec], evidenceGate: false,
+      finalTool: { name: 'record_verdict', done: () => false, note: 'Record your verdict now.' },
+    });
+    expect(result.stopReason).not.toBe('turns_exhausted');
+    expect(tools).toHaveLength(43);
+    expect(tools[40]).toContain('read_file');
+    expect(tools[41]).toEqual(['record_verdict']);
+  });
+
   it('keeps every tool once the final tool has been called', async () => {
     const tools: string[][] = [];
     vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {

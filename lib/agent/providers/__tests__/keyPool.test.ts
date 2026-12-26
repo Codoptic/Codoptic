@@ -214,3 +214,24 @@ describe('per-key model entitlement (NIM "Function not found for account")', () 
     expect(calls).toEqual(['k1']);
   });
 });
+
+describe('a swarm larger than the keys can carry', () => {
+  it('queues for a busy key however long that takes, and still gives up when asked to', async () => {
+    vi.useFakeTimers();
+    try {
+      const pool = new KeyPool('swarm', ['k1'], { maxConcurrencyPerKey: 1 });
+      const lease = await pool.acquire();
+      let got = false;
+      const waiting = pool.acquire().then((next) => ((got = true), next));
+      const short = expect(pool.acquire({ maxWaitMs: 1_000 })).rejects.toMatchObject({ status: 429 });
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      await short;
+      expect(got).toBe(false);
+      lease.release();
+      await vi.advanceTimersByTimeAsync(10);
+      expect((await waiting).key).toBe('k1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

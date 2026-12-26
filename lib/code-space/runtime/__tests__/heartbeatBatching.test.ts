@@ -22,7 +22,7 @@ afterEach(async () => {
 describe('heartbeat batching (durability F4)', () => {
   it('writes the heartbeats of four packages once per flush interval, not once per call', async () => {
     const store = new JsonCodeSpaceStore(path.join(scratch, 'store.json'));
-    const scheduler = new ExecutionScheduler(store, { maxConcurrent: 4, maxAttempts: 3, maxWallClockMs: 60_000 });
+    const scheduler = new ExecutionScheduler(store, { maxConcurrent: 4, maxAttempts: 3});
     const packages = ['a', 'b', 'c', 'd'].map((id) => ({ id: `pkg-${id}`, status: 'ready' }) as unknown as GovernedWorkPackage);
     await scheduler.enqueue('run:hb:1', packages);
     for (const pkg of packages) await scheduler.mark('run:hb:1', pkg.id, 'running', 'started');

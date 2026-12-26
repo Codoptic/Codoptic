@@ -22,7 +22,7 @@ import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { modelCopy } from './rtk';
-import { RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
+import { REPEAT_HARD_THRESHOLD, RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
   CODE_MODE_TOOL_SPECS,
@@ -74,7 +74,6 @@ export interface CodeAgentLoopResult {
 
 /** Turns the agent keeps its tools for after "stop after this step": enough to finish an edit and check it. */
 const FINISH_TURNS = 3;
-const MAX_TOOL_CALLS_PER_TURN = 24;
 
 /** Tools whose success ends the turn: the run pauses for the user or hands a plan back. */
 /** Read tools with no side effects and no ordering dependency inside one turn. */
@@ -96,7 +95,6 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'job_list',
   'load_tools',
 ]);
-const MAX_PARALLEL_READS = 8;
 const MAX_PROOF_TURN_BACKS = 2;
 /** What the run's changes still owe, from the files as they are now. */
 export async function openProof(ctx: CodeAgentContext, task: string): Promise<ProofItem[]> {
@@ -106,9 +104,6 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
 const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
-/** Helpers started together from one turn. Each has its own context; writers of the same file still wait for each other. */
-const MAX_PARALLEL_HELPERS = 20;
-
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
   ask_clarifying_questions: 'awaiting_user',
   write_plan_artifact: 'plan_ready',
@@ -183,14 +178,14 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 /** Thrown inside the loop when a `steer` message cut a model reply short. Never leaves the loop. */
 /** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
 const MAX_CUT_OFF_NOTES = 3;
+/** How a finish is refused while background helpers work. */
+const HELPERS_AT_WORK = 'Cannot finish while helpers work.';
 const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
 /**
  * A file written with create_files more: true stops after this many replies in a row that add no line. A long file takes
  * as many replies as it needs while it grows (a run of 16 replies cut off a long document, 26 Dec 2026).
  */
 const MAX_QUIET_LONG_WRITE_REPLIES = 4;
-/** A safety ceiling on replies for one file, so a file that keeps growing without end still stops. */
-const MAX_LONG_WRITE_REPLIES = 400;
 /** A part with neither protocol line, shorter than this, is a remark about the file and not a part of it. */
 const FILE_PART_FLOOR = 600;
 
@@ -864,7 +859,7 @@ export class CodeAgentLoop {
       let attemptTools: ToolSpec[] = ctx.longWrite ? [] : this.resolveTools(ctx, opts);
       ctx.lastTool = undefined;
       // Two turns, not one: a model that still calls something else is refused and has one more to answer in.
-      if (!ctx.longWrite && opts.finalTool && opts.budget.turnsRemaining() <= 1 && !opts.finalTool.done()) {
+      if (!ctx.longWrite && opts.finalTool && (this.finalToolAsks > 0 || opts.budget.turnsRemaining() <= 1) && !opts.finalTool.done()) {
         const only = attemptTools.filter((spec) => spec.name === opts.finalTool!.name);
         if (only.length) {
           attemptTools = only;
@@ -1105,6 +1100,11 @@ export class CodeAgentLoop {
         continue;
       }
       if (!turn.toolCalls.length) {
+        // Its answer is that tool's call, so a reply in words is asked for it: the next turn offers nothing else.
+        if (opts.finalTool && !opts.finalTool.done() && this.finalToolAsks < 2) {
+          this.finalToolAsks += 1;
+          continue;
+        }
         const recoverableFeedback = buildRecoverableFailureDirective(ctx);
         if (recoverableFeedback && this.failureTurnBacks < MAX_FAILURE_TURN_BACKS && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
           // The failures are shown once. Sent again after every reply without a call, 6,000 characters each time, they filled the
@@ -1328,7 +1328,7 @@ export class CodeAgentLoop {
     // Progress decides how long a file may take: replies that add no line in a row mean it has stalled.
     write.quiet = lines > (write.lines ?? 0) ? 0 : (write.quiet ?? 0) + 1;
     write.lines = lines;
-    const stalled = write.quiet >= MAX_QUIET_LONG_WRITE_REPLIES || write.replies >= MAX_LONG_WRITE_REPLIES;
+    const stalled = write.quiet >= MAX_QUIET_LONG_WRITE_REPLIES;
     await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished: finishedHere, failed: Boolean(failure) });
     // Whether the finished file parses. The write itself goes ahead either way, so without this the model was told a file was
     // written when it held the model's own remarks, read it back and started again (re-bench sysC8: one module seven times).
@@ -1383,6 +1383,8 @@ export class CodeAgentLoop {
   private failureTurnBacks = 0;
   /** The next turn starts from a summary, whatever the thread's size. */
   private fresh = false;
+  /** Times a helper that must answer through one tool (a critic's verdict) ended in words instead. */
+  private finalToolAsks = 0;
   private longTalks = 0;
 
   /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */
@@ -1566,7 +1568,7 @@ export class CodeAgentLoop {
 
     try {
       const duplicateIds = duplicateToolCallIds(turn.toolCalls);
-      for (const [index, rawCall] of turn.toolCalls.entries()) {
+      for (const rawCall of turn.toolCalls) {
         // Two calls sharing an id cannot be told apart by the answer, so neither runs (audit M4).
         if (duplicateIds.has(rawCall.id)) {
           toolResults.push({ toolCallId: rawCall.id, content: `Not run: more than one tool call in this turn uses the id ${rawCall.id}. Issue each call with its own id.`, isError: true });
@@ -1589,11 +1591,6 @@ export class CodeAgentLoop {
         // A `steer` message arrived: do not start another call. What already ran stays; the rest wait for the new instruction.
         if (!ctx.background && hasPendingSteer(ctx.runId) && !(call.name === 'spawn_subagent' && prefetched.has(callIdentity(call)))) {
           toolResults.push({ toolCallId: call.id, content: 'Not run: the user sent a new instruction first, shown to you next. Re-plan with it, and issue this call again only if it is still needed.', isError: true });
-          continue;
-        }
-        // M13: one assistant turn may not fan out without bound.
-        if (index >= MAX_TOOL_CALLS_PER_TURN) {
-          toolResults.push({ toolCallId: call.id, content: `Not run: at most ${MAX_TOOL_CALLS_PER_TURN} tool calls run per turn. Issue the remaining calls in your next turn.`, isError: true });
           continue;
         }
         // In a cut-off turn, a call whose arguments arrived whole runs as usual when the provider marks which call was cut
@@ -1697,7 +1694,7 @@ export class CodeAgentLoop {
           // model here, in the refusal, so they are read before it tries again.
           const helperBlock = success && !ctx.isSubagent ? ctx.helpers?.completionBlock() : '';
           if (helperBlock) {
-            toolResults.push({ toolCallId: call.id, isError: true, content: `Cannot complete successfully yet.\n${helperBlock}` });
+            toolResults.push({ toolCallId: call.id, isError: true, content: `${HELPERS_AT_WORK}\n${helperBlock}` });
             continue;
           }
           if (success && canMutateSource && opts.evidenceGate !== false) {
@@ -1811,6 +1808,7 @@ export class CodeAgentLoop {
       throw error;
     }
 
+    if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     this.messages.push({ role: 'tool', content: '', toolResults });
     this.keepLatestImages(MAX_IMAGES_IN_THREAD);
     if (truncated && turn.toolCalls.length) {
@@ -1818,6 +1816,23 @@ export class CodeAgentLoop {
     }
     return completion ?? paused;
   }
+
+  /**
+   * Calls the loop refuses itself (a finish it cannot accept, a call cut off at the reply limit) never reach the repeat guard.
+   * The same refusals to the same calls, turn after turn, are the same dead end, and nothing else would stop them: turns have no limit.
+   */
+  private refusedAgain(calls: readonly ToolCall[], results: ReadonlyArray<{ toolCallId: string; content: string; isError?: boolean }>, cutOff: boolean): CodeAgentLoopResult | null {
+    // A finish refused because helpers still work is not a dead end: they end by themselves.
+    const refused = results.length > 0 && results.every((item) => item.isError && !item.content.startsWith(HELPERS_AT_WORK));
+    const key = refused ? JSON.stringify([this.mutationEpoch, results.map((item) => item.content), cutOff ? '' : calls.map((call) => RepeatGuard.keyOf(call.name, call.input))]) : null;
+    this.sameRefusals = key !== null && key === this.lastRefusals ? this.sameRefusals + 1 : 1;
+    this.lastRefusals = key;
+    if (key === null || this.sameRefusals < REPEAT_HARD_THRESHOLD) return null;
+    const why = results[0]!.content.split('\n')[0]!.slice(0, 240);
+    return { completed: true, success: false, summary: `Stopped: the same step was refused ${this.sameRefusals} times in a row and nothing changed in between. ${why}`, stopReason: 'stuck' };
+  }
+  private lastRefusals: string | null = null;
+  private sameRefusals = 0;
 
   /**
    * A file read again while its earlier text is still in the thread comes back as a pointer when nothing changed (at any
@@ -2031,21 +2046,20 @@ export class CodeAgentLoop {
   }
 
   /**
-   * Start every side-effect-free read of this turn at once (bounded). Only tools in PARALLEL_SAFE_TOOLS
+   * Start every side-effect-free read of this turn at once. Only tools in PARALLEL_SAFE_TOOLS
    * qualify: they neither mutate, pause, nor depend on an earlier call's result in the same turn.
    */
   private prefetchReads(turn: AssistantTurn, ctx: CodeAgentContext, tools: ToolSpec[]): Map<string, Promise<ToolExecutionResult>> {
     const started = new Map<string, Promise<ToolExecutionResult>>();
     const eligible = turn.toolCalls
-      .slice(0, MAX_TOOL_CALLS_PER_TURN)
       .filter((call) => PARALLEL_SAFE_TOOLS.has(call.name) && tools.some((tool) => tool.name === call.name));
     // Helpers asked for in one turn work at the same time, which spawn_subagent promises the model. Only those with nothing
     // but reads and other helpers before them: a helper sent after an edit must see that edit. A read after a helper waits.
-    const lead = turn.toolCalls.slice(0, MAX_TOOL_CALLS_PER_TURN);
+    const lead = turn.toolCalls;
     const stop = lead.findIndex((call) => call.name !== 'spawn_subagent' && !PARALLEL_SAFE_TOOLS.has(call.name));
-    const helpers = (stop === -1 ? lead : lead.slice(0, stop)).filter((call) => call.name === 'spawn_subagent' && tools.some((tool) => tool.name === call.name)).slice(0, MAX_PARALLEL_HELPERS);
+    const helpers = (stop === -1 ? lead : lead.slice(0, stop)).filter((call) => call.name === 'spawn_subagent' && tools.some((tool) => tool.name === call.name));
     const firstHelper = helpers.length ? turn.toolCalls.indexOf(helpers[0]!) : Infinity;
-    const reads = eligible.filter((call) => turn.toolCalls.indexOf(call) < firstHelper).slice(0, MAX_PARALLEL_READS);
+    const reads = eligible.filter((call) => turn.toolCalls.indexOf(call) < firstHelper);
     if (reads.length + helpers.length < 2) return started;
     // PreToolUse hooks are synchronous gates evaluated per call; keep hooked runs strictly serial.
     if (ctx.userHooks) return started;

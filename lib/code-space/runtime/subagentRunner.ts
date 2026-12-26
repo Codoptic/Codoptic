@@ -77,9 +77,6 @@ export interface SubagentSpawnRequest {
    */
   isolation?: 'worktree';
   readOnly?: boolean;
-  maxToolCalls?: number;
-  /** Model round-trips allowed; defaults to twice the tool budget plus four. */
-  maxTurns?: number;
   /** A governed package's files. Edits outside them are refused at the write path (audit M-05). */
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** A custom agent's instructions and name: added to the role's own brief, never replacing its limits. */
@@ -93,7 +90,7 @@ export interface SubagentSpawnRequest {
   verdictEvidence?: { minChecks: number };
   /**
    * The files an implementer writes in the parent's own tree: it may create or change only these, and writers that own
-   * files run together, up to 20 at once. Re-bench sysC3: one agent wrote 20 modules in a 250k-token context and passed 87 of 199
+   * files run together, any number at once. Re-bench sysC3: one agent wrote 20 modules in a 250k-token context and passed 87 of 199
    * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
    */
   ownedFiles?: string[];
@@ -102,7 +99,7 @@ export interface SubagentSpawnRequest {
   /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
   signal?: AbortSignal;
   /**
-   * The id of a finished helper of this run to go on with (spawn_subagent continue). Only task, maxToolCalls and signal apply:
+   * The id of a finished helper of this run to go on with (spawn_subagent continue). Only task and signal apply:
    * its role, tools, files and write access are fixed when it started and are never widened here.
    */
   continueFrom?: string;
@@ -113,7 +110,7 @@ export interface SubagentSpawnRequest {
    * finishes, and wait_subagents collects it. A background helper is stopped by stop_subagent, its time limit, or the run's Stop.
    */
   background?: boolean;
-  /** The wall-clock limit of a background helper. When it passes, the helper ends with the work it had done so far. */
+  /** A wall-clock limit for a background helper, when the call sets one. When it passes, the helper ends with the work it had done so far. */
   timeoutMs?: number;
   /** The model's tool call id. A retried call with the same id starts no second helper. */
   callId?: string;
@@ -125,8 +122,6 @@ export interface SubagentResult {
   success: boolean;
   toolCalls: number;
   advisory?: boolean;
-  /** The helper stopped at its turn or tool budget, not at an error (audit GM-3). */
-  limitReached?: boolean;
   /** A critic's verdict, from record_verdict only. Undefined when none was recorded (audit H-05). */
   verdict?: RecordedVerdict;
   /** An isolated helper's work: the branch that holds it and the files it changed. */
@@ -223,8 +218,8 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
     ownedFiles?.length ? writerGuidance(toolNames.includes('run_command')) : '',
     // A critic's verdict is what the gate reads; in re-bench sys18 critics called attempt_completion eight times instead.
     roleDefinition(role).criticVerdict
-      ? 'Work efficiently within your tool budget. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
-      : 'Work efficiently within your tool budget. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
+      ? 'Work until the subtask is done. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
+      : 'Work until the subtask is done. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
   ].filter(Boolean).join('\n');
 }
 
@@ -275,20 +270,14 @@ function buildSubagentSeedMessage(task: string, reference?: string, ownedFiles?:
  * fresh conversation thread + budget partition. Mutating subagents' ledger/proposals/artifacts are
  * merged back into the parent context after completion so the supervisor can reconcile them.
  */
-/** Helpers one run may start. Each helper is a full model loop, so the count is what bounds a run's cost (audit F5). */
-export const MAX_HELPERS_PER_RUN = 12;
-/** Writers that own files are counted apart: a build of many modules has one per file. */
-export const MAX_WRITERS_PER_RUN = 60;
-
 /** Turns a writer may spend reading before the files it owns must exist. */
 export const WRITER_TURNS_BEFORE_WRITING = 3;
 
 /**
  * Finished helpers whose conversation is kept, so the main agent can go on with one (spawn_subagent continue). Kept in memory
- * for this run only. Past either bound the oldest go first, and a dropped one is named as dropped when asked for.
+ * for this run only. Past this many characters the oldest go first, and a dropped one is named as dropped when asked for.
  */
-export const MAX_RETAINED_HELPERS = 8;
-export const MAX_RETAINED_CHARS = 1_500_000;
+export const MAX_RETAINED_CHARS = 200_000_000;
 
 /** The owner of helpers the main agent started. A helper cannot start one (it has no spawn tool), so only this owner continues them. */
 const MAIN_OWNER = 'main';
@@ -307,8 +296,6 @@ interface RetainedHelper {
   writeAllowlist?: string[];
   verdictEvidence?: SubagentSpawnRequest['verdictEvidence'];
   model: string;
-  maxToolCalls: number;
-  maxTurns?: number;
   /** Shared with each run's context, so a continued helper still knows what it read and from which text. */
   readFiles: Set<string>;
   readHashes: Map<string, string>;
@@ -326,14 +313,9 @@ interface HelperRunOptions {
   reference?: string;
   continued: boolean;
   isolation?: { id: string; path: string } | null;
-  maxToolCalls: number;
   signal?: AbortSignal;
   /** For a continued helper: what changed on disk among the files it read, said before its new task. */
   changedNote?: string;
-}
-
-function helperLimitSummary(writer: boolean): string {
-  return `Helper limit reached for this round of work (${writer ? MAX_WRITERS_PER_RUN : MAX_HELPERS_PER_RUN}${writer ? ' writers' : ''}). Finish the remaining work yourself or with the helpers already run.`;
 }
 
 function listNames(names: string[]): string {
@@ -372,11 +354,6 @@ async function changedReadsNote(helper: RetainedHelper): Promise<string> {
 function normaliseOwned(file: string): string {
   return path.posix.normalize(file.trim().replace(/\\/g, '/')).replace(/^\.\//, '');
 }
-
-/** Background helpers one run may have working at once. Each is a full model loop, so the cap bounds what a run spends at a time. */
-export const MAX_LIVE_BACKGROUND_HELPERS = 6;
-/** The wall-clock limit of a background helper when the call names none. */
-export const DEFAULT_HELPER_TIMEOUT_MS = 15 * 60_000;
 
 /** A background helper's live record: its state, its last step, its inbox, and what ends it. */
 interface TrackedHelper {
@@ -430,17 +407,7 @@ export class SubagentRunner implements HelperControls {
     return this.syncPriorRuns();
   }
 
-  /** A new goal round gets its own helper and writer allowance; the helpers already finished stay as they were. */
-  startRound(): void {
-    this.roundSpawned = 0;
-    this.roundWriters = 0;
-  }
-
   private spawned = 0;
-  private writers = 0;
-  /** Helpers and writers started in the current goal round; the caps above are per round, not per run (a goal of hours). */
-  private roundSpawned = 0;
-  private roundWriters = 0;
   private helperSeq = 0;
   /** Writers that own files work in the parent's tree together; no two own the same file at once. */
   private readonly slots = new WriterSlots();
@@ -553,12 +520,7 @@ export class SubagentRunner implements HelperControls {
         return { role: request.role, summary: `Helper ${earlier} was already started for this call (${this.stateOf(earlier)}); it was not started again. Check it with wait_subagents.`, success: true, toolCalls: 0, background: true, helperId: earlier };
       }
     }
-    const running = [...this.tracked.values()].filter((helper) => helper.state === 'running').length;
-    if (running >= MAX_LIVE_BACKGROUND_HELPERS) {
-      return refuse(`${running} helpers are already running in the background (at most ${MAX_LIVE_BACKGROUND_HELPERS}). Collect one with wait_subagents or stop one with stop_subagent, then start another.`);
-    }
-    const timeoutMs = request.timeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
-    const timeoutSeconds = Math.round(timeoutMs / 1000);
+    const { timeoutMs } = request;
     if (request.continueFrom !== undefined) {
       const claim = this.claimContinuation(request);
       if ('summary' in claim) return refuse(claim.summary);
@@ -566,7 +528,7 @@ export class SubagentRunner implements HelperControls {
       const record = this.track(claim.id, { role: claim.role, task: request.task, files, callId: request.callId, timeoutMs });
       if (request.callId) this.byCall.set(request.callId, claim.id);
       this.settle(record, files ? this.slots.run(files, () => this.continueHelper(claim, request)) : this.continueHelper(claim, request));
-      return this.startedResult(request.role, claim.id, files, timeoutSeconds);
+      return this.startedResult(request.role, claim.id, files, timeoutMs);
     }
     if (!parseSubagentRole(request.role)) {
       return refuse(`Unknown subagent role "${request.role.slice(0, 40)}". Use one of: ${SUBAGENT_ROLES.join(', ')}.`);
@@ -580,14 +542,14 @@ export class SubagentRunner implements HelperControls {
     if (request.callId) this.byCall.set(request.callId, id);
     const work = owned?.length ? this.slots.run(owned, () => this.run(request, id)) : this.run(request, id);
     this.settle(record, work);
-    return this.startedResult(request.role, id, record.files, timeoutSeconds);
+    return this.startedResult(request.role, id, record.files, timeoutMs);
   }
 
-  private startedResult(role: string, id: string, files: string[] | undefined, timeoutSeconds: number): SubagentResult {
+  private startedResult(role: string, id: string, files: string[] | undefined, timeoutMs: number | undefined): SubagentResult {
     const owns = files?.length ? ` It owns ${files.join(', ')}: leave those files to it until it finishes, and collect it with wait_subagents.` : '';
     return {
       role,
-      summary: `Started in the background as ${id}. It works while you carry on, and its report reaches you at your next turn after it ends.${owns} Time limit ${timeoutSeconds} s. Check it with wait_subagents, send it a note with message_subagent, or stop it with stop_subagent.`,
+      summary: `Started in the background as ${id}. It works while you carry on, and its report reaches you at your next turn after it ends.${owns}${timeoutMs !== undefined ? ` Time limit ${Math.round(timeoutMs / 1000)} s.` : ''} Check it with wait_subagents, send it a note with message_subagent, or stop it with stop_subagent.`,
       success: true,
       toolCalls: 0,
       background: true,
@@ -810,7 +772,7 @@ export class SubagentRunner implements HelperControls {
     if (this.parentCtx.helpers === this) this.parentCtx.helpers = undefined;
   }
 
-  /** Checks a continuation and, when it may run, claims the helper and its helper-limit slot. Synchronous on purpose. */
+  /** Checks a continuation and, when it may run, claims the helper. Synchronous on purpose. */
   private claimContinuation(request: SubagentSpawnRequest): RetainedHelper | SubagentResult {
     const id = (request.continueFrom ?? '').trim();
     const helper = this.helpers.get(id);
@@ -824,16 +786,6 @@ export class SubagentRunner implements HelperControls {
     if (helper.owner !== (request.callerId ?? MAIN_OWNER)) return refuse(`Helper ${id} was started by another agent, so you cannot continue it.`);
     if (helper.busy) return refuse(`Helper ${id} is still running or already being continued. Wait for its result, then continue it once.`);
     if (!request.task.trim()) return refuse(`Continuing helper ${id} needs a "task": the new instruction.`);
-    // A continued helper uses one of the run's helper slots, like a new one: it is not a way round the limit.
-    const writer = Boolean(helper.ownedFiles?.length);
-    if (writer ? this.roundWriters >= MAX_WRITERS_PER_RUN : this.roundSpawned >= MAX_HELPERS_PER_RUN) return refuse(helperLimitSummary(writer));
-    if (writer) {
-      this.writers += 1;
-      this.roundWriters += 1;
-    } else {
-      this.spawned += 1;
-      this.roundSpawned += 1;
-    }
     helper.busy = true;
     this.helpers.delete(id);
     this.helpers.set(id, helper);
@@ -841,7 +793,7 @@ export class SubagentRunner implements HelperControls {
   }
 
   /**
-   * Saves a finished helper's conversation, dropping the oldest (not one that is busy) until both bounds hold. Returns whether
+   * Saves a finished helper's conversation, dropping the oldest (not one that is busy) until the rest fit. Returns whether
    * the helper is still there afterwards: one too big to keep on its own is dropped too, and then it cannot be continued.
    */
   private retain(helper: RetainedHelper): boolean {
@@ -851,7 +803,7 @@ export class SubagentRunner implements HelperControls {
     let total = 0;
     for (const kept of this.helpers.values()) total += kept.size;
     for (const [id, other] of this.helpers) {
-      if (this.helpers.size <= MAX_RETAINED_HELPERS && total <= MAX_RETAINED_CHARS) break;
+      if (total <= MAX_RETAINED_CHARS) break;
       if (other.busy) continue;
       this.helpers.delete(id);
       this.dropped.add(id);
@@ -924,24 +876,6 @@ export class SubagentRunner implements HelperControls {
     // An unknown role is refused before anything runs (audit M-01, T-S2). It used to fall back to explorer.
     const role = parseSubagentRole(request.role);
     const signal = this.helperSignal(request, presetId);
-    // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
-    // so calls made together in one turn still count one by one.
-    const writer = Boolean(request.ownedFiles?.length) && request.isolation !== 'worktree' && !request.root;
-    if (writer ? this.roundWriters >= MAX_WRITERS_PER_RUN : this.roundSpawned >= MAX_HELPERS_PER_RUN) {
-      return {
-        role: request.role,
-        summary: helperLimitSummary(writer),
-        success: false,
-        toolCalls: 0,
-      };
-    }
-    if (role && writer) {
-      this.writers += 1;
-      this.roundWriters += 1;
-    } else if (role) {
-      this.spawned += 1;
-      this.roundSpawned += 1;
-    }
     if (!role) {
       return {
         role: request.role,
@@ -972,8 +906,6 @@ export class SubagentRunner implements HelperControls {
       }
       isolation = { id, path: made.path };
     }
-    // A writer reads its sources, writes, checks and repairs: 14 calls, the default for a lookup, is not enough for that.
-    const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? (ownedFiles ? 60 : 14)));
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
     const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
@@ -997,8 +929,6 @@ export class SubagentRunner implements HelperControls {
       writeAllowlist: ownedFiles ?? (role === 'test-writer' ? ['.agent/tests/'] : undefined),
       verdictEvidence: request.verdictEvidence,
       model,
-      maxToolCalls,
-      maxTurns: request.maxTurns,
       readFiles: new Set<string>(this.parentCtx.readFiles),
       // M5: inherit the parent's read hashes so a child's edits still get the stale-file check.
       readHashes: new Map(this.parentCtx.readHashes ?? []),
@@ -1007,16 +937,15 @@ export class SubagentRunner implements HelperControls {
       busy: true,
     };
     const system = buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles);
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, maxToolCalls, signal });
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, signal });
   }
 
   /** A finished helper goes on with a new instruction. Only its task applies: role, tools, files and write access stay as they were. */
   private async continueHelper(helper: RetainedHelper, request: SubagentSpawnRequest): Promise<SubagentResult> {
     const signal = this.helperSignal(request, helper.id);
-    const maxToolCalls = Math.max(1, Math.min(160, request.maxToolCalls ?? helper.maxToolCalls));
     // The changed-files note is worked out before the helper's context is built, so it reflects the disk at this moment.
     const note = await changedReadsNote(helper);
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: note, isolation: null, maxToolCalls, signal });
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: note, isolation: null, signal });
   }
 
   /**
@@ -1025,7 +954,7 @@ export class SubagentRunner implements HelperControls {
    */
   private async execute(helper: RetainedHelper, childCtx: CodeAgentContext, opts: HelperRunOptions): Promise<SubagentResult> {
     const { role, readOnly, ownedFiles, tools } = helper;
-    const budget = new ToolBudget(opts.maxToolCalls, Math.max(2, helper.maxTurns ?? opts.maxToolCalls * 2 + 4));
+    const budget = new ToolBudget();
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
     const finishTool = roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion';
     if (opts.continued) {
@@ -1122,7 +1051,6 @@ export class SubagentRunner implements HelperControls {
       success,
       toolCalls: budget.turnsUsed,
       advisory: readOnly,
-      limitReached: result.stopReason === 'turns_exhausted',
       verdict: childCtx.recordedVerdict,
       ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
       ...(continuable ? { helperId: helper.id } : {}),

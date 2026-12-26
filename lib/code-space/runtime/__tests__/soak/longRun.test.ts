@@ -136,7 +136,7 @@ describe('long run soak (benchmark spec 1.3)', () => {
       session: { id: 'openai', model: 'test', apiKey: '' },
       budget: new ToolBudget(1, total + 500),
       task: `Read every file in src/ and report. ${GOAL}`,
-      mission: { projectRoot: repo, missionId: 'sess-soak', limits: { turnsMax: total + 500 } },
+      mission: { projectRoot: repo, missionId: 'sess-soak' },
     });
 
     // 1. Completes and is successful.

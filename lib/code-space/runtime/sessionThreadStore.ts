@@ -194,6 +194,17 @@ export async function forkSessionThread(args: {
   return { carried: true };
 }
 
+/**
+ * The conversation goes on in another project. Its memory comes along with a word about the change, since every path in it is of the
+ * old folder. Files a paused run had changed stay with the old folder: they are not part of the new one.
+ */
+export async function moveSessionThread(sessionId: string, root: string): Promise<void> {
+  const thread = await readThread(sessionId).catch(() => null);
+  if (!thread || !Array.isArray(thread.messages) || path.resolve(thread.root) === path.resolve(root)) return;
+  const note: ChatMessage = { role: 'user', harness: 'note', content: `This conversation was moved to another project. It worked in ${thread.root} until now; from here on it works in ${root}. File paths and contents above are of the old folder: look at the new one before you rely on them.` };
+  await saveSessionThread({ ...thread, root, messages: [...thread.messages, note], pendingChanges: undefined });
+}
+
 function isMarkIntact(messages: ChatMessage[], mark: TurnMark): boolean {
   const message = messages[mark.index];
   return message?.role === 'user' && threadDigest(message.content) === mark.digest;

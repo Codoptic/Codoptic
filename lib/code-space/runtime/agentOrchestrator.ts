@@ -9,7 +9,6 @@ export interface WorkPackage {
   title: string;
   task: string;
   readOnly: boolean;
-  maxToolCalls: number;
   dependencies: string[];
   /** Required when dependencies are empty so the scheduler can start the package. */
   independent?: boolean;
