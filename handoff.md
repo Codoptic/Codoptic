@@ -51,6 +51,11 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 - Model replies are 91 to 95% of the time in "after 2" (58 to 85 turns), so the remaining gap is turn count and model speed.
 
 ## 5. Gotchas and open items
+- **A check of ours damaged a real project (26 December, `dls`).** The independent check listed "demands" read out of function names, and the agent changed `statValue` and pushed it. Undone with the user's approval (`dls` 8c62a9d; two players shown again). Since `d224eda` every point must quote the request (`saidIn`, checked in code) and a fault the code already had counts only when the request asks for that to change (`asBefore`). Replaying the same request finds nothing to check, twice. Still imperfect: on the MusicXML mission one of two faults it reported looked mistaken.
+- The browser trial (`screenCheck/useFeature.ts`) gives each thing asked for its own page and about 16 steps, and "works" needs the result on record. Three copies of one project: both planted faults found, nothing wrong said of the good one.
+- After a restart a run knows which tests it wrote (`createdFiles` from the ledger). Before, a goal stopped to ask about its own failing tests.
+- When another session has unfinished files in this checkout, build the commit in a clean worktree, copy its `.next` here (keep `dev` and `cache`) and correct the folder in `required-server-files.json` and `.js`. The previous build is in `~/Downloads/codoptic-agent-bench/tools/next-backup-5c6e003`.
+- The MusicXML goal ended "met" at 15 of 21 outside checks (earlier missions 5, 11, 5): the goal judge still accepts work with faults.
 - DeepSeek V4.1 Flash is listed again but answers 429 (quota used up), so `fretboard-guards` cannot be compared with Codoptic's earlier 101/122.
 - A run can announce a tool call and make none ("OK calling edit_file now:"). Such replies are cut, and the next one must be a call (`repeatedReply.ts`, `mustAct`).
 - NVIDIA drops large tool-call arguments, so file text is sent as a plain reply between `@@FILE_TEXT@@` and `@@END_OF_FILE@@`.
