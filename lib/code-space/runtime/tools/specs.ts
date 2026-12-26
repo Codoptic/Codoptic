@@ -366,6 +366,23 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: { type: 'object', properties: { jobId: { type: 'string' } }, required: ['jobId'] },
   },
   {
+    name: 'wait_for',
+    description: 'Wait for a time or an event, however long: minutes to weeks. A long wait ends your turn, costs nothing, survives a restart, and this conversation wakes by itself with what happened. Use it for a long command (start it with run_command background:true, then wait for its jobId), a build or service that needs time, a file or another run you depend on, or to look again later. Do not poll or run sleep. With more than one of jobId, path and runId, the first to happen wakes you.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reason: { type: 'string', description: 'What you wait for and what you will do then. You and the person read it.' },
+        minutes: { type: 'number', description: 'Wake after this many minutes. With an event: the longest to wait for it (default one day).' },
+        at: { type: 'string', description: "Wake at this local date and time instead, e.g. 2026-12-27T09:00." },
+        jobId: { type: 'string', description: 'Wake when this background job ends.' },
+        pattern: { type: 'string', description: 'With jobId: wake as soon as its new output matches this regex, or it ends.' },
+        path: { type: 'string', description: 'Wake when this file or folder in the project changes.' },
+        runId: { type: 'string', description: 'Wake when this other run ends.' },
+      },
+      required: ['reason'],
+    },
+  },
+  {
     name: 'terminal_start',
     description: 'Start an interactive PTY terminal session in the workspace.',
     inputSchema: {
@@ -880,6 +897,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'job_output',
   'job_list',
   'job_kill',
+  'wait_for',
   'run_validation_matrix',
   'todo_write',
   'declare_work',

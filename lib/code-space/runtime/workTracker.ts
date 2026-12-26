@@ -24,7 +24,7 @@ const DECLARE_FIRST =
 const COMMANDS_KEPT = 200;
 const BROWSER_RUNS_KEPT = 50;
 /** A saved ledger older than this belongs to earlier work and is not picked up again. */
-const CARRY_OVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const CARRY_OVER_MAX_AGE_MS = 100 * 24 * 60 * 60 * 1000;
 
 export interface CommandRun {
   command: string;

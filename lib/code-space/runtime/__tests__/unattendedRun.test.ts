@@ -22,7 +22,7 @@ describe('unattended runs', () => {
   it('keep a stated provider wait up to the time the run has left', () => {
     const now = 1_000_000;
     expect(unattendedWaitCeilingMs({ goal: undefined }, now)).toBeUndefined();
-    expect(unattendedWaitCeilingMs({ goal: undefined, unattended: true }, now)).toBe(24 * HOUR);
+    expect(unattendedWaitCeilingMs({ goal: undefined, unattended: true }, now)).toBe(90 * 24 * HOUR);
     expect(unattendedWaitCeilingMs({ goal: goalWithTime(3 * HOUR, HOUR, now), unattended: true }, now)).toBe(2 * HOUR);
   });
 

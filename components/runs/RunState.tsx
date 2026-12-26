@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleAlert, CircleCheck, CircleStop, CircleX, Clock, Hourglass, Loader2, Pause } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleStop, CircleX, Clock, Hourglass, Loader2, Moon, Pause } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { RunState as RunStateName } from './runsApi';
 
@@ -21,6 +21,7 @@ const STATES: Record<StateKey, { word: string; Icon: LucideIcon; className: stri
   failed: { word: 'Failed', Icon: CircleX, className: 'text-danger' },
   stopped: { word: 'Stopped', Icon: CircleStop, className: 'text-ink-400' },
   interrupted: { word: 'Interrupted', Icon: Pause, className: 'text-warn' },
+  asleep: { word: 'Asleep', Icon: Moon, className: 'text-ink-300' },
 };
 
 export function StateLabel({ state }: { state: StateKey }) {

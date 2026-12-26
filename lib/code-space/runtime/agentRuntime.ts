@@ -1,4 +1,7 @@
 import { neverAsks, withAccess } from './fullAccess';
+import { stopJobsOf } from './backgroundJobs';
+import { takeAsleep } from './tools/waitTool';
+import { armWake, cancelWake } from './wakes/dispatcher';
 import { trustThisFolder } from './trustThisFolder';
 import { browserRunEnded } from '@/lib/browser-bridge/session';
 import { clearContinuation, saveContinuation } from './sessionContinuation';
@@ -101,7 +104,7 @@ async function openGoal(request: AgentRuntimeRequest, root: string, runId: strin
   if (asked) await createGoal({ ...asked, root, request });
   else {
     const existing = await loadGoal(request.sessionId);
-    if (!existing || existing.kind !== 'goal' || existing.projectRoot !== root || !(resuming ? existing.status === 'active' : existing.status === 'waiting')) return null;
+    if (!existing || existing.kind !== 'goal' || existing.projectRoot !== root || !(resuming ? existing.status === 'active' : existing.status === 'waiting' || existing.status === 'asleep')) return null;
   }
   return updateGoal(request.sessionId, (goal) => {
     goal.status = 'active';
@@ -128,7 +131,7 @@ async function openRun(request: AgentRuntimeRequest, root: string, runId: string
   }
   // A goal owns its session: a plain message that did not reopen it is not kept as a run.
   const goal = await loadGoal(request.sessionId);
-  if (goal && (goal.status === 'active' || goal.status === 'waiting')) return null;
+  if (goal && (goal.status === 'active' || goal.status === 'waiting' || goal.status === 'asleep')) return null;
   // Another run of this session is still going in this process: its record is left as it is.
   if (existing?.status === 'active' && existing.runId && getRunAbortSignal(existing.runId)?.aborted === false) return null;
   return createRun({ runId, root, request });
@@ -623,6 +626,14 @@ export class AgentRuntime implements RuntimeHost {
       disposeRunPtySessions(runId);
       clearSessionApprovals(runId);
       await recorder.close(combinedSignal?.aborted === true);
+      // The watch starts only now that this run has let go, so what wakes it finds the conversation free. A stop calls the wait off.
+      const wake = takeAsleep(runId);
+      if (combinedSignal?.aborted) await cancelWake(request.sessionId).catch(() => undefined);
+      if (wake && combinedSignal?.aborted) stopJobsOf(runId);
+      else if (wake) {
+        const changed = (await readRunRecord(runId, () => false))?.filesChanged ?? 0;
+        await armWake({ ...wake, count: (request.wakes?.count ?? 0) + 1, quiet: changed ? 0 : (request.wakes?.quiet ?? 0) + 1 }).catch((error: unknown) => console.error('[wake] not kept', error instanceof Error ? error.message : error));
+      }
     }
   }
 }

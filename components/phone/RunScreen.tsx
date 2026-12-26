@@ -196,7 +196,7 @@ function Progress({ goal, live, plan, now, all, onAll }: { goal?: GoalProgress; 
   );
 }
 
-const GOAL_WORDS: Record<string, string> = { active: 'Working towards the goal', waiting: 'Waiting for you', met: 'The goal is met', stopped: 'Stopped before the goal', out_of_time: 'Out of time', stalled: 'Stuck before the goal', failed: 'Ended before the goal' };
+const GOAL_WORDS: Record<string, string> = { active: 'Working towards the goal', waiting: 'Waiting for you', asleep: 'Asleep, wakes by itself', met: 'The goal is met', stopped: 'Stopped before the goal', out_of_time: 'Out of time', stalled: 'Stuck before the goal', failed: 'Ended before the goal' };
 
 /** The finish line the person set: how it stands, what the last check found, and how much of its time is used. */
 function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {

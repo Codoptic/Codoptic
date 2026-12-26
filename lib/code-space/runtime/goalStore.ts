@@ -15,12 +15,13 @@ import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from './run/schem
 
 /**
  * active: a run is working on it. waiting: the run stopped for the person (a question, an approval, a missing key).
+ * asleep: it waits for a time or an event, and wakes by itself (wakes/dispatcher.ts).
  * met: the check passed. stopped: the person pressed Stop. out_of_time, stalled and failed say why it ended without being met.
  */
 /**
  * done: an ordinary run ended on its own (a run has no goal to meet). Only a run's record uses it.
  */
-export type GoalStatus = 'active' | 'waiting' | 'met' | 'stopped' | 'out_of_time' | 'stalled' | 'failed' | 'done';
+export type GoalStatus = 'active' | 'waiting' | 'asleep' | 'met' | 'stopped' | 'out_of_time' | 'stalled' | 'failed' | 'done';
 
 export interface GoalCheck {
   at: number;
@@ -61,8 +62,9 @@ export interface GoalRecord {
 }
 
 const HOUR = 60 * 60_000;
-export const DEFAULT_GOAL_HOURS = 24;
-export const MAX_GOAL_HOURS = 7 * 24;
+/** The person decided a goal ends when it is met, not when a clock runs out (26 Dec 2026): 90 days of working time unless they set less. */
+export const DEFAULT_GOAL_HOURS = 90 * 24;
+export const MAX_GOAL_HOURS = DEFAULT_GOAL_HOURS;
 const CHECKS_KEPT = 50;
 const CONDITION_CHARS = 8_000;
 
@@ -73,7 +75,7 @@ const RecordSchema = z.object({
   sessionId: z.string(),
   projectRoot: z.string(),
   condition: z.string(),
-  status: z.enum(['active', 'waiting', 'met', 'stopped', 'out_of_time', 'stalled', 'failed', 'done']),
+  status: z.enum(['active', 'waiting', 'asleep', 'met', 'stopped', 'out_of_time', 'stalled', 'failed', 'done']),
   note: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),

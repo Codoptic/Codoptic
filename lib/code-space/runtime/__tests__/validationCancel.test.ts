@@ -22,8 +22,7 @@ describe('the validation phase of a run', () => {
   it('can be stopped: the run is registered while it works, and Stop reaches it', async () => {
     const emit = vi.fn();
     const done = new AgentRuntime().resumeValidation({ runId: 'run:v1', projectRoot: '/tmp/x' } as never, emit);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(seen.live).toBe(true);
+    await vi.waitFor(() => expect(seen.live).toBe(true));
     expect(abortRun('run:v1', 'Run cancelled.')).toBe(true);
     await done;
     expect(seen.signal?.aborted).toBe(true);

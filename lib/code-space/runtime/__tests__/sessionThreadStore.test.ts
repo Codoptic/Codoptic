@@ -47,7 +47,7 @@ describe('sessionThreadStore', () => {
   it('ignores a thread saved for another project, and expired threads', async () => {
     await saveSessionThread({ sessionId: 's2', root: '/a', messages: thread(), savedAt: Date.now(), turns: 1 });
     expect(await loadSessionThread('s2', '/b')).toBeNull();
-    await saveSessionThread({ sessionId: 's3', root: '/a', messages: thread(), savedAt: Date.now() - 8 * 24 * 3600_000, turns: 1 });
+    await saveSessionThread({ sessionId: 's3', root: '/a', messages: thread(), savedAt: Date.now() - 101 * 24 * 3600_000, turns: 1 });
     expect(await loadSessionThread('s3', '/a')).toBeNull();
   });
 

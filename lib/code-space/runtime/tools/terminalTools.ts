@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { isRecognisedCheckCommand } from '../checkCommands';
-import { waitForJob, backgroundJobsOfRun, type BackgroundJob } from '../backgroundJobs';
+import { waitForJob, backgroundJobsOfRun, jobControllers, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { createFileCheckpoint } from '../checkpointManager';
@@ -573,21 +573,8 @@ function isSpelledInside(root: string, target: string): boolean {
   return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
-const jobControllers = new Map<string, { runId: string; controller: AbortController }>();
+export const stopRunJobs = stopJobsOf;
 
-/**
- * Stops every background job a run started. A job is tied to its run, not to the chat message that started it: it
- * outlives the message, but it does not outlive the run (audit F1). Stop already reaches jobs through the run signal.
- */
-export function stopRunJobs(runId: string): number {
-  let stopped = 0;
-  for (const entry of jobControllers.values()) {
-    if (entry.runId !== runId || entry.controller.signal.aborted) continue;
-    entry.controller.abort();
-    stopped += 1;
-  }
-  return stopped;
-}
 const jobResults = new Map<string, TerminalRunResult>();
 const jobReadOffsets = new Map<string, number>();
 

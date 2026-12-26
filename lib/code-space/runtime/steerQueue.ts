@@ -11,19 +11,25 @@ export interface SteerMessage {
 }
 
 const queues = processShared('steerQueue.queues', () => new Map<string, SteerMessage[]>());
+const arrivals = processShared('steerQueue.arrivals', () => new Map<string, Set<() => void>>());
 const listeners = processShared('steerQueue.listeners', () => new Map<string, Set<() => void>>());
 
 /**
  * Calls `listener` when a `steer` message arrives for this run. The loop uses it to cut off a model reply that is
  * still streaming. Returns the function that stops listening.
  */
-export function onSteerArrival(runId: string, listener: () => void): () => void {
-  const set = listeners.get(runId) ?? new Set<() => void>();
+export const onSteerArrival = (runId: string, listener: () => void): (() => void) => listen(listeners, runId, listener);
+
+/** Calls `listener` when any message arrives for this run, a queued one included: a run that only waits has nothing better to do. */
+export const onMessageArrival = (runId: string, listener: () => void): (() => void) => listen(arrivals, runId, listener);
+
+function listen(to: Map<string, Set<() => void>>, runId: string, listener: () => void): () => void {
+  const set = to.get(runId) ?? new Set<() => void>();
   set.add(listener);
-  listeners.set(runId, set);
+  to.set(runId, set);
   return () => {
     set.delete(listener);
-    if (!set.size) listeners.delete(runId);
+    if (!set.size) to.delete(runId);
   };
 }
 
@@ -43,6 +49,7 @@ export function enqueueSteer(runId: string, text: string, mode: SteerMode = 'que
   existing.push(message);
   queues.set(runId, existing);
   if (mode === 'steer' && message.text) for (const listener of [...(listeners.get(runId) ?? [])]) listener();
+  if (message.text) for (const listener of [...(arrivals.get(runId) ?? [])]) listener();
   return message;
 }
 

@@ -45,6 +45,7 @@ export const STATE: Record<RunView['state'], { word: string; dot: string; text: 
   failed: { word: 'Failed', dot: 'bg-danger', text: 'text-danger' },
   stopped: { word: 'Stopped', dot: 'bg-ink-500', text: 'text-ink-300' },
   interrupted: { word: 'Cut off', dot: 'bg-warn', text: 'text-warn' },
+  asleep: { word: 'Asleep', dot: 'bg-ink-500', text: 'text-ink-300' },
 };
 
 export function StateWord({ state, needsLook }: { state: RunView['state']; needsLook?: boolean }) {

@@ -50,7 +50,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
-export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(168).optional(), images: PicturesSchema.optional() });
+export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(2160).optional(), images: PicturesSchema.optional() });
 
 const yes = (said: string, runId?: string): ActResult => ({ ok: true, said, ...(runId ? { runId } : {}) });
 const no = (code: string, said: string): ActResult => ({ ok: false, code, said });

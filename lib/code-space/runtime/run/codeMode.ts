@@ -54,6 +54,7 @@ import {
 } from '../codeAgentLoop';
 import { clipGoal, updateMission } from '../missionStore';
 import { stopRunJobs } from '../tools/terminalTools';
+import { isFallingAsleep } from '../tools/waitTool';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
 import { getEventStore } from '../eventStore';
@@ -80,7 +81,7 @@ import {
   missionFor,
 } from './shared';
 import type { RuntimeHost } from './host';
-import { driveToGoal } from './goalDriver';
+import { driveToGoal, progressMark } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import type { GoalRecord } from '../goalStore';
@@ -157,8 +158,8 @@ export async function finishCode(...args: CodeRunArgs) {
   try {
     await runCode(holder, ...args);
   } finally {
-    // Background jobs belong to this run and end with it (audit F1).
-    stopRunJobs(args[8]);
+    // Background jobs belong to this run and end with it (audit F1), unless it only sleeps: the run that wakes takes them over.
+    if (!isFallingAsleep(args[8])) stopRunJobs(args[8]);
     await holder.cleanup?.().catch(() => undefined);
     const loop = holder.loop;
     if (loop && request.sessionId) {
@@ -568,8 +569,16 @@ async function runCode(
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
   let loopResult = goal && request.autonomy !== 'suggest_only'
-    ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget })
+    ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : await loop.run(ctx, loopOptions);
+  // The turn limit catches a run going in circles. One that is still getting somewhere goes on with a fresh allowance.
+  for (let mark = ''; loopResult.stopReason === 'turns_exhausted' && !signal?.aborted; ) {
+    const now = progressMark(ctx, loop);
+    if (now === mark) break;
+    mark = now;
+    loopOptions.budget = newBudget();
+    loopResult = await loop.continueWith('You reached a checkpoint, not the end: you have a fresh allowance of turns. Look at what is left of the request, leave what does not help, and carry on.', ctx, loopOptions);
+  }
   takeFinishRequest(runId);
   // Asked to stop after its step: no checks or repairs start now. What it did is kept, with a point to rewind to.
   if (loopResult.stopReason === 'user_finish') {
@@ -589,6 +598,16 @@ async function runCode(
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', { status: 'awaiting_review', phase: 'awaiting_clarification', filesChanged: changed });
     emit({ type: 'agent_done', summary: answer, filesChanged: changed });
+    return;
+  }
+
+  // Waiting for a time or an event (wait_for): the run ends here with its work as it is, and the same conversation is woken later.
+  if (loopResult.stopReason === 'asleep') {
+    const changed = Array.from(ledger.keys());
+    holder.pendingChanges = holder.changes?.();
+    await streamAnswer(loopResult.summary, emit, emitRuntime);
+    await emitRuntime('run.completed', { status: 'asleep', summary: loopResult.summary, filesChanged: changed });
+    emit({ type: 'agent_done', summary: loopResult.summary, filesChanged: changed });
     return;
   }
 

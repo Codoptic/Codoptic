@@ -19,11 +19,11 @@ import { sendRunSignal } from './runSignals';
 
 /**
  * working: getting on with it. waiting: a person has to answer or approve. queued: waiting for a free run slot.
- * blocked: the model provider cannot answer and the run is waiting to try again. The rest say how it ended.
+ * asleep: it ended its turn to wait, and wakes by itself. blocked: the model provider cannot answer and the run is waiting to try again. The rest say how it ended.
  */
-export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted';
+export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted' | 'asleep';
 
-const ENDED: ReadonlySet<RunState> = new Set(['done', 'failed', 'stopped', 'interrupted']);
+const ENDED: ReadonlySet<RunState> = new Set(['asleep', 'done', 'failed', 'stopped', 'interrupted']);
 /** The run wrote its own ending (or a person stopped it), as opposed to a server that went away under it. */
 export const endedByItself = (run: { state: RunState; note?: string }): boolean => hasEnded(run.state) && run.state !== 'interrupted';
 export const hasEnded = (state: RunState): boolean => ENDED.has(state);
@@ -38,7 +38,7 @@ const RecordSchema = z.object({
   /** What it was asked, for search_sessions. Secrets are removed and it is cut; absent in a record written before this existed. */
   request: z.string().optional(),
   mode: z.string(),
-  state: z.enum(['working', 'waiting', 'queued', 'blocked', 'done', 'failed', 'stopped', 'interrupted']),
+  state: z.enum(['working', 'waiting', 'queued', 'blocked', 'done', 'failed', 'stopped', 'interrupted', 'asleep']),
   /** What it is waiting for, why it is blocked, or how it ended, in words for the person. */
   note: z.string().optional(),
   /** The start of its last answer, so an alert can say what came of it. */
@@ -82,7 +82,7 @@ const QUESTION_NOTE = 'It has a question for you.';
 export function wentOn(runs: readonly RunIndexRecord[]): Set<string> {
   const latest = new Map<string, number>();
   for (const run of runs) latest.set(run.sessionId, Math.max(latest.get(run.sessionId) ?? 0, run.startedAt));
-  return new Set(runs.filter((run) => (run.state === 'interrupted' || (run.state === 'waiting' && run.note === QUESTION_NOTE)) && latest.get(run.sessionId)! > run.startedAt).map((run) => run.runId));
+  return new Set(runs.filter((run) => (run.state === 'interrupted' || run.state === 'asleep' || (run.state === 'waiting' && run.note === QUESTION_NOTE)) && latest.get(run.sessionId)! > run.startedAt).map((run) => run.runId));
 }
 
 const words = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 400) : undefined);
@@ -113,6 +113,7 @@ function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: R
       return payload.phase === 'awaiting_clarification' ? { state: 'waiting', note: QUESTION_NOTE } : { state: record.state, note: record.note };
     case 'run.completed': {
       if (payload.phase === 'awaiting_clarification') return { state: 'waiting', note: QUESTION_NOTE };
+      if (payload.status === 'asleep') return { state: 'asleep', note: words(payload.summary) };
       if (payload.status === 'cancelled') return { state: 'stopped', note: undefined };
       if (payload.status === 'awaiting_review') return { state: 'waiting', note: 'Its changes are ready for you to review.' };
       return { state: 'done', note: payload.status === 'verified' ? undefined : words(payload.summary), needsLook: payload.status === 'needs_review' || undefined };

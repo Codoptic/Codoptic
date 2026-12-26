@@ -22,7 +22,7 @@ const StartBody = z
     goal: z
       .object({
         condition: z.string().trim().min(1).max(8_000),
-        maxHours: z.number().min(0.05).max(168).optional(),
+        maxHours: z.number().min(0.05).max(2160).optional(),
       })
       .strict()
       .optional(),

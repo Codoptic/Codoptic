@@ -65,7 +65,9 @@ export const AgentRuntimeRequestSchema = z.object({
   /** Pictures the person attached to this prompt (up to five). The server sniffs each one; see lib/code-space/images/pictures.ts. */
   images: PicturesSchema.optional(),
   /** Work until this condition holds (goal mode), for at most this many hours of working time. */
-  goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(168).optional() }).optional(),
+  goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(2160).optional() }).optional(),
+  /** Set when the conversation woke by itself: how many waits in a row, and how many of those changed no file. */
+  wakes: z.object({ count: z.number().int().nonnegative(), quiet: z.number().int().nonnegative() }).optional(),
   /**
    * Nobody is watching the run (a scheduled run). An approval nobody answers is declined after the goal's approval time, and a
    * provider's stated wait is kept in full. Set by the scheduler, never inferred from the session id.

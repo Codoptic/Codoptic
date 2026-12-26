@@ -30,13 +30,13 @@ describe('TodoBoard.forSession', () => {
     expect(other.list()).toEqual([]);
   });
 
-  it('ignores a list older than a day, a corrupt file and an unsafe session id', async () => {
+  it('ignores a list older than any wait, a corrupt file and an unsafe session id', async () => {
     const old = await TodoBoard.forSession(root, 's', 'r');
     old.write([{ id: 'x', text: 'stale' }]);
     await old.flush();
     const file = projectStatePath(root, 'todos', 's.json');
     const saved = JSON.parse(await readFile(file, 'utf8'));
-    saved.items[0].updatedAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    saved.items[0].updatedAt = Date.now() - 101 * 24 * 60 * 60 * 1000;
     await writeFile(file, JSON.stringify(saved));
     expect((await TodoBoard.forSession(root, 's', 'r2')).carriedOver).toBe(0);
 

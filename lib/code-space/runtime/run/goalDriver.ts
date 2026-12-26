@@ -10,8 +10,14 @@ import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
 
-/** Checks in a row with nothing done in between before the goal is given up as stalled. */
+/** Checks in a row with nothing done in between before the goal waits and then tries another way. */
 export const MAX_IDLE_CHECKS = 3;
+
+/**
+ * How long a goal that is not getting further rests before it tries another way, in minutes; the last one repeats. It is never given
+ * up: the person decided a goal ends when it is met (26 Dec 2026). The rests keep a goal that cannot be met from burning quota.
+ */
+const STALL_RESTS_MIN = [5, 15, 30, 60, 180, 360];
 
 type EmitRuntime = (type: AgentEventType, payload: unknown) => Promise<void>;
 
@@ -56,7 +62,7 @@ async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>
 }
 
 /** What the run has done so far, as counts: equal before and after a stretch of work means it did nothing. */
-function progressMark(ctx: CodeAgentContext, loop: CodeAgentLoop): string {
+export function progressMark(ctx: CodeAgentContext, loop: CodeAgentLoop): string {
   const calls = loop.exportThread().reduce((sum, message) => sum + (message.toolCalls?.filter((call) => call.name !== 'attempt_completion').length ?? 0), 0);
   const written = Array.from(ctx.ledger.values()).reduce((sum, entry) => sum + entry.afterContent.length, 0);
   return `${calls}:${ctx.ledger.size}:${written}`;
@@ -65,8 +71,8 @@ function progressMark(ctx: CodeAgentContext, loop: CodeAgentLoop): string {
 /**
  * Keeps the agent working until the goal's condition holds. Each time the loop stops, whichever way it stopped, a separate
  * model decides from the run's evidence; when the condition does not hold, the agent goes on in the same conversation with
- * what is missing and a fresh turn budget. It ends when the condition holds, when the person is needed, when time runs out
- * (the run's signal), or when the agent has stopped making progress.
+ * what is missing and a fresh turn budget. It ends when the condition holds, when the person is needed, or when a time they set
+ * runs out (the run's signal). An agent that gets no further rests, then has to try another way.
  */
 export async function driveToGoal(input: {
   goal: GoalRecord;
@@ -79,6 +85,8 @@ export async function driveToGoal(input: {
   signal?: AbortSignal;
   judge?: typeof judgeGoal;
   independent?: typeof independentRound;
+  /** Tells the person, once each time it gets stuck. */
+  tellStuck?: (runId: string, note: string) => Promise<void>;
   /** One minute, except in tests. */
   waitUnitMs?: number;
 }): Promise<CodeAgentLoopResult> {
@@ -88,6 +96,7 @@ export async function driveToGoal(input: {
     throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, signal, input.waitUnitMs);
   let result = await work(() => loop.run(ctx, options));
   let idle = 0;
+  let rests = 0;
   let mark = '';
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
   let checklist = goal.checklist;
@@ -95,6 +104,10 @@ export async function driveToGoal(input: {
     if (signal?.aborted || result.stopReason === 'aborted') return result;
     if (result.stopReason === 'awaiting_user') {
       await settle(goal.sessionId, 'waiting', 'The agent asked you a question. Your answer continues the goal.', ctx.emitRuntime);
+      return result;
+    }
+    if (result.stopReason === 'asleep') {
+      await settle(goal.sessionId, 'asleep', result.summary, ctx.emitRuntime);
       return result;
     }
     if (takeFinishRequest(ctx.runId)) {
@@ -145,30 +158,34 @@ export async function driveToGoal(input: {
     if (checked.checklist && !checklist) checklist = checked.checklist;
     const now = progressMark(ctx, loop);
     idle = now === mark ? idle + 1 : 0;
+    if (!idle && !gaveUp) rests = 0;
     mark = now;
-    const stalled = !checked.met && idle >= MAX_IDLE_CHECKS - 1;
+    const stuck = !checked.met && (gaveUp || idle >= MAX_IDLE_CHECKS - 1);
+    const restMin = STALL_RESTS_MIN[Math.min(rests, STALL_RESTS_MIN.length - 1)]!;
     const record = await updateGoal(goal.sessionId, (current) => {
       current.checks.push({ at: Date.now(), met: checked.met, reason: checked.reason });
       current.checkCount += 1;
       if (checklist && !current.checklist) current.checklist = checklist;
       if (checked.met) current.status = 'met';
-      else if (stalled) {
-        current.status = 'stalled';
-        current.note = `The agent stopped making progress: ${MAX_IDLE_CHECKS} checks in a row with no work between them.`;
-      } else if (gaveUp) {
-        current.status = 'stalled';
-        current.note = `After ${GOAL_ROUNDS} rounds of fixes the independent check still finds something wrong. Send a message to go on.`;
-      }
+      current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
     });
     if (record) await ctx.emitRuntime('goal.updated', goalView(record));
     if (checked.met) return result;
-    if (stalled) return { ...result, success: false, summary: `The goal is not met, and I stopped making progress on it. Still missing: ${checked.reason}` };
-    if (gaveUp) return { ...result, success: false };
+    if (stuck) {
+      if (!rests) await input.tellStuck?.(ctx.runId, `The goal is not met, and the agent is not getting further. It goes on trying. Still missing: ${checked.reason}`.slice(0, 1_000)).catch(() => undefined);
+      rests += 1;
+      idle = 0;
+      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `Not getting further. Trying another way in ${restMin} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
+      await abortableSleep(restMin * (input.waitUnitMs ?? 60_000), signal ?? new AbortController().signal).catch(() => undefined);
+      if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+      // Its rounds were spent on one approach; the next one is checked afresh.
+      if (ctx.independent) ctx.independent.rounds = 0;
+    }
     // A new round waits while Pause all is on; a stop still ends it.
     await waitWhilePaused(signal).catch(() => undefined);
     options.budget = input.newBudget();
     result = await work(() => loop.continueWith(
-      sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`,
+      `${stuck ? 'What you have tried so far did not get further. Do not repeat it. Go back to the cause, say in a sentence what you now believe is wrong, and take a different way: read what you have not read, question an assumption, or do another part first.\n\n' : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
       ctx,
       options,
     ));

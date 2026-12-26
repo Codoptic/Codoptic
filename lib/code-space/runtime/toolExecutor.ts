@@ -1,3 +1,4 @@
+import { waitFor } from './tools/waitTool';
 import { neverAsks } from './fullAccess';
 import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
@@ -377,6 +378,8 @@ export class ToolExecutor implements ToolHost {
           return await jobOutput(this, call, ctx);
         case 'job_list':
           return await jobList(this, call, ctx);
+        case 'wait_for':
+          return await waitFor(call, ctx);
         case 'job_kill':
           return await jobKill(this, call, ctx);
         case 'run_command':

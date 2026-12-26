@@ -1,3 +1,4 @@
+import { longTimeout } from './longTimer';
 import { randomBytes } from 'node:crypto';
 import type { ToolImage } from '@/lib/agent/providers/types';
 import type { AgentSSEEvent, RunRefusal } from '@/lib/code-space/agent/types';
@@ -63,7 +64,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         }
       };
       try {
-        await new AgentRuntime().run(request, emit, AbortSignal.timeout(await runTimeMs(request)));
+        await new AgentRuntime().run(request, emit, longTimeout(await runTimeMs(request)));
       } catch (error) {
         settle({ ok: false, error: redactSecretText(error instanceof Error ? error.message : 'The run stopped with an error.').slice(0, MESSAGE_CHARS) });
       } finally {

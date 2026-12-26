@@ -1,3 +1,4 @@
+import { longTimeout } from '@/lib/code-space/runtime/longTimer';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { clampAutonomy, clampScaleProfile } from '@/lib/code-space/runtime/autonomyCeiling';
 import { NextRequest } from 'next/server';
@@ -157,7 +158,7 @@ export async function POST(req: NextRequest) {
           { ...runRequest, projectRoot: guarded.resolved },
           send,
           // A goal has its own time allowance, set by the person; the server's limit is for a run without one.
-          AbortSignal.timeout(await runTimeMs(runRequest)),
+          longTimeout(await runTimeMs(runRequest)),
         );
       } catch (error) {
         const message = toPublicError(error, 'The agent request failed.').message;

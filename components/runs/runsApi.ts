@@ -3,7 +3,7 @@ import { readCodeSpaceProjects } from '@/lib/code-space/persistence';
 import type { ProviderId } from '@/lib/agent/providers/types';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
-export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted';
+export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed' | 'stopped' | 'interrupted' | 'asleep';
 
 export interface Approval {
   id: string;

@@ -51,7 +51,8 @@ export interface SessionThread {
   turnMarks?: TurnMark[];
 }
 
-const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+/** Longer than the longest wait (wait_for), so a conversation that slept for months still knows what it was doing. */
+const MAX_AGE_MS = 100 * 24 * 60 * 60_000;
 const MAX_BYTES = 6 * 1024 * 1024;
 
 function threadDir(): string {

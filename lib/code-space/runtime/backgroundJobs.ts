@@ -31,8 +31,33 @@ export interface BackgroundJob {
 
 const jobs = processShared('backgroundJobs.jobs', () => new Map<string, BackgroundJob>());
 /** Fires with a job's id when its output grows or it finishes, so a reader can wait instead of polling. */
-const jobEvents = new EventEmitter();
-jobEvents.setMaxListeners(0);
+const jobEvents = processShared('backgroundJobs.events', () => new EventEmitter().setMaxListeners(0));
+
+/** What stops a running job. Shared with the jobs, so a wait that outlives its run can still end or hand over what it left. */
+export const jobControllers = processShared('backgroundJobs.controllers', () => new Map<string, { runId: string; controller: AbortController }>());
+
+/** Told when a job writes something or ends. */
+export function onJobEvent(jobId: string, listener: () => void): () => void {
+  jobEvents.on(jobId, listener);
+  return () => void jobEvents.off(jobId, listener);
+}
+
+/** A conversation goes on in a new run: the jobs it left running are that run's now. */
+export function adoptJobs(fromRunId: string, toRunId: string): void {
+  for (const job of jobs.values()) if (job.runId === fromRunId) job.runId = toRunId;
+  for (const entry of jobControllers.values()) if (entry.runId === fromRunId) entry.runId = toRunId;
+}
+
+/** Stops every background job a run started. Returns how many. */
+export function stopJobsOf(runId: string): number {
+  let stopped = 0;
+  for (const entry of jobControllers.values()) {
+    if (entry.runId !== runId || entry.controller.signal.aborted) continue;
+    entry.controller.abort();
+    stopped += 1;
+  }
+  return stopped;
+}
 
 /** Finished jobs are kept this long (and at most this many), so a long session does not hold every job's output forever. */
 const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;

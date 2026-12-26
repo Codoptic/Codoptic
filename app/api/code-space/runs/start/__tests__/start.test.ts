@@ -60,7 +60,7 @@ describe('POST /api/code-space/runs/start', () => {
 
   it('accepts a goal only in code mode and bounds its hours', async () => {
     expect((await post({ ...valid(), mode: 'plan', goal: { condition: 'tests pass' } })).status).toBe(400);
-    expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 500 } })).status).toBe(400);
+    expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 5000 } })).status).toBe(400);
     expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 2 } })).status).toBe(201);
     expect(started).toHaveBeenLastCalledWith(expect.objectContaining({ goal: { condition: 'tests pass', maxHours: 2 } }));
   });

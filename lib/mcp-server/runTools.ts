@@ -48,7 +48,7 @@ export function registerRunTools(server: McpServer, client: CodopticClient, root
         goal: z
           .object({
             condition: z.string().trim().min(1).max(8000).describe('The condition the run works until it holds.'),
-            maxHours: z.number().min(0.05).max(168).optional().describe('At most this many hours of working time.'),
+            maxHours: z.number().min(0.05).max(2160).optional().describe('At most this many hours of working time.'),
           })
           .optional(),
       },

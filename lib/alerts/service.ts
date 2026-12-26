@@ -28,6 +28,8 @@ export interface Alert {
   run: RunIndexRecord;
   /** The request waiting for a yes or no. */
   call?: ParkedToolCall;
+  /** Stuck on the work itself, not on a model that does not answer. */
+  noProgress?: boolean;
 }
 
 export interface AlertNotice {
@@ -214,7 +216,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   if (asked) return { message: questionMessage(base, asked), target: { kind: 'question', runId: run.runId, sessionId: run.sessionId, questionId: asked.question.id, waiting: true } };
   if (event === 'stuck') {
     return {
-      message: { ...base, headline: 'The model is not answering', body: run.note, choices: [{ label: 'Stop', say: 'STOP', tone: 'stop' }], ownWords: 'Codoptic keeps trying. Stop ends the run. Other gives the agent your words as an instruction.', urgent: false },
+      message: { ...base, headline: alert.noProgress ? 'It is not getting further' : 'The model is not answering', body: run.note, choices: [{ label: 'Stop', say: 'STOP', tone: 'stop' }], ownWords: 'Codoptic keeps trying. Stop ends the run. Other gives the agent your words as an instruction.', urgent: false },
       target: live ? { kind: 'run', runId: run.runId } : null,
     };
   }
@@ -257,6 +259,14 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
 }
 
 const minutes = (ms: number) => (ms < 90_000 ? 'about a minute' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3_600_000).toFixed(1)} hours`);
+
+/** Said once when work goes on without getting further. It is not stopped: the person asked for that. */
+export async function alertNoProgress(runId: string, note: string): Promise<void> {
+  const run = await readRunRecord(runId, (id) => getRunAbortSignal(id)?.aborted === false);
+  if (!run) return;
+  const alert: Alert = { event: 'stuck', run: { ...run, note }, noProgress: true };
+  await Promise.all([sendToMac(alert, await readAlertSettings()), import('@/lib/remote/push').then(({ pushAlert }) => pushAlert(alert)), sendAway(alert)]);
+}
 
 /**
  * Tells the person a schedule has failed several runs in a row. It goes through the same channels and settings as the other

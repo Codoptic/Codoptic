@@ -34,7 +34,7 @@ export interface RunModelProblem {
 
 export interface RunGoal {
   condition: string;
-  status: 'active' | 'waiting' | 'met' | 'stopped' | 'out_of_time' | 'stalled' | 'failed';
+  status: 'active' | 'waiting' | 'asleep' | 'met' | 'stopped' | 'out_of_time' | 'stalled' | 'failed';
   note?: string;
   maxMs: number;
   usedMs: number;
@@ -210,6 +210,7 @@ export function formatTokens(tokens: number): string {
 export const GOAL_STATUS_TEXT: Record<RunGoal['status'], string> = {
   active: 'Working towards the goal',
   waiting: 'Waiting for you',
+  asleep: 'Asleep, wakes by itself',
   met: 'Goal met',
   stopped: 'Stopped by you',
   out_of_time: 'Time ran out before the goal was met',

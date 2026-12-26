@@ -98,13 +98,6 @@ describe('a run with a goal', () => {
     expect(goal.runStartedAt).toBeUndefined();
   }, 20_000);
 
-  it('gives up when checks come back with no work done between them', async () => {
-    script([done(), done(), done(), done()], [verdict(false, 'no'), verdict(false, 'no'), verdict(false, 'still no'), verdict(false, 'no')]);
-    const events: AgentSSEEvent[] = [];
-    await new AgentRuntime().run(request('Do it', { goal: { condition: 'it is done' } }), (event) => void events.push(event));
-    expect(await loadGoal('s-goal')).toMatchObject({ status: 'stalled', checkCount: 3 });
-  }, 20_000);
-
   it('is picked up again by the next message after an error ended its run (goal-long2)', async () => {
     mocked.mockRejectedValue(Object.assign(new Error('400 messages: Too big'), { status: 400 }));
     await new AgentRuntime().run(request('build it', { goal: { condition: 'a.txt exists' } }), () => undefined).catch(() => undefined);
@@ -275,7 +268,23 @@ describe('waiting out a provider outage', () => {
     expect(fixed.continueWith).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(fixed.continueWith.mock.calls[0])).toContain('It says seven sharps.');
     expect(fixed.goal).toMatchObject({ status: 'met', checks: [{ met: false }, { met: true }] });
-    expect((await drive((round) => state(round, true))).goal).toMatchObject({ status: 'stalled' });
+  });
+
+  // 26 Dec 2026, the person: a goal ends when it is met, and nothing else gives it up.
+  it('rests and asks for another way when it gets no further, tells the person once, and goes on', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { createGoal } = await import('../goalStore');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    let checks = 0;
+    const said: string[] = [];
+    const tellStuck = vi.fn(async () => undefined);
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    await driveToGoal({ goal, loop: { run: async () => ok, continueWith: async (text: string) => (said.push(text), ok), exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: (checks += 1) > 6, reason: 'not yet' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 0.01 });
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', checkCount: 7 });
+    expect(said.filter((text) => /take a different way/.test(text)).length).toBeGreaterThanOrEqual(2);
+    expect(said[0]).not.toMatch(/take a different way/);
+    expect(tellStuck).toHaveBeenCalledTimes(1);
   });
 
   // 26 Dec 2026: a goal stopped after two hours because one check came back unusable.
@@ -300,7 +309,7 @@ describe('waiting out a provider outage', () => {
 describe('goal requests and evidence', () => {
   it('reads the condition from the field or the command, in Code mode only, within the time limit', () => {
     const messages = [{ role: 'user' as const, content: '/goal  all tests pass' }];
-    expect(goalFromRequest({ messages, mode: 'code' })).toEqual({ condition: 'all tests pass', maxMs: 24 * 3_600_000 });
+    expect(goalFromRequest({ messages, mode: 'code' })).toEqual({ condition: 'all tests pass', maxMs: 90 * 24 * 3_600_000 });
     expect(goalFromRequest({ messages, mode: 'plan' })).toBeNull();
     expect(goalFromRequest({ messages: [{ role: 'user', content: 'the /goal is x' }], mode: 'code' })).toBeNull();
     expect(goalFromRequest({ messages: [{ role: 'user', content: '/goalkeeper x' }], mode: 'code' })).toBeNull();

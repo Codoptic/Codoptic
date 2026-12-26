@@ -35,6 +35,9 @@ export async function register(): Promise<void> {
   // Goals the previous process was working on go on by themselves.
   const { resumeGoals } = await import('@/lib/code-space/runtime/goalResume');
   await resumeGoals(startedBefore).catch((error: unknown) => console.error('[goal] resume failed', error));
+  // Conversations that wait for a time or an event: a wait that fell due meanwhile wakes at once.
+  const { startWakes } = await import('@/lib/code-space/runtime/wakes/dispatcher');
+  await startWakes().catch((error: unknown) => console.error('[wake] waits were not restored', error));
   // Scheduled runs: what fell due while the server was off is caught up or marked missed, then one timer sleeps to the next due time.
   const { startScheduler } = await import('@/lib/code-space/runtime/schedules/scheduler');
   await startScheduler().catch((error: unknown) => console.error('[schedule] start failed', error));

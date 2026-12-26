@@ -1,3 +1,4 @@
+import { longTimeout } from './longTimer';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
@@ -110,7 +111,7 @@ async function runGoalAgain(goal: GoalRecord, unanswered: ParkedToolCall[] = [])
     await new AgentRuntime().run(
       { ...goal.request, goal: undefined, apiKey: '', messages: [...goal.request.messages, { role: 'user', content: message }] },
       emit,
-      AbortSignal.timeout(Math.max(1_000, goalTimeLeft(goal))),
+      longTimeout(Math.max(1_000, goalTimeLeft(goal))),
       { resumeGoal: true, resumedFrom: goal.runId },
     );
   } finally {

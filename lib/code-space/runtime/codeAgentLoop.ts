@@ -1,3 +1,4 @@
+import { isFallingAsleep } from './tools/waitTool';
 import { withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
@@ -67,7 +68,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish';
+  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
 }
 
 /** Turns the agent keeps its tools for after "stop after this step": enough to finish an edit and check it. */
@@ -102,7 +103,7 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
   return findOpenProof({ root: ctx.root, task, ledger: ctx.ledger, files }).catch(() => []);
 }
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
-const NOT_IN_SCRIPTS = new Set(['run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
+const NOT_IN_SCRIPTS = new Set(['wait_for', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 /** Helpers started together from one turn. Each has its own context; writers of the same file still wait for each other. */
 const MAX_PARALLEL_HELPERS = 20;
@@ -110,6 +111,7 @@ const MAX_PARALLEL_HELPERS = 20;
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
   ask_clarifying_questions: 'awaiting_user',
   write_plan_artifact: 'plan_ready',
+  wait_for: 'asleep',
 };
 
 export interface CodeAgentLoopOptions {
@@ -1699,7 +1701,8 @@ export class CodeAgentLoop {
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
         const pauseReason = PAUSE_TOOLS[call.name];
-        if (pauseReason && !result.isError) {
+        // A short wait is spent inside the call, and the run goes on.
+        if (pauseReason && !result.isError && (call.name !== 'wait_for' || isFallingAsleep(ctx.runId))) {
           paused = { completed: false, success: true, summary: result.content, stopReason: pauseReason };
         }
       }

@@ -21,7 +21,7 @@ export type ScheduleResult = (typeof RUN_RESULTS)[number];
 export const MAX_NAME = 120;
 export const MAX_PROMPT = 100_000;
 
-const GoalSchema = z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(168).optional() }).strict();
+const GoalSchema = z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(2160).optional() }).strict();
 
 /** The fields without their defaults. An edit uses these: a default filled in for a field that was not sent is a change nobody asked for. */
 const Fields = {

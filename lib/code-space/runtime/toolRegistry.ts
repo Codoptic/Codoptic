@@ -441,6 +441,16 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'wait_for',
+      description: 'Wait for a time, a background job, a file or another run. A long wait ends the turn, and the conversation wakes by itself.',
+      inputSchema: objectSchema({ reason: { type: 'string' }, minutes: { type: 'number' }, at: { type: 'string' }, jobId: { type: 'string' }, pattern: { type: 'string' }, path: { type: 'string' }, runId: { type: 'string' } }, ['reason']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      timeoutMs: 300_000,
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'job_kill',
       description: 'Stop a background job started with run_command background:true.',
       inputSchema: objectSchema({ jobId: { type: 'string' } }, ['jobId']),

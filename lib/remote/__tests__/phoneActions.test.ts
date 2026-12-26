@@ -59,7 +59,7 @@ describe('schedules and pausing from the phone', () => {
     expect(ActSchema.safeParse({ do: 'schedule', requestId, id: 's', on: 'yes' }).success).toBe(false);
     const start = { requestId, project: 'p', prompt: 'x', mode: 'code', goal: true };
     expect(StartSchema.safeParse({ ...start, hours: 72 }).success).toBe(true);
-    expect(StartSchema.safeParse({ ...start, hours: 500 }).success).toBe(false);
+    expect(StartSchema.safeParse({ ...start, hours: 5000 }).success).toBe(false);
     expect(StartSchema.safeParse({ ...start, images: [{ mediaType: 'text/html', data: 'aGk=' }] }).success).toBe(false);
   });
 });

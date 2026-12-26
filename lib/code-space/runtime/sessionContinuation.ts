@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
-import { formatClarificationAnswers } from '@/lib/code-space/clarificationAnswers';
+import { formatClarificationAnswers, WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { buildPlanImplementationPrompt } from '@/lib/code-space/planBuild';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { writeFileAtomic } from './atomicWrite';
@@ -51,7 +51,7 @@ const ContinuationSchema = z.object({
   savedAt: z.number(),
 });
 
-const KEPT_MS = 30 * 24 * 60 * 60_000;
+const KEPT_MS = 100 * 24 * 60 * 60_000;
 const folder = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_continue');
 const fileFor = (sessionId: string) => path.join(folder(), `${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}.json`);
 
@@ -91,6 +91,11 @@ export async function clearContinuation(sessionId: string): Promise<void> {
 export async function readContinuation(sessionId: string, runId: string): Promise<Continuation | null> {
   const record = await readFile(fileFor(sessionId));
   return record?.runId === runId ? record : null;
+}
+
+/** The newest run of the session that can be gone on from, or null when one is working now or nothing was kept. */
+export async function latestContinuation(sessionId: string): Promise<string | null> {
+  return (await readFile(fileFor(sessionId)))?.runId ?? null;
 }
 
 /** The first question without an answer, with its place among them. */
@@ -156,7 +161,7 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
   }
 }
 
-export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun, images?: ToolImage[]): Promise<ContinueResult> {
+export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun, images?: ToolImage[], woken?: { notice: string; count: number; quiet: number }): Promise<ContinueResult> {
   const file = fileFor(sessionId);
   const record = await withFileLock(file, async () => {
     const found = await readFile(file);
@@ -181,18 +186,20 @@ export async function continueSession(sessionId: string, runId: string, say?: st
   const build = typeof say === 'object' && record.planPath ? record.planPath : null;
   const shown = build ? `Build from the approved plan at ${build}.` : typeof say === 'string' ? say : formatClarificationAnswers(record.questions, record.answers);
   const content = build ? buildPlanImplementationPrompt(build) : shown;
+  // Earlier wake-ups are in the saved thread already; kept here too, a month of them would be sent again each time.
+  const earlier = woken ? record.request.messages.filter((message) => !message.content.startsWith(WAKE_HEADING)) : record.request.messages;
   let started: string | null = null;
   let refused: string | null = null;
   return new Promise<ContinueResult>((resolve) => {
     const emit = (event: AgentSSEEvent) => {
       if (!started && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
         started = event.event.runId;
-        void noteAwayRun({ sessionId, fromRunId: runId, runId: started, text: shown, startedAt: Date.now() }).catch(() => undefined);
+        void noteAwayRun({ sessionId, fromRunId: runId, runId: started, text: woken?.notice ?? shown, startedAt: Date.now(), ...(woken ? { restarted: true } : {}) }).catch(() => undefined);
         trackRun(started, { projectName: record.request.projectName, headless: false });
         resolve({ ok: true, runId: started });
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
-    void start({ ...record.request, ...(build ? { mode: 'code' as const } : {}), apiKey: '', messages: [...record.request.messages, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    void start({ ...record.request, ...(build ? { mode: 'code' as const } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

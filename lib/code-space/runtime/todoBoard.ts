@@ -12,7 +12,7 @@ export interface LiveTodo {
 }
 
 /** A carried-over list older than this belongs to a different piece of work and is ignored. */
-const CARRY_OVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const CARRY_OVER_MAX_AGE_MS = 100 * 24 * 60 * 60 * 1000;
 
 export class TodoBoard {
   private readonly items = new Map<string, LiveTodo>();

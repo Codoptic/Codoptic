@@ -74,8 +74,8 @@ export function missionLimitsFromEnv(env: Record<string, string | undefined> = p
     return Number.isFinite(value) && value >= 0 ? value : fallback;
   };
   const spend = read('CODE_SPACE_MAX_MISSION_USD', 40);
-  // As long as the longest goal; a goal's own time limit is the tighter bound.
-  const wall = read('CODE_SPACE_MAX_MISSION_MS', 7 * 24 * 60 * 60 * 1000);
+  // None unless one is set: work goes on until it is done.
+  const wall = read('CODE_SPACE_MAX_MISSION_MS', 0);
   // Tokens bound a mission on a gateway or self-hosted model, where the dollars are $0 and the spend limit never trips.
   // A free model has no token limit unless one is set.
   const tokens = read('CODE_SPACE_MAX_MISSION_TOKENS', free ? 0 : 60_000_000);
