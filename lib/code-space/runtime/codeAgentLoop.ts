@@ -1,3 +1,4 @@
+import { withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
@@ -907,6 +908,8 @@ export class CodeAgentLoop {
       // whole module, dropped twice). The mark says what it is, so it goes where it was meant to go.
       if (!ctx.longWrite && ctx.stoppedWrite && !turn.toolCalls.length && turn.text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) ctx.longWrite = ctx.stoppedWrite;
       if (ctx.longWrite || turn.toolCalls.length) ctx.stoppedWrite = undefined;
+      // Repeating itself where a file was expected: there is no file, so the tools come back.
+      if (this.repeating) ctx.longWrite = undefined;
       const longWriteTurn = Boolean(ctx.longWrite);
       if (longWriteTurn) await this.absorbLongWrite(turn, ctx);
       // The turn's text was already streamed to the chat in streamTurn.
@@ -987,7 +990,7 @@ export class CodeAgentLoop {
       }
       if (this.talkedTooLong) {
         this.longTalks += 1;
-        this.messages.push({ role: 'user', harness: 'note', content: `Your reply was stopped at ${LONG_TALK_CHARS.toLocaleString('en-AU')} characters because it had not called a tool. What you worked out is kept above. Do not go over it again: act on it now with your next tool call, and check it by running it rather than by reasoning.` });
+        this.messages.push({ role: 'user', harness: 'note', content: this.repeating ? 'Your reply was stopped because it repeated the same lines without calling a tool. Do what they say now, with a tool call.' : `Your reply was stopped at ${LONG_TALK_CHARS.toLocaleString('en-AU')} characters because it had not called a tool. What you worked out is kept above. Do not go over it again: act on it now with your next tool call, and check it by running it rather than by reasoning.` });
         continue;
       }
       if (!turn.toolCalls.length) {
@@ -1247,6 +1250,10 @@ export class CodeAgentLoop {
 
   /** The last reply was stopped for talking past LONG_TALK_CHARS, and how many were in a row. */
   private talkedTooLong = false;
+  /** That reply was stopped because its end only repeated the same lines. */
+  private repeating = false;
+  /** The next reply must be a tool call: the last one was stopped for not making one. */
+  private mustAct = false;
   private longTalks = 0;
 
   /** Thinking was switched off mid-run: unlike a writer's, these turns keep their full reply budget. */
@@ -1277,10 +1284,15 @@ export class CodeAgentLoop {
     const enough = new AbortController();
     let acting = false;
     this.talkedTooLong = false;
+    this.repeating = false;
+    // Asked for in words, the next reply could talk again. A run that may answer in words is never forced.
+    const mustAct = this.mustAct && tools.length > 0;
+    this.mustAct = false;
+    let checkedAt = 0;
     try {
       for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
             signal: signal ? AbortSignal.any([signal, enough.signal]) : enough.signal,
-            toolChoice: 'auto',
+            toolChoice: mustAct ? 'required' : 'auto',
             // One key for the whole session: its requests share a prefix, which a provider's prompt cache can reuse.
             promptCacheKey: ctx.sessionId,
             maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
@@ -1333,6 +1345,17 @@ export class CodeAgentLoop {
           }
           // A file written out as plain text is work, not talk, whether or not create_files asked for it first.
           if (!acting && streamedText.length > talkLimit && !streamedText.includes(LONG_WRITE_START)) enough.abort();
+          // A named file may hold the same line many times. Anything else that only repeats itself is stuck, however often it was stopped before.
+          else if (!acting && !ctx.longWrite?.path && (tools.length || ctx.longWrite) && streamedText.length - checkedAt >= 400) {
+            checkedAt = streamedText.length;
+            const kept = withoutRepeats(streamedText);
+            if (kept !== undefined) {
+              this.repeating = true;
+              streamedText = kept;
+              enough.abort();
+              break;
+            }
+          }
         } else if (event.type === 'reasoning_delta') {
           firstOutputAt ??= Date.now();
           reasoningChars += event.delta.length;
@@ -1358,7 +1381,11 @@ export class CodeAgentLoop {
     } catch (err) {
       if (!enough.signal.aborted || signal?.aborted) throw err;
       this.talkedTooLong = true;
+    }
+    if (this.repeating) this.talkedTooLong = true;
+    if (this.talkedTooLong) {
       finalTurn = { text: streamedText, toolCalls: [], stopReason: 'end_turn' };
+      this.mustAct = Boolean(opts.requireCompletionCall);
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
     this.lastAttemptMs = Date.now() - attemptStartedAt;

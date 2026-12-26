@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
+import { withoutRepeats } from '../repeatedReply';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -13,9 +14,11 @@ import { TerminalRunner } from '../terminalRunner';
 
 const script: Array<(signal: AbortSignal) => AsyncIterable<ChatWithToolsStreamEvent>> = [];
 const seen: ChatMessage[][] = [];
+const choices: Array<string | undefined> = [];
 vi.mock('@/lib/agent/providers', () => ({
   chatTurnWithTools: vi.fn(),
-  chatTurnWithToolsStream: (_session: unknown, messages: ChatMessage[], _tools: unknown, options: { signal: AbortSignal }) => {
+  chatTurnWithToolsStream: (_session: unknown, messages: ChatMessage[], _tools: unknown, options: { signal: AbortSignal; toolChoice?: string }) => {
+    choices.push(options.toolChoice);
     seen.push(messages.map((message) => ({ ...message })));
     return script.shift()!(options.signal);
   },
@@ -26,6 +29,7 @@ beforeEach(async () => {
   tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-talk-'));
   script.length = 0;
   seen.length = 0;
+  choices.length = 0;
 });
 afterEach(() => rm(tmpDir, { recursive: true, force: true }));
 
@@ -91,4 +95,33 @@ it('never stops a file written out as plain text', async () => {
   });
   await run();
   expect(sent).toBe(20_000);
+});
+
+const stuck = (end?: ChatWithToolsStreamEvent) => async function* (): AsyncIterable<ChatWithToolsStreamEvent> {
+  yield { type: 'text_delta', delta: 'Typecheck passes.\n\n' };
+  for (sent = 0; sent < 5_000; sent += 1) yield { type: 'text_delta', delta: 'Let me run lint:\n\n\n' };
+  yield end ?? done;
+};
+
+it('stops a reply that only repeats itself every time, keeps one copy, and requires a tool call next (re-bench proof-dls-2)', async () => {
+  script.push(stuck(), stuck(), stuck(), stuck(), talk(0));
+  await run();
+  expect(sent).toBe(0);
+  expect(seen).toHaveLength(5);
+  expect(seen[4]!.at(-2)!.content).toBe('Typecheck passes.\n\nLet me run lint:');
+  expect(seen[4]!.at(-1)!.content).toMatch(/repeated the same lines/);
+  expect(choices).toEqual(['auto', 'required', 'required', 'required', 'required']);
+});
+
+it('gives the tools back when a reply repeats itself where a file was expected', async () => {
+  script.push(async function* () { yield final({ text: 'cut', stopReason: 'max_tokens' }); }, stuck(), talk(0));
+  await run();
+  expect(seen[2]!.at(-1)!.content).toMatch(/repeated the same lines/);
+  expect(choices[2]).toBe('required');
+});
+
+it('knows a repeat from a list, a table or a file', () => {
+  expect(withoutRepeats(Array.from({ length: 60 }, (_, i) => `- item ${i}\n`).join(''))).toBeUndefined();
+  expect(withoutRepeats('}\n'.repeat(20))).toBeUndefined();
+  expect(withoutRepeats('intro\n' + 'a\nb\n'.repeat(30))).toBe('intro\na\nb');
 });
