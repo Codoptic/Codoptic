@@ -178,7 +178,7 @@ function Runs({ home, live, onSaid, onRun }: { home: HomeView | null; live: bool
   const { today } = home;
   return (
     <div className="space-y-5">
-      {today.runs > 0 && <p className="text-sm leading-5 text-ink-300"><span className="font-medium text-ink-200">Today:</span> {today.runs} {today.runs === 1 ? 'run' : 'runs'}, {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens, about {money(today.usd)}.</p>}
+      {today.runs > 0 && <p className="text-sm leading-5 text-ink-300"><span className="font-medium text-ink-200">Today:</span> {today.runs} {today.runs === 1 ? 'run' : 'runs'}, {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens{today.usd > 0 ? `, about ${money(today.usd)} (estimate)` : ''}.</p>}
       {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={onSaid} />}
       <Schedules live={live} onSaid={onSaid} onRun={onRun} />
       {home.runs.length ? <RunRows runs={home.runs} onRun={onRun} /> : <p className="text-base text-ink-300">No runs yet. Start one with New run.</p>}

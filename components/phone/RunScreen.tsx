@@ -195,18 +195,14 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
 }
 
 /** What this run has cost so far: time, turns and tokens, with the cost as an estimate. */
+/** One line: time, turns and tokens. The cost is shown only when it is not zero, and always as an estimate. */
+export function usageText(run: Pick<RunView, 'startedAt' | 'endedAt' | 'turns' | 'tokens' | 'usd'>, now: number): string {
+  const cost = run.usd && run.usd > 0 ? `, about ${money(run.usd)} (estimate)` : '';
+  return `Usage: ${lasted((run.endedAt ?? now) - run.startedAt)}, ${run.turns} ${run.turns === 1 ? 'turn' : 'turns'}, ${tokens(run.tokens)} tokens${cost}`;
+}
+
 function Usage({ run, now }: { run: RunView; now: number }) {
-  return (
-    <details className="pl-3 pr-1 text-sm text-ink-300">
-      <summary className="flex min-h-11 cursor-pointer items-center text-ink-300">Usage: {lasted((run.endedAt ?? now) - run.startedAt)}, {run.turns} {run.turns === 1 ? 'turn' : 'turns'}, {tokens(run.tokens)} tokens</summary>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pb-2 pl-1">
-        <dt className="text-ink-400">Time</dt><dd>{lasted((run.endedAt ?? now) - run.startedAt)}</dd>
-        <dt className="text-ink-400">Turns</dt><dd>{run.turns}</dd>
-        <dt className="text-ink-400">Tokens</dt><dd>{run.tokens.toLocaleString('en-AU')}</dd>
-        <dt className="text-ink-400">Cost</dt><dd>{run.usd === undefined ? 'not known for this provider' : `about ${money(run.usd)}, estimated from list prices`}</dd>
-      </dl>
-    </details>
-  );
+  return <p className="px-3 pb-1 text-sm leading-5 text-ink-300">{usageText(run, now)}</p>;
 }
 
 /** Spoken words go after what is already written. */
