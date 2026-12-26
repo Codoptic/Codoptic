@@ -846,7 +846,8 @@ export class CodeAgentLoop {
             // kind names the outage from the error's fields, so the bench never reads it from the prose reason.
             await ctx.emitRuntime('turn.retried', { attempt: this.transientTurnRetries, waitMs, reason, kind: providerFailureKind(err) });
             try {
-              await abortableSleep(waitMs, turnSignal);
+              // Up to a fifth longer, at random: writers refused together would otherwise all ask again together.
+              await abortableSleep(waitMs * (1 + Math.random() / 5), turnSignal);
             } catch {
               if (preempt.signal.aborted && !opts.signal?.aborted) {
                 preempted = true;

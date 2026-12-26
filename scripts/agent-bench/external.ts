@@ -16,7 +16,7 @@ type Agent = 'claude' | 'codex' | 'opencode';
 const AGENTS: Agent[] = ['claude', 'codex', 'opencode'];
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const LIMIT_MS = 45 * 60_000;
-const TEST_COMMANDS = ['node *', 'npm test*', 'npm run test*', 'npx vitest*'];
+export const TEST_COMMANDS = ['node *', 'npm test*', 'npm run test*', 'npx vitest*'];
 
 /** The shell's environment without any credential: each tool signs in its own way, and tests need none. */
 function cleanEnv(): Record<string, string> {
@@ -128,4 +128,5 @@ async function main(): Promise<void> {
   console.log(JSON.stringify(result));
 }
 
-void main();
+// Only when run by name: the probes import the command list from here.
+if (process.argv[1] && path.resolve(process.argv[1]).endsWith('agent-bench/external.ts')) void main();

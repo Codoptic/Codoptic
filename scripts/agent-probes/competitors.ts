@@ -13,6 +13,7 @@
  *    `acceptEdits` and an allowed-tools list, Codex with its `workspace-write` sandbox. Probes about approvals must not be
  *    compared across products on approval counts.
  */
+import { TEST_COMMANDS } from '../agent-bench/external';
 import { spawn } from 'node:child_process';
 import type { Frame } from './trace';
 
@@ -142,18 +143,22 @@ export function competitorArgs(product: Product, prompt: string): { command: str
       command: 'claude',
       args: [
         '-p', prompt,
+        '--model', 'claude-haiku-5-5',
         '--output-format', 'stream-json',
         '--verbose',
         '--permission-mode', 'acceptEdits',
         // User-level settings are excluded, so global plugins and hooks do not change the reference run (spec 2.4, item 4).
         '--setting-sources', 'project,local',
-        '--allowedTools', 'Bash,Read,Edit,Write,Glob,Grep',
+        '--strict-mcp-config',
+        // The user's rule for these runs: edit files, and run node and npm commands only.
+        '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...TEST_COMMANDS.map((command) => `Bash(${command.replace(/ ?\*$/, ':*')})`),
+        '--disallowedTools', 'WebFetch', 'WebSearch',
       ],
     };
   }
   return {
     command: '/Users/liamle/.local/bin/codex',
-    args: ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'workspace-write', '--ignore-user-config', prompt],
+    args: ['exec', '-m', 'gpt-6-luna', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'workspace-write', '--ignore-user-config', prompt],
   };
 }
 

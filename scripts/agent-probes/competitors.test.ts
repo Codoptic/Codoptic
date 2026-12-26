@@ -67,6 +67,7 @@ describe('competitorArgs', () => {
     const claude = competitorArgs('claude', 'hi');
     expect(claude.args).toContain('acceptEdits');
     expect(claude.args).not.toContain('bypassPermissions');
+    expect(claude.args.filter((arg) => arg.startsWith('Bash')).every((arg) => /^Bash\((?:node|npm|npx|pnpm)\b/.test(arg))).toBe(true);
     expect(claude.args).not.toContain('--dangerously-skip-permissions');
     const codex = competitorArgs('codex', 'hi');
     expect(codex.args).toContain('workspace-write');
