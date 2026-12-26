@@ -325,19 +325,39 @@ describe('waiting out a provider outage', () => {
     expect(tellStuck).toHaveBeenCalledTimes(1);
   });
 
+  it('does not ask the judge when the agent says itself that it has not finished', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const goal = { ...(await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') })), checklist: ['x'] };
+    const done = (success: boolean, summary: string) => ({ completed: true, success, summary, stopReason: 'completed' as const });
+    const judge = vi.fn(async () => ({ met: true, reason: 'ok' }));
+    const continueWith = vi.fn(async (_text: string) => done(true, 'Fixed.'));
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    await driveToGoal({ goal, loop: { run: async () => done(false, 'The ties are still wrong.'), continueWith, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge, independent: (async () => null) as never, waitUnitMs: 1 });
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(continueWith.mock.calls[0]![0]).toContain('The ties are still wrong.');
+  });
+
   // 26 Dec 2026: a goal stopped after two hours because one check came back unusable.
-  it('asks again when a check is unusable, and never takes one as met', async () => {
+  it('goes on with the work when a check stays unusable, and never takes one as met', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
     const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
     const junk = turn({ text: '{"met": "yes"} Looks good to me!', stopReason: 'end_turn' });
     const drive = async () => {
       const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
       const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-      await driveToGoal({ goal, loop: { run: async () => ok, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 1 });
-      return loadGoal('s-goal');
+      const said: string[] = [];
+      const continueWith = async (text: string) => {
+        said.push(text);
+        mocked.mockReset().mockResolvedValue(verdict(true, 'holds'));
+        return ok;
+      };
+      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, independent: (async () => null) as never, waitUnitMs: 1 });
+      return { ...(await loadGoal('s-goal')), said };
     };
     mocked.mockReset().mockResolvedValue(junk);
-    expect(await drive()).toMatchObject({ status: 'waiting', checkCount: 0 });
+    const went = await drive();
+    expect(went).toMatchObject({ status: 'met', checks: [{ met: false }, { met: true }] });
+    expect(went.said[0]).toMatch(/gave no usable answer/);
     mocked.mockReset().mockResolvedValueOnce(junk).mockResolvedValueOnce(junk).mockResolvedValueOnce(junk).mockResolvedValueOnce(junk).mockResolvedValue(verdict(true, 'holds'));
     expect(await drive()).toMatchObject({ status: 'met' });
   });

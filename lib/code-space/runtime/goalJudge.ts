@@ -98,10 +98,25 @@ function readItems(input: Record<string, unknown> | null): string[] | null {
   return items.length > MAX_ITEMS ? [...items.slice(0, MAX_ITEMS - 1), `Also: ${items.slice(MAX_ITEMS - 1).join('; ')}`] : items;
 }
 
+/**
+ * The item numbers, however they were written: [2, 77], ["R2", "R77"] or the text "[R2, R77]". The items are shown to the judge as
+ * R1, R2..., so it often answers in kind, and throwing those answers away left a goal waiting 20 minutes (26 Dec 2026). Null when it
+ * cannot be told which are meant: only an answer that plainly says "none" counts as none.
+ */
+function readUnmet(value: unknown, count: number): number[] | null {
+  if (value === undefined || value === null) return null;
+  const parts = Array.isArray(value) ? value : [value];
+  if (!parts.length) return [];
+  const text = parts.map(String).join(', ').trim();
+  if (/^(\[\s*\]|none)$/i.test(text)) return [];
+  const numbers = Array.from(text.matchAll(/\d+/g), (match) => Number(match[0])).filter((number) => number >= 1 && number <= count);
+  return numbers.length ? Array.from(new Set(numbers)) : null;
+}
+
 function readVerdict(input: Record<string, unknown> | null, items: string[]): GoalVerdict | null {
-  if (!input || !Array.isArray(input.unmet) || typeof input.reason !== 'string' || !input.reason.trim()) return null;
-  const unmet = input.unmet.map(Number);
-  if (!unmet.every(Number.isInteger)) return null;
+  if (!input || typeof input.reason !== 'string' || !input.reason.trim()) return null;
+  const unmet = readUnmet(input.unmet, items.length);
+  if (!unmet) return null;
   const reason = input.reason.trim().slice(0, 1_500);
   if (!unmet.length) return { met: true, reason };
   // Named, so the agent is told what is left and not only that something is.

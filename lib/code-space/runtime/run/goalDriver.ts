@@ -37,7 +37,7 @@ const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15];
 const LONG_OUTAGE_MIN = 360;
 const LONG_OUTAGE_WAIT_MIN = 60;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
-const UNUSABLE_WAITS_MIN = [1, 5, 15, 30];
+const UNUSABLE_WAITS_MIN = [1, 5];
 
 /**
  * Runs the loop, and waits out a provider that cannot answer (rate limits on every key, a gateway that is down): the
@@ -142,7 +142,11 @@ export async function driveToGoal(input: {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
       const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist }, signal);
-      verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs, tellLong);
+      // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
+      // it takes the condition apart into the checklist.
+      verdict = result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
+        ? { met: false, reason: `You said it is not finished: ${result.summary.trim()}`.slice(0, 2_000) }
+        : await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs, tellLong);
       for (const minutes of UNUSABLE_WAITS_MIN) {
         if (verdict || signal?.aborted) break;
         const waitMs = minutes * (input.waitUnitMs ?? 60_000);
@@ -156,8 +160,8 @@ export async function driveToGoal(input: {
     }
     if (signal?.aborted) return { ...result, stopReason: 'aborted' };
     if (!verdict) {
-      await settle(goal.sessionId, 'waiting', 'The goal could not be checked: no model gave a usable answer. Send a message to try again.', ctx.emitRuntime, ctx.runId);
-      return result;
+      // The work goes on: showing the proof afresh also gives the next check something shorter to read.
+      verdict = { met: false, reason: 'The check gave no usable answer, so nothing is confirmed yet. Run what proves each part of the condition again, one command for each, and fix what fails.' };
     }
     let checked = verdict;
     let sendBack: string | undefined;

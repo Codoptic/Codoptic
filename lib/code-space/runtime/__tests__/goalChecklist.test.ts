@@ -35,4 +35,21 @@ describe('goal judge checklist', () => {
     const content = String((mocked.mock.calls[0]?.[1] as ChatMessage[])[1]?.content);
     expect(content).toMatch(/R1\. The parser handles empty input\nR2\. The suite is green/);
   });
+
+  // 26 Dec 2026: "[R2, R77]" was thrown away for its shape, and the goal waited 20 minutes over a clear answer.
+  it.each([
+    ['[R1, R2]', false],
+    [['R2'], false],
+    ['2', false],
+    ['[]', true],
+    ['None', true],
+  ])('reads the item numbers written as %j', async (unmet, met) => {
+    mocked.mockReset().mockResolvedValue(call('goal_verdict', { unmet, reason: 'Seen.' }));
+    expect(await judgeGoal(session, { ...input, checklist: ['a', 'b'] })).toMatchObject({ met });
+  });
+
+  it.each([['all of them'], [''], ['R9'], [undefined]])('takes %j as no answer, never as met', async (unmet) => {
+    mocked.mockReset().mockResolvedValue(call('goal_verdict', { unmet, reason: 'Seen.' }));
+    expect(await judgeGoal(session, { ...input, checklist: ['a', 'b'] })).toBeNull();
+  });
 });
