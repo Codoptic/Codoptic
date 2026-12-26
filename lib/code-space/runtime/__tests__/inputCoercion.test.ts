@@ -223,3 +223,12 @@ it('runs a command meant for an invented sandbox folder in the project (re-bench
   expect(command('cd /tmp && ls')).toBe('cd /tmp && ls');
   expect(command('echo /workspace')).toBe('echo /workspace');
 });
+
+describe('a single edit sent flat', () => {
+  it('keeps the wish to replace every match, however it is written', () => {
+    const edit = (input: Record<string, unknown>, name = 'edit_file') => (mapForeignToolCall(name, input).input.edits as Array<Record<string, unknown>>)[0];
+    expect(edit({ path: 'a', search: 'x', replace: 'y', replaceAll: 'True' })).toMatchObject({ replaceAll: 'True' });
+    expect(edit({ file_path: 'a', old_string: 'x', new_string: 'y', replace_all: true }, 'Edit')).toMatchObject({ replaceAll: true });
+    expect(edit({ path: 'a', search: 'x', replace: 'y' })).not.toHaveProperty('replaceAll');
+  });
+});

@@ -29,8 +29,9 @@ describe('saving files from the editor', () => {
 
   it('lets one of two saves sent together through and tells the other of the conflict', async () => {
     const [first, second] = await Promise.all(['two', 'three'].map((content) => send({ action: 'write', path: 'a.txt', content, expectedHash: hash('one') })));
-    expect([first!.status, second!.status]).toEqual([200, 409]);
-    expect(await readFile(path.join(root, 'a.txt'), 'utf8')).toBe('two');
+    // Which of the two is first is up to the disk. The one told "saved" must be the one in the file.
+    expect([first!.status, second!.status].sort()).toEqual([200, 409]);
+    expect(await readFile(path.join(root, 'a.txt'), 'utf8')).toBe(first!.status === 200 ? 'two' : 'three');
   });
 
   it('answers a path with a NUL byte plainly', async () => {

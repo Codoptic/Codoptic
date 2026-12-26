@@ -351,6 +351,9 @@ const pick = (input: Record<string, unknown>, ...keys: string[]): unknown => {
 export function mapForeignToolCall(name: string, input: Record<string, unknown>): { name: string; input: Record<string, unknown> } {
   const key = name.toLowerCase().replace(/[-\s]/g, '_');
   const path = pick(input, 'path', 'file_path', 'filePath', 'file', 'filename');
+  // Left out here, "replace every one" came back as "matched 8 times": three turns of a run went on it (26 Dec 2026).
+  const all = pick(input, 'replaceAll', 'replace_all');
+  const everywhere = all === undefined ? {} : { replaceAll: all };
   switch (key) {
     case 'write':
     case 'write_file':
@@ -367,7 +370,7 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
       const search = pick(input, 'search', 'old_string', 'oldString');
       const replace = pick(input, 'replace', 'new_string', 'newString');
       if (input.edits === undefined && path !== undefined && search !== undefined && replace !== undefined) {
-        return { name, input: { edits: [{ path, search, replace, reason: input.reason ?? 'Code edit' }] } };
+        return { name, input: { edits: [{ path, search, replace, reason: input.reason ?? 'Code edit', ...everywhere }] } };
       }
       return { name, input };
     }
@@ -387,7 +390,7 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
       if (Array.isArray(input.edits)) return { name: 'edit_file', input };
       const search = pick(input, 'old_string', 'old_str', 'oldString', 'search');
       const replace = pick(input, 'new_string', 'new_str', 'newString', 'replace');
-      return { name: 'edit_file', input: { edits: [{ path, search: search ?? '', replace: replace ?? '', reason: input.reason ?? 'Code edit' }] } };
+      return { name: 'edit_file', input: { edits: [{ path, search: search ?? '', replace: replace ?? '', reason: input.reason ?? 'Code edit', ...everywhere }] } };
     }
     case 'grep':
     case 'search':
