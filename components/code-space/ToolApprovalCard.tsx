@@ -146,8 +146,10 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 event.preventDefault();
                 // A repeat from a held key, or a press before the last decision's key was released, does nothing.
                 if (event.repeat || !armedRef.current || inFlightRef.current) return;
-                if (item.setup && event.key === 'Enter') return setSettingUp(item.toolCallId);
-                void decide(item.toolCallId, event.key === 'Enter' ? 'once' : 'reject', reasons[item.toolCallId]);
+                // Escape declines the same way the Decline button does: it opens the reason step, so nothing is refused unseen.
+                if (event.key === 'Escape') return setReasons((current) => ({ ...current, [item.toolCallId]: current[item.toolCallId] ?? '' }));
+                if (item.setup) return setSettingUp(item.toolCallId);
+                void decide(item.toolCallId, 'once');
               }}
               className="grid gap-2 rounded-md py-3 first:pt-0 last:pb-0"
             >

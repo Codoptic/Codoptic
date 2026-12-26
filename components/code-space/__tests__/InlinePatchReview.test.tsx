@@ -115,6 +115,12 @@ describe('InlinePatchReview', () => {
 
     act(() => {
       rejectAll?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    // Rejecting every waiting change asks first.
+    expect(onRejectAll).not.toHaveBeenCalled();
+    const confirm = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes('Reject them'));
+    act(() => {
+      confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       acceptAll?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 

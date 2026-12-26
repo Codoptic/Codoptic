@@ -80,10 +80,24 @@ describe('QueuedMessages', () => {
     expect((button(/^save/i) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('removes a message', async () => {
-    const { onRemove } = render();
-    await click(button(/remove queued message: then update the readme/i));
-    expect(onRemove).toHaveBeenCalledWith('m2');
+  it('removes a message after an undo window, and Undo keeps it queued', async () => {
+    vi.useFakeTimers();
+    try {
+      const { onRemove } = render();
+      await click(button(/remove queued message: then update the readme/i));
+      // Held back at once, with Undo, and not yet sent to the agent.
+      expect(container!.textContent).not.toContain('then update the README');
+      expect(onRemove).not.toHaveBeenCalled();
+      await click(button(/^undo$/i));
+      await act(async () => { vi.advanceTimersByTime(6000); });
+      expect(onRemove).not.toHaveBeenCalled();
+      expect(container!.textContent).toContain('then update the README');
+      await click(button(/remove queued message: then update the readme/i));
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      expect(onRemove).toHaveBeenCalledWith('m2');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says so when the agent already read the message, and keeps the edit open on another failure', async () => {

@@ -36,7 +36,16 @@ export function FileTree(props: FileTreeProps) {
 
   const branch = (folder = '', depth = 0): React.ReactNode => {
     const key = `${project.id}:${folder}`;
-    if (loadingTree[key]) return <p className="py-1 text-[13px] text-ink-500" style={{ paddingLeft: 12 + depth * 14 }}>Loading…</p>;
+    if (loadingTree[key]) return <p className="py-1 text-[13px] text-ink-400" style={{ paddingLeft: 12 + depth * 14 }}>Loading…</p>;
+    // A folder that was opened but never loaded failed; say so next to it, where the person is looking.
+    if (depth > 0 && treeChildren[key] === undefined) {
+      return (
+        <div className="flex flex-wrap items-center gap-x-3 py-1 text-[13px] text-danger" style={{ paddingLeft: 12 + depth * 14 }}>
+          <span>Could not open this folder.</span>
+          <button type="button" onClick={() => void loadTree(project, folder)} className="ui-row inline-flex items-center rounded-md px-1 text-ink-100 underline underline-offset-4 hover:bg-ink-800">Try again</button>
+        </div>
+      );
+    }
     const nodes = (treeChildren[key] ?? []).filter((node) => revealHidden || !isCodeSpaceHiddenPath(node.path, node.type === 'dir'));
     if (!nodes.length && depth === 0) return <p className="px-3 py-4 text-[13px] text-ink-400">This folder is empty.</p>;
     return nodes.map((node) => {
@@ -104,7 +113,7 @@ export function FileTree(props: FileTreeProps) {
               <button key={path} type="button" title={path} data-code-space-project-id={project.id} onClick={() => void openFile(project, path)} className={`${row} px-2 ${look(path)}`}>
                 {fileIcon(path)}
                 <span className="shrink-0">{name}</span>
-                <span className="min-w-0 truncate text-ink-500">{path.slice(0, -name.length - 1)}</span>
+                <span className="min-w-0 truncate text-ink-400">{path.slice(0, -name.length - 1)}</span>
               </button>
             );
           })

@@ -143,8 +143,10 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
       lifecycle.interruptRun(INTERRUPTED_NOTICE);
     } else if (result.outcome === 'resume_failed' && lifecycle.isCurrent() && !lifecycle.terminalSeen) {
       const reason = result.lastError instanceof Error ? ` (${result.lastError.message})` : '';
-      lifecycle.failRun(
+      // The run may still be going on the server, so keep it reattachable (Try again) rather than a dead failure.
+      lifecycle.interruptRun(
         `Lost the connection to the agent and could not reconnect after ${result.reconnectAttempts} attempt${result.reconnectAttempts === 1 ? '' : 's'}${reason}. The run may still be active on the server.`,
+        { connectionLost: true },
       );
     }
   } catch (err) {

@@ -50,6 +50,7 @@ export function useEditorFiles(params: UseEditorFilesParams) {
     setError,
   } = params;
   const [fileContents, setFileContents] = useState<Record<string, FilePayload>>({});
+  const [saveConflict, setSaveConflict] = useState<{ tabId: string; currentHash: string } | null>(null);
   const fileContentsRef = useRef<Record<string, FilePayload>>({});
   const loadingFileIdsRef = useRef<Set<string>>(new Set());
 
@@ -208,34 +209,76 @@ export function useEditorFiles(params: UseEditorFilesParams) {
     return () => window.removeEventListener('code-space:refresh-tree', onRefreshTree as EventListener);
   }, [activeProject, loadTree, projects, refreshGitStatus]);
 
+  /** Writes one tab's content, expecting the disk to still hold `expectedHash`. A refusal for a changed file is kept as a choice for the person. */
+  const writeTab = useCallback(
+    async (tab: CodeSpaceEditorTab, payload: FilePayload, expectedHash: string | undefined) => {
+      if (!activeProject?.rootPath) return;
+      setError(null);
+      try {
+        const res = await request('/api/code-space/files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'write',
+            rootPath: activeProject.rootPath,
+            path: tab.path,
+            content: payload.content,
+            expectedHash,
+          }),
+        });
+        const data = await res.json();
+        if (res.status === 409 && data.code === 'CONFLICT' && typeof data.currentHash === 'string') {
+          setSaveConflict({ tabId: tab.id, currentHash: data.currentHash });
+          setError('This file changed on disk after you opened it. Keep your version or reload the file from disk.');
+          return;
+        }
+        if (!res.ok) throw new Error(data.error ?? 'Save failed');
+        const nextTab = { ...tab, contentHash: data.hash, dirty: false, lastOpenedAt: Date.now() };
+        setTabs((current) => current.map((item) => (item.id === nextTab.id ? nextTab : item)));
+        setFileContents((current) => ({ ...current, [tab.id]: { ...payload, hash: data.hash } }));
+        await saveCodeSpaceTab(nextTab);
+        void refreshGitStatus(activeProject);
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [activeProject, refreshGitStatus, request, setError, setTabs],
+  );
+
   const saveActiveFile = useCallback(async () => {
     if (!activeProject?.rootPath || !activeTab) return;
     const payload = fileContents[activeTab.id];
     if (!payload) return;
-    setError(null);
-    try {
-      const res = await request('/api/code-space/files', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'write',
-          rootPath: activeProject.rootPath,
-          path: activeTab.path,
-          content: payload.content,
-          expectedHash: activeTab.contentHash,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Save failed');
-      const nextTab = { ...activeTab, contentHash: data.hash, dirty: false, lastOpenedAt: Date.now() };
-      setTabs((current) => current.map((tab) => (tab.id === nextTab.id ? nextTab : tab)));
-      setFileContents((current) => ({ ...current, [activeTab.id]: { ...payload, hash: data.hash } }));
-      await saveCodeSpaceTab(nextTab);
-      void refreshGitStatus(activeProject);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }, [activeProject, activeTab, fileContents, refreshGitStatus, request, setError, setTabs]);
+    setSaveConflict(null);
+    await writeTab(activeTab, payload, activeTab.contentHash);
+  }, [activeProject, activeTab, fileContents, setError, writeTab]);
+
+  /** The choice after a refused save: `keep` writes the person's text over the newer file, `reload` takes the disk's text. */
+  const resolveSaveConflict = useCallback(
+    async (choice: 'keep' | 'reload') => {
+      const conflict = saveConflict;
+      const tab = tabs.find((item) => item.id === conflict?.tabId);
+      const project = tab ? projects.find((item) => item.id === tab.projectId) ?? activeProject : null;
+      if (!conflict || !tab || !project?.rootPath) return;
+      setSaveConflict(null);
+      const payload = fileContents[tab.id];
+      if (choice === 'keep') {
+        if (payload) await writeTab(tab, payload, conflict.currentHash);
+        return;
+      }
+      setError(null);
+      try {
+        const data = await loadFilePayload(project, tab.path);
+        const nextTab = { ...tab, contentHash: data.hash, dirty: false, lastOpenedAt: Date.now() };
+        setFileContents((current) => ({ ...current, [tab.id]: data }));
+        setTabs((current) => current.map((item) => (item.id === tab.id ? nextTab : item)));
+        await saveCodeSpaceTab(nextTab);
+      } catch (err) {
+        setError(errorText(err));
+      }
+    },
+    [activeProject, fileContents, loadFilePayload, projects, saveConflict, setError, setTabs, tabs, writeTab],
+  );
 
   const runFileAction = useCallback(
     async (body: Record<string, unknown>) => {
@@ -387,6 +430,9 @@ export function useEditorFiles(params: UseEditorFilesParams) {
     reloadCleanTabs,
     writeProjectFile,
     saveActiveFile,
+    /** A save the disk refused, for the open tab, with the choice that settles it. */
+    saveConflict: saveConflict && tabs.some((tab) => tab.id === saveConflict.tabId) ? saveConflict : null,
+    resolveSaveConflict,
     createFile,
     createFolder,
     renameActiveFile,

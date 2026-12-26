@@ -1,7 +1,7 @@
 'use client';
 
 import { Binoculars, ChevronDown, Code2, Gauge, ListChecks, Rabbit, Rocket, type LucideIcon } from 'lucide-react';
-import { IconButton, Menu, Tooltip, type Tone } from '@/components/ui';
+import { Menu, Tooltip, type Tone } from '@/components/ui';
 import { CODE_SPACE_AGENT_MODES, normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { RUNTIME_SCALE_PROFILES, normalizeRuntimeScaleProfile, type RuntimeScaleProfile } from '@/lib/code-space/scaleProfileMeta';
 
@@ -21,7 +21,7 @@ const SCALES: Record<RuntimeScaleProfile, Choice> = {
   full_access_local: { label: 'Large', hint: 'Big changes across many files. More helpers, more time.', icon: Rocket, tone: 'change' },
 };
 
-function PickOne<T extends string>({ label, value, all, choices, disabled, onChange, wide }: { label: string; value: T; all: readonly T[]; choices: Record<T, Choice>; disabled: boolean; onChange: (value: T) => void; wide?: boolean }) {
+function PickOne<T extends string>({ label, value, all, choices, disabled, onChange }: { label: string; value: T; all: readonly T[]; choices: Record<T, Choice>; disabled: boolean; onChange: (value: T) => void }) {
   const now = choices[value];
   const Icon = now.icon;
   return (
@@ -31,20 +31,16 @@ function PickOne<T extends string>({ label, value, all, choices, disabled, onCha
       align="start"
       width={280}
       items={all.map((id) => ({ ...choices[id], id, checked: id === value, onSelect: () => onChange(id) }))}
-      trigger={(menu) =>
-        wide ? (
-          <Tooltip text={now.hint}>
-            <button {...menu} type="button" disabled={disabled} aria-label={`${label}: ${now.label}`} className="ui-target inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40">
-              <Icon size={18} strokeWidth={1.9} aria-hidden className={{ plain: '', go: 'text-accent', good: 'text-accent-cool', change: 'text-accent-warm', warn: 'text-warn', stop: 'text-danger' }[now.tone]} />
-              {/* In a narrow box the icon stands for it, so Send stays inside. */}
-              <span className="ui-fit-word">{now.label}</span>
-              <ChevronDown size={14} aria-hidden className="text-ink-500" />
-            </button>
-          </Tooltip>
-        ) : (
-          <IconButton {...menu} icon={Icon} tone={now.tone} label={`${label}: ${now.label}`} disabled={disabled} />
-        )
-      }
+      trigger={(menu) => (
+        // The word stays on every width: the icon alone does not say which setting is on.
+        <Tooltip text={now.hint}>
+          <button {...menu} type="button" disabled={disabled} aria-label={`${label}: ${now.label}`} className="ui-target inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40">
+            <Icon size={18} strokeWidth={1.9} aria-hidden className={{ plain: '', go: 'text-accent', good: 'text-accent-cool', change: 'text-accent-warm', warn: 'text-warn', stop: 'text-danger' }[now.tone]} />
+            <span>{now.label}</span>
+            <ChevronDown size={14} aria-hidden className="text-ink-500" />
+          </button>
+        </Tooltip>
+      )}
     />
   );
 }
@@ -56,7 +52,7 @@ interface ChoiceProps<T> {
 }
 
 export function ModePicker({ value, disabled = false, onChange }: ChoiceProps<CodeSpaceAgentMode>) {
-  return <PickOne wide label="Mode" value={normalizeCodeSpaceAgentMode(value)} all={CODE_SPACE_AGENT_MODES} choices={MODES} disabled={disabled} onChange={onChange} />;
+  return <PickOne label="Mode" value={normalizeCodeSpaceAgentMode(value)} all={CODE_SPACE_AGENT_MODES} choices={MODES} disabled={disabled} onChange={onChange} />;
 }
 
 export function EffortPicker({ value, disabled = false, onChange }: ChoiceProps<RuntimeScaleProfile>) {

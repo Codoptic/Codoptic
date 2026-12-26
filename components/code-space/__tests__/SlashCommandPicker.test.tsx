@@ -19,6 +19,15 @@ const COMMANDS: SlashCommand[] = [
 async function renderPicker(props: Partial<React.ComponentProps<typeof SlashCommandPicker>> = {}) {
   const onPick = vi.fn();
   const onDismiss = vi.fn();
+  // The keys belong to the picker while the message box has focus, so the test puts focus in one.
+  document.querySelectorAll('[data-agent-composer]').forEach((node) => node.remove());
+  const composer = document.createElement('form');
+  composer.setAttribute('data-agent-composer', '');
+  const box = document.createElement('div');
+  box.tabIndex = 0;
+  composer.appendChild(box);
+  document.body.appendChild(composer);
+  box.focus();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -47,6 +56,14 @@ afterEach(() => {
 });
 
 describe('SlashCommandPicker', () => {
+  it('takes no keys while focus is outside the message box', async () => {
+    const { onPick } = await renderPicker();
+    document.querySelector<HTMLElement>('[data-agent-composer] div')!.blur();
+    document.body.focus();
+    press('Enter');
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
   it('renders a listbox of matching options with their names and descriptions', async () => {
     const { rendered } = await renderPicker();
 

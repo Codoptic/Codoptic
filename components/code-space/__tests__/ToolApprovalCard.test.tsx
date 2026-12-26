@@ -64,7 +64,7 @@ describe('pickNextApprovalId', () => {
 });
 
 describe('ToolApprovalCard keyboard and focus', () => {
-  it('Enter approves, Escape rejects, and focus moves to the next card then the composer', async () => {
+  it('Enter approves, and focus moves to the next card then the composer', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
     vi.stubGlobal('fetch', fetchMock);
     const resolved: string[] = [];
@@ -85,13 +85,27 @@ describe('ToolApprovalCard keyboard and focus', () => {
     // The Enter that approved card a is released before the next key on card b (one press, one decision).
     act(() => {
       document.querySelector('[data-testid="tool-approval-card"]')!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
-      items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     await flush();
-    expect(String(fetchMock.mock.calls[1]![0])).toContain('/tool-calls/b/reject');
+    expect(String(fetchMock.mock.calls[1]![0])).toContain('/tool-calls/b/approve');
 
     render([]);
     expect(document.activeElement).toBe(document.querySelector('[data-testid="composer"]'));
+  });
+
+  it('Escape opens the reason step instead of declining at once', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    mount([approval('a')], () => {});
+    const item = document.querySelector<HTMLLIElement>('li[tabindex="0"]')!;
+    act(() => item.focus());
+    act(() => {
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.querySelector('input[type="text"]')).not.toBeNull();
   });
 
   it('sends the reason the person typed with a rejection, word for word, and nothing when they typed none', async () => {

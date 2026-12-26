@@ -6,6 +6,7 @@ import { BellOff, ChevronDown, Square, Sunrise } from 'lucide-react';
 import { whenIt } from '@/lib/code-space/wakeTime';
 import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
 import { Button, IconButton } from '@/components/ui';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { approveCall, changeWake, refuseCall, stopRun, type BoardRun, type Outcome } from './runsApi';
 import { StateLabel } from './RunState';
 import { PAGE, clock, count, groupByDay, isWorking, needsYou, pageGroups, span } from './runsView';
@@ -22,6 +23,8 @@ interface RowProps {
 
 /** One run: its state and title, the facts that explain it, and the decisions it is waiting for. The title opens the project in Code Space. */
 function RunRow({ run, now, busy, act }: RowProps) {
+  /** A grant that lasts the rest of the run asks first, as it does in Code Space. */
+  const [grant, setGrant] = useState<{ id: string; site: boolean } | null>(null);
   const elapsed = (run.endedAt ?? now) - run.startedAt;
   const facts = [
     run.projectName,
@@ -68,6 +71,19 @@ function RunRow({ run, now, busy, act }: RowProps) {
           />
         )}
       </div>
+      <ConfirmDialog
+        open={grant !== null}
+        title={grant?.site ? 'Allow this site for this run?' : 'Approve this action for this run?'}
+        message={grant?.site ? 'It clicks and types on this site without asking until the run ends. Sending, buying, deleting and posting still ask.' : 'This exact action runs without asking until the run ends.'}
+        confirmLabel={grant?.site ? 'Allow the site' : 'Approve for this run'}
+        tone="go"
+        onCancel={() => setGrant(null)}
+        onConfirm={() => {
+          const id = grant!.id;
+          setGrant(null);
+          act(id, () => approveCall(id, 'session'), 'The approval did not go through.');
+        }}
+      />
       {run.approvals.map((approval) => (
         <div key={approval.id} className="mt-3 rounded-lg border border-warn/50 p-3">
           <p className="text-[13px] text-ink-200">
@@ -77,16 +93,16 @@ function RunRow({ run, now, busy, act }: RowProps) {
           <div className="mt-3 flex flex-wrap gap-2">
             {!approval.atMac && (
               <Button tone="go" filled disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'once'), 'The approval did not go through.')}>
-                Approve once
+                Allow once
               </Button>
             )}
             {approval.forRun !== 'no' && (
-              <Button disabled={busy === approval.id} onClick={() => act(approval.id, () => approveCall(approval.id, 'session'), 'The approval did not go through.')}>
+              <Button disabled={busy === approval.id} onClick={() => setGrant({ id: approval.id, site: approval.forRun === 'site' })}>
                 {approval.forRun === 'site' ? 'Allow this site for this run' : 'Approve for this run'}
               </Button>
             )}
             <Button tone="stop" disabled={busy === approval.id} onClick={() => act(approval.id, () => refuseCall(approval.id), 'The refusal did not go through.')}>
-              Refuse
+              Decline
             </Button>
           </div>
           {approval.atMac && <p className="mt-2 text-[13px] text-ink-400">Open this conversation in Code to set it up on this Mac.</p>}

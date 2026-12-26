@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { Button } from '@/components/ui';
 
@@ -10,12 +10,24 @@ export function PauseAllSwitch() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Read again when the page comes back into view: the pause may have been changed from another window or device.
+  const read = useCallback(() => {
     fetch('/api/code-space/pause')
       .then((response) => (response.ok ? (response.json() as Promise<{ paused: boolean }>) : Promise.reject(new Error())))
-      .then((state) => setPaused(state.paused))
-      .catch(() => setProblem('Could not read whether runs are paused. Refresh the page to try again.'));
+      .then((state) => {
+        setPaused(state.paused);
+        setProblem(null);
+      })
+      .catch(() => setProblem('Could not read whether runs are paused.'));
   }, []);
+  useEffect(() => {
+    read();
+    const again = () => {
+      if (document.visibilityState === 'visible') read();
+    };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, [read]);
 
   async function change(next: boolean) {
     setBusy(true);
@@ -38,7 +50,12 @@ export function PauseAllSwitch() {
         {paused ? 'Carry on' : 'Pause all'}
       </Button>
       {paused ? <p role="status" className="text-warn">Everything is paused. Commands already running will finish; nothing new starts.</p> : null}
-      {problem ? <p role="alert" className="text-danger">{problem}</p> : null}
+      {problem ? (
+        <p role="alert" className="flex flex-wrap items-center gap-x-3 text-danger">
+          <span>{problem}</span>
+          <Button onClick={read}>Try again</Button>
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -1,8 +1,8 @@
 'use client';
 
 import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { IconButton } from '@/components/ui';
-import { useState } from 'react';
+import { Button, IconButton } from '@/components/ui';
+import { useEffect, useState } from 'react';
 
 export interface QueuedMessage {
   id: string;
@@ -19,6 +19,8 @@ interface QueuedMessagesProps {
 }
 
 const GONE_NOTICE = 'The agent already read this message, so it could not be changed.';
+/** A removed message is held this long, with Undo, before it leaves the queue. */
+const UNDO_MS = 5000;
 
 /**
  * The messages typed while the agent was busy, which it reads when it finishes its current step. They stay editable until
@@ -28,6 +30,18 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<QueuedMessage | null>(null);
+  // The removal is sent only after the undo window, so a mistap costs nothing. A message left mid-window is still queued.
+  useEffect(() => {
+    if (!removing) return;
+    const timer = window.setTimeout(() => {
+      setRemoving(null);
+      void remove(removing.id);
+    }, UNDO_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [removing]);
+  const shown = messages.filter((message) => message.id !== removing?.id);
 
   if (!messages.length && !notice) return null;
 
@@ -63,11 +77,17 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
   return (
     <div className="shrink-0 border-t border-ink-700 bg-ink-900">
       <div className="mx-auto w-full max-w-[780px] px-3 py-2 text-[13px] text-ink-200 sm:px-6">
-        {messages.length ? (
+        {removing ? (
+          <p role="status" className="flex flex-wrap items-center gap-x-3 py-1 text-ink-400">
+            <span>Message removed.</span>
+            <Button onClick={() => setRemoving(null)}>Undo</Button>
+          </p>
+        ) : null}
+        {shown.length ? (
           <>
             <p className="text-ink-400">Waiting. The agent reads these after its current step.</p>
             <ul>
-              {messages.map((message) => (
+              {shown.map((message) => (
                 <li key={message.id} className="flex items-start gap-1 border-b border-ink-700 py-1 last:border-0">
                   {editing?.id === message.id ? (
                     <>
@@ -103,7 +123,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
                           setEditing({ id: message.id, draft: message.text });
                         }}
                       />
-                      <IconButton icon={Trash2} label={`Remove queued message: ${message.text}`} tip="Remove" tone="stop" size="sm" disabled={busy} onClick={() => void remove(message.id)} />
+                      <IconButton icon={Trash2} label={`Remove queued message: ${message.text}`} tip="Remove" tone="stop" size="sm" disabled={busy} onClick={() => setRemoving(message)} />
                     </>
                   )}
                 </li>

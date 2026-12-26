@@ -97,7 +97,7 @@ export function FolderBrowserDialog({
                     <ChevronRight size={14} aria-hidden className="text-ink-500" />
                   </button>
                 ) : (
-                  <span className="flex min-h-8 items-center gap-2 px-2 text-[13px] text-ink-500">
+                  <span className="flex min-h-8 items-center gap-2 px-2 text-[13px] text-ink-400">
                     <File size={16} aria-hidden className="shrink-0" />
                     <span className="min-w-0 truncate">{entry.name}</span>
                   </span>

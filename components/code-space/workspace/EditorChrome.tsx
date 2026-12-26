@@ -52,7 +52,7 @@ export function EditorTabStrip({
                 {tab.dirty && <span role="img" aria-label="Not saved" className="h-2 w-2 shrink-0 rounded-full bg-accent-warm" />}
               </button>
               <Tooltip text="Close" side="bottom">
-                <button type="button" aria-label={`Close ${basename(tab.path)}`} onClick={() => close(tab)} className="ml-1 flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-ink-700 hover:text-ink-100">
+                <button type="button" aria-label={`Close ${basename(tab.path)}`} onClick={() => close(tab)} className="ui-target ml-1 flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-ink-700 hover:text-ink-100">
                   <X size={14} aria-hidden />
                 </button>
               </Tooltip>

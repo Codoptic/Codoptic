@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ModePicker } from '../RunSettings';
+import { EffortPicker, ModePicker } from '../RunSettings';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -41,5 +41,17 @@ describe('ModePicker', () => {
     expect(plan.textContent).toContain('plan to approve');
     act(() => plan.click());
     expect(onChange).toHaveBeenCalledWith('plan');
+  });
+});
+
+describe('EffortPicker', () => {
+  it('shows its word beside the icon, so the setting is not told by the icon alone', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(<EffortPicker value="deep" onChange={vi.fn()} />);
+    });
+    expect(container.querySelector('button')?.textContent).toContain('Deep');
   });
 });

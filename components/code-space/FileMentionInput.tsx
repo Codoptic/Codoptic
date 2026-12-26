@@ -639,7 +639,9 @@ export function FileMentionInput({
     if (next && containerRef.current?.contains(next)) return;
     setActiveToken(null);
     setSuggestions([]);
-  }, []);
+    // Leaving the box also closes the slash picker, so it cannot keep keys after focus has gone.
+    onSlash?.(null);
+  }, [onSlash]);
 
   // Track suggestor open state for ARIA semantics.
   const expanded = activeToken !== null && suggestions.length > 0;

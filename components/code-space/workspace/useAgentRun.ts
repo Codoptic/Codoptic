@@ -479,7 +479,7 @@ export function useAgentRun(params: UseAgentRunParams) {
         paramsRef.current.sessionStore.appendSessionMessage(active.sessionId, {
           id: nowId('msg'),
           role: 'system',
-          content: `⚠ Stopped here, but the server did not confirm the cancellation (${outcome.error ?? 'unknown error'}). The run may still be active.`,
+          content: `Stop not confirmed. The server did not confirm the stop (${outcome.error ?? 'unknown error'}), so the run may still be going.`,
           createdAt: Date.now(),
         });
       }
