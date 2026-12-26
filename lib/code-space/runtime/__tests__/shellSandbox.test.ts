@@ -288,7 +288,11 @@ describe.runIf(canSandbox)('commands run inside the sandbox', () => {
     expect(result.isError).toBe(true);
     expect(result.content).toMatch(/SANDBOX_DENIED/);
     expect(result.content).toMatch(/escalateSandbox/);
+    expect(result.content).toContain('The person approves it');
     expect(await exists(outside)).toBe(false);
+    // At full access nothing waits for anyone, and the agent is told so.
+    const free = await new ToolExecutor().execute({ id: 'w2b', name: 'run_command', input: { command: `echo x > "${outside}"` } }, context('full_access_local'));
+    expect(free.content).toContain('nobody is asked');
   });
 
   it('runs outside the sandbox when asked at full access', async () => {

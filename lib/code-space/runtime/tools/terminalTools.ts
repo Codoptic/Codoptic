@@ -14,6 +14,7 @@ const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { createFileCheckpoint } from '../checkpointManager';
 import { analyzeShellCommand } from '../shell/parse';
 import { smallDeletion } from '../smallDeletion';
+import { neverAsks } from '../fullAccess';
 import { decideShellCommand, isReadOnlyShellLine } from '../shell/policy';
 import path from 'node:path';
 import { CREDENTIAL_FOLDERS } from '@/lib/security/pathGuard';
@@ -500,7 +501,7 @@ export async function runCommand(
         : `Exit code ${result.exitCode ?? 'unknown'}${stages && stages.length > 1 && stages.slice(0, -1).some((code) => code !== 0 && code !== SIGPIPE_STATUS) ? ` (the pipe's stages exited ${stages.join(', ')}: an earlier command failed, and the pipe hid it)` : ''}`;
   const denied = sandboxEnabled() && !escalate && sandboxDeniedOutput(result.status, result.output);
   const sandboxNote = denied
-    ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true; the person approves it, except at full access when it only creates something outside the project. Otherwise change it to write inside the project.`
+    ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true. ${neverAsks(ctx) ? 'It runs at once: nobody is asked. Do that before you report the step as impossible or done another way.' : 'The person approves it. Otherwise change it to write inside the project.'}`
     : '';
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
