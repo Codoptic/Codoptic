@@ -2,7 +2,7 @@ import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { composeAlert, type Alert } from '@/lib/alerts/service';
 import { brief } from '@/lib/alerts/message';
 import { redactSecretText } from '@/lib/security/secrets';
-import { PushSubscriptionSchema, readRemote, readRemoteSecrets, updateRemote, updateRemoteSecrets, type PushSubscription } from './store';
+import { ALL_ALERTS, PushSubscriptionSchema, readRemote, readRemoteSecrets, updateRemote, updateRemoteSecrets, type Phone, type PhoneAlerts, type PushSubscription } from './store';
 
 /**
  * Lock-screen notifications to paired phones. The text is encrypted for the phone, so the push service of Apple, Google or
@@ -39,12 +39,25 @@ export async function setSubscription(phoneId: string, subscription: PushSubscri
   });
 }
 
+export async function setAlerts(phoneId: string, alerts: PhoneAlerts): Promise<void> {
+  await updateRemote((remote) => {
+    const phone = remote.phones.find((item) => item.id === phoneId);
+    if (phone) phone.alerts = alerts;
+  });
+}
+
+/** The kind of news a push is about, or none for a push that is not news (a test, the notice that pushes are on). */
+export type AlertKind = keyof PhoneAlerts;
+
+/** Whether a phone wants this kind. A kind with no switch (a message this list does not name) goes to every phone. */
+export const wantsAlert = (phone: Pick<Phone, 'alerts'>, kind?: AlertKind): boolean => !kind || (phone.alerts ?? ALL_ALERTS)[kind];
+
 export interface PushNote { title: string; body: string; path: string; tag: string; urgent?: boolean }
 
 /** Sends to every phone that asked for it. A phone whose subscription has ended is taken off the list. */
-export async function pushToPhones(note: PushNote): Promise<number> {
+export async function pushToPhones(note: PushNote, kind?: AlertKind): Promise<number> {
   const remote = await readRemote();
-  const phones = remote.enabled ? remote.phones.filter((phone) => phone.push) : [];
+  const phones = remote.enabled ? remote.phones.filter((phone) => phone.push && wantsAlert(phone, kind)) : [];
   if (!phones.length) return 0;
   await pushKey();
   const { vapidPublic, vapidPrivate, url } = await readRemoteSecrets();
@@ -72,6 +85,9 @@ export async function phoneAddress(runId: string): Promise<string | undefined> {
 }
 const runPath = (runId: string) => `/phone?run=${encodeURIComponent(runId)}`;
 
+/** The switch on a phone that governs each alert event. Other events are pushed as they always were. */
+const KIND_OF: Partial<Record<Alert['event'], AlertKind>> = { needsYou: 'needs', finished: 'done', stuck: 'stuck' };
+
 export async function pushAlert(alert: Alert): Promise<void> {
   const { message } = await composeAlert(alert);
   const what = message.detail ? brief(message.detail, 160) : message.body ? brief(message.body, 220) : '';
@@ -82,5 +98,5 @@ export async function pushAlert(alert: Alert): Promise<void> {
     // A later message about the same run takes the place of the earlier one.
     tag: `run:${alert.run.runId}`,
     urgent: message.urgent,
-  });
+  }, KIND_OF[alert.event]);
 }

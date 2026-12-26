@@ -10,6 +10,7 @@ import { writeFileAtomic } from './atomicWrite';
 import type { AgentEvent } from './events';
 import { ownerIsAlive } from './recordStore';
 import { sendRunSignal } from './runSignals';
+import { createRunSpendMeter } from './spendMeter';
 
 /**
  * One small record per run, for the run board: what it was asked, how it is going, and whether it needs the person. It is
@@ -48,6 +49,8 @@ const RecordSchema = z.object({
   endedAt: z.number().optional(),
   model: z.string().optional(),
   tokens: z.number(),
+  /** Estimated cost in US dollars, from the provider's rates. Absent on a record written before this existed. */
+  usd: z.number().optional(),
   turns: z.number(),
   filesChanged: z.number().optional(),
   /** It ended, but its own checks did not all pass: shown as needing a look, never as a clean finish. */
@@ -158,7 +161,12 @@ export class RunRecorder {
     const before = this.record.state;
     this.info = reduceRunInfo(this.info, event);
     Object.assign(this.record, stateAfter(this.record, event.type, payload), { updatedAt: event.createdAt });
-    if (this.info) Object.assign(this.record, { model: this.info.model, tokens: this.info.inputTokens + this.info.outputTokens, turns: this.info.turns });
+    if (this.info) {
+      // The same rates the run's spend limit uses, so the figure a phone shows matches what the run was held to.
+      const meter = createRunSpendMeter(this.info.provider ?? '');
+      meter.record({ promptTokens: this.info.inputTokens, completionTokens: this.info.outputTokens });
+      Object.assign(this.record, { model: this.info.model, tokens: this.info.inputTokens + this.info.outputTokens, usd: meter.usd(), turns: this.info.turns });
+    }
     if (event.type === 'message.assistant.completed' && typeof payload.content === 'string') {
       const answer = redactSecretText(payload.content.trim());
       this.record.answer = answer.length > ANSWER_CHARS ? `${answer.slice(0, ANSWER_CHARS).trimEnd()}…` : answer;

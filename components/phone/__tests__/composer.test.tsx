@@ -6,7 +6,7 @@ import { spoken } from '@/components/code-space/voice/useVoiceInput';
 import { addWords, RunScreen } from '../RunScreen';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const run = (live: boolean): RunView => ({ runId: 'r', project: 'p', title: 'Task', mode: 'code', state: live ? 'working' : 'done', startedAt: 1, updatedAt: 1, turns: 1, live, canSay: true }) as RunView;
+const run = (live: boolean): RunView => ({ runId: 'r', project: 'p', title: 'Task', mode: 'code', state: live ? 'working' : 'done', startedAt: 1, updatedAt: 1, turns: 1, tokens: 0, live, canSay: true }) as RunView;
 
 describe('the phone’s message box', () => {
   let root: Root;

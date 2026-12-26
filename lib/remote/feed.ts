@@ -12,6 +12,11 @@ import type { FeedItem, FeedStep, GoalProgress, PlanStep } from './types';
 const DETAIL_CHARS = 1_600;
 const ITEMS_KEPT = 200;
 const STEPS_KEPT = 60;
+/** The end of a running command's output, shown under its step: the last lines, and no more than this many characters. */
+const TAIL_LINES = 12;
+const TAIL_CHARS = 4_000;
+/** Output can come in very fast. The step is re-sent at most this often while it runs. */
+const TAIL_EVERY_MS = 1_000;
 const clip = (text: string, most = DETAIL_CHARS) => (text.length > most ? `${text.slice(0, most).trimEnd()}\n…` : text);
 const words = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
@@ -33,7 +38,7 @@ export class RunFeed {
   /** The agent's message that is still being written. */
   private message: FeedItem | null = null;
   private steps: FeedItem | null = null;
-  private readonly calls = new Map<string, { item: FeedItem; step: FeedStep; name: string; input: unknown; at: number }>();
+  private readonly calls = new Map<string, { item: FeedItem; step: FeedStep; name: string; input: unknown; at: number; tail: string; shown: number }>();
   last = 0;
 
   constructor(request?: { text: string; at: number }) {
@@ -74,6 +79,7 @@ export class RunFeed {
       case 'tool.rejected': return void this.push({ kind: 'note', text: words(payload.reason) || 'Declined.', at });
       case 'tool.approval.timeout': return void this.push({ kind: 'note', text: 'Nobody answered in time, so it was declined.', at });
       case 'goal.updated': return this.aim(payload, at);
+      case 'terminal.output': return this.output(payload, at);
       case 'run.completed': return this.end(payload, at);
       case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The run failed.', detail: clip(words(payload.message)), at });
       case 'run.cancelled': return void this.push({ kind: 'end', text: 'The run was stopped.', at });
@@ -159,8 +165,21 @@ export class RunFeed {
     const step: FeedStep = { id: event.toolCallId, label: line.label, state: 'running' };
     item.steps!.push(step);
     item.text = line.label;
-    this.calls.set(event.toolCallId, { item, step, name: event.tool, input: event.input, at });
+    this.calls.set(event.toolCallId, { item, step, name: event.tool, input: event.input, at, tail: '', shown: 0 });
     this.changed.add(item);
+  }
+
+  /** What a running command has printed so far, its last lines only. Shown under its step, which is in the list already. */
+  private output(payload: Record<string, unknown>, at: number): void {
+    const call = typeof payload.toolCallId === 'string' ? this.calls.get(payload.toolCallId) : undefined;
+    if (!call || typeof payload.chunk !== 'string') return;
+    call.tail = (call.tail + payload.chunk).slice(-TAIL_CHARS * 2);
+    if (at - call.shown < TAIL_EVERY_MS) return;
+    const lines = call.tail.split('\n').filter((line) => line.trim()).slice(-TAIL_LINES).join('\n');
+    if (!lines) return;
+    call.shown = at;
+    call.step.detail = clip(lines, TAIL_CHARS);
+    this.changed.add(call.item);
   }
 
   private finish(event: { toolCallId: string; output: unknown; error?: string }): void {

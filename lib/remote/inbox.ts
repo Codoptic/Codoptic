@@ -9,7 +9,7 @@ import { hasEnded, listRunRecords, wentOn, type RunIndexRecord } from '@/lib/cod
 import { readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { isCritical } from './critical';
-import type { HomeView, NeedView, RunView } from './types';
+import type { HomeView, NeedView, RunView, TodayUsage } from './types';
 
 /** What waits for the person, most urgent first, and the runs around it. */
 
@@ -54,17 +54,24 @@ export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean
   const live = isLive(run.runId);
   return {
     runId: run.runId, project: run.projectName, title: run.title, mode: run.mode, state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
-    model: run.model, filesChanged: run.filesChanged, turns: run.turns, live, canSay: live || (saved && !superseded),
+    model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded),
   };
+}
+
+/** Runs that started since midnight on this Mac. Their cost is an estimate, so it is summed only where it is known. */
+export function todayOf(records: readonly RunIndexRecord[], now: number): TodayUsage {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  return records.filter((run) => run.startedAt >= midnight).reduce<TodayUsage>((sum, run) => ({ runs: sum.runs + 1, turns: sum.turns + run.turns, tokens: sum.tokens + run.tokens, usd: sum.usd + (run.usd ?? 0) }), { runs: 0, turns: 0, tokens: 0, usd: 0 });
 }
 
 export async function home(): Promise<HomeView> {
   const records = await listRunRecords(isLive);
   const old = wentOn(records);
+  const now = Date.now();
   const needs = (await Promise.all([
     ...records.filter((run) => !old.has(run.runId) && !run.comparisonId).map(waitingIn),
     Promise.all(listParkedToolCalls('').map((call) => approval(withoutRun(call), call))),
   ])).flat().sort((a, b) => urgency(a) - urgency(b) || a.since - b.since);
   const runs = records.slice(0, RUNS_SHOWN).map((run) => runView(run, old.has(run.runId), hasEnded(run.state)));
-  return redactSecretsDeep({ now: Date.now(), paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, runs }) as HomeView;
+  return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, runs, today: todayOf(records, now) }) as HomeView;
 }

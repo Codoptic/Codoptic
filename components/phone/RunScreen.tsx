@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, FileDiff, Loader2, Mic, Send, Square, Target, Wrench } from 'lucide-react';
+import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, FileDiff, Loader2, Mic, Send, Square, Target, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -11,7 +11,8 @@ import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } f
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, send, type RunFeedState } from './connection';
-import { Counts, Diff, lasted, StateWord, useNow, Words } from './parts';
+import { SideQuestion } from './SideQuestion';
+import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
 const NEAR = 96;
 const ALL_STEPS = 'codoptic:phone-all-steps';
@@ -33,6 +34,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [behind, setBehind] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [changes, setChanges] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [text, setText] = useState('');
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
@@ -95,10 +97,12 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
             </p>
           </div>
+          <IconButton icon={CircleHelp} label="Side question" tip="Ask about this run" tone="plain" className="!h-11 !w-11" onClick={() => setAsking(true)} />
           {files && <IconButton icon={FileDiff} label="Changed files" tone="change" className="!h-11 !w-11" onClick={() => setChanges(true)} />}
           {run?.live && <IconButton icon={Square} label="Stop the run" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
         </div>
         {feed.loaded && !feed.missing && <Progress goal={feed.goal} live={run?.live ?? false} plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
+        {run && <Usage run={run} now={now} />}
       </header>
 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
@@ -154,7 +158,23 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         </Dialog>
       )}
       {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
+      {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}
     </div>
+  );
+}
+
+/** What this run has cost so far: time, turns and tokens, with the cost as an estimate. */
+function Usage({ run, now }: { run: RunView; now: number }) {
+  return (
+    <details className="pl-3 pr-1 text-sm text-ink-300">
+      <summary className="flex min-h-11 cursor-pointer items-center text-ink-300">Usage: {lasted((run.endedAt ?? now) - run.startedAt)}, {run.turns} {run.turns === 1 ? 'turn' : 'turns'}, {tokens(run.tokens)} tokens</summary>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pb-2 pl-1">
+        <dt className="text-ink-400">Time</dt><dd>{lasted((run.endedAt ?? now) - run.startedAt)}</dd>
+        <dt className="text-ink-400">Turns</dt><dd>{run.turns}</dd>
+        <dt className="text-ink-400">Tokens</dt><dd>{run.tokens.toLocaleString('en-AU')}</dd>
+        <dt className="text-ink-400">Cost</dt><dd>{run.usd === undefined ? 'not known for this provider' : `about ${money(run.usd)}, estimated from list prices`}</dd>
+      </dl>
+    </details>
   );
 }
 
@@ -216,7 +236,7 @@ function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
 function Item({ item, short }: { item: FeedItem; short?: boolean }) {
   switch (item.kind) {
     case 'you': return <li className="ml-8 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : item.text}</li>;
-    case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}</li>;
+    case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /></div></li>;
     case 'steps': {
       const steps = item.steps ?? [];
       const failed = steps.filter((step) => step.state === 'failed').length;

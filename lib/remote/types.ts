@@ -38,12 +38,21 @@ export interface RunView {
   model?: string;
   filesChanged?: number;
   turns: number;
+  /** Tokens in and out, and the estimated cost in dollars (absent when the provider's rate is not known). */
+  tokens: number;
+  usd?: number;
   live: boolean;
   /** Words sent now reach the agent, in this run or as the conversation's next one. */
   canSay: boolean;
 }
 
-export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; runs: RunView[] }
+/** Totals for runs that started today, from the most recent runs on this Mac. */
+export interface TodayUsage { runs: number; turns: number; tokens: number; usd: number }
+
+export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; runs: RunView[]; today: TodayUsage }
+
+/** One line of what happened while the phone was away. */
+export interface RecapLine { runId: string; at: number; tone: FeedTone; text: string }
 
 export type FeedTone = 'plain' | 'good' | 'bad' | 'wait';
 export interface FeedStep { id: string; label: string; state: 'running' | 'done' | 'failed'; detail?: string }
@@ -68,4 +77,4 @@ export type DiagramPicture = { svg: string; width: number; height: number } | { 
 export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; goal?: GoalProgress; nextRunId?: string }
 export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean; now?: 'changed' | 'undone' | 'moved_on' }
 export interface ChangesView { files: ChangedFile[]; more: number; waiting: boolean }
-export type ActResult = { ok: true; said: string; runId?: string } | { ok: false; code: string; said: string };
+export type ActResult = { ok: true; said: string; runId?: string; /** A side question's answer. */ answer?: string } | { ok: false; code: string; said: string };

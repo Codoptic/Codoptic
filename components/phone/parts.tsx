@@ -5,6 +5,8 @@ import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { RunView } from '@/lib/remote/types';
+import { Volume2, VolumeX } from 'lucide-react';
+import { IconButton } from '@/components/ui';
 import { lineNumbers, type LineRef } from './brief';
 
 /** A number that changes, so "3 min ago" stays true. */
@@ -35,6 +37,11 @@ export const lasted = (ms: number): string => {
   const minutes = Math.floor(ms / 60_000);
   return minutes < 1 ? `${Math.max(1, Math.round(ms / 1000))} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
+
+/** Tokens in short form: 1.2k, 3.4M. */
+export const tokens = (count: number): string => (count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1_000 ? `${(count / 1_000).toFixed(1)}k` : String(count));
+/** A cost estimate. Shown as "about", because it comes from the provider's list rates. */
+export const money = (usd: number | undefined): string => (usd === undefined ? 'cost not known' : usd < 0.01 ? (usd > 0 ? 'under 1 cent' : '$0.00') : `$${usd.toFixed(2)}`);
 
 export const STATE: Record<RunView['state'], { word: string; dot: string; text: string }> = {
   working: { word: 'Working', dot: 'bg-accent', text: 'text-accent' },
@@ -75,6 +82,39 @@ export function Words({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
+}
+
+/** Words for a speech voice: no code, links or markup, so the voice reads the sentences only. */
+export function plainSpeech(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_~>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Reads an answer aloud with the browser's own speech voice. Hidden where the browser has none. */
+export function ReadAloud({ text }: { text: string }) {
+  const [available, setAvailable] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => setAvailable('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window), []);
+  // Stops when the answer leaves the screen, so a voice does not carry on over another run.
+  useEffect(() => () => { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }, []);
+  if (!available) return null;
+  const toggle = () => {
+    const voice = window.speechSynthesis;
+    voice.cancel();
+    if (speaking) return setSpeaking(false);
+    const words = new SpeechSynthesisUtterance(plainSpeech(text));
+    words.onend = () => setSpeaking(false);
+    words.onerror = () => setSpeaking(false);
+    voice.speak(words);
+    setSpeaking(true);
+  };
+  return <IconButton icon={speaking ? VolumeX : Volume2} label={speaking ? 'Stop reading' : 'Read aloud'} tip={speaking ? 'Stop reading' : 'Read aloud'} pressed={speaking} className="!h-11 !w-11" onClick={toggle} />;
 }
 
 /** Lines of a change. The sign says what the colour does. Long lines wrap: sideways scrolling hides code on a phone. */

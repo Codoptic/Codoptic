@@ -1,11 +1,12 @@
 'use client';
 
-import { CircleCheck, Loader2, MessageSquarePlus, Redo2, Send, Trash2, Undo2 } from 'lucide-react';
+import { CircleCheck, Download, Loader2, MessageSquarePlus, Redo2, Send, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, ChangedFile, ChangesView } from '@/lib/remote/types';
 import { commentMessage, type Comment } from './brief';
 import { send } from './connection';
+import { FileViewer } from './FileViewer';
 import { Counts, Diff } from './parts';
 
 /** Comments not sent yet, by run: closing the sheet to look at something else does not lose them. */
@@ -22,6 +23,7 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
   const [comments, setComments] = useState<Comment[]>(() => unsent.get(runId) ?? []);
   useEffect(() => void unsent.set(runId, comments), [runId, comments]);
   const [writing, setWriting] = useState<Comment | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const load = useCallback(async () => {
     const answer = await fetch(`/api/phone/runs/${encodeURIComponent(runId)}/changes`).catch(() => null);
     if (!answer?.ok) return setProblem('The changes could not be loaded. Close this and try again.');
@@ -109,6 +111,7 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
                 <div className="flex flex-wrap items-center gap-2 px-4 pb-3 pt-1">
                   <Button icon={CircleCheck} className="min-h-11" aria-pressed={read.has(file.path)} onClick={() => { setRead(flip(read, file.path)); if (!read.has(file.path)) setOpen(flip(open, file.path)); }}>{read.has(file.path) ? 'Not read yet' : 'Read'}</Button>
                   {canSay && <Button icon={MessageSquarePlus} className="min-h-11" onClick={() => setWriting({ path: file.path, text: '' })}>Comment</Button>}
+                  {!file.deleted && <Button icon={Download} className="min-h-11" onClick={() => setViewing(file.path)}>Open or save</Button>}
                   {(file.now === 'changed' || file.now === 'undone') && <Button icon={file.now === 'undone' ? Redo2 : Undo2} tone={file.now === 'undone' ? 'plain' : 'stop'} className="min-h-11" busy={busy === file.path} disabled={!live || busy !== null} onClick={() => void undo(file)}>{file.now === 'undone' ? 'Put back' : 'Undo file'}</Button>}
                   {file.now === 'moved_on' && <p className="text-sm text-ink-400">Changed again since, so it cannot be undone here.</p>}
                 </div>
@@ -119,6 +122,7 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
       </ul>
       {view && view.more > 0 && <p className="pt-3 text-sm text-ink-400">And {view.more} more files.</p>}
       {view?.waiting && <p className="pt-3 text-sm leading-5 text-ink-400">These changes are not written yet. Keep or undo them together under “Needs you”.</p>}
+      {viewing && <FileViewer runId={runId} path={viewing} onClose={() => setViewing(null)} />}
     </Dialog>
   );
 }

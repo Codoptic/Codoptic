@@ -7,14 +7,16 @@ import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
+import { PHONE_EFFORTS, PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, HomeView, NeedView, PhoneSchedule, RunView } from '@/lib/remote/types';
 import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
 import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
-import { canNotify, readPush, restore, turnOff, turnOn, type PushState } from './notify';
-import { ago, StateWord, until, useNow } from './parts';
+import { canNotify, readAlerts, readPush, restore, saveAlerts, turnOff, turnOn, type Alerts, type PushState } from './notify';
+import { ago, money, StateWord, tokens, until, useNow } from './parts';
 import { ChangesSheet } from './ChangesSheet';
 import { addWords, RunScreen } from './RunScreen';
+import { Away, useAway } from './Away';
 
 type Tab = 'needs' | 'runs' | 'new' | 'more';
 const TABS = [
@@ -38,6 +40,7 @@ export function PhoneApp() {
   const [reading, setReading] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const notify = useNotify();
+  const away = useAway();
 
   useEffect(() => {
     const read = () => setPlace(readPlace());
@@ -92,6 +95,7 @@ export function PhoneApp() {
             <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
           </header>
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
+            {place.tab === 'needs' && <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'needs', run: id })} />}
             {place.tab === 'needs' && <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />}
             {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
             {place.tab === 'runs' && <Runs home={home} live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />}
@@ -170,8 +174,10 @@ function Needs({ home, live, onSaid, onNeed, onRun, onNew }: { home: HomeView | 
 
 function Runs({ home, live, onSaid, onRun }: { home: HomeView | null; live: boolean; onSaid: (result: ActResult) => void; onRun: (id: string) => void }) {
   if (!home) return <Skeleton />;
+  const { today } = home;
   return (
     <div className="space-y-5">
+      {today.runs > 0 && <p className="text-sm leading-5 text-ink-300"><span className="font-medium text-ink-200">Today:</span> {today.runs} {today.runs === 1 ? 'run' : 'runs'}, {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens, about {money(today.usd)}.</p>}
       {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={onSaid} />}
       <Schedules live={live} onSaid={onSaid} onRun={onRun} />
       {home.runs.length ? <RunRows runs={home.runs} onRun={onRun} /> : <p className="text-base text-ink-300">No runs yet. Start one with New run.</p>}
@@ -269,6 +275,9 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
   const [mode, setMode] = useState<'code' | 'plan' | 'ask'>('code');
   const [goal, setGoal] = useState(false);
   const [hours, setHours] = useState(24);
+  // Blank is the Mac's default, which is always the first choice.
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -286,7 +295,7 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
   const begin = async () => {
     setBusy(true);
     setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, hours } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}) });
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, hours } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
     sessionStorage.removeItem(DRAFT);
@@ -319,6 +328,22 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
       <div>
         <Segmented label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full" />
         <p className="mt-1.5 text-sm leading-5 text-ink-400">{MODE_HINT[mode]}</p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 min-[400px]:grid-cols-2">
+        <label className="block">
+          <span className="mb-1.5 block text-sm font-semibold text-ink-200">Model</span>
+          <select value={model} onChange={(event) => setModel(event.target.value)} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3 text-base text-ink-100">
+            <option value="">Mac’s default</option>
+            {PHONE_MODELS.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-sm font-semibold text-ink-200">Effort</span>
+          <select value={effort} onChange={(event) => setEffort(event.target.value)} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3 text-base text-ink-100">
+            <option value="">Mac’s default</option>
+            {PHONE_EFFORTS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>
       </div>
       {mode === 'code' && (
         <label className="flex min-h-11 items-start gap-3">
@@ -397,6 +422,35 @@ function Access({ full, live, onSaid }: { full: boolean; live: boolean; onSaid: 
   );
 }
 
+const NEWS = [
+  { key: 'needs', label: 'Needs you', hint: 'An approval, a question or changes to review.' },
+  { key: 'done', label: 'Finished', hint: 'A run ends.' },
+  { key: 'stuck', label: 'Stuck', hint: 'The model has not answered for a while.' },
+] as const;
+
+/** Which kinds of news this phone is pushed. All on until the person turns one off. */
+function Alerts({ live, able }: { live: boolean; able: Notify['able'] }) {
+  const [alerts, setAlerts] = useState<Alerts | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => void readAlerts().then(setAlerts), []);
+  const change = (key: keyof Alerts, on: boolean) => {
+    if (!alerts) return;
+    const next = { ...alerts, [key]: on };
+    setAlerts(next);
+    setError(null);
+    saveAlerts(next).then(setAlerts, (problem: Error) => { setAlerts(alerts); setError(problem.message); });
+  };
+  return (
+    <section aria-labelledby="news" className="space-y-3">
+      <h2 id="news" className="text-base font-semibold text-ink-100">Push me about</h2>
+      {NEWS.map(({ key, label, hint }) => (
+        <Switch key={key} label={label} hint={hint} checked={alerts?.[key] ?? true} disabled={!live || !alerts} onChange={(on) => change(key, on)} />
+      ))}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </section>
+  );
+}
+
 function More({ notify: { push, able, busy, error, toggle }, access, live, onSaid }: { notify: Notify; access: HomeView['access'] | undefined; live: boolean; onSaid: (result: ActResult) => void }) {
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
   useEffect(() => {
@@ -420,6 +474,7 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
         {able === 'no' && <p className="text-sm leading-5 text-ink-200">This browser cannot show them. Use Chrome or Safari, or the ntfy and email alerts.</p>}
         {able === 'yes' && <Button icon={push?.on ? BellOff : Bell} tone={push?.on ? 'plain' : 'go'} filled className="min-h-12 w-full !text-base" busy={busy} disabled={!push} onClick={toggle}>{push?.on ? 'Turn notifications off' : 'Turn notifications on'}</Button>}
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {push?.on && <Alerts live={live} able={able} />}
       </section>
       <section aria-labelledby="look" className="space-y-3">
         <h2 id="look" className="text-base font-semibold text-ink-100">Appearance</h2>

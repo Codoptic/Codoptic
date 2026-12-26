@@ -12,6 +12,11 @@ import { withFileLock } from '@/lib/code-space/runtime/fileLock';
  */
 
 const PushSchema = z.object({ endpoint: z.url().max(1_000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) });
+/** Which kinds of news a phone is pushed. Missing means on: a phone paired before this existed gets all three. */
+export const AlertsSchema = z.object({ needs: z.boolean(), done: z.boolean(), stuck: z.boolean() });
+export type PhoneAlerts = z.infer<typeof AlertsSchema>;
+export const ALL_ALERTS: PhoneAlerts = { needs: true, done: true, stuck: true };
+
 const PhoneSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -23,6 +28,7 @@ const PhoneSchema = z.object({
   createdAt: z.number(),
   lastSeenAt: z.number(),
   push: PushSchema.optional(),
+  alerts: AlertsSchema.optional(),
 });
 const StateSchema = z.object({ version: z.literal(1), enabled: z.boolean(), userId: z.string(), phones: z.array(PhoneSchema) });
 const SecretsSchema = z.object({

@@ -59,3 +59,18 @@ export async function restore(state: PushState): Promise<boolean> {
   if (state.on || canNotify() !== 'yes' || Notification.permission !== 'granted' || localStorage.getItem(TURNED_OFF)) return state.on;
   return subscribe(state.key).catch(() => false);
 }
+
+export interface Alerts { needs: boolean; done: boolean; stuck: boolean }
+
+/** Which kinds of news this phone is pushed. The Mac keeps the choice per phone. */
+export async function readAlerts(): Promise<Alerts | null> {
+  const answer = await fetch('/api/phone/push').then((reply) => (reply.ok ? reply.json() : null), () => null);
+  return (answer?.alerts as Alerts | undefined) ?? null;
+}
+
+export async function saveAlerts(alerts: Alerts): Promise<Alerts> {
+  const answer = await fetch('/api/phone/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ alerts }) });
+  const value = await answer.json().catch(() => null);
+  if (!answer.ok) throw new Error(value?.error?.message ?? 'Your Mac did not answer. Nothing was changed.');
+  return value.alerts as Alerts;
+}

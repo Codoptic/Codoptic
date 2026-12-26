@@ -18,7 +18,10 @@ import { guardPath } from '@/lib/security/pathGuard';
 import { changeAccess } from '@/lib/code-space/runtime/changeAccess';
 import { pauseAll } from '@/lib/code-space/runtime/pauseAll';
 import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
+import { SIDE_QUESTION_CHARS } from '@/lib/code-space/runtime/sideQuestion';
 import { setFileChange } from './changes';
+import { askAside } from './aside';
+import { PHONE_MODELS } from './options';
 import { isCritical } from './critical';
 import { isLive } from './inbox';
 import { startSchedule, switchSchedule } from './schedules';
@@ -48,9 +51,15 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('schedule'), requestId, id, on: z.boolean() }),
   z.strictObject({ do: z.literal('run_schedule'), requestId, id }),
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
+  z.strictObject({ do: z.literal('side'), requestId, runId: id, text: z.string().trim().min(1).max(SIDE_QUESTION_CHARS) }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
-export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(2160).optional(), images: PicturesSchema.optional() });
+export const StartSchema = z.strictObject({
+  requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional(), hours: z.number().int().min(1).max(2160).optional(), images: PicturesSchema.optional(),
+  /** Blank or missing: the Mac's default. */
+  model: z.enum(PHONE_MODELS).optional(),
+  effort: z.enum(['standard', 'deep', 'massive']).optional(),
+});
 
 const yes = (said: string, runId?: string): ActResult => ({ ok: true, said, ...(runId ? { runId } : {}) });
 const no = (code: string, said: string): ActResult => ({ ok: false, code, said });
@@ -133,6 +142,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'schedule': return switchSchedule(action.id, action.on);
     case 'run_schedule': return startSchedule(action.id);
     case 'file': return setFileChange(action.runId, action.path, action.undo);
+    case 'side': return askAside(action.runId, action.text);
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
   }
@@ -171,6 +181,6 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   const project = (await phoneProjects()).find((item) => item.id === input.project);
   if (!project) return no('gone', 'That project is no longer on this Mac.');
   const goal = input.goal && input.mode === 'code' ? { condition: input.prompt, ...(input.hours ? { maxHours: input.hours } : {}) } : undefined;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt: input.prompt, mode: input.mode, goal, images: input.images });
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt: input.prompt, mode: input.mode, goal, images: input.images, model: input.model, effort: input.effort });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }

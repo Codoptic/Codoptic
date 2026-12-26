@@ -19,6 +19,10 @@ export interface DetachedRunInput {
   goal?: { condition: string; maxHours?: number };
   /** Already checked by PicturesSchema. */
   images?: ToolImage[];
+  /** A FreeRouter model the Mac offers; blank keeps the Mac's default. */
+  model?: string;
+  /** Quick, Deep or Large, as the run's own effort; blank keeps the Mac's default. */
+  effort?: 'standard' | 'deep' | 'massive';
 }
 
 export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal };
@@ -52,6 +56,9 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         autonomy: clampAutonomy('auto_safe_tools').value,
         goal: input.goal,
         ...(input.images?.length ? { images: input.images } : {}),
+        // A model is one of FreeRouter's, so the provider is named with it.
+        ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),
+        ...(input.effort ? { scaleProfile: input.effort } : {}),
       });
       let runId: string | undefined;
       const emit = (event: AgentSSEEvent) => {

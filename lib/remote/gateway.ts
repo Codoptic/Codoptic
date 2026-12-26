@@ -23,7 +23,13 @@ const API_BODY = 256 * 1024;
 /** A message with up to five pictures, or one recording, as base64 inside JSON. Only an unlocked phone gets this far. */
 const MEDIA_BODY = 15 * 1024 * 1024;
 const MEDIA = /^\/api\/phone\/(act|start|transcribe)$/;
-const APP_GET = [/^\/_next\/static\/[\w./@()[\]~%-]+$/, /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams)$/, /^\/api\/phone\/runs\/[^/]{1,200}(\/changes)?$/];
+const APP_GET = [
+  /^\/_next\/static\/[\w./@()[\]~%-]+$/,
+  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap)$/,
+  /^\/api\/phone\/runs\/[^/]{1,200}(\/changes)?$/,
+  // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
+  /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
+];
 const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe)$/];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
@@ -45,8 +51,9 @@ const BASE_HEADERS: Record<string, string> = {
   'permissions-policy': 'camera=(), microphone=(self), geolocation=(), payment=()',
   'x-robots-tag': 'noindex, nofollow',
 };
+// frame-src blob: lets the page show a PDF it has fetched; nothing else is framed.
 const csp = (scripts: string) =>
-  `default-src 'none'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  `default-src 'none'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 export function createGateway(options: GatewayOptions): http.Server {
   const server = http.createServer((req, res) => {
@@ -240,6 +247,9 @@ async function pass(req: http.IncomingMessage, res: http.ServerResponse, to: { b
   const type = answer.headers.get('content-type') ?? 'application/octet-stream';
   // Codoptic's page hands its own token and approval cookies to a browser. They must never leave the Mac, so no cookie is passed on.
   const headers: Record<string, string> = { ...BASE_HEADERS, 'content-type': type, 'cache-control': to.path.startsWith('/_next/static/') && answer.ok ? 'private, max-age=31536000, immutable' : 'no-store' };
+  // Set only by a file download, which says whether it is a download or a picture to show.
+  const disposition = answer.headers.get('content-disposition');
+  if (disposition) headers['content-disposition'] = disposition;
   if (to.page) {
     const html = await answer.text();
     const inline = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((match) => sha(match[1]!));
