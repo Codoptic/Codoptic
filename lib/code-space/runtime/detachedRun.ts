@@ -23,6 +23,8 @@ export interface DetachedRunInput {
   model?: string;
   /** Quick, Deep or Large, as the run's own effort; blank keeps the Mac's default. */
   effort?: 'standard' | 'deep' | 'massive';
+  /** The conversation that started it, when a run did. */
+  startedBy?: string;
 }
 
 export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal };
@@ -55,6 +57,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         mode: input.mode,
         autonomy: clampAutonomy('auto_safe_tools').value,
         goal: input.goal,
+        startedBy: input.startedBy,
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.
         ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),

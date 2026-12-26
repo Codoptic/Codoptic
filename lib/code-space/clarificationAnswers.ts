@@ -14,11 +14,13 @@ export const RESTART_HEADING = 'The server stopped part-way through and has star
 
 /** How the message begins that wakes a conversation after a wait (runtime/wakes/dispatcher.ts). */
 export const WAKE_HEADING = 'You are awake again.';
+/** How a message from another run begins (runtime/runMessages.ts). */
+export const RUN_MESSAGE_HEADING = 'Message from another run.';
 
 /** What the person wants done: their latest message, looking past ones that only answer the agent's questions, say to build its plan, or restart the run. */
 export function askedFor(messages: ReadonlyArray<{ role: string; content: string }>): string {
   const said = messages.filter((message) => message.role === 'user').map((message) => message.content);
-  return said.findLast((text) => !text.startsWith(HEADING) && !text.startsWith(RESTART_HEADING) && !text.startsWith(WAKE_HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
+  return said.findLast((text) => !text.startsWith(HEADING) && !text.startsWith(RESTART_HEADING) && !text.startsWith(WAKE_HEADING) && !text.startsWith(RUN_MESSAGE_HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
 }
 
 /** The same message as a person reads it: each question, then what they chose. Any other text is returned as it is. */

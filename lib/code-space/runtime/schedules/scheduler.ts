@@ -1,3 +1,4 @@
+import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { randomBytes } from 'node:crypto';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '@/lib/code-space/runtime/run/schemas';
@@ -311,7 +312,8 @@ export async function startScheduledRun(record: ScheduleRecord, onRunCreated: (r
     import('@/lib/code-space/runtime/runClients'),
     import('@/lib/code-space/runtime/runIndex'),
   ]);
-  const request = scheduledRunRequest(record);
+  const previous = record.lastRunId ? await readRunRecord(record.lastRunId, () => false).catch(() => null) : null;
+  const request = scheduledRunRequest(record, Date.now(), previous);
   let runId: string | undefined;
   let error: string | undefined;
   let unreachable = false;
@@ -349,12 +351,14 @@ export async function startScheduledRun(record: ScheduleRecord, onRunCreated: (r
  * The request a scheduled run starts with. It is marked `unattended` (nobody is watching), so an approval nobody answers is
  * declined after the approval time and a provider's stated wait is kept in full.
  */
-export function scheduledRunRequest(record: ScheduleRecord, now = Date.now()): AgentRuntimeRequest {
+export function scheduledRunRequest(record: ScheduleRecord, now = Date.now(), previous: Pick<RunIndexRecord, 'state' | 'answer' | 'startedAt'> | null = null): AgentRuntimeRequest {
+  // Each time is a new conversation; without the last report a daily check finds the same things every day.
+  const last = previous?.answer ? `\n\nThe last time this ran (${new Date(previous.startedAt).toLocaleString('en-AU')}, ${previous.state}) it reported:\n<last_report>\n${previous.answer}\n</last_report>\nDo not repeat what is settled: say what is new.` : '';
   return AgentRuntimeRequestSchema.parse({
     sessionId: `schedule-${record.id}-${now}`,
     projectRoot: record.projectRoot,
     projectName: record.projectName,
-    messages: [{ role: 'user', content: record.prompt }],
+    messages: [{ role: 'user', content: `${record.prompt}${last}` }],
     model: record.model,
     providerId: record.providerId,
     apiKey: '',

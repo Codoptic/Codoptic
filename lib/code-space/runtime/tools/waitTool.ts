@@ -4,11 +4,11 @@ import type { ToolCall } from '@/lib/agent/providers';
 import { processShared } from '@/lib/processShared';
 import { getBackgroundJob, waitForJob } from '../backgroundJobs';
 import { isInsideReal } from '../realPath';
-import { readRunRecord } from '../runIndex';
+import { hasEnded, readRunRecord } from '../runIndex';
 import { getRunAbortSignal } from '../runAbortRegistry';
 import { onMessageArrival } from '../steerQueue';
 import { safeTest } from '../safeRegex';
-import { duration } from '../wakes/dispatcher';
+import { cancelWake, duration } from '../wakes/dispatcher';
 import type { Wake } from '../wakes/store';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 import { stampOf } from './fileStamp';
@@ -35,6 +35,10 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
   const { minutes, pattern } = call.input;
   const [reason, at, jobId, file, forRunId] = ['reason', 'at', 'jobId', 'path', 'runId'].map((name) => str(call.input[name]).trim()) as [string, string, string, string, string];
   if (ctx.isSubagent) return refuse('A helper cannot wait. Report what you are waiting for, and the agent that started you will wait for it.');
+  if (call.input.cancel === true) {
+    const wake = await cancelWake(ctx.sessionId, ctx.runId);
+    return { content: wake ? `Called off. This conversation no longer wakes for: ${wake.reason}` : 'Nothing was going to wake this conversation.' };
+  }
   if (!reason) return refuse('Say in reason what you are waiting for and what you will do then: you read it when you wake.');
   const now = Date.now();
   let ms: number | undefined;
@@ -49,8 +53,13 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
   if (file && (path.isAbsolute(file) || !isInsideReal(ctx.root, path.join(ctx.root, file)))) return refuse('path has to be a file or folder in this project, from its root.');
   const job = jobId ? getBackgroundJob(jobId) : undefined;
   if (jobId && !job) return refuse(`No background job "${jobId}". job_list shows them.`);
-  if (forRunId && forRunId === ctx.runId) return refuse('That is this run. Name another one.');
-  if (forRunId && !(await readRunRecord(forRunId, (id) => getRunAbortSignal(id) !== undefined))) return refuse(`No run "${forRunId}". list_runs shows them.`);
+  for (const id of forRunId.split(',').map((item) => item.trim()).filter(Boolean)) {
+    if (id === ctx.runId) return refuse('That is this run. Name another one.');
+    const run = await readRunRecord(id, (item) => getRunAbortSignal(item) !== undefined);
+    if (!run) return refuse(`No run "${id}". list_runs shows them.`);
+    // An asleep run goes on by itself, so it has not ended for whoever waits for it.
+    if (hasEnded(run.state) && run.state !== 'asleep') return { content: `Run ${id} has already ended (${run.state}). Read it with read_run.` };
+  }
   const longest = Math.min(ms ?? EVENT_WAIT_MS, LONGEST_WAIT_MS);
   const until = now + longest;
   const jobFrom = job ? (job.totalChars ?? job.output.length) : undefined;

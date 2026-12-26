@@ -2,10 +2,11 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { ChevronDown, Square } from 'lucide-react';
+import { BellOff, ChevronDown, Square, Sunrise } from 'lucide-react';
+import { whenIt } from '@/lib/code-space/wakeTime';
 import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
 import { Button, IconButton } from '@/components/ui';
-import { approveCall, refuseCall, stopRun, type BoardRun, type Outcome } from './runsApi';
+import { approveCall, changeWake, refuseCall, stopRun, type BoardRun, type Outcome } from './runsApi';
 import { StateLabel } from './RunState';
 import { PAGE, clock, count, groupByDay, isWorking, needsYou, pageGroups, span } from './runsView';
 
@@ -48,8 +49,14 @@ function RunRow({ run, now, busy, act }: RowProps) {
             </Link>
           </div>
           <p className="mt-0.5 text-[13px] text-ink-400 tabular-nums">{facts.join(' · ')}</p>
-          {(run.wentOn || run.note) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.note}</p>}
+          {(run.wentOn || run.note) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}` : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
         </div>
+        {run.wake && (
+          <span className="flex shrink-0 gap-1">
+            <IconButton icon={Sunrise} label="Wake now" tone="go" disabled={busy === run.runId} onClick={() => act(run.runId, () => changeWake(run.wake!.sessionId, 'wake'), 'It could not be woken.')} />
+            <IconButton icon={BellOff} label="Don’t wake it" tip="Call the wait off" tone="stop" disabled={busy === run.runId} onClick={() => act(run.runId, () => changeWake(run.wake!.sessionId, 'cancel'), 'The wait could not be called off.')} />
+          </span>
+        )}
         {run.live && (
           <IconButton
             icon={Square}

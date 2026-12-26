@@ -1,4 +1,5 @@
 import { isFallingAsleep } from './tools/waitTool';
+import { loadWake } from './wakes/store';
 import { withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
@@ -103,7 +104,7 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
   return findOpenProof({ root: ctx.root, task, ledger: ctx.ledger, files }).catch(() => []);
 }
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
-const NOT_IN_SCRIPTS = new Set(['wait_for', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
+const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 /** Helpers started together from one turn. Each has its own context; writers of the same file still wait for each other. */
 const MAX_PARALLEL_HELPERS = 20;
@@ -669,6 +670,9 @@ export class CodeAgentLoop {
         return { completed: false, success: false, summary: missionLimit, stopReason: 'spend_exhausted' };
       }
       this.loopTurn += 1;
+      // The person wrote while the conversation slept: the wait stands, so the agent has to know of it.
+      const waiting = this.loopTurn === 1 && !ctx.isSubagent && ctx.sessionId ? await loadWake(ctx.sessionId) : null;
+      if (waiting) this.messages.push({ role: 'user', harness: 'reload', content: `You are still waiting: ${waiting.reason} This conversation wakes for it by ${new Date(waiting.dueAt).toLocaleString('en-AU')} at the latest, also after this turn ends. If it is no longer needed, call wait_for with cancel: true.` });
       if (ctx.todoBoard?.hasOpenItems()) {
         const carried = this.loopTurn === 1 && ctx.todoBoard.carriedOver > 0;
         // Open items drift out of view on a long run; restate them now and then (and once at the start if they were carried over).

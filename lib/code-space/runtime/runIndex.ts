@@ -55,6 +55,8 @@ const RecordSchema = z.object({
   filesChanged: z.number().optional(),
   /** It ended, but its own checks did not all pass: shown as needing a look, never as a clean finish. */
   needsLook: z.boolean().optional(),
+  /** The conversation that started it with start_run. */
+  startedBy: z.string().optional(),
   /** Set on a run that is one of several tries at the same task (compareRuns.ts). */
   comparisonId: z.string().optional(),
   /** The process that owns it: a record left "working" by a process that is gone was interrupted. */
@@ -137,7 +139,7 @@ export class RunRecorder {
   private writing: Promise<void> = Promise.resolve();
   readonly record: RunIndexRecord;
 
-  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string }) {
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string; startedBy?: string }) {
     const { request: asked, ...known } = start;
     const request = redactSecretText(asked);
     const now = Date.now();

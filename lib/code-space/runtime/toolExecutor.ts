@@ -1,4 +1,5 @@
 import { waitFor } from './tools/waitTool';
+import { listRunsTool, manageScheduleTool, messageRunTool, readRunTool, startRunTool } from './tools/runsTools';
 import { neverAsks } from './fullAccess';
 import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
@@ -378,6 +379,16 @@ export class ToolExecutor implements ToolHost {
           return await jobOutput(this, call, ctx);
         case 'job_list':
           return await jobList(this, call, ctx);
+        case 'list_runs':
+          return await listRunsTool(call, ctx);
+        case 'read_run':
+          return await readRunTool(call);
+        case 'message_run':
+          return await messageRunTool(call, ctx);
+        case 'start_run':
+          return await startRunTool(this, call, ctx);
+        case 'manage_schedule':
+          return await manageScheduleTool(this, call, ctx);
         case 'wait_for':
           return await waitFor(call, ctx);
         case 'job_kill':

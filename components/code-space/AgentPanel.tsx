@@ -43,6 +43,7 @@ import { MentionChip } from './mentions/MentionChip';
 import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
+import { WakeStrip } from './WakeStrip';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
 import { PendingSkills } from './PendingSkills';
 import { QueuedMessages } from './QueuedMessages';
@@ -1045,6 +1046,7 @@ export function AgentPanel({
       {isRunning && onEditQueued && onRemoveQueued ? (
         <QueuedMessages messages={session?.queuedMessages ?? []} onEdit={onEditQueued} onRemove={onRemoveQueued} />
       ) : null}
+      <WakeStrip sessionId={session?.id} running={isRunning} />
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" ownRunShown={isRunning} />
       {reviewNotice && (

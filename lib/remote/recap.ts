@@ -25,7 +25,8 @@ export function recapSince(records: readonly RunIndexRecord[], since: number): R
   const lines: RecapLine[] = [];
   for (const run of records) {
     const waiting = run.state === 'waiting';
-    if (!waiting && !hasEnded(run.state)) continue;
+    // Asleep is work under way: it wakes by itself.
+    if (run.state === 'asleep' || (!waiting && !hasEnded(run.state))) continue;
     const at = waiting ? run.updatedAt : (run.endedAt ?? run.updatedAt);
     if (at <= since) continue;
     const title = `${run.title.slice(0, TITLE_CHARS)} (${run.projectName})`;

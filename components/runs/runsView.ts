@@ -19,7 +19,7 @@ export function needsYou(run: BoardRun): boolean {
 }
 
 export function isWorking(run: BoardRun): boolean {
-  return !needsYou(run) && (run.state === 'working' || run.state === 'queued' || run.state === 'blocked' || (run.state === 'asleep' && !run.wentOn));
+  return !needsYou(run) && (run.state === 'working' || run.state === 'queued' || run.state === 'blocked' || Boolean(run.wake));
 }
 
 export function matchesFilter(run: BoardRun, filter: RunFilter): boolean {

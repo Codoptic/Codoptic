@@ -1,3 +1,4 @@
+import { CODE_MODE_TOOL_SPECS } from './tools/specs';
 import { MODEL_SPAWN_ROLES } from './subagentRoles';
 export type ToolRiskLevel = 'safe' | 'medium' | 'high' | 'blocked';
 export type ToolPermission = 'auto' | 'approval_required' | 'blocked';
@@ -439,11 +440,16 @@ export function createDefaultToolRegistry(): ToolRegistry {
       timeoutMs: 10_000,
     }),
   );
+  // These ask for themselves (runsTools.ts): what is asked depends on the action, and Full Access asks nothing.
+  for (const [name, description, riskLevel] of [
+    ['list_runs', 'List the other runs on this Mac.', 'safe'], ['read_run', 'Read where another run stands.', 'safe'], ['message_run', 'Write to another run.', 'safe'],
+    ['start_run', 'Start another run.', 'medium'], ['manage_schedule', 'List, make or delete scheduled runs.', 'medium'],
+  ] as const) registry.register(baseTool({ name, description, inputSchema: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === name)!.inputSchema as ReturnType<typeof objectSchema>, riskLevel, permission: 'auto', timeoutMs: 120_000 }));
   registry.register(
     baseTool({
       name: 'wait_for',
       description: 'Wait for a time, a background job, a file or another run. A long wait ends the turn, and the conversation wakes by itself.',
-      inputSchema: objectSchema({ reason: { type: 'string' }, minutes: { type: 'number' }, at: { type: 'string' }, jobId: { type: 'string' }, pattern: { type: 'string' }, path: { type: 'string' }, runId: { type: 'string' } }, ['reason']),
+      inputSchema: objectSchema({ reason: { type: 'string' }, minutes: { type: 'number' }, at: { type: 'string' }, jobId: { type: 'string' }, pattern: { type: 'string' }, path: { type: 'string' }, runId: { type: 'string' }, cancel: { type: 'boolean' } }, ['reason']),
       riskLevel: 'safe',
       permission: 'auto',
       timeoutMs: 300_000,

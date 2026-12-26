@@ -23,6 +23,8 @@ import { setFileChange } from './changes';
 import { askAside } from './aside';
 import { PHONE_MODELS } from './options';
 import { isCritical } from './critical';
+import { cancelWake, wakeNow } from '@/lib/code-space/runtime/wakes/dispatcher';
+import { loadWake } from '@/lib/code-space/runtime/wakes/store';
 import { isLive } from './inbox';
 import { startSchedule, switchSchedule } from './schedules';
 import type { ActResult } from './types';
@@ -51,6 +53,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('schedule'), requestId, id, on: z.boolean() }),
   z.strictObject({ do: z.literal('run_schedule'), requestId, id }),
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
+  z.strictObject({ do: z.literal('wake'), requestId, runId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('side'), requestId, runId: id, text: z.string().trim().min(1).max(SIDE_QUESTION_CHARS) }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
@@ -142,6 +145,13 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'schedule': return switchSchedule(action.id, action.on);
     case 'run_schedule': return startSchedule(action.id);
     case 'file': return setFileChange(action.runId, action.path, action.undo);
+    case 'wake': {
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That run is no longer in the list.');
+      if (!action.on) return (await cancelWake(run.sessionId)) ? yes('It stays asleep. Write a message to go on.') : no('gone', 'It was no longer waiting.');
+      if (!(await wakeNow(run.sessionId))) return no('gone', 'It was no longer waiting.');
+      return (await loadWake(run.sessionId)) ? no('busy', 'Another run is working in this project. It tries again by itself.') : yes('It is awake.');
+    }
     case 'side': return askAside(action.runId, action.text);
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');

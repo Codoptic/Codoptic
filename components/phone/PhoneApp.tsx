@@ -274,7 +274,8 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<'code' | 'plan' | 'ask'>('code');
   const [goal, setGoal] = useState(false);
-  const [hours, setHours] = useState(24);
+  // 0: no limit, it ends when the goal is met.
+  const [hours, setHours] = useState(0);
   // Blank is the Mac's default, which is always the first choice.
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
@@ -295,7 +296,7 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
   const begin = async () => {
     setBusy(true);
     setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, hours } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
     sessionStorage.removeItem(DRAFT);
@@ -351,7 +352,7 @@ function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string)
           <span><span className="block text-base leading-6 text-ink-100">Keep going until it is done</span><span className="block text-sm leading-5 text-ink-400">A second check decides when the goal is met. For long work.</span></span>
         </label>
       )}
-      {mode === 'code' && goal && <div><p className="mb-1.5 text-sm font-semibold text-ink-200">Stop after</p><Segmented label="Longest working time" value={String(hours)} options={[{ id: '4', label: '4 h' }, { id: '12', label: '12 h' }, { id: '24', label: '1 day' }, { id: '72', label: '3 days' }]} onChange={(value) => setHours(Number(value))} className="w-full" /></div>}
+      {mode === 'code' && goal && <div><p className="mb-1.5 text-sm font-semibold text-ink-200">When should it stop?</p><Segmented label="Longest working time" value={String(hours)} options={[{ id: '0', label: 'When done' }, { id: '4', label: '4 h' }, { id: '24', label: '1 day' }, { id: '168', label: '1 week' }]} onChange={(value) => setHours(Number(value))} className="w-full" /></div>}
       {error && <p role="alert" className="text-danger">{error}</p>}
       <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim()}>{live ? 'Start the run' : 'Waiting for your Mac'}</Button>
     </form>

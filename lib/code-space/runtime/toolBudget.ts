@@ -41,6 +41,8 @@ const READ_ONLY_TOOLS = new Set([
   'read_memory',
   'propose_memory_update',
   'search_sessions',
+  'list_runs',
+  'read_run',
   // Plan-mode terminal tools: they never mutate source files (the artifact is written by the runtime).
   'ask_clarifying_questions',
   'write_plan_artifact',
@@ -52,6 +54,9 @@ const READ_ONLY_TOOLS = new Set([
   'propose_work_graph',
 ]);
 
+/** They change other conversations or this one's timing, never a file of the project, so a check made before them still holds. */
+const OUTSIDE_THE_FILES = new Set(['message_run', 'start_run', 'manage_schedule', 'wait_for']);
+
 export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY_TOOLS.has(name);
 }
@@ -61,7 +66,7 @@ export function isReadOnlyTool(name: string): boolean {
  * ask allowances, but a successful call writes /memories, so it must be charged (audit TL-6).
  */
 export function isMutatingTool(name: string): boolean {
-  return !isReadOnlyTool(name) || name === 'propose_memory_update';
+  return (!isReadOnlyTool(name) && !OUTSIDE_THE_FILES.has(name)) || name === 'propose_memory_update';
 }
 
 /**

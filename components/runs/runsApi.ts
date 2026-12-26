@@ -1,5 +1,6 @@
 /** What the Runs page reads and sends. The shapes are the server records, less what only the server needs. */
 import { readCodeSpaceProjects } from '@/lib/code-space/persistence';
+import type { WakeView } from '@/lib/code-space/runtime/wakes/store';
 import type { ProviderId } from '@/lib/agent/providers/types';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -36,6 +37,8 @@ export interface BoardRun {
   live: boolean;
   /** Its conversation carried on in a later run. */
   wentOn?: boolean;
+  /** It sleeps, and this is what wakes it. */
+  wake?: WakeView;
   approvals: Approval[];
 }
 
@@ -137,6 +140,7 @@ export async function readProjects(): Promise<ProjectChoice[]> {
 export const approveCall = (callId: string, scope: 'once' | 'session') => call(`/api/code-space/tool-calls/${id(callId)}/approve`, post({ scope }));
 export const refuseCall = (callId: string) => call(`/api/code-space/tool-calls/${id(callId)}/reject`, post({ reason: 'Refused on the Runs page' }));
 export const stopRun = (runId: string) => call(`/api/code-space/runs/${id(runId)}/cancel`, post());
+export const changeWake = (sessionId: string, action: 'wake' | 'cancel') => call('/api/code-space/wakes', post({ sessionId, do: action }));
 export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
 export const stopReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { method: 'DELETE' });
 export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });

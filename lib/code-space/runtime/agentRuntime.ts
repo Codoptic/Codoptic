@@ -377,7 +377,7 @@ export class AgentRuntime implements RuntimeHost {
     let goal: GoalRecord | null = null;
     // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
     let runRecord: GoalRecord | null = null;
-    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), comparisonId: options.comparisonId });
+    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
       if (goal && RUN_END_EVENTS.has(type)) {
@@ -406,7 +406,11 @@ export class AgentRuntime implements RuntimeHost {
       await emitRuntime('run.created', { mode, toolBudget: request.toolBudget, scaleProfile });
       await emitRuntime('run.started', { projectName: request.projectName });
       goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
-      if (goal) await emitRuntime('goal.updated', goalView(goal));
+      if (goal) {
+        await emitRuntime('goal.updated', goalView(goal));
+        // A goal works until it is met, so a wait it still had is over; the commands it waited for are this run's now.
+        await cancelWake(goal.sessionId, runId);
+      }
       runRecord = goal ? null : await openRun(request, root, runId, mode, options.resumeGoal === true);
       if (!goal && mode === 'code' && request.autonomy === 'suggest_only' && goalFromRequest(request)) {
         await emit({

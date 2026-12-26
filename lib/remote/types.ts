@@ -1,3 +1,4 @@
+import type { WakeView } from '@/lib/code-space/runtime/wakes/store';
 import type { AlertMessage } from '@/lib/alerts/message';
 import type { RunState } from '@/lib/code-space/runtime/runIndex';
 
@@ -42,6 +43,8 @@ export interface RunView {
   tokens: number;
   usd?: number;
   live: boolean;
+  /** It sleeps, and this is what wakes it. */
+  wake?: WakeView;
   /** Words sent now reach the agent, in this run or as the conversation's next one. */
   canSay: boolean;
 }

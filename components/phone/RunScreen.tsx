@@ -1,6 +1,7 @@
 'use client';
 
-import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, FileDiff, Loader2, Mic, Send, Square, Target, Wrench } from 'lucide-react';
+import { whenIt } from '@/lib/code-space/wakeTime';
+import { ArrowDown, BellOff, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, FileDiff, Loader2, Mic, Moon, Send, Square, Sunrise, Target, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -101,8 +102,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
           {files && <IconButton icon={FileDiff} label="Changed files" tone="change" className="!h-11 !w-11" onClick={() => setChanges(true)} />}
           {run?.live && <IconButton icon={Square} label="Stop the run" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
         </div>
-        {feed.loaded && !feed.missing && <Progress goal={feed.goal} live={run?.live ?? false} plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
-        {run && <Usage run={run} now={now} />}
+        {feed.loaded && !feed.missing && <Progress goal={feed.goal} live={run?.live ?? false} plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} usage={run ? <Usage run={run} now={now} /> : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
       </header>
 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
@@ -122,6 +122,14 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
       )}
 
       <footer className="shrink-0 space-y-2 border-t border-ink-700 bg-ink-900 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5">
+        {run?.wake && (
+          <div className="flex items-center gap-2 rounded-xl border border-ink-700 px-3 py-1.5">
+            <Moon size={20} aria-hidden className="shrink-0 text-ink-400" />
+            <span className="min-w-0 flex-1 text-sm leading-5"><span className="block font-medium text-ink-100">Wakes {whenIt(run.wake)}</span><span className="line-clamp-2 text-ink-400">{run.wake.reason}</span></span>
+            <IconButton icon={Sunrise} label="Wake now" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void act({ do: 'wake', runId: feed.runId, on: true })} />
+            <IconButton icon={BellOff} label="Don’t wake it" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void act({ do: 'wake', runId: feed.runId, on: false })} />
+          </div>
+        )}
         {needs.map((need) => (
           <button key={need.id} type="button" onClick={() => onNeed(need)} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-warn/60 bg-warn/10 px-4 py-2 text-left active:bg-warn/20">
             <CircleAlert size={20} aria-hidden className="shrink-0 text-warn" />
@@ -186,10 +194,10 @@ function Quick({ label, disabled, onClick }: { label: string; disabled: boolean;
 }
 
 /** Where the run is: how much of its plan is done, what it is doing now, and the rest of the plan one tap away. */
-function Progress({ goal, live, plan, now, all, onAll }: { goal?: GoalProgress; live: boolean; plan: PlanStep[]; now: string | null; all: boolean; onAll: () => void }) {
+function Progress({ goal, live, plan, now, usage, all, onAll }: { usage: React.ReactNode; goal?: GoalProgress; live: boolean; plan: PlanStep[]; now: string | null; all: boolean; onAll: () => void }) {
   const done = plan.filter((step) => step.done).length;
   const next = plan.find((step) => !step.done);
-  if (!plan.length && !now && !goal) return null;
+  if (!plan.length && !now && !goal) return <>{usage}</>;
   return (
     <details className="group pl-3 pr-1">
       <summary className="flex min-h-11 cursor-pointer flex-col justify-center before:!hidden">
@@ -210,6 +218,7 @@ function Progress({ goal, live, plan, now, all, onAll }: { goal?: GoalProgress; 
             </li>
           ))}
         </ol>
+        {usage}
         <label className="flex min-h-11 items-center gap-3 text-sm text-ink-200"><input type="checkbox" checked={all} onChange={onAll} className="!h-5 !w-5" />Show every step the agent takes</label>
       </div>
     </details>

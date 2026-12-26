@@ -61,6 +61,7 @@ import { useRequestScope } from './workspace/useRequestScope';
 import { useSessionStore } from './workspace/useSessionStore';
 import { fitPanelWidths, SESSIONS_WIDTH, WORK_WIDTH } from './workspace/panelWidths';
 import { ResizeHandle } from './workspace/ResizeHandle';
+import { useConversationStates, type ConversationState } from '@/lib/code-space/client/conversationStates';
 import { SessionSidebar } from './SessionSidebar';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
@@ -693,12 +694,22 @@ export function CodeSpaceWorkspace() {
   const projectPaths = useMemo(() => (mentionIndexHook.index?.entries ?? []).filter((entry) => entry.type === 'file').map((entry) => entry.relativePath), [mentionIndexHook.index]);
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 
+  const conversationStates = useConversationStates();
+  const runningIds = useMemo(() => new Set([...(agentRunning && activeSession ? [activeSession.id] : []), ...agentRun.reattachedSessionIds]), [agentRunning, activeSession, agentRun.reattachedSessionIds]);
+  // The open conversation counts as read, also what it says while it is open.
+  const seenId = activeSession?.id;
+  const seenUpdate = activeSession?.updatedAt;
+  useEffect(() => {
+    if (seenId) patchSession(seenId, (current) => ((current.seenAt ?? 0) >= current.updatedAt ? current : { ...current, seenAt: Date.now() }));
+  }, [seenId, seenUpdate, patchSession]);
+
   const showLeft = leftVisible && !drawer;
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
   const showConversation = !rightVisible || (!narrow && !workExpanded);
-  const newConversation = () => {
-    if (!activeProjectId) return;
-    const session = createSession(activeProjectId);
+  const newConversation = (projectId = activeProjectId) => {
+    if (!projectId) return;
+    if (projectId !== activeProjectId) setActiveProjectId(projectId);
+    const session = createSession(projectId);
     updateSession(session);
     setActiveSessionId(session.id);
     setDrawerOpen(false);
@@ -712,14 +723,38 @@ export function CodeSpaceWorkspace() {
     void loadTree(activeProject, '');
     await editor.reloadCleanTabs(activeProject);
   };
+  const openConversation = (session: CodeSpaceAgentSession) => {
+    // A conversation belongs to its project, so its files and branch come along.
+    if (session.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
+    setActiveSessionId(session.id);
+    setDrawerOpen(false);
+  };
+  /** A conversation started from a phone, a schedule or another run: it is brought in here and its run is followed from the start. */
+  const openFromElsewhere = async (state: ConversationState) => {
+    let project = projects.find((item) => item.rootPath === state.projectRoot);
+    if (!project) {
+      project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });
+      await projectActions.addProject(project);
+    }
+    const session = createSession(project.id, state.title, state.mode === 'ask' || state.mode === 'plan' ? state.mode : 'code');
+    updateSession({
+      ...session, id: state.sessionId, createdAt: state.startedAt, status: 'running', followRunId: state.runId, runCursor: { runId: state.runId, sequence: 0 },
+      messages: [{ id: `elsewhere-${state.runId}`, role: 'user', content: state.request, createdAt: state.startedAt, metadata: { runId: state.runId } }],
+    });
+    setActiveProjectId(project.id);
+    setActiveSessionId(state.sessionId);
+    setDrawerOpen(false);
+    agentRun.reattachInFlightSessions();
+  };
   const sidebar = (width: number | string) => (
     <SessionSidebar
       width={width}
       projects={projects}
       activeProject={activeProject}
-      sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
+      sessions={sessions}
+      states={conversationStates}
       activeSessionId={activeSessionId}
-      runningSessionId={agentRunning ? activeSession?.id ?? null : null}
+      runningSessionIds={runningIds}
       onSelectProject={setActiveProjectId}
       onOpenFolder={folderBrowser.openBrowser}
       onCloneRepository={() => void projectActions.promptToCloneGithub()}
@@ -727,9 +762,11 @@ export function CodeSpaceWorkspace() {
       onRenameProject={(project) => void projectActions.promptProjectRename(project)}
       onRemoveProject={projectActions.setProjectToDelete}
       onNewSession={newConversation}
-      onSelectSession={(id) => {
-        setActiveSessionId(id);
-        setDrawerOpen(false);
+      onSelectSession={openConversation}
+      onOpenState={(state) => void openFromElsewhere(state)}
+      onChangeSession={(session, change) => {
+        patchSession(session.id, (current) => ({ ...current, ...change }));
+        if (change.archived && session.id === activeSessionId) setActiveSessionId(null);
       }}
       onRenameSession={renameSession}
       onDeleteSession={removeSessionRecord}

@@ -263,6 +263,10 @@ export interface CodeSpaceAgentSession {
   createdAt: number;
   updatedAt: number;
   archived: boolean;
+  /** Kept at the top of the conversation list. */
+  pinned?: boolean;
+  /** When the person last had it open; newer activity marks it as not read. */
+  seenAt?: number;
   localCacheVersion: number;
   toolBudget: number;
   toolCallCount: number;

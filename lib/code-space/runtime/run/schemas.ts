@@ -66,6 +66,8 @@ export const AgentRuntimeRequestSchema = z.object({
   images: PicturesSchema.optional(),
   /** Work until this condition holds (goal mode), for at most this many hours of working time. */
   goal: z.object({ condition: z.string().trim().min(1).max(8_000), maxHours: z.number().min(0.05).max(2160).optional() }).optional(),
+  /** The conversation that started this run with start_run. */
+  startedBy: z.string().max(200).optional(),
   /** Set when the conversation woke by itself: how many waits in a row, and how many of those changed no file. */
   wakes: z.object({ count: z.number().int().nonnegative(), quiet: z.number().int().nonnegative() }).optional(),
   /**

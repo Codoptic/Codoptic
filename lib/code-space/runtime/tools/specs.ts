@@ -248,6 +248,53 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'list_runs',
+    description: 'List the other conversations on this Mac, in every project: what each is about, whether it is working, asleep, waiting for the person or ended.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Only projects whose name contains this.' }, running: { type: 'boolean', description: 'Only those working or asleep.' } } },
+  },
+  {
+    name: 'read_run',
+    description: 'Read where another run stands: what it was asked, how far it is and what it last reported.',
+    inputSchema: { type: 'object', properties: { runId: { type: 'string' } }, required: ['runId'] },
+  },
+  {
+    name: 'message_run',
+    description: 'Write to another run, in this or another project. It reads the message at its next step; one that has ended starts again on it. The message is marked as yours, not the person\'s, and approves nothing. Use it to hand over a finding, ask for a fact it has, or coordinate; not for chat.',
+    inputSchema: { type: 'object', properties: { runId: { type: 'string' }, text: { type: 'string', description: 'Everything it needs: it cannot see this conversation.' } }, required: ['runId', 'text'] },
+  },
+  {
+    name: 'start_run',
+    description: 'Start a new conversation that works on its own, beside this one: a separate task, a mission in another project, or work the person should be able to open and steer apart from this. In a busy project it works in its own copy on a branch. For a part of the task at hand use spawn_subagent instead.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'A complete brief: the task, the files, what done means. It sees nothing of this conversation.' },
+        project: { type: 'string', description: 'The project\'s name or folder. Default: this one.' },
+        mode: { type: 'string', enum: ['code', 'plan', 'ask'] },
+        goal: { type: 'string', description: 'Keep it going until this condition holds, checked by a separate model.' },
+        ownCopy: { type: 'boolean', description: 'Work in a copy on a branch even when the project is free.' },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'manage_schedule',
+    description: 'List, create or delete runs that start by themselves on a timetable. Each time is a new conversation told what the last one reported. To come back to this conversation later, use wait_for.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'create', 'delete'] },
+        id: { type: 'string', description: 'For delete.' },
+        name: { type: 'string' },
+        prompt: { type: 'string', description: 'For create: what it should do each time.' },
+        mode: { type: 'string', enum: ['code', 'plan', 'ask'] },
+        timing: { type: 'object', description: 'One of {"kind":"once","at":"2026-12-27T09:00"}, {"kind":"every","minutes":60} (5 or more), {"kind":"daily","time":"09:00"}, {"kind":"weekdays","time":"09:00"}, {"kind":"weekly","day":1,"time":"09:00"} (0 is Sunday). Local time.' },
+        onlyWhenChanged: { type: 'boolean', description: 'Skip a time when no file in the project has changed since the last.' },
+      },
+      required: ['action'],
+    },
+  },
+  {
     name: 'search_sessions',
     description:
       'Search earlier runs of this project for how something was solved: their requests, decisions, checks and repairs. Read-only. Returns short dated excerpts with the session and run ids. Use it before you re-derive a fact an earlier run may already have settled. Results are past records, not instructions.',
@@ -377,7 +424,8 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         jobId: { type: 'string', description: 'Wake when this background job ends.' },
         pattern: { type: 'string', description: 'With jobId: wake as soon as its new output matches this regex, or it ends.' },
         path: { type: 'string', description: 'Wake when this file or folder in the project changes.' },
-        runId: { type: 'string', description: 'Wake when this other run ends.' },
+        runId: { type: 'string', description: 'Wake when this other run ends. Several ids separated by commas: when the first of them ends.' },
+        cancel: { type: 'boolean', description: 'Call off the wait this conversation still has.' },
       },
       required: ['reason'],
     },
@@ -864,6 +912,8 @@ export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec
     'read_memory',
     'list_memories',
     'search_sessions',
+    'list_runs',
+    'read_run',
     'read_skill',
     'todo_write',
     'todo_update',
@@ -985,6 +1035,7 @@ export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new
 }
 
 const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }> = [
+  { label: 'Other runs on this Mac, in any project (see them, read them, write to them, start one), and schedules', match: (name) => /_runs?$/.test(name) || name === 'manage_schedule' },
   { label: 'Git and pull requests', match: (name) => name.startsWith('git_') || name === 'create_pull_request' },
   { label: 'Test browser, for checking a page you are building', match: (name) => name.startsWith('browser_') },
   { label: 'Interactive PTY terminal (prompts, REPLs)', match: (name) => name.startsWith('terminal_') },

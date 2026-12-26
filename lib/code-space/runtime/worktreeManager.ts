@@ -61,6 +61,14 @@ function dependencyLinks(dest: string): string[] {
   }).map((name) => `:(exclude,top)${name}`);
 }
 
+/** Commits everything a run left in its copy to the branch it is on. False when there was nothing, or git refused. */
+export function commitWorktree(dest: string, message: string): boolean {
+  const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
+  const links = dependencyLinks(dest);
+  if (!run(['status', '--porcelain', '--', '.', ...links]).stdout?.trim()) return false;
+  return run(['add', '-A', '--', '.', ...links]).status === 0 && run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '-m', message.slice(0, 200)]).status === 0;
+}
+
 export function removeWorktree(root: string, packageId: string): boolean {
   const dest = worktreePath(root, packageId);
   const result = spawnSync('git', ['worktree', 'remove', '--force', dest], { cwd: root, encoding: 'utf8' });
