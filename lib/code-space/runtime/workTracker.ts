@@ -191,7 +191,9 @@ export class WorkTracker {
     if (typeof input.reproduce === 'string' && input.reproduce.trim()) s.reproduction = normalizeCommand(input.reproduce, this.root);
     if (typeof input.notReproducedBecause === 'string' && input.notReproducedBecause.trim()) s.notReproducedBecause = input.notReproducedBecause.trim();
 
-    const texts = Array.isArray(input.requirements) ? input.requirements.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
+    // Some models send the list as one text, a line each. It was dropped without a word, and every later mark failed.
+    const given = typeof input.requirements === 'string' ? input.requirements.split('\n').map((line) => line.replace(/^\s*(?:[-*\u2022]|R?\d+[.):])\s*/, '')) : input.requirements;
+    const texts = Array.isArray(given) ? given.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
     if (texts.length && contract.requirements.some((item) => item.source === 'plan_acceptance')) {
       notes.push('The approved plan\'s Acceptance section already lists the requirements, so the requirements given here were not added.');
     } else {

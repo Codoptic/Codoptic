@@ -2289,7 +2289,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '# How to work',
     '- Understand before you change. Find code with glob and search_text, read it with read_file. When an error, traceback or failing test names a file, read that file first.',
     '- Call independent tools together in one turn (several reads or searches at once). Do not repeat a call whose result you already have.',
-    '- Edit existing files with edit_file (exact search/replace; if an edit fails, re-read that region and retry with a smaller search). Create files with create_files.',
+    '- Edit existing files with edit_file (exact search/replace; if an edit fails, re-read that region and retry with a smaller search). Several changes, in one file or in many, go in one call, one entry each in edits. Create files with create_files.',
     suggestOnly
       ? '- You are in suggest-only mode: propose changes with edit_file/create_files; they are shown to the user for review. Do not run commands.'
       : '- run_command is a real bash shell: use it for tests, builds, linters, git and quick checks (pipes, && and redirects work). Read, search and edit files with the dedicated tools, not the shell. Start servers and watchers with background:true.',

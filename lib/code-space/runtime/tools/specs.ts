@@ -263,7 +263,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'edit_file',
     description:
-      'Apply exact SEARCH/REPLACE edit blocks to existing files on disk. Each edit\'s "search" must match current file content exactly and uniquely. The server checkpoints, conflict-checks, syntax-validates, and writes. Returns diffs or actionable diagnostics to fix and retry. Prefer create_files for new files and scratch-project scaffolds.',
+      'Apply exact SEARCH/REPLACE edit blocks to existing files on disk. Each edit\'s "search" must match current file content exactly and uniquely. Put every change you already know in one call, one entry each. The server checkpoints, conflict-checks, syntax-validates, and writes. Returns diffs or actionable diagnostics to fix and retry. Prefer create_files for new files and scratch-project scaffolds.',
     inputSchema: {
       type: 'object',
       properties: {

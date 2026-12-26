@@ -104,6 +104,12 @@ describe('WorkTracker: completion holds', () => {
 });
 
 describe('WorkTracker: declare_work', () => {
+  it('reads a list sent as one text, a line each', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Rename it'));
+    tracker.declare({ requirements: '- Adds the flag\n2. Documents the flag\n\n3 files stay as they are' });
+    expect(tracker.contract.requirements.map((item) => item.text)).toEqual(['Adds the flag', 'Documents the flag', '3 files stay as they are']);
+  });
+
   it('adds declared requirements only when the plan has no Acceptance section, numbered on from there', async () => {
     const plain = await WorkTracker.open(null, 's', createImplementationContract('Rename it'));
     plain.declare({ kind: 'feature', requirements: ['Adds the flag', 'Documents the flag'] });
