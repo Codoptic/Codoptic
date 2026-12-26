@@ -1,20 +1,22 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AppWindow, Bell, ChevronDown, HeartPulse, Info, KeyRound, type LucideIcon, Laptop } from 'lucide-react';
+import { AppWindow, Bell, ChevronDown, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Smartphone } from 'lucide-react';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { BrowsersSettings } from './BrowsersSettings';
 import { MacControlSettings } from './MacControlSettings';
 import { ModelsSettings } from './ModelsSettings';
+import { PhoneSettings } from './PhoneSettings';
 
-export const SETTINGS_SECTIONS = ['models', 'browsers', 'mac', 'alerts', 'health', 'about'] as const;
+export const SETTINGS_SECTIONS = ['models', 'browsers', 'mac', 'phone', 'alerts', 'health', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
   models: { label: 'Models and keys', hint: 'Which provider and model answer, and where keys live', icon: KeyRound },
   browsers: { label: 'Browsers', hint: 'Let the agent work in your own browser, where you are signed in', icon: AppWindow },
   mac: { label: 'Mac apps', hint: 'Let the agent look at and use other apps on this Mac', icon: Laptop },
+  phone: { label: 'Phone', hint: 'Follow and steer runs from your phone, wherever you are', icon: Smartphone },
   alerts: { label: 'Alerts', hint: 'Mac, email and ntfy alerts for finished and failed runs', icon: Bell },
   health: { label: 'Health', hint: 'Checks that the local server and its tools are working', icon: HeartPulse },
   about: { label: 'About', hint: 'How Codoptic handles your code', icon: Info },
@@ -105,6 +107,7 @@ export function SettingsPage() {
             {section === 'models' && <ModelsSettings />}
             {section === 'browsers' && <BrowsersSettings />}
             {section === 'mac' && <MacControlSettings />}
+            {section === 'phone' && <PhoneSettings />}
             {section === 'alerts' && <AlertsSection />}
             {section === 'health' && <HealthPanel />}
             {section === 'about' && <AboutSection />}

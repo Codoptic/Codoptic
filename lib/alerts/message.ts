@@ -18,6 +18,8 @@ export interface AlertMessage {
   ownWords?: string;
   /** What happens when nobody answers. */
   otherwise?: string;
+  /** The run on the phone page, when a phone is paired. */
+  open?: string;
   urgent: boolean;
 }
 
@@ -88,10 +90,11 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
     tags: [message.urgent ? 'raised_hand' : 'white_check_mark'],
     ...(reply
       ? {
-          click: reply.url,
+          // The run itself when a phone is paired: words can be written there too, with the whole story in view.
+          click: message.open ?? reply.url,
           actions: buttons.map((choice) => ({ action: 'http' as const, label: redactSecretText(choice.label).slice(0, 40), url: reply.url, method: 'POST' as const, body: `${reply.code} ${choice.say}`, clear: true as const })),
         }
-      : {}),
+      : message.open ? { click: message.open } : {}),
   };
 }
 
@@ -120,6 +123,7 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
     detail,
     reply && message.choices.map((choice) => `  ${choice.say}${choice.say.toLowerCase() === choice.label.toLowerCase() ? '' : `  ${clean(choice.label)}`}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${clean(choice.description)}` : ''}`).join('\n'),
     answerNote,
+    message.open && `Open the run: ${message.open}`,
     message.otherwise,
     !reply && message.urgent && 'Answer in Codoptic on your Mac.',
     reply && `----- ${REPLY_MARKER} -----`,
@@ -141,6 +145,6 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
         : '')
     : '';
   const small = 'margin:16px 0 0;font-size:14px;line-height:20px;color:#5b6270';
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escape(clean(message.project))}: ${escape(clean(brief(message.task, 140)))}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escape(clean(message.headline))}</h1>${body ? `<p style="margin:12px 0 0;font-size:16px;line-height:24px">${paragraphs(body)}</p>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escape(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escape(answerNote)}</p>` : ''}${message.otherwise ? `<p style="${small}">${escape(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escape(clean(message.project))}: ${escape(clean(brief(message.task, 140)))}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escape(clean(message.headline))}</h1>${body ? `<p style="margin:12px 0 0;font-size:16px;line-height:24px">${paragraphs(body)}</p>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escape(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escape(answerNote)}</p>` : ''}${message.open ? `<p style="${small}"><a href="${escape(message.open)}" style="color:#3b5bdb">Open the run on your phone</a></p>` : ''}${message.otherwise ? `<p style="${small}">${escape(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;
   return { subject, text, html };
 }

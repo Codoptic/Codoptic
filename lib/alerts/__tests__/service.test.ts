@@ -271,7 +271,7 @@ describe('sending', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     sendRunSignal({ run: run({ runId: 'r2', state: 'blocked' }), before: 'working' });
     sendRunSignal({ run: run({ runId: 'r3', state: 'blocked' }), before: 'working' });
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(4));
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(6));
     sendRunSignal({ run: run({ runId: 'r3', state: 'working' }), before: 'blocked' });
     await vi.advanceTimersByTimeAsync(STUCK_MS - 1_000);
     expect(sent.mac).toEqual([]);

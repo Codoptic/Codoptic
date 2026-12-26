@@ -54,7 +54,7 @@ export interface AgentToolLine {
 }
 
 /** Runtime set-up steps reported as tools; they belong in the run details, not the conversation. */
-const INTERNAL_STEPS = new Set([
+export const INTERNAL_STEPS = new Set([
   'classify_task',
   'load_project_rules',
   'load_project_memories',
@@ -65,7 +65,7 @@ const INTERNAL_STEPS = new Set([
   'plan_validation',
 ]);
 /** Tools that have their own presentation (patch cards, the todo list, question cards, the final reply). */
-const SHOWN_ELSEWHERE = new Set([
+export const SHOWN_ELSEWHERE = new Set([
   'edit_file',
   'create_files',
   'create_directory',
@@ -256,9 +256,11 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
       label =
         call.name === 'run_validation_matrix'
           ? 'Run project checks'
-          : str(input.description) || str(input.command)
-            ? `Ran ${short(str(input.description) || str(input.command))}`
-            : 'Ran a command';
+          : str(input.description)
+            ? short(str(input.description))
+            : str(input.command)
+              ? `Ran ${short(str(input.command))}`
+              : 'Ran a command';
       break;
     case 'job_output':
       label = 'Check background job';

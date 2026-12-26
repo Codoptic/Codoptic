@@ -1,0 +1,169 @@
+import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/code-space/agentTimeline';
+import { countChanges } from '@/lib/code-space/lineDiff';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import type { AgentEvent } from '@/lib/code-space/runtime/events';
+import type { FeedItem, FeedStep, PlanStep } from './types';
+
+/**
+ * A run as a phone reads it. A run's stored events can be megabytes; a phone wants what was said, what was done and what
+ * came of it. Each event changes at most a few items, and only those are sent, so a live run costs little data.
+ */
+
+const DETAIL_CHARS = 1_600;
+const ITEMS_KEPT = 200;
+const STEPS_KEPT = 60;
+const clip = (text: string, most = DETAIL_CHARS) => (text.length > most ? `${text.slice(0, most).trimEnd()}\n…` : text);
+const words = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+
+/** The agent's own bookkeeping. It says nothing about the work to someone following along. */
+const BOOKKEEPING = new Set(['declare_work', 'mark_requirement', 'tool_search', 'load_tools', 'record_decision', 'record_verdict', 'report_findings']);
+
+type Event = Pick<AgentEvent, 'type' | 'payload' | 'createdAt'> & { sequence?: number };
+
+export class RunFeed {
+  readonly items: FeedItem[] = [];
+  readonly plan: PlanStep[] = [];
+  private changed = new Set<FeedItem>();
+  private planChanged = false;
+  private made = 0;
+  /** The final answer, which arrives in pieces. */
+  private answer = '';
+  /** The agent's message that is still being written. */
+  private message: FeedItem | null = null;
+  private steps: FeedItem | null = null;
+  private readonly calls = new Map<string, { item: FeedItem; step: FeedStep; name: string; input: unknown; at: number }>();
+  last = 0;
+
+  constructor(request?: { text: string; at: number }) {
+    if (request?.text) this.push({ kind: 'you', text: request.text, at: request.at });
+  }
+
+  /** What has changed since this was last asked. */
+  take(): { items: FeedItem[]; plan?: PlanStep[] } {
+    const items = this.items.filter((item) => this.changed.has(item));
+    const plan = this.planChanged ? [...this.plan] : undefined;
+    this.changed = new Set();
+    this.planChanged = false;
+    return { items, ...(plan ? { plan } : {}) };
+  }
+
+  add(event: Event): void {
+    if (event.sequence !== undefined) {
+      if (event.sequence <= this.last) return;
+      this.last = event.sequence;
+    }
+    const at = event.createdAt;
+    const payload = (event.payload ?? {}) as Record<string, unknown>;
+    switch (event.type) {
+      case 'page.event': return this.page(payload as unknown as AgentSSEEvent, at);
+      case 'message.assistant.delta': return this.say((this.answer += String(payload.text ?? '')), at);
+      case 'message.assistant.completed':
+        this.answer = '';
+        return this.say(words(payload.content), at);
+      case 'user.steering': {
+        for (const message of Array.isArray(payload.messages) ? payload.messages : []) if (words(message?.text)) this.push({ kind: 'you', text: words(message.text), at });
+        return;
+      }
+      case 'user.steering.undelivered': return void this.push({ kind: 'note', tone: 'wait', text: 'The run ended before it read your last message. Send it again to go on.', at });
+      case 'tool.approval.required': return typeof payload.toolCallId === 'string' ? void this.push({ kind: 'note', tone: 'wait', text: 'It asked for your approval.', at }) : undefined;
+      case 'tool.approved': return void this.push({ kind: 'note', tone: 'good', text: 'Approved.', at });
+      case 'tool.rejected': return void this.push({ kind: 'note', text: words(payload.reason) || 'Declined.', at });
+      case 'tool.approval.timeout': return void this.push({ kind: 'note', text: 'Nobody answered in time, so it was declined.', at });
+      case 'goal.updated': return payload.status === 'met' ? void this.push({ kind: 'note', tone: 'good', text: 'The goal is met.', at }) : undefined;
+      case 'run.completed': return this.end(payload, at);
+      case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The run failed.', detail: clip(words(payload.message)), at });
+      case 'run.cancelled': return void this.push({ kind: 'end', text: 'The run was stopped.', at });
+    }
+  }
+
+  private end(payload: Record<string, unknown>, at: number): void {
+    const [text, tone] =
+      payload.status === 'cancelled' ? (['The run was stopped.', 'plain'] as const)
+      : payload.phase === 'awaiting_clarification' ? (['It has a question for you.', 'wait'] as const)
+      : payload.status === 'awaiting_review' ? (['Its changes are ready for you to review.', 'wait'] as const)
+      : payload.status === 'verified' ? (['Finished and checked.', 'good'] as const)
+      : (['Finished. Some of it is not checked.', 'plain'] as const);
+    this.push({ kind: 'end', text, tone, at });
+  }
+
+  private page(event: AgentSSEEvent, at: number): void {
+    switch (event.type) {
+      case 'text_delta': return this.say(event.delta, at);
+      case 'tool_start': return this.start(event, at);
+      case 'tool_result': return this.finish(event);
+      case 'patch_history': {
+        const { patch } = event;
+        if (patch.status !== 'applied') return;
+        const before = this.items.at(-1);
+        // Edits to one file in a row are one line, with their sum.
+        if (before?.kind === 'file' && before.text === patch.filePath) {
+          before.added = (before.added ?? 0) + (patch.added ?? 0);
+          before.removed = (before.removed ?? 0) + (patch.removed ?? 0);
+          before.detail = clip(`${before.detail ?? ''}\n${patch.diff ?? ''}`, 4_000);
+          return void this.changed.add(before);
+        }
+        const count = patch.added === undefined ? countChanges(patch.diff ?? '') : null;
+        return void this.push({ kind: 'file', text: patch.filePath, added: patch.added ?? count?.additions, removed: patch.removed ?? count?.deletions, detail: clip(patch.diff ?? '', 4_000), at });
+      }
+      case 'validation_result':
+        return void this.push({ kind: 'check', text: event.command, tone: event.status === 'passed' ? 'good' : event.status === 'failed' ? 'bad' : 'plain', detail: clip(event.output.length > DETAIL_CHARS ? `…\n${event.output.slice(-DETAIL_CHARS)}` : event.output, DETAIL_CHARS + 4), at });
+      case 'todo_created': {
+        const { id, text, done } = event.todo;
+        const known = this.plan.find((step) => step.id === id);
+        if (known) Object.assign(known, { text, done });
+        else this.plan.push({ id, text, done });
+        this.planChanged = true;
+        return;
+      }
+      case 'todo_updated': {
+        const step = this.plan.find((item) => item.id === event.todoId);
+        if (step) step.done = event.done;
+        this.planChanged = true;
+      }
+    }
+  }
+
+  /** The whole of what the agent has said in this message so far. The same message growing stays one item. */
+  private say(text: string, at: number): void {
+    const said = text.trim();
+    if (!said) return;
+    const open = this.message;
+    if (open && (said.startsWith(open.text) || open.text.startsWith(said))) {
+      if (said.length > open.text.length) {
+        open.text = said;
+        this.changed.add(open);
+      }
+    } else this.message = this.push({ kind: 'agent', text: said, at });
+  }
+
+  private start(event: { toolCallId: string; tool: string; input: unknown }, at: number): void {
+    if (INTERNAL_STEPS.has(event.tool) || BOOKKEEPING.has(event.tool) || SHOWN_ELSEWHERE.has(event.tool) || this.calls.has(event.toolCallId)) return;
+    if (this.items.at(-1) !== this.steps || !this.steps || this.steps.steps!.length >= STEPS_KEPT) this.steps = this.push({ kind: 'steps', text: '', steps: [], at });
+    const item = this.steps!;
+    const line = describeToolCall({ id: event.toolCallId, name: event.tool, input: event.input, status: 'running', createdAt: at } as never);
+    const step: FeedStep = { id: event.toolCallId, label: line.label, state: 'running' };
+    item.steps!.push(step);
+    item.text = line.label;
+    this.calls.set(event.toolCallId, { item, step, name: event.tool, input: event.input, at });
+    this.changed.add(item);
+  }
+
+  private finish(event: { toolCallId: string; output: unknown; error?: string }): void {
+    const call = this.calls.get(event.toolCallId);
+    if (!call) return;
+    call.step.state = event.error ? 'failed' : 'done';
+    const line = describeToolCall({ id: event.toolCallId, name: call.name, input: call.input, output: event.output, error: event.error, status: event.error ? 'error' : 'success', createdAt: call.at } as never);
+    if (line.detail) call.step.detail = clip(line.detail);
+    this.changed.add(call.item);
+    this.calls.delete(event.toolCallId);
+  }
+
+  private push(item: Omit<FeedItem, 'id'>): FeedItem {
+    const made: FeedItem = { ...item, id: `i${++this.made}` };
+    if (item.kind !== 'agent') this.message = null;
+    this.items.push(made);
+    this.changed.add(made);
+    if (this.items.length > ITEMS_KEPT) this.items.shift();
+    return made;
+  }
+}

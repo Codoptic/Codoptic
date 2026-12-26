@@ -583,3 +583,40 @@ input {
 .code-space-inline-hunk-widget button {
   line-height: 1;
 }
+
+/* The agent's words on a phone: the few shapes a message has, spaced for reading. */
+.phone-words > * + * {
+  margin-top: 0.75rem;
+}
+.phone-words :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  color: rgb(var(--ink-100));
+}
+.phone-words :is(ul, ol) {
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+.phone-words ol {
+  list-style: decimal;
+}
+.phone-words li + li {
+  margin-top: 0.25rem;
+}
+.phone-words code {
+  font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+.phone-words pre {
+  overflow-x: auto;
+  border-radius: 10px;
+  background: rgb(var(--ink-850));
+  padding: 0.75rem;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.phone-words :is(td, th) {
+  border: 1px solid rgb(var(--ink-700));
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+}

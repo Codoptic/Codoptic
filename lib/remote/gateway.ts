@@ -1,0 +1,257 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { notifyMac } from '@/lib/alerts/channels';
+import { getApiToken, API_TOKEN_COOKIE } from '@/lib/security/apiToken';
+import { APPROVAL_COOKIE, getApprovalNonce } from '@/lib/security/approvalAuthority';
+import { AccessError, endSession, finishPairing, finishSignIn, pairingOptions, readSession, signInOptions, SESSION_MAX_MS, takeAttempt, takeConfirmed, type Site } from './access';
+import { CONFIRMED_HEADER, GATE_HEADER, gateValue, PHONE_HEADER } from './gate';
+import { LOCK_CSS, LOCK_JS, lockPage, MANIFEST, SERVICE_WORKER } from './lockPage';
+
+/**
+ * The only thing the tunnel can reach. It listens on this Mac's loopback, lets in a paired phone with a live session, and
+ * passes on only the addresses listed here: the phone page, its scripts and styles, and app/api/phone. Everything else in
+ * Codoptic (the terminal, files, keys, settings) has no address from outside. It is refused by not being on the list, so
+ * a route added later is closed until someone opens it.
+ */
+
+const COOKIE = '__Host-codoptic_phone';
+const AUTH_BODY = 64 * 1024;
+const API_BODY = 256 * 1024;
+const APP_GET = [/^\/_next\/static\/[\w./@()[\]~%-]+$/, /^\/api\/phone\/(home|stream|projects|push)$/, /^\/api\/phone\/runs\/[^/]{1,200}(\/changes)?$/];
+const APP_POST = [/^\/api\/phone\/(act|start|push)$/];
+/** The phone app is one page, which reads what to show from the query. */
+const PAGE = '/phone';
+
+export interface GatewayOptions {
+  site: () => Site | null;
+  /** Where Codoptic itself listens. */
+  app: () => string | null;
+}
+
+const sha = (text: string) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
+const BASE_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'strict-transport-security': 'max-age=31536000',
+  'x-frame-options': 'DENY',
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+  'permissions-policy': 'camera=(), microphone=(self), geolocation=(), payment=()',
+  'x-robots-tag': 'noindex, nofollow',
+};
+const csp = (scripts: string) =>
+  `default-src 'none'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+
+export function createGateway(options: GatewayOptions): http.Server {
+  const server = http.createServer((req, res) => {
+    void handle(req, res, options).catch((error: unknown) => {
+      if (res.headersSent) return void res.destroy();
+      if (error instanceof AccessError) return send(res, error.status, { error: { code: error.code, message: error.message } });
+      console.error('[phone]', error instanceof Error ? error.message : error);
+      send(res, 502, { error: { code: 'not_available', message: 'Codoptic did not answer. Try again in a moment.' } });
+    });
+  });
+  // A body that trickles in must not hold a connection for long. A live stream is a response, so these do not end it.
+  server.requestTimeout = 60_000;
+  server.headersTimeout = 15_000;
+  server.maxConnections = 200;
+  return server;
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(JSON.stringify(body));
+}
+
+function asset(res: http.ServerResponse, type: string, body: string | Buffer, headers: Record<string, string> = {}): void {
+  res.writeHead(200, { ...BASE_HEADERS, 'content-type': type, 'cache-control': 'no-cache', ...headers });
+  res.end(body);
+}
+
+const cookieOf = (req: http.IncomingMessage) => (req.headers.cookie ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? '';
+const setCookie = (token: string) => ({ 'set-cookie': `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${token ? Math.floor(SESSION_MAX_MS / 1000) : 0}` });
+
+async function readBody(req: http.IncomingMessage, limit: number, withinMs: number): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  const late = setTimeout(() => req.destroy(), withinMs);
+  req.once('close', () => clearTimeout(late));
+  for await (const part of req as AsyncIterable<Buffer>) {
+    size += part.length;
+    if (size > limit) throw new AccessError(413, 'too_large', 'That is too much to send at once.');
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+const fromNodeModules = (file: string) => readFileSync(path.join(process.cwd(), 'node_modules', file));
+
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, options: GatewayOptions): Promise<void> {
+  const site = options.site();
+  const method = req.method ?? 'GET';
+  let url: URL;
+  try {
+    url = new URL(req.url ?? '/', 'http://gateway');
+  } catch {
+    return send(res, 400, { error: { code: 'bad_request', message: 'That address is not valid.' } });
+  }
+  // The Worker says which address was asked for. Anything but the one we set up is somebody else's page in front of it.
+  if (!site || req.headers['x-forwarded-host'] !== site.host) return send(res, 421, { error: { code: 'wrong_address', message: 'This address does not lead to Codoptic.' } });
+  const { pathname } = url;
+  // An encoded slash, dot or backslash means one thing here and another to whoever decodes it next. No address of ours has one.
+  if (/^[^?]*(%(2e|2f|5c|25|00)|\\|\/\/)/i.test(req.url ?? '')) return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
+
+  if (method === 'GET' || method === 'HEAD') {
+    if (pathname === '/manifest.webmanifest') return asset(res, 'application/manifest+json', MANIFEST);
+    if (pathname === '/sw.js') return asset(res, 'text/javascript; charset=utf-8', SERVICE_WORKER);
+    if (pathname === '/icon.png' || pathname === '/favicon.ico' || pathname === '/apple-touch-icon.png') return asset(res, 'image/png', readFileSync(path.join(process.cwd(), 'public', 'logo.png')), { 'cache-control': 'public, max-age=86400' });
+    if (pathname === '/auth/lock.js') return asset(res, 'text/javascript; charset=utf-8', LOCK_JS);
+    if (pathname === '/auth/lock.css') return asset(res, 'text/css; charset=utf-8', LOCK_CSS);
+    if (pathname === '/auth/passkey.js') return asset(res, 'text/javascript; charset=utf-8', fromNodeModules('@simplewebauthn/browser/dist/bundle/index.umd.min.js'));
+    if (pathname === '/robots.txt') return asset(res, 'text/plain', 'User-agent: *\nDisallow: /\n');
+  } else {
+    // Another site can make a browser send a form here. It cannot send our Origin.
+    if (method !== 'POST') return send(res, 405, { error: { code: 'not_allowed', message: 'That is not possible from the phone.' } }, { allow: 'GET, POST' });
+    if (req.headers.origin !== site.origin) return send(res, 403, { error: { code: 'wrong_origin', message: 'That did not come from the Codoptic page.' } });
+    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(res, 415, { error: { code: 'json_only', message: 'Only JSON is accepted.' } });
+  }
+
+  const token = cookieOf(req);
+  if (pathname.startsWith('/auth/')) return auth(req, res, site, method, pathname, token);
+
+  const session = readSession(token, method === 'POST');
+  const isPage = method === 'GET' && pathname === PAGE;
+  if (!session) {
+    if (isPage || (method === 'GET' && (pathname === '/' || pathname === '/pair'))) {
+      res.writeHead(200, { ...BASE_HEADERS, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': csp("'self'") });
+      return void res.end(lockPage(pathname === '/pair'));
+    }
+    return send(res, 401, { error: { code: 'locked', message: 'Unlock Codoptic to go on.' } });
+  }
+  if (method === 'GET' && (pathname === '/' || pathname === '/pair')) return void res.writeHead(303, { ...BASE_HEADERS, location: `${PAGE}${url.search}` }).end();
+
+  const allowed = isPage || (method === 'GET' ? APP_GET : method === 'POST' ? APP_POST : []).some((rule) => rule.test(pathname));
+  if (!allowed) return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
+  if (!takeAttempt(`use:${session.phoneId}`, 600)) return send(res, 429, { error: { code: 'slow_down', message: 'Too many requests. Wait a minute.' } }, { 'retry-after': '60' });
+
+  const base = options.app();
+  if (!base) return send(res, 503, { error: { code: 'starting', message: 'Codoptic is still starting. Try again in a moment.' } });
+  const body = method === 'POST' ? await readBody(req, API_BODY, 30_000) : undefined;
+  await pass(req, res, { base, token, path: `${pathname}${url.search}`, method, body, page: isPage, headers: {
+    [GATE_HEADER]: gateValue(),
+    [PHONE_HEADER]: session.phoneId,
+    ...confirmedFor(pathname, body, token),
+  } });
+}
+
+/** A passkey confirmation counts for the one request it was made for, once. */
+function confirmedFor(pathname: string, body: Buffer | undefined, token: string): Record<string, string> {
+  if (pathname !== '/api/phone/act' || !body) return {};
+  try {
+    const request: unknown = JSON.parse(body.toString('utf8')).toolCallId;
+    return typeof request === 'string' && takeConfirmed(token, request) ? { [CONFIRMED_HEADER]: encodeURIComponent(request) } : {};
+  } catch {
+    return {};
+  }
+}
+
+const signingIn = new Map<string, number>();
+
+async function auth(req: http.IncomingMessage, res: http.ServerResponse, site: Site, method: string, pathname: string, token: string): Promise<void> {
+  if (method === 'GET') {
+    if (pathname === '/auth/me') return send(res, 200, { unlocked: Boolean(readSession(token)) });
+    return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
+  }
+  const from = String(req.headers['cf-connecting-ip'] ?? 'unknown');
+  // A code or passkey cannot be guessed at any rate, so the shared limit only spares this Mac. Low, it would let a stranger keep the owner out.
+  if (!takeAttempt(`auth:${from}`, 20) || !takeAttempt('auth:everyone', 600)) return send(res, 429, { error: { code: 'slow_down', message: 'Too many tries. Wait a minute, then try again.' } }, { 'retry-after': '60' });
+  // Nobody signs in over a dozen connections. Held open and slow, they would keep others out.
+  if ((signingIn.get(from) ?? 0) >= 4) return send(res, 429, { error: { code: 'slow_down', message: 'Too many tries at once. Wait a moment.' } }, { 'retry-after': '10' });
+  signingIn.set(from, (signingIn.get(from) ?? 0) + 1);
+  res.once('close', () => {
+    const left = (signingIn.get(from) ?? 1) - 1;
+    if (left > 0) signingIn.set(from, left);
+    else signingIn.delete(from);
+  });
+  const input = parse(await readBody(req, AUTH_BODY, 10_000));
+  const text = (key: string, most = 200) => (typeof input[key] === 'string' ? (input[key] as string).slice(0, most) : '');
+  const response = (input.response && typeof input.response === 'object' ? input.response : {}) as never;
+  switch (pathname) {
+    case '/auth/pair/options': return send(res, 200, await pairingOptions(site, text('code')));
+    case '/auth/pair/verify': {
+      const { token: opened, phone } = await finishPairing(site, { code: text('code'), challengeId: text('challengeId'), name: text('name'), response });
+      // Said on the Mac too: a phone nobody meant to pair must not go unnoticed.
+      void notifyMac('A phone was paired with Codoptic', `${phone.name} can now follow and steer your runs. Not you? Remove it in Settings, Phone.`).catch(() => undefined);
+      return send(res, 200, { ok: true }, setCookie(opened));
+    }
+    case '/auth/options': return send(res, 200, await signInOptions(site));
+    case '/auth/verify': {
+      const { token: opened } = await finishSignIn(site, { challengeId: text('challengeId'), response });
+      return send(res, 200, { ok: true }, setCookie(opened));
+    }
+    case '/auth/confirm/options': return send(res, 200, await signInOptions(site, { token, request: text('request') }));
+    case '/auth/confirm/verify': {
+      await finishSignIn(site, { challengeId: text('challengeId'), response, confirming: { token, request: text('request') } });
+      return send(res, 200, { ok: true });
+    }
+    case '/auth/lock':
+      endSession(token);
+      return send(res, 200, { ok: true }, setCookie(''));
+    default: return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
+  }
+}
+
+function parse(body: Buffer): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(body.toString('utf8') || '{}');
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch { /* said below */ }
+  throw new AccessError(400, 'bad_request', 'That could not be read.');
+}
+
+/** Hands one request to Codoptic and its answer back. Only named headers cross, in either direction. */
+async function pass(req: http.IncomingMessage, res: http.ServerResponse, to: { base: string; token: string; path: string; method: string; body?: Buffer; page: boolean; headers: Record<string, string> }): Promise<void> {
+  const gone = new AbortController();
+  res.on('close', () => gone.abort());
+  const lastEvent = req.headers['last-event-id'];
+  const answer = await fetch(`${to.base}${to.path}`, {
+    method: to.method,
+    body: to.body ? new Uint8Array(to.body) : undefined,
+    redirect: 'manual',
+    signal: gone.signal,
+    headers: {
+      ...to.headers,
+      // Codoptic's own guard still applies: this is a request from this Mac, by its own page.
+      cookie: `${API_TOKEN_COOKIE}=${getApiToken()}; ${APPROVAL_COOKIE}=${getApprovalNonce()}`,
+      'sec-fetch-site': 'same-origin',
+      accept: to.page ? 'text/html' : String(req.headers.accept ?? '*/*'),
+      'accept-encoding': 'identity',
+      ...(to.body ? { 'content-type': 'application/json', origin: to.base } : {}),
+      ...(typeof lastEvent === 'string' ? { 'last-event-id': lastEvent } : {}),
+    },
+  });
+  const type = answer.headers.get('content-type') ?? 'application/octet-stream';
+  // Codoptic's page hands its own token and approval cookies to a browser. They must never leave the Mac, so no cookie is passed on.
+  const headers: Record<string, string> = { ...BASE_HEADERS, 'content-type': type, 'cache-control': to.path.startsWith('/_next/static/') && answer.ok ? 'private, max-age=31536000, immutable' : 'no-store' };
+  if (to.page) {
+    const html = await answer.text();
+    const inline = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((match) => sha(match[1]!));
+    res.writeHead(answer.status, { ...headers, 'content-security-policy': csp(["'self'", ...new Set(inline)].join(' ')) });
+    return void res.end(html);
+  }
+  if (type.startsWith('text/event-stream')) headers['x-accel-buffering'] = 'no';
+  res.writeHead(answer.status, headers);
+  if (!answer.body) return void res.end();
+  res.flushHeaders();
+  if (type.startsWith('text/event-stream')) {
+    // A page on the screen is in use. Its stream ends with the session: a phone removed on the Mac stops hearing at once.
+    const watch = setInterval(() => void (readSession(to.token, true) || res.destroy()), 2_000);
+    res.on('close', () => clearInterval(watch));
+  }
+  const body = Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream);
+  body.on('error', () => res.destroy());
+  body.pipe(res);
+}

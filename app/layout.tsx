@@ -2,8 +2,7 @@ import './globals.css';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { InlineScript } from '@/components/shell/InlineScript';
-import { AlertListener } from '@/components/alerts/AlertListener';
-import { CommandPaletteProvider } from '@/components/command-palette/CommandPaletteProvider';
+import { AppChrome } from '@/components/shell/AppChrome';
 
 export const metadata: Metadata = {
   title: 'Codoptic: diagram-as-code',
@@ -28,8 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <InlineScript html={THEME_BEFORE_PAINT} />
       </head>
       <body className="bg-ink-950 text-ink-100">
-        <CommandPaletteProvider>{children}</CommandPaletteProvider>
-        <AlertListener />
+        <AppChrome>{children}</AppChrome>
       </body>
     </html>
   );

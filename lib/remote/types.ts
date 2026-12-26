@@ -1,0 +1,63 @@
+import type { AlertMessage } from '@/lib/alerts/message';
+import type { RunState } from '@/lib/code-space/runtime/runIndex';
+
+/** What the phone page is sent. Shared by the server and the page, so it imports only types. */
+
+export interface NeedView {
+  id: string;
+  kind: 'approval' | 'question' | 'review' | 'plan' | 'interrupted';
+  runId: string;
+  project: string;
+  task: string;
+  since: number;
+  message: AlertMessage;
+  toolCallId?: string;
+  /** Approving asks for the passkey again. */
+  critical?: boolean;
+  /** "Allow this site for this run" is possible. */
+  site?: string;
+  /** Can only be done at the Mac. */
+  atMac?: boolean;
+  expiresAt?: number;
+  questionId?: string;
+  several?: boolean;
+}
+
+export interface RunView {
+  runId: string;
+  project: string;
+  title: string;
+  mode: string;
+  state: RunState;
+  note?: string;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  model?: string;
+  filesChanged?: number;
+  turns: number;
+  live: boolean;
+  /** Words sent now reach the agent, in this run or as the conversation's next one. */
+  canSay: boolean;
+}
+
+export interface HomeView { now: number; paused: boolean; needs: NeedView[]; runs: RunView[] }
+
+export type FeedTone = 'plain' | 'good' | 'bad' | 'wait';
+export interface FeedStep { id: string; label: string; state: 'running' | 'done' | 'failed'; detail?: string }
+export interface FeedItem {
+  id: string;
+  at: number;
+  kind: 'you' | 'agent' | 'steps' | 'file' | 'check' | 'note' | 'end';
+  text: string;
+  tone?: FeedTone;
+  detail?: string;
+  steps?: FeedStep[];
+  added?: number;
+  removed?: number;
+}
+
+export interface PlanStep { id: string; text: string; done: boolean }
+export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; nextRunId?: string }
+export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean }
+export type ActResult = { ok: true; said: string; runId?: string } | { ok: false; code: string; said: string };

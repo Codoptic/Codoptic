@@ -1,0 +1,315 @@
+'use client';
+
+import { Bell, BellOff, ChevronRight, CircleAlert, CircleHelp, FileDiff, Inbox, ListTree, Loader2, Lock, Plus, RefreshCw, Settings2, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Segmented } from '@/components/ui';
+import type { ActResult, HomeView, NeedView, RunView } from '@/lib/remote/types';
+import { lock, send, usePhoneLine, type Line } from './connection';
+import { DecisionSheet } from './DecisionSheet';
+import { ago, StateWord, useNow } from './parts';
+import { ChangesSheet, RunScreen } from './RunScreen';
+
+type Tab = 'needs' | 'runs' | 'new' | 'more';
+const TABS = [
+  { id: 'needs', label: 'Needs you', icon: Inbox },
+  { id: 'runs', label: 'Runs', icon: ListTree },
+  { id: 'new', label: 'New run', icon: Plus },
+  { id: 'more', label: 'More', icon: Settings2 },
+] as const;
+
+interface Place { tab: Tab; run: string | null }
+const readPlace = (): Place => {
+  const query = new URLSearchParams(location.search);
+  const tab = query.get('tab');
+  return { tab: TABS.some((item) => item.id === tab) ? (tab as Tab) : 'needs', run: query.get('run') };
+};
+const addressOf = ({ tab, run }: Place) => (run ? `/phone?run=${encodeURIComponent(run)}` : tab === 'needs' ? '/phone' : `/phone?tab=${tab}`);
+
+export function PhoneApp() {
+  const [place, setPlace] = useState<Place | null>(null);
+  const [need, setNeed] = useState<NeedView | null>(null);
+  const [reading, setReading] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+
+  useEffect(() => {
+    const read = () => setPlace(readPlace());
+    read();
+    window.addEventListener('popstate', read);
+    void navigator.serviceWorker?.register('/sw.js').catch(() => undefined);
+    return () => window.removeEventListener('popstate', read);
+  }, []);
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(() => setSaid(null), 5_000);
+    return () => clearTimeout(timer);
+  }, [said]);
+
+  const go = useCallback((next: Place, replace = false) => {
+    if (replace) history.replaceState(null, '', addressOf(next));
+    else history.pushState(null, '', addressOf(next));
+    setPlace(next);
+  }, []);
+  const { line, heardAt, home: latest, feed, reconnect } = usePhoneLine(place?.run ?? null);
+  // An answered request goes at once, not when the Mac's next list arrives.
+  const [answered, setAnswered] = useState<readonly string[]>([]);
+  const home = useMemo(() => latest && { ...latest, needs: latest.needs.filter((item) => !answered.includes(item.id)) }, [latest, answered]);
+  const live = line === 'live';
+  // Answered somewhere else: the sheet closes by itself, so nobody decides something that is over.
+  const waiting = need && home?.needs.find((item) => item.id === need.id);
+  useEffect(() => {
+    if (need && home && !waiting) {
+      setNeed(null);
+      setSaid((now) => now ?? 'That was already answered.');
+    }
+  }, [need, home, waiting]);
+
+  const done = (result: ActResult) => {
+    setSaid(result.said);
+    if (need && result.ok) setAnswered((ids) => [...ids, need.id].slice(-50));
+    setNeed(null);
+    // The conversation went on in a new run: follow it.
+    if (result.ok && result.runId && place?.run && result.runId !== place.run) go({ ...place, run: result.runId });
+  };
+
+  if (!place) return <div className="h-dvh bg-ink-950" />;
+  const run = place.run ? (home?.runs.find((item) => item.runId === place.run) ?? null) : null;
+  return (
+    <>
+      {place.run && feed ? (
+        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'needs', run: null }))} onNeed={setNeed} onSaid={done} />
+      ) : (
+        <div className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+          <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
+            <h1 className="text-[26px] font-bold leading-8 tracking-[-0.01em] text-ink-100">{TABS.find((item) => item.id === place.tab)!.label}</h1>
+            <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
+          </header>
+          <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
+            {place.tab === 'needs' && <Needs home={home} onNeed={setNeed} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
+            {place.tab === 'runs' && <Runs runs={home?.runs ?? null} onRun={(id) => go({ ...place, run: id })} />}
+            {place.tab === 'new' && <NewRun live={live} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
+            {place.tab === 'more' && <More />}
+          </main>
+          <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
+            {TABS.map(({ id, label, icon: Icon }) => {
+              const on = id === place.tab;
+              const count = id === 'needs' ? (home?.needs.length ?? 0) : 0;
+              return (
+                <button key={id} type="button" aria-current={on ? 'page' : undefined} onClick={() => go({ tab: id, run: null })} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[13px] leading-4 ${on ? 'font-semibold text-accent' : 'text-ink-400'}`}>
+                  <span className="relative"><Icon size={22} strokeWidth={on ? 2.2 : 1.8} aria-hidden />{count > 0 && <span className="absolute -right-3 -top-1.5 min-w-[18px] rounded-full bg-warn px-1 text-center text-[13px] font-bold leading-[18px] text-on-accent">{count}</span>}</span>
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+      {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} />}
+      {reading && <ChangesSheet runId={reading} onClose={() => setReading(null)} />}
+      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[max(12px,env(safe-area-inset-top))] z-50 flex justify-center px-5">
+        {said && <p className="rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-950 shadow-lg">{said}</p>}
+      </div>
+    </>
+  );
+}
+
+function LineState({ line, heardAt, onRetry }: { line: Line; heardAt: number | null; onRetry: () => void }) {
+  const now = useNow();
+  if (line === 'live') return <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><span aria-hidden className="h-2 w-2 rounded-full bg-accent-cool" />Live</span>;
+  if (line === 'connecting') return <span role="status" className="flex items-center gap-1.5 text-[13px] text-ink-400"><Loader2 size={14} aria-hidden className="animate-spin" />Connecting</span>;
+  return <button type="button" onClick={onRetry} className="flex min-h-11 items-center gap-1.5 text-right text-[13px] leading-4 text-warn"><RefreshCw size={14} aria-hidden />{heardAt ? `Offline, updated ${ago(heardAt, now)}` : 'Your Mac is not answering'}</button>;
+}
+
+const NEED_ICON = { approval: ShieldAlert, question: CircleHelp, review: FileDiff, plan: FileDiff, interrupted: CircleAlert } as const;
+
+function Needs({ home, onNeed, onRun, onNew }: { home: HomeView | null; onNeed: (need: NeedView) => void; onRun: (id: string) => void; onNew: () => void }) {
+  const now = useNow();
+  if (!home) return <Skeleton />;
+  const working = home.runs.filter((run) => run.live && !home.needs.some((need) => need.runId === run.runId));
+  const recent = home.runs.filter((run) => !run.live && !home.needs.some((need) => need.runId === run.runId)).slice(0, 5);
+  return (
+    <div className="space-y-7">
+      {home.paused && <p className="text-sm leading-5 text-warn">Every run is paused. Resume them on your Mac.</p>}
+      {home.needs.length ? (
+        <ul className="space-y-3">
+          {home.needs.map((need) => {
+            const Icon = NEED_ICON[need.kind];
+            return (
+              <li key={need.id}>
+                <button type="button" onClick={() => onNeed(need)} className={`flex w-full gap-3 rounded-2xl border bg-ink-900 p-4 text-left active:bg-ink-800 ${need.critical ? 'border-danger/60' : 'border-ink-600'}`}>
+                  <Icon size={22} aria-hidden className={`mt-0.5 shrink-0 ${need.critical ? 'text-danger' : 'text-warn'}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline justify-between gap-2"><span className="text-base font-semibold leading-6 text-ink-100">{need.message.headline}</span><span className="shrink-0 text-[13px] text-ink-400">{ago(need.since, now)}</span></span>
+                    {(need.message.detail ?? need.message.body) && <span className={`mt-1 line-clamp-3 break-words text-ink-200 ${need.message.detail ? 'font-mono text-[13px] leading-5' : 'text-[15px] leading-[22px]'}`}>{need.message.detail ?? need.message.body}</span>}
+                    <span className="mt-1.5 block truncate text-sm text-ink-400">{need.critical && <span className="font-medium text-danger">Critical. </span>}{need.project}: {need.task}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="space-y-4 pt-2">
+          <p className="text-base leading-6 text-ink-300">Nothing needs you. {working.length ? '' : 'No agent is working right now.'}</p>
+          {!working.length && <Button icon={Plus} tone="go" filled className="min-h-12 w-full !text-base" onClick={onNew}>Start a run</Button>}
+        </div>
+      )}
+      {working.length > 0 && <section aria-labelledby="working"><h2 id="working" className="mb-1 text-sm font-semibold text-ink-300">Working now</h2><RunRows runs={working} onRun={onRun} /></section>}
+      {recent.length > 0 && <section aria-labelledby="recent"><h2 id="recent" className="mb-1 text-sm font-semibold text-ink-300">Recent</h2><RunRows runs={recent} onRun={onRun} /></section>}
+    </div>
+  );
+}
+
+function Runs({ runs, onRun }: { runs: RunView[] | null; onRun: (id: string) => void }) {
+  if (!runs) return <Skeleton />;
+  if (!runs.length) return <p className="pt-2 text-base text-ink-300">No runs yet. Start one with New run.</p>;
+  return <RunRows runs={runs} onRun={onRun} />;
+}
+
+function RunRows({ runs, onRun }: { runs: RunView[]; onRun: (id: string) => void }) {
+  const now = useNow();
+  return (
+    <ul className="divide-y divide-ink-700">
+      {runs.map((run) => (
+        <li key={run.runId}>
+          <button type="button" onClick={() => onRun(run.runId)} className="flex min-h-16 w-full items-center gap-3 py-3 text-left active:bg-ink-900">
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 break-words text-base leading-[22px] text-ink-100">{run.title}</span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-400"><StateWord state={run.state} /><span>{run.project}</span><span>{ago(run.live ? run.startedAt : run.updatedAt, now)}</span></span>
+            </span>
+            <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-500" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Skeleton() {
+  return <div role="status" aria-label="Loading" className="space-y-3 pt-1">{[0, 1, 2].map((row) => <div key={row} className="h-24 rounded-2xl bg-ink-850 motion-safe:animate-pulse" />)}</div>;
+}
+
+const MODES = [{ id: 'code', label: 'Code' }, { id: 'plan', label: 'Plan' }, { id: 'ask', label: 'Ask' }] as const;
+const MODE_HINT = { code: 'It changes files. Risky actions still ask you.', plan: 'It writes a plan for you to approve. No files change.', ask: 'It reads and answers. No files change.' } as const;
+const DRAFT = 'codoptic:phone-draft';
+
+function NewRun({ live, onStarted }: { live: boolean; onStarted: (runId: string) => void }) {
+  const [projects, setProjects] = useState<Array<{ id: string; name: string; folder: string }> | null>(null);
+  const [project, setProject] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [mode, setMode] = useState<'code' | 'plan' | 'ask'>('code');
+  const [goal, setGoal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    // Kept while the app is in the background, which on a phone can mean reloaded.
+    setPrompt(sessionStorage.getItem(DRAFT) ?? '');
+    fetch('/api/phone/projects').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error()))).then((value) => {
+      setProjects(value.projects);
+      setProject((now) => now || value.projects[0]?.id || '');
+    }, () => setError('Your projects could not be loaded. Check the connection and open this again.'));
+  }, []);
+  const chosen = useMemo(() => projects?.find((item) => item.id === project), [projects, project]);
+  const begin = async () => {
+    setBusy(true);
+    setError(null);
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal } : {}) });
+    setBusy(false);
+    if (!result.ok) return setError(result.said);
+    sessionStorage.removeItem(DRAFT);
+    if (result.runId) onStarted(result.runId);
+  };
+  if (projects && !projects.length) return <p className="text-base leading-6 text-ink-300">Open a project in Codoptic on your Mac once. After that you can start work in it from here.</p>;
+  return (
+    <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); void begin(); }}>
+      <label className="block">
+        <span className="mb-1.5 block text-sm font-semibold text-ink-200">Project</span>
+        <select value={project} onChange={(event) => setProject(event.target.value)} disabled={!projects} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100">
+          {projects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+        {chosen && <span className="mt-1 block truncate text-[13px] text-ink-400">{chosen.folder}</span>}
+      </label>
+      <label className="block">
+        <span className="mb-1.5 block text-sm font-semibold text-ink-200">What should it do?</span>
+        <textarea value={prompt} onChange={(event) => { setPrompt(event.target.value); sessionStorage.setItem(DRAFT, event.target.value); }} rows={6} maxLength={8_000} className="w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 py-3 text-base leading-6 text-ink-100" />
+      </label>
+      <div>
+        <Segmented label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full" />
+        <p className="mt-1.5 text-sm leading-5 text-ink-400">{MODE_HINT[mode]}</p>
+      </div>
+      {mode === 'code' && (
+        <label className="flex min-h-11 items-start gap-3">
+          <input type="checkbox" checked={goal} onChange={(event) => setGoal(event.target.checked)} className="mt-0.5 !h-6 !w-6 shrink-0" />
+          <span><span className="block text-base leading-6 text-ink-100">Keep going until it is done</span><span className="block text-sm leading-5 text-ink-400">A second check decides when the goal is met. For long work.</span></span>
+        </label>
+      )}
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim()}>{live ? 'Start the run' : 'Waiting for your Mac'}</Button>
+    </form>
+  );
+}
+
+const toBytes = (key: string) => Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
+
+function More() {
+  const [push, setPush] = useState<{ key: string; on: boolean; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
+  const [able, setAble] = useState<'yes' | 'install' | 'no'>('yes');
+  useEffect(() => {
+    const saved = localStorage.getItem('codoptic:phone-theme');
+    setTheme(saved === 'light' || saved === 'dark' ? saved : 'system');
+    const apple = /iPhone|iPad/.test(navigator.userAgent);
+    if (!('PushManager' in window)) setAble(apple ? 'install' : 'no');
+    fetch('/api/phone/push').then((answer) => (answer.ok ? answer.json() : null)).then(setPush, () => undefined);
+  }, []);
+  const choose = (next: 'system' | 'light' | 'dark') => {
+    setTheme(next);
+    if (next === 'system') localStorage.removeItem('codoptic:phone-theme');
+    else localStorage.setItem('codoptic:phone-theme', next);
+    document.documentElement.dataset.theme = next === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : next;
+  };
+  const toggle = async () => {
+    if (!push) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const worker = await navigator.serviceWorker.ready;
+      const known = await worker.pushManager.getSubscription();
+      let subscription: PushSubscriptionJSON | null = null;
+      if (push.on) await known?.unsubscribe();
+      else {
+        if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this app. Allow them in your phone’s settings.');
+        subscription = (known ?? (await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(push.key) }))).toJSON();
+      }
+      const answer = await fetch('/api/phone/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subscription: subscription && { endpoint: subscription.endpoint, keys: subscription.keys } }) });
+      const value = await answer.json();
+      if (!answer.ok) throw new Error(value?.error?.message ?? 'Your Mac did not answer.');
+      setPush({ ...push, on: value.on });
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'That did not work.');
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="space-y-8 pt-1">
+      <section aria-labelledby="notify" className="space-y-3">
+        <h2 id="notify" className="text-base font-semibold text-ink-100">Notifications</h2>
+        <p className="text-sm leading-5 text-ink-300">Hear when a run needs you, finishes or gets stuck. The text is encrypted for this phone.</p>
+        {able === 'install' && <p className="text-sm leading-5 text-ink-200">On an iPhone, first add Codoptic to your home screen: tap Share, then Add to Home Screen. Open it from there and come back here.</p>}
+        {able === 'no' && <p className="text-sm leading-5 text-ink-200">This browser cannot show them. Use Chrome or Safari, or the ntfy and email alerts.</p>}
+        {able === 'yes' && <Button icon={push?.on ? BellOff : Bell} tone={push?.on ? 'plain' : 'go'} filled className="min-h-12 w-full !text-base" busy={busy} disabled={!push} onClick={() => void toggle()}>{push?.on ? 'Turn notifications off' : 'Turn notifications on'}</Button>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      </section>
+      <section aria-labelledby="look" className="space-y-3">
+        <h2 id="look" className="text-base font-semibold text-ink-100">Appearance</h2>
+        <Segmented label="Theme" value={theme} options={[{ id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }]} onChange={choose} className="w-full" />
+      </section>
+      <section aria-labelledby="access" className="space-y-3">
+        <h2 id="access" className="text-base font-semibold text-ink-100">This phone</h2>
+        <p className="text-sm leading-5 text-ink-300">Paired as {push?.name ?? 'a phone'}. It locks after 30 minutes without use. Remove it on your Mac under Settings, then Phone. The typed terminal, API keys and settings stay on your Mac.</p>
+        <Button icon={Lock} className="min-h-12 w-full !text-base" onClick={() => void lock()}>Lock now</Button>
+      </section>
+    </div>
+  );
+}

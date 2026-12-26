@@ -29,6 +29,9 @@ export async function register(): Promise<void> {
   const { resumeAnswers, startAlerts } = await import('@/lib/alerts/service');
   startAlerts();
   await resumeAnswers().catch((error: unknown) => console.error('[alerts] waiting answers were not restored', error));
+  // Phone access, when it is on.
+  const { startRemote } = await import('@/lib/remote/service');
+  await startRemote().catch((error: unknown) => console.error('[phone] phone access did not start', error));
   // Goals the previous process was working on go on by themselves.
   const { resumeGoals } = await import('@/lib/code-space/runtime/goalResume');
   await resumeGoals(startedBefore).catch((error: unknown) => console.error('[goal] resume failed', error));

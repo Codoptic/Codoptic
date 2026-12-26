@@ -1,0 +1,143 @@
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { z } from 'zod';
+import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
+import { questionLabels } from '@/lib/code-space/clarificationAnswers';
+import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
+import { getParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
+import { ProjectManager } from '@/lib/code-space/runtime/projectManager';
+import { abortRun } from '@/lib/code-space/runtime/runAbortRegistry';
+import { listRunRecords, readRunRecord } from '@/lib/code-space/runtime/runIndex';
+import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
+import { settleReview } from '@/lib/code-space/runtime/settleReview';
+import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
+import { processShared } from '@/lib/processShared';
+import { guardPath } from '@/lib/security/pathGuard';
+import { isCritical } from './critical';
+import { isLive } from './inbox';
+import type { ActResult } from './types';
+
+/** What a phone may do. Each action names the one thing it is about, and says in words what came of it. */
+
+const id = z.string().min(1).max(200);
+/** Made by the phone for one press of a button, so a press sent twice over a bad connection counts once. */
+const requestId = z.string().min(8).max(64);
+const text = z.string().trim().min(1).max(8_000);
+
+export const ActSchema = z.discriminatedUnion('do', [
+  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional() }),
+  z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
+  z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
+  z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
+  z.strictObject({ do: z.literal('say'), requestId, runId: id, text }),
+  z.strictObject({ do: z.literal('build'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
+]);
+export type Act = z.infer<typeof ActSchema>;
+export const StartSchema = z.strictObject({ requestId, project: id, prompt: text, mode: z.enum(['ask', 'plan', 'code']), goal: z.boolean().optional() });
+
+const yes = (said: string, runId?: string): ActResult => ({ ok: true, said, ...(runId ? { runId } : {}) });
+const no = (code: string, said: string): ActResult => ({ ok: false, code, said });
+
+const done = processShared('remote.done', () => new Map<string, { result: Promise<ActResult>; at: number }>());
+/** Longer than a phone keeps trying. */
+const REMEMBERED_MS = 15 * 60_000;
+
+/** The same press answers the same way, however often it arrives. One that failed may be tried again. */
+export async function once(key: string, action: () => Promise<ActResult>): Promise<ActResult> {
+  const known = done.get(key);
+  if (known) return known.result;
+  const running = action();
+  const now = Date.now();
+  for (const [old, { at }] of done) if (now - at > REMEMBERED_MS) done.delete(old);
+  done.set(key, { result: running, at: now });
+  try {
+    const result = await running;
+    if (!result.ok) done.delete(key);
+    return result;
+  } catch (error) {
+    done.delete(key);
+    throw error;
+  }
+}
+
+/** `confirmed`: the waiting request this phone has just checked its passkey for. */
+export async function act(action: Act, confirmed: string | null): Promise<ActResult> {
+  switch (action.do) {
+    case 'approve': {
+      const call = getParkedToolCall(action.toolCallId);
+      if (!call) return no('gone', 'That is no longer waiting for an answer.');
+      if (call.setup) return no('at_mac', 'This has to be set up at your Mac.');
+      if (confirmed !== action.toolCallId && isCritical(call, await projectRootForRun(call.runId))) return no('confirm', 'Confirm this one with your passkey.');
+      if (action.site && !call.grant) return no('not_possible', 'This can only be approved once.');
+      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.site ? 'session' : 'once' });
+      return answer.status === 200 && answer.body.approved !== false ? yes(action.site ? 'Approved. The site is allowed for this run.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
+    }
+    case 'decline': {
+      const call = getParkedToolCall(action.toolCallId);
+      if (!call) return no('gone', 'That is no longer waiting for an answer.');
+      // The words go first, so the run finds them as soon as the refusal lets it go on.
+      if (action.say && call.runId) enqueueSteer(call.runId, action.say, 'steer');
+      const answer = await answerToolCall(action.toolCallId, { decision: 'rejected', reason: action.say ? 'Declined: the person answered with an instruction instead.' : 'Declined by the person, from their phone.' });
+      return answer.status === 200 ? yes(action.say ? 'Declined. The agent has your words.' : 'Declined.') : no('gone', String(answer.body.error ?? 'That was already answered.'));
+    }
+    case 'answer': return answerFor(action);
+    case 'review': {
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That run is no longer in the list.');
+      const said = await settleReview(run.sessionId, run.runId, action.keep ? 'confirm' : 'cancel');
+      return said.startsWith('Nothing was changed') ? no('gone', said) : yes(said, run.runId);
+    }
+    case 'say':
+    case 'build': {
+      if (action.do === 'say' && isLive(action.runId)) {
+        enqueueSteer(action.runId, action.text, 'steer');
+        return yes('Sent. The agent reads it now.', action.runId);
+      }
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That run is no longer in the list.');
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : action.text);
+      return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
+    }
+    case 'stop':
+      return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
+  }
+}
+
+async function answerFor(action: Extract<Act, { do: 'answer' }>): Promise<ActResult> {
+  const run = await readRunRecord(action.runId, isLive);
+  const saved = run && (await readContinuation(run.sessionId, run.runId));
+  const question = saved?.questions.find((item) => item.id === action.questionId);
+  if (!run || !saved || !question) return no('gone', 'That question is no longer waiting. The conversation has moved on.');
+  const labels = questionLabels(question);
+  if (action.picks.some((pick) => !labels.includes(pick))) return no('not_possible', 'That is not one of the answers.');
+  if (action.picks.length > 1 && !question.allowMultiple) return no('not_possible', 'Pick one answer.');
+  const answer = [...action.picks, ...(action.text ? [action.text] : [])];
+  if (!answer.length) return no('empty', 'Pick an answer or write your own.');
+  const next = await answerQuestion(run.sessionId, run.runId, question.id, answer);
+  if (!next) return no('gone', 'That question was already answered.');
+  if (nextQuestion(next)) return yes('Saved. Here is the next question.', run.runId);
+  const result = await continueSession(run.sessionId, run.runId);
+  return result.ok ? yes('Answered. The agent is carrying on.', result.runId) : no(result.reason, `Your answer is saved, but the run did not start. ${result.message}`);
+}
+
+export interface PhoneProject { id: string; name: string; folder: string }
+const projectId = (root: string) => createHash('sha256').update(root).digest('hex').slice(0, 16);
+
+/** The folders a phone may start work in: ones already used on this Mac. A phone cannot name a new one. */
+export async function phoneProjects(): Promise<Array<PhoneProject & { root: string }>> {
+  const [runs, projects] = await Promise.all([listRunRecords(isLive, 300), new ProjectManager().listProjects().catch(() => [])]);
+  const roots = [...new Set([...runs.map((run) => run.projectRoot), ...projects.map((project) => project.rootPath)])].filter((root) => path.isAbsolute(root) && guardPath(root).ok);
+  const { stat } = await import('node:fs/promises');
+  const there = await Promise.all(roots.map((root) => stat(root).then((info) => info.isDirectory(), () => false)));
+  return roots.filter((_, index) => there[index]).slice(0, 30).map((root) => ({ id: projectId(root), name: path.basename(root), folder: path.dirname(root).replace(process.env.HOME ?? '\0', '~'), root }));
+}
+
+export async function start(input: z.infer<typeof StartSchema>): Promise<ActResult> {
+  const project = (await phoneProjects()).find((item) => item.id === input.project);
+  if (!project) return no('gone', 'That project is no longer on this Mac.');
+  const goal = input.goal && input.mode === 'code' ? { condition: input.prompt } : undefined;
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt: input.prompt, mode: input.mode, goal });
+  return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
+}

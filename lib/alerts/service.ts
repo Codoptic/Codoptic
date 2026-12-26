@@ -121,6 +121,10 @@ async function onSignal(signal: RunSignal): Promise<void> {
   const isCurrent = () => (toolCallId ? getParkedToolCall(toolCallId) !== undefined : state.latest.get(run.runId) === run.state);
   const stuckFor = event === 'stuck' ? STUCK_MS : 0;
   later(`mac:${run.runId}:${toolCallId ?? event}`, stuckFor, () => (isCurrent() ? sendToMac(alert, settings) : undefined));
+  // A paired phone hears at once, unless a page is open on the Mac: then the person may be sitting at it.
+  later(`phone:${run.runId}:${toolCallId ?? event}`, stuckFor + (state.tabs.size ? settings.delaySeconds * 1000 : PHONE_DELAY_MS), async () => {
+    if (isCurrent()) await (await import('@/lib/remote/push')).pushAlert(alert);
+  });
   later(`away:${run.runId}:${toolCallId ?? event}`, stuckFor + settings.delaySeconds * 1000, () => (isCurrent() ? sendAway(alert) : undefined));
 }
 
@@ -139,6 +143,9 @@ function later(key: string, ms: number, action: () => Promise<void> | undefined)
   timer.unref?.();
   state.timers.set(key, timer);
 }
+
+/** Long enough for a run that flickers between two states to settle. */
+const PHONE_DELAY_MS = 2_000;
 
 /** How long a run works before the person is told it still is. */
 const LONG_RUN_MS = 30 * 60_000;
@@ -173,12 +180,15 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   const signal = getRunAbortSignal(run.runId);
   const live = signal !== undefined && !signal.aborted;
   if (call) {
-    const command = typeof call.input.command === 'string' && Object.keys(call.input).length === 1 ? call.input.command : JSON.stringify(redactSecretsDeep(call.input), null, 2);
+    const { command: line, description, ...more } = call.input;
+    // A command is shown as it will run. Anything it carries besides its own description is shown too, so nothing is approved unseen.
+    const command = typeof line === 'string' && !Object.keys(more).length ? line : JSON.stringify(redactSecretsDeep(call.input), null, 2);
+    const purpose = call.name === 'run_command' && typeof description === 'string' && description.trim() ? ` It says why: “${brief(description, 160)}”` : '';
     return {
       message: {
         ...base,
         headline: 'May the agent do this?',
-        body: call.name === 'user_browser' ? 'It wants to do this in your browser, signed in as you.' : call.setup ? 'This has to be set up once at your Mac: open the conversation in Codoptic there.' : call.name === 'computer' ? 'It wants to do this on your Mac.' : `It wants to use ${call.name.replace(/_/g, ' ')}.`,
+        body: call.name === 'user_browser' ? 'It wants to do this in your browser, signed in as you.' : call.setup ? 'This has to be set up once at your Mac: open the conversation in Codoptic there.' : call.name === 'computer' ? 'It wants to do this on your Mac.' : `${call.name === 'run_command' ? 'It wants to run a command.' : `It wants to use ${call.name.replace(/_/g, ' ')}.`}${purpose}`,
         detail: command,
         choices: [
           // A permission of macOS can only be given at the Mac.
@@ -275,6 +285,7 @@ async function sendAway(alert: Alert): Promise<void> {
   const byEmail = settings.email.enabled && settings.email.events[alert.event];
   if (!byNtfy && !byEmail) return;
   const { message, target } = await composeAlert(alert);
+  message.open = await (await import('@/lib/remote/push')).phoneAddress(alert.run.runId);
   const ntfyAnswers = byNtfy && settings.ntfy.replies && Boolean(secrets.ntfyReplyTopic);
   const account = byEmail && settings.email.replies ? mailAccount(settings, secrets) : null;
   // One code for both, so the first answer counts wherever it comes from.
