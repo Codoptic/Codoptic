@@ -582,7 +582,7 @@ async function runCode(
   // A goal starts from its facts: the documentation it depends on and the list its result is checked against. A goal that goes on
   // already has both in its conversation.
   if (goal?.points) ctx.agreedPoints = goal.points;
-  else if (goal && request.autonomy !== 'suggest_only' && !options.resumed) {
+  else if (goal && !goal.usedMs && request.autonomy !== 'suggest_only' && !options.resumed) {
     const brief = await prepareBrief(ctx, { session, prompt, condition: goal.condition, signal });
     if (brief) {
       ctx.agreedPoints = brief.points;

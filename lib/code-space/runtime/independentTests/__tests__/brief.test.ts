@@ -58,6 +58,13 @@ describe('what a goal starts from', () => {
     expect(brief?.text).not.toContain('SECRET GUESS');
   });
 
+  it('stops waiting when the person stops the run, though the model never answers', async () => {
+    const stop = new AbortController();
+    const waiting = prepareBrief(ctx() as never, { session, prompt: 'x', signal: stop.signal, lookUp: () => new Promise<never>(() => undefined) });
+    stop.abort();
+    expect(await waiting).toBeNull();
+  });
+
   it('never stops a run: no brief when nothing could be worked out', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(await prepareBrief(ctx() as never, { session, prompt: 'x', lookUp: async () => { throw new Error('down'); } })).toBeNull();

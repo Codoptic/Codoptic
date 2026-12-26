@@ -20,9 +20,13 @@ export async function prepareBrief(ctx: Pick<CodeAgentContext, 'root' | 'runId' 
   await say('Working out what the result has to do', 'running');
   let reference = '';
   let points: Point[] = [];
+  // Raced with the stop: a provider that never answers must not hold a run the person has stopped.
+  const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  stopped.catch(() => undefined);
   try {
-    reference = await (input.lookUp ?? lookUpReference)({ session: input.session, signal, request, say: (title) => say(title, 'running') });
-    points = await (input.agree ?? agreePoints)({ session: input.session, signal, root: ctx.root, request, projectFiles: await listRepositoryFiles(ctx.root), reference });
+    signal.throwIfAborted();
+    reference = await Promise.race([stopped, (input.lookUp ?? lookUpReference)({ session: input.session, signal, request, say: (title) => say(title, 'running') })]);
+    points = await Promise.race([stopped, (input.agree ?? agreePoints)({ session: input.session, signal, root: ctx.root, request, projectFiles: await listRepositoryFiles(ctx.root), reference })]);
   } catch (error) {
     if (input.signal?.aborted) return null;
     console.warn('[goal] the brief is incomplete:', error instanceof Error ? error.message : error);

@@ -36,6 +36,8 @@ function script(agent: AssistantTurn[], judge: AssistantTurn[], after: 'answer' 
     const messages = args[1] as ChatMessage[];
     // The checklist call comes before each verdict and takes nothing from the judge's script.
     if ((args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_checklist')) return call('goal_checklist', { items: ['the condition'] });
+    // Nor do the look-ups and the points a goal starts from.
+    if ((args[2] as Array<{ name: string }>).some((tool) => ['things_to_look_up', 'points_to_check'].includes(tool.name))) return call('none', {});
     const isJudge = (args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_verdict');
     seen[isJudge ? 'judge' : 'agent'].push(JSON.parse(JSON.stringify(messages)));
     const next = (isJudge ? judge : agent).shift();
