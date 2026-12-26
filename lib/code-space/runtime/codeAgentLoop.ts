@@ -42,7 +42,7 @@ import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/
 import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
-import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, compressMessageHistory, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
+import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { buildStablePrefix } from './contextAssembler';
@@ -184,8 +184,13 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 /** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
 const MAX_CUT_OFF_NOTES = 3;
 const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
-/** Replies one file written with create_files more: true may take before writing it stops. */
-const MAX_LONG_WRITE_REPLIES = 16;
+/**
+ * A file written with create_files more: true stops after this many replies in a row that add no line. A long file takes
+ * as many replies as it needs while it grows (a run of 16 replies cut off a long document, 26 Dec 2026).
+ */
+const MAX_QUIET_LONG_WRITE_REPLIES = 4;
+/** A safety ceiling on replies for one file, so a file that keeps growing without end still stops. */
+const MAX_LONG_WRITE_REPLIES = 400;
 /** A part with neither protocol line, shorter than this, is a remark about the file and not a part of it. */
 const FILE_PART_FLOOR = 600;
 
@@ -224,6 +229,22 @@ export function hiddenTokens(turn: AssistantTurn): number {
   if (!spent) return 0;
   const shown = turn.text.length + turn.toolCalls.reduce((total, call) => total + JSON.stringify(call.input ?? {}).length, 0);
   return Math.max(0, spent - Math.ceil(shown / 4));
+}
+
+/**
+ * A gateway can refuse a thread by its message count alone, however short the messages are (FreeRouter answers 400 past 500).
+ * Past MAX_THREAD_MESSAGES the oldest messages are folded into one message, with their full text, keeping the newest.
+ */
+const MAX_THREAD_MESSAGES = 400;
+const FOLDED_KEEP = 200;
+
+/** A message as plain text, for the folded history: nothing is cut, the tool calls and results are written out. */
+function foldedText(message: ChatMessage): string {
+  const label = message.role === 'assistant' ? 'You' : message.role === 'tool' ? 'Tool result' : 'User';
+  const parts = [message.content.trim() ? `[${label}] ${message.content}` : ''];
+  for (const call of message.toolCalls ?? []) parts.push(`[You called ${call.name}] ${JSON.stringify(call.input ?? {})}`);
+  for (const result of message.toolResults ?? []) parts.push(`[Tool result] ${result.content}`);
+  return parts.filter(Boolean).join('\n');
 }
 
 /** Pictures kept in the thread at once. */
@@ -585,6 +606,22 @@ export class CodeAgentLoop {
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
 
+  /**
+   * Folds the oldest messages into one, from the first message that is not a system one. A tool result stays with its call:
+   * the fold takes every result that follows the cut.
+   */
+  private foldOldestMessages(): void {
+    const opening = this.messages.findIndex((message) => message.role !== 'system');
+    if (opening < 0) return;
+    let cut = Math.max(opening + 1, this.messages.length - FOLDED_KEEP);
+    while (cut < this.messages.length && this.messages[cut]!.role === 'tool') cut += 1;
+    const folded = this.messages.slice(opening, cut).map(foldedText).filter(Boolean).join('\n\n');
+    this.messages.splice(opening, cut - opening, {
+      role: 'user',
+      content: `The earlier part of this conversation, oldest first. It has already happened: do not do it again.\n\n${folded}`,
+    });
+  }
+
   /** Replace the thread with a previously exported one. */
   importThread(messages: ChatMessage[]): void {
     this.messages.length = 0;
@@ -707,6 +744,7 @@ export class CodeAgentLoop {
         });
       }
       opts.onTurn?.();
+      if (this.messages.length > MAX_THREAD_MESSAGES) this.foldOldestMessages();
       // Size-based compaction (was: any thread over 16 messages, which erased the task brief and
       // early findings after ~8 tool turns). Wipe stale tool output first; summarise only when the
       // thread is still near the context budget.
@@ -893,7 +931,9 @@ export class CodeAgentLoop {
           }
           this.contextPruneCount++;
           if (this.contextPruneCount === 1) {
-            compressMessageHistory(this.messages);
+            // Old results become stubs that say how to read them again; a cut to a few hundred characters lost the rest for good.
+            const wiped = wipeOldToolResults(this.messages, 4);
+            this.messages.splice(0, this.messages.length, ...wiped);
             this.skeletonizeSeedEvidence();
           }
           if (this.contextPruneCount >= 3) this.stripSeedEvidence();
@@ -910,6 +950,8 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      // Overflows are counted within one request: a reply that got through means the thread fits again (audit H5).
+      this.contextPruneCount = 0;
       // A long reply that ended inside the time earns half the cut back, so one overrun does not shrink the rest of the run. That
       // includes one stopped at the output budget in under 60% of the deadline: a file written as plain replies ends each reply
       // at the budget by design, and counting only replies that ended on their own kept the budget halved for good.
@@ -1050,12 +1092,14 @@ export class CodeAgentLoop {
           !opts.budget.turnsExhausted()
         ) {
           this.textOnlyTurnBacks += 1;
+          // The next reply is asked for as a tool call, so the same text is not sent back again.
+          this.mustAct = true;
           this.messages.push({
             role: 'user',
             harness: 'note',
             content: [
               'Your reply called no tool, so nothing was done and the run has not finished.',
-              'If work remains, do it now with your tools.',
+              'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
               'If the task is finished, call attempt_completion with your summary; for a question, put the full answer in the summary.',
               'If you need the user to decide something, call ask_clarifying_questions.',
             ].join(' '),
@@ -1245,6 +1289,10 @@ export class CodeAgentLoop {
     }
     const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
+    // Progress decides how long a file may take: replies that add no line in a row mean it has stalled.
+    write.quiet = lines > (write.lines ?? 0) ? 0 : (write.quiet ?? 0) + 1;
+    write.lines = lines;
+    const stalled = write.quiet >= MAX_QUIET_LONG_WRITE_REPLIES || write.replies >= MAX_LONG_WRITE_REPLIES;
     await ctx.emitRuntime('file.long_write', { path: write.path, reply: write.replies, chars: text.length, cut, finished: finishedHere, failed: Boolean(failure) });
     // Whether the finished file parses. The write itself goes ahead either way, so without this the model was told a file was
     // written when it held the model's own remarks, read it back and started again (re-bench sysC8: one module seven times).
@@ -1267,8 +1315,8 @@ export class CodeAgentLoop {
       return;
     }
     if (!failure && finishedHere) ctx.unfinishedFiles?.delete(write.path);
-    else if (failure || write.replies >= MAX_LONG_WRITE_REPLIES) (ctx.unfinishedFiles ??= new Set()).add(write.path);
-    if (failure || finishedHere || write.replies >= MAX_LONG_WRITE_REPLIES) {
+    else if (failure || stalled) (ctx.unfinishedFiles ??= new Set()).add(write.path);
+    if (failure || finishedHere || stalled) {
       ctx.longWrite = undefined;
       const leftOut = finishedHere && remainder.trim().length > 200 ? ` The ${remainder.trim().length.toLocaleString('en-AU')} characters after the end line went into no file: if they are another file, write it with its own create_files call.` : '';
       notes.push(
@@ -1278,7 +1326,7 @@ export class CodeAgentLoop {
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${leftOut}${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
-            : `${write.path} has had ${MAX_LONG_WRITE_REPLIES} replies without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
+            : `${write.path} has had ${write.quiet} replies in a row that added nothing, without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       );
       return;
     }
@@ -2348,7 +2396,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '- Change only what the task needs: no unrelated refactors or speculative abstractions. Finish every part of the request, including the tests and docs it implies. Match the surrounding code style.',
     '- When a command fails because of how you called it (the wrong folder, a missing flag, a workspace flag the project does not define), change the call: run it from the folder that works, as you may already have. Do not edit package.json, a lockfile or other project configuration to make your own command work, and do not run npm install to repair it, unless the request asks for that.',
     '- When the user names the file or function to change ("in src/api.mjs", "only getWeather"), the change goes there and nothing else changes: no new module for it, no extra files. A test file the request does not ask for is one of those; say what test you would add instead.',
-    "- A throwaway check (a script that tries a function, a quick reproduction, sample input) goes under .agent/scratch/, never in the project tree: files there can import the project, are not shown as changes, and are deleted when the run ends. A check worth keeping is a real test in the project's test files.",
+    "- A throwaway check (a script that tries a function, a quick reproduction, sample input) goes under .agent/scratch/, never in the project tree: files there can import the project, are not shown as changes, and are deleted when the run ends. For a quick try, run_script does it in one call without a file. A check worth keeping is a real test in the project's test files.",
     '- If you add a dependency, install it and run the code that uses it. If it cannot be installed here, take it back out of the manifest and say what is missing.',
     '- Never change an existing test so that it passes. When a test fails after a correct fix, or two tests cannot both hold, leave them as they are, name each failing test and say why it fails; the person decides which expectation is right. Edit a test only when the request asks for it, or to add a new one.',
     '- When the person asks you to remember a preference or a convention for later ("from now on…", "remember that"), save it with propose_memory_update, as one short file under memories/, and say whether the result says it was saved. That is not an edit to the code, and it does not mean the existing files must change.',

@@ -21,16 +21,20 @@ const STALL_RESTS_MIN = [5, 15, 30, 60, 180, 360];
 
 type EmitRuntime = (type: AgentEventType, payload: unknown) => Promise<void>;
 
-async function settle(sessionId: string, status: GoalStatus, note: string | undefined, emitRuntime: EmitRuntime): Promise<void> {
+/** Sets the goal's status, when the goal still belongs to this run: a driver that outlived its run must not write into a newer goal (G17). */
+async function settle(sessionId: string, status: GoalStatus, note: string | undefined, emitRuntime: EmitRuntime, runId: string): Promise<void> {
   const goal = await updateGoal(sessionId, (record) => {
+    if (record.runId !== runId) return;
     record.status = status;
     record.note = note;
   });
-  if (goal) await emitRuntime('goal.updated', goalView(goal));
+  if (goal && goal.runId === runId) await emitRuntime('goal.updated', goalView(goal));
 }
 
-/** Waits between tries while the provider cannot answer, in minutes; the last one repeats until the goal's time is up. */
+/** Waits between tries while the provider cannot answer, in minutes; the last one repeats. */
 const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15];
+/** Waiting for one outage, in minutes, before the person is asked: a provider down for six hours needs a decision, not more tries. */
+const OUTAGE_LIMIT_MIN = 360;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
 const UNUSABLE_WAITS_MIN = [1, 5, 15, 30];
 
@@ -40,6 +44,7 @@ const UNUSABLE_WAITS_MIN = [1, 5, 15, 30];
  */
 async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, signal?: AbortSignal, waitUnitMs = 60_000): Promise<T> {
   let failures = 0;
+  let waited = 0;
   let next = work;
   for (;;) {
     const startedAt = Date.now();
@@ -49,8 +54,11 @@ async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>
       if (signal?.aborted || !isOutage(error)) throw error;
       // It worked for a while before this one, so it is a new outage, not the same one going on.
       if (Date.now() - startedAt > 10 * waitUnitMs) failures = 0;
+      // Counted over the failed tries in a row: a try that itself hung for minutes does not restart the six hours.
+      if (waited >= OUTAGE_LIMIT_MIN) throw error;
       const minutes = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
       failures += 1;
+      waited += minutes;
       const title = `The model provider cannot answer (${shortFailure(error)}). Trying again in ${minutes} min.`;
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:outage`, title, phase: 'model_turn', status: 'warning', createdAt: Date.now() } });
       await ctx.emitRuntime('turn.retried', { attempt: failures, waitMs: minutes * waitUnitMs, reason: title });
@@ -103,19 +111,19 @@ export async function driveToGoal(input: {
   for (;;) {
     if (signal?.aborted || result.stopReason === 'aborted') return result;
     if (result.stopReason === 'awaiting_user') {
-      await settle(goal.sessionId, 'waiting', 'The agent asked you a question. Your answer continues the goal.', ctx.emitRuntime);
+      await settle(goal.sessionId, 'waiting', 'The agent asked you a question. Your answer continues the goal.', ctx.emitRuntime, ctx.runId);
       return result;
     }
     if (result.stopReason === 'asleep') {
-      await settle(goal.sessionId, 'asleep', result.summary, ctx.emitRuntime);
+      await settle(goal.sessionId, 'asleep', result.summary, ctx.emitRuntime, ctx.runId);
       return result;
     }
     if (takeFinishRequest(ctx.runId)) {
-      await settle(goal.sessionId, 'waiting', 'You asked it to stop after its step. Send a message to go on.', ctx.emitRuntime);
+      await settle(goal.sessionId, 'waiting', 'You asked it to stop after its step. Send a message to go on.', ctx.emitRuntime, ctx.runId);
       return result;
     }
     if (result.stopReason === 'spend_exhausted') {
-      await settle(goal.sessionId, 'failed', result.summary, ctx.emitRuntime);
+      await settle(goal.sessionId, 'failed', result.summary, ctx.emitRuntime, ctx.runId);
       return result;
     }
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
@@ -138,7 +146,7 @@ export async function driveToGoal(input: {
     }
     if (signal?.aborted) return { ...result, stopReason: 'aborted' };
     if (!verdict) {
-      await settle(goal.sessionId, 'waiting', 'The goal could not be checked: no model gave a usable answer. Send a message to try again.', ctx.emitRuntime);
+      await settle(goal.sessionId, 'waiting', 'The goal could not be checked: no model gave a usable answer. Send a message to try again.', ctx.emitRuntime, ctx.runId);
       return result;
     }
     let checked = verdict;
@@ -163,13 +171,14 @@ export async function driveToGoal(input: {
     const stuck = !checked.met && (gaveUp || idle >= MAX_IDLE_CHECKS - 1);
     const restMin = STALL_RESTS_MIN[Math.min(rests, STALL_RESTS_MIN.length - 1)]!;
     const record = await updateGoal(goal.sessionId, (current) => {
+      if (current.runId !== ctx.runId) return;
       current.checks.push({ at: Date.now(), met: checked.met, reason: checked.reason });
       current.checkCount += 1;
       if (checklist && !current.checklist) current.checklist = checklist;
       if (checked.met) current.status = 'met';
       current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
     });
-    if (record) await ctx.emitRuntime('goal.updated', goalView(record));
+    if (record && record.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(record));
     if (checked.met) return result;
     if (stuck) {
       if (!rests) await input.tellStuck?.(ctx.runId, `The goal is not met, and the agent is not getting further. It goes on trying. Still missing: ${checked.reason}`.slice(0, 1_000)).catch(() => undefined);

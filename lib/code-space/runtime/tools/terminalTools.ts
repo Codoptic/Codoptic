@@ -444,6 +444,8 @@ export async function runCommand(
             if (detachedJob) finishJob(detachedJob.jobId, line, ctx, result, stopOnRunAbort);
           },
         },
+        // A command that prints nothing for 15 s after its first 30 s is taken to be a server or a watcher, and moves to the background then.
+        detachWhenQuiet: QUIET_HANDOVER,
       },
     );
   } finally {
@@ -453,7 +455,7 @@ export async function runCommand(
   }
   if (ran.detached && detachedJob) {
     return {
-      content: `${line}\nStill running after ${formatSeconds(timeoutMs)}, so it moved to background job ${detachedJob.jobId} and was not stopped. Read its output with job_output {"jobId":"${detachedJob.jobId}","wait":true} (waits for new output or the end), list jobs with job_list, stop it with job_kill.`,
+      content: `${line}\nStill running after ${formatSeconds(ran.durationMs)}, so it moved to background job ${detachedJob.jobId} and was not stopped. Read its output with job_output {"jobId":"${detachedJob.jobId}","wait":true} (waits for new output or the end), list jobs with job_list, stop it with job_kill.`,
     };
   }
   const { changed: shellChanged, restored: shellRestored } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [] };
@@ -538,6 +540,9 @@ function finishJob(jobId: string, line: string, ctx: CodeAgentContext, result: T
   jobControllers.delete(jobId);
   if (stop) ctx.signal?.removeEventListener('abort', stop);
 }
+
+/** When a foreground command that has gone quiet is handed to the background (terminalRunner detachWhenQuiet), in milliseconds. */
+const QUIET_HANDOVER = { afterMs: 30_000, quietMs: 15_000 };
 
 /** 128 + SIGPIPE: a stage stopped because a later one (head) closed the pipe early, which is not a failure. */
 const SIGPIPE_STATUS = 141;

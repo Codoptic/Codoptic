@@ -3,6 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
+import { getRunAbortSignal } from './runAbortRegistry';
 import { processShared } from '@/lib/processShared';
 import { redactSecretText } from '@/lib/security/secrets';
 import { EventEmitter } from 'node:events';
@@ -174,8 +175,15 @@ export function restoreBackgroundJobs(): BackgroundJob[] {
   return [...jobs.values()];
 }
 
+/** A finished job whose run is still going is kept: that run may be waiting on an answer, and then reads the job's output. */
+function runIsLive(runId: string | undefined): boolean {
+  if (!runId) return false;
+  const signal = getRunAbortSignal(runId);
+  return signal !== undefined && !signal.aborted;
+}
+
 function pruneFinishedJobs(now = Date.now()): void {
-  const finished = [...jobs.values()].filter((job) => job.done).sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
+  const finished = [...jobs.values()].filter((job) => job.done && !runIsLive(job.runId)).sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
   const expired = finished.filter((job) => now - (job.finishedAt ?? now) > FINISHED_JOB_TTL_MS);
   const overflow = finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_JOBS));
   for (const job of new Set([...expired, ...overflow])) jobs.delete(job.jobId);
@@ -203,11 +211,32 @@ export function startBackgroundJob(command: string, pid?: number, runId?: string
   return job;
 }
 
+/** Output is saved this often while it arrives, so a server that stops mid-job keeps the output up to near that point. */
+const OUTPUT_SAVE_EVERY_MS = 5_000;
+let outputSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let lastOutputSaveAt = 0;
+
+function saveOutputSoon(): void {
+  if (Date.now() - lastOutputSaveAt >= OUTPUT_SAVE_EVERY_MS) {
+    lastOutputSaveAt = Date.now();
+    persistJobs();
+    return;
+  }
+  if (outputSaveTimer) return;
+  outputSaveTimer = setTimeout(() => {
+    outputSaveTimer = undefined;
+    lastOutputSaveAt = Date.now();
+    persistJobs();
+  }, OUTPUT_SAVE_EVERY_MS);
+  outputSaveTimer.unref?.();
+}
+
 export function appendJobOutput(jobId: string, chunk: string): BackgroundJob | undefined {
   const job = jobs.get(jobId);
   if (!job) return undefined;
   job.totalChars = (job.totalChars ?? job.output.length) + chunk.length;
   job.output = `${job.output}${chunk}`.slice(-64_000);
+  saveOutputSoon();
   jobEvents.emit(jobId);
   return job;
 }
@@ -256,14 +285,15 @@ export function backgroundJobsOfRun(runId: string): BackgroundJob[] {
  * Resolves when the job gets output past `sinceChars`, finishes, or `timeoutMs` passes, whichever is first. A job that
  * already has such output (or is done) resolves at once, so no output is missed between two reads.
  */
-export function waitForJob(jobId: string, sinceChars: number, timeoutMs: number, signal?: AbortSignal): Promise<'output' | 'done' | 'timeout' | 'stopped'> {
+export function waitForJob(jobId: string, sinceChars: number, timeoutMs: number, signal?: AbortSignal): Promise<'output' | 'done' | 'timeout' | 'stopped' | 'gone'> {
   const job = jobs.get(jobId);
-  if (!job) return Promise.resolve('done');
+  // Not kept any more (pruned after its run ended): said so, rather than passed off as a job that finished with output.
+  if (!job) return Promise.resolve('gone');
   if (job.done) return Promise.resolve('done');
   if ((job.totalChars ?? job.output.length) > sinceChars) return Promise.resolve('output');
   if (signal?.aborted) return Promise.resolve('stopped');
   return new Promise((resolve) => {
-    const settle = (outcome: 'output' | 'done' | 'timeout' | 'stopped') => {
+    const settle = (outcome: 'output' | 'done' | 'timeout' | 'stopped' | 'gone') => {
       clearTimeout(timer);
       jobEvents.off(jobId, onEvent);
       signal?.removeEventListener('abort', onAbort);
@@ -271,7 +301,8 @@ export function waitForJob(jobId: string, sinceChars: number, timeoutMs: number,
     };
     const onEvent = () => {
       const current = jobs.get(jobId);
-      if (!current || current.done) settle('done');
+      if (!current) settle('gone');
+      else if (current.done) settle('done');
       else if ((current.totalChars ?? current.output.length) > sinceChars) settle('output');
     };
     const onAbort = () => settle('stopped');

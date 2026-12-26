@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   allocateContextBudget,
-  compressMessageHistory,
   contextWindowForModel,
   estimateTokens,
   fallbackContextBudget,
@@ -157,43 +156,6 @@ describe('error detection', () => {
     expect(isReduciblePromptError(new Error('context length exceeded'))).toBe(true);
     expect(isReduciblePromptError(new Error('content_filter triggered'))).toBe(true);
     expect(isReduciblePromptError(new Error('ECONNRESET'))).toBe(false);
-  });
-});
-
-describe('compressMessageHistory', () => {
-  it('trims old tool results but keeps recent ones intact', () => {
-    const longContent = 'x'.repeat(2_000);
-    const messages = [
-      { role: 'system', content: 'system' },
-      { role: 'user', content: 'task' },
-      { role: 'assistant', content: 'thinking' },
-      { role: 'tool', content: '', toolResults: [{ toolCallId: 't1', content: longContent }] },
-      { role: 'tool', content: '', toolResults: [{ toolCallId: 't2', content: longContent }] },
-      { role: 'tool', content: '', toolResults: [{ toolCallId: 't3', content: longContent }] },
-      { role: 'tool', content: '', toolResults: [{ toolCallId: 't4', content: longContent }] },
-      { role: 'tool', content: '', toolResults: [{ toolCallId: 't5', content: longContent }] }, // most recent
-    ];
-
-    compressMessageHistory(messages, 3);
-
-    // Most recent 3 tool turns should be intact
-    const toolTurns = messages.filter((m) => m.role === 'tool');
-    expect(toolTurns[4]?.toolResults?.[0]?.content.length).toBe(longContent.length); // newest
-    expect(toolTurns[3]?.toolResults?.[0]?.content.length).toBe(longContent.length);
-    expect(toolTurns[2]?.toolResults?.[0]?.content.length).toBe(longContent.length);
-    // Older turns should be truncated
-    expect(toolTurns[1]?.toolResults?.[0]?.content).toContain('[prior tool result truncated for context]');
-    expect(toolTurns[0]?.toolResults?.[0]?.content).toContain('[prior tool result truncated for context]');
-  });
-
-  it('does not modify non-tool messages', () => {
-    const messages = [
-      { role: 'system', content: 'x'.repeat(5_000) },
-      { role: 'user', content: 'x'.repeat(5_000) },
-    ];
-    compressMessageHistory(messages, 4);
-    expect(messages[0]?.content.length).toBe(5_000);
-    expect(messages[1]?.content.length).toBe(5_000);
   });
 });
 

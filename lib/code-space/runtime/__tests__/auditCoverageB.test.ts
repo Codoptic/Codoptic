@@ -150,10 +150,10 @@ describe('GM-7: whitespace-only completion summary is treated as empty', () => {
   });
 });
 
-describe('MC-6: an oversized session save removes the stale saved file', () => {
-  // Pins: when a save gives up because the thread is too large, the previous file is removed so it cannot load.
-  // Bug: the earlier, smaller thread stayed on disk and was restored as if it were the latest conversation.
-  it('MC-6: a save over the cap removes the previous saved thread instead of leaving it to load', async () => {
+describe('MC-6: an oversized session save keeps the latest conversation, not a stale one', () => {
+  // Pins: when a thread is still over the cap after clipping, it is saved whole. Removing it, or keeping the previous save,
+  // resumed a conversation without its latest turns; a run that lasts days must lose nothing (G9).
+  it('MC-6: a save over the cap replaces the previous saved thread instead of leaving it to load', async () => {
     const previousDir = process.env.CODE_SPACE_SESSION_THREAD_DIR;
     process.env.CODE_SPACE_SESSION_THREAD_DIR = path.join(scratch, 'session-threads');
     try {
@@ -164,7 +164,7 @@ describe('MC-6: an oversized session save removes the stale saved file', () => {
       // Tiny messages that clipping cannot shrink: the body stays over the 6 MB cap.
       const huge = Array.from({ length: 300_000 }, () => user('m'));
       await saveSessionThread({ sessionId: 's-mc6', root, messages: huge, savedAt: Date.now(), turns: 2 });
-      expect(await loadSessionThread('s-mc6', root)).toBeNull();
+      expect((await loadSessionThread('s-mc6', root))?.messages.length).toBe(300_000);
     } finally {
       if (previousDir === undefined) delete process.env.CODE_SPACE_SESSION_THREAD_DIR;
       else process.env.CODE_SPACE_SESSION_THREAD_DIR = previousDir;

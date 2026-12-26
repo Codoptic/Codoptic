@@ -120,6 +120,13 @@ export function matchesGlob(file: string, glob: string): boolean {
   }
 }
 
+/** A read_artifact call without its artifactId names the keys it sent, so a wrong key is seen at once (a call with "id" read as "Unknown artifactId: ."). */
+function unknownArtifactMessage(input: Record<string, unknown>): string {
+  const id = typeof input.artifactId === 'string' ? input.artifactId : '';
+  if (!id) return `read_artifact needs artifactId, with startLine and endLine. The keys you sent were ${Object.keys(input).join(', ') || 'none'}.`;
+  return `Unknown artifactId: ${id}. Use the id exactly as a tool result printed it (artifact:...).`;
+}
+
 export async function readFile(
   host: ToolHost,
   call: ToolCall,
@@ -1140,7 +1147,7 @@ export async function readArtifact(
   const artifact = await lookupArtifact(ctx, str(call.input.artifactId));
   if (!artifact)
     return {
-      content: `Unknown artifactId: ${str(call.input.artifactId)}. Use the id exactly as a tool result printed it (artifact:...).`,
+      content: unknownArtifactMessage(call.input),
       isError: true,
       recoverable: true,
     };
@@ -1164,7 +1171,7 @@ export async function grepArtifactTool(
   const artifact = await lookupArtifact(ctx, str(call.input.artifactId));
   if (!artifact)
     return {
-      content: `Unknown artifactId: ${str(call.input.artifactId)}. Use the id exactly as a tool result printed it (artifact:...).`,
+      content: unknownArtifactMessage(call.input),
       isError: true,
       recoverable: true,
     };

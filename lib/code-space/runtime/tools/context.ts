@@ -249,7 +249,7 @@ export interface CodeAgentContext {
    * its file (re-bench sys16 lost two such replies of 13,000 characters each). `queue` holds the files listed in the same
    * create_files call whose text follows this one's, in order.
    */
-  longWrite?: { path: string; reason: string; replies: number; /** A rewrite: the file keeps its text until the first new text arrives, which replaces it. */ replace?: boolean; /** Short unmarked replies in a row, none of them added. */ remarks?: number; held?: { text: string; finished: boolean; tries?: number; attempts?: number }; queue?: Array<{ path: string; reason: string; replace?: boolean }> };
+  longWrite?: { path: string; reason: string; replies: number; /** Lines in the file after the last reply, and replies in a row that added none. */ lines?: number; quiet?: number; /** A rewrite: the file keeps its text until the first new text arrives, which replaces it. */ replace?: boolean; /** Short unmarked replies in a row, none of them added. */ remarks?: number; held?: { text: string; finished: boolean; tries?: number; attempts?: number }; queue?: Array<{ path: string; reason: string; replace?: boolean }> };
   /** The write that ended because the model only talked. Its text often comes in the very next reply, and is then taken. */
   stoppedWrite?: CodeAgentContext['longWrite'];
   /** Files whose plain-text write stopped without its end line. Named on later writes until each is added to. */

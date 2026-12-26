@@ -183,7 +183,8 @@ async function write(goal: GoalRecord): Promise<GoalRecord> {
 }
 
 export async function createGoal(input: { condition: string; maxMs: number; root: string; request: AgentRuntimeRequest }): Promise<GoalRecord> {
-  const { apiKey: _key, ...request } = input.request;
+  // As for runs: the key and the pictures are not kept on disk; a resumed goal reads its text.
+  const { apiKey: _key, images: _images, ...request } = input.request;
   const now = Date.now();
   return write({
     version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: now, updatedAt: now,

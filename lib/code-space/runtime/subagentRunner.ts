@@ -332,7 +332,7 @@ interface HelperRunOptions {
 }
 
 function helperLimitSummary(writer: boolean): string {
-  return `Helper limit reached for this run (${writer ? MAX_WRITERS_PER_RUN : MAX_HELPERS_PER_RUN}${writer ? ' writers' : ''}). Finish the remaining work yourself or with the helpers already run.`;
+  return `Helper limit reached for this round of work (${writer ? MAX_WRITERS_PER_RUN : MAX_HELPERS_PER_RUN}${writer ? ' writers' : ''}). Finish the remaining work yourself or with the helpers already run.`;
 }
 
 function listNames(names: string[]): string {
@@ -429,8 +429,17 @@ export class SubagentRunner implements HelperControls {
     return this.syncPriorRuns();
   }
 
+  /** A new goal round gets its own helper and writer allowance; the helpers already finished stay as they were. */
+  startRound(): void {
+    this.roundSpawned = 0;
+    this.roundWriters = 0;
+  }
+
   private spawned = 0;
   private writers = 0;
+  /** Helpers and writers started in the current goal round; the caps above are per round, not per run (a goal of hours). */
+  private roundSpawned = 0;
+  private roundWriters = 0;
   private helperSeq = 0;
   /** Writers that own files work in the parent's tree together; no two own the same file at once. */
   private readonly slots = new WriterSlots();
@@ -815,9 +824,14 @@ export class SubagentRunner implements HelperControls {
     if (!request.task.trim()) return refuse(`Continuing helper ${id} needs a "task": the new instruction.`);
     // A continued helper uses one of the run's helper slots, like a new one: it is not a way round the limit.
     const writer = Boolean(helper.ownedFiles?.length);
-    if (writer ? this.writers >= MAX_WRITERS_PER_RUN : this.spawned >= MAX_HELPERS_PER_RUN) return refuse(helperLimitSummary(writer));
-    if (writer) this.writers += 1;
-    else this.spawned += 1;
+    if (writer ? this.roundWriters >= MAX_WRITERS_PER_RUN : this.roundSpawned >= MAX_HELPERS_PER_RUN) return refuse(helperLimitSummary(writer));
+    if (writer) {
+      this.writers += 1;
+      this.roundWriters += 1;
+    } else {
+      this.spawned += 1;
+      this.roundSpawned += 1;
+    }
     helper.busy = true;
     this.helpers.delete(id);
     this.helpers.set(id, helper);
@@ -911,7 +925,7 @@ export class SubagentRunner implements HelperControls {
     // A model that fans out without limit spends the run on helpers (audit F5). The count is taken before any await,
     // so calls made together in one turn still count one by one.
     const writer = Boolean(request.ownedFiles?.length) && request.isolation !== 'worktree' && !request.root;
-    if (writer ? this.writers >= MAX_WRITERS_PER_RUN : this.spawned >= MAX_HELPERS_PER_RUN) {
+    if (writer ? this.roundWriters >= MAX_WRITERS_PER_RUN : this.roundSpawned >= MAX_HELPERS_PER_RUN) {
       return {
         role: request.role,
         summary: helperLimitSummary(writer),
@@ -919,8 +933,13 @@ export class SubagentRunner implements HelperControls {
         toolCalls: 0,
       };
     }
-    if (role && writer) this.writers += 1;
-    else if (role) this.spawned += 1;
+    if (role && writer) {
+      this.writers += 1;
+      this.roundWriters += 1;
+    } else if (role) {
+      this.spawned += 1;
+      this.roundSpawned += 1;
+    }
     if (!role) {
       return {
         role: request.role,

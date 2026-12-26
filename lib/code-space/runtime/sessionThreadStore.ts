@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { fitThreadToBudget, wipeOldToolResults } from './compactionEngine';
@@ -55,8 +56,13 @@ export interface SessionThread {
 const MAX_AGE_MS = 100 * 24 * 60 * 60_000;
 const MAX_BYTES = 6 * 1024 * 1024;
 
+/**
+ * Kept under the state folder, beside the goal records, so a server started from another folder still finds a goal's
+ * conversation (it was under the working folder, and a restart from elsewhere resumed the brief alone).
+ */
 function threadDir(): string {
-  return process.env.CODE_SPACE_SESSION_THREAD_DIR || path.join(process.cwd(), '.codoptic-cache', 'session-threads');
+  if (process.env.CODE_SPACE_SESSION_THREAD_DIR) return process.env.CODE_SPACE_SESSION_THREAD_DIR;
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_session-threads');
 }
 
 function threadPath(sessionId: string): string {
@@ -79,15 +85,13 @@ export async function saveSessionThread(thread: SessionThread): Promise<void> {
   }
   // Clip the largest bodies instead of dropping the thread, which lost the whole conversation (audit D4).
   // The fit counts characters and the cap counts bytes, so halve the budget until multibyte text fits.
-  for (let budget = Math.floor(MAX_BYTES / 4 / 1.5); Buffer.byteLength(body) > MAX_BYTES && budget >= 10_000; budget = Math.floor(budget / 2)) {
+  for (let budget = Math.floor(MAX_BYTES / 4 / 1.5); Buffer.byteLength(body) > MAX_BYTES && budget >= 1_000; budget = Math.floor(budget / 2)) {
     fitThreadToBudget(messages, budget);
     body = JSON.stringify({ ...thread, messages });
   }
-  if (Buffer.byteLength(body) > MAX_BYTES) {
-    // Too large to keep: remove the previous save, or the load would restore that stale thread instead.
-    await fs.rm(threadPath(thread.sessionId), { force: true });
-    return;
-  }
+  // Still over the cap (a very large set of changed files): it is saved anyway. Removing it, or keeping the previous save,
+  // would resume the conversation without its latest turns, which is the loss this store exists to prevent.
+  if (Buffer.byteLength(body) > MAX_BYTES) console.warn(`[session] thread for ${thread.sessionId} is ${Buffer.byteLength(body)} bytes; kept whole`);
   await fs.mkdir(threadDir(), { recursive: true });
   const target = threadPath(thread.sessionId);
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;

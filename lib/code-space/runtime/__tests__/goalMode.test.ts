@@ -69,6 +69,15 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
+/** A goal as the run opens it: its record names the run that drives it, as agentRuntime does before a check (G17). */
+async function openedGoal(input: Parameters<(typeof import('../goalStore'))['createGoal']>[0]) {
+  const { createGoal, updateGoal } = await import('../goalStore');
+  const goal = await createGoal(input);
+  await updateGoal(goal.sessionId, (record) => {
+    record.runId = 'r';
+  });
+  return { ...goal, runId: 'r' };
+}
 const request = (content: string, extra: Record<string, unknown> = {}) => ({
   sessionId: 's-goal', projectRoot: root, projectName: 'p', messages: [{ role: 'user' as const, content }], mode: 'code' as const, model: 'test', providerId: 'openai' as const,
   apiKey: 'sk-test-secret-value', openTabs: [], toolBudget: 10, autonomy: 'full_access_local' as const, attachments: [], ...extra,
@@ -206,8 +215,7 @@ describe('a goal whose server stopped', () => {
 describe('waiting out a provider outage', () => {
   it('tries again from the same place, and passes any other failure on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
-    const { createGoal } = await import('../goalStore');
-    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
     const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
     const down = Object.assign(new Error('all keys rate limited'), { status: 429 });
     const run = vi.fn().mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValue(ok);
@@ -223,8 +231,7 @@ describe('waiting out a provider outage', () => {
   // QA pass 9: a provider that was down at check time ended the unattended run as "waiting".
   it('waits out an outage during the goal check too', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
-    const { createGoal } = await import('../goalStore');
-    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
     const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
     mocked.mockReset();
     mocked.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 })).mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 })).mockResolvedValue(verdict(true, 'holds'));
@@ -234,11 +241,35 @@ describe('waiting out a provider outage', () => {
     expect(ctx.emitRuntime).toHaveBeenCalledWith('turn.retried', expect.objectContaining({ attempt: 1 }));
   });
 
+  // A quota refusal does not clear by waiting: the goal stops with the reason rather than sleeping for its whole time.
+  it('does not wait out a permanent quota refusal', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const quota = Object.assign(new Error('insufficient_quota: you exceeded your current quota'), { status: 429 });
+    const run = vi.fn().mockRejectedValue(quota);
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const input = { goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 1 };
+    await expect(driveToGoal(input)).rejects.toThrow('insufficient_quota');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  // A provider down for hours is a decision for the person: the wait is capped rather than repeated for the goal's whole time.
+  it('stops waiting on one outage after six hours of waiting, in the goal\'s own units', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const down = Object.assign(new Error('gateway down'), { status: 503 });
+    const run = vi.fn().mockRejectedValue(down);
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const input = { goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 0 };
+    await expect(driveToGoal(input)).rejects.toThrow('gateway down');
+    expect(run.mock.calls.length).toBeGreaterThan(5);
+    expect(run.mock.calls.length).toBeLessThan(100);
+  });
+
   it('stops after a step when the person asked, without checking and going on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
-    const { createGoal } = await import('../goalStore');
     const { requestFinish } = await import('../finishRequest');
-    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
     const run = vi.fn(async () => {
       requestFinish('r');
       return { completed: true, success: true, summary: 'half done', stopReason: 'completed' as const };
@@ -252,12 +283,11 @@ describe('waiting out a provider outage', () => {
 
   it('does not take "met" while the independent check finds a fault, and stops after its rounds', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
-    const { createGoal } = await import('../goalStore');
     const ok = { completed: true, success: true, summary: 'All 829 tests pass.', stopReason: 'completed' as const };
     const fault = { point: { id: 'P1', requirement: 'G major has one sharp.', example: 'a G scale', expected: '1' }, probe: 'x', shown: '7', evidence: 'The output has: 7', why: 'It says seven sharps.' };
     const state = (rounds: number, failed: boolean) => ({ mark: '', rounds, result: { status: failed ? 'failed' : 'passed', points: [fault.point], held: [], faults: failed ? [fault] : [], open: [], probes: {}, outputs: {} } });
     const drive = async (independent: (round: number) => unknown) => {
-      const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+      const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
       let round = 0;
       const continueWith = vi.fn(async () => ok);
       const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
@@ -273,9 +303,8 @@ describe('waiting out a provider outage', () => {
   // 26 Dec 2026, the person: a goal ends when it is met, and nothing else gives it up.
   it('rests and asks for another way when it gets no further, tells the person once, and goes on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
-    const { createGoal } = await import('../goalStore');
     const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
-    const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
     let checks = 0;
     const said: string[] = [];
     const tellStuck = vi.fn(async () => undefined);
@@ -290,11 +319,10 @@ describe('waiting out a provider outage', () => {
   // 26 Dec 2026: a goal stopped after two hours because one check came back unusable.
   it('asks again when a check is unusable, and never takes one as met', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
-    const { createGoal } = await import('../goalStore');
     const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
     const junk = turn({ text: '{"met": "yes"} Looks good to me!', stopReason: 'end_turn' });
     const drive = async () => {
-      const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+      const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
       const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
       await driveToGoal({ goal, loop: { run: async () => ok, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 1 });
       return loadGoal('s-goal');

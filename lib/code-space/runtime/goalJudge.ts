@@ -109,10 +109,21 @@ function readVerdict(input: Record<string, unknown> | null, items: string[]): Go
   return { met: false, reason: named.length ? `${reason}\nNot shown yet:\n${named.map((item) => `- ${item}`).join('\n')}` : reason };
 }
 
+/** The same refusals retry.ts will not retry (PERMANENT_QUOTA_RE there). Kept here so the goal's wait can tell them apart. */
+const PERMANENT_QUOTA_RE = /\b(insufficient_quota|quota exceeded|exceeded your current quota|billing|payment required|credit balance)\b/i;
+
+/** A refusal that waiting will not clear: the account is out of quota or has no credit. */
+export function isPermanentQuota(error: unknown): boolean {
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && PERMANENT_QUOTA_RE.test(message);
+}
+
 /** The provider could not answer, and may later. A bug in this code can also be a TypeError, so only a failed fetch counts as one. */
 export function isOutage(error: unknown): boolean {
   const { status, timedOut, name } = (error ?? {}) as { status?: number; timedOut?: boolean; name?: string };
   if (name === 'AbortError') return false;
+  // A quota or billing refusal does not clear by waiting: it is a reason for the person to act, not an outage (goal waits).
+  if (isPermanentQuota(error)) return false;
   if (timedOut || status === 408 || status === 429 || (status !== undefined && status >= 500)) return true;
   // The SDK reports an unreachable provider as its own class, with no status.
   if ((error as { constructor?: { name?: string } } | null)?.constructor?.name?.startsWith('APIConnection')) return true;
@@ -132,6 +143,7 @@ export async function judgeGoal(
   // The main model reads long evidence better, so it judges first; the fast one is the backup when it cannot answer.
   const models = Array.from(new Set([session.model, fast]));
   let outage: unknown;
+  let permanent: unknown;
   const ask = async <T>(system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown> | null) => T | null): Promise<T | null> => {
     for (const model of models) {
       try {
@@ -141,6 +153,7 @@ export async function judgeGoal(
       } catch (error) {
         if (signal?.aborted) throw error;
         if (isOutage(error)) outage = error;
+        else if (isPermanentQuota(error)) permanent = error;
       }
     }
     return null;
@@ -165,5 +178,7 @@ export async function judgeGoal(
   if (verdict) return derived ? { ...verdict, checklist: derived } : verdict;
   // One model down and the other unusable is still an outage: the one that is down may well judge it later.
   if (outage) throw outage;
+  // Out of quota on every model reached: waiting will not help, so the caller stops the goal with the reason.
+  if (permanent) throw permanent;
   return null;
 }

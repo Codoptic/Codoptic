@@ -97,6 +97,12 @@ export class TerminalRunner {
        * the caller routes, and onFinish gets the final result. The process still ends at maxTotalMs from its start.
        */
       detachOnTimeout?: { maxTotalMs: number; onDetach: (outputSoFar: string) => void; onFinish: (result: TerminalRunResult) => void };
+      /**
+       * With detachOnTimeout: a command that has printed nothing for quietMs, once it has run afterMs, is handed over at once
+       * rather than at the time limit. A dev server or a watcher prints its ready line and then stays silent; it need not
+       * hold the call for the whole limit. A command that keeps printing is left to finish or to reach the limit.
+       */
+      detachWhenQuiet?: { afterMs: number; quietMs: number };
     } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
@@ -138,17 +144,34 @@ export class TerminalRunner {
     }
     const timeoutMs = clampCommandTimeout(command.timeoutMs, command.maxTimeoutMs);
 
+    // The start of the output is kept up to maxBuffer, then the end: a build or test log's summary and failures are at its end.
     const outputParts: string[] = [];
     const maxBuffer = 1024 * 1024 * 12;
+    const TAIL_CHARS = 64_000;
+    let tailText = '';
+    let beyondHead = 0;
     let collectedBytes = 0;
     let timedOut = false;
     let detached = false;
+    let lastOutputAt = Date.now();
 
     const appendOutput = async (stream: 'stdout' | 'stderr', value: Buffer | string) => {
       const text = redactTerminalOutput(String(value));
       collectedBytes += Buffer.byteLength(text);
-      if (collectedBytes <= maxBuffer) outputParts.push(text);
+      lastOutputAt = Date.now();
+      if (collectedBytes <= maxBuffer) {
+        outputParts.push(text);
+      } else {
+        beyondHead += text.length;
+        tailText = (tailText + text).slice(-TAIL_CHARS);
+      }
       await onChunk?.({ stream, chunk: text, command: displayCommand });
+    };
+    /** The output so far: its start, a note on what was left out of the middle, and its end. */
+    const outputText = (): string => {
+      if (!beyondHead) return outputParts.join('');
+      const omitted = beyondHead - tailText.length;
+      return `${outputParts.join('')}${omitted > 0 ? `\n[... ${omitted} characters left out of the middle ...]\n` : ''}${tailText}`;
     };
 
     return new Promise<TerminalRunResult>((resolve) => {
@@ -178,19 +201,39 @@ export class TerminalRunner {
         timedOut = true;
         terminate();
       };
-      let limit: NodeJS.Timeout | undefined = setTimeout(() => {
-        const detach = options.detachOnTimeout;
-        if (!detach) return kill();
-        // Still running at the limit: hand it over, and keep the process alive until its own maximum.
+      // Still running and to be handed over (at the limit, or quiet for a while): the process keeps going until its own maximum.
+      const handOver = (detach: NonNullable<typeof options.detachOnTimeout>) => {
         detached = true;
-        const outputSoFar = redactTerminalOutput(stripAnsi(outputParts.join('')).trim());
+        // Handed over early by the quiet check: the time limit must not hand it over a second time.
+        clearTimeout(limit);
+        clearTimeout(quietTimer);
+        const outputSoFar = redactTerminalOutput(stripAnsi(outputText()).trim());
         detach.onDetach(outputSoFar);
         resolve({ command: displayCommand, status: 'skipped', output: outputSoFar, durationMs: Date.now() - startedAt, detached: true });
         limit = setTimeout(kill, Math.max(0, detach.maxTotalMs - (Date.now() - startedAt)));
         limit.unref?.();
+      };
+      let limit: NodeJS.Timeout | undefined = setTimeout(() => {
+        const detach = options.detachOnTimeout;
+        if (!detach) return kill();
+        handOver(detach);
       }, timeoutMs);
+      let quietTimer: NodeJS.Timeout | undefined;
+      const quiet = options.detachOnTimeout && options.detachWhenQuiet ? options.detachWhenQuiet : undefined;
+      const checkQuiet = () => {
+        if (settled || detached || !options.detachOnTimeout) return;
+        const silentFor = Date.now() - lastOutputAt;
+        if (silentFor >= quiet!.quietMs) return handOver(options.detachOnTimeout);
+        quietTimer = setTimeout(checkQuiet, quiet!.quietMs - silentFor);
+        quietTimer.unref?.();
+      };
+      if (quiet) {
+        quietTimer = setTimeout(checkQuiet, quiet.afterMs);
+        quietTimer.unref?.();
+      }
       const clearLimit = () => {
         if (limit) clearTimeout(limit);
+        clearTimeout(quietTimer);
       };
 
       const abort = () => {
@@ -242,8 +285,8 @@ export class TerminalRunner {
         const orphanMessage = orphaned
           ? '\n[The command left a background process running; its later output is not shown. Start long-running servers with run_in_background.]'
           : '';
-        const clippedMessage = collectedBytes > maxBuffer ? '\n[Output exceeded terminal buffer and was truncated.]' : '';
-        const body = stripAnsi(outputParts.join('')).trim();
+        const clippedMessage = collectedBytes > maxBuffer ? '\n[Output exceeded the terminal buffer: its start and its end are kept.]' : '';
+        const body = stripAnsi(outputText()).trim();
         const output = redactTerminalOutput(
           `${body}${timeoutMessage}${cancelledMessage}${orphanMessage}${clippedMessage}`.trim() || (signal?.aborted ? 'Command cancelled (the run was stopped).' : command.reason),
         );

@@ -352,25 +352,3 @@ export class ContextOverflowError extends Error {
   }
 }
 
-/**
- * Compresses old tool-result messages in a conversation to reduce total token count.
- * Keeps the most recent `keepRecent` tool turns intact; older ones are trimmed to a summary.
- */
-export function compressMessageHistory(
-  messages: Array<{ role: string; content: string; toolResults?: Array<{ toolCallId: string; content: string; isError?: boolean }> }>,
-  keepRecent = 4,
-): void {
-  const MAX_OLD_RESULT_CHARS = 400;
-  let toolTurnsSeen = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (!msg || msg.role !== 'tool' || !msg.toolResults) continue;
-    toolTurnsSeen++;
-    if (toolTurnsSeen <= keepRecent) continue;
-    for (const result of msg.toolResults) {
-      if (result.content.length > MAX_OLD_RESULT_CHARS) {
-        result.content = `${result.content.slice(0, MAX_OLD_RESULT_CHARS)}\n[prior tool result truncated for context]`;
-      }
-    }
-  }
-}
