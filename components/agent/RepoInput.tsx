@@ -5,6 +5,7 @@ import { ArrowUp, ChevronRight, Download, EyeOff, File, Folder, FolderOpen, GitB
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { readUiPreference, writeUiPreference } from '@/lib/state/uiPreferences';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
+import { scanKey } from './repoTarget';
 
 interface ScanResult {
   resolved: string;
@@ -21,6 +22,17 @@ interface ScanResult {
   tests: number;
   depHints: string[];
   likelyStack: string[];
+  clonedFrom?: string;
+}
+
+/** A proxy or a crashed server can answer with a page that is not JSON; say so in plain words. */
+async function readReply<T extends object>(res: Response): Promise<Partial<T> & { error?: string }> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as Partial<T> & { error?: string };
+  } catch {
+    return { error: `Codoptic could not read the reply (${res.status}). Try again.` } as Partial<T> & { error?: string };
+  }
 }
 
 interface BrowseEntry {
@@ -62,9 +74,18 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ScanResult | null>(null);
+  // Whether the folder above could be listed; an unreadable path is not the same as an empty folder.
+  const [listed, setListed] = useState(false);
   const hydratedRef = useRef(false);
 
   const browserRef = useRef<HTMLDivElement | null>(null);
+  const browseRef = useRef<AbortController | null>(null);
+  const scanRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    browseRef.current?.abort();
+    scanRef.current?.abort();
+  }, []);
 
   const composeSourceConfig = useCallback(
     (overrides: Partial<RepoSourceConfig> = {}): RepoSourceConfig => ({
@@ -146,15 +167,21 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             );
           }
         })
-        .catch(() => {});
+        .catch(() => setPreviewStatus({ kind: 'error', message: 'Codoptic could not suggest a folder. Type the path.' }));
     } else {
       setPath('');
     }
   }, [onConfigChange]);
 
   const loadEntries = useCallback(
-    async (parent = '') => {
+    async (parent = '', quiet = false) => {
       if (!path || !hasLocalCheckout) return;
+      // Only the newest listing may change the screen; an older answer that arrives late is dropped.
+      browseRef.current?.abort();
+      const ac = new AbortController();
+      browseRef.current = ac;
+      // A server that never answers must not leave the list on "Loading…".
+      const timer = window.setTimeout(() => ac.abort(new DOMException('Timed out', 'TimeoutError')), 10_000);
       setLoadingEntries(true);
       setBrowseError(null);
       try {
@@ -162,43 +189,44 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ rootPath: path, parent }),
-          // A server that never answers must not leave the list on "Loading…".
-          signal: AbortSignal.timeout(10_000),
+          signal: ac.signal,
         });
-        const data = await res.json();
-        if (!res.ok) {
-          setBrowseError(data.error ?? 'Could not list folder');
-          setEntries([]);
-          return;
-        }
+        const data = await readReply<{ parent: string; entries: BrowseEntry[]; directories: { name: string; path: string }[] }>(res);
+        if (!res.ok || data.error) throw new Error(data.error ?? 'Codoptic could not list this folder. Check the path.');
         setBrowserParent(data.parent ?? '');
         const next: BrowseEntry[] = Array.isArray(data.entries)
           ? data.entries
           : Array.isArray(data.directories)
-            ? data.directories.map((d: { name: string; path: string }) => ({ ...d, type: 'dir' as const }))
+            ? data.directories.map((d) => ({ ...d, type: 'dir' as const }))
             : [];
         setEntries(next);
+        setListed(true);
       } catch (err) {
-        setBrowseError(err instanceof DOMException && err.name === 'TimeoutError' ? 'Codoptic did not answer. Try again.' : err instanceof Error ? err.message : String(err));
+        if (browseRef.current !== ac) return;
+        // While the path is still being typed, a partial path is not an error worth showing in red.
+        const timedOut = ac.signal.reason instanceof DOMException && ac.signal.reason.name === 'TimeoutError';
+        if (!quiet) setBrowseError(timedOut ? 'Codoptic did not answer. Try again.' : err instanceof Error ? err.message : String(err));
         setEntries([]);
+        setListed(false);
       } finally {
-        setLoadingEntries(false);
+        window.clearTimeout(timer);
+        if (browseRef.current === ac) setLoadingEntries(false);
       }
     },
     [hasLocalCheckout, path],
   );
 
-  // Auto-load the root listing whenever the path changes so the picker is never empty.
+  // Auto-load the root listing once typing pauses, so the picker is never empty and a half-typed path is not sent on every key.
   useEffect(() => {
     if (!path || !hasLocalCheckout) {
       setEntries([]);
       setBrowserParent('');
+      setListed(false);
       return;
     }
-    void loadEntries('');
+    const timer = window.setTimeout(() => void loadEntries('', true), 300);
+    return () => window.clearTimeout(timer);
   }, [hasLocalCheckout, loadEntries, path]);
-
-  // Close the kebab menu on outside click.
 
   const onPathChange = (value: string) => {
     writeUiPreference('repoPath', value);
@@ -303,7 +331,15 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
     void loadEntries(entry.path);
   };
 
+  const cancelScan = () => {
+    scanRef.current?.abort(new DOMException('Stopped', 'AbortError'));
+  };
+
   const onPreview = async () => {
+    const ac = new AbortController();
+    scanRef.current = ac;
+    // Cloning a large repository can take a while, but a scan must not hang the page forever.
+    const timer = window.setTimeout(() => ac.abort(new DOMException('Timed out', 'TimeoutError')), 120_000);
     setScanning(true);
     setError(null);
     setPreviewStatus({
@@ -331,51 +367,62 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
             ? { source, ignoredFolders }
             : { path, source, ignoredFolders },
         ),
+        signal: ac.signal,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? 'Scan failed');
+      const data = await readReply<ScanResult>(res);
+      if (!res.ok || data.error) {
+        const message = data.error ?? 'Scan failed';
+        setError(message);
         setResult(null);
-        setPreviewStatus({ kind: 'error', message: data.error ?? 'Scan failed' });
+        setPreviewStatus({ kind: 'error', message });
         return;
       }
-      setResult(data);
+      const scan = data as ScanResult;
+      setResult(scan);
       setHasLocalCheckout(true);
       // Root Cause vs Logic: prefix-search paths like `Backend~` were being normalized to the
       // stem path after preview, which erased the sibling-scope hint the analyzer needs later.
       // We keep the user-entered alias for local prefix searches, while still surfacing the
       // resolved scan result in the preview summary.
       const preserveLocalPrefix = sourceType === 'local' && path.trim().endsWith('~');
-      const nextPath = preserveLocalPrefix ? path : data.resolved;
+      const nextPath = preserveLocalPrefix ? path : scan.resolved;
       setPath(nextPath);
       if (sourceType === 'local') {
         setLocalPath(nextPath);
         writeUiPreference('repoLocalPath', nextPath);
       }
       writeUiPreference('repoPath', nextPath);
-      const previewResult = preserveLocalPrefix ? { ...data, resolved: nextPath } : data;
+      const previewResult = preserveLocalPrefix ? { ...scan, resolved: nextPath } : scan;
+      const nextSource = composeSourceConfig({ sourceType, repoPath: nextPath, repoUrl, pat });
+      // Kept so that a visit back to this page, from Settings for example, still shows the scan.
+      writeUiPreference('repoScan', {
+        key: scanKey(nextPath, ignoredFolders, nextSource),
+        resolved: previewResult.resolved,
+        fileCount: previewResult.fileCount,
+      });
       setPreviewStatus(
         sourceType === 'github'
           ? {
               kind: 'success',
-              message: `GitHub repository cloned successfully${data.clonedFrom ? ` from ${data.clonedFrom}` : ''}.`,
+              message: `GitHub repository cloned successfully${scan.clonedFrom ? ` from ${scan.clonedFrom}` : ''}.`,
             }
           : {
               kind: 'success',
               message: 'Repository preview completed successfully.',
           },
       );
-      onScan(
-        nextPath,
-        previewResult,
-        ignoredFolders,
-        composeSourceConfig({ sourceType, repoPath: nextPath, repoUrl, pat }),
-      );
+      onScan(nextPath, previewResult, ignoredFolders, nextSource);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = ac.signal.aborted
+        ? ac.signal.reason instanceof DOMException && ac.signal.reason.name === 'TimeoutError'
+          ? 'The scan took too long. Try again.'
+          : 'Stopped waiting. A copy that was already started may still finish.'
+        : err instanceof Error ? err.message : String(err);
       setError(message);
       setPreviewStatus({ kind: 'error', message });
     } finally {
+      window.clearTimeout(timer);
+      if (scanRef.current === ac) scanRef.current = null;
       setScanning(false);
     }
   };
@@ -487,7 +534,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
                 ))}
               </ul>
             ) : (
-              <p className="p-3 text-[13px] text-ink-400">{entries.length ? 'Everything here is left out.' : 'This folder is empty.'}</p>
+              <p className="p-3 text-[13px] text-ink-400">{entries.length ? 'Everything here is left out.' : listed ? 'This folder is empty.' : 'Codoptic cannot list this path yet.'}</p>
             )}
           </div>
           <p className="mt-1 text-[13px] text-ink-400">
@@ -524,6 +571,10 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
         <Button icon={sourceType === 'github' ? Download : ScanSearch} busy={scanning} disabled={previewDisabled} onClick={() => void onPreview()}>
           {sourceType === 'github' ? 'Copy and scan it' : 'Scan it first'}
         </Button>
+        {scanning && <IconButton icon={X} label="Stop waiting" tone="stop" onClick={cancelScan} />}
+        {previewDisabled && !scanning && (
+          <p className="text-[13px] text-ink-400">{sourceType === 'github' ? 'Paste the repository address first.' : 'Type the folder path first.'}</p>
+        )}
         {previewStatus && (
           <p role={previewStatus.kind === 'error' ? 'alert' : 'status'} className={`min-w-0 break-words text-[13px] ${previewStatus.kind === 'success' ? 'text-accent-cool' : previewStatus.kind === 'error' ? 'text-danger' : 'text-ink-400'}`}>
             {previewStatus.message}

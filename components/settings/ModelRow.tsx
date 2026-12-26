@@ -19,13 +19,24 @@ const TONE: Record<ProviderStatus, string> = {
  * One quiet line that says which model the next run uses. Provider, model and key are set in
  * Settings, so generation pages and the Fix panel show this row instead of the whole provider block.
  */
-export function ModelRow() {
+export function useProviderStatus(): ProviderStatus {
   const provider = useDiagramStore((s) => s.provider);
   const check = useDiagramStore((s) => s.providerChecks[provider.provider]);
-  const status = providerStatus(provider, check, useServerKeys());
+  return providerStatus(provider, check, useServerKeys());
+}
+
+/** True when a run cannot start: no key, or the last check failed. Generate buttons use it. */
+export function useModelBlocked(): boolean {
+  const status = useProviderStatus();
+  return status === 'needs-key' || status === 'unreachable';
+}
+
+export function ModelRow() {
+  const provider = useDiagramStore((s) => s.provider);
+  const status = useProviderStatus();
   const info = providerInfo(provider.provider);
   const model = modelInUse(provider);
-  const blocked = status === 'needs-key' || status === 'unreachable';
+  const blocked = useModelBlocked();
 
   return (
     <div className="border-y border-ink-700 py-2 text-[13px]" role="group" aria-label="Model for this run">

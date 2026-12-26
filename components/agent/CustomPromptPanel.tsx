@@ -15,7 +15,8 @@ import {
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
 import { AnalysisAnimation } from './AnalysisAnimation';
-import { ModelRow } from '@/components/settings/ModelRow';
+import { useAppDialogs } from '@/components/shared/useAppDialogs';
+import { ModelRow, useModelBlocked } from '@/components/settings/ModelRow';
 import { readAgentStream, readErrorMessage, type AgentStreamEvent } from './streamEvents';
 import type { ClarifyStreamOutput } from '@/lib/util/stream';
 import { extractFallbackName } from '@/lib/code-space/sessionNaming';
@@ -36,11 +37,11 @@ const CLARIFY_STAGES = [
 const SINGLE_PLAN_STAGES = [
   { id: 'validate', label: 'Validating credentials' },
   { id: 'plan', label: 'Designing diagram from prompt + answers' },
-  { id: 'compile', label: 'Compiling DSL' },
+  { id: 'compile', label: 'Compiling diagram' },
   { id: 'validate-dsl', label: 'Validating syntax' },
 ];
 
-const INSTRUCTION_STAGE = { id: 'instruction', label: 'Writing Instruction Mode guide' };
+const INSTRUCTION_STAGE = { id: 'instruction', label: 'Writing the guide' };
 
 const MULTI_PLAN_STAGES = [
   { id: 'validate', label: 'Validating credentials' },
@@ -72,6 +73,15 @@ function saveCustomPromptState(state: PersistedCustomPromptState): void {
     window.localStorage.setItem(CUSTOM_PROMPT_CACHE_KEY, JSON.stringify(state));
   } catch {
     // Ignore quota errors
+  }
+}
+
+function clearCustomPromptState(): void {
+  if (!canUseLocalStorage()) return;
+  try {
+    window.localStorage.removeItem(CUSTOM_PROMPT_CACHE_KEY);
+  } catch {
+    // Nothing to clear if storage is unavailable.
   }
 }
 
@@ -120,6 +130,8 @@ export function CustomPromptPanel({
   const [animTitle, setAnimTitle] = useState('Generating questions…');
   const abortRef = useRef<AbortController | null>(null);
   const router = useRouter();
+  const { confirm, dialogs } = useAppDialogs();
+  const modelBlocked = useModelBlocked();
 
   // Restore persisted state on mount
   useEffect(() => {
@@ -290,6 +302,8 @@ export function CustomPromptPanel({
 
     const isMulti = diagramStyle === 'multi-layer';
     const sessionId = `cp2-${Date.now()}`;
+    // The answers are used now; a reload must not bring back the questions and make a second diagram.
+    clearCustomPromptState();
     startAgent(sessionId);
     setInstructionMarkdown('');
     setCounters({});
@@ -476,33 +490,42 @@ export function CustomPromptPanel({
   // -------------------------------------------------------------------------
   // Answer helpers
   // -------------------------------------------------------------------------
+  // A single-choice question takes one answer: a picked option or the person's own words, never both.
   const toggleOption = (qid: string, label: string, allowMultiple: boolean) => {
     setAnswers((prev) => {
       const cur = prev[qid] ?? { selected: new Set(), custom: '' };
+      if (!allowMultiple) return { ...prev, [qid]: { selected: new Set([label]), custom: '' } };
       const next = new Set(cur.selected);
-      if (allowMultiple) {
-        if (next.has(label)) next.delete(label);
-        else next.add(label);
-      } else {
-        next.clear();
-        next.add(label);
-      }
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
       return { ...prev, [qid]: { ...cur, selected: next } };
     });
   };
 
-  const setCustomText = (qid: string, value: string) => {
+  const setCustomText = (qid: string, value: string, allowMultiple: boolean) => {
     setAnswers((prev) => {
       const cur = prev[qid] ?? { selected: new Set(), custom: '' };
-      const nextSelected = new Set(cur.selected);
+      const nextSelected = allowMultiple ? new Set(cur.selected) : new Set<string>();
       if (value.trim()) nextSelected.add(OTHER_TOKEN);
       else nextSelected.delete(OTHER_TOKEN);
       return { ...prev, [qid]: { selected: nextSelected, custom: value } };
     });
   };
 
+  const goBackToPrompt = async () => {
+    const hasAnswers = Object.values(answers).some((a) => a.selected.size > 0 || a.custom.trim());
+    if (hasAnswers && !(await confirm({
+      title: 'Go back to the prompt?',
+      message: 'Your answers will be cleared.',
+      confirmLabel: 'Clear answers',
+    }))) return;
+    setStep('prompt');
+    setClarify(null);
+    setAnswers({});
+  };
+
   const allAnswered = useMemo(() => {
-    if (!clarify) return false;
+    if (!clarify || clarify.questions.length === 0) return false;
     return clarify.questions.every((q) => {
       const a = answers[q.id];
       return a && a.selected.size > 0;
@@ -527,7 +550,7 @@ export function CustomPromptPanel({
               tone="plain"
               filled={false}
               icon={undefined}
-              onClick={() => { setStep('prompt'); setClarify(null); setAnswers({}); }}
+              onClick={() => void goBackToPrompt()}
             >
               Back to prompt
             </Button>
@@ -561,7 +584,7 @@ export function CustomPromptPanel({
                 filled
                 icon={ArrowRight}
                 onClick={onAskQuestions}
-                disabled={!prompt.trim() || agentRunning}
+                disabled={!prompt.trim() || modelBlocked || agentRunning}
               >
                 Ask clarifying questions
               </Button>
@@ -624,14 +647,14 @@ export function CustomPromptPanel({
                     })}
                   </div>
 
-                  <div className="space-y-1 rounded-md border border-dashed border-ink-700 bg-ink-900/40 p-2">
+                  <div className={`space-y-1 rounded-md border bg-ink-900/40 p-2 ${ans.selected.has(OTHER_TOKEN) ? 'border-accent/60' : 'border-dashed border-ink-700'}`}>
                     <label className="block text-[13px] text-ink-300" htmlFor={`other-${q.id}`}>
                       Other, in my own words
                     </label>
                     <input
                       id={`other-${q.id}`}
                       value={ans.custom}
-                      onChange={(e) => setCustomText(q.id, e.target.value)}
+                      onChange={(e) => setCustomText(q.id, e.target.value, q.allow_multiple)}
                       placeholder="Type your answer"
                       className="w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-sm"
                     />
@@ -641,12 +664,11 @@ export function CustomPromptPanel({
             })}
 
             <div className="space-y-3">
-              {/* Motivation vs Logic: Instruction Mode is a workflow preference layered on top of the diagram shape, so it is its own switch and sends an explicit flag to the agent. */}
+              {/* The guide is its own switch: it sends an explicit flag, and the diagram shape does not depend on it. */}
               <label className="flex cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"
                   role="switch"
-                  aria-label="Instruction Mode"
                   checked={instructionMode}
                   className="mt-1 accent-accent"
                   onChange={(e) => setInstructionMode(e.target.checked)}
@@ -672,13 +694,14 @@ export function CustomPromptPanel({
                     : 'Ready: one diagram.'
                   : 'Answer every question to continue.'}
               </div>
-              <Button tone="go" filled icon={ArrowRight} onClick={onGenerateDiagram} disabled={!allAnswered || agentRunning}>
+              <Button tone="go" filled icon={ArrowRight} onClick={onGenerateDiagram} disabled={!allAnswered || modelBlocked || agentRunning}>
                 Generate diagram
               </Button>
             </div>
           </div>
         )}
       </div>
+      {dialogs}
 
       {((agentRunning && step === 'generating') || terminalState || plannerRun?.status === 'running' || plannerRun?.terminalState) && (
         <AnalysisAnimation

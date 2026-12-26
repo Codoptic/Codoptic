@@ -1,12 +1,13 @@
 'use client';
 
 import { providerRunFields } from '@/components/settings/providerCatalog';
-import { ModelRow } from '@/components/settings/ModelRow';
+import { ModelRow, useModelBlocked } from '@/components/settings/ModelRow';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
+import { readUiPreference } from '@/lib/state/uiPreferences';
 import { DIAGRAM_AGENT_STAGES } from '@/lib/agent/diagram/stages';
 import {
   abortGenerationRun,
@@ -17,18 +18,13 @@ import {
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
 import { RepoInput } from './RepoInput';
-import { repoName, repoTarget } from '@/components/agent/repoTarget';
+import { repoName, repoTarget, scanKey } from '@/components/agent/repoTarget';
 import type { RepoSourceConfig } from '@/lib/agent/repo/repoTypes';
-import { DiagramTypePicker } from './DiagramTypePicker';
+import { DIAGRAM_KIND_LABEL, DiagramTypePicker } from './DiagramTypePicker';
 import { FocusPromptBox } from './FocusPromptBox';
 import { QuickModeToggle } from './QuickModeToggle';
 import { AnalysisAnimation } from './AnalysisAnimation';
 import { readAgentStream, readErrorMessage, type AgentStreamEvent } from './streamEvents';
-
-interface ScanResult {
-  resolved: string;
-  fileCount: number;
-}
 
 export function AgentPanel() {
   const provider = useDiagramStore((s) => s.provider);
@@ -52,10 +48,12 @@ export function AgentPanel() {
 
   const [rootPath, setRootPath] = useState<string>('');
   const [ignoredFolders, setIgnoredFolders] = useState<string[]>([]);
-  const [scan, setScan] = useState<ScanResult | null>(null);
+  // The last scan is kept across visits; the hydrated folder decides whether it still applies.
+  const [scan, setScan] = useState(() => readUiPreference('repoScan') ?? null);
   const [repoSource, setRepoSource] = useState<RepoSourceConfig>({ sourceType: 'local', repoPath: '', authMode: 'none' });
 
   const target = repoTarget(repoSource, rootPath);
+  const modelBlocked = useModelBlocked();
 
   const onStart = async () => {
     if (!target) {
@@ -169,7 +167,7 @@ export function AgentPanel() {
   const showAnimation =
     Boolean(singleRun && (singleRun.status === 'running' || singleRun.terminalState));
 
-  const modelFlags = [quickMode && 'Quick', maxMode && 'Max', instructionMode && 'Doc'].filter(Boolean);
+  const modelFlags = [quickMode && 'Quick', maxMode && 'Every file', instructionMode && 'Guide'].filter(Boolean);
   return (
     <>
       <div className="space-y-4">
@@ -182,20 +180,20 @@ export function AgentPanel() {
             setRootPath(path);
             setIgnoredFolders(ignored);
             setRepoSource(source);
-            setScan(null);
+            setScan((prev) => (prev?.key === scanKey(path, ignored, source) ? prev : null));
           }}
           onScan={(path, result, ignored, source) => {
             setRootPath(path);
             setIgnoredFolders(ignored);
             setRepoSource(source);
-            setScan({ resolved: result.resolved, fileCount: result.fileCount });
+            setScan({ key: scanKey(path, ignored, source), resolved: result.resolved, fileCount: result.fileCount });
           }}
         />
 
         <details className="group border-t border-ink-700 pt-4">
           <summary className="ui-target flex min-h-9 cursor-pointer list-none items-center justify-between text-sm text-ink-200">
             More options
-            <span className="text-[13px] text-ink-400 group-open:hidden">{kind} · {focus ? 'focus set' : 'no focus'}</span>
+            <span className="text-[13px] text-ink-400 group-open:hidden">{DIAGRAM_KIND_LABEL[kind] ?? kind} · {focus ? 'focus set' : 'no focus'}</span>
           </summary>
           <div className="mt-4 space-y-4">
             <DiagramTypePicker />
@@ -210,7 +208,7 @@ export function AgentPanel() {
           <div className="min-w-0 text-[13px] text-ink-400">
             {scan ? (
               <>
-                <span className="font-mono text-ink-200">{scan.resolved}</span> · {scan.fileCount} files
+                <span className="break-all font-mono text-ink-200">{scan.resolved}</span> · {scan.fileCount} files
                 {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored` : ''}
                 {modelFlags.length ? ` · ${modelFlags.join(' · ')}` : ''}
               </>
@@ -225,7 +223,7 @@ export function AgentPanel() {
             filled
             icon={Sparkles}
             busy={agentRunning || singleRun?.status === 'running'}
-            disabled={!target || agentRunning || singleRun?.status === 'running'}
+            disabled={!target || modelBlocked || agentRunning || singleRun?.status === 'running'}
             onClick={onStart}
           >
             {agentRunning || singleRun?.status === 'running' ? 'Generating' : 'Generate diagram'}
@@ -248,9 +246,9 @@ export function AgentPanel() {
             { id: 'summarize', label: 'Summarizing modules' },
             { id: 'subsystem', label: 'Discovering subsystems' },
             { id: 'plan', label: 'Generating diagram plan' },
-            { id: 'compile', label: 'Compiling DSL' },
+            { id: 'compile', label: 'Compiling diagram' },
             { id: 'validate-dsl', label: 'Validating syntax' },
-            ...(instructionMode ? [{ id: 'instruction', label: 'Writing Document Mode guide' }] : []),
+            ...(instructionMode ? [{ id: 'instruction', label: 'Writing the guide' }] : []),
           ]}
         />
       )}

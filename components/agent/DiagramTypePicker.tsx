@@ -11,6 +11,8 @@ const KINDS = [
   { id: 'deployment', label: 'Deployment', hint: 'Environments and services', icon: Server },
 ] as const;
 
+export const DIAGRAM_KIND_LABEL: Record<string, string> = Object.fromEntries(KINDS.map((k) => [k.id, k.label]));
+
 export function DiagramTypePicker() {
   const kind = useDiagramStore((s) => s.diagramType);
   const setKind = useDiagramStore((s) => s.setDiagramType);

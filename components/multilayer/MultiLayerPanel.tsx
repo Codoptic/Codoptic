@@ -1,12 +1,13 @@
 'use client';
 
 import { providerRunFields } from '@/components/settings/providerCatalog';
-import { ModelRow } from '@/components/settings/ModelRow';
+import { ModelRow, useModelBlocked } from '@/components/settings/ModelRow';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Layers3 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { useDiagramStore, type MultiLayerOutput } from '@/lib/state/store';
+import { readUiPreference } from '@/lib/state/uiPreferences';
 import {
   abortGenerationRun,
   beginGenerationRun,
@@ -16,7 +17,7 @@ import {
   useGenerationRun,
 } from '@/lib/state/generationRuntime';
 import { RepoInput } from '@/components/agent/RepoInput';
-import { repoName, repoTarget } from '@/components/agent/repoTarget';
+import { repoName, repoTarget, scanKey } from '@/components/agent/repoTarget';
 import type { RepoSourceConfig } from '@/lib/agent/repo/repoTypes';
 import { FocusPromptBox } from '@/components/agent/FocusPromptBox';
 import { QuickModeToggle } from '@/components/agent/QuickModeToggle';
@@ -47,10 +48,12 @@ export function MultiLayerPanel() {
 
   const [rootPath, setRootPath] = useState('');
   const [ignoredFolders, setIgnoredFolders] = useState<string[]>([]);
-  const [scanInfo, setScanInfo] = useState<{ resolved: string; fileCount: number } | null>(null);
+  // The last scan is kept across visits; the hydrated folder decides whether it still applies.
+  const [scanInfo, setScanInfo] = useState(() => readUiPreference('repoScan') ?? null);
   const [repoSource, setRepoSource] = useState<RepoSourceConfig>({ sourceType: 'local', repoPath: '', authMode: 'none' });
 
   const target = repoTarget(repoSource, rootPath);
+  const modelBlocked = useModelBlocked();
 
   const onStart = async () => {
     if (!target) {
@@ -60,8 +63,7 @@ export function MultiLayerPanel() {
     const sessionId = `ml-${Date.now()}`;
     const projectName = repoName(target);
     startAgent(sessionId);
-    setInstructionMarkdown('');
-    setMultiLayer(null);
+    // The current layers stay on screen until a new set arrives, so a failed or stopped run leaves nothing lost.
     let sawResult = false;
     let sawFailure = false;
     let commitPromise: Promise<void> | null = null;
@@ -169,7 +171,7 @@ export function MultiLayerPanel() {
   const showAnimation =
     Boolean(multiRun && (multiRun.status === 'running' || multiRun.terminalState));
 
-  const modelFlags = [quickMode && 'Quick Mode', maxMode && 'MAX', instructionMode && 'Document Mode'].filter(Boolean);
+  const modelFlags = [quickMode && 'Quick', maxMode && 'Every file', instructionMode && 'Guide'].filter(Boolean);
   return (
     <>
       <div className="space-y-4">
@@ -182,13 +184,13 @@ export function MultiLayerPanel() {
             setRootPath(path);
             setIgnoredFolders(ignored);
             setRepoSource(source);
-            setScanInfo(null);
+            setScanInfo((prev) => (prev?.key === scanKey(path, ignored, source) ? prev : null));
           }}
           onScan={(path, info, ignored, source) => {
             setRootPath(path);
             setIgnoredFolders(ignored);
             setRepoSource(source);
-            setScanInfo({ resolved: info.resolved, fileCount: info.fileCount });
+            setScanInfo({ key: scanKey(path, ignored, source), resolved: info.resolved, fileCount: info.fileCount });
           }}
         />
 
@@ -214,7 +216,7 @@ export function MultiLayerPanel() {
           <div className="min-w-0 text-[13px] text-ink-400">
             {scanInfo ? (
               <>
-                <span className="font-mono text-ink-200">{scanInfo.resolved}</span> · {scanInfo.fileCount} files
+                <span className="break-all font-mono text-ink-200">{scanInfo.resolved}</span> · {scanInfo.fileCount} files
                 {ignoredFolders.length ? ` · ${ignoredFolders.length} ignored` : ''}
                 {modelFlags.length ? ` · ${modelFlags.join(' · ')}` : ''}
               </>
@@ -229,7 +231,7 @@ export function MultiLayerPanel() {
             filled
             icon={Layers3}
             busy={agentRunning || multiRun?.status === 'running'}
-            disabled={!target || agentRunning || multiRun?.status === 'running'}
+            disabled={!target || modelBlocked || agentRunning || multiRun?.status === 'running'}
             onClick={onStart}
           >
             {agentRunning || multiRun?.status === 'running' ? 'Generating' : 'Generate layered diagrams'}
