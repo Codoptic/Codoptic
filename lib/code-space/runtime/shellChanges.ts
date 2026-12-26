@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { safeReadTextFile } from './repoMap';
 import { isAgentScratchPath } from './agentScratch';
 import type { CodeAgentContext } from './tools/context';
+import { changedByAnotherRun } from './workspaceLock';
 
 const execFileAsync = promisify(execFile);
 
@@ -108,6 +109,8 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     if (wasDirty && previous === null && present) continue;
     if ((now ?? null) === previous) continue;
     const existing = ctx.ledger.get(file);
+    // Another conversation works in this folder too: its edit is not this command's, and undoing this run must not undo it.
+    if (!existing && changedByAnotherRun(ctx.root, ctx.ledger, file, present ? now : null)) continue;
     // Back to how it was when the run started: no longer a change of this run. Re-bench sys8: a build rewrote
     // client/package-lock.json and the agent restored it with git checkout, but the file stayed on the list of changes,
     // so a spec-only run was not treated as documentation and a code reviewer was sent to review it.

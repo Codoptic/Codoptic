@@ -29,15 +29,14 @@ export async function POST(_req: Request, { params: paramsPromise }: { params: P
   if (snapshotProject) {
     const snapshot = await snapshotForRun(snapshotProject.rootPath, runId);
     if (snapshot) {
-      const owner = workspaceLockOwner(snapshotProject.rootPath);
       // A run holds this lock for as long as it can still act, waiting for a person included, so it alone says who is busy.
-      const busy = owner !== undefined && owner !== runId;
+      const busy = workspaceLockOwner(snapshotProject.rootPath, runId) !== undefined;
       if (busy) return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
       // Hold the project while the files are put back: a run that starts now is refused by the same lock a run takes, and a
       // second restore sees it too (QA2-7). Checking and taking it happen with no await between them.
       const lockId = `restore:${runId}`;
       try {
-        acquireWorkspaceLock(snapshotProject.rootPath, lockId);
+        acquireWorkspaceLock(snapshotProject.rootPath, lockId, { alone: true });
       } catch {
         return NextResponse.json({ restored: false, error: 'Another run is changing this project right now. Stop it first, then rewind.' }, { status: 409 });
       }

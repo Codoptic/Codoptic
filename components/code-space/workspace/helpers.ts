@@ -2,7 +2,6 @@ import { DEFAULT_CODE_SPACE_AGENT_MODE, normalizeCodeSpaceAgentMode } from '@/li
 import type { CodeSpaceAgentSession, CodeSpaceSessionPendingDiff } from '@/lib/code-space/core';
 import { splitUnifiedDiffIntoHunks, type CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
 
-export const BUILD_RUN_WATCHDOG_MS = 10 * 60 * 1000;
 
 export function statusForRuntimePhase(
   phase: string | undefined,

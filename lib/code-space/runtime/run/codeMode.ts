@@ -63,6 +63,7 @@ import { CoalescedSave } from '../coalescedSave';
 import { RunWorker } from '../runWorker';
 import { addWorktree, removeWorktree } from '../worktreeManager';
 import { recordRewindSnapshot } from '../rewindStore';
+import { shareRunChanges } from '../workspaceLock';
 import { takeRunSnapshot } from '../snapshots/runSnapshot';
 import { type DelegationReport } from '../delegationPlanner';
 import { savePendingValidation } from '../pendingValidation';
@@ -292,6 +293,7 @@ async function runCode(
   });
   const store = getCodeSpaceStore();
   const ledger = new Map<string, LedgerEntry>();
+  shareRunChanges(root, runId, ledger);
   const persistCheckpoint = async (checkpoint: FileCheckpoint) => {
     await store.upsert('checkpoints', {
       id: checkpoint.id,

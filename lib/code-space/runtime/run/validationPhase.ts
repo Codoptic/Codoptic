@@ -49,6 +49,7 @@ import { assessContextSufficiency } from '../workflowPolicy';
 import { createImplementationContract } from '../implementationContract';
 import { WorkTracker } from '../workTracker';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
+import { shareRunChanges } from '../workspaceLock';
 import { ContextLedger } from '../contextLedger';
 import { BrowserController } from '../browserController';
 import { runScreenCheck, type ScreenShot } from '../screenCheck/runScreenCheck';
@@ -749,6 +750,7 @@ export async function resumeValidation(
     signal,
     spendMeter: createRunSpendMeter(request.providerId),
   };
+  shareRunChanges(root, runId, ctx.ledger);
   emit({ type: 'coverage_updated', contract: ctx.implementationContract! });
 
   // Rebuild the ledger from the persisted snapshot, refreshing afterContent from disk so the

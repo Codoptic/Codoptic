@@ -219,7 +219,7 @@ async function applyTry(id: string, index: number): Promise<Comparison> {
   const diff = comparisonDiff(comparison, index);
   if (!diff) throw new Error('This result changed no files.');
   const holder = `compare:${id}`;
-  acquireWorkspaceLock(comparison.projectRoot, holder);
+  acquireWorkspaceLock(comparison.projectRoot, holder, { alone: true });
   try {
     const applied = git(comparison.projectRoot, ['apply', '--whitespace=nowarn'], diff);
     if (applied.status !== 0) {

@@ -336,7 +336,7 @@ export function CodeSpaceWorkspace() {
   const { reattachedSessionIds, reattachInFlightSessions } = agentRun;
   const sessionReattached = !!activeSession && reattachedSessionIds.includes(activeSession.id);
   // A reattached run is live on the server even though this tab did not start it.
-  const agentRunning = agentRun.agentRunning || sessionReattached;
+  const agentRunning = agentRun.agentRunning;
 
   // Page load: a reload no longer cancels a run server-side, so follow any run a restored session still
   // claims is in flight (once per session; see useAgentRun.reattachInFlightSessions).
@@ -762,7 +762,7 @@ export function CodeSpaceWorkspace() {
   const projectPaths = useMemo(() => (mentionIndexHook.index?.entries ?? []).filter((entry) => entry.type === 'file').map((entry) => entry.relativePath), [mentionIndexHook.index]);
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 
-  const runningIds = useMemo(() => new Set([...(agentRunning && activeSession ? [activeSession.id] : []), ...agentRun.reattachedSessionIds]), [agentRunning, activeSession, agentRun.reattachedSessionIds]);
+  const runningIds = useMemo(() => new Set(agentRun.runningSessionIds), [agentRun.runningSessionIds]);
   // The open conversation counts as read, also what it says while it is open.
   const seenId = activeSession?.id;
   const seenUpdate = activeSession?.updatedAt;

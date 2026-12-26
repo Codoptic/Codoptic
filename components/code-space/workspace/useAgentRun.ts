@@ -21,7 +21,7 @@ import { handleValidationEvent, createRunEventState, type AgentEventDeps } from 
 import { AGENT_STREAM_LABELS, INTERRUPTED_NOTICE, REATTACH_EMPTY_REPLAY_MS, VALIDATION_STREAM_LABELS, executeRunStream } from './agentRunExecutor';
 import { applyRunInterrupted } from './agentEvents';
 import { latestRunId, selectAwayRuns, selectLostGoalSessions, selectOrphanedInFlightSessions, selectReattachCandidates, withAwayRun } from './reattach';
-import { BUILD_RUN_WATCHDOG_MS, nowId, readAgentErrorResponse } from './helpers';
+import { fromSessionPendingDiff, nowId, readAgentErrorResponse, toSessionPendingDiff } from './helpers';
 import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
 import type { SessionStore } from './useSessionStore';
 import type { WorkspaceRequest } from './useRequestScope';
@@ -64,12 +64,28 @@ export interface UseAgentRunParams {
 }
 
 interface ActiveRun {
-  /** Set for reattached runs, which never populate lastRunIdRef. */
-  runId?: string;
+  /** Null until the server says which run it is. */
+  runId: string | null;
   lifecycle: RunLifecycle;
   abortCtrl: AbortController;
   sessionId: string;
+  /** Holds the run's token while its stream may change the page. */
+  token: { current: string | null };
+  /** Its stream is closed for now to leave connections free. The run itself goes on, and is caught up with later. */
+  parked: boolean;
+  /** When its stream was last opened or closed. */
+  since: number;
+  /** A validation stream cannot be picked up again, so it is never parked. */
+  resumable: boolean;
 }
+
+/**
+ * Streams kept open at once. A browser opens six connections to one address, and the page needs some for the terminal, the live
+ * screen, alerts and its own requests. Any number of runs may work; those above this are caught up with in turn.
+ */
+const MAX_STREAMS = 2;
+const NO_APPROVALS: PendingToolApproval[] = [];
+const CATCH_UP_MS = 10_000;
 
 /**
  * Run lifecycle for the Code Space agent: start, validation decision, steer and cancel. The stream
@@ -83,33 +99,66 @@ export function useAgentRun(params: UseAgentRunParams) {
     paramsRef.current = params;
   });
 
-  const [agentRunning, setAgentRunning] = useState(false);
+  // Every conversation has its own run: any number work at once, and none shows, steers or stops another's.
+  const [runningSessionIds, setRunningSessionIds] = useState<string[]>([]);
   const [terminalStream, setTerminalStream] = useState('');
-  const [pendingApprovals, setPendingApprovals] = useState<PendingToolApproval[]>([]);
-  const [connection, setConnection] = useState<StreamConnectionState | null>(null);
-
-  const [reattachedSessionIds, setReattachedSessionIds] = useState<string[]>([]);
-  const reattachedRunsRef = useRef(new Map<string, ActiveRun>());
+  const [approvals, setApprovals] = useState<Record<string, PendingToolApproval[]>>({});
+  const [connections, setConnections] = useState<Record<string, StreamConnectionState | null>>({});
+  const [joinedSessionIds, setJoinedSessionIds] = useState<string[]>([]);
+  const runsRef = useRef(new Map<string, ActiveRun>());
   /** Sessions already handled this page load: reattach happens at most once per session. */
   const reattachAttemptedRef = useRef(new Set<string>());
-
   const stoppingRef = useRef(new WeakSet<ActiveRun>());
-  const lastRunIdRef = useRef<string | null>(null);
-  const runningSessionIdRef = useRef<string | null>(null);
-  const activeRunTokenRef = useRef<string | null>(null);
-  const agentAbortRef = useRef<AbortController | null>(null);
-  const activeRunRef = useRef<ActiveRun | null>(null);
+  const balanceRef = useRef<() => void>(() => undefined);
 
-  const ownershipRefs = {
-    token: activeRunTokenRef,
-    sessionId: runningSessionIdRef,
-    abort: agentAbortRef,
+  const markRunning = useCallback((sessionId: string, running: boolean) => {
+    setRunningSessionIds((current) => (current.includes(sessionId) === running ? current : running ? [...current, sessionId] : current.filter((id) => id !== sessionId)));
+  }, []);
+
+  /** Lets go of a run's stream without touching its conversation. */
+  const letGo = (run: ActiveRun) => {
+    run.token.current = null;
+    run.lifecycle.clearWatchdog();
+    run.abortCtrl.abort();
   };
 
+  /** Opens the one slot a conversation has for its run. */
+  const openRun = useCallback((sessionId: string, options: { runId?: string; buildPlanPath?: string | null; resumable?: boolean } = {}): ActiveRun => {
+    const { sessionStore } = paramsRef.current;
+    const previous = runsRef.current.get(sessionId);
+    if (previous && !previous.parked) letGo(previous);
+    const abortCtrl = new AbortController();
+    const token = nowId('run');
+    const owner = { current: token as string | null };
+    const lifecycle = createRunLifecycle({
+      token,
+      sessionId,
+      abortCtrl,
+      refs: { token: owner, sessionId: { current: sessionId }, abort: { current: abortCtrl } },
+      setAgentRunning: (running) => markRunning(sessionId, running),
+      setConnection: (connection) => setConnections((current) => ({ ...current, [sessionId]: connection })),
+      patchSession: sessionStore.patchSession,
+      appendSessionMessage: sessionStore.appendSessionMessage,
+      buildPlanPath: options.buildPlanPath,
+    });
+    const run: ActiveRun = { runId: options.runId ?? null, lifecycle, abortCtrl, sessionId, token: owner, parked: false, since: Date.now(), resumable: options.resumable ?? true };
+    runsRef.current.set(sessionId, run);
+    markRunning(sessionId, true);
+    setConnections((current) => ({ ...current, [sessionId]: null }));
+    return run;
+  }, [markRunning]);
+
   const buildEventDeps = useCallback(
-    (args: { sessionId: string; userMessageId?: string; buildPlanPath: string | null; project: CodeSpaceProject | null; lifecycle: RunLifecycle; reattached?: boolean }): AgentEventDeps => {
-      const p = paramsRef.current;
-      const { sessionStore } = p;
+    (args: { sessionId: string; userMessageId?: string; buildPlanPath: string | null; project: CodeSpaceProject | null; run: ActiveRun }): AgentEventDeps => {
+      const { sessionStore } = paramsRef.current;
+      const { sessionId, run } = args;
+      // What a run in another conversation proposes waits in that conversation, never in the one on screen.
+      const shown = () => paramsRef.current.activeSessionId === sessionId;
+      const next = <T,>(update: SetStateAction<T>, current: T): T => (typeof update === 'function' ? (update as (value: T) => T)(current) : update);
+      const setPendingDiffs: AgentEventDeps['setPendingDiffs'] = (update) => {
+        if (shown()) return paramsRef.current.setPendingDiffs(update);
+        sessionStore.patchSession(sessionId, (current) => ({ ...current, pendingPanelDiffs: next(update, (current.pendingPanelDiffs ?? []).map(fromSessionPendingDiff)).map(toSessionPendingDiff) }));
+      };
       return {
         sessionId: args.sessionId,
         userMessageId: args.userMessageId,
@@ -119,25 +168,39 @@ export function useAgentRun(params: UseAgentRunParams) {
         appendSessionMessage: sessionStore.appendSessionMessage,
         updateSessionMessage: sessionStore.updateSessionMessage,
         upsertSessionToolCall: sessionStore.upsertSessionToolCall,
-        setPendingDiffs: p.setPendingDiffs,
-        setAgentChangesets: p.setAgentChangesets,
-        setDiffConfirmation: p.setDiffConfirmation,
-        setActiveProjectKnowledgeGraph: p.setActiveProjectKnowledgeGraph,
-        setAgentMode: p.setAgentMode,
-        setPendingApprovals,
-        appendTerminal: (chunk) => setTerminalStream((prev) => appendCapped(prev, chunk)),
+        setPendingDiffs,
+        setAgentChangesets: (update) => {
+          if (shown()) paramsRef.current.setAgentChangesets(update);
+        },
+        setDiffConfirmation: (value) => {
+          if (shown()) paramsRef.current.setDiffConfirmation(value);
+          else sessionStore.patchSession(sessionId, (current) => ({ ...current, diffConfirmation: value ?? undefined }));
+        },
+        setActiveProjectKnowledgeGraph: (graph) => {
+          if (shown()) paramsRef.current.setActiveProjectKnowledgeGraph(graph);
+        },
+        setAgentMode: (mode) => {
+          if (shown()) paramsRef.current.setAgentMode(mode);
+        },
+        setPendingApprovals: (update) => setApprovals((current) => ({ ...current, [sessionId]: next(update, current[sessionId] ?? []) })),
+        appendTerminal: (chunk) => {
+          if (shown()) setTerminalStream((prev) => appendCapped(prev, chunk));
+        },
         applyPendingDiff: (diff, options) => void paramsRef.current.applyPendingDiff(diff, options),
-        shouldAutoApplyDiff: (autoApplied) => shouldAutoApplyCodeSpaceDiffs(paramsRef.current.executionPolicyRef.current, autoApplied),
+        // Applying from the page writes to the project on screen, so only its own conversation may.
+        shouldAutoApplyDiff: (autoApplied) => shown() && shouldAutoApplyCodeSpaceDiffs(paramsRef.current.executionPolicyRef.current, autoApplied),
         refreshGitStatus: () => {
-          if (args.project) void paramsRef.current.refreshGitStatus(args.project);
+          if (args.project && args.project.id === paramsRef.current.activeProject?.id) void paramsRef.current.refreshGitStatus(args.project);
         },
-        // A reattached run replays run.created too; it must not steal the global id used by steer/cancel of a live run.
         onRunId: (runId) => {
-          if (!args.reattached) lastRunIdRef.current = runId;
+          const first = run.runId === null;
+          run.runId = runId;
+          // Only now can another run's stream be told apart and picked up again, so the extra ones close here.
+          if (first) queueMicrotask(() => balanceRef.current());
         },
-        failRun: args.lifecycle.failRun,
-        markTerminal: args.lifecycle.markTerminal,
-        setPlanBuildStatus: args.lifecycle.setPlanBuildStatus,
+        failRun: run.lifecycle.failRun,
+        markTerminal: run.lifecycle.markTerminal,
+        setPlanBuildStatus: run.lifecycle.setPlanBuildStatus,
       };
     },
     [],
@@ -151,6 +214,78 @@ export function useAgentRun(params: UseAgentRunParams) {
     );
   }, []);
 
+  /** A stream ended by itself (not parked): the conversation's slot is free, and another run may be caught up with. */
+  const closeRun = useCallback((run: ActiveRun) => {
+    if (run.parked) return;
+    if (runsRef.current.get(run.sessionId) === run) runsRef.current.delete(run.sessionId);
+    balanceRef.current();
+  }, []);
+
+  /** Follows a run the server has, from the last event this page saw. */
+  const followRun = useCallback((sessionId: string, runId: string, lastEventId: string) => {
+    const p = paramsRef.current;
+    const session = p.sessionStore.sessionsRef.current.find((item) => item.id === sessionId);
+    if (!session) return;
+    const run = openRun(sessionId, { runId });
+    const { lifecycle, abortCtrl } = run;
+    const project = p.getProject(session.projectId);
+    const deps = buildEventDeps({ sessionId, buildPlanPath: extractBuildPlanPath(session.messages.findLast((message) => message.role === 'user' && !message.metadata?.steered)?.content ?? ''), project, run });
+    void executeRunStream({
+      lifecycle,
+      deps,
+      state: createRunEventState(deps),
+      signal: abortCtrl.signal,
+      getRunId: () => runId,
+      readError: readAgentErrorResponse,
+      labels: AGENT_STREAM_LABELS,
+      reattach: { initialLastEventId: lastEventId, emptyReplayTimeoutMs: REATTACH_EMPTY_REPLAY_MS, abortCtrl },
+      onSequence: (sequence, eventRunId) => recordCursor(sessionId, eventRunId ?? runId, sequence),
+      openResume: (id, cursor, signal) => fetch(runStreamUrl(id), { headers: { 'Last-Event-ID': cursor ?? lastEventId }, signal }),
+    }).finally(() => {
+      if (!run.parked) deps.refreshGitStatus();
+      closeRun(run);
+    });
+  }, [buildEventDeps, closeRun, openRun, recordCursor]);
+
+  /**
+   * Keeps at most MAX_STREAMS open, the conversation on screen always among them. `turn` also lets a parked run have the place
+   * of the one followed longest, so every run is caught up with and settles even while more than that are working.
+   */
+  const balance = useCallback((turn = false) => {
+    const runs = () => [...runsRef.current.values()].sort((a, b) => a.since - b.since);
+    const onScreen = paramsRef.current.activeSessionId;
+    const unpark = (run: ActiveRun) => {
+      const cursor = paramsRef.current.sessionStore.sessionsRef.current.find((item) => item.id === run.sessionId)?.runCursor;
+      followRun(run.sessionId, run.runId!, String(cursor?.runId === run.runId ? cursor!.sequence : 0));
+    };
+    const parkOne = (): boolean => {
+      const run = runs().find((item) => !item.parked && item.sessionId !== onScreen && item.runId && item.resumable);
+      if (!run) return false;
+      run.parked = true;
+      run.since = Date.now();
+      letGo(run);
+      return true;
+    };
+    const open = () => runs().filter((run) => !run.parked).length;
+    const shown = onScreen ? runsRef.current.get(onScreen) : undefined;
+    if (shown?.parked) unpark(shown);
+    if (turn && open() >= MAX_STREAMS && runs().some((run) => run.parked)) {
+      const waiting = runs().find((run) => run.parked)!;
+      if (parkOne()) unpark(waiting);
+    }
+    while (open() > MAX_STREAMS && parkOne());
+    for (const run of runs()) if (run.parked && open() < MAX_STREAMS) unpark(run);
+  }, [followRun]);
+  useLayoutEffect(() => {
+    balanceRef.current = balance;
+  });
+  const onScreenId = params.activeSessionId;
+  useEffect(() => balance(), [onScreenId, balance]);
+  useEffect(() => {
+    const timer = setInterval(() => balance(true), CATCH_UP_MS);
+    return () => clearInterval(timer);
+  }, [balance]);
+
   const handleRunAgent = useCallback(
     async (userPrompt: string, attachments: SelectedMention[] = [], options: CodeSpacePromptOptions = {}) => {
       const p = paramsRef.current;
@@ -162,8 +297,6 @@ export function useAgentRun(params: UseAgentRunParams) {
       const requestedMode = options.modeOverride ?? p.agentMode;
       // A plan revision is not a build, even when its comments mention a plan path.
       const buildPlanPath = options.planRevision ? null : (options.buildPlanPath ?? extractBuildPlanPath(userPrompt));
-      const runToken = nowId('run');
-
       const session = p.ensureSession();
       const now = Date.now();
       const userMessage: CodeSpaceMessage = { id: nowId('msg'), role: 'user', content: userPrompt, createdAt: now };
@@ -194,32 +327,14 @@ export function useAgentRun(params: UseAgentRunParams) {
 
       sessionStore.updateSession(sessionWithPrompt);
       p.setActiveSessionId(sessionWithPrompt.id);
-      runningSessionIdRef.current = sessionWithPrompt.id;
-      activeRunTokenRef.current = runToken;
-      lastRunIdRef.current = null;
-
-      const abortCtrl = new AbortController();
-      agentAbortRef.current = abortCtrl;
-      setAgentRunning(true);
-      setConnection(null);
       setTerminalStream('');
       p.setPendingDiffs([]);
       p.setDiffConfirmation(null);
+      setApprovals((current) => ({ ...current, [sessionWithPrompt.id]: [] }));
+      setJoinedSessionIds((current) => current.filter((id) => id !== sessionWithPrompt.id));
 
-      const lifecycle = createRunLifecycle({
-        token: runToken,
-        sessionId: sessionWithPrompt.id,
-        abortCtrl,
-        refs: ownershipRefs,
-        setAgentRunning,
-        setConnection,
-        patchSession: sessionStore.patchSession,
-        appendSessionMessage: sessionStore.appendSessionMessage,
-        buildPlanPath,
-        watchdogMs: BUILD_RUN_WATCHDOG_MS,
-      });
-      activeRunRef.current = { lifecycle, abortCtrl, sessionId: sessionWithPrompt.id };
-      lifecycle.armWatchdog();
+      const run = openRun(sessionWithPrompt.id, { buildPlanPath });
+      const { lifecycle, abortCtrl } = run;
 
       const openTabs = p.tabs.map((tab) => tab.path).filter((path): path is string => Boolean(path));
       const model = resolveModel(provider);
@@ -252,16 +367,17 @@ export function useAgentRun(params: UseAgentRunParams) {
         );
       }
 
-      const deps = buildEventDeps({ sessionId: sessionWithPrompt.id, userMessageId: userMessage.id, buildPlanPath, project, lifecycle });
+      const deps = buildEventDeps({ sessionId: sessionWithPrompt.id, userMessageId: userMessage.id, buildPlanPath, project, run });
       const state = createRunEventState(deps);
+      balance();
 
       await executeRunStream({
         lifecycle,
         deps,
         state,
         signal: abortCtrl.signal,
-        onSequence: (sequence, runId) => recordCursor(sessionWithPrompt.id, runId ?? lastRunIdRef.current ?? undefined, sequence),
-        getRunId: () => lastRunIdRef.current,
+        onSequence: (sequence, runId) => recordCursor(sessionWithPrompt.id, runId ?? run.runId ?? undefined, sequence),
+        getRunId: () => run.runId,
         readError: readAgentErrorResponse,
         abortedBuildMessage: buildPlanPath ? 'Build was aborted before completion.' : undefined,
         labels: AGENT_STREAM_LABELS,
@@ -301,10 +417,9 @@ export function useAgentRun(params: UseAgentRunParams) {
           }),
         openResume: (runId, lastEventId, signal) =>
           fetch(runStreamUrl(runId), { headers: lastEventId ? { 'Last-Event-ID': lastEventId } : undefined, signal }),
-      });
+      }).finally(() => closeRun(run));
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [buildEventDeps],
+    [balance, buildEventDeps, closeRun, openRun, recordCursor],
   );
 
   // The answer to "Keep these changes?". Confirm: the server writes what is still only proposed, then checks and repairs.
@@ -319,19 +434,11 @@ export function useAgentRun(params: UseAgentRunParams) {
         return;
       }
       const { provider, sessionStore } = p;
-      const runToken = nowId('run');
       const model = resolveModel(provider);
       const apiKey = resolveApiKey(provider);
       const endpoint = provider.provider === 'local' ? provider.localBaseUrl : provider.endpoint;
 
       p.setDiffConfirmation(null);
-      setAgentRunning(true);
-      setConnection(null);
-      const abortCtrl = new AbortController();
-      agentAbortRef.current = abortCtrl;
-      runningSessionIdRef.current = gate.sessionId;
-      activeRunTokenRef.current = runToken;
-      lastRunIdRef.current = gate.runId;
       // A card is done when the server says its file is written (file_applied), never before.
       let settled = false;
       sessionStore.patchSession(gate.sessionId, (current) => ({
@@ -340,19 +447,10 @@ export function useAgentRun(params: UseAgentRunParams) {
         updatedAt: Date.now(),
       }));
 
-      const lifecycle = createRunLifecycle({
-        token: runToken,
-        sessionId: gate.sessionId,
-        abortCtrl,
-        refs: ownershipRefs,
-        setAgentRunning,
-        setConnection,
-        patchSession: sessionStore.patchSession,
-        appendSessionMessage: sessionStore.appendSessionMessage,
-      });
-      activeRunRef.current = { lifecycle, abortCtrl, sessionId: gate.sessionId };
+      const run = openRun(gate.sessionId, { runId: gate.runId, resumable: false });
+      const { lifecycle, abortCtrl } = run;
 
-      const deps = buildEventDeps({ sessionId: gate.sessionId, buildPlanPath: null, project, lifecycle });
+      const deps = buildEventDeps({ sessionId: gate.sessionId, buildPlanPath: null, project, run });
       const state = createRunEventState(deps);
 
       await executeRunStream({
@@ -392,21 +490,22 @@ export function useAgentRun(params: UseAgentRunParams) {
             signal,
           }),
         openResume: () => Promise.reject(new Error('Validation streams cannot be resumed.')),
-      });
+      }).finally(() => closeRun(run));
       // Nothing was written or undone (a file had changed, no key, no connection): the question still stands.
       if (!settled) {
         sessionStore.patchSession(gate.sessionId, (current) => ({ ...current, diffConfirmation: gate, updatedAt: Date.now() }));
         if (paramsRef.current.activeSessionId === gate.sessionId) p.setDiffConfirmation(gate);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [buildEventDeps],
+    [buildEventDeps, closeRun, openRun],
   );
+
+  /** The run this conversation's messages go to, or null before it has started. Never another conversation's. */
+  const activeRunIdFor = (sessionId: string | null | undefined): string | null => (sessionId ? runsRef.current.get(sessionId)?.runId ?? null : null);
 
   const handleSteer = useCallback(async (text: string, mode: 'queue' | 'steer' | 'interrupt' = 'queue'): Promise<RequestOutcome> => {
     const sessionId = paramsRef.current.activeSessionId;
-    const reattachedRunId = sessionId ? reattachedRunsRef.current.get(sessionId)?.runId : undefined;
-    const runId = reattachedRunId ?? lastRunIdRef.current;
+    const runId = activeRunIdFor(sessionId);
     if (!runId) return { ok: false, error: 'The run has not started yet, so your message could not be delivered.' };
     const outcome = await sendSteerRequest(runId, text, mode, paramsRef.current.request);
     // A queued message stays editable until the agent reads it, so keep its id with the session.
@@ -420,12 +519,6 @@ export function useAgentRun(params: UseAgentRunParams) {
     }
     return outcome;
   }, []);
-
-  /** The run id the active session's messages go to, or null before it has started. */
-  const activeRunIdFor = (sessionId: string | null | undefined): string | null => {
-    const reattachedRunId = sessionId ? reattachedRunsRef.current.get(sessionId)?.runId : undefined;
-    return reattachedRunId ?? lastRunIdRef.current ?? null;
-  };
 
   const handleEditQueued = useCallback(async (messageId: string, text: string): Promise<RequestOutcome> => {
     const sessionId = paramsRef.current.activeSessionId;
@@ -460,16 +553,16 @@ export function useAgentRun(params: UseAgentRunParams) {
 
   /** Stop: ask the server to cancel, then stop reading, then record 'cancelled' (not blocked/failed). */
   const handleCancelRun = useCallback(async () => {
-    const reattached = paramsRef.current.activeSessionId ? reattachedRunsRef.current.get(paramsRef.current.activeSessionId) : undefined;
-    const active = activeRunRef.current ?? reattached;
+    const sessionId = paramsRef.current.activeSessionId;
+    const active = sessionId ? runsRef.current.get(sessionId) : undefined;
     if (!active) {
-      setAgentRunning(false);
+      if (sessionId) markRunning(sessionId, false);
       return;
     }
     if (stoppingRef.current.has(active)) return;
     stoppingRef.current.add(active);
     active.lifecycle.markCancelledByUser();
-    const runId = active.runId ?? lastRunIdRef.current;
+    const runId = active.runId;
     if (runId) {
       const outcome = await sendCancelRequest(runId, paramsRef.current.request);
       if (!outcome.ok && active.lifecycle.isCurrent()) {
@@ -483,9 +576,8 @@ export function useAgentRun(params: UseAgentRunParams) {
     }
     active.abortCtrl.abort();
     active.lifecycle.finishCancelled();
-    if (activeRunRef.current === active) activeRunRef.current = null;
-    if (reattached === active) reattachedRunsRef.current.delete(active.sessionId);
-  }, []);
+    if (runsRef.current.get(active.sessionId) === active) runsRef.current.delete(active.sessionId);
+  }, [markRunning]);
 
   /**
    * Page-load reattach: a reload, network drop or sleep no longer cancels a run server-side, so a
@@ -496,60 +588,27 @@ export function useAgentRun(params: UseAgentRunParams) {
     const p = paramsRef.current;
     const sessions = p.sessionStore.sessionsRef.current;
     const attempted = reattachAttemptedRef.current;
+    // A run this page already follows, or has just started, is neither lost nor in need of following.
+    const known = new Set([...attempted, ...runsRef.current.keys()]);
 
-    for (const orphan of selectOrphanedInFlightSessions(sessions, attempted)) {
+    for (const orphan of selectOrphanedInFlightSessions(sessions, known)) {
       attempted.add(orphan.id);
       p.sessionStore.patchSession(orphan.id, (current) => applyRunInterrupted(current));
       p.sessionStore.appendSessionMessage(orphan.id, { id: nowId('msg'), role: 'system', content: `⚠ ${INTERRUPTED_NOTICE}`, createdAt: Date.now() });
     }
 
-    for (const candidate of selectReattachCandidates(sessions, attempted, forced)) {
+    for (const candidate of selectReattachCandidates(sessions, known, forced)) {
       const { session, runId, lastEventId } = candidate;
       attempted.add(session.id);
       // The session was interrupted by a lost connection (Try again, or a reload): show it running while the replay settles it.
       if (forced.has(session.id) || session.connectionLost) {
         p.sessionStore.patchSession(session.id, (current) => ({ ...current, status: 'running', connectionLost: undefined, runtimePhase: undefined, updatedAt: Date.now() }));
       }
-      const abortCtrl = new AbortController();
-      const token = `reattach:${session.id}:${Date.now()}`;
-      // Per-run ownership refs: a reattached run must not contend with (or be cancelled by) the single live-run slot.
-      const refs = { token: { current: token as string | null }, sessionId: { current: session.id as string | null }, abort: { current: abortCtrl as AbortController | null } };
-      const lifecycle = createRunLifecycle({
-        token,
-        sessionId: session.id,
-        abortCtrl,
-        refs,
-        setAgentRunning: (running) =>
-          setReattachedSessionIds((current) => (running ? (current.includes(session.id) ? current : [...current, session.id]) : current.filter((id) => id !== session.id))),
-        setConnection: () => undefined,
-        patchSession: p.sessionStore.patchSession,
-        appendSessionMessage: p.sessionStore.appendSessionMessage,
-      });
-      const active: ActiveRun = { runId, lifecycle, abortCtrl, sessionId: session.id };
-      reattachedRunsRef.current.set(session.id, active);
-      setReattachedSessionIds((current) => (current.includes(session.id) ? current : [...current, session.id]));
-
-      const project = p.getProject(session.projectId);
-      const deps = buildEventDeps({ sessionId: session.id, buildPlanPath: extractBuildPlanPath(session.messages.findLast((message) => message.role === 'user' && !message.metadata?.steered)?.content ?? ''), project, lifecycle, reattached: true });
-      const state = createRunEventState(deps);
-      void executeRunStream({
-        lifecycle,
-        deps,
-        state,
-        signal: abortCtrl.signal,
-        getRunId: () => runId,
-        readError: readAgentErrorResponse,
-        labels: AGENT_STREAM_LABELS,
-        reattach: { initialLastEventId: lastEventId, emptyReplayTimeoutMs: REATTACH_EMPTY_REPLAY_MS, abortCtrl },
-        onSequence: (sequence, eventRunId) => recordCursor(session.id, eventRunId ?? runId, sequence),
-        openResume: (id, cursor, signal) =>
-          fetch(runStreamUrl(id), { headers: { 'Last-Event-ID': cursor ?? lastEventId }, signal }),
-      }).finally(() => {
-        if (reattachedRunsRef.current.get(session.id) === active) reattachedRunsRef.current.delete(session.id);
-        if (project) void paramsRef.current.refreshGitStatus(project);
-      });
+      setJoinedSessionIds((current) => (current.includes(session.id) ? current : [...current, session.id]));
+      followRun(session.id, runId, lastEventId);
     }
-  }, [buildEventDeps, recordCursor]);
+    balance();
+  }, [balance, followRun]);
 
   /**
    * A goal outlives the server: after a restart it goes on under a run this page did not start. While a session's run is lost
@@ -589,7 +648,7 @@ export function useAgentRun(params: UseAgentRunParams) {
       const { sessionsRef, patchSession } = paramsRef.current.sessionStore;
       if (document.visibilityState === 'hidden' || !sessionsRef.current.length) return;
       const away = await fetchAwayRuns();
-      const found = selectAwayRuns(sessionsRef.current, away).filter(({ session }) => runningSessionIdRef.current !== session.id);
+      const found = selectAwayRuns(sessionsRef.current, away).filter(({ session }) => !runsRef.current.has(session.id));
       for (const { session, run } of found) {
         reattachAttemptedRef.current.delete(session.id);
         patchSession(session.id, (current) => (latestRunId(current) === run.fromRunId ? withAwayRun(current, run) : current));
@@ -613,19 +672,21 @@ export function useAgentRun(params: UseAgentRunParams) {
   // A session deleted while its run was being followed must not keep a stream open.
   const sessionsForGuard = params.sessions;
   useEffect(() => {
-    for (const [sessionId, run] of reattachedRunsRef.current) {
+    for (const [sessionId, run] of runsRef.current) {
       if (!sessionsForGuard.some((session) => session.id === sessionId)) {
-        run.abortCtrl.abort();
-        reattachedRunsRef.current.delete(sessionId);
+        letGo(run);
+        runsRef.current.delete(sessionId);
+        markRunning(sessionId, false);
       }
     }
-  }, [sessionsForGuard]);
+  }, [sessionsForGuard, markRunning]);
 
   // Unmount: stop following everything.
   useEffect(() => {
-    const runs = reattachedRunsRef.current;
+    const runs = runsRef.current;
     return () => {
-      for (const run of runs.values()) run.abortCtrl.abort();
+      // The runs go on at the server; the next page follows them again.
+      for (const run of runs.values()) letGo(run);
       runs.clear();
     };
   }, []);
@@ -639,12 +700,20 @@ export function useAgentRun(params: UseAgentRunParams) {
     [],
   );
 
+  const setPendingApprovals = useCallback((update: SetStateAction<PendingToolApproval[]>) => {
+    const sessionId = paramsRef.current.activeSessionId;
+    if (sessionId) setApprovals((current) => ({ ...current, [sessionId]: typeof update === 'function' ? update(current[sessionId] ?? []) : update }));
+  }, []);
+
   return {
-    agentRunning,
+    /** The conversation on screen has a run. */
+    agentRunning: !!onScreenId && runningSessionIds.includes(onScreenId),
+    /** Every conversation with a run. */
+    runningSessionIds,
     terminalStream,
-    pendingApprovals,
+    pendingApprovals: (onScreenId && approvals[onScreenId]) || NO_APPROVALS,
     setPendingApprovals,
-    connection,
+    connection: (onScreenId && connections[onScreenId]) || null,
     handleRunAgent,
     handleDiffDecision,
     handleSteer,
@@ -654,6 +723,7 @@ export function useAgentRun(params: UseAgentRunParams) {
     restoreRunCheckpoint,
     reattachInFlightSessions,
     reconnectSession,
-    reattachedSessionIds,
+    /** Those followed after a reload or started elsewhere. */
+    reattachedSessionIds: joinedSessionIds.filter((id) => runningSessionIds.includes(id)),
   };
 }

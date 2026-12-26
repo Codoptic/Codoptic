@@ -161,7 +161,9 @@ describe('ledger-steered harness', () => {
   it('excludes a second writer via workspace lock', () => {
     acquireWorkspaceLock(tmpDir, 'run-a');
     expect(workspaceLockOwner(tmpDir)).toBe('run-a');
-    expect(() => acquireWorkspaceLock(tmpDir, 'run-b')).toThrow(/already working in this project/);
+    // Two conversations share a project; putting files back needs it alone.
+    expect(() => acquireWorkspaceLock(tmpDir, 'run-b')).not.toThrow();
+    expect(() => acquireWorkspaceLock(tmpDir, 'restore', { alone: true })).toThrow(/already working in this project/);
     releaseWorkspaceLock(tmpDir, 'run-a');
     acquireWorkspaceLock(tmpDir, 'run-b');
     releaseWorkspaceLock(tmpDir, 'run-b');

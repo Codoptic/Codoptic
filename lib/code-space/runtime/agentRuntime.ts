@@ -181,7 +181,7 @@ export class AgentRuntime implements RuntimeHost {
       try {
         acquireWorkspaceLock(pending.projectRoot, request.runId);
       } catch {
-        throw new PublicError('Another run is working in this project. Wait for it to finish, then decide on these changes.', 409);
+        throw new PublicError('Files in this project are being put back or its branch is changing. Try again in a moment.', 409);
       }
     }
     const abort = registerRunAbort(request.runId);
