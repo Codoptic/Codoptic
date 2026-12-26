@@ -1091,7 +1091,13 @@ export class CodeAgentLoop {
     // gets its tools back to read what the file holds.
     const marked = text.split('\n').some((line) => line.trim() === LONG_WRITE_START);
     const short = text.trim().length < FILE_PART_FLOOR && (cut ? hiddenTokens(turn) > HIDDEN_THINKING_LIMIT : write.replies > 1 || Boolean(started));
-    const remark = !marked && !finished && (short || (!cut && (write.replies > 1 || Boolean(started)) && opensAsTalk(write.path, started, text)));
+    let talk = !marked && !cut && (finished || write.replies > 1 || Boolean(started)) && opensAsTalk(write.path, started, text);
+    if (talk && finished) {
+      // "Here is the module:" above a whole file: the file is kept. Talk with no file under it is not one.
+      const file = fileBelowTalk(write.path, started, text);
+      if (file !== undefined) [text, talk] = [file, false];
+    }
+    const remark = !marked && ((!finished && short) || talk);
     if (!carried && write.path && remark) {
       write.remarks = (write.remarks ?? 0) + 1;
       if (write.remarks < 2) {
@@ -1998,11 +2004,23 @@ function unparsedNote(filePath: string, content: string): string {
  * one helper's remarks of 700 to 1,600 characters became the end of a module, and it spent minutes taking them out again.
  */
 function opensAsTalk(filePath: string, holds: string, text: string): boolean {
+  // A code fence around the file is taken off later.
+  text = text.replace(/^\s*```[\w.-]*\n/, '');
   if (!text.trim()) return false;
   const before = holds && !holds.endsWith('\n') ? `${holds}\n` : holds;
   const lines = text.split('\n');
   const first = before.split('\n').length + lines.findIndex((line) => line.trim());
   return validateSyntaxLightweight(filePath, `${before}${text}\n`)[0]?.line === first;
+}
+
+/** The part of a finished reply below its opening talk, when that part completes the file without an error. */
+function fileBelowTalk(filePath: string, holds: string, text: string): string | undefined {
+  const before = holds && !holds.endsWith('\n') ? `${holds}\n` : holds;
+  for (const gap of [...text.matchAll(/\n[^\S\n]*\n+|:[^\S\n]*\n/g)].slice(0, 8)) {
+    const rest = text.slice(gap.index + gap[0].length).replace(/^(?:[^\S\n]*\n)+/, '').replace(/^\s*```[\w.-]*\n/, '');
+    if (rest.trim() && !validateSyntaxLightweight(filePath, `${before}${rest.replace(/\n```\s*$/, '\n')}\n`).length) return rest;
+  }
+  return undefined;
 }
 
 /** The one plain relative file path a short reply names among other words, if exactly one. */

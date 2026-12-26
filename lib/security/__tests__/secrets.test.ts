@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { redactSecretText, resetSecretCache, scrubbedChildEnv } from '../secrets';
 
 describe('scrubbedChildEnv', () => {
+  it('does not hand a project the port Codoptic listens on (live probe P26)', () => {
+    expect(scrubbedChildEnv({ PATH: '/bin', PORT: '3204' } as never).PORT).toBeUndefined();
+    expect(scrubbedChildEnv({ PATH: '/bin' } as never, { PORT: '4000' }).PORT).toBe('4000');
+  });
+
   it("drops Codoptic's own process settings, so a project's npm install keeps its devDependencies", () => {
     const env = scrubbedChildEnv({ PATH: '/bin', NODE_ENV: 'production', NEXT_RUNTIME: 'nodejs', __NEXT_PRIVATE_ORIGIN: 'x', npm_package_name: 'codoptic', npm_lifecycle_event: 'start', npm_config_cache: '/c' } as never, { TERM: 'xterm' });
     expect(env).toEqual({ PATH: '/bin', npm_config_cache: '/c', TERM: 'xterm' });

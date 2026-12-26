@@ -6,7 +6,7 @@ import { isTestPath } from './completionEvidence';
 import { isNonCode } from './validationBaseline';
 import { writeFileAtomic } from './atomicWrite';
 import type { ToolExecutionResult } from './tools/context';
-import { commandResult, provenCommands, validationRuns, type RanLine } from './commandProof';
+import { commandResult, printedCodes, provenCommands, validationRuns, type RanLine } from './commandProof';
 
 /**
  * The run's work ledger: requirement status with the evidence that proves it, and the bug-fix reproduction gate.
@@ -28,8 +28,10 @@ const CARRY_OVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface CommandRun {
   command: string;
-  /** The line as it ran, when its spacing matters (several lines). */
+  /** The line as it ran, when its spacing says something (line breaks, spaces inside quotes). */
   line?: string;
+  /** Exit codes the line printed for its own parts (`npm test; echo "EXIT: $?"`). */
+  printed?: Record<number, number>;
   exitCode: number | null;
   seq: number;
 }
@@ -161,11 +163,13 @@ export class WorkTracker {
       s.lastEditSeq = s.seq;
       changed = true;
     }
-    const ran = name === 'run_command' && result.command ? [{ command: result.command, exitCode: result.exitCode ?? null }] : name === 'run_validation_matrix' ? validationRuns(result.content) : [];
+    const ran = name === 'run_command' && result.command ? [{ command: result.command, exitCode: result.exitCode ?? null }] : name === 'run_validation_matrix' ? [...validationRuns(result.content), { command: name, exitCode: result.isError ? 1 : 0 }] : [];
     for (const { command, exitCode } of ran) {
       s.seq += 1;
       const line = command.trim();
-      s.commands = [...s.commands, { command: normalizeCommand(command, this.root), ...(line.includes('\n') && line.length <= 4_000 ? { line } : {}), exitCode, seq: s.seq }].slice(-COMMANDS_KEPT);
+      const known = normalizeCommand(command, this.root);
+      const printed = name === 'run_command' ? printedCodes(line, result.content) : {};
+      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), exitCode, seq: s.seq }].slice(-COMMANDS_KEPT);
       changed = true;
     }
     if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
@@ -272,7 +276,7 @@ export class WorkTracker {
       const proven = provenCommands(this.ran(), cutoff, this.root);
       const instead = proven.length ? ` Shown to exit 0 since then: ${proven.map((item) => `\`${item}\``).join(', ')}.` : ' No command has been shown to exit 0 since the last edit.';
       if (latest.state === 'never') return { refused: `No run of \`${command}\` is recorded in this run.${instead}` };
-      if (latest.state === 'failed') return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0.` };
+      if (latest.state === 'failed') return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0. If what failed has nothing to do with this requirement, run a narrower command that shows only this one.` };
       if (latest.state === 'hidden') return { refused: `\`${command}\` ran inside \`${latest.line.slice(0, 200)}\`, whose exit code does not say whether it passed: a ";", "|" or "||" after it hides that. Run it on its own, or join commands with "&&".` };
       return { refused: `\`${command}\` has not run since the last edit to the files concerned.${instead}` };
     }
@@ -361,7 +365,7 @@ export class WorkTracker {
   }
 
   private ran(): RanLine[] {
-    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq }));
+    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed }));
   }
 
   private declared(): boolean {

@@ -250,7 +250,7 @@ describe('what a command line proves (41 live probes: 150 of 272 marks refused o
   });
 
   it('never takes an exit code that is not the command\'s own', async () => {
-    for (const ran of ['npm test; echo "EXIT:$?"', 'npm test | tail -5', 'npm test || true', 'npm run lint; npm test | cat']) expect(await cite(ran, 'npm test')).toMatch(/does not say whether it passed/);
+    for (const ran of ['npm test; echo "EXIT:$?"', 'npm test; echo $?', 'npm test | tail -5', 'npm test || true', 'npm run lint; npm test | cat']) expect(await cite(ran, 'npm test')).toMatch(/does not say whether it passed/);
     expect(await cite('npm test 2>&1', 'npm test', 1)).toMatch(/exited 1, not 0/);
     expect(await cite('cd packages/api && npm test', 'npm test')).toMatch(/No run of `npm test`.*Shown to exit 0 since then: `cd packages\/api && npm test`/);
     expect(await cite('npm test -- --grep x', 'npm test')).toMatch(/No run of/);
@@ -270,5 +270,24 @@ describe('what a command line proves (41 live probes: 150 of 272 marks refused o
     expect(tracker.mark({ id: 'R1, R2', status: 'met', evidence: [{ command: 'npm run test' }] })).toMatchObject({ ok: true });
     expect(tracker.contract.requirements.map((item) => item.status)).toEqual(['met', 'met']);
     expect(tracker.mark({ id: 'R1', status: 'met', evidence: [{ command: 'npm run lint' }] })).toMatchObject({ ok: false, error: expect.stringMatching(/exited 2/) });
+  });
+
+  it('reads an exit code the line printed for itself, keeps spaces inside quotes, and counts the validation tool by name', async () => {
+    const tracker = await WorkTracker.open(null, 's', fresh());
+    edit(tracker, 'src/parser.ts');
+    const cites = (command: string) => { const result = tracker.mark({ id: 'R2', status: 'met', evidence: { command } }); return result.ok ? 'met' : result.error; };
+    const ran = (command: string, content: string, exitCode = 0) => run(tracker, command, { content, command, exitCode });
+    ran('npm run lint 2>&1; echo "LINT: $?"; npm test 2>&1; echo "TEST: $?"', '$ npm run lint 2>&1; echo "LINT: $?"\nLINT: 0\n1 failing\nTEST: 1\n');
+    expect(cites('npm run lint')).toBe('met');
+    expect(cites('npm test')).toMatch(/exited 1, not 0/);
+    ran('npm test | tail -3; echo "EXIT: $?"', 'EXIT: 0\n');
+    expect(cites('npm test')).toMatch(/does not say whether it passed/);
+    ran('npm run build; echo "EXIT: $?"', 'EXIT: 0\nEXIT: 0\n');
+    expect(cites('npm run build')).toMatch(/does not say whether it passed/);
+    ran(`node -e "f('Hello   big world')"`, 'ok');
+    expect(cites(`node -e "f('Hello   big world')"`)).toBe('met');
+    expect(cites(`node -e "f('Hello big world')"`)).toMatch(/No run of/);
+    tracker.observe('run_validation_matrix', {}, { content: '[passed] x', command: 'python3 x' }, []);
+    expect(cites('run_validation_matrix')).toBe('met');
   });
 });

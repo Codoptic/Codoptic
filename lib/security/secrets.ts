@@ -22,9 +22,10 @@ export function isSecretEnvName(name: string): boolean {
  * Codoptic's own process settings, which would change how the edited project behaves. `next start` sets NODE_ENV to
  * production, so an agent's `npm install` left out devDependencies (re-bench sysC1: the project's build removed vite and
  * then failed, and the run spent its repair on a failure it had not caused). npm describes Codoptic's own package in
- * npm_package_* and npm_lifecycle_* when Codoptic was started through `npm start`.
+ * npm_package_* and npm_lifecycle_* when Codoptic was started through `npm start`. PORT is the one Codoptic listens on: a
+ * project's `npm run dev` took it and died with EADDRINUSE (live probe P26).
  */
-const HOST_ONLY_NAME = /^(?:NODE_ENV|NEXT_RUNTIME|NEXT_PHASE|__NEXT_.*|NEXT_PRIVATE_.*|npm_package_.*|npm_lifecycle_.*)$/;
+const HOST_ONLY_NAME = /^(?:NODE_ENV|PORT|NEXT_RUNTIME|NEXT_PHASE|__NEXT_.*|NEXT_PRIVATE_.*|npm_package_.*|npm_lifecycle_.*)$/;
 
 /** Copy of `base` without credential variables or Codoptic's own process settings, plus `extra` (trusted as given). */
 export function scrubbedChildEnv(

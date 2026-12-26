@@ -175,6 +175,28 @@ describe('a file written with create_files more: true', () => {
     expect(notes[2]).toMatch(/^Nothing was added: /);
   });
 
+  it('keeps talk out when it ends with the end line, and keeps the file under an opening remark (live probe P07)', async () => {
+    const written = async (...texts: string[]) => {
+      const replies = [
+        turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'q.js', reason: 'q' }] } }] }),
+        ...texts.map((text) => turn({ stopReason: 'end_turn', text })),
+        turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Done.' } }] }),
+      ];
+      vi.mocked(chatTurnWithTools).mockImplementation(async () => replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' }));
+      const loop = new CodeAgentLoop();
+      loop.seed('System contract.', 'Task: write q.js');
+      await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+      const file = await readFile(path.join(tmpDir, 'q.js'), 'utf8');
+      await rm(path.join(tmpDir, 'q.js'));
+      return file;
+    };
+    const code = 'export const a = 1;\n';
+    expect(await written(`The file content is already written from my earlier edit. I need to replace it.\n${LONG_WRITE_END}`, `${LONG_WRITE_START}\n${code}${LONG_WRITE_END}`)).toBe(code);
+    expect(await written(`Here is the module:\n\n${code}${LONG_WRITE_END}`)).toBe(code);
+    expect(await written(`\`\`\`js\n${code}\`\`\`\n${LONG_WRITE_END}`)).toBe(code);
+    expect(await written(`#!/usr/bin/env node\n${code}${LONG_WRITE_END}`)).toBe(`#!/usr/bin/env node\n${code}`);
+  });
+
   it('says a file is still unfinished when the run turns to other files, until it is added to (re-bench cmp5: forgotten for 15 minutes)', async () => {
     const results: string[] = [];
     const replies: AssistantTurn[] = [
@@ -378,8 +400,8 @@ describe('a file written with create_files more: true', () => {
     const caps: Array<number | undefined> = [];
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'pool.js', reason: 'pool' }] } }] }),
-      turn({ stopReason: 'end_turn', text: `Now I'll write the file content in plain text.\n\nconst LIMIT = 100;\nmodule.exports = { LIMIT };\n${LONG_WRITE_END}\n` }),
-      turn({ toolCalls: [{ id: 'c2', name: 'edit_file', input: { edits: [{ path: 'pool.js', search: "Now I'll write the file content in plain text.\n\n", replace: '', reason: 'remark' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `const LIMIT = 100;\nAnd now the exports.\nmodule.exports = { LIMIT };\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'edit_file', input: { edits: [{ path: 'pool.js', search: 'And now the exports.\n', replace: '', reason: 'remark' }] } }] }),
       turn({ toolCalls: [{ id: 'c3', name: 'attempt_completion', input: { summary: 'Wrote pool.js.' } }] }),
     ];
     vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
@@ -395,7 +417,7 @@ describe('a file written with create_files more: true', () => {
 
     expect(seen[1]).toContain('Put the line @@FILE_TEXT@@ directly before the first line of the file');
     expect(seen[2]).toContain('It does not parse yet:');
-    expect(seen[2]).toContain("line 1: Now I'll write the file content in plain text.");
+    expect(seen[2]).toContain('line 2: And now the exports.');
     expect(seen[2]).toContain('do not write the whole file again');
     expect(await readFile(path.join(tmpDir, 'pool.js'), 'utf8')).toBe('const LIMIT = 100;\nmodule.exports = { LIMIT };\n');
     // Turns that are not writing the file are kept short; the file's own reply is not.
