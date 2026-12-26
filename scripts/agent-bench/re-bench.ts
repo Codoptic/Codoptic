@@ -306,8 +306,9 @@ export interface ReResult {
 
 /** `specFrom`: reuse the SPEC.md an earlier run (by label) wrote, and run phase B only. */
 async function runCodoptic(tasks: ReTask[], baseUrl: string, label: string, specFrom?: string): Promise<ReResult[]> {
-  const creds = resolveEvalCreds(REPO_ROOT, 'freerouter');
-  if (process.env.FREE_ROUTER_MODEL) creds.model = process.env.FREE_ROUTER_MODEL;
+  // RE_BENCH_PROVIDER=nvidia calls NVIDIA directly, to tell the gateway's share of a run's time from the model's.
+  const creds = resolveEvalCreds(REPO_ROOT, process.env.RE_BENCH_PROVIDER || 'freerouter');
+  if (process.env.FREE_ROUTER_MODEL && creds.providerId === 'freerouter') creds.model = process.env.FREE_ROUTER_MODEL;
   const results: ReResult[] = [];
   await Promise.all(
     tasks.map(async (task) => {
