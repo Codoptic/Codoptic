@@ -6,7 +6,7 @@ import { useId } from 'react';
 export function Switch({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (next: boolean) => void }) {
   const id = useId();
   return (
-    <label htmlFor={id} className="flex min-h-9 cursor-pointer items-start justify-between gap-4 text-sm has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+    <label htmlFor={id} className="ui-row flex min-h-9 cursor-pointer items-start justify-between gap-4 text-sm has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
       <span className="min-w-0">
         <span className="block font-medium text-ink-100">{label}</span>
         {hint && <span id={`${id}-hint`} className="block text-[13px] leading-5 text-ink-400">{hint}</span>}

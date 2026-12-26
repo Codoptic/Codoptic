@@ -33,18 +33,23 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
   const setMode = useDiagramStore((s) => s.setMode);
   const addGeneratedProject = useDiagramStore((s) => s.addGeneratedProject);
   const openProject = useDiagramStore((s) => s.openProject);
+  const activeProjectId = useDiagramStore((s) => s.activeProjectId);
+  const generatedProjects = useDiagramStore((s) => s.generatedProjects);
   const [projectName, setProjectName] = useState(DEFAULT_NAME);
   // Read after the first paint: the server renders the default, and React keeps the server's text in a field, so a saved name
   // read any earlier was in the state and never on the screen.
   useEffect(() => setProjectName(readStoredName()), []);
+  // Whichever project is open shows its own name, however it was opened. A name typed here is kept only until another opens.
+  const openName = openProjectName(activeProjectId, generatedProjects);
+  useEffect(() => {
+    if (!openName) return;
+    setProjectName(openName);
+    storeName(openName);
+  }, [openName]);
 
   const changeName = (name: string) => {
     setProjectName(name);
-    try {
-      window.sessionStorage.setItem(NAME_KEY, name);
-    } catch {
-      // Session storage can be blocked; the name then resets on reload, which is harmless.
-    }
+    storeName(name);
   };
 
   const go = (mode: Mode) => {
@@ -86,7 +91,7 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
         value={projectName}
         onChange={(event) => changeName(event.target.value)}
         onBlur={() => projectName.trim() === '' && changeName(DEFAULT_NAME)}
-        className="ui-target min-w-16 flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-semibold text-ink-100 hover:border-ink-700 focus:border-accent"
+        className="ui-target min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-semibold text-ink-100 hover:border-ink-700 focus:border-accent"
       />
       {showPanelSwitches && (
         <div className="flex shrink-0 items-center gap-1">
@@ -100,6 +105,22 @@ export function TopBar({ showPanelSwitches, isCodeOpen, isInspectorOpen, onToggl
 }
 
 const NAME_KEY = 'codoptic:project-name';
+
+/** The name of the project that is open: its saved name, or the label of an example. Null when no project is open. */
+export function openProjectName(activeProjectId: string | null, projects: ReadonlyArray<{ id: string; name: string }>): string | null {
+  if (!activeProjectId) return null;
+  const saved = projects.find((project) => project.id === activeProjectId);
+  if (saved) return saved.name;
+  return DEFAULT_PROJECTS.find((project) => project.id === activeProjectId)?.label ?? null;
+}
+
+function storeName(name: string) {
+  try {
+    window.sessionStorage.setItem(NAME_KEY, name);
+  } catch {
+    // Session storage can be blocked; the name then resets on reload, which is harmless.
+  }
+}
 
 function readStoredName(): string {
   if (typeof window === 'undefined') return DEFAULT_NAME;

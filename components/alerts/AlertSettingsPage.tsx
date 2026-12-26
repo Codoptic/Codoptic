@@ -5,7 +5,7 @@ import type { SentEntry } from '@/lib/alerts/sentLog';
 import type { AlertEvent, AlertSettings, AlertSettingsView } from '@/lib/alerts/settings';
 import { Check, CircleAlert, RefreshCw, Send, Shuffle } from 'lucide-react';
 import { Button, Field, Switch, field } from '@/components/ui';
-import { PERMISSION_EVENT } from './AlertListener';
+import { ALERT_LINK_EVENT, PERMISSION_EVENT } from './AlertListener';
 
 type View = AlertSettingsView & { problem: string | null; sent?: SentEntry[] };
 type Channel = 'mac' | 'email' | 'ntfy';
@@ -54,6 +54,13 @@ export function AlertSettingsPage() {
   const [result, setResult] = useState<Result | null>(null);
   const [tests, setTests] = useState<Partial<Record<Channel, Result>>>({});
   const [reads, setReads] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const onLink = (event: Event) => setPaused((event as CustomEvent<{ paused: boolean }>).detail.paused);
+    window.addEventListener(ALERT_LINK_EVENT, onLink);
+    return () => window.removeEventListener(ALERT_LINK_EVENT, onLink);
+  }, []);
 
   useEffect(() => {
     let left = false;
@@ -150,6 +157,7 @@ export function AlertSettingsPage() {
 
   return (
     <div className="text-ink-100">
+      {paused && <p role="alert" className="mb-8 rounded-md border border-warn px-3 py-2 text-[13px]">Alerts are paused. Codoptic cannot reach its server. It keeps trying.</p>}
       <form
         className="space-y-8"
         onSubmit={(event) => {
@@ -216,6 +224,9 @@ export function AlertSettingsPage() {
             <Field label="Topic">
               <input required className={field} value={draft.ntfy.topic} onChange={(event) => edit('ntfy', { topic: event.target.value })} />
             </Field>
+            {view.settings.ntfy.topic && draft.ntfy.topic !== view.settings.ntfy.topic && (
+              <p className="text-[13px] leading-5 text-warn">Saving stops alerts on {view.settings.ntfy.topic}. Subscribe to {draft.ntfy.topic} in the ntfy app first.</p>
+            )}
             <div className="flex flex-wrap items-center gap-3">
               <Button icon={Shuffle} onClick={() => edit('ntfy', { topic: newTopic() })}>Make a private topic</Button>
               <span className="text-[13px] text-ink-400">Anyone who knows the topic can read it, and answer for you.</span>

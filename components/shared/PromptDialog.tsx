@@ -60,11 +60,17 @@ export function PromptDialog({
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [value, setValue] = useState(defaultValue);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const formId = useId();
 
   useEffect(() => {
-    if (open) setValue(defaultValue);
+    if (open) {
+      setValue(defaultValue);
+      setConfirmDiscard(false);
+    }
   }, [defaultValue, open]);
+  // Escape, the close button and a press outside the dialog would throw away typed text, so a changed value asks first.
+  const dismiss = () => (value !== defaultValue ? setConfirmDiscard(true) : onCancel());
 
   const trimmed = useMemo(() => value.trim(), [value]);
   const validationError = useMemo(() => {
@@ -98,17 +104,24 @@ export function PromptDialog({
     <Dialog
       title={title}
       description={description}
-      onClose={onCancel}
+      onClose={dismiss}
       width={480}
       actions={
-        <>
-          <Button onClick={onCancel}>{cancelLabel}</Button>
-          {!hasChoices && (
-            <Button type="submit" form={formId} tone="go" filled disabled={!canSubmit}>
-              {confirmLabel}
-            </Button>
-          )}
-        </>
+        confirmDiscard ? (
+          <>
+            <Button onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+            <Button tone="stop" filled onClick={onCancel}>Discard</Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={onCancel}>{cancelLabel}</Button>
+            {!hasChoices && (
+              <Button type="submit" form={formId} tone="go" filled disabled={!canSubmit}>
+                {confirmLabel}
+              </Button>
+            )}
+          </>
+        )
       }
     >
       {hasChoices ? (
@@ -140,11 +153,11 @@ export function PromptDialog({
               onChange={(event) => setValue(event.target.value)}
               placeholder={placeholder}
               aria-invalid={Boolean(validationError)}
-              className={`${field} min-h-10 ${validationError ? 'border-danger/70' : ''}`}
+              className={`${field} ${validationError ? 'border-danger/70' : ''}`}
             />
           </Field>
-          <p role={validationError ? 'alert' : undefined} className={`min-h-5 text-[13px] leading-5 ${validationError ? 'text-danger' : 'text-ink-400'}`}>
-            {validationError ?? helperText ?? '\u00A0'}
+          <p role={validationError || confirmDiscard ? 'alert' : undefined} className={`min-h-5 text-[13px] leading-5 ${validationError || confirmDiscard ? 'text-danger' : 'text-ink-400'}`}>
+            {confirmDiscard ? 'Discard what you typed?' : (validationError ?? helperText ?? '\u00A0')}
           </p>
         </form>
       )}

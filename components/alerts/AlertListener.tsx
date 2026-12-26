@@ -7,6 +7,9 @@ import type { AlertNotice } from '@/lib/alerts/service';
 const MARK = '● ';
 /** Sent by the Settings page when the person has just answered the browser's permission question. */
 export const PERMISSION_EVENT = 'codoptic:notification-permission';
+/** Sent when the live connection to the server drops, or comes back: `detail.paused` is true while alerts cannot arrive. */
+export const ALERT_LINK_EVENT = 'codoptic:alert-link';
+const reportLink = (paused: boolean) => window.dispatchEvent(new CustomEvent(ALERT_LINK_EVENT, { detail: { paused } }));
 
 const mayNotify = () => 'Notification' in window && Notification.permission === 'granted';
 
@@ -42,6 +45,7 @@ export function AlertListener() {
     const connect = () => {
       source?.close();
       source = new EventSource(`/api/alerts/stream?notify=${mayNotify() ? 1 : 0}`);
+      source.onopen = () => reportLink(false);
       source.onmessage = (event) => {
         const notice = JSON.parse(event.data as string) as AlertNotice;
         channel.postMessage('alert');
@@ -50,6 +54,7 @@ export function AlertListener() {
       };
       // The browser reconnects by itself except when it was refused, which is what a restarted server does.
       source.onerror = () => {
+        reportLink(true);
         if (source?.readyState !== EventSource.CLOSED) return;
         clearTimeout(retry);
         retry = setTimeout(() => void renewAccess().then(() => !leaving.signal.aborted && connect()), 5_000);
