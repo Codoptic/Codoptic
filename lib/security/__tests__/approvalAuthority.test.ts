@@ -67,6 +67,10 @@ describe('approval nonce (audit API-H1)', () => {
     expect(requiresApprovalAuthority('/api/code-space/projects/proj-1/permissions')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/projects/proj-1/permissions/extra')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/projects/proj-1/tree')).toBe(false);
+    // Search keys and the DuckDuckGo switch change what the agent may reach; the test button only reads.
+    expect(requiresApprovalAuthority('/api/search/keys')).toBe(true);
+    expect(requiresApprovalAuthority('/api/search/settings')).toBe(true);
+    expect(requiresApprovalAuthority('/api/search/test')).toBe(false);
   });
 
   it('refuses a missing, wrong or non-same-origin credential', () => {

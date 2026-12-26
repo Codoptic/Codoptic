@@ -29,6 +29,11 @@ const ENV_NAMES = [
   'FREEROUTER_API_KEY',
   'NVIDIA_NIM_API_KEY',
   'NVIDIA_API_KEY',
+  'EXA_API_KEY',
+  'TAVILY_API_KEY',
+  'BRAVE_SEARCH_API_KEY',
+  'FIRECRAWL_API_KEY',
+  'CODOPTIC_STATE_DIR',
   ...Array.from({ length: 32 }, (_, i) => `FREE_ROUTER_API_KEY_${i + 1}`),
   ...Array.from({ length: 32 }, (_, i) => `FREEROUTER_API_KEY_${i + 1}`),
   ...Array.from({ length: 32 }, (_, i) => `NVIDIA_NIM_API_KEY_${i + 1}`),
@@ -44,6 +49,8 @@ beforeEach(async () => {
   for (const name of ENV_NAMES) delete process.env[name];
   process.env.FREE_ROUTER_BASE_URL = BASE;
   process.env.FREE_ROUTER_API_KEY = 'test-key';
+  // Search keys and the DuckDuckGo switch are read from the state folder; keep them out of the real one.
+  process.env.CODOPTIC_STATE_DIR = await mkdtemp(path.join(os.tmpdir(), 'fr-tools-state-'));
   resetKeyPools();
   root = await mkdtemp(path.join(os.tmpdir(), 'fr-tools-root-'));
   outside = await mkdtemp(path.join(os.tmpdir(), 'fr-tools-outside-'));
@@ -53,6 +60,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllGlobals();
   resetKeyPools();
+  await rm(process.env.CODOPTIC_STATE_DIR!, { recursive: true, force: true });
+  delete process.env.CODOPTIC_STATE_DIR;
   for (const name of ENV_NAMES) {
     if (savedEnv[name] === undefined) delete process.env[name];
     else process.env[name] = savedEnv[name];
@@ -67,6 +76,23 @@ function stubFetch(handler: Handler) {
   const fn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => handler(String(input), init ?? {}));
   vi.stubGlobal('fetch', fn);
   return fn;
+}
+
+function sse(text: string): Response {
+  return new Response(text, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** A research stream: a few progress events, then the result object (the same shape as the JSON answer). */
+function researchEvents(result: Record<string, unknown>): string {
+  const events: Array<[string, unknown]> = [
+    ['status', { message: 'started' }],
+    ['plan', { questions: 2 }],
+    ['search', { query: 'q' }],
+    ['heartbeat', {}],
+    ['read', { url: 'https://a.test' }],
+    ['result', { id: 'r1', query: 'q', depth: 'deep', stop_reason: 'sufficient', coverage: [], ...result }],
+  ];
+  return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('');
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -157,7 +183,7 @@ describe('FreeRouter tool specs', () => {
     expect(genProps.model?.enum).toEqual([...IMAGE_MODELS]);
     const web = FREE_ROUTER_TOOL_SPECS.find((s) => s.name === 'web_search')!;
     const webProps = web.inputSchema.properties as Record<string, { enum?: string[] }>;
-    expect(webProps.provider?.enum).toEqual(['exa', 'tavily', 'firecrawl']);
+    expect(webProps.provider?.enum).toEqual(['exa', 'tavily', 'brave', 'firecrawl']);
   });
 });
 
@@ -391,20 +417,11 @@ describe('deep_research', () => {
   });
 
   it('sends depth as given, defaults unknown depths to quick, and formats sources and degradations', async () => {
-    const fetchMock = stubFetch(() =>
-      json({
-        id: 'r1',
-        query: 'q',
-        depth: 'deep',
-        report: 'Use library A.',
-        sources: [{ id: 1, url: 'https://a.test', title: 'A' }],
-        degraded: [{ code: 'partial_source' }],
-      }),
-    );
+    const fetchMock = stubFetch(() => sse(researchEvents({ report: 'Use library A.', sources: [{ id: 1, url: 'https://a.test', title: 'A' }], degraded: [{ code: 'partial_source' }] })));
     const host = makeHost();
     const result = await run('deep_research', { query: '  compare libs ', depth: 'deep' }, host);
     expect(urlOf(fetchMock)).toBe(`${BASE}/research`);
-    expect(bodyOf(fetchMock)).toEqual({ query: 'compare libs', depth: 'deep' });
+    expect(bodyOf(fetchMock)).toEqual({ query: 'compare libs', depth: 'deep', stream: true });
     expect(runtimeEvents[0]?.[0]).toBe('tool.stdout');
     expect(result.content).toContain('Use library A.');
     expect(result.content).toContain('## Sources\n[1] A https://a.test');

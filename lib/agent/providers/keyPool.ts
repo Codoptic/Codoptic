@@ -44,6 +44,10 @@ export const POOL_PREFIXES = {
   matilda: ['MATILDA_API_KEY'],
   groq: ['GROQ_API_KEY'],
   fish: ['FISH_AUDIO_API_KEY'],
+  exa: ['EXA_API_KEY'],
+  tavily: ['TAVILY_API_KEY'],
+  brave: ['BRAVE_SEARCH_API_KEY'],
+  firecrawl: ['FIRECRAWL_API_KEY'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type PoolId = keyof typeof POOL_PREFIXES;
@@ -633,10 +637,16 @@ const DEFAULT_CONCURRENCY: Partial<Record<PoolId, string>> = {
  */
 export function getKeyPool(
   id: PoolId,
-  opts: { explicitKey?: string; extraEnv?: Record<string, string | undefined> } = {},
+  opts: { explicitKey?: string; extraEnv?: Record<string, string | undefined>; extraEntries?: Array<{ key: string; name: string }> } = {},
 ): KeyPool {
   const env = { ...codopticEnv(), ...(opts.extraEnv ?? {}) };
   const entries = collectPoolKeyEntries(POOL_PREFIXES[id], env);
+  // Keys saved in Settings come after the environment keys, de-duplicated by value.
+  const known = new Set(entries.map((entry) => entry.key));
+  for (const extra of opts.extraEntries ?? []) {
+    if (!known.has(extra.key)) entries.push(extra);
+    known.add(extra.key);
+  }
   const keys = entries.map((entry) => entry.key);
   const explicit = opts.explicitKey?.trim();
   const orderedEntries = explicit

@@ -155,7 +155,8 @@ export interface ResearchResponse {
   depth: string;
   report: string;
   stop_reason?: string;
-  sources: Array<{ id: number; url: string; title: string | null; status?: string }>;
+  sources: Array<{ id: number; url: string; title: string | null; status?: string; read_source?: string | null; read_error?: string | null }>;
+  coverage?: Array<{ id?: number | string; status?: string; note?: string }>;
   degraded?: Array<{ code: string; detail?: string }>;
   usage?: Record<string, unknown>;
 }
@@ -168,6 +169,95 @@ export async function deepResearch(
   if (req.maxSources) body.max_sources = clamp(req.maxSources, 1, 60);
   const { data } = await call<ResearchResponse>('/research', { json: body }, { ...opts, defaultTimeoutMs: 300_000 });
   return data;
+}
+
+export interface ResearchStreamEvent {
+  /** The SSE event name, e.g. plan, search, read, verify, draft. */
+  event: string;
+  data: unknown;
+}
+
+/** Parses a text/event-stream body into events. Blocks without JSON data are kept with their raw text. */
+export function parseEventStream(text: string): ResearchStreamEvent[] {
+  const events: ResearchStreamEvent[] = [];
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+    if (!data.length) continue;
+    const raw = data.join('\n');
+    let parsed: unknown = raw;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      /* keep the text */
+    }
+    events.push({ event, data: parsed });
+  }
+  return events;
+}
+
+/**
+ * Runs deep research as a stream and reports each step to `onEvent`. The final object is the same as the
+ * non-streamed answer. A `failure` event becomes an error with its code, which the caller reports as it is.
+ */
+export async function deepResearchStream(
+  req: { query: string; depth?: 'quick' | 'standard' | 'deep' },
+  onEvent: (event: ResearchStreamEvent) => void | Promise<void>,
+  opts: FreeRouterCallOptions = {},
+): Promise<ResearchResponse> {
+  const pool = getKeyPool('freerouter');
+  if (!pool.size) throw Object.assign(new Error('FreeRouter is not configured.'), { status: 401 });
+  const body = JSON.stringify({ query: req.query.slice(0, 2000), depth: req.depth ?? 'quick', stream: true });
+  const outcome = await withKeyRotation(
+    pool,
+    async (key) => {
+      const timeout = AbortSignal.timeout(opts.timeoutMs ?? 300_000);
+      const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+      const res = await fetch(`${freeRouterBaseUrl()}/research`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body,
+        signal,
+      });
+      if (!res.ok) throw await makeRetryError(res);
+      if (!res.body) throw Object.assign(new Error('FreeRouter research returned no stream.'), { status: 502 });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      // Assigned inside the handler below, so the type is declared, not inferred from null.
+      const outcome = { result: null as ResearchResponse | null, failure: null as { code?: string; message?: string } | null };
+      const handle = async (block: string) => {
+        for (const ev of parseEventStream(`${block}\n\n`)) {
+          if (ev.event === 'result') outcome.result = ev.data as ResearchResponse;
+          else if (ev.event === 'failure') outcome.failure = (ev.data ?? {}) as { code?: string; message?: string };
+          else await onEvent(ev);
+        }
+      };
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() ?? '';
+          for (const block of blocks) await handle(block);
+          if (done) break;
+        }
+        if (buffer.trim()) await handle(buffer);
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      // Returned, not thrown, so key rotation never retries a research run that already failed on the service.
+      return outcome;
+    },
+    { signal: opts.signal },
+  );
+  if (outcome.failure) throw Object.assign(new Error(`${outcome.failure.code ?? 'research_failed'}: ${outcome.failure.message ?? 'Research failed.'}`), { code: outcome.failure.code });
+  if (!outcome.result) throw new Error('FreeRouter research ended without a report.');
+  return outcome.result;
 }
 
 /* ------------------------------------------------------------------ retrieval */

@@ -1,19 +1,21 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AppWindow, Bell, ChevronDown, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Smartphone } from 'lucide-react';
+import { AppWindow, Bell, ChevronDown, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Search, Smartphone } from 'lucide-react';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { BrowsersSettings } from './BrowsersSettings';
 import { MacControlSettings } from './MacControlSettings';
 import { ModelsSettings } from './ModelsSettings';
 import { PhoneSettings } from './PhoneSettings';
+import { SearchSettings } from './SearchSettings';
 
-export const SETTINGS_SECTIONS = ['models', 'browsers', 'mac', 'phone', 'alerts', 'health', 'about'] as const;
+export const SETTINGS_SECTIONS = ['models', 'search', 'browsers', 'mac', 'phone', 'alerts', 'health', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
   models: { label: 'Models and keys', hint: '', icon: KeyRound },
+  search: { label: 'Search', hint: '', icon: Search },
   browsers: { label: 'Browsers', hint: 'Let the agent work in your own browser, where you are signed in', icon: AppWindow },
   mac: { label: 'Mac apps', hint: 'Let the agent look at and use other apps on this Mac', icon: Laptop },
   phone: { label: 'Phone', hint: 'Follow and steer runs from your phone, wherever you are', icon: Smartphone },
@@ -105,6 +107,7 @@ export function SettingsPage() {
               {current.hint && <p className="text-sm text-ink-400">{current.hint}</p>}
             </div>
             {section === 'models' && <ModelsSettings />}
+            {section === 'search' && <SearchSettings />}
             {section === 'browsers' && <BrowsersSettings />}
             {section === 'mac' && <MacControlSettings />}
             {section === 'phone' && <PhoneSettings />}

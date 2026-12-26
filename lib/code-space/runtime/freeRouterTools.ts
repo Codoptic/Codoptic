@@ -12,7 +12,6 @@ import type { ToolCall, ToolSpec } from '@/lib/agent/providers';
 import {
   analyzeImages,
   decide,
-  deepResearch,
   extractUrl,
   freeRouterConfigured,
   generateImage,
@@ -20,9 +19,11 @@ import {
   ocrDocument,
   embed,
   rerank,
-  webSearch,
-  type SearchModel,
 } from '@/lib/agent/freerouter/client';
+import { deepResearchStream, webSearch, type ResearchStreamEvent } from '@/lib/agent/freerouter/client';
+import { checkCitations } from '@/lib/search/citations';
+import { SearchUnavailableError, searchWeb } from '@/lib/search/webSearch';
+import { anyOwnSearchKey, readDuckDuckGoEnabled, type OwnSearchProvider } from '@/lib/search/store';
 import { listRepositoryFiles, normalizeContextPath, resolveWorkspacePath } from './repoMap';
 import type { CodeAgentContext, ToolExecutionResult } from './toolExecutor';
 
@@ -32,15 +33,18 @@ export const FREE_ROUTER_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'web_search',
     description:
-      'Search the live web (Exa, Tavily, Firecrawl via FreeRouter). Returns titles, URLs, dates and highlights. Set readTop (1-5) to also read the top result pages as Markdown. Use for current docs, error messages, release notes and library APIs newer than your training data.',
+      'Search the live web: the person\'s own Exa, Tavily, Brave or Firecrawl keys first, then FreeRouter, then DuckDuckGo if it is switched on. Returns titles, URLs, dates and highlights, and says which backend answered and any option it could not apply. Set readTop (1-5) to also read the top result pages as Markdown. Use for current docs, error messages, release notes and library APIs newer than your training data.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search query, max 2000 chars.' },
         numResults: { type: 'number', description: '1-10, default 5.' },
         includeDomains: { type: 'array', items: { type: 'string' }, description: 'Restrict to these domains, e.g. ["nextjs.org"].' },
+        excludeDomains: { type: 'array', items: { type: 'string' }, description: 'Leave out these domains, e.g. ["reddit.com"]. Not every provider can apply it; the result says so.' },
+        startDate: { type: 'string', description: 'Only results published on or after this day, YYYY-MM-DD.' },
+        contents: { type: 'string', enum: ['highlights', 'text', 'none'], description: 'highlights (default) gives snippets; text gives page text where the provider can; none gives links only.' },
         readTop: { type: 'number', description: 'Read the top N pages (0-5). Default 0.' },
-        provider: { type: 'string', enum: ['exa', 'tavily', 'firecrawl'] },
+        provider: { type: 'string', enum: ['exa', 'tavily', 'brave', 'firecrawl'] },
       },
       required: ['query'],
     },
@@ -57,7 +61,7 @@ export const FREE_ROUTER_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'deep_research',
     description:
-      'Run a multi-round web research agent and return a cited report (1-5 minutes). Use only for open questions that need several sources, such as comparing libraries or designing against current best practice.',
+      'Run a multi-round web research agent and return a cited report (1-5 minutes). Progress (planning, searching, reading, writing) is shown as it runs; the result lists coverage gaps and degraded steps. Use only for open questions that need several sources, such as comparing libraries or designing against current best practice.',
     inputSchema: {
       type: 'object',
       properties: { query: { type: 'string' }, depth: { type: 'string', enum: ['quick', 'standard', 'deep'] } },
@@ -130,7 +134,9 @@ export interface FreeRouterToolHost {
 }
 
 export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost): Promise<ToolExecutionResult> {
-  if (call.name !== 'semantic_search' && !freeRouterConfigured()) {
+  // web_search also works with the person's own search keys, or with DuckDuckGo switched on.
+  const searchWithoutFreeRouter = call.name === 'web_search' && ((await anyOwnSearchKey()) || (await readDuckDuckGoEnabled()));
+  if (call.name !== 'semantic_search' && !freeRouterConfigured() && !searchWithoutFreeRouter) {
     return { content: `${call.name} needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.`, isError: true, recoverable: false };
   }
   const opts = { signal: ctx.signal };
@@ -199,7 +205,7 @@ export async function executeResearchWeb(call: ToolCall, ctx: CodeAgentContext, 
 
 type Opts = { signal?: AbortSignal };
 
-const SEARCH_PROVIDERS: readonly string[] = ['exa', 'tavily', 'firecrawl'];
+const SEARCH_PROVIDERS: readonly string[] = ['exa', 'tavily', 'brave', 'firecrawl'];
 
 async function runWebSearch(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost, opts: Opts): Promise<ToolExecutionResult> {
   const query = str(call.input.query).trim();
@@ -208,20 +214,36 @@ async function runWebSearch(call: ToolCall, ctx: CodeAgentContext, host: FreeRou
   if (provider && !SEARCH_PROVIDERS.includes(provider)) {
     return { content: `web_search provider must be one of ${SEARCH_PROVIDERS.join(', ')}, got "${provider}".`, isError: true, recoverable: true };
   }
-  const model = (provider ? `${provider}/search` : undefined) as SearchModel | undefined;
+  const startDate = str(call.input.startDate).trim();
+  if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    return { content: 'web_search startDate must be a day as YYYY-MM-DD.', isError: true, recoverable: true };
+  }
+  const contents = (['highlights', 'text', 'none'] as const).find((c) => c === call.input.contents);
   const readTop = clampInt(call.input.readTop, 0, 5, 0);
-  const res = await webSearch(
-    {
-      query,
-      model,
-      numResults: clampInt(call.input.numResults, 1, 10, 5),
-      includeDomains: strings(call.input.includeDomains),
-      readResults: readTop,
-      readMaxChars: 8000,
-    },
-    opts,
-  );
-  return finish(ctx, host, 'docs_page', formatSearch(query, res.data, 8000), `web_search: ${query.slice(0, 100)}`);
+  let outcome;
+  try {
+    outcome = await searchWeb(
+      {
+        query,
+        provider: provider ? (provider as OwnSearchProvider) : undefined,
+        numResults: clampInt(call.input.numResults, 1, 10, 5),
+        includeDomains: strings(call.input.includeDomains),
+        excludeDomains: strings(call.input.excludeDomains),
+        startDate: startDate || undefined,
+        contents,
+        readTop,
+        readMaxChars: 8000,
+      },
+      opts,
+    );
+  } catch (err) {
+    if (err instanceof SearchUnavailableError) {
+      return { content: `web_search failed: ${err.message} Add a key in Settings, Search, or set EXA_API_KEY and the others in .env.local.`, isError: true, recoverable: true };
+    }
+    throw err;
+  }
+  const header = [`Searched with ${outcome.backend}.`, ...outcome.notes.map((n) => `Not applied: ${n}`), ...(outcome.attempts.length ? [`Earlier attempts: ${outcome.attempts.join(' ')}`] : [])];
+  return finish(ctx, host, 'docs_page', `${header.join('\n')}\n\n${formatSearch(query, outcome.results, 8000)}`, `web_search: ${query.slice(0, 100)}`);
 }
 
 async function runFetchUrl(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost, opts: Opts): Promise<ToolExecutionResult> {
@@ -247,10 +269,54 @@ async function runDeepResearch(call: ToolCall, ctx: CodeAgentContext, host: Free
   if (!query) return { content: 'deep_research requires "query".', isError: true, recoverable: true };
   const depth = (['quick', 'standard', 'deep'] as const).find((d) => d === call.input.depth) ?? 'quick';
   await ctx.emitRuntime('tool.stdout', { tool: 'deep_research', message: `Researching (${depth}): ${query.slice(0, 120)}` });
-  const res = await deepResearch({ query, depth }, opts);
+  let last = '';
+  const res = await deepResearchStream(
+    { query, depth },
+    async (event) => {
+      const step = describeResearchStep(event);
+      if (!step || step === last) return;
+      last = step;
+      await ctx.emitRuntime('tool.stdout', { tool: 'deep_research', message: step });
+    },
+    opts,
+  );
   const sources = res.sources.map((s) => `[${s.id}] ${s.title ?? ''} ${s.url}`).join('\n');
-  const degraded = res.degraded?.length ? `\n\nDegraded: ${res.degraded.map((d) => d.code).join(', ')}` : '';
-  return finish(ctx, host, 'docs_page', `${res.report}\n\n## Sources\n${sources}${degraded}`, `deep_research: ${query.slice(0, 100)}`);
+  const degraded = res.degraded?.length ? `\n\nDegraded: ${res.degraded.map((d) => (d.detail ? `${d.code} (${d.detail})` : d.code)).join(', ')}` : '';
+  const gaps = (res.coverage ?? [])
+    .filter((c) => c.status && !/^(ok|covered|complete|completed|done|sufficient)$/i.test(c.status))
+    .map((c) => `[${c.id ?? '?'}] ${c.status}${c.note ? `: ${c.note}` : ''}`);
+  const coverage = gaps.length ? `\n\nCoverage gaps: ${gaps.join('; ')}` : '';
+  const problems = checkCitations(res.report, res.sources);
+  const citations = `\n\n## Citation check\n${problems.length ? problems.map((line) => `- ${line}`).join('\n') : 'Every [n] marker matches a source, and every source loaded.'}`;
+  return finish(ctx, host, 'docs_page', `${res.report}\n\n## Sources\n${sources}${coverage}${degraded}${citations}`, `deep_research: ${query.slice(0, 100)}`);
+}
+
+/** A short line for the run's progress, or null for events that need no line (heartbeats). */
+function describeResearchStep(event: ResearchStreamEvent): string | null {
+  const data = event.data && typeof event.data === 'object' ? (event.data as { message?: unknown; phase?: unknown }) : {};
+  switch (event.event) {
+    case 'plan':
+      return 'Planning the research';
+    case 'phase':
+      return typeof data.phase === 'string' ? `Stage: ${data.phase}` : null;
+    case 'search':
+    case 'sources':
+      return 'Searching the web';
+    case 'read':
+    case 'notes':
+      return 'Reading sources';
+    case 'verify':
+    case 'decision':
+      return 'Checking the evidence';
+    case 'draft':
+      return 'Writing the report';
+    case 'review':
+      return 'Reviewing the draft';
+    case 'status':
+      return typeof data.message === 'string' ? data.message.slice(0, 160) : null;
+    default:
+      return null;
+  }
 }
 
 const CHUNK_LINES = 60;
