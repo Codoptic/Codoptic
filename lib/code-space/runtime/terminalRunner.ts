@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
@@ -73,6 +73,28 @@ export function stripAnsi(text: string): string {
 /** How long to wait for output after the shell exits before treating an open pipe as a background job. */
 const ORPHAN_PIPE_GRACE_MS = 500;
 
+/** A silent command whose processes use at least this share of one processor is working, not waiting for a visitor. */
+const WORKING_CPU_SHARE = 0.05;
+
+/** Processor time used so far by a command and everything it started, in seconds. Undefined when it cannot be read. */
+function groupCpuSeconds(pid: number | undefined): Promise<number | undefined> {
+  if (!pid || process.platform === 'win32') return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    execFile('ps', ['-axo', 'pgid=,time='], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve(undefined);
+      let total = 0;
+      for (const line of stdout.split('\n')) {
+        const [group, time] = line.trim().split(/\s+/);
+        if (Number(group) !== pid || !time) continue;
+        // [days-]hours:minutes:seconds, or minutes:seconds.hundredths on macOS.
+        const [clock, days] = time.split('-').reverse();
+        total += Number(days ?? 0) * 86_400 + clock!.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+      }
+      resolve(Number.isFinite(total) ? total : undefined);
+    });
+  });
+}
+
 export class TerminalRunner {
   async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; tempDir?: string } = {}): Promise<TerminalRunResult> {
     return this.runStreaming(command, root, undefined, signal, options);
@@ -100,7 +122,8 @@ export class TerminalRunner {
       /**
        * With detachOnTimeout: a command that has printed nothing for quietMs, once it has run afterMs, is handed over at once
        * rather than at the time limit. A dev server or a watcher prints its ready line and then stays silent; it need not
-       * hold the call for the whole limit. A command that keeps printing is left to finish or to reach the limit.
+       * hold the call for the whole limit. A command that keeps printing, or prints nothing yet but keeps the processor busy (tests
+       * piped through tail, a build), is left to finish or to reach the limit.
        */
       detachWhenQuiet?: { afterMs: number; quietMs: number };
     } = {},
@@ -220,11 +243,17 @@ export class TerminalRunner {
       }, timeoutMs);
       let quietTimer: NodeJS.Timeout | undefined;
       const quiet = options.detachOnTimeout && options.detachWhenQuiet ? options.detachWhenQuiet : undefined;
-      const checkQuiet = () => {
+      let cpuBefore: number | undefined;
+      const checkQuiet = async () => {
         if (settled || detached || !options.detachOnTimeout) return;
         const silentFor = Date.now() - lastOutputAt;
-        if (silentFor >= quiet!.quietMs) return handOver(options.detachOnTimeout);
-        quietTimer = setTimeout(checkQuiet, quiet!.quietMs - silentFor);
+        const cpu = await groupCpuSeconds(child.pid);
+        if (settled || detached) return;
+        const working = cpu !== undefined && (cpuBefore === undefined || Math.abs(cpu - cpuBefore) >= (quiet!.quietMs / 1000) * WORKING_CPU_SHARE);
+        // It also counts as work when the total falls: a process of the command has ended.
+        cpuBefore = cpu;
+        if (silentFor >= quiet!.quietMs && !working) return handOver(options.detachOnTimeout);
+        quietTimer = setTimeout(checkQuiet, silentFor >= quiet!.quietMs ? quiet!.quietMs : quiet!.quietMs - silentFor);
         quietTimer.unref?.();
       };
       if (quiet) {

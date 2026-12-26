@@ -253,17 +253,26 @@ describe('waiting out a provider outage', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  // A provider down for hours is a decision for the person: the wait is capped rather than repeated for the goal's whole time.
-  it('stops waiting on one outage after six hours of waiting, in the goal\'s own units', async () => {
+  it('keeps trying through an outage of days, and tells the person once', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
     const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
     const down = Object.assign(new Error('gateway down'), { status: 503 });
-    const run = vi.fn().mockRejectedValue(down);
+    let tries = 0;
+    const run = vi.fn(async () => {
+      if ((tries += 1) < 90) throw down;
+      return { completed: true, success: true, summary: 'done', stopReason: 'completed' as const };
+    });
+    const tellStuck = vi.fn(async () => undefined);
     const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
-    const input = { goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), waitUnitMs: 0 };
-    await expect(driveToGoal(input)).rejects.toThrow('gateway down');
-    expect(run.mock.calls.length).toBeGreaterThan(5);
-    expect(run.mock.calls.length).toBeLessThan(100);
+    await driveToGoal({ goal, loop: { run, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: true, reason: 'ok' }), independent: (async () => null) as never, tellStuck, waitUnitMs: 0.001 });
+    expect(run).toHaveBeenCalledTimes(90);
+    expect(tellStuck).toHaveBeenCalledTimes(1);
+    expect(tellStuck.mock.calls[0]).toEqual(['r', expect.stringMatching(/has not answered for 6 hours/)]);
+  });
+
+  it('waits when a free model has used its daily allowance', async () => {
+    const { isOutage } = await import('../goalJudge');
+    expect(isOutage(Object.assign(new Error('429 quota exceeded: free-models-per-day'), { status: 429 }))).toBe(true);
   });
 
   it('stops after a step when the person asked, without checking and going on', async () => {

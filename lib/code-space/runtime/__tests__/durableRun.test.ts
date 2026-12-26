@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { isOutage, isPermanentQuota } from '../goalJudge';
 import { TerminalRunner } from '../terminalRunner';
@@ -81,6 +81,18 @@ describe('a quiet foreground command moves to the background early', () => {
   }, 20_000);
 });
 
+it('leaves a command that prints nothing yet but is working, such as tests piped through tail', async () => {
+  const result = await new TerminalRunner().runStreaming(
+    { kind: 'shell', command: '/bin/sh', args: ['-c', `${process.execPath} -e "const end = Date.now() + 4000; while (Date.now() < end); console.log('12 passed')" | tail -5`], cwd: stateDir, reason: 'tests', timeoutMs: 60_000, maxTimeoutMs: 600_000 } as never,
+    stateDir,
+    undefined,
+    undefined,
+    { sandbox: false, detachOnTimeout: { maxTotalMs: 30_000, onDetach: () => undefined, onFinish: () => undefined }, detachWhenQuiet: { afterMs: 300, quietMs: 1_000 } },
+  );
+  expect(result.detached).toBeUndefined();
+  expect(result.output).toContain('12 passed');
+}, 20_000);
+
 describe('a job that is no longer kept', () => {
   it('is reported as gone, not as finished with output', async () => {
     expect(await waitForJob('job:never-started', 0, 10)).toBe('gone');
@@ -149,4 +161,26 @@ describe('a long thread', () => {
     expect(kept[0]!.role).toBe('assistant');
     expect(kept.every((message, index) => message.role !== 'tool' || kept[index - 1]?.toolCalls?.length)).toBe(true);
   });
+});
+
+it('still continues a conversation saved in the former folder, and forgets it there too', async () => {
+  const before = process.env.CODE_SPACE_SESSION_THREAD_DIR;
+  const cwd = process.cwd();
+  const { mkdir, mkdtemp, writeFile, access } = await import('node:fs/promises');
+  const old = await mkdtemp(`${stateDir}/former-`);
+  const { loadSessionThread, clearSessionThread } = await import('../sessionThreadStore');
+  try {
+    delete process.env.CODE_SPACE_SESSION_THREAD_DIR;
+    await mkdir(`${old}/.codoptic-cache/session-threads`, { recursive: true });
+    const file = `${old}/.codoptic-cache/session-threads/former.json`;
+    await writeFile(file, JSON.stringify({ sessionId: 'former', root: old, savedAt: Date.now(), messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }] }));
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(old);
+    expect((await loadSessionThread('former', old))?.messages).toHaveLength(2);
+    await clearSessionThread('former');
+    await expect(access(file)).rejects.toThrow();
+    spy.mockRestore();
+  } finally {
+    process.env.CODE_SPACE_SESSION_THREAD_DIR = before;
+    expect(process.cwd()).toBe(cwd);
+  }
 });

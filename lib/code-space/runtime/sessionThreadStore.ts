@@ -65,8 +65,19 @@ function threadDir(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_session-threads');
 }
 
-function threadPath(sessionId: string): string {
-  return path.join(threadDir(), `${sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120)}.json`);
+function threadPath(sessionId: string, dir = threadDir()): string {
+  return path.join(dir, `${sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120)}.json`);
+}
+
+/** Where conversations were kept until 26 Dec 2026. Still read, so one from before then can be continued. */
+const formerDir = () => path.join(/* turbopackIgnore: true */ process.cwd(), '.codoptic-cache', 'session-threads');
+
+async function readThread(sessionId: string): Promise<SessionThread> {
+  const text = await fs.readFile(threadPath(sessionId), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT' || process.env.CODE_SPACE_SESSION_THREAD_DIR) throw error;
+    return fs.readFile(threadPath(sessionId, formerDir()), 'utf8');
+  });
+  return JSON.parse(text) as SessionThread;
 }
 
 export async function saveSessionThread(thread: SessionThread): Promise<void> {
@@ -107,7 +118,7 @@ export async function saveSessionThread(thread: SessionThread): Promise<void> {
 export async function loadSessionThread(sessionId: string, root: string, userMessageCount?: number): Promise<SessionThread | null> {
   let thread: SessionThread;
   try {
-    thread = JSON.parse(await fs.readFile(threadPath(sessionId), 'utf8')) as SessionThread;
+    thread = await readThread(sessionId);
   } catch {
     return null;
   }
@@ -123,6 +134,7 @@ export async function loadSessionThread(sessionId: string, root: string, userMes
 
 export async function clearSessionThread(sessionId: string): Promise<void> {
   await fs.rm(threadPath(sessionId), { force: true });
+  if (!process.env.CODE_SPACE_SESSION_THREAD_DIR) await fs.rm(threadPath(sessionId, formerDir()), { force: true });
 }
 
 export interface ForkThreadResult {
@@ -144,7 +156,7 @@ export async function forkSessionThread(args: {
 }): Promise<ForkThreadResult> {
   let source: SessionThread;
   try {
-    source = JSON.parse(await fs.readFile(threadPath(args.sourceSessionId), 'utf8')) as SessionThread;
+    source = await readThread(args.sourceSessionId);
   } catch {
     return { carried: false, reason: 'The original conversation has no saved memory yet.' };
   }

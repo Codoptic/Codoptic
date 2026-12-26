@@ -109,8 +109,8 @@ function readVerdict(input: Record<string, unknown> | null, items: string[]): Go
   return { met: false, reason: named.length ? `${reason}\nNot shown yet:\n${named.map((item) => `- ${item}`).join('\n')}` : reason };
 }
 
-/** The same refusals retry.ts will not retry (PERMANENT_QUOTA_RE there). Kept here so the goal's wait can tell them apart. */
-const PERMANENT_QUOTA_RE = /\b(insufficient_quota|quota exceeded|exceeded your current quota|billing|payment required|credit balance)\b/i;
+/** Refusals only the person can clear. A plain "quota exceeded" is not one: a free model's daily allowance comes back by itself. */
+const PERMANENT_QUOTA_RE = /\b(insufficient_quota|billing|payment required|credit balance)\b/i;
 
 /** A refusal that waiting will not clear: the account is out of quota or has no credit. */
 export function isPermanentQuota(error: unknown): boolean {
@@ -122,7 +122,7 @@ export function isPermanentQuota(error: unknown): boolean {
 export function isOutage(error: unknown): boolean {
   const { status, timedOut, name } = (error ?? {}) as { status?: number; timedOut?: boolean; name?: string };
   if (name === 'AbortError') return false;
-  // A quota or billing refusal does not clear by waiting: it is a reason for the person to act, not an outage (goal waits).
+  // An account without credit does not clear by waiting: it is a reason for the person to act.
   if (isPermanentQuota(error)) return false;
   if (timedOut || status === 408 || status === 429 || (status !== undefined && status >= 500)) return true;
   // The SDK reports an unreachable provider as its own class, with no status.
