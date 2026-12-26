@@ -44,6 +44,9 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
       // Data events only. Live probes: healthy streams start in 2-8s; stalls send nothing at all.
       // With a backup route, one silent minute is enough: two stalls of 90 s cost one turn three minutes (re-bench direct-writer-1).
       streamIdleTimeoutMs: opts.exact ? 60_000 : 90_000,
+      // A long edit is one silent stretch, then everything at once. Cut off at 60 s it could never finish, however often it was asked again.
+      streamKeepaliveTimeoutMs: 300_000,
+      keepalivesCountOnceStarted: true,
       minOutputTokens: 2048,
       ...(opts.exact ? { hasBackupRoute: true } : { modelLadder: (model: string) => nimModelLadder(model) }),
       perKeyModelAccess: true,

@@ -10,10 +10,14 @@
  * after 112 s, with only keepalives before it), so a data-only timer killed every long write. With
  * `keepaliveTimeoutMs`, keepalives extend the wait for data up to that cap, as long as they keep arriving within
  * `idleTimeoutMs` of each other.
+ *
+ * NVIDIA buffers tool calls the same way (measured 26 Dec 2026: a 400-line file came in one piece after 82 s, with a
+ * keepalive every 15 s), but its first event comes at once when the model really starts. `keepalivesCountOnceStarted`
+ * gives the longer wait only after that event, so a request that never starts is still given up at the idle limit.
  */
 export async function* readSseData(
   body: ReadableStream<Uint8Array>,
-  opts: { idleTimeoutMs?: number; keepaliveTimeoutMs?: number; onIdle?: () => void } = {},
+  opts: { idleTimeoutMs?: number; keepaliveTimeoutMs?: number; keepalivesCountOnceStarted?: boolean; onIdle?: () => void } = {},
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -23,7 +27,8 @@ export async function* readSseData(
   const keepaliveMs = Math.max(opts.keepaliveTimeoutMs ?? 0, idleMs);
   let lastDataAt = Date.now();
   let lastHeartbeatAt = 0;
-  const deadline = () => (lastHeartbeatAt > lastDataAt ? Math.min(lastDataAt + keepaliveMs, lastHeartbeatAt + idleMs) : lastDataAt + idleMs);
+  let started = !opts.keepalivesCountOnceStarted;
+  const deadline = () => (started && lastHeartbeatAt > lastDataAt ? Math.min(lastDataAt + keepaliveMs, lastHeartbeatAt + idleMs) : lastDataAt + idleMs);
   try {
     for (;;) {
       const remaining = idleMs ? Math.max(1, deadline() - Date.now()) : 0;
@@ -50,6 +55,7 @@ export async function* readSseData(
         }
         if (line.startsWith('data:')) {
           lastDataAt = Date.now();
+          started = true;
           dataLines.push(line.slice(5).replace(/^ /, ''));
         }
       }

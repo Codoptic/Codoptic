@@ -244,7 +244,7 @@ describe('readSseData with a keepalive allowance (a gateway that buffers tool ca
       },
     });
   }
-  const readAll = async (body: ReadableStream<Uint8Array>, opts: { idleTimeoutMs: number; keepaliveTimeoutMs?: number }) => {
+  const readAll = async (body: ReadableStream<Uint8Array>, opts: { idleTimeoutMs: number; keepaliveTimeoutMs?: number; keepalivesCountOnceStarted?: boolean }) => {
     const out: string[] = [];
     for await (const data of readSseData(body, opts)) out.push(data);
     return out;
@@ -261,6 +261,20 @@ describe('readSseData with a keepalive allowance (a gateway that buffers tool ca
       message: expect.stringMatching(/keepalives only/),
     });
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('gives a started reply the longer wait, and one that never starts only the idle limit', async () => {
+    const encoder = new TextEncoder();
+    const first = (stream: ReadableStream<Uint8Array>) => new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(encoder.encode('data: {"role":1}\n\n'));
+        for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const opts = { idleTimeoutMs: 60, keepaliveTimeoutMs: 1_000, keepalivesCountOnceStarted: true };
+    await expect(readAll(first(keepalivesThen(250)), opts)).resolves.toEqual(['{"role":1}', '{"call":1}']);
+    await expect(readAll(keepalivesThen(250), opts)).rejects.toMatchObject({ timedOut: true });
   });
 
   it('gives up at the idle limit once keepalives stop too', async () => {

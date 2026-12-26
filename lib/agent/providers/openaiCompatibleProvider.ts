@@ -43,6 +43,8 @@ export interface CompatProviderOptions {
    * keepalives extend nothing). For a gateway that buffers tool calls until they are complete.
    */
   streamKeepaliveTimeoutMs?: number;
+  /** Its first event means the model has started; keepalives before that prove nothing. */
+  keepalivesCountOnceStarted?: boolean;
   /**
    * Longest silence from a model that may be thinking out of sight. After it the same model is asked again with thinking
    * off. Only for models with a thinking switch. Default: no such limit.
@@ -502,7 +504,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     let reasoningChars = 0;
     const toolParts = new Map<number, { id: string; name: string; argumentsText: string }>();
 
-    for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS, keepaliveTimeoutMs: this.options.streamKeepaliveTimeoutMs })) {
+    for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS, keepalivesCountOnceStarted: this.options.keepalivesCountOnceStarted, keepaliveTimeoutMs: this.options.streamKeepaliveTimeoutMs })) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       let chunk: StreamChunk;
       try {
