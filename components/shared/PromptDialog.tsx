@@ -62,6 +62,7 @@ export function PromptDialog({
   const [value, setValue] = useState(defaultValue);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const formId = useId();
+  const errorId = useId();
 
   useEffect(() => {
     if (open) {
@@ -153,10 +154,11 @@ export function PromptDialog({
               onChange={(event) => setValue(event.target.value)}
               placeholder={placeholder}
               aria-invalid={Boolean(validationError)}
+              aria-describedby={validationError ? errorId : undefined}
               className={`${field} ${validationError ? 'border-danger/70' : ''}`}
             />
           </Field>
-          <p role={validationError || confirmDiscard ? 'alert' : undefined} className={`min-h-5 text-[13px] leading-5 ${validationError || confirmDiscard ? 'text-danger' : 'text-ink-400'}`}>
+          <p id={errorId} role={validationError || confirmDiscard ? 'alert' : undefined} className={`min-h-5 text-[13px] leading-5 ${validationError || confirmDiscard ? 'text-danger' : 'text-ink-400'}`}>
             {confirmDiscard ? 'Discard what you typed?' : (validationError ?? helperText ?? '\u00A0')}
           </p>
         </form>

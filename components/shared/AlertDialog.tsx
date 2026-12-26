@@ -27,7 +27,8 @@ export function AlertDialog({ open, title, message, variant = 'info', confirmLab
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Enter') {
+      // A press that finishes an input-method composition is not a choice.
+      if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
         onClose();
       }

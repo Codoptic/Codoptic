@@ -40,6 +40,8 @@ export interface UiPreferences {
   repoSourceType?: 'local' | 'github';
   repoUrl?: string;
   repoIgnoredFolders?: string[];
+  /** The last scan of the repository, kept with the settings it was run with, so a visit back shows it. */
+  repoScan?: { key: string; resolved: string; fileCount: number };
   dslText?: string;
   instructionMarkdown?: string;
   quickMode?: boolean;
@@ -125,6 +127,10 @@ function sanitizePreferences(value: unknown): UiPreferences {
   if (typeof value.repoUrl === 'string') preferences.repoUrl = value.repoUrl;
   if (Array.isArray(value.repoIgnoredFolders)) {
     preferences.repoIgnoredFolders = value.repoIgnoredFolders.filter((item): item is string => typeof item === 'string');
+  }
+  const scan = value.repoScan as Record<string, unknown> | undefined;
+  if (scan && typeof scan.key === 'string' && typeof scan.resolved === 'string' && typeof scan.fileCount === 'number') {
+    preferences.repoScan = { key: scan.key, resolved: scan.resolved, fileCount: scan.fileCount };
   }
   if (typeof value.quickMode === 'boolean') preferences.quickMode = value.quickMode;
   if (typeof value.maxMode === 'boolean') preferences.maxMode = value.maxMode;

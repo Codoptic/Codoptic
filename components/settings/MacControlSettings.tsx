@@ -70,7 +70,7 @@ export function MacControlSettings() {
                   {view[item.what] ? (
                     <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><Check size={16} aria-hidden />Allowed</span>
                   ) : (
-                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} onClick={() => setSettingUp(item.what)}>Set up</Button>
+                    <Button icon={ShieldCheck} tone="go" filled={item.needed} disabled={busy} aria-label={`Set up ${item.name}`} onClick={() => setSettingUp(item.what)}>Set up</Button>
                   )}
                 </li>
               ))}

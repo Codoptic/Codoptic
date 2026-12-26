@@ -17,7 +17,7 @@ import {
   type ProviderStatus,
 } from './providerCatalog';
 
-const INPUT = 'w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-sm text-ink-100';
+const INPUT = 'w-full min-w-0 rounded-md border border-ink-700 bg-ink-900 px-2.5 py-2 text-sm text-ink-100';
 const LABEL = 'mb-1 block text-[13px] text-ink-300';
 const HELP = 'mt-1 text-[13px] leading-5 text-ink-400';
 

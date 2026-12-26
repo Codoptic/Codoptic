@@ -268,7 +268,9 @@ export function AlertSettingsPage() {
                   <li key={`${item.at}:${item.what}`} className="flex gap-3 py-2.5 text-[13px] leading-5">
                     <Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${item.ok ? 'text-accent-cool' : 'text-danger'}`} />
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-ink-100">{item.what}</p>
+                      <p className="break-words text-ink-100">
+                        {item.what} <span className={item.ok ? 'text-accent-cool' : 'text-danger'}>{item.ok ? 'Accepted' : 'Not sent'}</span>
+                      </p>
                       <p className="break-words text-ink-400">
                         {item.by === 'email' ? 'Email' : 'ntfy'}, {new Date(item.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
                         {item.answer && `. ${item.answer}`}
