@@ -5,6 +5,7 @@ import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { briefText, prepareBrief } from '../brief';
 import { lookUpReference, readable } from '../reference';
+import { agreePoints } from '../tester';
 
 vi.mock('@/lib/agent/providers', async (importOriginal) => ({ ...(await importOriginal<object>()), chatTurnWithTools: vi.fn() }));
 const mocked = vi.mocked(chatTurnWithTools);
@@ -43,6 +44,14 @@ describe('looking up what the work depends on', () => {
 
   it('drops pictures and menus, and keeps the words of links', () => {
     expect(readable('![x](u)\n* [Home](h)\n*   [<chord>](c) (Optional)\n*   [<pitch>](p)\nSee [the note](n).')).toBe('*   <chord> (Optional)\n*   <pitch>\nSee the note.');
+  });
+});
+
+describe('the list the result is checked against', () => {
+  const row = (requirement: string) => ({ requirement, example: 'x', expected: 'y' });
+  it('is read again for demands it left out', async () => {
+    mocked.mockResolvedValueOnce(call('points_to_check', { points: [row('Titles are escaped.')] })).mockResolvedValueOnce(call('points_to_check', { points: [row('Guitar has two staves.')] }));
+    expect((await agreePoints({ session, root, request: 'x', projectFiles: [] })).map((point) => [point.id, point.requirement])).toEqual([['P1', 'Titles are escaped.'], ['P2', 'Guitar has two staves.']]);
   });
 });
 

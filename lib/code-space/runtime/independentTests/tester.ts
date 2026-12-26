@@ -106,6 +106,9 @@ From the request, list every separate thing that must be true of the result and 
 - Return an empty list when the request changes nothing that can be seen this way.
 Call points_to_check once, most important first, at most ${MAX_POINTS}.`;
 
+const LEFT_OUT_SYSTEM = `Someone listed what a request demands. Read the request one sentence at a time, its introduction too, and find each demand the list leaves out or states only in part.
+Return only those, each with one worked example, the way points_to_check asks. Return an empty list when nothing is left out. Do not repeat or reword what is there, and add nothing the request does not ask for.`;
+
 const PROBE_SYSTEM = `You write a short probe for software you have not seen: one test file that builds one input, calls the code and shows the result. Reply with the file and nothing else: no explanation, no code fence.
 - Give the call to show as a function: show(() => theCall(input)). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
 - Write no assertions and no judgement of your own.
@@ -263,7 +266,11 @@ const nothing = (status: IndependentResult['status'], note: string, points: Poin
 export async function agreePoints(input: Ask & { root: string; request: string; projectFiles: string[]; reference?: string }): Promise<Point[]> {
   const interfaces = await interfacesFor({ root: input.root, changed: [], projectFiles: input.projectFiles, request: input.request });
   const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
-  return (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsIn, true)) ?? [];
+  const points = (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsIn, true)) ?? [];
+  if (!points.length) return [];
+  // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
+  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsIn);
+  return [...points, ...(left ?? [])].slice(0, MAX_POINTS).map((point, index) => ({ ...point, id: `P${index + 1}` }));
 }
 
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
