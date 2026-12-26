@@ -1,5 +1,6 @@
 'use client';
 
+import { NoAnswer } from './NoAnswer';
 import { useCallback, useEffect, useState } from 'react';
 import { Check, ShieldCheck } from 'lucide-react';
 import { Button, Switch } from '@/components/ui';
@@ -14,11 +15,13 @@ const PERMISSIONS = [
 export function MacControlSettings() {
   const [view, setView] = useState<MacControlView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settingUp, setSettingUp] = useState<'all' | 'accessibility' | 'screen' | null>(null);
   const load = useCallback(async () => {
     const response = await fetch('/api/mac-control').catch(() => null);
     if (response?.ok) setView((await response.json()) as MacControlView);
+    setUnreachable(!response?.ok);
   }, []);
   useEffect(() => void load(), [load]);
   // The person answers in System Settings, so the page looks again while something is missing.
@@ -39,6 +42,7 @@ export function MacControlSettings() {
     setBusy(false);
   };
 
+  if (!view && unreachable) return <NoAnswer onRetry={() => void load()} />;
   if (!view) return <p className="text-sm text-ink-400">Checking…</p>;
   if (!view.supported) return <p className="text-sm text-ink-300">This works on a Mac only.</p>;
   return (

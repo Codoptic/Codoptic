@@ -1,5 +1,6 @@
 'use client';
 
+import { fixRefusal, fixTarget } from '@/lib/state/fixResult';
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -61,6 +62,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
 
   const onAiFix = async () => {
     if (!dsl.trim() || fixing) return;
+    const asked = fixTarget();
 
     // flushSync forces React to paint the loading state before any async work.
     // Without this, React 18 automatic batching merges setFixing(true) and
@@ -111,6 +113,12 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
       }
       if (!resultDsl) {
         flushSync(() => setFixError('AI did not return a fixed diagram.'));
+        return;
+      }
+
+      const refusal = fixRefusal(asked);
+      if (refusal) {
+        flushSync(() => setFixError(refusal));
         return;
       }
 

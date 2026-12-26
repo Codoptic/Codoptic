@@ -18,6 +18,7 @@ import {
   readStoredProjects,
   removeStoredProject,
   writeStoredProjects,
+  writeStoredProjectsSoon,
   applyProjectDsl,
   getMultiLayerDsl,
   renameStoredProject,
@@ -446,7 +447,7 @@ export const useDiagramStore = create<State>()(
               multiLayer = updatedProject.multiLayer ?? null;
               return updatedProject;
             });
-            if (didUpdateProject) writeStoredProjects(generatedProjects);
+            if (didUpdateProject) writeStoredProjectsSoon(generatedProjects);
             return {
               dslText: text,
               generatedProjects,
@@ -496,7 +497,10 @@ export const useDiagramStore = create<State>()(
             localTemperature: provider.localTemperature,
             localThinking: provider.localThinking,
           });
-          return { provider };
+          // A check is about one key, address and model. After any of them changes it says nothing.
+          const same = (['model', 'customModel', 'apiKey', 'endpoint', 'localBaseUrl', 'localModelName'] as const).every((field) => provider[field] === state.provider[field]);
+          if (same || provider.provider !== state.provider.provider) return { provider };
+          return { provider, providerChecks: { ...state.providerChecks, [provider.provider]: undefined } };
         }),
       setProviderCheck: (id, check) =>
         set((state) => ({ providerChecks: { ...state.providerChecks, [id]: check } })),
@@ -692,9 +696,12 @@ export const useDiagramStore = create<State>()(
         loadDraft(project.id).then((draft) => {
           if (!draft) return;
           // Guard: only apply if the user hasn't already switched to a different project.
-          if (_getState?.()?.activeProjectId === project.id) {
-            get().applyDraft(draft);
-          }
+          const now = get();
+          if (now.activeProjectId !== project.id) return;
+          // Only the positions: the project's own text is the newer. Asked by date, an edit in another project made this
+          // one's saved positions look old, and they were dropped.
+          const untouched = now.dslText === project.dsl && !Object.values(now.overrides).some((moved) => Object.keys(moved).length > 0);
+          if (untouched && draft.dslText === project.dsl) set({ overrides: draft.overrides });
         }).catch(() => { /* ignore — draft restoration is best-effort */ });
       },
       removeGeneratedProject: (id) => {

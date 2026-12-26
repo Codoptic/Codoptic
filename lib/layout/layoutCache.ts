@@ -3,7 +3,7 @@
  *
  * Keyed by a djb2 hash of the diagram's structural data (nodes, groups, edges,
  * roots) and the layout options. Avoids rerunning the full ELK layout when the
- * DSL hasn't structurally changed (e.g. label-only edits, theme switches).
+ * DSL hasn't changed in a way that moves anything (e.g. colours, theme switches).
  *
  * Capacity: MAX_ENTRIES results, evicted in insertion order (oldest first).
  */
@@ -13,7 +13,7 @@ import type { LayoutOptions, LayoutResult } from './elk';
 const MAX_ENTRIES = 20;
 // Bump when cacheable routing behavior changes so refreshes do not replay
 // stale edge geometry from a previous routing strategy.
-const ROUTING_CACHE_VERSION = 2;
+const ROUTING_CACHE_VERSION = 3;
 
 // The cache — plain Map used as an LRU (Map insertion order is stable in V8).
 const cache = new Map<string, LayoutResult>();
@@ -37,31 +37,14 @@ function djb2(s: string): number {
 export function diagramHash(diagram: Diagram, opts: LayoutOptions): string {
   const structural = {
     routingCacheVersion: ROUTING_CACHE_VERSION,
-    nodes: diagram.nodes.map((n) => ({
-      id: n.id,
-      parentId: n.parentId,
-      width: n.width,
-      height: n.height,
-    })),
-    groups: diagram.groups.map((g) => ({
-      id: g.id,
-      parentId: g.parentId,
-      direction: g.direction,
-      padding: g.padding,
-      children: g.children,
-    })),
-    edges: diagram.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      kind: e.kind,
-    })),
+    // Everything a box's size or an edge's label space comes from. With ids alone, a renamed box kept its old width.
+    nodes: diagram.nodes.map((n) => [n.id, n.parentId, n.width, n.height, n.name, n.label, n.icon, n.shape, n.fields, n.methods]),
+    groups: diagram.groups.map((g) => [g.id, g.parentId, g.direction, g.padding, g.children, g.name, g.label, g.icon, g.collapsed]),
+    edges: diagram.edges.map((e) => [e.id, e.source, e.target, e.kind, e.label, e.relation]),
     roots: diagram.roots,
     // A sequence diagram draws messages and their words in the order written, so the same nodes and edges lay out
     // differently: without this a cached flow layout was replayed for it.
     sequence: diagram.sequence,
-    // What the participants' boxes say is part of a sequence layout.
-    labels: diagram.sequence ? [...diagram.nodes, ...diagram.edges].map((x) => x.label) : undefined,
   };
   return String(djb2(JSON.stringify(structural) + '|' + JSON.stringify(opts)));
 }

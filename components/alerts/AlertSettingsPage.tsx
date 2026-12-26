@@ -40,6 +40,9 @@ function Say({ result }: { result: Result | null }) {
 
 const newTopic = () => `codoptic-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 
+/** Changes not saved yet, kept while the person looks at another section. In this page's memory only. */
+let unsaved: { draft: AlertSettings; password: string; token: string; ownServer: boolean } | null = null;
+
 /** Settings: how a run reaches the person, one section for each way. Nothing is sent until the choices are saved. */
 export function AlertSettingsPage() {
   const [view, setView] = useState<View | null>(null);
@@ -58,8 +61,13 @@ export function AlertSettingsPage() {
       if (read.ok) {
         const next = read.value as View;
         setView(next);
-        setDraft(next.settings);
-        setOwnServer(next.settings.email.server.host !== '');
+        setDraft(unsaved?.draft ?? next.settings);
+        setOwnServer(unsaved?.ownServer ?? next.settings.email.server.host !== '');
+        if (unsaved) {
+          setPassword(unsaved.password);
+          setToken(unsaved.token);
+          setResult({ ok: true, text: 'Your changes from before are still here, not saved yet.' });
+        }
       } else setResult({ ok: false, text: read.error });
     });
     return () => {
@@ -67,11 +75,15 @@ export function AlertSettingsPage() {
     };
   }, []);
 
+  const changed = Boolean(view && draft) && (password !== '' || token !== '' || JSON.stringify(draft) !== JSON.stringify(view!.settings));
+  useEffect(() => {
+    if (view && draft) unsaved = changed ? { draft, password, token, ownServer } : null;
+  }, [view, draft, password, token, ownServer, changed]);
+
   if (!view || !draft) {
     return <div className="p-6 text-[13px] text-ink-100">{result ? <Say result={result} /> : 'Loading…'}</div>;
   }
 
-  const changed = password !== '' || token !== '' || JSON.stringify(draft) !== JSON.stringify(view.settings);
   const edit = <K extends Channel>(channel: K, change: Partial<AlertSettings[K]>) => setDraft({ ...draft, [channel]: { ...draft[channel], ...change } });
   const editServer = (change: Partial<AlertSettings['email']['server']>) => edit('email', { server: { ...draft.email.server, ...change } });
 

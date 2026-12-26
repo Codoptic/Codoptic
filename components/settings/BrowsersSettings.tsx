@@ -1,5 +1,6 @@
 'use client';
 
+import { NoAnswer } from './NoAnswer';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Download, ExternalLink, FlaskConical, FolderOpen, MoreHorizontal, Plug, Star, Unplug } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
@@ -24,11 +25,13 @@ export function BrowsersSettings() {
   const [guide, setGuide] = useState<Chromium | null>(null);
   const [askSafari, setAskSafari] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [unreachable, setUnreachable] = useState(false);
   const [said, setSaid] = useState<{ id: BrowserId; text: string; bad: boolean } | null>(null);
 
   const load = useCallback(async () => {
     const response = await fetch('/api/browsers').catch(() => null);
     if (response?.ok) setView((await response.json()) as BrowsersView);
+    setUnreachable(!response?.ok);
   }, []);
   useEffect(() => void load(), [load]);
   // The browser connects by itself once the extension is in, so the open guide watches for it.
@@ -53,6 +56,7 @@ export function BrowsersSettings() {
     return true;
   };
 
+  if (!view && unreachable) return <NoAnswer onRetry={() => void load()} />;
   if (!view) return <p className="text-sm text-ink-400">Looking for browsers…</p>;
   if (!view.supported) return <p className="text-sm text-ink-300">Browser control works on a Mac for now.</p>;
   return (

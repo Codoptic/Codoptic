@@ -1,5 +1,6 @@
 'use client';
 
+import { fixRefusal, fixTarget } from '@/lib/state/fixResult';
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, MessageCircleQuestion, Plus, Wrench } from 'lucide-react';
@@ -226,6 +227,7 @@ export function FixPanel({ onFixApplied }: Props) {
           })
         : [];
 
+    const asked = fixTarget();
     let sawResult = false;
     let sawFailure = false;
     const ac = new AbortController();
@@ -270,6 +272,13 @@ export function FixPanel({ onFixApplied }: Props) {
           setTerminalState({ status: 'failed', message: ev.message });
           pushLog({ stage: ev.stage, level: 'error', message: ev.message });
         } else if (ev.type === 'result') {
+          const refusal = fixRefusal(asked);
+          if (refusal) {
+            sawFailure = true;
+            setTerminalState({ status: 'failed', message: refusal });
+            setStep(withAnswers ? 'questions' : 'prompt');
+            return;
+          }
           sawResult = true;
           setDsl(ev.dsl);
           setStep('complete');

@@ -158,7 +158,39 @@ export function readStoredProjects(): StoredProject[] {
   return stored;
 }
 
+let pendingWrite: ReturnType<typeof setTimeout> | null = null;
+
+/** Writes what is only in memory so far. */
+export function flushStoredProjects(): void {
+  if (pendingWrite && memoryProjects) writeStoredProjects(memoryProjects);
+}
+
+/**
+ * For typing: memory at once, the disk after a pause. Every letter used to write every project in full, twice. Leaving or
+ * hiding the page writes at once, so nothing typed is lost.
+ */
+export function writeStoredProjectsSoon(projects: StoredProject[]): void {
+  memoryProjects = projects;
+  memoryUpdatedAt = Date.now();
+  if (typeof window === 'undefined') return;
+  if (pendingWrite) clearTimeout(pendingWrite);
+  else {
+    window.addEventListener('pagehide', flushStoredProjects);
+    document.addEventListener('visibilitychange', flushStoredProjects);
+  }
+  pendingWrite = setTimeout(flushStoredProjects, 400);
+}
+
+function writtenNow(): void {
+  if (!pendingWrite) return;
+  clearTimeout(pendingWrite);
+  pendingWrite = null;
+  window.removeEventListener('pagehide', flushStoredProjects);
+  document.removeEventListener('visibilitychange', flushStoredProjects);
+}
+
 export function writeStoredProjects(projects: StoredProject[]): void {
+  writtenNow();
   const updatedAt = Date.now();
   memoryProjects = projects;
   memoryUpdatedAt = updatedAt;
@@ -167,6 +199,7 @@ export function writeStoredProjects(projects: StoredProject[]): void {
 }
 
 export async function writeStoredProjectsDurable(projects: StoredProject[]): Promise<void> {
+  writtenNow();
   const updatedAt = Date.now();
   memoryProjects = projects;
   memoryUpdatedAt = updatedAt;
