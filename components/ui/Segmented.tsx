@@ -32,8 +32,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, a
             className={`ui-target flex min-h-8 shrink-0 items-center ${as === 'radio' ? 'flex-auto' : ''} justify-center gap-1.5 whitespace-nowrap rounded-md px-3 max-[359px]:px-2 text-[13px] font-medium transition-colors duration-150 ${on ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
           >
             {option.icon && <option.icon size={16} strokeWidth={1.9} aria-hidden className={on ? 'text-accent' : ''} />}
-            {/* On a phone, or in a narrow panel, the tabs that are not open show their icon, so all of them fit. */}
-            <span className={as === 'tabs' && option.icon && !on ? 'ui-fit-word max-sm:sr-only' : ''}>{option.label}</span>
+            <span>{option.label}</span>
             {option.count !== undefined && option.count > 0 && <span className="rounded-full bg-accent/20 px-1.5 text-[13px] leading-[18px] tabular-nums text-accent">{option.count}</span>}
           </button>
         );

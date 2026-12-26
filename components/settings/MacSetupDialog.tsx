@@ -99,7 +99,7 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
             <li key={item.what} aria-current={now ? 'step' : undefined} className="flex gap-3">
               <Icon size={18} aria-hidden className={`mt-0.5 shrink-0 ${done ? 'text-accent-cool' : now ? 'animate-spin text-accent motion-reduce:animate-none' : 'text-ink-500'}`} />
               <div className="min-w-0 flex-1">
-                <p className="font-medium text-ink-100">{item.name}{done && <span className="sr-only">, done</span>}</p>
+                <p className="font-medium text-ink-100">{item.name}{done && <span className="ml-2 text-[13px] font-normal text-accent-cool">Done</span>}</p>
                 <p className="text-[13px] leading-5 text-ink-400">{item.why}</p>
                 {now && (
                   <div className="mt-2 grid gap-2">

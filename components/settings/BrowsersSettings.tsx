@@ -34,12 +34,13 @@ export function BrowsersSettings() {
     setUnreachable(!response?.ok);
   }, []);
   useEffect(() => void load(), [load]);
-  // The browser connects by itself once the extension is in, so the open guide watches for it.
+  // The browser connects by itself once the extension is in, so an open guide watches until it has connected.
+  const guideConnected = view?.browsers.some((b) => b.id === guide && b.connected) ?? false;
   useEffect(() => {
-    if (!guide) return;
+    if (!guide || guideConnected) return;
     const timer = setInterval(() => { if (!document.hidden) void load(); }, 2_000);
     return () => clearInterval(timer);
-  }, [guide, load]);
+  }, [guide, guideConnected, load]);
 
   const send = async (id: BrowserId, body: Record<string, unknown>): Promise<boolean> => {
     setBusy(`${id}:${String(body.do)}`);
@@ -130,8 +131,16 @@ export function BrowsersSettings() {
 }
 
 function Guide({ browser, view, done, onOpen, onFolder, onClose }: { browser: BrowserStatus; view: BrowsersView; done: boolean; onOpen: () => void; onFolder: () => void; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const page = PAGE[browser.id as Chromium];
+  const copy = () => {
+    const write = navigator.clipboard?.writeText(view.extensionFolder);
+    if (!write) return setCopied('no');
+    write.then(() => {
+      setCopied('yes');
+      window.setTimeout(() => setCopied(null), 2_000);
+    }, () => setCopied('no'));
+  };
   if (done)
     return (
       <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent-cool/10 p-4 text-sm text-ink-100">
@@ -152,8 +161,9 @@ function Guide({ browser, view, done, onOpen, onFolder, onClose }: { browser: Br
           <p>Or press <strong>Load unpacked</strong>, then Shift+Command+G, and paste the path. The folder is hidden, so you won&apos;t see it by browsing.</p>
           <div className="flex items-center gap-1 rounded-md bg-ink-950 pl-3">
             <code className="min-w-0 flex-1 truncate text-[13px] text-ink-200" title={view.extensionFolder}>{view.extensionFolder}</code>
-            <IconButton icon={copied ? Check : Copy} tone={copied ? 'good' : 'plain'} label={copied ? 'Copied' : 'Copy the folder path'} onClick={() => void navigator.clipboard.writeText(view.extensionFolder).then(() => setCopied(true))} />
+            <IconButton icon={copied === 'yes' ? Check : Copy} tone={copied === 'yes' ? 'good' : 'plain'} label={copied === 'yes' ? 'Copied' : 'Copy the folder path'} onClick={copy} />
           </div>
+          {copied === 'no' && <p role="alert" className="text-[13px] text-danger">Could not copy. Select the path and copy it.</p>}
           <p className="text-ink-400">Using another copy? <a href="/api/browsers/extension" download className="inline-flex items-center gap-1 text-accent underline underline-offset-2"><Download size={14} aria-hidden />Download it as a zip</a>. The folder above updates itself; a download does not.</p>
         </Step>
         <Step n={3} title="Wait for the green dot" picture="popup" alt="The Codoptic button's menu in the toolbar, saying it is connected">

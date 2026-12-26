@@ -2,7 +2,7 @@
 
 import { shortcutText } from '@/lib/util/shortcut';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { placeBeside, type Place, type Side } from './floating';
 
@@ -17,7 +17,6 @@ export function Tooltip({ text, shortcut, side = 'top', children, className = ''
   const anchor = useRef<HTMLSpanElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const timer = useRef<number | undefined>(undefined);
-  const id = useId();
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);
 
@@ -67,7 +66,6 @@ export function Tooltip({ text, shortcut, side = 'top', children, className = ''
         createPortal(
           <span
             ref={bubble}
-            id={id}
             role="tooltip"
             style={{ left: place?.left ?? 0, top: place?.top ?? 0, visibility: place ? 'visible' : 'hidden' }}
             className="pointer-events-none fixed z-[90] flex max-w-[min(280px,calc(100vw-16px))] items-center gap-2 rounded-md border border-ink-700 bg-ink-800 px-2 py-1 text-[13px] leading-[18px] text-ink-100 shadow-lg"
