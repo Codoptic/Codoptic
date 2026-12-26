@@ -1,3 +1,5 @@
+import { promises as fs } from 'node:fs';
+import nodePath from 'node:path';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import type { TerminalCommand } from './terminalPolicy';
 import type { CodeAgentContext } from './toolExecutor';
@@ -16,6 +18,9 @@ export interface DiffCoherenceReport {
   findings: CoherenceFinding[];
   diff: string;
 }
+
+/** The edit is in the file. Git says "unchanged" of an edit that was lost, and also of one the agent has committed (26 Dec 2026). */
+const holds = (root: string, file: string, content: string): Promise<boolean> => fs.readFile(nodePath.resolve(root, file), 'utf8').then((text) => text === content, () => false);
 
 /**
  * The validation/testing agent. Runs AFTER edits are applied and BEFORE the final verdict:
@@ -44,8 +49,8 @@ export class IntegrationVerifier {
       if (entry.deleted) continue;
       if (path.startsWith('.agent/tests/')) continue;
       const actuallyChanged = entry.afterContent !== entry.beforeContent || !entry.existedBefore;
-      if (changed && actuallyChanged && !changed.has(path) && !(await this.isGitIgnored(ctx, path))) {
-        findings.push({ path, kind: 'missing_in_diff', message: `Edited file ${path} is not reported as changed by git — the change may be partial or out of sync with disk.` });
+      if (changed && actuallyChanged && !changed.has(path) && !(await holds(ctx.root, path, entry.afterContent)) && !(await this.isGitIgnored(ctx, path))) {
+        findings.push({ path, kind: 'missing_in_diff', message: `Edited file ${path} is not changed on disk: the file there does not hold the edit.` });
       }
       for (const diagnostic of validateSyntaxLightweight(path, entry.afterContent)) {
         findings.push({ path, kind: 'syntax', message: diagnostic.message });

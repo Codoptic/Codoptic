@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -118,6 +121,15 @@ describe('IntegrationVerifier missing_in_diff (audit L12)', () => {
     const ctx = { ...makeContext(new Map([['src/a.ts', edited()]])), terminal: gitTerminal(['src/other.ts']) };
     const report = await new IntegrationVerifier().reviewDiffCoherence(ctx);
     expect(report.findings.map((finding) => finding.kind)).toContain('missing_in_diff');
+  });
+
+  it('is quiet when the agent committed its edit', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'committed-'));
+    writeFileSync(join(root, 'a.ts'), 'b');
+    const ctx = { ...makeContext(new Map([['a.ts', edited()]])), root, terminal: gitTerminal([]) };
+    expect((await new IntegrationVerifier().reviewDiffCoherence(ctx)).findings).toEqual([]);
+    writeFileSync(join(root, 'a.ts'), 'something else');
+    expect((await new IntegrationVerifier().reviewDiffCoherence(ctx)).findings).toHaveLength(1);
   });
 
   it('is quiet when git lists the file, when the edit was reverted, or when the file is git-ignored', async () => {

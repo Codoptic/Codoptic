@@ -98,7 +98,7 @@ describe('a test run behind a pipe', () => {
   it('is not a passed check when its output reports a failure, and the result says why the exit code reads 0', async () => {
     const { ctx, loop } = await runPiped("it('fails', () => assert.equal(1, 2));");
     expect(ctx.passedChecks ?? []).toEqual([]);
-    expect(toolText(loop)).toMatch(/exited 0, but its output reports failing tests/);
+    expect(toolText(loop)).toMatch(/FAILED: stage 1 of the pipe exited 1/);
     expect(toolText(loop)).toMatch(/pipe/i);
   });
 

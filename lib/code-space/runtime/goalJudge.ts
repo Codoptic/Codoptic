@@ -132,12 +132,10 @@ export async function judgeGoal(
   // The main model reads long evidence better, so it judges first; the fast one is the backup when it cannot answer.
   const models = Array.from(new Set([session.model, fast]));
   let outage: unknown;
-  let answered = false;
   const ask = async <T>(system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown> | null) => T | null): Promise<T | null> => {
     for (const model of models) {
       try {
         const turn = await chatTurnWithTools({ ...session, model }, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 6_000 });
-        answered = true;
         const value = read(readInput(turn, tool.name));
         if (value !== null) return value;
       } catch (error) {
@@ -165,6 +163,7 @@ export async function judgeGoal(
   ].filter(Boolean).join('\n\n');
   const verdict = await ask(INSTRUCTIONS, content, VERDICT_TOOL, (value) => readVerdict(value, items));
   if (verdict) return derived ? { ...verdict, checklist: derived } : verdict;
-  if (outage && !answered) throw outage;
+  // One model down and the other unusable is still an outage: the one that is down may well judge it later.
+  if (outage) throw outage;
   return null;
 }

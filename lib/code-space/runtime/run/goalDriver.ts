@@ -23,6 +23,8 @@ async function settle(sessionId: string, status: GoalStatus, note: string | unde
 
 /** Waits between tries while the provider cannot answer, in minutes; the last one repeats until the goal's time is up. */
 const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15];
+/** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
+const UNUSABLE_WAITS_MIN = [1, 5, 15, 30];
 
 /**
  * Runs the loop, and waits out a provider that cannot answer (rate limits on every key, a gateway that is down): the
@@ -103,6 +105,13 @@ export async function driveToGoal(input: {
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
       const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist }, signal);
       verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs);
+      for (const minutes of UNUSABLE_WAITS_MIN) {
+        if (verdict || signal?.aborted) break;
+        const waitMs = minutes * (input.waitUnitMs ?? 60_000);
+        await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `The goal could not be checked yet. Trying again in ${minutes} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
+        await abortableSleep(waitMs, signal ?? new AbortController().signal).catch(() => undefined);
+        if (!signal?.aborted) verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs);
+      }
     } catch (error) {
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
       throw error;

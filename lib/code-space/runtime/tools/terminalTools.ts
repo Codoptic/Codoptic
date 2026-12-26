@@ -420,11 +420,14 @@ export async function runCommand(
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact, `${result.command}: ${result.status}`);
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
+  const hidden = result.status === 'passed' && stages ? hiddenFailure(line, stages) : null;
   const exit =
     result.status === 'skipped'
       ? 'Not run'
       : result.timedOut
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
+        : hidden
+          ? `FAILED: stage ${hidden.stage} of the pipe exited ${hidden.code}. The pipe itself ended with 0, which hides it (all stages: ${stages!.join(', ')})`
         : `Exit code ${result.exitCode ?? 'unknown'}${stages && stages.length > 1 && stages.slice(0, -1).some((code) => code !== 0 && code !== SIGPIPE_STATUS) ? ` (the pipe's stages exited ${stages.join(', ')}: an earlier command failed, and the pipe hid it)` : ''}`;
   const denied = sandboxEnabled() && !escalate && sandboxDeniedOutput(result.status, result.output);
   const sandboxNote = denied
@@ -434,14 +437,29 @@ export async function runCommand(
   return {
     content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${cwdNote}${sandboxNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
-    isError: result.status !== 'passed',
+    isError: result.status !== 'passed' || hidden !== null,
     recoverable:
+      hidden !== null ||
       result.status === 'skipped' ||
       (result.status === 'failed' && isValidationLikeCommand(result.command, result.output)),
     command: result.command,
-    exitCode: result.timedOut || result.status === 'skipped' ? null : (result.exitCode ?? null),
+    exitCode: result.timedOut || result.status === 'skipped' ? null : (hidden?.code ?? result.exitCode ?? null),
     artifactId: artifact.artifactId,
   };
+}
+
+/** Commands whose exit code 1 is an answer ("no match", "they differ"), not a failure. */
+const ANSWERS_WITH_ONE = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'diff', 'cmp', 'test', '[']);
+
+/**
+ * A stage before the last that failed while the pipe ended with 0: `npm run build | tail` after a failed build. As text beside
+ * "Exit code 0" it was read as a pass, and cost a run eight turns (26 Dec 2026).
+ */
+export function hiddenFailure(line: string, stages: number[]): { stage: number; code: number } | null {
+  // The codes belong to the last pipeline of the line; when its stages cannot be told apart, nothing is excused.
+  const parts = line.split(/\|\|?|&&|;|\n/).slice(-stages.length).map((part) => part.trim().split(/\s+/)[0] ?? '');
+  const index = stages.slice(0, -1).findIndex((code, at) => code !== 0 && code !== SIGPIPE_STATUS && !(code === 1 && ANSWERS_WITH_ONE.has(parts[at] ?? '')));
+  return index < 0 ? null : { stage: index + 1, code: stages[index]! };
 }
 
 /** Records a background job's end: its result, a note for the next turn, and its control released. */

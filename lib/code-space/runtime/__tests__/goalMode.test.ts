@@ -105,12 +105,6 @@ describe('a run with a goal', () => {
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'stalled', checkCount: 3 });
   }, 20_000);
 
-  it('does not take an unusable check as met', async () => {
-    script([done()], [turn({ text: 'Looks good to me!', stopReason: 'end_turn' }), turn({ text: '{"met": "yes"}', stopReason: 'end_turn' })]);
-    await new AgentRuntime().run(request('/goal x'), () => undefined);
-    expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', checkCount: 0 });
-  }, 20_000);
-
   it('is picked up again by the next message after an error ended its run (goal-long2)', async () => {
     mocked.mockRejectedValue(Object.assign(new Error('400 messages: Too big'), { status: 400 }));
     await new AgentRuntime().run(request('build it', { goal: { condition: 'a.txt exists' } }), () => undefined).catch(() => undefined);
@@ -223,6 +217,24 @@ describe('waiting out a provider outage', () => {
     const input = { goal, loop: { run: async () => ok, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 2 };
     expect(await driveToGoal(input)).toBe(ok);
     expect(ctx.emitRuntime).toHaveBeenCalledWith('turn.retried', expect.objectContaining({ attempt: 1 }));
+  });
+
+  // 26 Dec 2026: a goal stopped after two hours because one check came back unusable.
+  it('asks again when a check is unusable, and never takes one as met', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { createGoal } = await import('../goalStore');
+    const ok = { completed: true, success: true, summary: 's', stopReason: 'completed' as const };
+    const junk = turn({ text: '{"met": "yes"} Looks good to me!', stopReason: 'end_turn' });
+    const drive = async () => {
+      const goal = await createGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+      const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+      await driveToGoal({ goal, loop: { run: async () => ok, exportThread: () => [] } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'gpt-5', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, waitUnitMs: 1 });
+      return loadGoal('s-goal');
+    };
+    mocked.mockReset().mockResolvedValue(junk);
+    expect(await drive()).toMatchObject({ status: 'waiting', checkCount: 0 });
+    mocked.mockReset().mockResolvedValueOnce(junk).mockResolvedValueOnce(junk).mockResolvedValueOnce(junk).mockResolvedValueOnce(junk).mockResolvedValue(verdict(true, 'holds'));
+    expect(await drive()).toMatchObject({ status: 'met' });
   });
 });
 
