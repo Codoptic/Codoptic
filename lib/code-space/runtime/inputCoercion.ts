@@ -403,8 +403,8 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
     case 'edit_file': {
       // A single edit sent flat, without the edits array. Mapped only with both search and replace: a missing replace
       // read as '' would delete the matched text.
-      const search = pick(input, 'search', 'old_string', 'oldString');
-      const replace = pick(input, 'replace', 'new_string', 'newString');
+      const search = pick(input, 'old_string', 'oldString', 'search', 'old_str', 'old');
+      const replace = pick(input, 'new_string', 'newString', 'replace', 'new_str', 'new');
       if (input.edits === undefined && path !== undefined && search !== undefined && replace !== undefined) {
         return { name, input: { edits: [{ path, search, replace, reason: input.reason ?? 'Code edit', ...everywhere }] } };
       }

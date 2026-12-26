@@ -272,24 +272,15 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register(
     baseTool({
       name: 'edit_file',
-      description: 'Propose exact SEARCH/REPLACE edit blocks. The server exact-matches, rejects ambiguous blocks, syntax-validates, and returns a reviewable diff without writing to disk. To create a new file, send one block with an empty search and the whole file as replace (never create files through run_command).',
+      description: 'Replace exact text in one existing file. old_string must occur once; the change is checked for syntax and can be undone.',
       inputSchema: objectSchema(
         {
-          edits: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                path: { type: 'string' },
-                search: { type: 'string' },
-                replace: { type: 'string' },
-                reason: { type: 'string' },
-              },
-              required: ['path', 'search', 'replace', 'reason'],
-            },
-          },
+          path: { type: 'string' },
+          old_string: { type: 'string' },
+          new_string: { type: 'string' },
+          replace_all: { type: 'boolean' },
         },
-        ['edits'],
+        ['path', 'old_string', 'new_string'],
       ),
       riskLevel: 'medium',
       permission: 'approval_required',

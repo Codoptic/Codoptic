@@ -82,7 +82,7 @@ export function buildReadWindow(
 export function buildRepairProtocol(filePath: string, allowFullFileFallback = false): string {
   const steps = [
     'Repair protocol:',
-    '1. Use a smaller SEARCH that copies these lines exactly.',
+    '1. Use a shorter old_string that copies these lines exactly.',
     '2. Match existing indentation depth (Python: keep block-relative indent).',
     `3. Re-issue edit_file on ${filePath}. Do NOT call attempt_completion until this file's edit succeeds.`,
   ];
@@ -253,17 +253,17 @@ export async function editFile(
     // A non-object entry is refused, not dropped: dropping it applied the rest and reported success (CG-12).
     const record = (edit && typeof edit === 'object' ? edit : {}) as Record<string, unknown>;
     const problem = !edit || typeof edit !== 'object'
-      ? 'is not an object with path, search and replace'
+      ? 'is not an object with path, old_string and new_string'
       : !str(record.path)
       ? 'has no "path"'
       : typeof record.replace !== 'string'
-        ? 'has no "replace" string (use "" to delete the matched text)'
+        ? 'has no new_string (use "" to delete the matched text)'
         : typeof record.search !== 'string'
-          ? 'has no "search" string (use "" only to create a new file)'
+          ? 'has no old_string'
           : '';
     if (problem) {
       return {
-        content: `edit_file edit #${index + 1} ${problem}. Nothing was changed; resend the edits with every field.`,
+        content: `edit_file ${rawEdits.length > 1 ? `edit #${index + 1} ` : ''}${problem}. Nothing was changed. Send one edit_file call for each change, each with path, old_string and new_string.`,
         isError: true,
         recoverable: true,
       };
@@ -287,10 +287,10 @@ export async function editFile(
     // same broken string. Say what actually arrived.
     const detail =
       typeof call.input.edits === 'string'
-        ? ' The "edits" value arrived as a string that is not valid JSON: send it as a real array of objects, not a JSON-encoded string.'
+        ? ' The "edits" value arrived as a string that is not valid JSON.'
         : '';
     return {
-      content: `edit_file requires a non-empty "edits" array of {path, search, replace, reason}.${detail}`,
+      content: `edit_file needs path, old_string and new_string.${detail} Send one call for each change.`,
       isError: true,
       recoverable: true,
     };

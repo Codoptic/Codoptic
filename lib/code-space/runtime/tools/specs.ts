@@ -293,27 +293,19 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'edit_file',
+    // Flat, one change a call: the shape other coding agents use. Given as a list of {path, search, replace, reason}, a run left a
+    // field out of 46 calls in two missions (26 Dec 2026); lists are still read (editShapes.ts).
     description:
-      'Apply exact SEARCH/REPLACE edit blocks to existing files on disk. Each edit\'s "search" must match current file content exactly and uniquely. Put every change you already know in one call, one entry each. The server checkpoints, conflict-checks, syntax-validates, and writes. Returns diffs or actionable diagnostics to fix and retry. Prefer create_files for new files and scratch-project scaffolds.',
+      'Replace exact text in one existing file. old_string must be copied from the file exactly, indentation included, and occur once: add a line around it if it does not. For several changes send several edit_file calls in the same reply; they run in order. The change is checked for syntax and can be undone. Returns the diff, or what to correct. For a new file use create_files.',
     inputSchema: {
       type: 'object',
       properties: {
-        edits: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              path: { type: 'string' },
-              search: { type: 'string' },
-              replace: { type: 'string' },
-              reason: { type: 'string' },
-              replaceAll: { type: 'boolean', description: 'Replace every occurrence of search (for renames); default false requires exactly one match.' },
-            },
-            required: ['path', 'search', 'replace', 'reason'],
-          },
-        },
+        path: { type: 'string' },
+        old_string: { type: 'string', description: 'The text to replace.' },
+        new_string: { type: 'string', description: 'What to put in its place. Empty deletes it.' },
+        replace_all: { type: 'boolean', description: 'Replace every occurrence, for a rename. Default false.' },
       },
-      required: ['edits'],
+      required: ['path', 'old_string', 'new_string'],
     },
   },
   {
