@@ -1,6 +1,6 @@
 import type { ChatMessage } from '@/lib/agent/providers';
 import { contextWindowForModel } from './contextWindowManager';
-import { isValidationCommand } from './completionEvidence';
+import { isTestPath, isValidationCommand } from './completionEvidence';
 
 export interface CompactResult {
   messages: ChatMessage[];
@@ -402,13 +402,14 @@ export function structuredCompactSummary(input: {
     `Task: ${input.task}`,
     input.decisions?.length ? `Decisions: ${input.decisions.join('; ')}` : 'Decisions: none recorded.',
     input.files?.length ? `Files: ${input.files.join(', ')}` : 'Files: none.',
-    input.failingCommands?.length ? `Failing commands: ${input.failingCommands.join('; ')}` : 'Failing commands: none.',
+    // Which commands failed, not the scripts typed into them: whole scripts once took most of a 20,000 character summary.
+    input.failingCommands?.length ? `Failing commands: ${input.failingCommands.slice(-8).map((command) => clip(command, 200)).join('; ')}` : 'Failing commands: none.',
     input.blockers?.length ? `Blockers: ${input.blockers.join('; ')}` : 'Blockers: none.',
   ];
   const work = input.workState;
   if (work) {
     lines.push(work.editedFiles.length ? `Edited so far: ${work.editedFiles.join(', ')}` : 'Edited so far: nothing yet.');
-    if (work.createdFiles.length) lines.push(`Created in this run (they exist now; read one and change it with edit_file, do not create it again): ${work.createdFiles.join(', ')}`);
+    if (work.createdFiles.length) lines.push(`Created in this run (they exist now; read one and change it with edit_file, do not create it again): ${work.createdFiles.join(', ')}${work.createdFiles.some(isTestPath) ? '. The tests among them are your own, not existing tests: correct one when the request shows that what it expects is wrong, never because the code does something else.' : ''}`);
     lines.push(
       work.editedFiles.length
         ? work.validationPassed

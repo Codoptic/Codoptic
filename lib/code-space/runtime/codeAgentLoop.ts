@@ -797,6 +797,9 @@ export class CodeAgentLoop {
         // How far the provider's own count runs ahead of the estimate, so the floor set below is in the units it is compared in.
         const countRatio = Math.max(1, measuredThreadTokens(this.messages, this.reportedPromptTokens) / Math.max(1, estimateThreadTokens(this.messages)));
         const work = buildWorkState(this.messages);
+        // A run that was restarted no longer has the calls that made its files; the ledger still knows. Without this an agent took the
+        // tests it had written for ones it may not touch, and stopped to ask what to do about them.
+        for (const [file, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !work.createdFiles.includes(file)) work.createdFiles.push(file);
         const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
         const summary = structuredCompactSummary({
           task: opts.task || '',
@@ -1956,7 +1959,7 @@ export class CodeAgentLoop {
       const changedTests = [...new Set(edits
         .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item?.path === 'string' && typeof item?.search === 'string' && item.search !== '')
         .map((item) => String(item.path))
-        .filter((file) => isTestPath(file) && !this.testEditsNoted.has(file)))];
+        .filter((file) => isTestPath(file) && ctx.ledger.get(file)?.existedBefore !== false && !this.testEditsNoted.has(file)))];
       for (const file of changedTests) this.testEditsNoted.add(file);
       if (changedTests.length) result = { ...result, content: `${result.content}\n\n[Note: You changed an existing test (${changedTests.join(', ')}). If the person did not ask for that test to change, restore its original text and report which test fails and why instead: the person decides which expectation is right.]` };
     }
@@ -2388,7 +2391,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '- When the user names the file or function to change ("in src/api.mjs", "only getWeather"), the change goes there and nothing else changes: no new module for it, no extra files. A test file the request does not ask for is one of those; say what test you would add instead.',
     "- A throwaway check (a script that tries a function, a quick reproduction, sample input) goes under .agent/scratch/, never in the project tree: files there can import the project, are not shown as changes, and are deleted when the run ends. For a quick try, run_script does it in one call without a file. A check worth keeping is a real test in the project's test files.",
     '- If you add a dependency, install it and run the code that uses it. If it cannot be installed here, take it back out of the manifest and say what is missing.',
-    '- Never change an existing test so that it passes. When a test fails after a correct fix, or two tests cannot both hold, leave them as they are, name each failing test and say why it fails; the person decides which expectation is right. Edit a test only when the request asks for it, or to add a new one.',
+    '- Never change an existing test so that it passes. When a test fails after a correct fix, or two tests cannot both hold, leave them as they are, name each failing test and say why it fails; the person decides which expectation is right. Edit a test only when the request asks for it, or to add a new one. A test you wrote yourself for this task is not an existing test: correct it when the request shows that what it expects is wrong, never because the code does something else.',
     '- When the person asks you to remember a preference or a convention for later ("from now on…", "remember that"), save it with propose_memory_update, as one short file under memories/, and say whether the result says it was saved. That is not an edit to the code, and it does not mean the existing files must change.',
     '- Say "verified", "tested" or "tests pass" only for a check you ran in this run that exited 0 after your last edit. A result worked by hand is reasoning, not verification: call it that, and say what you could not run.',
     '- When the person rejected a change you proposed and asks for a different one, propose a different change that still does the whole request: take another approach and put it up for review. Do not stop to ask what was wrong with the first one; ask only when no reasonable alternative is left.',

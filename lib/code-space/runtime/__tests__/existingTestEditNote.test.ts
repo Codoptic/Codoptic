@@ -43,7 +43,7 @@ afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true });
 });
 
-async function editResult(task: string, input: Record<string, unknown>): Promise<string> {
+async function editResult(task: string, input: Record<string, unknown>, ledger = new Map<string, unknown>()): Promise<string> {
   let call = 0;
   mockedTurn.mockImplementation(async () => {
     call += 1;
@@ -56,7 +56,7 @@ async function editResult(task: string, input: Record<string, unknown>): Promise
   const ctx = {
     root: tmpDir, runId: 'run-test-edit', projectId: 'p', sessionId: 's', autonomy: 'full_access_local',
     emit: (_event: AgentSSEEvent) => {}, emitRuntime: async () => {},
-    ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+    ledger, proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
     registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
   } as unknown as CodeAgentContext;
   const loop = new CodeAgentLoop();
@@ -75,6 +75,12 @@ describe('the result of editing an existing test', () => {
       expect(text).toMatch(/You changed an existing test/);
       expect(text).toMatch(/If the person did not ask/);
     }
+  });
+
+  it('is silent for a test the run wrote itself, also after a restart', async () => {
+    const now = "import test from 'node:test';\ntest('a', () => {});\n";
+    const own = new Map([['test/cart.test.mjs', { beforeContent: '', afterContent: now, deleted: false, existedBefore: false }]]);
+    expect(await editResult('Fix the bug', CHANGE, own)).not.toMatch(/You changed an existing test/);
   });
 
   it('is silent for a source file and for a new test file', async () => {

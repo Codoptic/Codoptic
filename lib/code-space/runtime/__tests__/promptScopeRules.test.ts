@@ -26,6 +26,7 @@ describe('code-mode prompt: scope and dependencies', () => {
   it('forbids changing an existing test to make it pass, and says to name the failing test instead (live probe P40)', () => {
     expect(prompt).toMatch(/Never change an existing test so that it passes/);
     expect(prompt).toMatch(/name each failing test/);
+    expect(prompt).toMatch(/A test you wrote yourself for this task is not an existing test/);
   });
 
   it('tells the model to save a remembered preference with propose_memory_update, not to treat it as a code change (live probe P35)', () => {

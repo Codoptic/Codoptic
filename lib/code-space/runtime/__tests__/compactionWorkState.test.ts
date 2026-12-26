@@ -154,3 +154,10 @@ describe('files this run created', () => {
   });
 });
 
+it('names the tests a run wrote as its own, and failed commands without the scripts typed into them', () => {
+  const workState = { ...buildWorkState([]), editedFiles: ['a.ts', 'tests/a.test.ts'], createdFiles: ['a.ts', 'tests/a.test.ts'] };
+  const summary = structuredCompactSummary({ task: 'x', failingCommands: [`cat > probe.ts <<'EOF'\n${'line\n'.repeat(2000)}EOF`], workState });
+  expect(summary).toContain('are your own, not existing tests');
+  expect(summary.length).toBeLessThan(2_000);
+  expect(structuredCompactSummary({ task: 'x', workState: { ...workState, createdFiles: ['a.ts'] } })).not.toContain('are your own');
+});
