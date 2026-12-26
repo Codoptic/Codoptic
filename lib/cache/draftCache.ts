@@ -319,12 +319,9 @@ export async function loadProjectCatalog(): Promise<ProjectCatalog | null> {
   }
 }
 
+/** Throws when the run is not saved, so the caller can tell the person it was not kept. */
 export async function saveGenerationRun(run: GenerationRunRecord): Promise<void> {
-  try {
-    await putRecord(RUNS_STORE, run);
-  } catch (err) {
-    console.warn('[DraftCache] Failed to save generation run:', err);
-  }
+  await putRecord(RUNS_STORE, run);
 }
 
 export async function loadLatestGenerationRun(): Promise<GenerationRunRecord | null> {

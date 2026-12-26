@@ -37,7 +37,12 @@ function schedulePersist(): void {
 
 async function persistNow(run: GenerationRun): Promise<void> {
   const { saveGenerationRun } = await import('../cache/draftCache');
-  await saveGenerationRun(run);
+  try {
+    await saveGenerationRun(run);
+    reportSaveOk('generation');
+  } catch {
+    reportSaveFailed('generation');
+  }
 }
 
 export function getGenerationRun(): GenerationRun | null {

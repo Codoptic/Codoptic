@@ -88,15 +88,20 @@ function pruneVersions(db: IDBDatabase, projectName: string): Promise<void> {
   });
 }
 
-/** Versions of one project, newest first. Damaged records are skipped. */
-export async function listVersions(projectName: string): Promise<DiagramVersion[]> {
+/** Versions of one project, newest first, and how many saved records could not be read and are left out. */
+export async function readVersions(projectName: string): Promise<{ versions: DiagramVersion[]; damaged: number }> {
   const db = await openDb();
   const tx = db.transaction(VERSIONS_STORE, 'readonly');
   const rows = (await request(tx.objectStore(VERSIONS_STORE).index('projectName').getAll(projectName))) as unknown[];
-  return rows
-    .map(parseRecord)
+  const parsed = rows.map(parseRecord);
+  const versions = parsed
     .filter((v): v is DiagramVersion => v !== null)
     .sort((a, b) => b.createdAt - a.createdAt);
+  return { versions, damaged: parsed.length - versions.length };
+}
+
+export async function listVersions(projectName: string): Promise<DiagramVersion[]> {
+  return (await readVersions(projectName)).versions;
 }
 
 export async function getVersion(id: string): Promise<DiagramVersion | null> {

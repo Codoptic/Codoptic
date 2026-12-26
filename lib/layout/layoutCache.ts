@@ -61,8 +61,3 @@ export function cacheSet(key: string, result: LayoutResult): void {
     if (oldest !== undefined) cache.delete(oldest);
   }
 }
-
-/** Removes all cached results. Call when node sizes change (e.g. measure changes). */
-export function cacheClear(): void {
-  cache.clear();
-}

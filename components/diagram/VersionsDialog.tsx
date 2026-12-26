@@ -5,7 +5,7 @@ import { ProjectDialogShell } from './ProjectDialogShell';
 import { formatSavedAt } from './ProjectDialog';
 import { currentSnapshot, openSnapshot, type DiagramSnapshot } from '@/lib/state/projectSnapshot';
 import { compareDiagramDsl, type ChangedItem, type DiagramComparison, type ElementSummary } from '@/lib/state/diagramVersions';
-import { listVersions, saveVersion, VERSION_LABEL_MAX, type DiagramVersion } from '@/lib/state/versionStore';
+import { readVersions, saveVersion, VERSION_LABEL_MAX, type DiagramVersion } from '@/lib/state/versionStore';
 
 export interface VersionsDialogProps {
   open: boolean;
@@ -127,6 +127,7 @@ export function VersionsDialog({ open, onClose, projectName, onStatus }: Version
 function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialogProps, 'open'>) {
   const [versions, setVersions] = useState<DiagramVersion[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [damaged, setDamaged] = useState(0);
   const [label, setLabel] = useState('');
   const [labelError, setLabelError] = useState<string | null>(null);
   const [fromChoice, setFromChoice] = useState('');
@@ -140,8 +141,9 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
 
   const refresh = useCallback(async () => {
     try {
-      const rows = await listVersions(projectName);
+      const { versions: rows, damaged: bad } = await readVersions(projectName);
       setListError(null);
+      setDamaged(bad);
       setVersions(rows);
     } catch (err) {
       setVersions([]);
@@ -265,6 +267,11 @@ function VersionsContent({ onClose, projectName, onStatus }: Omit<VersionsDialog
         {listError ? (
           <p role="alert" className="text-[13px] text-accent-warm">
             {listError}
+          </p>
+        ) : null}
+        {damaged > 0 ? (
+          <p role="status" className="text-[13px] text-ink-400">
+            {damaged === 1 ? 'One saved version could not be read, so it is not listed.' : `${damaged} saved versions could not be read, so they are not listed.`}
           </p>
         ) : null}
         {versions && versions.length === 0 && !listError ? (
