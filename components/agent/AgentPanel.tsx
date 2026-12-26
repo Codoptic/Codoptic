@@ -70,6 +70,8 @@ export function AgentPanel() {
     let sawFailure = false;
     let commitPromise: Promise<void> | null = null;
 
+    // The page moves to the diagram only if the person is still here: they may have gone to look at something else meanwhile.
+    const startedOn = window.location.pathname;
     const ac = beginGenerationRun({ id: sessionId, kind: 'single', projectName });
 
     try {
@@ -103,7 +105,7 @@ export function AgentPanel() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         sawFailure = true;
-        patchGenerationRun({ status: 'cancelled', terminalState: { status: 'cancelled', message: 'Cancelled' } });
+        patchGenerationRun({ status: 'cancelled', terminalState: { status: 'cancelled', message: 'Stopped. Nothing was saved.' } });
         pushLog({ stage: 'init', level: 'info', message: 'Cancelled' });
       } else {
         const message = err instanceof Error ? err.message : String(err);
@@ -155,7 +157,7 @@ export function AgentPanel() {
           const source = ev.sourceRoot ? { root: ev.sourceRoot, commit: ev.sourceCommit ?? null, lines: ev.sourceLines, trust: ev.trust } : undefined;
           await commitGenerationResult({ name: projectName, dsl: ev.dsl, instructionMarkdown, source });
           setMode('editor');
-          router.push('/diagram');
+          if (window.location.pathname === startedOn) router.push('/diagram');
         })();
       } else if (ev.type === 'done') {
         setAgentStage(null);
@@ -165,7 +167,6 @@ export function AgentPanel() {
   };
 
   const showAnimation =
-    agentRunning ||
     Boolean(singleRun && (singleRun.status === 'running' || singleRun.terminalState));
 
   const modelFlags = [quickMode && 'Quick', maxMode && 'Max', instructionMode && 'Doc'].filter(Boolean);

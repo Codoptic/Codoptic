@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, Square, X } from 'lucide-react';
-import { Button, IconButton } from '@/components/ui';
+import { Button, Dialog, IconButton } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 
 const DEFAULT_STAGES: Array<{ id: string; label: string }> = [
@@ -33,11 +33,13 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
   const log = useDiagramStore((s) => s.agentLog);
   const [elapsed, setElapsed] = useState(0);
 
+  const ended = Boolean(terminalState);
   useEffect(() => {
+    if (ended) return;
     const start = Date.now();
-    const t = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 250);
+    const t = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [ended]);
 
   // The run clears its stage when it ends. The furthest one stays, so a failure shows where it happened.
   const reached = useRef(-1);
@@ -84,8 +86,10 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
   })();
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/85 p-4">
-      <div className="max-h-full w-[560px] max-w-full overflow-y-auto rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-2xl">
+    // Escape and a press outside close it once it has ended. While it runs they do nothing: only Stop ends the work.
+    <Dialog bare title={title} onClose={() => isTerminal && onDismiss?.()}>
+      <div className="p-5">
+        <p role="status" className="sr-only">{isTerminal ? '' : (stages[activeIdx]?.label ?? '')}</p>
         <div className="mb-4 flex items-center justify-between">
           <div>
             <div className="text-sm font-semibold text-ink-100">
@@ -186,6 +190,6 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
           </div>
         </details>
       </div>
-    </div>
+    </Dialog>
   );
 }

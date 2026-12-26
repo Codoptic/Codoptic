@@ -253,7 +253,7 @@ export function CustomPromptPanel({
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         sawFailure = true;
-        setTerminalState({ status: 'cancelled', message: 'Cancelled' });
+        setTerminalState({ status: 'cancelled', message: 'Stopped. Nothing was saved.' });
         pushLog({ stage: 'init', level: 'info', message: 'Cancelled' });
       } else {
         const message = err instanceof Error ? err.message : String(err);
@@ -328,6 +328,8 @@ export function CustomPromptPanel({
       provider.provider === 'local' ? provider.localTemperature : undefined;
 
     const projectName = extractFallbackName(prompt, 2);
+    // The page moves to the diagram only if the person is still here: they may have gone to look at something else meanwhile.
+    const startedOn = window.location.pathname;
     const ac = beginGenerationRun({ id: sessionId, kind: 'planner', projectName });
     abortRef.current = ac;
 
@@ -389,7 +391,7 @@ export function CustomPromptPanel({
           commitPromise = (async () => {
             const id = await commitGenerationResult({ name: projectName, dsl: ev.dsl, instructionMarkdown });
             setMode('editor');
-            router.push('/diagram');
+            if (window.location.pathname === startedOn) router.push('/diagram');
             return id;
           })();
         } else if (ev.type === 'result-multilayer') {
@@ -408,7 +410,7 @@ export function CustomPromptPanel({
               instructionMarkdown,
             });
             setMode('editor');
-            router.push('/diagram');
+            if (window.location.pathname === startedOn) router.push('/diagram');
             return id;
           })();
         } else if (ev.type === 'done') {
@@ -447,7 +449,7 @@ export function CustomPromptPanel({
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         sawFailure = true;
-        setTerminalState({ status: 'cancelled', message: 'Cancelled' });
+        setTerminalState({ status: 'cancelled', message: 'Stopped. Nothing was saved.' });
         pushLog({ stage: 'init', level: 'info', message: 'Cancelled' });
       } else {
         const message = err instanceof Error ? err.message : String(err);
@@ -678,13 +680,16 @@ export function CustomPromptPanel({
         )}
       </div>
 
-      {(agentRunning || terminalState || plannerRun?.status === 'running' || plannerRun?.terminalState) && (
+      {((agentRunning && step === 'generating') || terminalState || plannerRun?.status === 'running' || plannerRun?.terminalState) && (
         <AnalysisAnimation
           retryNotice={retryNotice}
           counters={counters}
           onCancel={onCancel}
-          onDismiss={() => { setTerminalState(null); }}
-          terminalState={terminalState}
+          onDismiss={() => {
+            setTerminalState(null);
+            if (plannerRun) patchGenerationRun({ terminalState: null });
+          }}
+          terminalState={terminalState ?? plannerRun?.terminalState}
           stages={activeStages}
           title={animTitle}
         />

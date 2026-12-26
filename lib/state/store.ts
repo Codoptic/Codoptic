@@ -630,7 +630,7 @@ export const useDiagramStore = create<State>()(
       startAgent: (sessionId) =>
         set({ agentSessionId: sessionId, agentRunning: true, agentLog: [], agentStage: null }),
       pushAgentLog: (entry) =>
-        set((state) => ({ agentLog: [...state.agentLog, { ts: Date.now(), ...entry }] })),
+        set((state) => ({ agentLog: [...state.agentLog.slice(-499), { ts: Date.now(), ...entry }] })),
       setAgentStage: (stage) => set({ agentStage: stage }),
       stopAgent: () => set({ agentRunning: false, agentSessionId: null }),
       setMultiLayer: (output) =>

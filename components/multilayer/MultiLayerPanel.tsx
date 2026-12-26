@@ -66,6 +66,8 @@ export function MultiLayerPanel() {
     let sawFailure = false;
     let commitPromise: Promise<void> | null = null;
 
+    // The page moves to the diagram only if the person is still here: they may have gone to look at something else meanwhile.
+    const startedOn = window.location.pathname;
     const ac = beginGenerationRun({ id: sessionId, kind: 'multilayer', projectName });
 
     try {
@@ -96,7 +98,7 @@ export function MultiLayerPanel() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         sawFailure = true;
-        patchGenerationRun({ status: 'cancelled', terminalState: { status: 'cancelled', message: 'Cancelled' } });
+        patchGenerationRun({ status: 'cancelled', terminalState: { status: 'cancelled', message: 'Stopped. Nothing was saved.' } });
         pushLog({ stage: 'init', level: 'info', message: 'Cancelled' });
       } else {
         const message = err instanceof Error ? err.message : String(err);
@@ -155,7 +157,7 @@ export function MultiLayerPanel() {
             instructionMarkdown,
           });
           setMode('editor');
-          router.push('/diagram');
+          if (window.location.pathname === startedOn) router.push('/diagram');
         })();
       } else if (ev.type === 'done') {
         setAgentStage(null);
@@ -165,7 +167,6 @@ export function MultiLayerPanel() {
   };
 
   const showAnimation =
-    agentRunning ||
     Boolean(multiRun && (multiRun.status === 'running' || multiRun.terminalState));
 
   const modelFlags = [quickMode && 'Quick Mode', maxMode && 'MAX', instructionMode && 'Document Mode'].filter(Boolean);
