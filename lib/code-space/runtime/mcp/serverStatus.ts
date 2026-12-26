@@ -1,0 +1,88 @@
+import { InstructionLoader } from '../instructionLoader';
+import { isMcpServerApproved } from '../workspaceTrust';
+import { mcpServerFingerprint } from '../mcpApproval';
+import { loadMcpServers, type McpServerSpec } from './configFile';
+import { mcpTokenStorePath, TokenStore, tokenKey } from './oauth';
+import { mcpWorkspaceTrusted, startRunMcp } from './runtime';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+
+/**
+ * What each configured server offers the agent right now, for the Tool servers screen. It starts the approved, turned-on
+ * servers the way a run does, so a row says what a run would get: connected with N tools, needs sign-in, or the exact
+ * failure. Nothing starts in a folder that is not trusted, and no token or header value is returned.
+ */
+
+export type ServerState = 'off' | 'needs_approval' | 'untrusted_folder' | 'needs_sign_in' | 'connected' | 'failed';
+
+export interface ServerStatus {
+  name: string;
+  scope: 'project' | 'user' | 'plugin';
+  transport: 'stdio' | 'http';
+  /** The address without its path or query, or the program name. Never a header or an argument. */
+  target: string;
+  disabled: boolean;
+  state: ServerState;
+  tools: string[];
+  reason?: string;
+  /** Remote servers only: whether a sign-in is stored on this computer. */
+  signedIn?: boolean;
+}
+
+export interface ServerStatusOptions {
+  userFile?: string;
+  store?: TokenStore;
+  fetchFn?: FetchLike;
+  env?: Record<string, string | undefined>;
+}
+
+/** The part of an address a person needs to recognise it: its scheme and host, never a path, query or user name. */
+export function displayTarget(spec: McpServerSpec): string {
+  if (spec.transport === 'stdio') return spec.command.split('/').pop() ?? spec.command;
+  return spec.url.match(/^[a-z]+:\/\/[^/?#]*/i)?.[0] ?? 'remote server';
+}
+
+export async function serverStatuses(root: string, options: ServerStatusOptions = {}): Promise<{ servers: ServerStatus[]; findings: string[] }> {
+  const { servers, findings } = await loadMcpServers(root, options.userFile);
+  // The same rule as a run: a folder with no instruction files has nothing to trust, so its servers may start.
+  const trusted = mcpWorkspaceTrusted(await new InstructionLoader().loadProjectInstructions(root));
+  const store = options.store ?? new TokenStore(mcpTokenStorePath());
+  const run = await startRunMcp(root, trusted, options.userFile, {
+    servers,
+    tokenStore: store,
+    ...(options.fetchFn ? { fetch: options.fetchFn } : {}),
+  });
+  try {
+    const failures = new Map(run.manager.startFailures().map((failure) => [failure.server, failure]));
+    const rows: ServerStatus[] = [];
+    for (const spec of servers) {
+      const base = { name: spec.name, scope: spec.scope, transport: spec.transport, target: displayTarget(spec), disabled: spec.disabled === true, tools: [] as string[] };
+      const entry = spec.transport === 'http' ? await store.read(tokenKey(root, spec.name)) : undefined;
+      const signedIn = entry ? Boolean(entry.tokens) : undefined;
+      if (spec.disabled) {
+        rows.push({ ...base, state: 'off', ...(signedIn !== undefined ? { signedIn } : {}) });
+        continue;
+      }
+      if (!trusted) {
+        rows.push({ ...base, state: 'untrusted_folder', reason: 'Trust this folder first. Its servers do not start until it is trusted.', ...(signedIn !== undefined ? { signedIn } : {}) });
+        continue;
+      }
+      if (!(await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)))) {
+        rows.push({ ...base, state: 'needs_approval', reason: 'Approve this server before it runs. A run asks for it.', ...(signedIn !== undefined ? { signedIn } : {}) });
+        continue;
+      }
+      const failure = failures.get(spec.name);
+      if (entry?.askedScope) {
+        rows.push({ ...base, state: 'needs_sign_in', reason: `Sign in again to allow the scope ${entry.askedScope}.`, signedIn, tools: run.manager.toolNamesOf(spec.name) });
+      } else if (failure?.code === 'mcp_sign_in_required') {
+        rows.push({ ...base, state: 'needs_sign_in', reason: 'Sign in to use this server.', signedIn });
+      } else if (failure) {
+        rows.push({ ...base, state: 'failed', reason: failure.reason, ...(signedIn !== undefined ? { signedIn } : {}) });
+      } else {
+        rows.push({ ...base, state: 'connected', tools: run.manager.toolNamesOf(spec.name), ...(signedIn !== undefined ? { signedIn } : {}) });
+      }
+    }
+    return { servers: rows, findings };
+  } finally {
+    await run.manager.close();
+  }
+}

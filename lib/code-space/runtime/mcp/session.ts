@@ -7,8 +7,9 @@ import { StdioProcessTransport } from './stdioTransport';
 import type { HttpServerSpec, StdioServerSpec } from './configFile';
 import { createPinnedFetch } from './ssrf';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 
 /**
  * One running MCP server, speaking the protocol through the official SDK client (MCP audit section 5, F4, F6, F7, F16).
@@ -38,6 +39,9 @@ export interface CallOutcome {
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const MAX_LISTED = 200;
+/** The provider as the run uses it; the sign-in fields are set by the loopback provider only. */
+export type SessionAuthProvider = OAuthClientProvider & { markInsufficientScope?: (scope: string) => Promise<void> };
 const CLIENT_INFO = { name: 'codoptic', version: '1.0.0' };
 
 export class McpSession {
@@ -51,7 +55,7 @@ export class McpSession {
 
   constructor(
     readonly spec: StdioServerSpec | HttpServerSpec,
-    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: OAuthClientProvider } = {},
+    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void } = {},
   ) {}
 
   get pid(): number | undefined {
@@ -75,6 +79,8 @@ export class McpSession {
       if (this.state === 'ready') this.state = 'error';
       this.abortInflight(this.fault ?? new McpError('mcp_server_crashed', 'the server closed its connection'));
     };
+    // The server says its tool list changed: the manager re-lists it. The notice carries no data, so nothing from it is trusted.
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => this.options.onToolsChanged?.());
     try {
       await this.guard(client.connect(transport), this.spec.timeoutMs, 'mcp_init_timeout');
       this.state = 'ready';
@@ -82,6 +88,8 @@ export class McpSession {
       await this.kill();
       if (this.fault) throw this.fault;
       if (error instanceof McpError) throw error;
+      // The server answered 401 and no valid token is stored: the person must sign in, and a run never starts that itself.
+      if (error instanceof UnauthorizedError) throw new McpError('mcp_sign_in_required', 'needs sign-in: no valid sign-in is stored for this server');
       if (this.stdio?.isExited) throw new McpError('mcp_server_crashed', 'the server exited during startup');
       throw new McpError('mcp_init_failed', `the server did not complete startup: ${messageOf(error)}`);
     }
@@ -144,6 +152,58 @@ export class McpSession {
     return { text: capped.text, isError: response.isError === true, truncated: capped.truncated, originalBytes: capped.originalBytes };
   }
 
+  /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */
+  async listResources(): Promise<Array<{ uri: string; name: string; description: string; mimeType: string }>> {
+    const client = this.requireReady();
+    const result = await this.guard(client.listResources(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+      throw this.asCallError(error);
+    });
+    return result.resources.slice(0, MAX_LISTED).map((item) => ({
+      uri: String(item.uri ?? '').slice(0, 512),
+      name: String(item.name ?? '').slice(0, 200),
+      description: String(item.description ?? '').slice(0, 400),
+      mimeType: String(item.mimeType ?? '').slice(0, 100),
+    }));
+  }
+
+  /** The text of one resource, capped; binary parts are named, not returned. */
+  async readResource(uri: string): Promise<CallOutcome> {
+    const client = this.requireReady();
+    const response = await this.guard(client.readResource({ uri }), this.spec.timeoutMs, 'mcp_call_timeout').catch((error) => {
+      throw this.asCallError(error);
+    });
+    const text = response.contents
+      .map((part) => ('text' in part && typeof part.text === 'string' ? part.text : `[${'blob' in part ? 'binary' : 'unknown'} content omitted]`))
+      .join('\n');
+    const capped = capOutput(text);
+    return { text: capped.text, isError: false, truncated: capped.truncated, originalBytes: capped.originalBytes };
+  }
+
+  async listPrompts(): Promise<Array<{ name: string; description: string; arguments: string[] }>> {
+    const client = this.requireReady();
+    const result = await this.guard(client.listPrompts(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+      throw this.asCallError(error);
+    });
+    return result.prompts.slice(0, MAX_LISTED).map((item) => ({
+      name: String(item.name ?? '').slice(0, 200),
+      description: String(item.description ?? '').slice(0, 400),
+      arguments: (item.arguments ?? []).slice(0, 20).map((argument) => String(argument.name ?? '').slice(0, 100)),
+    }));
+  }
+
+  /** The messages a prompt expands to, as text, capped. The result is a server's words: callers frame it as data. */
+  async getPrompt(name: string, args: Record<string, string>): Promise<CallOutcome> {
+    const client = this.requireReady();
+    const response = await this.guard(client.getPrompt({ name, arguments: args }), this.spec.timeoutMs, 'mcp_call_timeout').catch((error) => {
+      throw this.asCallError(error);
+    });
+    const text = response.messages
+      .map((message) => (message.content.type === 'text' ? message.content.text : `[${message.content.type} content omitted]`))
+      .join('\n');
+    const capped = capOutput(text);
+    return { text: capped.text, isError: false, truncated: capped.truncated, originalBytes: capped.originalBytes };
+  }
+
   async close(): Promise<void> {
     if (this.state === 'closed') return;
     this.state = 'closed';
@@ -165,17 +225,50 @@ export class McpSession {
   private createRemote(spec: HttpServerSpec): StreamableHTTPClientTransport {
     return new StreamableHTTPClientTransport(new URL(spec.url), {
       requestInit: { headers: spec.headers },
-      fetch: this.recordFaults(this.options.fetch ?? createPinnedFetch()),
-      authProvider: this.options.authProvider,
+      fetch: this.recordFaults(this.options.fetch ?? createPinnedFetch({ loopback: this.spec.scope === 'user' })),
+      authProvider: this.options.authProvider ? this.signInAware(this.options.authProvider) : undefined,
       redirectPolicy: 'same-origin',
     });
   }
 
-  /** Wraps the fetch so a typed refusal (an address, a scheme) is kept as the session's fault. */
+  /**
+   * The SDK asks the provider to send the person to sign in when no valid token is stored. The SDK then closes the connection,
+   * which would read as a crash, so the need is recorded here first and reported as a sign-in need.
+   */
+  private signInAware(provider: SessionAuthProvider): SessionAuthProvider {
+    return new Proxy(provider, {
+      get: (target, property) => {
+        if (property === 'redirectToAuthorization') {
+          return (url: URL) => {
+            this.fault ??= new McpError('mcp_sign_in_required', 'needs sign-in: no valid sign-in is stored for this server');
+            return target.redirectToAuthorization(url);
+          };
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+  }
+
+  /**
+   * Wraps the fetch so a typed refusal (an address, a scheme) is kept as the session's fault. A 403 insufficient_scope is taken
+   * here, before the SDK's own step-up: the stored token lacks the scope, so the person is asked to sign in again for it (the
+   * asked scope is kept), and the SDK does not retry on its own.
+   */
   private recordFaults(fetchFn: FetchLike): FetchLike {
     return async (input, init) => {
       try {
-        return await fetchFn(input, init);
+        const response = await fetchFn(input, init);
+        if (response.status === 403) {
+          const challenge = response.headers.get('www-authenticate') ?? '';
+          if (/error="?insufficient_scope"?/i.test(challenge)) {
+            const scope = /scope="([^"]*)"/i.exec(challenge)?.[1] ?? '';
+            await this.options.authProvider?.markInsufficientScope?.(scope);
+            this.fault = new McpError('mcp_sign_in_required', `needs sign-in again for the scope ${scope || 'the server asked for'}`);
+            throw this.fault;
+          }
+        }
+        return response;
       } catch (error) {
         if (error instanceof McpError) this.fault = error;
         throw error;

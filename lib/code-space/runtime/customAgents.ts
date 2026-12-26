@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { scanMarkdownDir, type ProjectCommandFile } from './customCommands';
+import { approvedPluginTexts } from './mcp/plugins';
 import type { SubagentSpawnRequest } from './subagentRunner';
 import { promises as fs } from 'node:fs';
 
@@ -137,6 +138,21 @@ export async function resolveAgents(options: AgentOptions): Promise<{ agents: Cu
     }
     const agent = toAgent(file, 'user');
     if (agent) agents.push(agent);
+    taken.add(file.name);
+  }
+  const fromPlugins = await approvedPluginTexts(options.projectRoot, options.userRoot, 'agents');
+  // Plugin agents are written for Claude Code, so their tool names are changed to Codoptic's, as an import does. Loaded on use: that file reads this one.
+  const convert = fromPlugins.length ? (await import('./agentSetupImport')).convertClaudeAgentFile : null;
+  for (const file of fromPlugins) {
+    const content = convert ? convert(file.text).text : file.text;
+    const parsed = parseAgentFile(content);
+    if (!parsed.ok) findings.push(`${file.path}: ${parsed.reason}`);
+    else if (taken.has(file.name)) findings.push(`${file.name}: plugin agent is not used, as the name is taken`);
+    else {
+      const agent = toAgent({ name: file.name, path: file.path, content, description: parsed.description }, file.source);
+      if (agent) agents.push(agent);
+      taken.add(file.name);
+    }
   }
   return { agents, findings };
 }

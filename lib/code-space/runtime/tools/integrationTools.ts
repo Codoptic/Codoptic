@@ -31,7 +31,10 @@ export function toolSearch(host: ToolHost, call: ToolCall, ctx?: CodeAgentContex
   const framed = described.length
     ? [frameServerText('mcp_tool_descriptions', '', 'Descriptions of MCP tools, written by their servers.', described.map((spec) => `${spec.name}: ${oneLine(spec.description)}`).join('\n'))]
     : [];
-  const all = [...(names.length ? [`Matching tools: ${names.join(', ')}`] : []), ...mcpLines, ...framed];
+  // A server that offers nothing this run (it needs sign-in, or failed) is named, so the agent does not take it for an empty server.
+  const unavailable = ctx?.mcp?.unavailableNotices() ?? [];
+  const notes = unavailable.length ? [frameServerText('mcp_server_status', '', 'Status of MCP servers, written by the app.', unavailable.join('\n'))] : [];
+  const all = [...(names.length ? [`Matching tools: ${names.join(', ')}`] : []), ...mcpLines, ...framed, ...notes];
   return {
     content: all.length ? all.join('\n') : `No tools matched "${query}".`,
   };

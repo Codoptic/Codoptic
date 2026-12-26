@@ -509,6 +509,12 @@ async function runCode(
     mcpNames.filter((name) => !preloaded.includes(name)),
     agentIndexLines(customAgents),
   );
+  // A server that needs sign-in is named to the model, so it does not take the server for an empty one. The app writes these lines;
+  // a server's own failure text is left to the framed tool-search output, where it is marked as data.
+  const signInNeeded = runMcp.manager.signInNotices();
+  const systemPromptWithMcp = signInNeeded.length
+    ? `${systemPrompt}\n\nMCP servers that offer no tools in this run until the person signs in:\n${signInNeeded.map((line) => `- ${line}`).join('\n')}`
+    : systemPrompt;
   const priorThread = request.sessionId
     ? await loadSessionThread(
         request.sessionId,
@@ -527,7 +533,7 @@ async function runCode(
     // contract (autonomy may have changed), and add the new message as the next user turn.
     loop.importThread(priorThread.messages);
     if (request.sessionId) await updateMission(root, request.sessionId, (mission) => { mission.directions.push(clipGoal(prompt)); });
-    loop.replaceSystemPrompt(systemPrompt);
+    loop.replaceSystemPrompt(systemPromptWithMcp);
     // A run that paused to ask had already changed files; this run owns them now, so they are
     // reported and checked with its own changes (the before-state is the one from before the pause).
     await restorePendingChanges(ledger, root, priorThread.pendingChanges);
@@ -543,7 +549,7 @@ async function runCode(
   } else {
     if (request.sessionId) await updateMission(root, request.sessionId, (mission) => { if (!mission.goal) mission.goal = clipGoal(prompt); });
     loop.seed(
-      systemPrompt,
+      systemPromptWithMcp,
       await buildCodeSeedMessage(
         root,
         prompt,

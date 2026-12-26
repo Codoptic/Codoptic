@@ -4,6 +4,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { Readable } from 'node:stream';
 import { McpError } from './errors';
+import { isOwnServerUrl } from '@/lib/security/ownServer';
 
 /**
  * Outbound requests for remote MCP servers (MCP audit F13). A host is resolved once, every answer must be a public
@@ -61,6 +62,14 @@ function inV6(value: bigint, prefix: string, bits: number): boolean {
   return value >> shift === base >> shift;
 }
 
+/** True for an address on this computer only: the IPv4 loopback block or IPv6 ::1. */
+export function isLoopbackAddress(address: string): boolean {
+  const v4 = ip4Of(address);
+  if (v4 !== null) return v4 >>> 24 === 127;
+  const v6 = expandV6(address);
+  return v6 === 1n;
+}
+
 /** True only for an address a remote server may be reached at. Anything private, local, link-local or reserved is false. */
 export function isPublicAddress(address: string): boolean {
   const v4 = ip4Of(address);
@@ -86,8 +95,16 @@ export interface PinnedFetchOptions {
   lookup?: LookupAll;
   /** Test-only, set in code and never from configuration: permits plain http and listed local addresses. */
   testing?: { allowHttp: boolean; allowAddress: (address: string) => boolean };
+  /**
+   * For a server the person added on this computer (scope user): localhost or 127.0.0.1 over http or https, where every answer
+   * must be a loopback address. Set by the caller only, never from the configuration file.
+   */
+  loopback?: boolean;
   timeoutMs?: number;
 }
+
+/** The names a loopback server may be given. Any other name stays public-only, whatever it resolves to. */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1']);
 
 /**
  * A fetch that resolves the host, refuses non-public answers, and connects to the checked address. It does not follow
@@ -99,11 +116,14 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): (input: str
   const timeoutMs = options.timeoutMs ?? 60_000;
   return async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.toString());
+    // Checked on every request, so a redirect to Codoptic's own port is refused as well.
+    if (isOwnServerUrl(url.toString())) throw new McpError('mcp_own_server_denied', 'that address is Codoptic itself');
     const secure = url.protocol === 'https:';
-    if (!secure && !(testing?.allowHttp && url.protocol === 'http:')) {
+    const loopbackHost = Boolean(options.loopback) && LOOPBACK_HOSTS.has(url.hostname);
+    if (!secure && !(testing?.allowHttp && url.protocol === 'http:') && !(loopbackHost && url.protocol === 'http:')) {
       throw new McpError('mcp_scheme_denied', 'remote MCP servers must use https');
     }
-    const address = await resolvePublic(url.hostname, lookup, testing?.allowAddress);
+    const address = await resolvePublic(url.hostname, lookup, testing?.allowAddress, loopbackHost);
     return new Promise<Response>((resolve, reject) => {
       const transport = secure ? https : http;
       const headers = normalizeHeaders(init.headers);
@@ -146,11 +166,17 @@ async function resolvePublic(
   hostname: string,
   lookup: LookupAll,
   allowAddress?: (address: string) => boolean,
+  loopbackHost = false,
 ): Promise<{ address: string; family: number }> {
   const literal = hostname.replace(/^\[|\]$/g, '');
   const answers = net.isIP(literal) ? [{ address: literal, family: net.isIPv6(literal) ? 6 : 4 }] : await lookup(hostname);
   if (answers.length === 0) throw new McpError('mcp_host_unresolved', 'the remote host did not resolve');
   for (const answer of answers) {
+    // A loopback name is checked against the same rule on every resolution: one answer off this computer refuses it.
+    if (loopbackHost) {
+      if (!isLoopbackAddress(answer.address)) throw new McpError('mcp_address_denied', 'the local server name resolves to an address that is not on this computer');
+      continue;
+    }
     const allowed = isPublicAddress(answer.address) || (allowAddress?.(answer.address) ?? false);
     if (!allowed) throw new McpError('mcp_address_denied', 'the remote host resolves to a private, local or reserved address');
   }

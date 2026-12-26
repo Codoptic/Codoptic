@@ -1,6 +1,7 @@
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { approvedPluginTexts } from './mcp/plugins';
 import { SUPERPOWERS_SKILLS } from './skills';
 import {
   MAX_SKILL_FILE_BYTES,
@@ -221,6 +222,17 @@ export async function resolveDiskSkills(options: {
       continue;
     }
     kept.push(skill);
+  }
+  // Skills of plugins the person approved. They come last, so a plugin never takes a name that is in use.
+  const taken = new Set(kept.map((skill) => skill.id));
+  for (const file of await approvedPluginTexts(options.projectRoot, options.userRoot, 'skills')) {
+    const parsed = parseSkillDocument(file.text);
+    if (!parsed.ok) findings.push(`${file.path}: ${parsed.reason}`);
+    else if (builtin.has(file.name) || taken.has(file.name)) findings.push(`${file.name}: plugin skill is not used, as the name is taken`);
+    else {
+      taken.add(file.name);
+      kept.push({ id: file.name, origin: file.source, description: indexDescription(parsed.description), body: `${parsed.body}\n\nThis skill's other files are in ${path.dirname(file.path)}.`, path: file.path });
+    }
   }
   return { skills: kept, findings };
 }

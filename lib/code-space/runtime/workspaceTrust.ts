@@ -53,6 +53,8 @@ interface TrustStore {
   hooks?: Record<string, HookTrustRecord>;
   /** MCP servers approved per workspace and name, pinned to the server's fingerprint (Phase 2). */
   mcp?: Record<string, Record<string, McpApprovalRecord>>;
+  /** Plugins approved per workspace and plugin folder, pinned to the digest of the plugin's files (what the person was shown). */
+  plugins?: Record<string, Record<string, { digest: string; approvedAt: string }>>;
 }
 
 /** Hash of the instruction files, sorted by path, so the order files were read in does not matter. */
@@ -88,7 +90,8 @@ async function readStore(): Promise<TrustStore> {
     if (parsed.version === 1 && parsed.workspaces && typeof parsed.workspaces === 'object') {
       const hooks = parsed.hooks && typeof parsed.hooks === 'object' ? (parsed.hooks as Record<string, HookTrustRecord>) : {};
       const mcp = parsed.mcp && typeof parsed.mcp === 'object' ? (parsed.mcp as TrustStore['mcp']) : {};
-      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord>, hooks, mcp };
+      const plugins = parsed.plugins && typeof parsed.plugins === 'object' ? (parsed.plugins as TrustStore['plugins']) : {};
+      return { version: 1, workspaces: parsed.workspaces as Record<string, TrustRecord>, hooks, mcp, plugins };
     }
   } catch {
     // Missing or unreadable: nothing is trusted.
@@ -238,5 +241,33 @@ export async function revokeMcpServerApproval(root: string, name: string): Promi
     delete servers[name];
     mcp[key] = servers;
     store.mcp = mcp;
+  });
+}
+
+/** Whether the person approved this plugin folder, at exactly this digest of its files. A changed file asks again. */
+export async function isPluginApproved(root: string, pluginDir: string, digest: string): Promise<boolean> {
+  const store = await readStore();
+  const record = store.plugins?.[await workspaceKey(root)]?.[path.resolve(pluginDir)];
+  return Boolean(record) && typeof record?.digest === 'string' && safeEqual(record.digest, digest);
+}
+
+export async function grantPluginApproval(root: string, pluginDir: string, digest: string): Promise<void> {
+  assertStoreOutside(root);
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    const plugins = { ...(store.plugins ?? {}) };
+    plugins[key] = { ...(plugins[key] ?? {}), [path.resolve(pluginDir)]: { digest, approvedAt: new Date().toISOString() } };
+    store.plugins = plugins;
+  });
+}
+
+export async function revokePluginApproval(root: string, pluginDir: string): Promise<void> {
+  const key = await workspaceKey(root);
+  await updateStore((store) => {
+    const plugins = { ...(store.plugins ?? {}) };
+    const mine = { ...(plugins[key] ?? {}) };
+    delete mine[path.resolve(pluginDir)];
+    plugins[key] = mine;
+    store.plugins = plugins;
   });
 }

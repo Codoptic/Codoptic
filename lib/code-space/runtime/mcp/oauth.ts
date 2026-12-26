@@ -8,6 +8,7 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { McpError } from './errors';
+import { discoverAuthServer, type AuthServerFacts } from './oauthMetadata';
 
 /**
  * OAuth for remote MCP servers (MCP audit F12, F14). The SDK does discovery, PKCE and the token exchange; this file
@@ -22,10 +23,18 @@ const CALLBACK_PATH = '/callback';
 interface StoredEntry {
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
+  /** The scope a 403 insufficient_scope asked for. Set until the next sign-in succeeds. */
+  askedScope?: string;
 }
 
 export function mcpTokenStorePath(): string {
   return process.env.CODOPTIC_MCP_TOKEN_STORE || path.join(os.homedir(), '.codoptic', 'mcp-tokens.json');
+}
+
+/** The scopes of the configuration and any scope a 403 asked for, as one space-separated list. Undefined when there are none. */
+export function unionScopes(...lists: Array<string | undefined>): string | undefined {
+  const parts = new Set(lists.flatMap((list) => (list ?? '').split(' ')).filter(Boolean));
+  return parts.size ? [...parts].join(' ') : undefined;
 }
 
 /** Keyed by a hash of the workspace root and the server name, so one server's tokens never serve another. */
@@ -83,6 +92,8 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
     private readonly key: string,
     readonly redirectUrl: URL,
     private readonly now: () => number = Date.now,
+    /** From the configuration: a pre-registered client, and the scope the person set. */
+    private readonly settings: { clientId?: string; scope?: string } = {},
   ) {
     this.clientMetadata = {
       client_name: 'Codoptic',
@@ -90,6 +101,7 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
+      ...(settings.scope ? { scope: settings.scope } : {}),
     };
   }
 
@@ -126,10 +138,13 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
   }
 
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+    if (this.settings.clientId) return { client_id: this.settings.clientId };
     return (await this.store.read(this.key)).client;
   }
 
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
+    // A pre-registered client is the configuration's to keep, so nothing is stored for it.
+    if (this.settings.clientId) return;
     await this.store.update(this.key, { client: info });
   }
 
@@ -137,9 +152,17 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
     return (await this.store.read(this.key)).tokens;
   }
 
+  /** A sign-in that succeeded has what the server asked for, so the asked scope is cleared. */
   async saveTokens(tokens: OAuthTokens): Promise<void> {
-    await this.store.update(this.key, { tokens });
+    await this.store.update(this.key, { tokens, askedScope: undefined });
   }
+
+  /** A 403 insufficient_scope: the stored token does not carry the scope, so the person must sign in again for that scope. */
+  async markInsufficientScope(scope: string): Promise<void> {
+    await this.store.update(this.key, { tokens: undefined, askedScope: scope.slice(0, 512) });
+  }
+
+
 
   redirectToAuthorization(authorizationUrl: URL): void {
     this.authorizationUrl = authorizationUrl;
@@ -169,22 +192,31 @@ export interface LoopbackAuthorization {
   cancel: () => void;
 }
 
-/**
- * Starts an authorization for one remote server. The returned address is for the user to open. The listener closes
- * after the single callback, or after the TTL.
- */
-export async function startLoopbackAuthorization(options: {
+export interface LoopbackAuthorizationOptions {
   serverUrl: string;
   store: TokenStore;
   key: string;
   fetchFn?: FetchLike;
   now?: () => number;
   ttlMs?: number;
-}): Promise<LoopbackAuthorization> {
+  /** A client the server knows already (oauth.clientId in the configuration). No registration is attempted. */
+  clientId?: string;
+  /** A fixed port for the redirect (oauth.callbackPort), for a server that only accepts a registered redirect. */
+  callbackPort?: number;
+  /** The scope to ask for: the configured one plus any scope a 403 asked for. */
+  scope?: string;
+}
+
+/**
+ * Starts an authorization for one remote server. The returned address is for the user to open. The listener closes
+ * after the single callback, or after the TTL.
+ */
+export async function startLoopbackAuthorization(options: LoopbackAuthorizationOptions): Promise<LoopbackAuthorization> {
   const ttl = options.ttlMs ?? OAUTH_TTL_MS;
-  let resolveCallback!: (value: { code: string; state: string }) => void;
+  const fetchFn = options.fetchFn;
+  let resolveCallback!: (value: { code: string; state: string; iss: string | null }) => void;
   let rejectCallback!: (error: Error) => void;
-  const callback = new Promise<{ code: string; state: string }>((resolve, reject) => {
+  const callback = new Promise<{ code: string; state: string; iss: string | null }>((resolve, reject) => {
     resolveCallback = resolve;
     rejectCallback = reject;
   });
@@ -192,7 +224,7 @@ export async function startLoopbackAuthorization(options: {
   // unobserved rejection crashes a Node server. The `complete` task below still awaits it and sees the rejection.
   callback.catch(() => undefined);
   // Set once the provider exists, below. A request that arrives before then has no state to match and is refused.
-  const active: { provider?: LoopbackOAuthProvider } = {};
+  const active: { provider?: LoopbackOAuthProvider; facts?: AuthServerFacts | null } = {};
   const server: Server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (url.pathname !== CALLBACK_PATH) {
@@ -201,7 +233,8 @@ export async function startLoopbackAuthorization(options: {
     }
     const code = url.searchParams.get('code');
     const state = url.searchParams.get('state');
-    if (!code || !state) {
+    const error = url.searchParams.get('error');
+    if (!state || (!code && !error)) {
       response.writeHead(400, { 'content-type': 'text/plain' }).end('The authorisation response is incomplete.');
       return;
     }
@@ -211,16 +244,37 @@ export async function startLoopbackAuthorization(options: {
       response.writeHead(400, { 'content-type': 'text/plain' }).end('The authorisation response does not match this request.');
       return;
     }
+    // RFC 9207: when the server says it sends `iss`, the value must be its issuer, checked on errors too. A mismatch is refused
+    // before the code is spent, the same as a wrong state.
+    const iss = url.searchParams.get('iss');
+    const facts = active.facts;
+    const issProblem = facts?.issParameter && iss === null ? 'the authorisation response has no issuer, which this server sends' : facts?.issuer && iss !== null && iss !== facts.issuer ? 'the authorisation response comes from a different issuer' : null;
+    if (issProblem) {
+      response.writeHead(400, { 'content-type': 'text/plain' }).end('The authorisation response does not match this request.');
+      return;
+    }
+    if (error) {
+      response.writeHead(200, { 'content-type': 'text/plain' }).end('Authorisation was not granted. You can close this tab and return to Codoptic.');
+      rejectCallback(new McpError('mcp_oauth_denied', `the server did not grant access: ${error.replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 60)}`));
+      return;
+    }
     response.writeHead(200, { 'content-type': 'text/plain' }).end('Authorisation received. You can close this tab and return to Codoptic.');
-    resolveCallback({ code, state });
+    resolveCallback({ code: code ?? '', state, iss });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(options.callbackPort ?? 0, '127.0.0.1', () => resolve());
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+      throw new McpError('mcp_callback_port_busy', `the callback port ${options.callbackPort} is already in use: free it, or change oauth.callbackPort`);
+    }
+    throw error;
+  }
   const port = (server.address() as { port: number }).port;
   const redirect = new URL(`http://127.0.0.1:${port}${CALLBACK_PATH}`);
-  const provider = new LoopbackOAuthProvider(options.store, options.key, redirect, options.now);
+  const provider = new LoopbackOAuthProvider(options.store, options.key, redirect, options.now, { clientId: options.clientId, scope: options.scope });
   active.provider = provider;
   let closed = false;
   const close = () => {
@@ -235,26 +289,29 @@ export async function startLoopbackAuthorization(options: {
   // A discovery failure must not leave the listener open: close it and clear the timer before the error goes up (audit F14).
   let first: Awaited<ReturnType<typeof auth>>;
   try {
-    first = await auth(provider, { serverUrl: options.serverUrl, fetchFn: options.fetchFn });
+    first = await auth(provider, { serverUrl: options.serverUrl, scope: options.scope, fetchFn });
   } catch (error) {
     clearTimeout(timer);
     close();
     throw error;
   }
   if (first === 'AUTHORIZED') {
+    clearTimeout(timer);
     close();
     return { authorizationUrl: '', complete: Promise.resolve(), cancel: () => undefined };
   }
   if (!provider.authorizationUrl) {
+    clearTimeout(timer);
     close();
     throw new McpError('mcp_oauth_state', 'the server did not provide an authorisation address');
   }
+  active.facts = await discoverAuthServer(options.serverUrl, fetchFn ?? fetch);
 
   const complete = (async () => {
     try {
       const { code, state } = await callback;
       if (!provider.consumeState(state)) throw new McpError('mcp_oauth_state', 'the authorisation response does not match this request');
-      const outcome = await auth(provider, { serverUrl: options.serverUrl, authorizationCode: code, fetchFn: options.fetchFn });
+      const outcome = await auth(provider, { serverUrl: options.serverUrl, authorizationCode: code, scope: options.scope, fetchFn });
       if (outcome !== 'AUTHORIZED') throw new McpError('mcp_oauth_failed', 'the token exchange did not complete');
     } finally {
       clearTimeout(timer);

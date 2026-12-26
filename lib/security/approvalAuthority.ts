@@ -33,8 +33,9 @@ export function getApprovalNonce(): string {
 // The permission rules decide what runs without asking, so changing them is an approval decision too.
 // Schedules too: one is saved with the access it runs with, and starts with nobody watching.
 // Connecting a browser or turning Mac apps on gives the agent what the person is signed in to.
+// Tool servers: adding, turning off or removing one changes what the agent can reach, and signing in or out gives or takes its access.
 // Alert settings too: whoever sets the alert address can approve by email. Phone access for the same reason.
-const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?)|alerts\/(settings|test)|search\/(settings|keys)|browsers|mac-control|remote|phone\/(act|start|push))$/;
+const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|search\/(settings|keys)|browsers|mac-control|remote|phone\/(act|start|push))$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);

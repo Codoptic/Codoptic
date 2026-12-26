@@ -1,3 +1,4 @@
+import { approvedPluginTexts } from './mcp/plugins';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -206,6 +207,16 @@ export async function resolveCommands(options: CommandOptions): Promise<{ comman
       continue;
     }
     commands.push(toCommand(file, 'user'));
+    taken.add(file.name);
+  }
+  for (const file of await approvedPluginTexts(options.projectRoot, options.userRoot, 'commands')) {
+    const parsed = parseCommandFile(file.text);
+    if (!parsed.ok) findings.push(`${file.path}: ${parsed.reason}`);
+    else if (taken.has(file.name)) findings.push(`${file.name}: plugin command is not used, as the name is taken`);
+    else {
+      taken.add(file.name);
+      commands.push(toCommand({ name: file.name, path: file.path, content: file.text, description: parsed.description }, file.source));
+    }
   }
   return { commands, findings };
 }

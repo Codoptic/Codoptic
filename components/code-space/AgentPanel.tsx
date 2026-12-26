@@ -4,7 +4,7 @@ import { readableAnswers } from '@/lib/code-space/clarificationAnswers';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -48,6 +48,7 @@ import { ActiveRunsNotice } from './ActiveRunsNotice';
 import { PendingSkills } from './PendingSkills';
 import { QueuedMessages } from './QueuedMessages';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
+import { ToolServersScreen } from './ToolServersScreen';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
 import { filterCommands } from '@/lib/code-space/client/slashPicker';
@@ -472,6 +473,7 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const [prompt, setPrompt] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [toolServersOpen, setToolServersOpen] = useState(false);
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
@@ -909,6 +911,7 @@ export function AgentPanel({
           items={[
             { id: 'model', label: 'Model and instructions', hint: providerSummary.split('/').pop(), icon: Cpu, tone: 'go', onSelect: onOpenModelConfig },
             ...(projectRootPath ? [{ id: 'rules', label: 'Permission rules', hint: 'What the agent may do without asking', icon: ShieldCheck, tone: 'good' as const, onSelect: () => setRulesOpen(true) }] : []),
+            ...(projectRootPath ? [{ id: 'tool-servers', label: 'Tool servers', hint: 'Sign in, and see what each server offers', icon: Plug, tone: 'go' as const, onSelect: () => setToolServersOpen(true) }] : []),
             ...(visibleKnowledgeGraph && onOpenKnowledgeGraph ? [{ id: 'graph', label: 'Knowledge graph', hint: `${visibleKnowledgeGraph.nodeCount} files, ${visibleKnowledgeGraph.edgeCount} links`, icon: Share2, onSelect: onOpenKnowledgeGraph }] : []),
             { id: 'diagram', label: 'Draw this project as a diagram', icon: Workflow, disabled: !canGenerateDiagram || isRunning, onSelect: onGenerateDiagram },
             ...(session ? [{ id: 'rename', label: 'Rename conversation', icon: Pencil, tone: 'change' as const, separated: true, onSelect: () => onRenameSession(session) }] : []),
@@ -1101,6 +1104,11 @@ export function AgentPanel({
       {rulesOpen && projectRootPath && (
         <Dialog title="Permission rules" description="What the agent may do in this project without asking you." onClose={() => setRulesOpen(false)}>
           <PermissionRulesPanel rootPath={projectRootPath} />
+        </Dialog>
+      )}
+      {toolServersOpen && projectRootPath && (
+        <Dialog title="Tool servers" description="The servers the agent may use here, and what each gives it." onClose={() => setToolServersOpen(false)}>
+          <ToolServersScreen rootPath={projectRootPath} />
         </Dialog>
       )}
     </div>

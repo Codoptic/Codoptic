@@ -1,0 +1,50 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { MCP_SERVER_NAME_PATTERN } from '@/lib/code-space/runtime/mcpApproval';
+import { McpError } from '@/lib/code-space/runtime/mcp/errors';
+import { addUserServer, removeUserServer, setUserServerDisabled, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
+
+export const runtime = 'nodejs';
+
+/**
+ * Adds, turns off or turns on, and removes servers in the person's own list (~/.codoptic/mcp.json). A new server runs only after
+ * its approval card is answered, as any server does. Header values, environment values and tokens are not accepted here: a remote
+ * server signs in through its own OAuth flow instead.
+ */
+const Name = z.string().regex(MCP_SERVER_NAME_PATTERN).max(32);
+const Add = z.object({
+  action: z.literal('add'),
+  name: Name,
+  url: z.string().min(8).max(2048).optional(),
+  command: z.string().min(1).max(512).optional(),
+  args: z.array(z.string().max(4096)).max(64).optional(),
+});
+const Toggle = z.object({ action: z.literal('toggle'), name: Name, disabled: z.boolean() });
+const Remove = z.object({ action: z.literal('remove'), name: Name });
+const Body = z.discriminatedUnion('action', [Add, Toggle, Remove]);
+
+const STATUS: Record<string, number> = { mcp_server_exists: 409, mcp_server_missing: 404 };
+
+export async function POST(req: Request): Promise<Response> {
+  const read = await readJsonBody(req, BODY_LIMITS.decision);
+  if (!read.ok) return read.response;
+  const body = Body.safeParse(read.value ?? {});
+  if (!body.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  const file = USER_MCP_FILE();
+  try {
+    const data = body.data;
+    if (data.action === 'add') {
+      if (Boolean(data.url) === Boolean(data.command)) return NextResponse.json({ error: 'Give either an address or a command, not both.' }, { status: 400 });
+      await addUserServer(file, { name: data.name, url: data.url, command: data.command, args: data.args });
+    } else if (data.action === 'toggle') {
+      await setUserServerDisabled(file, data.name, data.disabled);
+    } else {
+      await removeUserServer(file, data.name);
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    if (error instanceof McpError) return NextResponse.json({ error: error.message, code: error.code }, { status: STATUS[error.code] ?? 400 });
+    return NextResponse.json({ error: 'The server list could not be changed.' }, { status: 500 });
+  }
+}

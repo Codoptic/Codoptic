@@ -13,6 +13,7 @@ function ctxWith(result: FakeResult, specs: Array<{ name: string; description: s
     mcp: {
       invoke: async () => result,
       toolSpecs: () => specs.map((spec) => ({ ...spec, inputSchema: {} })),
+      unavailableNotices: () => [],
     },
   } as unknown as CodeAgentContext;
 }

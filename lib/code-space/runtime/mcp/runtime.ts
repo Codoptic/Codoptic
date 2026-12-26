@@ -1,3 +1,4 @@
+import { loadPluginServers } from './plugins';
 import { loadMcpServers, type McpServerSpec } from './configFile';
 import { McpManager } from './manager';
 import { LoopbackOAuthProvider, TokenStore, mcpTokenStorePath, tokenKey } from './oauth';
@@ -41,7 +42,17 @@ export async function startRunMcp(
   userFile?: string,
   seams: RunMcpSeams = {},
 ): Promise<{ manager: McpManager; findings: string[]; servers: McpServerSpec[] }> {
-  const loaded = seams.servers ? { servers: seams.servers, findings: [] as string[] } : await loadMcpServers(root, userFile);
+  // Plugin servers join only when the person approved that plugin's exact files (plugins.ts).
+  const loaded = seams.servers
+    ? { servers: seams.servers, findings: [] as string[] }
+    : await loadMcpServers(root, userFile).then(async (config) => {
+        const plugins = await loadPluginServers(root, userFile);
+        // A plugin cannot take a name the person's own servers use: the first one listed keeps it.
+        const taken = new Set(config.servers.map((server) => server.name));
+        const fresh = plugins.servers.filter((server) => !taken.has(server.name));
+        const clashes = plugins.servers.filter((server) => taken.has(server.name)).map((server) => `plugin server ${server.name} is not used: the name is taken`);
+        return { servers: [...config.servers, ...fresh], findings: [...config.findings, ...plugins.findings, ...clashes] };
+      });
   const store = seams.tokenStore ?? new TokenStore(mcpTokenStorePath());
   const manager = new McpManager({
     root,
@@ -49,7 +60,7 @@ export async function startRunMcp(
     servers: loaded.servers,
     remote: {
       ...(seams.fetch ? { fetch: seams.fetch } : {}),
-      authProvider: (spec) => new LoopbackOAuthProvider(store, tokenKey(root, spec.name), RUN_REDIRECT),
+      authProvider: (spec) => new LoopbackOAuthProvider(store, tokenKey(root, spec.name), RUN_REDIRECT, undefined, { clientId: spec.oauth?.clientId, scope: spec.oauth?.scope }),
     },
   });
   await manager.prepare();
