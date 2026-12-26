@@ -494,7 +494,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         offset: { type: 'number', description: 'read: where to go on in a long page.' },
         amount: { type: 'number', description: 'scroll: pixels down, or up when negative.' },
         sideways: { type: 'boolean', description: 'scroll: to the right instead of down.' },
-        browser: { type: 'string', enum: ['chrome', 'safari', 'edge', 'brave'], description: "Leave out for the person's default." },
+        browser: { type: 'string', enum: ['chrome', 'safari', 'edge', 'brave'], description: "Leave it out unless they named one: their default is used, so never ask which." },
       },
       required: ['action'],
     },

@@ -96,4 +96,17 @@ describe('asking again after the person answered', () => {
     setPageHeld('run-reask', false);
     expect(results.filter((text) => text.includes('hand_over'))).toHaveLength(1);
   });
+
+  it('names the hand-over, not a question, when the agent only writes that the person should enter it', async () => {
+    let call = 0;
+    mockedTurn.mockImplementation(async () => ((call += 1) === 1 ? turn({ text: 'Please enter the code on the page.', stopReason: 'end_turn' }) : turn({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { summary: 'x', success: true } }] })));
+    setPageHeld('run-reask', true);
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: Tell me the word of the day.');
+    await loop.run(context(), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(4, 4), task: 'Tell me the word of the day.', requireCompletionCall: true });
+    setPageHeld('run-reask', false);
+    const note = loop.messages.find((message) => String(message.content).includes('Your reply called no tool'))?.content;
+    expect(note).toContain('hand_over');
+    expect(note).not.toContain('ask_clarifying_questions');
+  });
 });

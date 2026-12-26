@@ -1143,7 +1143,10 @@ export class CodeAgentLoop {
               'Your reply called no tool, so nothing was done and the run has not finished.',
               'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
               'If the task is finished, call attempt_completion with your summary; for a question, put the full answer in the summary.',
-              'If you need the user to decide something, call ask_clarifying_questions.',
+              // The page waits for the person: they are asked there, not in the chat.
+              pageHeld(ctx.runId)
+                ? 'If the open page needs the person (a code, password, check or payment), call user_browser with action "hand_over", its tab, and text saying what to do.'
+                : 'If you need the user to decide something, call ask_clarifying_questions.',
             ].join(' '),
           });
           continue;

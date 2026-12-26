@@ -532,7 +532,9 @@ const methods = {
     if (asking.has(tabId)) return { ok: true };
     return inTurn(tabId, async () => {
       if (kind !== 'move') hands.set(tabId, Date.now());
-      const mouse = (type, more) => cdp(tabId, 'Input.dispatchMouseEvent', { type, x, y, modifiers: held, ...more });
+      // A click that brings up a box is only over once the box is answered, and the person has to see it first.
+      const orBox = (done) => { let timer; return Promise.race([done, new Promise((ok) => { timer = setInterval(() => asking.has(tabId) && ok(), 50); })]).finally(() => clearInterval(timer)); };
+      const mouse = (type, more) => { const sent = cdp(tabId, 'Input.dispatchMouseEvent', { type, x, y, modifiers: held, ...more }); sent.catch(() => undefined); return orBox(sent); };
       if (kind === 'move') await mouse('mouseMoved', { button: 'none' });
       else if (kind === 'drag') await mouse('mouseMoved', { button, buttons: 1 });
       else if (kind === 'down') await mouse('mousePressed', { button, buttons: button === 'right' ? 2 : 1, clickCount: count });
@@ -546,7 +548,7 @@ const methods = {
         if (kind === 'text') { if (!nowhere) await cdp(tabId, 'Input.insertText', { text }); }
         else if (kind === 'key') {
           const at = parseKey(key);
-          if (at) await pressKey(tabId, at);
+          if (at) { const sent = pressKey(tabId, at); sent.catch(() => undefined); await orBox(sent); }
         }
       }
       if (kind !== 'move' && kind !== 'wheel' && kind !== 'drag' && !asking.has(tabId)) await inPage(tabId, 'caret', ['keep']).catch(() => undefined);

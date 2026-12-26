@@ -243,11 +243,14 @@ async function main() {
     check('a yes to one question is no yes to another', out.includes('kept') && !out.includes('paid'), out);
     hub.setMode(runId, 'person');
     for (const [answer, words] of [[true, 'yes yes'], [false, 'yes yes no']] as const) {
-      const pressed = press(60, 40);
+      const began = Date.now();
+      let took = 0;
+      const pressed = press(60, 40).then(() => { took = Date.now() - began; });
       let box;
       for (let i = 0; i < 30 && !(box = hub.screenState(runId).box); i += 1) await sleep(100);
       await hub.personInput(runId, { kind: 'answer', ok: answer });
       await pressed;
+      check('and their click does not wait for the answer', took < 3_000, `${took} ms`);
       await sleep(300);
       const text = (await link.call<Array<{ lines: string[] }>>('page', { tabId: tab, name: 'read' }))[0]!.lines.join(' ');
       check(`the person answers what their own click brought up (${answer ? 'OK' : 'Cancel'})`, box?.message === 'Delete 7?' && text.replace(/.*kept/, 'yes').length >= 3 && text.includes(answer ? 'kept yes' : 'kept yes no'), `${JSON.stringify(box)} ${text} (${words})`);
