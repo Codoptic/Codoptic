@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ToolSpec } from '@/lib/agent/providers';
@@ -9,7 +9,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
-import { LONG_WRITE_END, LONG_WRITE_START, longWriteEnd } from '../tools/editTools';
+import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd } from '../tools/editTools';
 
 // Re-bench sys7 to sys9: a long spec sent inside one create_files call was cut off at the output limit three or four
 // times, about twelve minutes, and none of it arrived (the upstream sends a tool call only once it is complete). With
@@ -81,7 +81,8 @@ describe('a file written with create_files more: true', () => {
   it('keeps a file as it is until the first new text of a rewrite arrives (re-bench cmp1: 57,000 characters wiped by one call)', async () => {
     const onDisk: string[] = [];
     const replies: AssistantTurn[] = [
-      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\n', reason: 'a' }] } }] }),
+      // The project had this file before the run.
+      turn({ toolCalls: [{ id: 'c1', name: 'read_file', input: { path: 'a.js' } }] }),
       // A rewrite listed without content: nothing may be lost yet.
       turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'a.js', more: true }] } }] }),
       // A remark with no protocol line is not the file.
@@ -96,6 +97,7 @@ describe('a file written with create_files more: true', () => {
       onDisk.push(await readFile(path.join(tmpDir, 'a.js'), 'utf8').catch(() => ''));
       return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
     });
+    await writeFile(path.join(tmpDir, 'a.js'), 'const a = 1;\n');
     const ctx = context();
     const loop = new CodeAgentLoop();
     loop.seed('System contract.', 'Task: write a.js');
@@ -108,6 +110,41 @@ describe('a file written with create_files more: true', () => {
     // An empty string for a file that has text is the same request, not a request to empty it.
     expect(onDisk[6]).toBe('const b = 2;\nconst c = 3;\n');
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const d = 4;\n');
+  });
+
+  it('adds what comes to a file this run ended, and replaces it only when the file itself comes again (re-bench proof-6: 326 lines lost to "continue")', async () => {
+    const lasts: string[] = [];
+    const onDisk: string[] = [];
+    const first = "import { a } from './a';\n\nexport const LIMIT_OF_ROWS = 10;\n";
+    const more = '/* ==== */\nexport function findIssue() {\n  return LIMIT_OF_ROWS;\n}\n';
+    const again = "import { a } from './a';\n\nexport const LIMIT_OF_ROWS = 20;\n";
+    const ask = (id: string) => turn({ toolCalls: [{ id, name: 'create_files', input: { files: [{ path: 'g.ts', reason: 'Continue g.ts' }] } }] });
+    const text = (body: string) => turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\n${body}${LONG_WRITE_END}\n` });
+    const replies = [ask('c1'), text(first), ask('c2'), text(more), ask('c3'), text(again), turn({ toolCalls: [{ id: 'c4', name: 'attempt_completion', input: { summary: 'Wrote g.ts.' } }] })];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      lasts.push(JSON.stringify((args[1] as unknown[]).slice(-3)));
+      onDisk.push(await readFile(path.join(tmpDir, 'g.ts'), 'utf8').catch(() => ''));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write g.ts');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    // The model has no tools then: it is told where the file ends, and how to write it anew.
+    expect(lasts[3]).toContain('g.ts already has 3 lines, and what you send now goes after them.');
+    expect(lasts[3]).toContain('To write g.ts anew instead, send the whole file from its first line');
+    expect(onDisk[4]).toBe(first + more);
+    expect(onDisk[6]).toBe(again);
+  });
+
+  it('tells a file sent again from the rest of it', () => {
+    const file = "/* ==== */\nimport { one } from './one';\nexport const first = one(1, 2);\nexport const second = one(3, 4);\n";
+    expect(isFileAgain('', 'anything')).toBe(true);
+    expect(isFileAgain("import x from 'x';\nlet a = 1;\n", "import x from 'x';\nlet b = 2;\n")).toBe(true);
+    // A comment rule opens both, and says nothing.
+    expect(isFileAgain(file, '/* ==== */\nexport function third() {\n  return first + second;\n}\n')).toBe(false);
+    // Another first line, but the same file underneath.
+    expect(isFileAgain(file, `// Rows of the table\n${file}export const third = one(5, 6);\n`)).toBe(true);
   });
 
   it('begins the reply that carries a file, and takes an empty content field as "the text comes next" (fretboard mission 5)', async () => {

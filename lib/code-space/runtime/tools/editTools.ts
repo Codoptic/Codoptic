@@ -1217,7 +1217,7 @@ export async function createFiles(
   const continued = [...files].reverse().find((file) => file.more && !file.textFollows);
   const order = [...following, ...(continued ? [continued] : [])];
   if (order.length && !ctx.longWrite) {
-    const [first, ...rest] = order.map((file) => ({ path: file.path, reason: file.reason, ...(rewrites.has(file) ? { replace: true } : {}) }));
+    const [first, ...rest] = order.map((file) => ({ path: file.path, reason: file.reason, ...(rewrites.has(file) ? { replace: ctx.ledger.get(file.path)?.existedBefore === false ? 'if-again' as const : true as const } : {}) }));
     ctx.longWrite = { ...first!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
     const holds = ctx.ledger.get(first!.path)?.afterContent ?? ctx.proposedLedger.get(first!.path)?.afterContent ?? '';
     notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path), first!.replace, holds));
@@ -1390,16 +1390,34 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
 /** Lines of a file's end shown to a reply that adds to it: the model has no tools then, and cannot look. */
 const END_SHOWN_LINES = 30;
 
-export function longWriteStartNote(filePath: string, then: string[] = [], rewrite = false, holds = ''): string {
+/** The least a line has to say to tell one file from another: closers and short statements are in every file. */
+const TELLING_CHARS = 20;
+
+/**
+ * Whether new text for a file is that file again, or what comes after it: it opens the same way, or most of its lines are there already.
+ * 28 Dec 2026: a model ended 326 good lines with the end line, called create_files to "continue guards.ts", and what it sent replaced them.
+ */
+export function isFileAgain(existing: string, text: string): boolean {
+  const telling = (value: string) => value.split('\n').map((line) => line.trim()).filter((line) => line.length >= TELLING_CHARS);
+  const first = (value: string) => value.split('\n').find((line) => line.trim())?.trim() ?? '';
+  if (!existing.trim()) return true;
+  // A rule of dashes or an opening comment mark starts many parts of one file.
+  if (first(existing) === first(text) && /[\p{L}\p{N}]/u.test(first(text))) return true;
+  const known = new Set(telling(existing));
+  const lines = telling(text);
+  return lines.length > 0 && lines.filter((line) => known.has(line)).length * 2 > lines.length;
+}
+
+export function longWriteStartNote(filePath: string, then: string[] = [], rewrite: boolean | 'if-again' = false, holds = ''): string {
   const lines = holds.split('\n');
   if (lines.at(-1) === '') lines.pop();
-  const end = !rewrite && lines.length
+  const end = rewrite !== true && lines.length
     ? `${filePath} already has ${lines.length} lines, and what you send now goes after them. Do not send them again. Its last lines are:\n${lines.slice(-END_SHOWN_LINES).join('\n')}\n\n`
     : '';
   const next = then.length
     ? ` After that line, go straight on with the content of ${then.join(', then ')}, in that order, each ended by the same line; they may share a reply.`
     : '';
-  const kept = rewrite ? ` ${filePath} keeps its present text until your first new text arrives, which replaces all of it, so send the whole file.` : '';
+  const kept = rewrite === 'if-again' && lines.length ? ` To write ${filePath} anew instead, send the whole file from its first line: it then takes the place of what is there.` : rewrite ? ` ${filePath} keeps its present text until your first new text arrives, which replaces all of it, so send the whole file.` : '';
   return `${end}${filePath} continues in your next replies: write its content as plain text, with no tool call and no code fence around it. Put the line ${LONG_WRITE_START} directly before the first line of the file: only what follows that line goes into the file, so anything you want to work out or say comes before it. Each reply is added to the end of the file as it arrives, and a reply that stops at the length limit keeps every complete line, so stop anywhere and carry on in the next reply. A reply that carries on from an earlier one starts with the next line of the file. End the file with the line ${LONG_WRITE_END}.${next}${kept} No tools are offered until then.`;
 }
 
