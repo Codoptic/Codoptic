@@ -56,10 +56,13 @@ function render(r: ResearchRecord): HTMLDivElement {
 const buttonNamed = (el: HTMLElement, name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
 
 describe('ReportView', () => {
-  it('shows the report with its claim marked by icon and word, and a citation that opens its quote', () => {
+  it('says how many statements were confirmed, leaves confirmed ones unmarked, and opens the quote behind a citation', () => {
     const el = render(record());
     expect(el.textContent).toContain('Latency fell 40% after the change');
-    expect(el.querySelector('[aria-label="Supported: see the evidence"]')).not.toBeNull();
+    expect(el.textContent).toContain('1 of 1 statements confirmed by their source.');
+    expect(el.querySelector('[aria-label*="see the evidence"]')).toBeNull();
+    const doubted = render(record({ claims: [{ id: 'c1', text: 'x [F1].', citations: [1], findings: ['F1'], status: 'partly', inBody: true }] }));
+    expect(doubted.querySelector('[aria-label="Partly: see the evidence"]')).not.toBeNull();
     const citation = buttonNamed(el, 'Source 1');
     expect(citation).toBeTruthy();
     act(() => citation?.click());

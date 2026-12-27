@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, Loader2, MessageSquarePlus, Plus, Printer, Square, Wrench, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Plus, Printer, Square, Wrench, XCircle, type LucideIcon } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
 import { useModelSettings } from '@/components/runs/StartForms';
 import { PlanEditor } from './PlanEditor';
@@ -57,6 +57,18 @@ export function prepareMarkdown(markdown: string): string {
 
 function sourceStatus(s: ResearchSource): string {
   return s.status === 'read' ? 'Read' : s.status === 'unreadable' ? 'Could not be read' : 'Found, not read';
+}
+
+/** The pages read are listed beside the text, so the written list at its end is for the copied and downloaded file only. */
+function withoutSources(markdown: string): string {
+  const at = markdown.lastIndexOf('\n## Sources\n');
+  return at < 0 ? markdown : markdown.slice(0, at);
+}
+
+/** "22 of 24 statements confirmed. 1 rewritten, 1 left out." Only what happened is named. */
+export function checkLine(check: NonNullable<ResearchRecord['check']>): string {
+  const rest = [[check.partly, 'partly confirmed'], [check.repaired, 'rewritten'], [check.contradicted, 'contradicted by a source'], [check.removed, 'left out']].filter(([n]) => Number(n) > 0).map(([n, words]) => `${n} ${words}`);
+  return `${check.supported} of ${check.checked} statements confirmed by their source.${rest.length ? ` ${rest.join(', ')}.` : ''}`;
 }
 
 export function ReportView({ initial }: { initial: ResearchRecord }) {
@@ -149,7 +161,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
   }
 
   const readSources = record.sources.filter((s) => s.status === 'read');
-  const status = STATUS[record.status];
+  const status = record.stage === 'plan_ready' && running ? { label: 'Check the plan', icon: ListChecks, tone: 'text-warn' } : STATUS[record.status];
   const StatusIcon = status.icon;
   const sourceOf = (n: number) => record.sources.find((s) => s.n === n);
   const quotesFor = (predicate: (f: ResearchRecord['findings'][number]) => boolean) => record.findings.filter(predicate);
@@ -166,7 +178,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               setOpenClaim(null);
             }}
             aria-label={`Source ${n}`}
-            className="mx-0.5 inline-flex min-h-7 items-center rounded px-1 font-mono text-xs text-accent underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2"
+            className="ml-0.5 inline min-h-0 min-w-0 rounded text-xs text-accent underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2"
           >
             [{n}]
           </button>
@@ -176,6 +188,8 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
         const id = href.slice('#claim-'.length);
         const claim = record.claims.find((c) => c.id === id);
         if (!claim) return null;
+        // A confirmed sentence needs no mark: the line at the top says how many were confirmed, and its number opens the quote.
+        if (claim.status === 'supported') return null;
         const meta = CLAIM[claim.status];
         const Icon = meta.icon;
         return (
@@ -186,16 +200,15 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               setOpenSource(null);
             }}
             aria-label={`${meta.label}: see the evidence`}
-            title={claim.status === 'supported' ? 'Supported by its source' : undefined}
             className={`ml-1 inline-flex min-h-7 items-center gap-1 rounded px-1 align-middle text-xs hover:bg-ink-800 ${meta.tone}`}
           >
             <Icon size={14} aria-hidden />
-            {claim.status === 'supported' ? null : <span>{meta.label}</span>}
+            <span>{meta.label}</span>
           </button>
         );
       }
       return (
-        <a href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline-offset-2 hover:underline">
+        <a href={href} target="_blank" rel="noreferrer noopener" className="break-words text-accent underline-offset-2 hover:underline">
           {children}
         </a>
       );
@@ -210,10 +223,10 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
           {record.title !== record.question ? <p className="text-sm text-ink-400">{record.question}</p> : null}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className={`inline-flex items-center gap-1.5 ${status.tone}`}>
-              <StatusIcon size={16} aria-hidden className={record.status === 'running' ? 'animate-spin motion-reduce:animate-none' : undefined} />
+              <StatusIcon size={16} aria-hidden className={record.status === 'running' && record.stage !== 'plan_ready' ? 'animate-spin motion-reduce:animate-none' : undefined} />
               {status.label}
             </span>
-            {record.status === 'running' ? <span className="text-ink-400">{STAGE[record.stage]}</span> : null}
+            {record.status === 'running' && record.stage !== 'plan_ready' ? <span className="text-ink-400">{STAGE[record.stage]}</span> : null}
             {record.parentId ? (
               <a href={`/research/${record.parentId}`} className="text-accent underline-offset-2 hover:underline">
                 Continues an earlier report
@@ -222,8 +235,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
           </div>
           {record.check ? (
             <p className="text-sm text-ink-400">
-              {record.check.checked} claims checked: {record.check.supported} supported, {record.check.partly} partly, {record.check.repaired} rewritten,{' '}
-              {record.check.notSupported} not supported, {record.check.contradicted} contradicted, {record.check.removed} left out.
+              {checkLine(record.check)}
             </p>
           ) : null}
           {record.error ? <p className="text-sm text-ink-400">{record.error}</p> : null}
@@ -258,9 +270,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               </Button>
             </form>
           ) : null}
-          <p role="status" className="min-h-5 text-sm text-ink-400">
-            {message ?? ''}
-          </p>
+          <p role="status" className="text-sm text-ink-400 empty:hidden">{message ?? ''}</p>
         </header>
 
         {record.stage === 'plan_ready' && running ? (
@@ -272,8 +282,9 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
             }}
           />
         ) : record.lanes.length ? (
-          <section aria-label="Questions researched" className="border-b border-ink-700 py-4">
-            <ul className="flex flex-col gap-2">
+          <details open={running} className="border-b border-ink-700 py-1">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-ink-100">{record.lanes.length} {record.lanes.length === 1 ? 'question' : 'questions'}{running ? '' : ' researched'}</summary>
+            <ul className="flex flex-col gap-2 pb-3">
               {record.lanes.map((lane: Lane) => {
                 const meta = LANE[lane.state];
                 const Icon = meta.icon;
@@ -287,21 +298,21 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
                     <span className="text-ink-400">
                       {lane.pagesRead} page{lane.pagesRead === 1 ? '' : 's'}
                     </span>
-                    {lane.note ? <span className="basis-full text-ink-400">{lane.note}</span> : null}
+                    {lane.note && lane.state !== 'done' ? <span className="basis-full text-ink-400">{lane.note}</span> : null}
                   </li>
                 );
               })}
             </ul>
-          </section>
+          </details>
         ) : null}
 
         <div className="pt-4 text-sm leading-relaxed text-ink-100 print:text-black [&_h1]:hidden [&_h2]:mb-1 [&_h2]:mt-5 [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
           {record.markdown ? (
             <ReactMarkdown components={components} rehypePlugins={[rehypeSanitize]} remarkPlugins={[remarkGfm]}>
-              {prepareMarkdown(record.markedMarkdown || record.markdown)}
+              {prepareMarkdown(withoutSources(record.markedMarkdown || record.markdown))}
             </ReactMarkdown>
           ) : (
-            <p className="text-ink-400">{running ? 'The report will appear here when it is written.' : 'There is no report text.'}</p>
+            record.stage === 'plan_ready' && running ? null : <p className="text-ink-400">{running ? 'The report will appear here when it is written.' : 'There is no report text.'}</p>
           )}
         </div>
       </article>
@@ -333,8 +344,8 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
                   }}
                   className="flex min-h-11 w-full flex-col gap-0.5 py-2 text-left text-sm hover:bg-ink-900"
                 >
-                  <span className="text-ink-100">
-                    <span className="font-mono text-xs text-accent">[{s.n}]</span> {s.title}
+                  <span className="break-words text-ink-100">
+                    <span className="text-accent">[{s.n}]</span> {s.title}
                   </span>
                   <span className="break-all text-xs text-ink-400">{s.address}</span>
                   <span className="text-xs text-ink-400">

@@ -69,7 +69,7 @@ export function ModeToggle() {
   return (
     <nav
       aria-label="Main"
-      className="z-30 flex shrink-0 items-stretch gap-1 border-t border-ink-700 bg-ink-900 px-2 pt-1 [padding-bottom:max(4px,env(safe-area-inset-bottom))] md:w-[76px] md:flex-col md:border-r md:border-t-0 md:p-1.5"
+      className="z-30 flex shrink-0 items-stretch gap-1 border-t border-ink-700 bg-ink-900 px-2 pt-1 [padding-bottom:max(4px,env(safe-area-inset-bottom))] md:w-[76px] md:flex-col md:border-r md:border-t-0 md:p-1.5 print:hidden"
     >
       <Link href="/" aria-label="Codoptic home" className="mb-2 hidden h-12 items-center justify-center rounded-lg md:flex">
         <Image alt="" src={logo} className="h-8 w-8 rounded-md bg-black object-contain" priority />

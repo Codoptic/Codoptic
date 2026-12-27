@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -31,7 +31,8 @@ const PLACES: Array<{ href: string; title: string; description: string; icon: Lu
   { href: '/settings', title: 'Settings', description: 'Choose the AI provider, model and keys that each place uses.', icon: Settings2 },
 ];
 
-export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
+/** `children` stand in for the place's own content, for a page that belongs to a place, such as one research report under Runs. */
+export function CodopticWorkbench({ routeMode, children }: { routeMode?: Mode; children?: ReactNode }) {
   const mode = useDiagramStore((s) => s.mode);
   const theme = useDiagramStore((s) => s.theme);
   const setMode = useDiagramStore((s) => s.setMode);
@@ -206,10 +207,10 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
 
   // Motivation vs Logic: the shell owns product-level theming and fixed workspace regions so editor, canvas, and inspector read as one enterprise workbench while the canvas remains layout-contained.
   return (
-    <div data-theme={theme} className="flex h-dvh flex-col-reverse overflow-hidden bg-ink-950 text-ink-100 md:flex-row">
+    <div data-theme={theme} className="flex h-dvh flex-col-reverse overflow-hidden bg-ink-950 text-ink-100 md:flex-row print:block print:h-auto print:overflow-visible">
       <ModeToggle />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {mode === 'editor' ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden print:overflow-visible">
+      {children ?? (mode === 'editor' ? (
         <DiagramWorkspace canvasRef={canvasRef} />
       ) : mode === 'multi-layer' ? (
         // Root Cause vs Logic: Multi Layer was reachable from the toggle but fell through to AgentPanel, so the dedicated pipeline UI never mounted. Keep it as an explicit shell branch while editor remains the rendering destination for generated layers.
@@ -235,7 +236,7 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
         <main className="flex-1 min-h-0 overflow-hidden bg-ink-850">
           <GeneratePage kind="agent" />
         </main>
-      )}
+      ))}
       </div>
     </div>
   );

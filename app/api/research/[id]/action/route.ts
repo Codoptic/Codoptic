@@ -49,6 +49,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
   try {
     const handle = startResearch({ question: body.question, parent: record, deps: { model: modelFromSession(session.session), ...liveSearchAndRead() } });
+    await handle.saved.catch(() => undefined);
     return NextResponse.json({ id: handle.id }, { status: 202 });
   } catch (error) {
     return NextResponse.json({ error: describeError(error) }, { status: 500 });

@@ -41,6 +41,8 @@ export interface StartOptions {
 
 export interface RunHandle {
   id: string;
+  /** The report exists on disk, so its page can be opened. */
+  saved: Promise<void>;
   /** Resolves with the final record, complete or partial. Never rejects. */
   done: Promise<ResearchRecord>;
 }
@@ -133,9 +135,10 @@ export function startResearch(opts: StartOptions): RunHandle {
     return next;
   };
 
+  const saved = save();
   const done = (async () => {
     try {
-      await save();
+      await saved;
       await runResearch({
         record,
         book,
@@ -158,5 +161,5 @@ export function startResearch(opts: StartOptions): RunHandle {
     }
     return record;
   })();
-  return { id, done };
+  return { id, saved, done };
 }
