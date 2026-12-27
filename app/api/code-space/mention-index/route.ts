@@ -1,9 +1,8 @@
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { promises as fs } from 'node:fs';
 import { NextResponse } from 'next/server';
-import fg from 'fast-glob';
 import { z } from 'zod';
-import { pickerIgnoreGlobs } from '@/lib/code-space/mentions/ignorePolicy';
+import { projectFileList } from '@/lib/code-space/mentions/projectIndex';
 import { defaultRepoPath, guardPath } from '@/lib/security/pathGuard';
 
 export const runtime = 'nodejs';
@@ -20,60 +19,6 @@ const Query = z.object({
   rootPath: z.string().optional(),
   refresh: z.enum(['true', 'false']).optional(),
 });
-
-interface MentionIndexFile {
-  path: string;
-  size: number;
-  mtime: number;
-}
-
-interface MentionIndexPayload {
-  rootPath: string;
-  generatedAt: number;
-  files: MentionIndexFile[];
-  truncated: boolean;
-}
-
-const SCAN_CAP = 20_000;
-const CACHE_TTL_MS = 10_000;
-const cache: Map<string, { generatedAt: number; payload: MentionIndexPayload }> =
-  ((globalThis as Record<string, unknown>).__mentionIndexCache as
-    | Map<string, { generatedAt: number; payload: MentionIndexPayload }>
-    | undefined) ?? new Map();
-(globalThis as Record<string, unknown>).__mentionIndexCache = cache;
-
-async function scanProject(rootPath: string): Promise<MentionIndexPayload> {
-  const ignore = pickerIgnoreGlobs();
-  const matches = await fg(['**/*'], {
-    cwd: rootPath,
-    onlyFiles: true,
-    dot: true,
-    absolute: false,
-    unique: true,
-    followSymbolicLinks: false,
-    ignore,
-    suppressErrors: true,
-    stats: true,
-  });
-
-  const files: MentionIndexFile[] = [];
-  for (const entry of matches) {
-    if (files.length >= SCAN_CAP) break;
-    const stats = entry.stats;
-    files.push({
-      path: entry.path.replace(/\\/g, '/'),
-      size: stats?.size ?? 0,
-      mtime: stats?.mtimeMs ?? 0,
-    });
-  }
-
-  return {
-    rootPath,
-    generatedAt: Date.now(),
-    files,
-    truncated: matches.length >= SCAN_CAP,
-  };
-}
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -100,19 +45,8 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Project root not found' }, { status: 404 });
   }
 
-  const cacheKey = guarded.resolved;
-  const cached = cache.get(cacheKey);
-  const now = Date.now();
-  const force = parsed.data.refresh === 'true';
-  if (!force && cached && now - cached.generatedAt < CACHE_TTL_MS) {
-    return NextResponse.json(cached.payload, {
-      headers: { 'Cache-Control': 'no-store' },
-    });
-  }
-
   try {
-    const payload = await scanProject(guarded.resolved);
-    cache.set(cacheKey, { generatedAt: payload.generatedAt, payload });
+    const payload = await projectFileList(guarded.resolved, { refresh: parsed.data.refresh === 'true' });
     return NextResponse.json(payload, {
       headers: { 'Cache-Control': 'no-store' },
     });

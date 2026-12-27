@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
@@ -7,13 +6,10 @@ import { isCodeSpaceHiddenPath } from '@/lib/code-space/core';
 import { realPathWithin, resolveCodeSpaceChild } from '@/lib/code-space/runtime/filePaths';
 import { isProtectedWriteTarget } from '@/lib/security/pathGuard';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
-import { processShared } from '@/lib/processShared';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
+import { readEditorFile, saveEditorFile } from '@/lib/code-space/fileEditor';
 
 export const runtime = 'nodejs';
-
-/** Largest file the editor opens or saves. */
-const MAX_EDITOR_FILE_BYTES = 8 * 1024 * 1024;
 
 const Query = z.object({
   rootPath: z.string().optional(),
@@ -57,10 +53,6 @@ const Body = z.discriminatedUnion('action', [
     nextPath: z.string().min(1),
   }),
 ]);
-
-function sha256(content: string | Buffer): string {
-  return createHash('sha256').update(content).digest('hex');
-}
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -129,19 +121,9 @@ export async function POST(req: Request) {
 
   if (parsed.data.action === 'read') {
     try {
-      const info = await fs.stat(resolved.child);
-      if (info.size > MAX_EDITOR_FILE_BYTES) {
-        return NextResponse.json({ error: `File is too large to open (${Math.round(info.size / 1024 / 1024)} MiB; limit ${MAX_EDITOR_FILE_BYTES / 1024 / 1024} MiB).` }, { status: 413 });
-      }
-      const buffer = await fs.readFile(resolved.child);
-      if (buffer.includes(0)) return NextResponse.json({ error: 'Binary files cannot be opened in Code Space yet.' }, { status: 415 });
-      const content = buffer.toString('utf8');
-      return NextResponse.json({
-        path: resolved.rel,
-        content,
-        hash: sha256(content),
-        modifiedAt: (await fs.stat(resolved.child)).mtimeMs,
-      });
+      const read = await readEditorFile(resolved.child);
+      if (!read.ok) return NextResponse.json({ error: read.error }, { status: read.status });
+      return NextResponse.json({ path: resolved.rel, content: read.content, hash: read.hash, modifiedAt: read.modifiedAt });
     } catch (err) {
       return publicErrorResponse(err);
     }
@@ -192,63 +174,13 @@ export async function POST(req: Request) {
     }
   }
 
-  return oneSaveAtATime(resolved.child, () => save(resolved, parsed.data as WriteBody));
-}
-
-type WriteBody = Extract<z.infer<typeof Body>, { action: 'write' }>;
-
-/** Saves to one file wait for each other, so the second of two sent together sees the first and is told of the conflict. */
-const saving = processShared('fileSaves', () => new Map<string, Promise<unknown>>());
-async function oneSaveAtATime<T>(file: string, work: () => Promise<T>): Promise<T> {
-  const mine = (saving.get(file) ?? Promise.resolve()).then(work, work);
-  saving.set(file, mine);
   try {
-    return await mine;
-  } finally {
-    if (saving.get(file) === mine) saving.delete(file);
-  }
-}
-
-async function save(resolved: { child: string; rel: string }, input: WriteBody): Promise<NextResponse> {
-  try {
-    let currentHash: string | null = null;
-    try {
-      currentHash = sha256(await fs.readFile(resolved.child, 'utf8'));
-    } catch {
-      currentHash = null;
-    }
-    if (Buffer.byteLength(input.content) > MAX_EDITOR_FILE_BYTES) {
-      return NextResponse.json({ error: 'Content is too large to save from the editor.' }, { status: 413 });
-    }
-    // M12: overwriting an existing file needs the hash the editor loaded, so a save can never
-    // silently discard changes the agent or another tab made in the meantime.
-    if (currentHash && !input.expectedHash) {
-      return NextResponse.json(
-        { error: 'This file already exists. Reload it before saving so changes made elsewhere are not lost.', code: 'CONFLICT', currentHash },
-        { status: 409 },
-      );
-    }
-    if (input.expectedHash && currentHash && input.expectedHash !== currentHash) {
-      return NextResponse.json(
-        {
-          error: 'File changed externally. Review the latest content before overwriting.',
-          code: 'CONFLICT',
-          currentHash,
-        },
-        { status: 409 },
-      );
-    }
-    await fs.mkdir(path.dirname(resolved.child), { recursive: true });
-    const temp = `${resolved.child}.codoptic-${process.pid}-${Date.now()}.tmp`;
-    try {
-      await fs.writeFile(temp, input.content, 'utf8');
-      await fs.rename(temp, resolved.child);
-    } catch (error) {
-      await fs.rm(temp, { force: true }).catch(() => undefined);
-      throw error;
-    }
-    return NextResponse.json({ path: resolved.rel, hash: sha256(input.content), savedAt: Date.now() });
+    const saved = await saveEditorFile(resolved.child, parsed.data as WriteBody);
+    if (!saved.ok) return NextResponse.json({ error: saved.error, ...(saved.code ? { code: saved.code, currentHash: saved.currentHash } : {}) }, { status: saved.status });
+    return NextResponse.json({ path: resolved.rel, hash: saved.hash, savedAt: saved.savedAt });
   } catch (err) {
     return publicErrorResponse(err);
   }
 }
+
+type WriteBody = Extract<z.infer<typeof Body>, { action: 'write' }>;
