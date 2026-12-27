@@ -204,9 +204,25 @@ function runtimePathVariants(normalizedPath: string): string[] {
   return Array.from(variants).filter(Boolean);
 }
 
+/** Files ranked for the first look. A folder that holds many projects has far more; the agent searches those with its own tools. */
+const RANKED_FILES = 40_000;
+
+function nearestTheTop(files: string[], limit: number): string[] {
+  if (files.length <= limit) return files;
+  const byDepth: string[][] = [];
+  for (const file of files) {
+    let depth = 0;
+    for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) depth += 1;
+    const level = (byDepth[depth] ??= []);
+    if (level.length < limit) level.push(file);
+  }
+  return byDepth.flat().slice(0, limit);
+}
+
 export class ContextGraphEngine {
   async collectProjectContext(root: string, prompt: string, options: ContextGraphOptions = {}): Promise<ContextGraphResult> {
-    const candidates = await listRepositoryFiles(root);
+    const listed = await listRepositoryFiles(root);
+    const candidates = nearestTheTop(listed, RANKED_FILES);
     const candidateSet = new Set(candidates);
     const terms = promptTerms(prompt);
     const scores = new Map<string, { score: number; reasons: Set<ContextReason>; details: Set<string> }>();
@@ -366,6 +382,7 @@ export class ContextGraphEngine {
       .slice(0, 15)
       .map((item) => item.file);
     const missingContextWarnings: string[] = [];
+    if (listed.length > candidates.length) missingContextWarnings.push(`This folder holds ${listed.length} files, so only the ${candidates.length} nearest its top were ranked. Search for anything deeper.`);
     for (const attachment of options.attachments ?? []) {
       const normalized = normalizeContextPath(attachment.relativePath);
       if (attachment.kind === 'file' && !selectedFiles.includes(normalized)) missingContextWarnings.push(`Mentioned file was not readable: ${normalized}`);
@@ -380,7 +397,7 @@ export class ContextGraphEngine {
 
     const confidence: ContextGraphResult['confidence'] = files.length >= 24 ? 'high' : files.length >= 8 ? 'medium' : 'low';
     return {
-      filesConsidered: candidates.length,
+      filesConsidered: listed.length,
       files,
       selectedFiles,
       omittedRelevantCandidates,

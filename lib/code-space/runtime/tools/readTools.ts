@@ -918,7 +918,7 @@ export async function dependencyTrace(
       edges.length
         ? `Related files: ${Array.from(trace.files).join(', ')}\n\nEdges:\n${edges.join('\n')}`
         : 'No local dependency edges found for those paths.',
-    ),
+    ) + (trace.partial ? '\n[This project is large, so only the files nearest these paths were read. Search for the import to find any others.]' : ''),
   };
 }
 
