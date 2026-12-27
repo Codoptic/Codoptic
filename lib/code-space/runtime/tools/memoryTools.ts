@@ -1,4 +1,5 @@
-import { MemoryManager, applyMemoryProposal, normalizeMemoryPath } from '../memoryManager';
+import { formatBudget, MemoryManager, normalizeMemoryPath } from '../memoryManager';
+import { addMemoryProposal, MAX_MEMORY_PROPOSAL_CHARS } from '../learning/learningStore';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { type ToolCall } from '@/lib/agent/providers';
 import { CodeAgentContext, ToolExecutionResult } from './context';
@@ -9,10 +10,11 @@ export async function listMemories(
   host: ToolHost,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const memories = await new MemoryManager().list(ctx.root);
-  return {
-    content: memories.length ? memories.join('\n') : 'No project memories found under /memories.',
-  };
+  const { files, budget } = await new MemoryManager().inventory(ctx.root);
+  if (!files.length) return { content: 'No project memories found under /memories.' };
+  // Old memories are marked, never removed: the person decides whether they still hold.
+  const lines = files.map((item) => `${item.path}${item.stale ? ' (OLD: not used for 30 days or more)' : ''}`);
+  return { content: [...lines, formatBudget(budget)].join('\n') };
 }
 
 export async function readMemory(
@@ -86,7 +88,11 @@ export async function proposeMemoryUpdate(
     const parked = await host.parkApproval(call, ctx, 'propose_memory_update', decision.reason);
     if (parked) return parked;
   }
-  await applyMemoryProposal(ctx.root, { path: normalized, content, reason });
-  await ctx.emitRuntime('memory.update.applied', { path: normalized });
-  return { content: `Saved memory ${normalized}.` };
+  // A run never writes its own memory: the write waits in the learning panel for the person's yes, as lessons do.
+  if (content.length > MAX_MEMORY_PROPOSAL_CHARS) {
+    return { content: `Memory ${normalized} is ${content.length} characters, over the ${MAX_MEMORY_PROPOSAL_CHARS} allowed. Send a shorter memory, or split it across files.`, isError: true, recoverable: true };
+  }
+  await addMemoryProposal(ctx.root, { runId: ctx.runId, path: normalized, content, reason });
+  await ctx.emitRuntime('memory.update.held', { path: normalized });
+  return { content: `Memory update for ${normalized} is waiting for the person's approval in the learning panel and is NOT saved yet. Tell the user it is not stored.` };
 }

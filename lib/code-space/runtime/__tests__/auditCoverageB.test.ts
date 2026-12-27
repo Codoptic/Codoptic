@@ -267,7 +267,7 @@ describe('AU-4: the answer marker is matched as a prefix', () => {
       [],
       [],
       { status: "sufficient", confidence: "high", score: 100, blockers: [], warnings: [], requiredEvidence: [], recommendedRecall: [] } as never,
-      { entries: [], recommendedFiles: [] },
+      { entries: [], recommendedFiles: [], budget: { usedChars: 0, budgetChars: 40_000 } },
     );
     const sent = JSON.stringify(mockedTurn.mock.calls.map((call) => call[1] ?? call));
     expect(sent).not.toContain('reword the sentence');

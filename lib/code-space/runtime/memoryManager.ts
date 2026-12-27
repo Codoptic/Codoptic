@@ -4,9 +4,13 @@ import { isRealPathInside } from './filePaths';
 import { redactSecretText } from '@/lib/security/secrets';
 import { normalizeContextPath, safeReadTextFile } from './repoMap';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { approvedLessonLines } from './learning/learningStore';
+import { approvedLessonLines, readMemoryUse, recordMemoryUse } from './learning/learningStore';
 
 export const PROJECT_MEMORY_DIR = 'memories';
+/** The most text all project memories may hold together. Shown to the run and to the person; over it, memories are merged or trimmed by hand. */
+export const MEMORY_BUDGET_CHARS = 40_000;
+/** A memory not read or injected for this long is marked old. It is never deleted by the harness. */
+export const STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 export const RECOMMENDED_MEMORY_FILES = [
   'user-preferences.md',
   'project-context.md',
@@ -16,7 +20,7 @@ export const RECOMMENDED_MEMORY_FILES = [
 
 const MEMORY_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.json']);
 const MAX_MEMORY_BYTES = 120_000;
-const MAX_MEMORY_CHARS = 12_000;
+export const MAX_MEMORY_CHARS = 12_000;
 
 export interface MemoryEntry {
   path: string;
@@ -25,6 +29,23 @@ export interface MemoryEntry {
   score: number;
   reasons: string[];
   truncated: boolean;
+  /** The whole file's size, before any clipping, for the budget. */
+  chars: number;
+  modifiedAt?: number;
+  /** Set by collectRelevant and inventory: not used for STALE_AFTER_MS. */
+  stale?: boolean;
+}
+
+export interface MemoryInventoryItem {
+  path: string;
+  chars: number;
+  lastUsed: number;
+  stale: boolean;
+}
+
+export interface MemoryInventory {
+  files: MemoryInventoryItem[];
+  budget: { usedChars: number; budgetChars: number };
 }
 
 export interface MemoryBackend {
@@ -37,6 +58,8 @@ export interface MemoryContext {
   recommendedFiles: string[];
   /** Lessons a person approved after earlier runs of this project (learning/learningStore.ts), bounded. Notes, not instructions. */
   lessons?: string[];
+  /** Size of all project memories against the budget, so the run and the person can see how full it is. */
+  budget: { usedChars: number; budgetChars: number };
 }
 
 export class ProjectFileMemoryBackend implements MemoryBackend {
@@ -82,31 +105,58 @@ export class ProjectFileMemoryBackend implements MemoryBackend {
     if (!normalized) return null;
     const content = await safeReadTextFile(root, normalized);
     if (content == null) return null;
-    return toMemoryEntry(normalized, content, 0, ['direct_read']);
+    const modifiedAt = await fs.stat(path.join(root, normalized)).then((stat) => stat.mtimeMs, () => undefined);
+    return toMemoryEntry(normalized, content, 0, ['direct_read'], modifiedAt);
   }
 }
 
 export class MemoryManager {
-  constructor(private readonly backend: MemoryBackend = new ProjectFileMemoryBackend()) {}
+  constructor(
+    private readonly backend: MemoryBackend = new ProjectFileMemoryBackend(),
+    /** Injected so the 30-day age can be tested without waiting. */
+    private readonly clock: () => number = Date.now,
+  ) {}
 
   async collectRelevant(root: string, prompt: string, limit = 4): Promise<MemoryContext> {
     const files = await this.backend.list(root);
     const terms = memoryTerms(prompt);
+    const usage = await readMemoryUse(root);
+    const now = this.clock();
     const entries: MemoryEntry[] = [];
+    let usedChars = 0;
     for (const file of files) {
       const entry = await this.backend.read(root, file);
       if (!entry) continue;
-      const scored = scoreMemory(entry, terms);
+      usedChars += entry.chars;
+      const scored = withAge(scoreMemory(entry, terms), usage, now);
       if (scored.score > 0 || isRecommendedMemory(file)) entries.push(scored);
     }
     // Ranked by relevance to the request. Fusing this with an alphabetical list (the old "route", chosen by matching
     // words such as "always" or "decision" in the request) gave file names the same weight as relevance.
+    const picked = entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit));
+    // A memory given to a run counts as used, so the 30 days run from the last time it was of use.
+    if (picked.length) await recordMemoryUse(root, picked.map((entry) => entry.path), now);
     return {
-      entries: entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit)),
+      entries: picked,
       recommendedFiles: RECOMMENDED_MEMORY_FILES.map((file) => `${PROJECT_MEMORY_DIR}/${file}`),
       // Lessons are always offered: they are few, bounded and approved, and relevance ranking would drop them.
       lessons: await approvedLessonLines(root),
+      budget: { usedChars, budgetChars: MEMORY_BUDGET_CHARS },
     };
+  }
+
+  /** Every project memory with its size and age, and the budget. Lists only; nothing is read as used. */
+  async inventory(root: string): Promise<MemoryInventory> {
+    const usage = await readMemoryUse(root);
+    const now = this.clock();
+    const files: MemoryInventoryItem[] = [];
+    for (const file of await this.backend.list(root)) {
+      const entry = await this.backend.read(root, file);
+      if (!entry) continue;
+      const aged = withAge(entry, usage, now);
+      files.push({ path: file, chars: entry.chars, lastUsed: aged.lastUsed, stale: aged.stale });
+    }
+    return { files, budget: { usedChars: files.reduce((sum, item) => sum + item.chars, 0), budgetChars: MEMORY_BUDGET_CHARS } };
   }
 
   async list(root: string): Promise<string[]> {
@@ -114,7 +164,9 @@ export class MemoryManager {
   }
 
   async read(root: string, memoryPath: string): Promise<MemoryEntry | null> {
-    return this.backend.read(root, memoryPath);
+    const entry = await this.backend.read(root, memoryPath);
+    if (entry) await recordMemoryUse(root, [entry.path], this.clock());
+    return entry;
   }
 
   async applyProposal(root: string, proposal: { path: string; content: string; reason?: string }): Promise<string> {
@@ -171,9 +223,11 @@ export function normalizeMemoryPath(memoryPath: string): string {
 
 export function formatMemoryContext(context: MemoryContext): string {
   const lessons = formatLessons(context.lessons ?? []);
+  const budget = formatBudget(context.budget);
   if (!context.entries.length) {
     return [
       'Project memories: none found.',
+      budget,
       `Recommended durable memory files: ${context.recommendedFiles.join(', ')}.`,
       'Do not create or update memories unless the user asks or a memory update is clearly useful; propose updates with propose_memory_update.',
       ...(lessons ? [lessons] : []),
@@ -181,18 +235,33 @@ export function formatMemoryContext(context: MemoryContext): string {
   }
   const rendered = context.entries.map((entry) =>
     [
-      `--- MEMORY ${entry.path} (${entry.title}) ---`,
+      `--- MEMORY ${entry.path} (${entry.title})${entry.stale ? ` ${OLD_MARK}` : ''} ---`,
       entry.content,
       entry.truncated ? '[TRUNCATED]' : '',
     ].filter(Boolean).join('\n'),
   );
   return [
     'Relevant project memories loaded from /memories (durable user/project knowledge, not cache):',
+    budget,
     ...rendered,
     '',
     'Use memory as preference/context evidence. If this run discovers durable knowledge worth saving, call propose_memory_update rather than writing memory files directly.',
     ...(lessons ? ['', lessons] : []),
   ].join('\n\n');
+}
+
+const OLD_MARK = '[OLD: not used for 30 days or more; check it still holds]';
+
+/** The budget in one line, with a note when the memories are over it. */
+export function formatBudget(budget: { usedChars: number; budgetChars: number }): string {
+  const over = budget.usedChars > budget.budgetChars ? ' Over budget: merge or trim memories.' : '';
+  return `Memory budget: ${budget.usedChars} of ${budget.budgetChars} characters used.${over}`;
+}
+
+/** The last time a memory was used or written, and whether that is 30 days ago or more. Never deletes anything. */
+function withAge(entry: MemoryEntry, usage: Record<string, number>, now: number): MemoryEntry & { lastUsed: number; stale: boolean } {
+  const lastUsed = Math.max(usage[entry.path] ?? 0, entry.modifiedAt ?? 0);
+  return { ...entry, lastUsed, stale: now - lastUsed > STALE_AFTER_MS };
 }
 
 /** Approved lessons as notes. They are labelled so the model weighs them as evidence and never as an order from the person. */
@@ -204,7 +273,7 @@ function formatLessons(lessons: string[]): string {
   ].join('\n');
 }
 
-function toMemoryEntry(memoryPath: string, rawContent: string, score: number, reasons: string[]): MemoryEntry {
+function toMemoryEntry(memoryPath: string, rawContent: string, score: number, reasons: string[], modifiedAt?: number): MemoryEntry {
   const redacted = redactSecretText(rawContent.trim());
   const title = redacted.split(/\r?\n/).find((line) => line.trim())?.replace(/^#+\s*/, '').slice(0, 120) || path.basename(memoryPath);
   const truncated = redacted.length > MAX_MEMORY_CHARS;
@@ -215,6 +284,8 @@ function toMemoryEntry(memoryPath: string, rawContent: string, score: number, re
     score,
     reasons,
     truncated,
+    chars: redacted.length,
+    ...(modifiedAt === undefined ? {} : { modifiedAt }),
   };
 }
 

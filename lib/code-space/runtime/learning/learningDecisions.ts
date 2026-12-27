@@ -4,11 +4,13 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { SKILL_NAME_PATTERN } from '../skillFormat';
 import { PROJECT_SKILL_DIR } from '../skillLoader';
 import { approvePendingSkill, rejectPendingSkill } from '../skillQuarantine';
+import { applyMemoryProposal } from '../memoryManager';
 import {
   buildSkillDocument,
   cleanText,
   MAX_LESSON_CHARS,
   MAX_LESSONS,
+  MAX_MEMORY_PROPOSAL_CHARS,
   MAX_SKILL_BODY_CHARS,
   newId,
   rememberRejected,
@@ -44,6 +46,17 @@ export async function decideProposalItem(root: string, proposalId: string, itemI
       const now = Date.now();
       store.lessons.push({ id: newId('lesson'), text, runId: proposal.runId, createdAt: now, updatedAt: now });
       // The proposed wording is retired as well, so an edited approval is not proposed again in its original form.
+      rememberRejected(store, item.fingerprint);
+      removeItem(store, proposalId, itemId);
+      return { ok: true };
+    }
+
+    if (item.kind === 'memory') {
+      // The person may edit the text first; an edit that is too long is refused, not cut, so they see what is saved.
+      const content = decision.text === undefined ? item.content : redactSecretText(decision.text).replace(/\r\n?/g, '\n').trim();
+      if (!content) return { ok: false, reason: 'A memory cannot be empty.' };
+      if (content.length > MAX_MEMORY_PROPOSAL_CHARS) return { ok: false, reason: `A memory can be at most ${MAX_MEMORY_PROPOSAL_CHARS} characters.` };
+      await applyMemoryProposal(root, { path: item.path, content, reason: item.reason });
       rememberRejected(store, item.fingerprint);
       removeItem(store, proposalId, itemId);
       return { ok: true };
