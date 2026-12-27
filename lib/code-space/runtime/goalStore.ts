@@ -268,6 +268,26 @@ export function goalView(goal: GoalRecord) {
   return {
     condition: goal.condition, status: goal.status, note: goal.note, maxMs: goal.maxMs, usedMs: goal.maxMs - goalTimeLeft(goal),
     checkCount: goal.checkCount, lastCheck: goal.checks.at(-1), runId: goal.runId, updatedAt: goal.updatedAt,
+    ...(goal.mission ? { mission: missionView(goal.checklist ?? [], goal.mission) } : {}),
   };
 }
+
+const ROUNDS_VIEWED = 12;
+
+/** The mission document's facts for a page or a phone, short enough to travel with every event. */
+function missionView(doneWhen: string[], mission: GoalMission) {
+  const unmet = new Set(mission.unmet);
+  return {
+    /** The document in the project. */
+    file: mission.file,
+    doneWhen: doneWhen.map((text, index) => ({ text: text.slice(0, 400), state: mission.unmet === undefined ? ('waiting' as const) : unmet.has(index + 1) ? ('open' as const) : ('shown' as const) })),
+    checks: mission.checks.map((check) => ({ command: check.command.slice(0, 200), by: check.by, result: check.last?.result, at: check.last?.at })),
+    /** Found on the way. */
+    items: mission.items.map((item) => ({ ...item, text: item.text.slice(0, 300) })),
+    outOfScope: mission.outOfScope.map((text) => text.slice(0, 300)),
+    rounds: mission.rounds.slice(-ROUNDS_VIEWED).map((round) => ({ ...round, note: round.note.slice(0, 300) })),
+    roundCount: mission.roundCount,
+  };
+}
+export type MissionView = ReturnType<typeof missionView>;
 export type GoalView = ReturnType<typeof goalView>;

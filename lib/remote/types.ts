@@ -1,3 +1,4 @@
+import type { MissionView } from '@/lib/code-space/runtime/goalStore';
 import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import type { AttachedFile } from './attachmentLimits';
 import type { WakeView } from '@/lib/code-space/runtime/wakes/store';
@@ -153,7 +154,7 @@ export interface PlanView {
 export interface CopyView { branch: string; into?: string; folder: boolean; files: Array<{ path: string; added: number; removed: number }> }
 export interface PlanStep { id: string; text: string; done: boolean }
 /** What the run works towards, when the person gave it a finish line. Times are in milliseconds of working time. */
-export interface GoalProgress { condition: string; status: string; note?: string; maxMs: number; usedMs: number; checks: number; lastReason?: string; at: number }
+export interface GoalProgress { condition: string; status: string; note?: string; maxMs: number; usedMs: number; checks: number; lastReason?: string; /** What the mission document holds. */ mission?: MissionView; at: number }
 export interface PhoneSchedule { id: string; name: string; project: string; when: string; on: boolean; running: boolean; nextRunAt: number | null; lastRunAt?: number; lastResult?: string; lastRunId?: string }
 export interface PhoneDiagram { id: string; name: string; createdAt: number; pages: string[] }
 export type DiagramPicture = { svg: string; width: number; height: number } | { problem: string };
