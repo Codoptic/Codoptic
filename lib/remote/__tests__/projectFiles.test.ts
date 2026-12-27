@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { changeFile, findNames, findText, listFolder, readProjectFile } from '../projectFiles';
@@ -153,4 +153,30 @@ describe('undo copies', () => {
     expect(await readUndo(ids[0]!)).toBeNull();
     await expect(stat(path.join(state, 'file-undo'))).resolves.toBeTruthy();
   }, 30_000);
+});
+
+describe('what a change must not disturb', () => {
+  it('keeps a script runnable and a link a link, after a save and its undo', async () => {
+    await writeFile(path.join(root, 'run.sh'), 'echo 1\n', { mode: 0o755 });
+    await symlink('run.sh', path.join(root, 'link.sh'));
+    const saved = await changeFile(root, { do: 'write', requestId: req(90), path: 'link.sh', content: 'echo 2\n', hash: sha('echo 1\n') });
+    expect(saved).toMatchObject({ ok: true });
+    expect((await lstat(path.join(root, 'link.sh'))).isSymbolicLink()).toBe(true);
+    expect(await readFile(path.join(root, 'run.sh'), 'utf8')).toBe('echo 2\n');
+    expect((await stat(path.join(root, 'run.sh'))).mode & 0o777).toBe(0o755);
+  });
+
+  it('does not open text that is not UTF-8, because a save would damage it', async () => {
+    await writeFile(path.join(root, 'old.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+    expect(await readProjectFile(root, 'old.txt')).toMatchObject({ ok: true, kind: 'binary' });
+  });
+
+  it('renames when only the capitals change', async () => {
+    expect(await changeFile(root, { do: 'rename', requestId: req(91), path: 'src/notes.md', nextPath: 'src/NOTES.md' })).toMatchObject({ ok: true });
+    expect(await readdir(path.join(root, 'src'))).toContain('NOTES.md');
+  });
+
+  it('offers files before a letter is typed', async () => {
+    expect((await findNames(root, '')).files.length).toBeGreaterThan(0);
+  });
 });

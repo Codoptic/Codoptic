@@ -10,6 +10,28 @@ export function sha256Text(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
+/** The bytes as text, or null when they are not UTF-8: decoding would swap bytes for a marker, and a save would write that back. */
+export function textOf(buffer: Buffer): string | null {
+  const text = buffer.toString('utf8');
+  return text.includes('\uFFFD') && !Buffer.from(text, 'utf8').equals(buffer) ? null : text;
+}
+
+/** Puts text in place in one step. A script stays runnable, and a link stays a link: what it leads to is what changes. */
+export async function replaceFileText(child: string, content: string | Buffer): Promise<void> {
+  const target = await fs.realpath(child).catch(() => child);
+  const mode = await fs.stat(target).then((info) => info.mode & 0o777, () => undefined);
+  const temp = `${target}.codoptic-${process.pid}-${Date.now()}.tmp`;
+  try {
+    await fs.writeFile(temp, content, mode === undefined ? undefined : { mode });
+    // The mask of this process may have taken bits off.
+    if (mode !== undefined) await fs.chmod(temp, mode);
+    await fs.rename(temp, target);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 export type ReadEditorResult =
   | { ok: true; content: string; hash: string; modifiedAt: number }
   | { ok: false; status: 413 | 415; error: string };
@@ -22,7 +44,8 @@ export async function readEditorFile(child: string): Promise<ReadEditorResult> {
   }
   const buffer = await fs.readFile(child);
   if (buffer.includes(0)) return { ok: false, status: 415, error: 'Binary files cannot be opened in Code Space yet.' };
-  const content = buffer.toString('utf8');
+  const content = textOf(buffer);
+  if (content === null) return { ok: false, status: 415, error: 'This file is not saved as UTF-8 text, and saving it here would damage it.' };
   return { ok: true, content, hash: sha256Text(content), modifiedAt: (await fs.stat(child)).mtimeMs };
 }
 
@@ -72,14 +95,7 @@ export async function saveEditorFile(child: string, input: SaveEditorInput): Pro
       return { ok: false, status: 409, error: 'File changed externally. Review the latest content before overwriting.', code: 'CONFLICT', currentHash };
     }
     await fs.mkdir(path.dirname(child), { recursive: true });
-    const temp = `${child}.codoptic-${process.pid}-${Date.now()}.tmp`;
-    try {
-      await fs.writeFile(temp, input.content, 'utf8');
-      await fs.rename(temp, child);
-    } catch (error) {
-      await fs.rm(temp, { force: true }).catch(() => undefined);
-      throw error;
-    }
+    await replaceFileText(child, input.content);
     return { ok: true, hash: sha256Text(input.content), savedAt: Date.now() };
   });
 }

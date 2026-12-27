@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { isCodeSpaceHiddenPath } from '@/lib/code-space/core';
-import { saveEditorFile, sha256Text } from '@/lib/code-space/fileEditor';
+import { replaceFileText, saveEditorFile, sha256Text, textOf } from '@/lib/code-space/fileEditor';
 import { buildMentionIndex } from '@/lib/code-space/mentions/index';
 import { queryMentionSuggestions } from '@/lib/code-space/mentions/query';
 import { forgetProjectFileList, projectFileList } from '@/lib/code-space/mentions/projectIndex';
@@ -50,6 +50,11 @@ const base = (p: string) => path.posix.basename(p);
 
 async function exists(absolute: string): Promise<boolean> {
   return fs.lstat(absolute).then(() => true, () => false);
+}
+async function sameItem(a: string, b: string): Promise<boolean> {
+  if (a.toLowerCase() !== b.toLowerCase()) return false;
+  const [one, two] = await Promise.all([fs.lstat(a), fs.lstat(b)]);
+  return one.ino === two.ino && one.dev === two.dev;
 }
 async function isFolder(absolute: string): Promise<boolean> {
   return fs.stat(absolute).then((info) => info.isDirectory(), () => false);
@@ -126,8 +131,8 @@ export async function readProjectFile(root: string, relative: string): Promise<(
   if (kind.viewable === 'pdf') return { ok: true, kind: 'binary', path: file.rel, contentType: kind.type, size: info.size };
   if (info.size > TEXT_MAX_BYTES) return refuse(413, 'That file is larger than 1.5 MB, so it cannot be edited on the phone. Open it on your Mac.');
   const buffer = await fs.readFile(file.abs);
-  if (buffer.includes(0)) return { ok: true, kind: 'binary', path: file.rel, contentType: kind.type, size: info.size };
-  const content = buffer.toString('utf8');
+  const content = buffer.includes(0) ? null : textOf(buffer);
+  if (content === null) return { ok: true, kind: 'binary', path: file.rel, contentType: kind.type, size: info.size };
   return { ok: true, kind: 'text', path: file.rel, content, hash: sha256Text(content), size: info.size, modifiedAt: info.mtimeMs };
 }
 
@@ -244,7 +249,8 @@ async function relocate(root: string, from: string, to: string, kind: 'rename' |
   if (source.abs === target.abs) return fail(400, 'same', 'It is already there.');
   if (target.abs.startsWith(`${source.abs}${path.sep}`)) return fail(400, 'into_self', 'A folder cannot go inside itself.');
   if (!(await exists(source.abs))) return fail(404, 'missing', 'That is no longer there.');
-  if (await exists(target.abs)) return fail(409, 'exists', `${base(target.rel)} is already there, so nothing was replaced.`);
+  // Readme.md to README.md: this disk calls them the same file, and it is the one being renamed.
+  if ((await exists(target.abs)) && !(await sameItem(source.abs, target.abs))) return fail(409, 'exists', `${base(target.rel)} is already there, so nothing was replaced.`);
   if (!(await isFolder(path.dirname(target.abs)))) return fail(409, 'no_folder', 'The folder it goes to is not there.');
   await moveItem(source.abs, target.abs);
   const after = await fingerprintOf(target.abs);
@@ -297,9 +303,7 @@ async function undo(root: string, undoId: string): Promise<Outcome> {
     if (!(await exists(file.abs))) return fail(409, 'changed', 'The file is gone, so nothing was put back.');
     if ((await fingerprintOf(file.abs)) !== step.after) return fail(409, 'changed', 'It has changed since, so it was not put back. Your changes are safe.');
     const prior = await fs.readFile(path.join(undoDir(undoId), 'item'));
-    const temp = `${file.abs}.codoptic-undo-${process.pid}-${Date.now()}.tmp`;
-    await fs.writeFile(temp, prior);
-    await fs.rename(temp, file.abs);
+    await replaceFileText(file.abs, prior);
   } else if (step.op === 'move_back') {
     const from = await locate(root, step.from);
     if (!from.ok) return fail(from.status, 'refused', from.said);
@@ -307,7 +311,7 @@ async function undo(root: string, undoId: string): Promise<Outcome> {
     if (!to.ok) return fail(to.status, 'refused', to.said);
     if (!(await exists(from.abs))) return fail(409, 'changed', 'It is no longer where it was moved to, so nothing was put back.');
     if ((await fingerprintOf(from.abs)) !== step.after) return fail(409, 'changed', 'It has changed since, so it was not put back. Your changes are safe.');
-    if (await exists(to.abs)) return fail(409, 'exists', `${base(to.rel)} is in its old place now, so nothing was replaced.`);
+    if ((await exists(to.abs)) && !(await sameItem(from.abs, to.abs))) return fail(409, 'exists', `${base(to.rel)} is in its old place now, so nothing was replaced.`);
     await moveItem(from.abs, to.abs);
   } else if (step.op === 'put_back') {
     const to = await locate(root, step.to);

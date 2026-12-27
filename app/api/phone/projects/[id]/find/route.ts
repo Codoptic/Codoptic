@@ -9,15 +9,16 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
   if (!phoneCaller(req)) return notThePhone();
   const query = new URL(req.url).searchParams;
-  const names = (query.get('q') ?? '').trim();
+  // A bare @ asks with no letters yet: any files are an answer.
+  const names = query.get('q')?.trim();
   const text = (query.get('text') ?? '').trim();
-  if (!names && !text) return Response.json({ error: { message: 'Type what to look for.' } }, { status: 400 });
-  if (names.length > 200 || text.length > 200) return Response.json({ error: { message: 'That is too long to look for.' } }, { status: 400 });
+  if (names === undefined && !text) return Response.json({ error: { message: 'Type what to look for.' } }, { status: 400 });
+  if ((names?.length ?? 0) > 200 || text.length > 200) return Response.json({ error: { message: 'That is too long to look for.' } }, { status: 400 });
   const project = await projectOf((await paramsPromise).id);
   if (!project) return Response.json({ error: { message: 'That project is no longer on this Mac.' } }, { status: 404 });
   try {
     if (text) return Response.json(await findText(project.root, text));
-    return Response.json(await findNames(project.root, names));
+    return Response.json(await findNames(project.root, names ?? ''));
   } catch (error) {
     console.error('[phone] project search failed', error instanceof Error ? error.message : error);
     return Response.json({ error: { message: 'The search could not be run.' } }, { status: 500 });
