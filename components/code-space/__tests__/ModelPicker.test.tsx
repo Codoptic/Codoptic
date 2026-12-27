@@ -2,7 +2,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useDiagramStore } from '@/lib/state/store';
-import { ModelPicker, shortModelName } from '../ModelPicker';
+import { ModelPicker } from '../ModelPicker';
+import { shortModelName } from '@/lib/models/names';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;

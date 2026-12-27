@@ -7,6 +7,7 @@ import { AgentMark } from '@/components/agents/AgentMark';
 import { Dialog, Segmented, Switch } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
 import { agentName, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { servedBy, shortModelName } from '@/lib/models/names';
 import { PHONE_MODELS } from '@/lib/remote/options';
 
 export type Mode = 'code' | 'plan' | 'ask';
@@ -22,7 +23,7 @@ export const MODES: ReadonlyArray<{ id: Mode; label: string; icon: LucideIcon; h
   { id: 'ask', label: 'Ask', icon: MessageCircleQuestion, hint: 'Reads and answers. No files change.' },
 ];
 export const ROW = 'flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 text-left active:bg-ink-800 disabled:opacity-50';
-export const shortModel = (name: string) => name.split('/').pop() ?? name;
+export const shortModel = shortModelName;
 
 /** A program can be chosen only when it is installed and signed in. Null means the program is not known yet. */
 export const agentReady = (view: AgentView | undefined): boolean => Boolean(view?.installed && view.signedIn !== false);
@@ -99,7 +100,7 @@ export function ModelList({ setup, first, hint, onChange, onChosen }: { setup: P
   return (
     <div className="space-y-4">
       <Switch label="Think before each step" hint="Slower. For models that can." checked={setup.thinking} onChange={(thinking) => onChange({ thinking })} />
-      <ul className="-mx-2 border-t border-ink-700 pt-2">{['', ...PHONE_MODELS].map((item) => <li key={item}><button type="button" aria-pressed={setup.model === item} onClick={() => { onChange({ model: item }); onChosen(); }} className={ROW}><span className="min-w-0 flex-1 truncate text-base text-ink-100">{item ? shortModel(item) : first}{!item && <span className="ml-2 text-sm text-ink-400">{hint}</span>}</span>{setup.model === item && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>)}</ul>
+      <ul className="-mx-2 border-t border-ink-700 pt-2">{['', ...PHONE_MODELS].map((item) => <li key={item}><button type="button" aria-pressed={setup.model === item} onClick={() => { onChange({ model: item }); onChosen(); }} className={ROW}><span className="min-w-0 flex-1 truncate text-base text-ink-100">{item ? shortModel(item) : first}{(item ? servedBy(item, PHONE_MODELS) : hint) && <span className="ml-2 text-sm text-ink-400">{item ? servedBy(item, PHONE_MODELS) : hint}</span>}</span>{setup.model === item && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>)}</ul>
     </div>
   );
 }
