@@ -61,7 +61,7 @@ import { getEventStore } from '../eventStore';
 import { loadSessionThread, saveSessionThread, threadDigest, type TurnMark } from '../sessionThreadStore';
 import { CoalescedSave } from '../coalescedSave';
 import { RunWorker } from '../runWorker';
-import { addWorktree, removeWorktree } from '../worktreeManager';
+import { addWorktree, handOffWorktree } from '../worktreeManager';
 import { recordRewindSnapshot } from '../rewindStore';
 import { shareRunChanges } from '../workspaceLock';
 import { takeRunSnapshot } from '../snapshots/runSnapshot';
@@ -420,12 +420,14 @@ async function runCode(
       packageCount: persisted.packages.length,
     });
     const worker = new RunWorker();
+    const kept: string[] = [];
     const results = await worker.drain(runId, {
       executePackage: async (pkg) => {
         const tree =
           pkg.role === 'implementer'
             ? addWorktree(root, pkg.id)
             : { ok: false, path: root, output: '' };
+        const branch = `codoptic/${runId.replace(/[^\w-]+/g, '-')}-${pkg.id}`;
         try {
           return await subagentRunner.spawn({
             role: pkg.role,
@@ -437,11 +439,16 @@ async function runCode(
             root: tree.ok ? tree.path : undefined,
           });
         } finally {
-          if (tree.ok) removeWorktree(root, pkg.id);
+          // What it wrote is saved on a branch before the folder goes, also when it failed or was stopped.
+          if (tree.ok) {
+            const saved = handOffWorktree(root, pkg.id, branch, `Package ${pkg.id}: ${pkg.task.split('\n')[0] ?? ''}`);
+            if (saved.branch) kept.push(`${pkg.id}: ${saved.files.length} file(s) on branch ${saved.branch}. To bring them in: git merge ${saved.branch}`);
+            else if (saved.problem) kept.push(`${pkg.id}: its changes could not be saved on a branch. ${saved.problem}`);
+          }
         }
       },
     });
-    return `Persisted ${persisted.packages.length} package(s); worker completed ${results.length}.`;
+    return [`Persisted ${persisted.packages.length} package(s); worker completed ${results.length}.`, ...kept].join('\n');
   };
   // MCP servers are not offered until a real transport exists (a repo's mcp.json is untrusted).
   // Code mode leaves loopOptions.tools unset: each turn offers the lean core set plus loaded tools.

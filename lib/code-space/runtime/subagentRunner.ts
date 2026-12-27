@@ -48,7 +48,7 @@ import { safeReadTextFile } from './repoMap';
 import { hashContent } from './patchReview';
 import { agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
-import { addWorktree, handOffWorktree, removeWorktree } from './worktreeManager';
+import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, frameHelperReport, helperViewsFromEvents, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperState, type HelperView } from './helperBoard';
@@ -1010,8 +1010,9 @@ export class SubagentRunner implements HelperControls {
       if (opts.isolation) {
         try {
           handoff = handOffWorktree(this.parentCtx.root, opts.isolation.id, `codoptic/${opts.isolation.id}`, `Helper ${role}: ${opts.task.split('\n')[0] ?? ''}`);
-        } catch {
-          removeWorktree(this.parentCtx.root, opts.isolation.id);
+        } catch (error) {
+          // The folder stays: it holds the only copy of the work.
+          handoff = { branch: null, files: [], problem: `${(error as Error).message}. The helper's files are still in ${worktreePath(this.parentCtx.root, opts.isolation.id)}.` };
         }
       } else {
         this.mergeChild(childCtx);
