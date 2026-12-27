@@ -37,6 +37,25 @@ describe('parseEnvFile', () => {
   });
 });
 
+describe('a model that is full at NVIDIA', () => {
+  it('rests that model on that key for a moment, and leaves the key to other models', async () => {
+    vi.useFakeTimers();
+    const pool = new KeyPool('nvidia', ['a']);
+    (await pool.acquire({ model: 'super' })).release({ error: httpError(429) });
+    expect((await pool.acquire({ model: 'lightning', maxWaitMs: 0 })).key).toBe('a');
+    await expect(pool.acquire({ model: 'super', maxWaitMs: 0 })).rejects.toMatchObject({ status: 429 });
+    const later = pool.acquire({ model: 'super' });
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect((await later).key).toBe('a');
+  });
+
+  it('rests the whole key when a time to wait is named', async () => {
+    const pool = new KeyPool('nvidia', ['a']);
+    (await pool.acquire({ model: 'super' })).release({ error: httpError(429, 30_000) });
+    await expect(pool.acquire({ model: 'lightning', maxWaitMs: 0 })).rejects.toMatchObject({ status: 429 });
+  });
+});
+
 describe('collectPoolKeys', () => {
   it('collects base and numbered slots in order, skipping blanks, duplicates and placeholders', () => {
     const keys = collectPoolKeys(['FREE_ROUTER_API_KEY', 'FREEROUTER_API_KEY'], {

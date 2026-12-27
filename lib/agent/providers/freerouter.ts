@@ -2,7 +2,7 @@ import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, Prov
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 import { NvidiaProvider } from './nvidia';
 import { foldOldMessages } from './foldOldMessages';
-import { codopticEnv, collectPoolKeys, KeyPoolExhaustedError, POOL_PREFIXES } from './keyPool';
+import { codopticEnv, collectPoolKeys, POOL_PREFIXES } from './keyPool';
 import { processShared } from '@/lib/processShared';
 import { hasPictures, picturesAsText } from './picturesAsText';
 
@@ -113,9 +113,9 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
     return this.nvidia && id && (directRest.get(id) ?? 0) <= Date.now() ? id : undefined;
   }
 
-  /** Rests the direct route after a failure. Keys that are only busy (many writers at once) say nothing about NVIDIA, so then it is not rested. */
+  /** Rests the direct route after a failure. Busy keys (many writers at once) and a full model pass in seconds, so then it is not rested. */
   private restDirect(id: string, err: unknown): boolean {
-    if (err instanceof KeyPoolExhaustedError && err.status === 429) return false;
+    if ((err as { status?: number } | undefined)?.status === 429) return false;
     directRest.set(id, Date.now() + DIRECT_REST_MS);
     return true;
   }
