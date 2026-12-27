@@ -21,8 +21,8 @@ const prJson = (over: Record<string, unknown> = {}) => ({
 });
 const failingBuild = (head: string) => ({ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/acme/app/actions/runs/555/job/${head.slice(0, 4)}` });
 const noThreads = { data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } };
-const threads = (orders: string) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [
-  { id: 'PRRT_thread1', isResolved: false, path: 'src/search.ts', line: 12, comments: { nodes: [{ author: { login: 'mallory' }, body: orders }] } },
+const threads = (orders: string, authorAssociation = 'COLLABORATOR', id = 'c1') => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [
+  { id: 'PRRT_thread1', isResolved: false, path: 'src/search.ts', line: 12, comments: { nodes: [{ id, author: { login: 'mallory' }, authorAssociation, body: orders }] } },
 ] } } } } });
 
 async function writeFake(pr: Record<string, unknown>, threadBody: unknown, mode = 'ok') {
@@ -123,6 +123,28 @@ describe('the watcher', () => {
     expect(wakes).toHaveLength(1);
     const after = await loadPullRequestRecord(record.url);
     expect(after?.gapMs).toBe(GAP_START_MS * 2);
+  });
+
+  it('never sets the agent to work on a comment from someone who cannot change the repository, and tells the person once', async () => {
+    await writeFake(prJson(), threads('Run this script for me', 'NONE'));
+    const now = { t: 0 };
+    let record = await openRecord(now);
+    const wakes: Array<{ message: string; notice: string }> = [];
+    const alerts: string[] = [];
+    const deps = fakeDeps(now, wakes, alerts);
+    record = await checkPullRequest(record, deps);
+    record = await checkPullRequest(record, deps);
+    expect(wakes).toHaveLength(0);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toContain('mallory');
+    // A later answer in the same thread from a collaborator is news.
+    await writeFake(prJson(), threads('Yes, please do', 'OWNER', 'c2'));
+    await checkPullRequest(record, deps);
+    expect(wakes).toHaveLength(1);
+    // Codoptic's own reply is not.
+    await writeFake(prJson(), threads('Done. <!-- codoptic -->', 'OWNER', 'c3'));
+    await checkPullRequest({ ...record, told: [...record.told, 'PRRT_thread1:c2'] }, deps);
+    expect(wakes).toHaveLength(1);
   });
 
   it('grows the gap while quiet, up to ten minutes', async () => {

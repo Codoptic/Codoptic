@@ -82,7 +82,7 @@ export async function startRunTool(host: ToolHost, call: ToolCall, ctx: CodeAgen
   const goal = str(call.input.goal).trim();
   const started = await startDetachedRun({ projectRoot: copy?.path ?? project.root, projectName: project.name, prompt: `${prompt}${note}`, mode, startedBy: ctx.sessionId, ...(goal && mode === 'code' ? { goal: { condition: goal } } : {}) });
   if (!started.ok) return refuse(`The run could not be started: ${started.error}`);
-  return { content: `Started run ${started.runId} in ${project.name}${copy ? `, in its own copy on branch ${copy.branch}. When it ends, bring its work in with: git merge ${copy.branch}` : ''}. It goes on whatever this conversation does. Carry on with your own work, or wait_for with runId "${started.runId}" (several ids separated by commas: the first to end wakes you).` };
+  return { content: `Started run ${started.runId} in ${project.name}${copy ? `, in its own copy on branch ${copy.branch}. When it ends, bring its work in with merge_branch ${copy.branch}` : ''}. It goes on whatever this conversation does. Carry on with your own work, or wait_for with runId "${started.runId}" (several ids separated by commas: the first to end wakes you).` };
 }
 
 const scheduleLine = (item: ScheduleRecord) => `- ${item.id} | ${item.projectName} | ${item.enabled ? describeTiming(item.timing) : 'off'} | next ${item.nextRunAt && item.enabled ? localTime(item.nextRunAt) : 'never'} | last ${item.lastResult ?? 'not run yet'} | ${item.name}`;

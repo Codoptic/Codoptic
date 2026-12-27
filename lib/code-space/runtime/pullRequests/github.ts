@@ -17,6 +17,10 @@ export interface ReviewThread {
   line: number | null;
   author: string;
   body: string;
+  /** The latest comment that Codoptic did not write itself. */
+  latest: string;
+  /** Its author can change this repository. Anyone may comment on a public one, and their words must not set an agent to work. */
+  trusted: boolean;
 }
 
 export interface PullRequestSnapshot {
@@ -66,7 +70,10 @@ function checksFrom(rollup: Rollup): CheckItem[] {
   });
 }
 
-const THREADS_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved path line comments(first:1){nodes{author{login} body}}}}}}}`;
+/** Put, unseen, on Codoptic's own replies: they come from the person's account, so the author does not tell them apart. */
+const OWN_MARK = '<!-- codoptic -->';
+
+const THREADS_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved path line comments(last:20){nodes{id author{login} authorAssociation body}}}}}}}`;
 
 function parseErr(message: string): { ok: false; kind: 'failed'; message: string } {
   return { ok: false, kind: 'failed', message: `GitHub returned something unexpected: ${message}` };
@@ -96,14 +103,17 @@ export async function readSnapshot(cwd: string, target?: string): Promise<{ ok: 
     return parseErr('the review threads query did not return JSON');
   }
   const threads = nodes.map((node): ReviewThread => {
-    const first = ((node.comments as { nodes?: Array<{ author?: { login?: string } | null; body?: string }> } | undefined)?.nodes ?? [])[0];
+    const comments = (node.comments as { nodes?: Array<{ id?: string; author?: { login?: string } | null; authorAssociation?: string; body?: string }> } | undefined)?.nodes ?? [];
+    const last = comments.filter((comment) => !comment.body?.includes(OWN_MARK)).at(-1);
     return {
       id: String(node.id ?? ''),
       resolved: node.isResolved === true,
       path: String(node.path ?? ''),
       line: typeof node.line === 'number' ? node.line : null,
-      author: first?.author?.login ?? 'unknown',
-      body: String(first?.body ?? ''),
+      author: last?.author?.login ?? 'unknown',
+      body: String(last?.body ?? ''),
+      latest: String(last?.id ?? ''),
+      trusted: ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(String(last?.authorAssociation ?? '')),
     };
   });
   return {
@@ -144,7 +154,7 @@ export function asExternalData(text: string, kind: string): string {
 /** Replies in a review thread, and resolves it when asked. The thread id must look like a GitHub node id. */
 export async function replyToThread(cwd: string, threadId: string, body: string, resolve: boolean): Promise<GhResult> {
   if (!/^[A-Za-z0-9_=+/-]{8,200}$/.test(threadId)) return { ok: false, kind: 'failed', message: 'That is not a review thread id. Take the id from pull_request_status.' };
-  const reply = await gh(['api', 'graphql', '-f', 'query=mutation($thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}){comment{id}}}', '-f', `thread=${threadId}`, '-f', `body=${body}`], cwd);
+  const reply = await gh(['api', 'graphql', '-f', 'query=mutation($thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}){comment{id}}}', '-f', `thread=${threadId}`, '-f', `body=${body}\n\n${OWN_MARK}`], cwd);
   if (!reply.ok || !resolve) return reply;
   return gh(['api', 'graphql', '-f', 'query=mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id}}}', '-f', `thread=${threadId}`], cwd);
 }

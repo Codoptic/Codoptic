@@ -208,6 +208,7 @@ async function fireWake(sessionId: string, armedAt: number, cause: WakeCause, de
  * takes it as a steer; otherwise the conversation's latest run continues with it.
  */
 export async function wakeFromPullRequest(sessionId: string, runId: string, message: string, notice: string, deps: WakeDeps = defaultDeps): Promise<'started' | 'busy' | 'gone' | 'needs_key'> {
+  if (isPaused()) return 'busy';
   const now = deps.now();
   const wake: Wake = { version: 1, sessionId, runId, projectRoot: '', projectName: '', reason: notice, armedAt: now, dueAt: now, count: 0, quiet: 0 };
   return deps.wake(wake, message, notice);

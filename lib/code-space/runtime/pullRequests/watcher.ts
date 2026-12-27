@@ -101,18 +101,24 @@ export async function checkPullRequest(record: PullRequestRecord, deps: WatchDep
     tries[check.name] = count + 1;
     checks.push(check);
   }
-  const threads = snapshot.threads.filter((thread) => !thread.resolved && !told.has(thread.id));
-  newlyTold.push(...threads.map((thread) => thread.id));
+  const talk = snapshot.threads.filter((thread) => !thread.resolved && thread.latest && !told.has(`${thread.id}:${thread.latest}`));
+  newlyTold.push(...talk.map((thread) => `${thread.id}:${thread.latest}`));
+  const threads = talk.filter((thread) => thread.trusted);
+  const others = talk.filter((thread) => !thread.trusted);
+  if (others.length) {
+    const names = [...new Set(others.map((thread) => thread.author))].slice(0, 3).join(', ');
+    await deps.alert(record, `Pull request #${record.number} (${record.url}): ${others.length === 1 ? 'a comment' : `${others.length} comments`} from ${names}, who cannot change this repository. Codoptic does not act on it by itself.`);
+  }
 
   const base = { ...record, lastHead: snapshot.head, title: snapshot.title, alerted };
   if (!checks.length && !threads.length) {
     const grown = headMoved ? GAP_START_MS : Math.min(record.gapMs * 2, GAP_MAX_MS);
-    return { ...base, gapMs: grown, nextCheckAt: now + grown };
+    return { ...base, told: [...record.told, ...newlyTold], gapMs: grown, nextCheckAt: now + grown };
   }
   const { message, notice } = newsFor(record, snapshot, checks, threads);
   const result = await deps.wake(record, message, notice).catch(() => 'busy' as const);
   if (result === 'gone') return { ...base, stopped: 'gone' };
-  if (result !== 'started') return { ...record, alerted, lastHead: snapshot.head, nextCheckAt: now + BUSY_RETRY_MS };
+  if (result !== 'started') return { ...record, told: [...record.told, ...others.map((thread) => `${thread.id}:${thread.latest}`)], alerted, lastHead: snapshot.head, nextCheckAt: now + BUSY_RETRY_MS };
   return { ...base, told: [...record.told, ...newlyTold], tries, gapMs: GAP_START_MS, nextCheckAt: now + GAP_START_MS };
 }
 
