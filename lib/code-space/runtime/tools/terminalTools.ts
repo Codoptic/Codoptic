@@ -310,8 +310,8 @@ export async function runCommand(
   // Older callers pass a program plus argv; quote the argv so it means exactly what it meant before.
   const requested = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
   // During a run a direct test runner is narrowed to the tests that import the changed files; the whole suite runs at the end. force runs the command as written.
-  const changedNow = Array.from(ctx.ledger.keys()).filter((file) => existsSync(path.join(ctx.root, file)));
-  const related = !background && call.input.force !== true ? relatedTestsLine(requested, changedNow) : null;
+  const deleted = Array.from(ctx.ledger.values()).some((entry) => entry.deleted);
+  const related = !background && !deleted && call.input.force !== true ? relatedTestsLine(requested, Array.from(ctx.ledger.keys())) : null;
   const line = related ?? requested;
   const cwdInput = str(call.input.cwd);
   const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.shellCwd && isInsideRoot(ctx.root, ctx.shellCwd) ? ctx.shellCwd : ctx.root;

@@ -4,6 +4,8 @@ import type { SubagentResult } from './subagentRunner';
 import type { ImplementationContract } from '@/lib/code-space/core';
 import { MANUAL_REVIEW_COMMAND } from './checkCommands';
 
+export const NO_CHECK_FOUND = 'No test or build command was detected, so the change is not verified by a check.';
+
 /** Whether any real check (a test, build, typecheck, lint or script) passed, from the validation runs or the agent's own runs. */
 export function hasPassingCheck(validationRuns: ValidationRunResult[], modelChecks: string[] = []): boolean {
   return modelChecks.length > 0 || validationRuns.some((run) => run.status === 'passed' && REAL_CHECK_KINDS.has(run.kind));
@@ -136,7 +138,7 @@ export class Supervisor {
           ? 'Only a syntax check ran (no test or build command was detected or it did not run), so behaviour is not verified.'
           : preExisting.length
             ? 'No check passed: the checks that ran were already failing before this run, so the change is not verified by a check.'
-            : 'No test or build command was detected, so the change is not verified by a check.',
+            : NO_CHECK_FOUND,
       );
     }
     const status: SupervisorVerdict['status'] = blockers.length ? 'needs_review' : 'verified';

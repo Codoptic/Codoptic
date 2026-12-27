@@ -22,7 +22,7 @@ describe('relatedTestsLine', () => {
   });
 
   it('narrows jest with --findRelatedTests and keeps its flags', () => {
-    expect(relatedTestsLine('npx jest --coverage', ['src/a.tsx'])).toBe("npx jest --findRelatedTests --passWithNoTests --coverage 'src/a.tsx'");
+    expect(relatedTestsLine('npx jest --silent', ['src/a.tsx'])).toBe("npx jest --findRelatedTests --passWithNoTests --silent 'src/a.tsx'");
   });
 
   it('leaves alone what names its own files, a script, or nothing to narrow by', () => {
@@ -30,6 +30,12 @@ describe('relatedTestsLine', () => {
     expect(relatedTestsLine('npm test', ['src/a.ts'])).toBeNull();
     expect(relatedTestsLine('npx vitest run', ['README.md'])).toBeNull();
     expect(relatedTestsLine('npx vitest run -t "one two"', ['src/a.ts'])).toBeNull();
+  });
+
+  it('runs the whole suite when imports cannot tell which tests a change reaches, and for coverage', () => {
+    expect(relatedTestsLine('npx vitest run', ['src/a.ts', 'fixtures/one.json'])).toBeNull();
+    expect(relatedTestsLine('npx vitest run', ['src/a.ts', 'vitest.config.ts'])).toBeNull();
+    expect(relatedTestsLine('npx vitest run --coverage', ['src/a.ts'])).toBeNull();
   });
 });
 
@@ -88,10 +94,18 @@ describe('a failed test is run alone', () => {
     const term = scripted({ status: 'failed', output: VITEST_FAIL, exitCode: 1 } as never, { status: 'passed', output: ' Tests  1 passed (1)\n' });
     const runner = new ValidationRunner(term as never);
     const [result] = await runner.runValidationCommands(root, 'run-u', [testCommand]);
-    expect(term.runStreaming).toHaveBeenCalledTimes(2);
+    expect(term.runStreaming).toHaveBeenCalledTimes(3);
+    expect(term.calls[2]!.args).toEqual(['run', 'test']);
     expect(term.calls[1]!.args).toEqual(['run', 'test', '--', 'src/a.test.ts']);
     expect(result!.status).toBe('passed');
-    expect(result!.output).toContain('Unsteady: src/a.test.ts failed in the run and passed when run alone');
+    expect(result!.output).toContain('Unsteady: src/a.test.ts failed once, then passed alone and in a second whole run');
+  });
+
+  it('keeps the failure of a test that passes alone and fails with the others again', async () => {
+    const term = scripted({ status: 'failed', output: VITEST_FAIL }, { status: 'passed', output: ' Tests  1 passed (1)\n' }, { status: 'failed', output: VITEST_FAIL });
+    const [result] = await new ValidationRunner(term as never).runValidationCommands(root, 'run-o', [testCommand]);
+    expect(result!.status).toBe('failed');
+    expect(result!.output).toContain('the tests affect each other');
   });
 
   it('keeps the failure when it still fails alone, and does not re-run a run that hit its time limit', async () => {

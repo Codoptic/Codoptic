@@ -33,7 +33,8 @@ import { changedOnlyDocumentation, markPreExistingFailures } from '../validation
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
 import { buildCleanCriticPrompt, buildFactCheckPrompt, checkResults, criticShards, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
 import { HookRunner } from '../hookRunner';
-import { Supervisor, hasPassingCheck } from '../supervisor';
+import { NO_CHECK_FOUND, Supervisor, hasPassingCheck } from '../supervisor';
+import { MANUAL_REVIEW_COMMAND } from '../checkCommands';
 import { assertWritableTarget } from '../patchApply';
 import { finishCancelled } from './shared';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
@@ -545,7 +546,8 @@ export async function runValidationPhase(
         path: filePath,
         explanation: ctx.ledger.get(filePath)?.deleted ? 'Removed.' : 'Edited.',
       })),
-      validationRuns,
+      // The first line has said it already.
+      validationRuns: verdict.status === 'needs_review' && sanitizedVerdictBlockers[0] === NO_CHECK_FOUND ? validationRuns.filter((run) => run.command !== MANUAL_REVIEW_COMMAND) : validationRuns,
       agentChecks: ctx.passedChecks,
       summary,
       checkpointRef: revertCheckpoint?.id,

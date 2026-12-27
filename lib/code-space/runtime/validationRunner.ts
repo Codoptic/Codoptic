@@ -97,8 +97,8 @@ export class ValidationRunner {
   }
 
   /**
-   * A test that failed is run once more alone. One that passes then is unsteady and is not reported as a regression of this run. A
-   * run that hit its time limit names the tests that hung, and is not run again (it would hang again).
+   * A test that failed is run once more alone, and when it passes the whole run is repeated: only a run that then passes was unsteady.
+   * One that passes alone and fails with the others again is a real fault, since something the tests share is broken. A run that hit its time limit names the tests that hung, and is not run again (it would hang again).
    */
   private async settleTests(rootPath: string, command: TerminalCommand, result: TerminalRunResult, signal?: AbortSignal): Promise<TerminalRunResult> {
     if (result.status !== 'failed' && !result.timedOut) return result;
@@ -112,7 +112,9 @@ export class ValidationRunner {
     if (!alone) return result;
     const again = await this.terminal.runStreaming(alone, rootPath, () => undefined, signal);
     if (again.status !== 'passed' || testsFailedInOutput(again.output)) return { ...result, output: `${result.output}\n[Run alone again: still failing in ${files.join(', ')}.]` };
-    return { ...result, status: 'passed', output: `${result.output}\n[Unsteady: ${files.join(', ')} failed in the run and passed when run alone. Not counted as a regression caused by this run.]` };
+    const whole = await this.terminal.runStreaming(command, rootPath, () => undefined, signal);
+    if (whole.status !== 'passed' || testsFailedInOutput(whole.output)) return { ...result, output: `${result.output}\n[${files.join(', ')} passes alone and fails with the others, twice: the tests affect each other through something they share.]` };
+    return { ...whole, output: `${whole.output}\n[Unsteady: ${files.join(', ')} failed once, then passed alone and in a second whole run.]` };
   }
 
   async runValidationCommands(
