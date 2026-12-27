@@ -159,8 +159,9 @@ export function RunHeader({ info, running, agent, onOpenFile }: { info: RunInfo;
             {info.goal.checkCount ? ` · checked ${info.goal.checkCount} time${info.goal.checkCount === 1 ? '' : 's'}` : ''}
             {info.goal.status === 'active' ? ` · up to ${formatDuration(info.goal.maxMs)}` : ''}
           </p>
-          {info.goal.note || (info.goal.lastCheck && !info.goal.lastCheck.met) ? (
-            <p className="mt-0.5 line-clamp-3 text-ink-400">{info.goal.note ?? `Still missing: ${info.goal.lastCheck!.reason}`}</p>
+          {/* The mission's own line says what it does now. */}
+          {(info.goal.note && !info.goal.mission) || (info.goal.lastCheck && !info.goal.lastCheck.met) ? (
+            <p className="mt-0.5 line-clamp-3 text-ink-400">{(info.goal.mission ? undefined : info.goal.note) ?? `Still missing: ${info.goal.lastCheck!.reason}`}</p>
           ) : null}
           <div className="mt-2">
             <MissionPanel goal={info.goal} onOpenFile={onOpenFile} />

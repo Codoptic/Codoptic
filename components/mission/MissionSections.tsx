@@ -56,7 +56,7 @@ function RoundLine({ round }: { round: MissionView['rounds'][number] }) {
 
 /**
  * The mission's sections for the Mac run header and the phone sheet: done when, checks, found on the way, out of scope and the last
- * rounds. Points not yet shown come first; long lists scroll inside their own area.
+ * rounds. Points not yet shown come first; long lists scroll inside their own area on a wide screen; on a phone the sheet scrolls as one.
  */
 export function MissionSections({ mission }: { mission: MissionView }) {
   const points = orderedPoints(mission);
@@ -65,7 +65,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
     <div className="space-y-4 text-[13px] leading-5 text-ink-300">
       <Part title="Done when">
         {points.length ? (
-          <ul className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+          <ul className="space-y-1.5 sm:max-h-60 sm:overflow-y-auto pr-1">
             {points.map((point) => {
               const Icon = POINT_ICON[point.state];
               return (
@@ -84,7 +84,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
 
       <Part title="Checks">
         {mission.checks.length ? (
-          <ul className="max-h-48 space-y-2 overflow-y-auto pr-1">
+          <ul className="space-y-2 sm:max-h-48 sm:overflow-y-auto pr-1">
             {mission.checks.map((check, index) => (
               <li key={`${index}:${check.command}`} className="min-w-0">
                 <code className="block break-all font-mono text-[13px] text-ink-100">{check.command}</code>
@@ -101,7 +101,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
 
       <Part title="Found on the way">
         {items.length ? (
-          <ul className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+          <ul className="space-y-1.5 sm:max-h-48 sm:overflow-y-auto pr-1">
             {items.map((item, index) => (
               <li key={`${index}:${item.text}`} className="break-words">
                 <span className="text-ink-400">{ITEM_WORDS[item.state]} · </span>{item.text}
@@ -114,7 +114,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
 
       <Part title="Out of scope">
         {mission.outOfScope.length ? (
-          <ul className="max-h-40 list-disc space-y-1 overflow-y-auto pl-5 pr-1">
+          <ul className="list-disc space-y-1 sm:max-h-40 sm:overflow-y-auto pl-5 pr-1">
             {mission.outOfScope.map((text, index) => <li key={`${index}:${text}`} className="break-words">{text}</li>)}
           </ul>
         ) : <p className="text-ink-400">Nothing marked out of scope.</p>}
@@ -122,7 +122,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
 
       <Part title="Last rounds">
         {mission.rounds.length ? (
-          <ul className="max-h-64 overflow-y-auto pr-1">
+          <ul className="sm:max-h-64 sm:overflow-y-auto pr-1">
             {newestRounds(mission).map((round) => <RoundLine key={round.n} round={round} />)}
           </ul>
         ) : <p className="text-ink-400">No rounds yet.</p>}
