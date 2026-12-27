@@ -183,6 +183,15 @@ describe('what is worth an alert', () => {
     expect(mailMessage(message).html).not.toContain('mailto:');
   });
 
+  it('shows a command as it will run, with what goes with it in words and without secrets', async () => {
+    const call = { toolCallId: 'c1', runId: 'r1', name: 'run_command', input: { command: 'npm test -- --token=sk-abcdefghijklmnopqrstuvwxyz123456', timeoutMs: 600000, env: { A: '1' } }, createdAt: 0 };
+    const { message } = await composeAlert({ event: 'needsYou', run: run({ state: 'waiting' }), call });
+    expect(message.detail).toMatch(/^npm test/);
+    expect(message.detail).toContain('timeoutMs: 600000');
+    expect(message.detail).toContain('env: {"A":"1"}');
+    expect(message.detail).not.toContain('sk-abcdef');
+  });
+
   it('never lets a run write markup into the email, and keeps a phone message within the limit', () => {
     const message = { headline: 'x', project: '<img src=x>', task: '"><script>', body: 'é'.repeat(9_000), choices: [{ label: '<b>', say: '1', tone: 'plain' as const }], urgent: true };
     const { html } = mailMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', address: 'a@b.test' });

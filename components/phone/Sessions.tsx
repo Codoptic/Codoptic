@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, FileText, CircleAlert, CircleHelp, FileDiff, Plus, Search, ShieldAlert, X } from 'lucide-react';
+import { Archive, ChevronLeft, FileText, CircleAlert, CircleHelp, FileDiff, Plus, Search, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { HomeView, NeedView, SessionView } from '@/lib/remote/types';
@@ -93,7 +93,7 @@ export function groups(sessions: readonly SessionView[], now: number): Array<{ n
 
 /** Every conversation on the Mac under its own name, with those that wait for an answer on top. */
 /** `heldBy` counts the messages each session has waiting for the line. */
-export function Sessions({ home, heldBy = {}, onNeed, onOpen, onNew }: { home: HomeView; heldBy?: Record<string, number>; onNeed: (need: NeedView) => void; onOpen: (session: SessionView) => void; onNew: () => void }) {
+export function Sessions({ home, heldBy = {}, pause, onNeed, onOpen, onNew }: { home: HomeView; /** The switch that holds every run, while something runs. */ pause?: React.ReactNode; heldBy?: Record<string, number>; onNeed: (need: NeedView) => void; onOpen: (session: SessionView) => void; onNew: () => void }) {
   const now = useNow();
   const [since] = useState(firstShown);
   const [find, setFind] = useState('');
@@ -123,9 +123,11 @@ export function Sessions({ home, heldBy = {}, onNeed, onOpen, onNew }: { home: H
   }
   if (archivedView) return (
     <div className="space-y-6">
-      <Toggle archivedView={archivedView} onChange={setArchivedView} onReports={() => setReports(true)} />
       <section aria-label="Archived">
-        <h2 className="mb-0.5 text-sm font-semibold text-ink-400">Archived</h2>
+        <div className="mb-1 flex items-center gap-1">
+          <button type="button" aria-label="Back to all sessions" title="Back to all sessions" onClick={() => setArchivedView(false)} className={`${TOOL} -ml-3`}><ChevronLeft size={22} aria-hidden /></button>
+          <h2 className="text-base font-semibold text-ink-100">Archived</h2>
+        </div>
         {put.page && !put.page.sessions.length && <p className="text-base text-ink-300">Nothing is archived. Archive a session from its menu to put it away here.</p>}
         <ul>{put.page?.sessions.map((session) => <li key={session.sessionId}><Row session={session} fresh={false} held={heldBy[session.sessionId] ?? 0} now={now} onPress={() => onOpen(session)} /></li>)}</ul>
       </section>
@@ -135,7 +137,7 @@ export function Sessions({ home, heldBy = {}, onNeed, onOpen, onNew }: { home: H
   return (
     <div className="space-y-6">
       {reports && <ReportsSheet onClose={() => setReports(false)} />}
-      <Toggle archivedView={archivedView} onChange={setArchivedView} onReports={() => setReports(true)} />
+      <Bar pause={pause} onReports={() => setReports(true)} onArchived={() => setArchivedView(true)}>
       {(home.sessions.length >= SEARCH_FROM || pages.cursor) && (
         <div className="relative">
           <Search size={18} aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -143,6 +145,7 @@ export function Sessions({ home, heldBy = {}, onNeed, onOpen, onNew }: { home: H
           {find && <button type="button" aria-label="Clear the search" onClick={() => setFind('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-ink-400"><X size={18} aria-hidden /></button>}
         </div>
       )}
+      </Bar>
       {!asked && home.needs.length > 0 && (
         <section aria-labelledby="needs">
           <h2 id="needs" className="mb-2 text-sm font-semibold text-warn">Needs you</h2>
@@ -161,12 +164,16 @@ export function Sessions({ home, heldBy = {}, onNeed, onOpen, onNew }: { home: H
   );
 }
 
-/** The way into the conversations put away under Archived. */
-function Toggle({ archivedView, onChange, onReports }: { archivedView: boolean; onChange: (on: boolean) => void; onReports: () => void }) {
+const TOOL = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-300 active:bg-ink-800';
+
+/** One row over the list: the search, then what can be done with all of it. */
+function Bar({ children, pause, onReports, onArchived }: { children?: React.ReactNode; pause?: React.ReactNode; onReports: () => void; onArchived: () => void }) {
   return (
-    <div className="flex justify-end gap-1">
-      <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-[15px] text-ink-300 active:bg-ink-800"><FileText size={18} aria-hidden />Reports</button>
-      <button type="button" aria-pressed={archivedView} onClick={() => onChange(!archivedView)} className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-[15px] text-ink-300 active:bg-ink-800"><Archive size={18} aria-hidden />{archivedView ? 'Back to sessions' : 'Archived'}</button>
+    <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1">{children}</div>
+      {pause}
+      <button type="button" aria-label="Research reports" title="Research reports" onClick={onReports} className={TOOL}><FileText size={20} aria-hidden /></button>
+      <button type="button" aria-label="Archived sessions" title="Archived sessions" onClick={onArchived} className={TOOL}><Archive size={20} aria-hidden /></button>
     </div>
   );
 }

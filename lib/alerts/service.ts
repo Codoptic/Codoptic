@@ -225,7 +225,9 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   if (call) {
     const { command: line, description, ...more } = call.input;
     // A command is shown as it will run. Anything it carries besides its own description is shown too, so nothing is approved unseen.
-    const command = typeof line === 'string' && !Object.keys(more).length ? line : JSON.stringify(redactSecretsDeep(call.input), null, 2);
+    // They follow in words, one a line: raw JSON is hard to judge on a phone.
+    const extras = Object.entries(redactSecretsDeep(more) as Record<string, unknown>).map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
+    const command = typeof line !== 'string' ? JSON.stringify(redactSecretsDeep(call.input), null, 2) : extras.length ? `${(redactSecretsDeep({ line }) as { line: string }).line}\n\nWith it:\n${extras.join('\n')}` : line;
     const purpose = call.name === 'run_command' && typeof description === 'string' && description.trim() ? ` It says why: “${brief(description, 160)}”` : '';
     return {
       message: {

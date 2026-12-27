@@ -290,6 +290,8 @@ export function usageText(run: Pick<RunView, 'startedAt' | 'endedAt' | 'turns' |
 }
 
 function Usage({ run, now }: { run: RunView; now: number }) {
+  // Nothing to say before the first turn.
+  if (!run.turns) return null;
   return <p className="px-3 pb-1 text-sm leading-5 text-ink-300">{usageText(run, now)}</p>;
 }
 

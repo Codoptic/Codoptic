@@ -123,8 +123,8 @@ export function PhoneApp() {
               <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'sessions', run: id })} />
               <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />
               {home ? <div className="space-y-6">
-                {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={done} />}
-                <Sessions home={home} heldBy={heldBy} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
+                {home.paused && <PauseAll paused live={live} onSaid={done} />}
+                <Sessions home={home} heldBy={heldBy} pause={!home.paused && home.runs.some((run) => run.live) ? <PauseAll paused={false} live={live} onSaid={done} /> : undefined} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
                 <Schedules live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />
                 <Today home={home} />
               </div> : <Waiting onRetry={reconnect} />}
@@ -167,10 +167,11 @@ function PauseAll({ paused, live, onSaid }: { paused: boolean; live: boolean; on
     onSaid(await send('act', { do: 'pause', paused: !paused }));
     setBusy(false);
   };
+  if (!paused) return <IconButton icon={Pause} label="Pause everything" tip="Pause everything" tone="warn" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => void press()} />;
   return (
-    <div className={`flex items-center gap-3 ${paused ? 'rounded-2xl border border-warn/60 bg-warn/10 py-2 pl-4 pr-2' : ''}`}>
-      {paused && <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every session and schedule is paused.</p>}
-      <Button icon={paused ? Play : Pause} tone={paused ? 'go' : 'plain'} filled={paused} className={`min-h-11 ${paused ? '' : 'w-full'}`} busy={busy} disabled={!live} onClick={() => void press()}>{paused ? 'Carry on' : 'Pause everything'}</Button>
+    <div className="flex items-center gap-3 rounded-2xl border border-warn/60 bg-warn/10 py-2 pl-4 pr-2">
+      <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every session and schedule is paused.</p>
+      <Button icon={Play} tone="go" filled className="min-h-11" busy={busy} disabled={!live} onClick={() => void press()}>Carry on</Button>
     </div>
   );
 }
