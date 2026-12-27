@@ -1,8 +1,8 @@
 # Handoff: Codoptic (production quality, browser and Mac control)
 
-_Written: 27 December 2026. Replaces the 26 December handoff (in git history). Focus: general continuation._
+_Written: 28 December 2026. Updates the 27 December handoff (in git history). Focus: general continuation._
 
-**Start here:** every feature the user asked for is built and proven live. The work left is speed and long runs: see the newest entries of `.goal-loop/production-journal.jsonl`, then section 6.
+**Start here:** the five features of 27 December (Analytics, other coding agents, their gaps, coding quality, long missions) are built and live; decisions are in `.goal-loop/five-features-contract.md`. What is left is in section 6.
 
 ## 1. Goal & Scope
 - Bring Codoptic to commercial quality, measured against Claude Code and Codex CLI, and let its agent use real browsers and Mac apps. No built-in browser.
@@ -65,6 +65,18 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - Three reviewers attacked the day's changes. Fixed from that: a read sent after an edit in one turn showed the file before the edit; another conversation's lines were held once per file instead of line by line, and a changed operator was not noticed; the check lost whole last points and late demands, and one call reading the author's own words could clear a confirmed fault.
 - An edit to a file that changed since it was read is applied when its words are there exactly once. A whole-file rewrite is still refused.
 - Live since 20:45: `8f0380c`, 6,692 tests passed, 2 skipped.
+
+### 28 December: Analytics, other coding agents, missions, coding quality
+- Analytics (`components/analytics`, `lib/analytics`): a fifth place on the Mac and under More on the phone. Eight themes, Basic first in the list, Snake Crawl on first opening. All show the same counts, with a table. Counts outlive a deleted session; money shows only where a price is known.
+- Other agents (`lib/agents/outside`): Claude Code, Codex, Antigravity and OpenCode have their own adapters; Cursor, Grok Build, Copilot, Gemini, Goose, Kilo and others share one for the Agent Client Protocol (`acp.ts`, table in `acpPrograms.ts`). The person adds any other by its command in Settings > Agents, on the Mac only. The first four each did a whole live run; a session passed from Claude Code to Codex and kept its context. Cursor and Grok Build: signed out, so not tried live (user: later). Copilot and Kilo: opened only.
+- Each agent works in its own copy of the project. Full Access covers them too (user's choice); otherwise guarded. Codoptic never reads a sign-in.
+- Plan use and resets per agent, alerts at 80% and 100%, budgets per model by day, week and month (off by default).
+- Missions: a document in `.codoptic/missions`, checks the agent may add but not weaken, a loop journal, waits and monitors, a ten-day simulation. The Mac stays awake by default (Settings).
+- Coding quality: test results reused while files are unchanged, related tests first, an unsteady test repeated once, linters of files that import a changed one, `merge_state` (see, finish, cancel a merge), a long command goes on in the background at its limit, named documents kept through compaction, stacked copies (`copyFrom`), `codoptic exec --no-server` for CI (`docs/headless-ci.md`), review rules measured on past changes (`npm run eval:review`).
+- Commits Codoptic makes in a copy skip git hooks on purpose: the run could have written the hook, and that commit is made outside its sandbox. Do not change this.
+- The independent check looks up in the project what a rule depends on, and its readers see the document's words, not a guessed outcome. On a right rebuild it had called 2 of 48 points wrong, both falsely, before each of those two changes.
+- A conversation started on the phone with another agent kept its name on the Mac but went on with Codoptic. Fixed (`sessionFromElsewhere`).
+- Live: `01ea892`, 7,309 tests passed, 3 skipped.
 
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
