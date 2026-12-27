@@ -26,13 +26,13 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - Phone (`components/phone`): sessions by their own names with search and archive, a new session that opens as a chat (folder explorer over the Mac, new project, branch, mode, model), slash commands, research reports. Live and checked on a simulated phone; not yet confirmed by the user.
 - Agent: worktrees and pull requests, deep research run by Codoptic with claims checked against sources, reverse engineering (`own readers`, then REA), helpers with lanes that report and ask, tool servers with sign-in and plugins, a live browser view, monitors, a loop journal and waits that survive a restart.
 - The person's own messages are kept in the app's state (`personMessageLog.ts`) and copied into `.agent/` only when a summary has no room for them. Removing a session from the phone deletes its history for good; archiving keeps it.
-- Tests: 6415 passed, 2 skipped, type check and build clean at cdd8067.
-- FreeRouter's Vercel deployment and the live dls site answer 402 `DEPLOYMENT_DISABLED` (billing; only the user can fix it). Meanwhile FreeRouter runs on this Mac at 127.0.0.1:3400, set by `FREE_ROUTER_BASE_URL` in `.env.local`. Codoptic starts it from `FREE_ROUTER_PROJECT_DIR` when it is not running and stops only the one it started (`lib/agent/freerouter/localServer.ts`); not yet proven live.
+- Tests: 6416 passed, 2 skipped, type check and build clean at ff2ea2b.
+- FreeRouter's Vercel deployment and the live dls site answer 402 `DEPLOYMENT_DISABLED` (billing; only the user can fix it). Meanwhile FreeRouter runs on this Mac at 127.0.0.1:3400, set by `FREE_ROUTER_BASE_URL` in `.env.local`. Codoptic starts it from `FREE_ROUTER_PROJECT_DIR` when it is not running and stops only the one it started (`lib/agent/freerouter/localServer.ts`); proven live: it answered 21 s after my own copy was stopped.
 - Not finished: contradicting sources in research, conflict and rewind screens for git, two-step approval of a new tool server, prompts from tool servers in the slash menu, memoised checks, a headless mode, split view.
 - REA works: Node 24.24.0 is in `~/.codoptic/tools/node-24.24.0`, used for REA only. The Mac's own Node is unchanged.
 - Very large folders: a session in ~/Downloads (897,000 files) ran the server out of memory. The first look now ranks at most 40,000 files and reads at most 6,000 for importers. Tried on 300,000 files: 17 s, 554 MB at most.
 - After a restart, a session whose conversation never heard its request is given it again (`restartMessage` in `goalResume.ts`). Before, it was told only to carry on and went looking for work in another project with Full Access.
-- Going back to a message uses `POST /api/code-space/sessions/<id>/rewind`, so the agent's memory is cut with the files. Tested in units only, not yet tried in the app.
+- Going back to a message uses `POST /api/code-space/sessions/<id>/rewind`, so the agent's memory is cut with the files, and the mission, requirements, to-dos, person's messages and loop journal go back too (`sessionRecords.ts`). Tried in the page across a server restart: the agent named only the request that was left.
 - A skill from the person's own folder is used from a temporary copy, because the shell may not touch `~/.codoptic`.
 
 ## 3. Key Decisions
@@ -69,9 +69,9 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 
 | Module | Codoptic | Claude Code (haiku) | Codex (gpt-luna-6) |
 |---|---|---|---|
-| writer-score | 15/15 in 846 and 507 s | 15/15 in 191 and 222 s | 15/15 in 107 and 136 s |
-| dls-optimize | 19/19 in 1,690 and 1,801 s | 19/19 in 333 and 346 s | 19/19 in 265 and 284 s |
-| fretboard-guards | 79 and 85/122, both cut off (c622c77: 26/122, cut off; one regular expression without its `g` flag failed at least 49) | 107 and 115/122 in 782 and 858 s | 60 and 73/122 in 334 and 428 s |
+| writer-score | 15/15 in 846 and 507 s (c622c77: 768 and 1,351 s) | 15/15 in 191 and 222 s | 15/15 in 107 and 136 s |
+| dls-optimize | 19/19 in 1,690 and 1,801 s (c622c77: 1,801 and 1,782 s) | 19/19 in 333 and 346 s | 19/19 in 265 and 284 s |
+| fretboard-guards | 79 and 85/122, both cut off (c622c77: 26 and 75/122, cut off; in the 26, one regular expression without its `g` flag failed at least 49) | 107 and 115/122 in 782 and 858 s | 60 and 73/122 in 334 and 428 s |
 
 Quality is level on the small modules and between Codex and Claude on the large one. Time is still 2 to 6 times Claude's.
 
