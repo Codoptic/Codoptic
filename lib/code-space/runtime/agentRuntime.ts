@@ -207,6 +207,7 @@ export class AgentRuntime implements RuntimeHost {
     try {
       return await resumeValidation(this, request, tap, composeAbortSignals(signal, abort.signal));
     } finally {
+      pageLog.end();
       if (pending) releaseWorkspaceLock(pending.projectRoot, request.runId);
       await recorder?.close(abort.signal.aborted);
       if (getRunAbortSignal(request.runId) === abort.signal) clearRunAbort(request.runId);
@@ -662,6 +663,7 @@ export class AgentRuntime implements RuntimeHost {
       // A model that cannot be reached at all is said so structurally, so a scheduled run can wait and try again.
       await emit({ type: 'agent_error', message: display, recoverable: true, ...(isOutage(error) ? { refusal: 'model_unreachable' as const } : {}) });
     } finally {
+      pageLog.end();
       // What the person allowed for this run ends first, whatever goes wrong below.
       browserRunEnded(runId);
       // A run that ends mid-phase (Stop, an error, a crash) must not leave the coworking view on 'executing' or

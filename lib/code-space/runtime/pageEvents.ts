@@ -15,7 +15,17 @@ const MOST_CHARS = 1024 * 1024;
 /** Reasoning is not kept, command output has its own stored event, and a run's end is told by run.completed or run.failed. */
 const NOT_KEPT = new Set<AgentSSEEvent['type']>(['structured_event', 'agent_reasoning_delta', 'terminal_chunk', 'agent_done', 'agent_error']);
 
+/**
+ * A line that is still changing is stored at most this often, and always as it last was. Every tick of a draft or a half-written
+ * sentence used to be stored: 81% of the events of a long run, about 1.4 GB in a week of work.
+ */
+const LINE_EVERY_MS = 5_000;
+
+type StatusLine = Extract<AgentSSEEvent, { type: 'agent_status' }>;
+
 export class PageEventLog {
+  /** Lines stored a moment ago, and what each has said since. */
+  private lines = new Map<string, { since?: StatusLine; timer: ReturnType<typeof setTimeout> }>();
   private text = '';
   private written = 0;
 
@@ -37,8 +47,41 @@ export class PageEventLog {
     }
     if (NOT_KEPT.has(event.type)) return;
     this.flush();
+    if (event.type === 'agent_status' && this.wait(event)) return;
     if ((event.type === 'file_applied' || event.type === 'diff_proposed') && !this.unchanged(event)) return;
     if (JSON.stringify(event).length <= MOST_CHARS) this.save(event as PageEvent);
+  }
+
+  /** Whether this line is held back for now. One that has ended is stored at once, in place of what was held. */
+  private wait(event: StatusLine): boolean {
+    const { id, status } = event.status;
+    const line = this.lines.get(id);
+    if (status === 'running' && line) {
+      line.since = event;
+      return true;
+    }
+    if (line) clearTimeout(line.timer);
+    this.lines.delete(id);
+    if (status === 'running') this.lines.set(id, { timer: this.later(id) });
+    return false;
+  }
+
+  private later(id: string): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => {
+      const since = this.lines.get(id)?.since;
+      this.lines.delete(id);
+      if (!since) return;
+      this.lines.set(id, { timer: this.later(id) });
+      this.save(since);
+    }, LINE_EVERY_MS);
+    timer.unref?.();
+    return timer;
+  }
+
+  /** The run is over: nothing held is stored after its end. */
+  end(): void {
+    for (const line of this.lines.values()) clearTimeout(line.timer);
+    this.lines.clear();
   }
 
   /** Stores the words said so far in this message, when there are new ones. Always the whole message, never a piece. */

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { askedFor, formatClarificationAnswers, readableAnswers } from '@/lib/code-space/clarificationAnswers';
 import { storesUnchanged } from '../eventStore';
 import { PageEventLog, type PageEvent } from '../pageEvents';
@@ -27,6 +27,25 @@ describe('what a page that joins later is given', () => {
     page.note({ type: 'text_delta', delta: ' two' });
     page.flush();
     expect(saved).toEqual([{ type: 'text_delta', delta: 'One', whole: true }, { type: 'text_delta', delta: 'One two', whole: true }]);
+  });
+
+  it('stores a line that keeps changing now and then, always as it last was, and its end at once', () => {
+    vi.useFakeTimers();
+    const { saved, log: page } = log();
+    const line = (id: string, title: string, status: 'running' | 'success' = 'running') => page.note({ type: 'agent_status', status: { id, title, status, phase: 'model_turn', createdAt: 0 } });
+    for (let tick = 0; tick < 1_000; tick += 1) line('draft', `Preparing ${tick}`);
+    line('other', 'Checking');
+    vi.advanceTimersByTime(5_000);
+    line('draft', 'Preparing more');
+    line('draft', 'Ready', 'success');
+    vi.advanceTimersByTime(60_000);
+    expect(saved.map((event) => event.type === 'agent_status' && event.status.title)).toEqual(['Preparing 0', 'Checking', 'Preparing 999', 'Ready']);
+    line('draft', 'Again');
+    line('draft', 'Too late');
+    page.end();
+    vi.advanceTimersByTime(60_000);
+    expect(saved).toHaveLength(5);
+    vi.useRealTimers();
   });
 
   it('never stores a file whose text would come back changed, nor one too large to send', () => {
