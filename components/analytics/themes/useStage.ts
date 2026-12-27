@@ -20,6 +20,8 @@ export interface StageOptions {
   aspect: number;
   /** Length of the enter animation, in ms. */
   enterMs: number;
+  /** Stage height for a width, when the picture decides its own height (a board that fills the width). Overrides `aspect`. */
+  heightFor?: (w: number) => number;
   /** True when motion goes on after the enter animation (a slow idle loop). */
   idle: boolean;
   reduced: boolean;
@@ -45,6 +47,7 @@ export function useStage(options: StageOptions) {
   });
   const visible = useRef(true);
   const frameId = useRef<number | null>(null);
+  const resizeNow = useRef<() => void>(() => {});
 
   const paint = (p: number, t: number) => {
     const canvas = ref.current;
@@ -81,7 +84,7 @@ export function useStage(options: StageOptions) {
     const resize = () => {
       const w = Math.round(canvas.getBoundingClientRect().width || canvas.clientWidth);
       if (w <= 0) return;
-      const h = Math.round(w / latest.current.aspect);
+      const h = Math.round(latest.current.heightFor ? latest.current.heightFor(w) : w / latest.current.aspect);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       size.current = { w, h };
       canvas.style.height = `${h}px`;
@@ -91,6 +94,7 @@ export function useStage(options: StageOptions) {
       else paint(Math.min(1, (performance.now() - startedAt.current) / latest.current.enterMs), (performance.now() - startedAt.current) / 1000);
       kick();
     };
+    resizeNow.current = resize;
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     resize();
@@ -112,8 +116,9 @@ export function useStage(options: StageOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.replayToken, options.reduced]);
 
-  // Repaint when the data, colours or phone layout change, without restarting the enter animation.
+  // Repaint when the data, colours or phone layout change, without restarting the enter animation. A new height rule re-sizes the canvas.
   useEffect(() => {
+    resizeNow.current();
     if (latest.current.reduced) paint(1, 0);
     else paint(Math.min(1, (performance.now() - startedAt.current) / latest.current.enterMs), (performance.now() - startedAt.current) / 1000);
     kick();

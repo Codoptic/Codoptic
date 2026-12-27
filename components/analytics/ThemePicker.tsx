@@ -41,7 +41,7 @@ function PreviewButton({ theme, report, dark, selected, onChoose }: { theme: Ana
       className={`ui-target flex w-[132px] shrink-0 flex-col gap-1 rounded-lg border p-1.5 text-left text-[13px] leading-[18px] transition-colors duration-150 ${selected ? 'border-accent bg-accent/15 text-accent' : 'border-ink-700 bg-ink-900 text-ink-300 hover:border-ink-600'}`}
     >
       <span inert className="pointer-events-none block w-full overflow-hidden rounded-md bg-ink-950">
-        <span className="block max-h-[52px] overflow-hidden">
+        <span className="block h-[64px] overflow-hidden">
           <Stage report={report} dark={dark} reduced={!playing} phone preview picked={null} onPick={() => undefined} replayToken={token} />
         </span>
       </span>
