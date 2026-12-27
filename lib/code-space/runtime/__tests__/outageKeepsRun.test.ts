@@ -1,0 +1,74 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn } from '@/lib/agent/providers';
+import { chatTurnWithTools } from '@/lib/agent/providers';
+import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { alertPerson } from '@/lib/alerts/service';
+import { AgentRuntime } from '../agentRuntime';
+import { cancelWake } from '../wakes/dispatcher';
+import { listWakes } from '../wakes/store';
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return { chatTurnWithTools, chatTurnWithToolsStream: async function* (...args: unknown[]) { yield { type: 'final', turn: await chatTurnWithTools(...args) }; } };
+});
+vi.mock('@/lib/alerts/service', () => ({ alertPerson: vi.fn(async () => 'sent'), alertNoProgress: vi.fn(async () => undefined) }));
+const mocked = vi.mocked(chatTurnWithTools);
+const told = vi.mocked(alertPerson);
+
+let dir: string;
+let root: string;
+const NAMES = ['CODE_SPACE_SESSION_THREAD_DIR', 'CODOPTIC_STATE_DIR', 'OPENAI_API_KEY'] as const;
+const saved = NAMES.map((name) => process.env[name]);
+const realDelay = globalThis.setTimeout;
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => realDelay(resolve, 10));
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), '.tmp-outage-'));
+  root = path.join(dir, 'project');
+  await mkdir(root);
+  await writeFile(path.join(root, 'README.md'), '# p\n');
+  process.env.CODE_SPACE_SESSION_THREAD_DIR = path.join(dir, 'threads');
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  process.env.OPENAI_API_KEY = 'sk-test-not-real';
+  mocked.mockReset();
+  told.mockClear();
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const wake of await listWakes()) await cancelWake(wake.sessionId);
+  NAMES.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const outage = () => Object.assign(new Error('The model provider is unavailable (503)'), { status: 503 });
+const done = (summary: string): AssistantTurn => ({ text: '', stopReason: 'tool_use', toolCalls: [{ id: `done-${Math.random()}`, name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary } }] });
+
+describe('a provider outage during an ordinary run', () => {
+  it('waits, says so once, and goes on by itself when the provider comes back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let calls = 0;
+    mocked.mockImplementation(async () => {
+      calls += 1;
+      if (calls <= 12) throw outage();
+      return done('Done after the outage.');
+    });
+    const events: AgentSSEEvent[] = [];
+    const run = new AgentRuntime().run({
+      sessionId: 's-outage', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: 'Check the project' }], mode: 'code', model: 'test', providerId: 'openai',
+      openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [],
+    } as never, (event) => void events.push(event));
+    for (let step = 0; step < 240; step += 1) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      await settle();
+    }
+    await run;
+    const ended = events.flatMap((event) => (event.type === 'structured_event' && event.event.type === 'run.completed' ? [event.event.payload as { status: string }] : []));
+    expect(ended).toMatchObject([{ status: 'verified' }]);
+    expect(calls).toBeGreaterThanOrEqual(13);
+    expect(told).toHaveBeenCalledTimes(1);
+  }, 60_000);
+});

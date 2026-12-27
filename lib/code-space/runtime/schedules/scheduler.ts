@@ -9,6 +9,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { type ScheduleRecord, findSchedule, listAllSchedules, mutateSchedule } from './store';
 import { projectFingerprint } from './fingerprint';
 import { nextOccurrence } from './timing';
+import { afterLong } from '../longTimer';
 
 /**
  * Runs schedules while this server is up. One timer sleeps until the next due time (no polling), and each due occurrence
@@ -71,7 +72,8 @@ export const defaultDeps: SchedulerDeps = {
 
 interface SchedulerState {
   started: boolean;
-  timer?: ReturnType<typeof setTimeout>;
+  /** Cancels the armed timer. */
+  timer?: () => void;
   generation: number;
   inFlight: Set<Promise<unknown>>;
 }
@@ -247,20 +249,20 @@ export async function tick(deps: SchedulerDeps = defaultDeps): Promise<void> {
 /** Sleeps one timer until the earliest enabled due time. Calling it again replaces the timer, so only one is ever armed. */
 export async function armTimer(deps: SchedulerDeps = defaultDeps): Promise<void> {
   const generation = ++state.generation;
-  if (state.timer) clearTimeout(state.timer);
+  state.timer?.();
   state.timer = undefined;
   const next = (await listAllSchedules())
     .filter((record) => record.enabled && record.nextRunAt !== null)
     .reduce<number | null>((earliest, record) => (earliest === null || (record.nextRunAt as number) < earliest ? (record.nextRunAt as number) : earliest), null);
   if (generation !== state.generation || next === null || isPaused()) return;
   const delay = Math.min(Math.max(next - deps.now(), 0), MAX_SLEEP_MS);
-  state.timer = setTimeout(() => {
+  // The wall clock is watched, so a schedule due while the Mac slept runs soon after it wakes.
+  state.timer = afterLong(delay, () => {
     state.timer = undefined;
     tick(deps)
       .catch((error: unknown) => console.error('[schedule] tick failed', error instanceof Error ? error.message : error))
       .finally(() => void armTimer(deps));
-  }, delay);
-  state.timer.unref?.();
+  }, deps.now);
 }
 
 /** Called once when the server starts: catches up on what was due while it was off, then sleeps until the next due time. */

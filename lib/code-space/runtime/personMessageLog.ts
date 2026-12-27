@@ -1,0 +1,104 @@
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { ChatMessage } from '@/lib/agent/providers';
+import { CONSTITUTION_HEADER } from './compactionEngine';
+
+/**
+ * The person's own messages, kept in full in a file in the project's `.agent/` folder, one JSON line each, oldest first. A
+ * compaction shortens the thread, so a message dropped from the middle would be gone for good; the file keeps it, and the
+ * summary points to it. A message is kept once: each one is keyed by its text and its place among identical texts.
+ */
+
+/** The summary's room for the person's messages, in characters: the newest go in full within it. */
+export const SUMMARY_PERSON_CHARS = 6_000;
+const FOLDER = path.join('.agent', 'person-messages');
+
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+export const personMessageFileName = (sessionId: string): string => `${digest(sessionId).slice(0, 24)}.jsonl`;
+const fileFor = (root: string, sessionId: string) => path.join(root, FOLDER, personMessageFileName(sessionId));
+
+interface Line { k: string; t: string }
+
+async function readLines(file: string): Promise<Line[]> {
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const lines: Line[] = [];
+  for (const row of text.split('\n')) {
+    if (!row.trim()) continue;
+    try {
+      const parsed = JSON.parse(row) as Partial<Line>;
+      if (typeof parsed.k === 'string' && typeof parsed.t === 'string') lines.push({ k: parsed.k, t: parsed.t });
+    } catch {
+      // A torn last line from a crash: the rest is still read.
+    }
+  }
+  return lines;
+}
+
+/** Adds the messages the file does not have yet, in order. Returns how many were added. */
+export async function recordPersonMessages(root: string, sessionId: string, messages: string[]): Promise<number> {
+  const file = fileFor(root, sessionId);
+  const have = new Set((await readLines(file)).map((line) => line.k));
+  const seen = new Map<string, number>();
+  const fresh: string[] = [];
+  for (const text of messages) {
+    const base = digest(text);
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    const k = `${base}#${occurrence}`;
+    if (have.has(k)) continue;
+    have.add(k);
+    fresh.push(JSON.stringify({ k, t: text }));
+  }
+  if (!fresh.length) return 0;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  // The person's words never go into a commit: the folder ignores itself, whatever project this is.
+  await fs.writeFile(path.join(path.dirname(file), '.gitignore'), '*\n', { flag: 'wx' }).catch(() => undefined);
+  await fs.appendFile(file, `${fresh.join('\n')}\n`, { mode: 0o600 });
+  return fresh.length;
+}
+
+/** Every message kept for the conversation, oldest first. */
+export async function readPersonMessages(root: string, sessionId: string): Promise<string[]> {
+  return (await readLines(fileFor(root, sessionId))).map((line) => line.t);
+}
+
+/**
+ * The summary's share of the person's messages: the newest in full within the budget (the latest always), and a pointer to the
+ * file for the rest. `file` is the project-relative path the agent reads.
+ */
+export async function summaryPersonMessages(root: string, sessionId: string, budget = SUMMARY_PERSON_CHARS): Promise<{ summary: string[]; file: string }> {
+  const all = await readPersonMessages(root, sessionId);
+  const file = path.join(FOLDER, personMessageFileName(sessionId));
+  const chosen: string[] = [];
+  let used = 0;
+  for (let index = all.length - 1; index >= 0; index -= 1) {
+    const text = all[index]!;
+    if (chosen.length && used + text.length > budget) break;
+    chosen.unshift(text);
+    used += text.length;
+  }
+  const omitted = all.length - chosen.length;
+  const pointer = omitted > 0 ? [`[${omitted} earlier message${omitted === 1 ? '' : 's'} from the person ${omitted === 1 ? 'is' : 'are'} kept in full in ${file}, one JSON line each, oldest first. Read it when they matter.]`] : [];
+  return { summary: [...pointer, ...chosen], file };
+}
+
+/**
+ * Records the person's messages in a thread and returns what the summary carries of them. Harness notes are not the person's.
+ * The first message is the brief: the compaction seed carries it, so the summary leaves it out.
+ */
+export async function carryPersonMessages(root: string, sessionId: string, messages: ChatMessage[]): Promise<{ summary: string[]; file: string }> {
+  // The repository's instructions come back as a user message in the thread; they are the constitution's, not the person's.
+  const said = messages
+    .filter((message) => message.role === 'user' && !message.harness && typeof message.content === 'string' && message.content.trim() && !message.content.startsWith(CONSTITUTION_HEADER))
+    .map((message) => message.content as string);
+  await recordPersonMessages(root, sessionId, said);
+  const { summary, file } = await summaryPersonMessages(root, sessionId);
+  const brief = said[0];
+  return { summary: summary.filter((line) => line !== brief), file };
+}

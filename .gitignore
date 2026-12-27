@@ -18,6 +18,8 @@ cache/
 .codex-artifacts/
 # Plan threads hold transcripts and stay local. .agent/plans/ is not ignored: plans are committed with the repo (audit PL-4).
 .agent/plan-threads/
+# The person's messages kept across compactions (personMessageLog.ts): local, never committed.
+.agent/person-messages/
 
 # Copied from node_modules/monaco-editor by scripts/copy-monaco.mjs.
 public/monaco/

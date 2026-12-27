@@ -191,6 +191,16 @@ export function journalTable(journal: Journal, last = 20): Array<{ round: number
   return rows;
 }
 
+/**
+ * The note that keeps a run going while the journal's own decision says the loop goes on: null with no round, when the round is
+ * complete, or when it has no decision yet. Only the journal's record counts, never what the model says about its work.
+ */
+export function loopHoldNote(journal: Journal): string | null {
+  const round = journal.rounds.at(-1);
+  if (!round?.decision || round.decision === 'complete') return null;
+  return `Round ${round.n} is not finished: ${round.decisionNote ?? 'its checks are not passing yet.'} The loop goes on until the journal records a complete round; start the next round at Investigate.`;
+}
+
 /** Text for a compaction or a wake: the last rounds in a line each, so a model that lost them can pick up the thread. */
 export function journalDigest(journal: Journal, last = 5): string {
   if (!journal.rounds.length) return '';

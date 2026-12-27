@@ -1,5 +1,6 @@
 import { chatTurnWithToolsStream, type ChatMessage, type ProviderSession } from '@/lib/agent/providers';
 import { processShared } from '@/lib/processShared';
+import { carryPersonMessages } from './personMessageLog';
 import { applyLayeredCompact, buildWorkState, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary } from './compactionEngine';
 import { contextWindowForModel } from './contextWindowManager';
 import { loadSessionThread, saveSessionThread, threadDigest } from './sessionThreadStore';
@@ -92,7 +93,9 @@ export async function compactSavedThread(args: { sessionId: string; root: string
   const focus = args.focus?.trim() ?? '';
   const words = await summarise(args.session, thread.messages, focus, args.signal).catch(() => '');
   const first = thread.messages.find((message) => message.role === 'user' && !message.harness)?.content ?? '';
-  const facts = structuredCompactSummary({ task: first.slice(0, 1_000), workState: buildWorkState(thread.messages) });
+  const work = buildWorkState(thread.messages);
+  work.userMessages = (await carryPersonMessages(args.root, args.sessionId, thread.messages)).summary;
+  const facts = structuredCompactSummary({ task: first.slice(0, 1_000), workState: work });
   const compacted = applyLayeredCompact(thread.messages, [facts, focus ? `The person asked to keep: ${focus}` : '', words ? `Summary of the conversation so far:\n${words}` : ''].filter(Boolean).join('\n\n'));
   const before = estimateThreadTokens(thread.messages);
   const after = estimateThreadTokens(compacted.messages);

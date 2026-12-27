@@ -77,3 +77,13 @@ it('archives a conversation apart from removing it, and unarchives it', async ()
   await unarchiveConversations(['one']);
   expect((await archivedIds()).size).toBe(0);
 });
+
+it('ends the wait of a removed conversation, so nothing wakes it, and leaves the others', async () => {
+  const { loadWake, saveWake } = await import('../wakes/store');
+  const wake = (sessionId: string) => ({ version: 1, sessionId, runId: `run-${sessionId}`, projectRoot: '/w/a', projectName: 'a', reason: 'the build', armedAt: 1, dueAt: Date.now() + 60_000, count: 0, quiet: 0 }) as never;
+  await saveWake(wake('one'));
+  await saveWake(wake('two'));
+  await removeConversations(['one'], 50);
+  expect(await loadWake('one')).toBeNull();
+  expect(await loadWake('two')).not.toBeNull();
+});

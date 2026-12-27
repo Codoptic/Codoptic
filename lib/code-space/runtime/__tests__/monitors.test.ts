@@ -192,15 +192,36 @@ describe('a monitor on a background command', () => {
     expect(fresh(h.wakes)).toEqual(['ERROR in a.ts']);
   });
 
-  it('is removed when its conversation is gone', async () => {
+  it('keeps its lines and tries again when its conversation is gone, and is removed only once the conversation takes them', async () => {
     const { job } = await watch();
-    const gone = harness('gone');
+    let answer: WakeOutcome = 'gone';
+    const gone = harness(() => answer);
     await stopMonitor(SESSION, (await listMonitors())[0]!.id);
     await startMonitor({ id: 'm-gone', sessionId: SESSION, runId: RUN, projectRoot: root, projectName: 'p', reason: 'x', source: { kind: 'job', jobId: job.jobId } }, gone.deps);
     appendJobOutput(job.jobId, 'orphan\n');
     await vi.advanceTimersByTimeAsync(5_000);
     await settle();
-    expect(await listMonitors()).toHaveLength(0);
+    expect(gone.wakes).toHaveLength(1);
+    expect(await listMonitors()).toHaveLength(1);
+    answer = 'started';
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(gone.wakes).toHaveLength(2);
+    expect(fresh(gone.wakes)[1]).toBe('orphan');
+  });
+
+  it('tells the person once after five tries that found the conversation gone', async () => {
+    const { job } = await watch();
+    const tellLost = vi.fn(async () => undefined);
+    const gone = { wakes: [] as Array<{ message: string; notice: string }>, deps: { ...harness('gone').deps, tellLost } as MonitorDeps };
+    await stopMonitor(SESSION, (await listMonitors())[0]!.id);
+    await startMonitor({ id: 'm-lost', sessionId: SESSION, runId: RUN, projectRoot: root, projectName: 'p', reason: 'x', source: { kind: 'job', jobId: job.jobId } }, gone.deps);
+    appendJobOutput(job.jobId, 'orphan\n');
+    for (let minute = 0; minute < 8; minute += 1) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      await settle();
+    }
+    expect(tellLost).toHaveBeenCalledTimes(1);
   });
 });
 

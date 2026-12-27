@@ -1,4 +1,5 @@
-import { promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
 import type { StoredAgentEvent } from '@/lib/code-space/domain';
@@ -25,9 +26,62 @@ export interface EventStore {
   stream(runId: string, signal?: AbortSignal, lastEventId?: string): ReadableStream<Uint8Array>;
 }
 
+/** The logs live with the other state, in the state folder, not in the folder the server was started from. */
 function storeRoot(): string {
   if (process.env.CODE_SPACE_EVENT_STORE_DIR) return process.env.CODE_SPACE_EVENT_STORE_DIR;
-  return path.join(process.cwd(), '.codoptic-cache', 'events');
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_events');
+}
+
+/** Where logs were written before they moved to the state folder. */
+const legacyRoot = (): string => path.join(process.cwd(), '.codoptic-cache', 'events');
+
+/**
+ * Moves the logs from the old folder into the new one. A log already in the new folder is never overwritten, and a log that
+ * cannot be moved stays where it was. Returns how many moved.
+ */
+export async function moveLegacyEventLogs(from: string = legacyRoot(), to: string = storeRoot()): Promise<number> {
+  if (path.resolve(from) === path.resolve(to)) return 0;
+  const names = (await fs.readdir(from).catch(() => [] as string[])).filter((name) => name.endsWith('.jsonl'));
+  if (!names.length) return 0;
+  await fs.mkdir(to, { recursive: true });
+  let moved = 0;
+  for (const name of names) {
+    const source = path.join(from, name);
+    const target = path.join(to, name);
+    if (await fs.stat(target).then(() => true, () => false)) continue;
+    try {
+      await fs.rename(source, target);
+      moved += 1;
+    } catch {
+      // Another disk: copy it exclusively, check the size, and only then remove the old one.
+      try {
+        await fs.copyFile(source, target, fsConstants.COPYFILE_EXCL);
+        if ((await fs.stat(source)).size === (await fs.stat(target)).size) {
+          await fs.rm(source);
+          moved += 1;
+        }
+      } catch {
+        // Left where it was; the next start tries again.
+      }
+    }
+  }
+  return moved;
+}
+
+/** The first event of a log file, read from its head only. Null when there is none it can read. */
+async function firstEvent(filePath: string): Promise<StoredAgentEvent | null> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(filePath, 'r');
+    const buffer = Buffer.alloc(256 * 1024);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const line = buffer.subarray(0, bytesRead).toString('utf8').split('\n')[0];
+    return line ? (JSON.parse(line) as StoredAgentEvent) : null;
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
 }
 
 function redactSecrets(value: unknown, keyHint = ''): unknown {
@@ -161,12 +215,40 @@ export class JsonlEventStore implements EventStore {
   private readonly queues = new Map<string, Promise<unknown>>();
 
   private readonly segmentBytes: number;
+  private moved?: Promise<number>;
 
   constructor(
     private readonly root = storeRoot(),
     options: { segmentBytes?: number } = {},
   ) {
     this.segmentBytes = options.segmentBytes ?? segmentBytesFromEnv();
+  }
+
+  /** The logs of the old folder are moved once, before this store reads or writes the new one. */
+  private settled(): Promise<number> {
+    this.moved ??= this.root === storeRoot() ? moveLegacyEventLogs(legacyRoot(), this.root).catch(() => 0) : Promise.resolve(0);
+    return this.moved;
+  }
+
+  /**
+   * Deletes the logs of the given conversations (every run of each). A log whose first event names another conversation, or none,
+   * stays. Returns how many logs were deleted.
+   */
+  async removeLogsOf(sessionIds: readonly string[]): Promise<number> {
+    const gone = new Set(sessionIds);
+    if (!gone.size) return 0;
+    await this.settled();
+    const names = (await fs.readdir(this.root).catch(() => [] as string[])).filter((name) => name.endsWith('.jsonl'));
+    let removed = 0;
+    for (const name of names) {
+      const file = path.join(this.root, name);
+      const head = await firstEvent(file);
+      if (!head?.sessionId || !gone.has(head.sessionId)) continue;
+      await withFileLock(file, () => fs.rm(file, { force: true }));
+      this.sequences.delete(head.runId ?? '');
+      removed += 1;
+    }
+    return removed;
   }
 
   /** How many runs the sequence cache holds right now. Used by tests to check the bound. */
@@ -191,6 +273,7 @@ export class JsonlEventStore implements EventStore {
   }
 
   private async appendLocked<TPayload>(runId: string, event: AgentEvent<TPayload>): Promise<StoredAgentEvent<TPayload>> {
+    await this.settled();
     await fs.mkdir(this.root, { recursive: true });
     const file = this.fileForRun(runId);
     // The lock orders this append against another process (or store) writing the same run file. Inside it, the cached
@@ -241,6 +324,7 @@ export class JsonlEventStore implements EventStore {
   }
 
   async list(runId: string, after = 0): Promise<StoredAgentEvent[]> {
+    await this.settled();
     const sealed = await this.sealedSegments(runId);
     // A sealed segment named for its last sequence holds nothing newer than that, so one at or below `after` is skipped unread.
     const needed = sealed.filter((segment) => segment.last > after);

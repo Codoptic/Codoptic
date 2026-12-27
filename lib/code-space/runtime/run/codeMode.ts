@@ -82,7 +82,7 @@ import {
   missionFor,
 } from './shared';
 import type { RuntimeHost } from './host';
-import { driveToGoal } from './goalDriver';
+import { driveToGoal, throughOutages } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import { closeRunTime, updateGoal, updateRun, type GoalRecord } from '../goalStore';
@@ -327,6 +327,8 @@ async function runCode(
   // The run's requirement ledger, picked up again when the same request is restarted (workTracker.ts).
   const work = await WorkTracker.open(root, request.sessionId, createImplementationContract(prompt, await readPlanMarkdown(root, buildPlanPath)));
   const ctx: CodeAgentContext = {
+    runStartedAt: Date.now(),
+    goesOnByItself: Boolean(options.resumed || request.wakes),
     diskSkills,
     mcp: runMcp.manager,
     root,
@@ -544,8 +546,9 @@ async function runCode(
         request.sessionId,
         root,
         // A goal restarted by the server sends the brief it started from, not the person's conversation: it is never a
-        // rewind, and counting it as one deleted the thread the run had built up.
-        options.resumed ? undefined : request.messages.filter((message) => message.role === 'user').length,
+        // rewind, and counting it as one deleted the thread the run had built up. A wake sends the page's transcript with
+        // its wake note added, so its count stays level with the last run's and would look like a rewind too.
+        options.resumed || request.wakes ? undefined : request.messages.filter((message) => message.role === 'user').length,
       ).catch(() => null)
     : null;
   holder.turnsBefore = priorThread?.turns ?? 0;
@@ -610,9 +613,16 @@ async function runCode(
   }
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
+  // An ordinary or waking run waits out a provider that cannot answer, as a goal does, and says so once; a scheduled run has its own tries.
+  const waitOut = () => throughOutages(() => loop.run(ctx, loopOptions), () => loop.run(ctx, loopOptions), () => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, {
+    signal,
+    tellAfterMin: 0,
+    longAfterMin: Number.POSITIVE_INFINITY,
+    tellLong: async (note) => void (await (await import('@/lib/alerts/service')).alertPerson(runId, note)),
+  });
   let loopResult = goal && request.autonomy !== 'suggest_only'
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
-    : await loop.run(ctx, loopOptions);
+    : request.unattended ? await loop.run(ctx, loopOptions) : await waitOut();
   takeFinishRequest(runId);
   // A run that made all the changes its caller allowed is not finished: it waits for a message to go on.
   if (loopResult.stopReason === 'turns_exhausted' && !goal && request.sessionId && !signal?.aborted) {

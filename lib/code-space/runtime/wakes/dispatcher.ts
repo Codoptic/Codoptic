@@ -15,7 +15,7 @@ import { stampOf } from '../tools/fileStamp';
 import { continueSession, latestContinuation } from '../sessionContinuation';
 import { enqueueSteer } from '../steerQueue';
 import { recipeBlock } from '../loopJournal/recipe';
-import { restoreMonitors } from './monitors';
+import { restoreMonitors, tellPersonLost } from './monitors';
 import { listWakes, loadWake, saveWake, takeWake, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
@@ -55,6 +55,8 @@ export interface WakeDeps {
   wake: (wake: Wake, message: string, notice: string) => Promise<'started' | 'busy' | 'gone' | 'needs_key'>;
   /** Tells the person once that the waits have changed nothing. */
   tellQuiet: (wake: Wake) => Promise<void>;
+  /** Tells the person once that a wake could not start after the whole busy schedule; the wait stays and is tried again. */
+  tellLost?: (wake: Wake, reason: 'busy' | 'gone' | 'needs_key') => Promise<void>;
 }
 
 const defaultDeps: WakeDeps = {
@@ -78,6 +80,10 @@ const defaultDeps: WakeDeps = {
     return 'started';
   },
   tellQuiet: async (wake) => (await import('@/lib/alerts/service')).alertNoProgress(wake.runId, `It has woken ${wake.quiet} times in a row without changing a file, and goes on. It waits for: ${wake.reason}`),
+  tellLost: async (wake, reason) => {
+    const why = reason === 'gone' ? 'its last run is no longer on record' : reason === 'needs_key' ? 'its model key is missing' : 'the project is busy';
+    await (await import('@/lib/alerts/service')).alertPerson(wake.runId, `Codoptic could not wake this conversation (${why}). It still waits for: ${wake.reason}. It keeps trying every few minutes.`, 'urgent');
+  },
 };
 
 /** Saves a wait and starts watching for it. */
@@ -211,14 +217,18 @@ async function fireWake(sessionId: string, armedAt: number, cause: WakeCause, de
   if (!(await takeWake(sessionId, armedAt))) return;
   const { message, notice } = await messageFor(wake, cause, deps.now());
   const result = await deps.wake(wake, message, notice).catch(() => 'busy' as const);
-  if (result === 'busy') {
-    // The person may have started, or called off, something in the meantime.
-    if (await loadWake(sessionId)) return;
-    await saveWake(wake);
-    const minutes = BUSY_WAITS_MIN[Math.min(tries, BUSY_WAITS_MIN.length - 1)]!;
-    again(afterLong(minutes * 60_000, () => void fireWake(sessionId, armedAt, cause, deps, tries + 1).catch(() => undefined)));
-  } else if (result !== 'started') stopJobsOf(wake.runId);
-  else if (cause === 'helper') await goOnWaiting(wake, deps);
+  if (result === 'started') {
+    if (cause === 'helper') await goOnWaiting(wake, deps);
+    return changed();
+  }
+  // Not started (busy, gone or without a key): the wait is put back with its background commands, and tried again on the busy
+  // schedule. The person may have started, or called off, something in the meantime.
+  if (await loadWake(sessionId)) return;
+  await saveWake(wake);
+  // The whole schedule has been tried: the person is told once, and the wait stays.
+  if (tries === BUSY_WAITS_MIN.length) await deps.tellLost?.(wake, result).catch(() => undefined);
+  const minutes = BUSY_WAITS_MIN[Math.min(tries, BUSY_WAITS_MIN.length - 1)]!;
+  again(afterLong(minutes * 60_000, () => void fireWake(sessionId, armedAt, cause, deps, tries + 1).catch(() => undefined)));
   changed();
 }
 
@@ -269,7 +279,7 @@ export async function startWakes(deps: WakeDeps = defaultDeps): Promise<void> {
   state.started = true;
   for (const wake of await listWakes()) listen(wake, deps);
   // Monitors go on from the same start; one whose command ended with the restart says so.
-  await restoreMonitors({ now: deps.now, wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice, deps) }).catch((error: unknown) => console.error('[monitor] not restored', error));
+  await restoreMonitors({ now: deps.now, wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice, deps), tellLost: tellPersonLost }).catch((error: unknown) => console.error('[monitor] not restored', error));
   // Pull requests Codoptic opened are watched from the same start, so a restart picks them up again.
   await import('../pullRequests/watcher').then((watcher) => watcher.startPullRequestWatch()).catch((error: unknown) => console.error('[pr] watch not started', error));
 }

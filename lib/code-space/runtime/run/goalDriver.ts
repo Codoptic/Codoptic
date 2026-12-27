@@ -36,8 +36,8 @@ async function settle(sessionId: string, status: GoalStatus, note: string | unde
   if (goal && goal.runId === runId) await emitRuntime('goal.updated', goalView(goal));
 }
 
-/** Waits between tries while the provider cannot answer, in minutes; the last one repeats. */
-const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15];
+/** Waits between tries while the provider cannot answer, in minutes, up to half an hour; the last one repeats. */
+const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15, 30];
 /** Minutes of one outage after which the person is told once. The run never gives up on its own: it then tries once an hour. */
 const LONG_OUTAGE_MIN = 360;
 const LONG_OUTAGE_WAIT_MIN = 60;
@@ -59,12 +59,25 @@ function comesBack(error: unknown): boolean {
   return isOutage(error) || providerFailureKind(error) === 'model_missing' || (error as { code?: string } | null)?.code === 'key_pool_exhausted';
 }
 
+export interface OutagePolicy {
+  signal?: AbortSignal;
+  /** One minute, except in tests. */
+  waitUnitMs?: number;
+  /** Told once when the outage has lasted `tellAfterMin` minutes (a goal: six hours; an ordinary or waking run: at once). */
+  tellLong?: (note: string) => Promise<void>;
+  tellAfterMin?: number;
+  /** From this many minutes of one outage on, the wait is `LONG_OUTAGE_WAIT_MIN` (a goal). Never for an ordinary run. */
+  longAfterMin?: number;
+  refused?: () => void;
+}
+
 /**
  * Runs the loop, and waits out a provider that cannot answer (rate limits on every key, a gateway that is down): the
  * conversation is intact, so the loop carries on from the same place. Any other failure is tried again a few times, since a goal
  * runs with nobody watching; `refused` is called first when the provider would not take the request as it is.
  */
-async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, signal?: AbortSignal, waitUnitMs = 60_000, tellLong?: (note: string) => Promise<void>, refused?: () => void): Promise<T> {
+export async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, policy: OutagePolicy = {}): Promise<T> {
+  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, refused } = policy;
   let failures = 0;
   let others = 0;
   let told = false;
@@ -93,8 +106,8 @@ async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>
         next = again;
         continue;
       }
-      const long = waited >= LONG_OUTAGE_MIN;
-      if (long && !told) {
+      const long = waited >= longAfterMin;
+      if (waited >= tellAfterMin && !told) {
         told = true;
         await tellLong?.(`The model provider has not answered for ${Math.round(waited / 60)} hours (${shortFailure(error)}). The run tries again every hour.`).catch(() => undefined);
       }
@@ -211,7 +224,7 @@ export async function driveToGoal(input: {
   const judge = input.judge ?? judgeGoal;
   const tellLong = input.tellStuck && ((note: string) => input.tellStuck!(ctx.runId, note));
   const work = (start: () => Promise<CodeAgentLoopResult>) =>
-    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, signal, input.waitUnitMs, tellLong, () => loop.startAfresh());
+    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh() });
   let result = await work(() => loop.run(ctx, options));
   let idle = 0;
   let rests = 0;
@@ -249,13 +262,13 @@ export async function driveToGoal(input: {
       // it takes the condition apart into the checklist.
       verdict = result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
         ? { met: false, reason: unfinished(loop, result.summary) }
-        : await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs, tellLong);
+        : await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong });
       for (const minutes of UNUSABLE_WAITS_MIN) {
         if (verdict || signal?.aborted) break;
         const waitMs = minutes * (input.waitUnitMs ?? 60_000);
         await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `The goal could not be checked yet. Trying again in ${minutes} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
         await abortableSleep(waitMs, signal ?? new AbortController().signal).catch(() => undefined);
-        if (!signal?.aborted) verdict = await throughOutages(check, check, () => null, ctx, signal, input.waitUnitMs, tellLong);
+        if (!signal?.aborted) verdict = await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong });
       }
     } catch (error) {
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };

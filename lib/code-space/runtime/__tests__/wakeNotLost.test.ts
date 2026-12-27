@@ -1,0 +1,82 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { takeAsleep, waitFor } from '../tools/waitTool';
+import { armWake, cancelWake, type WakeDeps } from '../wakes/dispatcher';
+import { listWakes, loadWake, type Wake } from '../wakes/store';
+
+vi.mock('@/lib/agent/providers', () => {
+  const chatTurnWithTools = vi.fn();
+  return { chatTurnWithTools, chatTurnWithToolsStream: async function* (...args: unknown[]) { yield { type: 'final', turn: await chatTurnWithTools(...args) }; } };
+});
+
+let dir: string;
+let root: string;
+const NAMES = ['CODE_SPACE_SESSION_THREAD_DIR', 'CODOPTIC_STATE_DIR', 'OPENAI_API_KEY'] as const;
+const saved = NAMES.map((name) => process.env[name]);
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), '.tmp-waits-'));
+  root = path.join(dir, 'project');
+  await mkdir(root);
+  await writeFile(path.join(root, 'README.md'), '# p\n');
+  process.env.CODE_SPACE_SESSION_THREAD_DIR = path.join(dir, 'threads');
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  process.env.OPENAI_API_KEY = 'sk-test-not-real';
+});
+afterEach(async () => {
+  for (const wake of await listWakes()) await cancelWake(wake.sessionId);
+  NAMES.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+
+
+const realDelay = globalThis.setTimeout;
+/** Lets the disk writes of a wake finish; they are not timers, so fake timers do not run them. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => realDelay(resolve, 10));
+}
+
+const wakeAt = (dueAt: number): Wake => ({ version: 1, sessionId: 's-w', runId: 'run-w', projectRoot: root, projectName: 'p', reason: 'the build', armedAt: Date.now(), dueAt, count: 1, quiet: 0 });
+
+describe('a wake the conversation cannot take', () => {
+  it('is kept, tried again on the busy schedule, and the person is told once it has been tried all the way', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const tellLost = vi.fn(async () => undefined);
+      const wake = vi.fn(async () => 'gone' as const);
+      const value: WakeDeps = { now: () => Date.now(), wake, tellQuiet: vi.fn(async () => undefined), tellLost };
+      await armWake(wakeAt(Date.now() + 1_000), value);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await settle();
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect(await loadWake('s-w')).not.toBeNull();
+      expect(tellLost).not.toHaveBeenCalled();
+      // Busy schedule: 1, 2, 5 and 10 minutes after the first try; the fifth try that fails tells the person.
+      for (let minute = 0; minute < 30; minute += 1) {
+        await vi.advanceTimersByTimeAsync(60_000);
+        await settle();
+      }
+      expect(wake.mock.calls.length).toBeGreaterThanOrEqual(5);
+      expect(tellLost).toHaveBeenCalledTimes(1);
+      expect(await loadWake('s-w')).not.toBeNull();
+    } finally {
+      await cancelWake('s-w');
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('a wait that cannot be stored', () => {
+  it('is refused, so the model is not told it is asleep when nothing will wake it', async () => {
+    const blocker = path.join(dir, 'not-a-folder');
+    await writeFile(blocker, 'x');
+    process.env.CODOPTIC_STATE_DIR = blocker;
+    const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the import', minutes: 600 } }, { root, runId: 'run-disk', sessionId: 's-disk', projectId: 'p' } as never);
+    expect(result.isError).toBe(true);
+    expect(result.content).not.toMatch(/Asleep until/);
+    expect(takeAsleep('run-disk')).toBeUndefined();
+    process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  });
+});

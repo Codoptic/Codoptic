@@ -79,14 +79,25 @@ export function conversationNames(runs: ReadonlyArray<Pick<RunIndexRecord, 'sess
   return names;
 }
 
-export const removeConversations = (sessionIds: readonly string[], now = Date.now()): Promise<void> =>
-  change((changes) => {
+/** Takes conversations off the list. Their history is deleted only with `history`, which a screen passes once it has said so. */
+export const removeConversations = async (sessionIds: readonly string[], now = Date.now(), { history = false }: { history?: boolean } = {}): Promise<void> => {
+  await change((changes) => {
     for (const id of sessionIds) {
       delete changes.removed[id];
       changes.removed[id] = now;
       delete changes.titles[id];
     }
   });
+  // Nothing may wake a removed conversation: its wait, its watches and their commands end with it.
+  const [{ cancelWake }, { monitorsOf, stopMonitor }] = await Promise.all([import('./wakes/dispatcher'), import('./wakes/monitors')]);
+  for (const id of sessionIds) {
+    await cancelWake(id).catch(() => null);
+    for (const monitor of await monitorsOf(id).catch(() => [])) await stopMonitor(id, monitor.id).catch(() => null);
+  }
+  if (!history) return;
+  // The event logs of a removed conversation go with it; the logs of every other conversation stay.
+  await (await import('./eventStore')).getEventStore().removeLogsOf(sessionIds).catch(() => undefined);
+};
 
 export const archiveConversations = (sessionIds: readonly string[], now = Date.now()): Promise<void> =>
   change((changes) => {

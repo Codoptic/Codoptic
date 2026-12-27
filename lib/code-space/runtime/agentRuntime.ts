@@ -453,6 +453,9 @@ export class AgentRuntime implements RuntimeHost {
         await emitRuntime('goal.updated', goalView(goal));
         // A goal works until it is met, so a wait it still had is over; the commands it waited for are this run's now.
         await cancelWake(goal.sessionId, runId);
+      } else if (!request.wakes) {
+        // The person wrote: the wait they were in is called off, and this run goes on from their message. A wait is set again only by the agent.
+        await cancelWake(request.sessionId, runId);
       }
       runRecord = goal ? null : await openRun(request, root, runId, mode, options.resumeGoal === true);
       if (!goal && mode === 'code' && request.autonomy === 'suggest_only' && goalFromRequest(request)) {
@@ -684,7 +687,12 @@ export class AgentRuntime implements RuntimeHost {
       if (wake && combinedSignal?.aborted) stopJobsOf(runId);
       else if (wake) {
         const changed = (await readRunRecord(runId, () => false))?.filesChanged ?? 0;
-        await armWake({ ...wake, count: (request.wakes?.count ?? 0) + 1, quiet: changed ? 0 : (request.wakes?.quiet ?? 0) + 1 }).catch((error: unknown) => console.error('[wake] not kept', error instanceof Error ? error.message : error));
+        await armWake({ ...wake, count: (request.wakes?.count ?? 0) + 1, quiet: changed ? 0 : (request.wakes?.quiet ?? 0) + 1 }).catch(async (error: unknown) => {
+          // The model was told it is asleep, so the person must hear that nothing will wake the conversation.
+          console.error('[wake] not kept', error instanceof Error ? error.message : error);
+          await emitRuntime('run.persistence.failed', { what: 'wait', reason: wake.reason }).catch(() => undefined);
+          await (await import('@/lib/alerts/service')).alertPerson(runId, `Codoptic could not save its wait, so this conversation will not wake by itself. It was waiting for: ${wake.reason}. Free some disk space and ask it to carry on.`, 'urgent').catch(() => undefined);
+        });
       }
     }
   }

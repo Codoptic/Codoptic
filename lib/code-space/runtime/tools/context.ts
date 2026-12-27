@@ -88,6 +88,9 @@ export interface ReviewReport {
 export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
 
 export interface CodeAgentContext {
+  /** When this run began, and whether it goes on by itself (a wake or a restart) rather than from a message of the person. */
+  runStartedAt?: number;
+  goesOnByItself?: boolean;
   /** The last diagram source compile_diagram passed in this run, with its counts. */
   lastDiagram?: { dsl: string; stats: { groups: number; nodes: number; edges: number; isolatedNodes: number } };
   /** Set on a run whose result is a diagram for a person to read: compile_diagram then refuses one too large to read at a glance. */

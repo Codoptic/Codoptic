@@ -9,8 +9,8 @@ import { getRunAbortSignal } from '../runAbortRegistry';
 import { onMessageArrival } from '../steerQueue';
 import { safeTest } from '../safeRegex';
 import { cancelWake, duration, wakeFromPullRequest } from '../wakes/dispatcher';
-import { monitorsOf, startMonitor, stopMonitor, type MonitorDeps } from '../wakes/monitors';
-import type { Wake } from '../wakes/store';
+import { monitorsOf, startMonitor, stopMonitor, tellPersonLost, type MonitorDeps } from '../wakes/monitors';
+import { saveWake, type Wake } from '../wakes/store';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 import { stampOf } from './fileStamp';
 import { str } from './shared';
@@ -72,11 +72,18 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     if (ctx.signal?.aborted) return refuse('Stopped.');
     if (longest <= IN_PLACE_MS) return { content: `${duration(longest)} have passed.${job ? ` Job ${jobId} is still running.` : ''}` };
   }
-  asleep.set(ctx.runId, {
+  const wake: Wake = {
     version: 1, sessionId: ctx.sessionId, runId: ctx.runId, projectRoot: ctx.root, projectName: ctx.projectId, reason: reason.slice(0, 600),
     armedAt: now, dueAt: until, count: 1, quiet: 0,
     ...(jobId ? { jobId, jobFrom, ...(str(pattern) ? { pattern: str(pattern) } : {}) } : {}), ...(file ? { path: file, stamp } : {}), ...(forRunId ? { forRunId } : {}),
-  });
+  };
+  // Stored before the model is told it is asleep: a wait that cannot be kept is refused, so nothing is promised that nothing will keep.
+  try {
+    await saveWake(wake);
+  } catch {
+    return refuse('The wait could not be saved, so nothing would wake this conversation, and you are still awake. Try the wait again. If it keeps failing, the disk may be full: say so to the person.');
+  }
+  asleep.set(ctx.runId, wake);
   const events = [jobId && (pattern ? `job ${jobId} writes /${str(pattern)}/ or ends` : `job ${jobId} ends`), file && `${file} changes`, forRunId && `run ${forRunId} ends`].filter(Boolean).join(', or ');
   return { content: `Asleep until ${localTime(until)}${events ? `, or until ${events}` : ''}. ${reason}` };
 }
@@ -113,7 +120,7 @@ export const localTime = (at: number): string => new Date(at).toLocaleString('en
 
 /** The owner a monitor's job is handed to when its run ends, so the run ending does not stop the watch. */
 const monitorOwner = (id: string) => `monitor:${id}`;
-const monitorDeps: MonitorDeps = { now: () => Date.now(), wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice) };
+const monitorDeps: MonitorDeps = { now: () => Date.now(), wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice), tellLost: tellPersonLost };
 
 /**
  * `monitor`: watches a background command's output, a file, or a command run at an interval, and wakes the conversation with each

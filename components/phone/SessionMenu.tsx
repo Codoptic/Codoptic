@@ -35,7 +35,7 @@ export function SessionMenu({ run, live, onAside, onClose, onSaid, onGone }: { r
   );
   if (step === 'remove') return (
     <Dialog key="remove" title="Remove this session?" onClose={onClose} actions={<div className="flex w-full gap-3"><Button className="min-h-11 flex-1" onClick={onClose}>Keep it</Button><Button icon={Trash2} tone="stop" filled className="min-h-11 flex-1" busy={busy} disabled={!live} onClick={() => void act({ do: 'remove' }, onGone)}>Remove</Button></div>}>
-      <p className="text-base leading-6">“{run.title}” leaves the list here and on your Mac. Files in the project stay as they are.</p>
+      <p className="text-base leading-6">“{run.title}” leaves the list here and on your Mac, and its history is deleted for good. Files in the project stay as they are. To keep the history, archive it instead.</p>
       {problem}
     </Dialog>
   );

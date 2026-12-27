@@ -59,8 +59,9 @@ import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
-import { journalDigest } from './loopJournal/journal';
+import { journalDigest, loopHoldNote } from './loopJournal/journal';
 import { loadJournal } from './loopJournal/store';
+import { carryPersonMessages } from './personMessageLog';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
@@ -649,6 +650,27 @@ export class CodeAgentLoop {
 
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
+
+  /** When the person last wrote, in this run. A run that goes on by itself (a wake, a restart) starts without a word from them. */
+  private personSpokeAt?: number;
+  /** The run was already sent back once although the person wrote after the round was decided. */
+  private heldPastPerson = false;
+
+  /**
+   * What the loop journal still holds open for this run, or null. A helper keeps no journal. The person's word outranks an
+   * earlier decision: once they have written after it (a question, or "stop"), the run is reminded once and may then end.
+   */
+  private async journalHold(ctx: CodeAgentContext): Promise<string | null> {
+    if (!ctx.sessionId || ctx.isSubagent) return null;
+    this.personSpokeAt ??= ctx.goesOnByItself ? 0 : ctx.runStartedAt ?? 0;
+    const journal = await loadJournal(ctx.sessionId);
+    const note = loopHoldNote(journal);
+    if (!note || (journal.rounds.at(-1)?.entries.at(-1)?.at ?? 0) >= this.personSpokeAt) return note;
+    if (this.heldPastPerson) return null;
+    this.heldPastPerson = true;
+    return `${note} The person has written since. If they asked you to stop, finish now. If they only asked something, answer it, then go on with the next round, or call wait_for to pick it up later.`;
+  }
+
   /** Turns taken since the person asked the run to stop after its step (finishRequest.ts). */
   private finishTurns = 0;
   /** A successful completion with open task-list items was sent back once this run. */
@@ -798,6 +820,7 @@ export class CodeAgentLoop {
       }
       const steered = ctx.isSubagent ? [] : drainSteerQueue(ctx.runId);
       if (steered.length) {
+        this.personSpokeAt = Date.now();
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });
       }
@@ -849,6 +872,8 @@ export class CodeAgentLoop {
         // How far the provider's own count runs ahead of the estimate, so the floor set below is in the units it is compared in.
         const countRatio = Math.max(1, measuredThreadTokens(this.messages, this.reportedPromptTokens) / Math.max(1, estimateThreadTokens(this.messages)));
         const work = buildWorkState(this.messages);
+        // The person's messages are kept in full in a file, so no compaction drops one for good; the summary carries the newest.
+        if (!ctx.isSubagent && ctx.sessionId) work.userMessages = (await carryPersonMessages(ctx.root, ctx.sessionId, this.messages)).summary;
         // A run that was restarted no longer has the calls that made its files; the ledger still knows. Without this an agent took the
         // tests it had written for ones it may not touch, and stopped to ask what to do about them.
         for (const [file, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !work.createdFiles.includes(file)) work.createdFiles.push(file);
@@ -1173,6 +1198,15 @@ export class CodeAgentLoop {
           this.failureTurnBacks += 1;
           this.mustAct = true;
           this.messages.push({ role: 'user', harness: 'note', content: told ? 'That reply called no tool, so nothing changed. Your next reply must be a tool call.' : recoverableFeedback });
+          continue;
+        }
+        // The loop journal's own decision says the loop goes on: a reply without a tool call does not finish it, however often.
+        const held = opts.requireCompletionCall && !ctx.isSubagent && (turn.stopReason === 'end_turn' || (!turn.text.trim() && turn.stopReason !== 'refusal')) && !opts.budget.turnsExhausted()
+          ? await this.journalHold(ctx)
+          : null;
+        if (held) {
+          this.mustAct = true;
+          this.messages.push({ role: 'user', harness: 'note', content: `Your reply called no tool, and the run has not finished. ${held} Your next reply must be a tool call.` });
           continue;
         }
         // A reply without a tool call does not end a run that must finish through attempt_completion: models narrate the next step
@@ -1672,6 +1706,12 @@ export class CodeAgentLoop {
           continue;
         }
         if (call.name === 'attempt_completion') {
+          // The journal's own decision holds the run open: an attempt to finish is answered with what is still open.
+          const held = await this.journalHold(ctx);
+          if (held) {
+            toolResults.push({ toolCallId: call.id, isError: true, content: `Cannot complete yet. ${held}` });
+            continue;
+          }
           const pendingSyntax = ctx.autonomy === 'suggest_only'
             ? Array.from(ctx.proposedLedger.entries()).flatMap(([filePath, entry]) => validateSyntaxLightweight(filePath, entry.afterContent, (entry as { beforeContent?: string }).beforeContent))
             : [];

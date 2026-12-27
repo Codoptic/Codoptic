@@ -189,7 +189,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'remove': {
       const runs = (await listRunRecords(isLive, Number.POSITIVE_INFINITY)).filter((run) => run.sessionId === action.sessionId);
       if (runs.some((run) => isLive(run.runId) || run.state === 'asleep')) return no('busy', 'It is still working. Stop it first.');
-      await removeConversations([action.sessionId]);
+      await removeConversations([action.sessionId], Date.now(), { history: true });
       return yes('Removed from the list.');
     }
     // Put away, not removed: it stays on the list for the Archived view, and comes back with Unarchive.
