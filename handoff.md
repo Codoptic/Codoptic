@@ -28,7 +28,7 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - The person's own messages are kept in the app's state (`personMessageLog.ts`) and copied into `.agent/` only when a summary has no room for them. Removing a session from the phone deletes its history for good; archiving keeps it.
 - Tests: about 6,575 passed, 2 skipped, type check and build clean at c9d2d1d, which is live.
 - FreeRouter's Vercel deployment and the live dls site answer 402 `DEPLOYMENT_DISABLED` (billing; only the user can fix it). Meanwhile FreeRouter runs on this Mac at 127.0.0.1:3400, set by `FREE_ROUTER_BASE_URL` in `.env.local`. Codoptic starts it from `FREE_ROUTER_PROJECT_DIR` when it is not running and stops only the one it started (`lib/agent/freerouter/localServer.ts`); proven live: it answered 21 s after my own copy was stopped.
-- Not finished: contradicting sources in research, conflict and rewind screens for git, two-step approval of a new tool server, prompts from tool servers in the slash menu, memoised checks, a headless mode, split view.
+- Not finished: conflict and rewind screens for git, tool-server resources in the @ picker, servers described by an OpenAPI address, memoised checks, a headless mode, split view.
 - REA works: Node 24.24.0 is in `~/.codoptic/tools/node-24.24.0`, used for REA only. The Mac's own Node is unchanged.
 - Very large folders: a session in ~/Downloads (897,000 files) ran the server out of memory. The first look now ranks at most 40,000 files and reads at most 6,000 for importers. Tried on 300,000 files: 17 s, 554 MB at most.
 - After a restart, a session whose conversation never heard its request is given it again (`restartMessage` in `goalResume.ts`). Before, it was told only to carry on and went looking for work in another project with Full Access.
@@ -43,7 +43,14 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - A model key saved from the phone is kept in `~/.codoptic/providers/keys.json` and used after the ones in the environment. Changing keys, or where alerts go, needs the passkey each time.
 - The agent is told today's date (`runtime/today.ts`). It was not before, and wrote 2025 dates.
 - Going back on the Mac also cuts the copy that a phone or email reply goes on from. It did not before.
-- Tried live on simulated phones (390 dark, 360 light): questions, queue, going back, branching, edit and save, a suggested commit message, commit, terminal, each settings page. Not tried live: a push and a pull request from the phone, saving a key, a real iPhone keyboard in the terminal.
+- Tried live on simulated phones (390 dark, 360 light): questions, queue, going back, branching, edit and save, a suggested commit message, commit, terminal, each settings page. A push to a throwaway remote works from the phone and asks before the main branch. Not tried live: a pull request from the phone (a real one needs the user's yes), saving a key, a real iPhone keyboard in the terminal.
+
+### 27 December, night: plans, copies, research, tool servers
+- Plans on the phone and Mac: comment on one step or all, send the comments, get a revised plan, build it, also in its own copy of the project. A copy is merged or dropped from the session; once merged it is no longer offered (`toMerge`). Pins are shared by Mac and phone. The whole path was run live at 390 dark and 360 light (`tools/plan-photos.mjs`).
+- Research (`lib/research`): "Sources disagree" lists values that measure the same thing and differ (`checkedConflicts`); a report cut off by a restart carries on by itself, at most three times, and an older one has "Carry on". Nemotron sometimes sends its answer twice in one reply: the last whole report is kept (`oneReport`), and the first whole JSON object (`parseJsonObject`). Before, the page showed the report twice and the comparison was lost.
+- Tool servers use `@modelcontextprotocol/client` 2.6.0 (2026-07-28 and 2025-11-25). Their prompts are in the `/` list on Mac and phone once a run has connected them; `@server:uri` can be typed. A server is approved on its row in Tool servers, after its configuration is shown, for exactly that configuration (`approveShownMcpServer`). Before, a card missed during a run never came back. The phone says where to approve it.
+- The first question of a run is checked once against the person's own message before it is put to them (`askChecked`).
+- A requirement can cite `npm test` when it ran as `NODE_OPTIONS=... npm test` or inside an earlier pipe of the line (`commandProof.ts`). Before, a rebuild with every check passing was refused 18 times and ended "needs review". A failure in an earlier pipe of a line is now seen as a failure.
 
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
@@ -83,6 +90,8 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 | dls-optimize | 19/19 in 1,690 and 1,801 s (c622c77: 1,801 and 1,782 s) | 19/19 in 333 and 346 s | 19/19 in 265 and 284 s |
 | fretboard-guards | 79 and 85/122, both cut off (c622c77: 26 and 75/122, cut off; in the 26, one regular expression without its `g` flag failed at least 49) | 107 and 115/122 in 782 and 858 s | 60 and 73/122 in 334 and 428 s |
 
+**27 December, evening** (one run each, same pooled specs): Claude haiku 15/15 in 256 s, 19/19 in 344 s, 107/122 in 770 s. Codex 15/15 in 93 s, 19/19 in 212 s, 61/122 in 325 s. Codoptic 15/15 in 799 s and 19/19 at the limit, on the build before the proof fix. Stopping a talking reply at 3,000 instead of 6,000 characters, or asking every reply to act, saved nothing (1,742 and 1,800 s): the time moves to more replies. In a 29-minute run, 19 minutes were writing and debugging, 2 went on refused proof, 8 on checks and reviews.
+
 Quality is level on the small modules and between Codex and Claude on the large one. Time is still 2 to 6 times Claude's.
 
 ## 5. Gotchas and open items
@@ -109,6 +118,8 @@ Quality is level on the small modules and between Codex and Claude on the large 
 - With Codoptic running, stop the dev server before `mac-probe.ts`: both use the same socket.
 - Two tests time out when the Mac is overloaded and pass alone: `screenCheckSite`, `soak/longRun`.
 - `lib/layout/__tests__/zz.tmp.test.ts` is a leftover the user can delete.
+
+- The independent check may not run beside the reviewers: it writes its probes into the project and puts the original files back for a moment (`asBefore`).
 
 ## 6. Next Steps
 1. Speed. Read a trace turn by turn before changing anything: on 26 December that showed searches without their lines, inputs dropped over a capital letter, scratch files sent to a writer, and remarks saved as source (`6fe862e`).
