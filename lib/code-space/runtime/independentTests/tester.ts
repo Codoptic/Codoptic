@@ -53,6 +53,8 @@ const MAX_POINTS = 24;
 /** Room kept for demands the first list left out: a full list would push them off again. */
 const MAX_LEFT_OUT = 6;
 const AT_ONCE = 5;
+/** With a document's many points: most of the time is waiting for replies, about a minute for each point (27 Dec 2026). */
+const AT_ONCE_MANY = 12;
 const PROBE_ATTEMPTS = 3;
 /** The most output one reader is given. */
 const READ_CHARS = 24_000;
@@ -168,7 +170,7 @@ Say which ones count. Call documents_to_follow once.`;
 
 /** Points one part of a document may give, and all of them together. */
 const POINTS_OF_A_PART = 6;
-const POINTS_OF_DOCUMENTS = 60;
+const POINTS_OF_DOCUMENTS = 48;
 
 const PART_SYSTEM = `Someone asked for code that does what a document describes. You read one part of that document, and list what the code has to do according to it that a careless version would get wrong. Every point is checked by calling the code.
 - Take the rules, limits, order of steps, exact values, exact wording and return values the part states, and the odd cases before the ordinary ones. That a name exists, or has a type, is not a point.
@@ -456,7 +458,7 @@ async function pointsOfDocuments(input: Ask, documents: NamedDocument[], interfa
   const names = offeredNames(interfaces);
   const parts = documentParts(documents, names);
   const lists: Point[][] = parts.map(() => []);
-  await eachAtOnce(parts.map((part, index) => ({ part, index })), AT_ONCE, async ({ part, index }) => {
+  await eachAtOnce(parts.map((part, index) => ({ part, index })), AT_ONCE_MANY, async ({ part, index }) => {
     const listed = await ask(input, PART_SYSTEM, `The part:\n${part}\n\nNames the check can call or read: ${names.join(', ') || '(not known yet)'}`, POINTS_TOOL, pointsFor('', part));
     lists[index] = (listed ?? []).slice(0, POINTS_OF_A_PART).map((point) => ({ ...point, passage: passageOf(part, point.asked) }));
   });
@@ -559,7 +561,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
     else if (others.every((verdict) => verdict === 'cannot_tell')) delete probes[point.id];
   };
-  await withBench(root, bench, () => eachAtOnce(points, AT_ONCE, async (point) => {
+  await withBench(root, bench, () => eachAtOnce(points, points.length > MAX_POINTS ? AT_ONCE_MANY : AT_ONCE, async (point) => {
     try {
       await settle(point);
     } catch (error) {

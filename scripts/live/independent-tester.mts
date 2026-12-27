@@ -19,7 +19,7 @@ const ledger = new Map(await Promise.all(changed.map(async (file) => {
 })));
 const started = Date.now();
 const before = (file: string) => { const entry = ledger.get(file); return entry && (entry.existedBefore ? entry.beforeContent : null); };
-const result = await testIndependently({ before, session: { id: 'freerouter', model: process.env.FREE_ROUTER_MODEL || 'fr-code', apiKey: '' }, root, request: await readFile(requestFile, 'utf8'), changed, written, projectFiles: await listRepositoryFiles(root), asBefore: (work) => asBefore(root, ledger, work) });
+const result = await testIndependently({ timeUp: AbortSignal.timeout(8 * 60_000), before, session: { id: 'freerouter', model: process.env.FREE_ROUTER_MODEL || 'fr-code', apiKey: '' }, root, request: await readFile(requestFile, 'utf8'), changed, written, projectFiles: await listRepositoryFiles(root), asBefore: (work) => asBefore(root, ledger, work) });
 for (const point of result.points) {
   const fault = result.faults.find((item) => item.point.id === point.id);
   console.log(fault ? 'FAULT' : result.held.includes(point.id) ? 'held ' : 'open ', point.id, point.requirement.slice(0, 150), '|', point.asked?.slice(0, 90));
