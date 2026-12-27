@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { claudeArgs, claudeAllowance, claudeCause, createClaudeCodeAgent, readClaudeSignIn } from '../claudeCode';
+import { readClaudeUsage, claudeArgs, claudeAllowance, claudeCause, createClaudeCodeAgent, readClaudeSignIn } from '../claudeCode';
 import type { OutsideAgent, OutsideSession, OutsideSignal, OutsideTurn } from '../types';
 
 /**
@@ -19,6 +19,7 @@ const flags = process.argv.slice(3);
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const record = (value) => appendFileSync(log, JSON.stringify(value) + '\\n');
 if (flags[0] === '--version') { process.stdout.write('2.1.304 (Claude Code)\\n'); process.exit(0); }
+if (flags.includes('/usage')) { out({ result: 'Usage is not available' }); process.exit(0); }
 if (flags[0] === 'auth') {
   out({ loggedIn: process.env.FAKE_CLAUDE_SIGNED_OUT !== '1', authMethod: 'claude.ai', subscriptionType: 'max', email: 'person@example.com', orgName: 'Org' });
   process.exit(0);
@@ -312,7 +313,7 @@ describe("Claude Code as another agent's program", () => {
     expect(await session.send('noise here')).toEqual({ end: 'done', text: 'still fine' });
   });
 
-  it('reads a rate limit the stream reports, and reports no allowance on its own', async () => {
+  it('reads a rate limit the stream reports, and no allowance from an answer it does not know', async () => {
     const agent = await fake();
     const session = await open(agent);
     await session.send('rate now');
@@ -321,6 +322,23 @@ describe("Claude Code as another agent's program", () => {
       allowance: { windows: [{ name: '5 hours', usedPercent: 42, resetsAt: 1900000000000 }], readAt: expect.any(Number) },
     });
     expect(await agent.allowance()).toBeNull();
+  });
+
+  it('reads the allowance from the answer to /usage', () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const now = new Date(2026, 11, 27, 23, 0).getTime();
+    const result = `You are using your subscription\n\nCurrent session: 26% used · resets Dec 28 at 12am (${zone})\nCurrent week (all models): 10% used · resets Jan 3, 2027 at 2:30pm (${zone})\nCurrent week (Fable): 0% used · resets Jan 3 at 2pm (Mars/Base)\n\nWhat's contributing: 90% used`;
+    expect(readClaudeUsage(JSON.stringify({ result }), 'max', now)).toEqual({
+      plan: 'max',
+      readAt: now,
+      windows: [
+        { name: '5 hours', usedPercent: 26, resetsAt: new Date(2026, 11, 28, 0, 0).getTime() },
+        { name: 'Week', usedPercent: 10, resetsAt: new Date(2027, 0, 3, 14, 30).getTime() },
+        { name: 'Week (Fable)', usedPercent: 0 },
+      ],
+    });
+    expect(readClaudeUsage('not json', undefined, now)).toBeNull();
+    expect(readClaudeUsage(JSON.stringify({ result: 'Not signed in' }), undefined, now)).toBeNull();
   });
 
   it('lists the models the program reports at start', async () => {

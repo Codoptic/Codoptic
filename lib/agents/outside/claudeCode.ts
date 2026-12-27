@@ -21,6 +21,7 @@ import type {
 const STARTUP_MS = 20_000;
 const CONTROL_MS = 15_000;
 const AUTH_MS = 15_000;
+const USAGE_MS = 30_000;
 
 export interface ClaudeCodeOptions {
   /** The program to run; defaults to `claude` on the PATH. Tests point this at a fake program. */
@@ -104,6 +105,38 @@ export function claudeAllowance(info: unknown, plan: string | undefined, readAt:
   return { ...(plan ? { plan } : {}), windows, readAt };
 }
 
+const USAGE_LINE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+(?:\.\d+)?)% used(?: · resets (.+?) \(([^)]+)\))?$/;
+
+/** The allowance from the answer to `/usage`, which is text. A line that reads otherwise is left out, and so is a time in another zone. */
+export function readClaudeUsage(out: string, plan: string | undefined, readAt: number): Allowance | null {
+  let text: unknown;
+  try {
+    text = (JSON.parse(out) as { result?: unknown }).result;
+  } catch {
+    return null;
+  }
+  if (typeof text !== 'string') return null;
+  const windows = text.split('\n').flatMap((line): AllowanceWindow[] => {
+    const [, span, part, used, when, zone] = USAGE_LINE.exec(line.trim()) ?? [];
+    if (!span || used === undefined) return [];
+    const name = span === 'session' ? '5 hours' : !part || part === 'all models' ? 'Week' : `Week (${part})`;
+    const resetsAt = when && zone === Intl.DateTimeFormat().resolvedOptions().timeZone ? resetTime(when, readAt) : undefined;
+    return [{ name, usedPercent: Math.min(100, Math.round(Number(used))), ...(resetsAt === undefined ? {} : { resetsAt }) }];
+  });
+  return windows.length ? { ...(plan ? { plan } : {}), windows, readAt } : null;
+}
+
+/** "Dec 28 at 12am" or "Jan 3, 2027 at 2:30pm", on this computer's clock. Without a year it is the next such day. */
+function resetTime(words: string, now: number): number | undefined {
+  const [, month, day, year, hour, minute, half] = /^(\w{3}) (\d{1,2})(?:, (\d{4}))? at (\d{1,2})(?::(\d{2}))?(am|pm)$/.exec(words) ?? [];
+  const index = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(month ?? '');
+  if (index < 0) return undefined;
+  const at = (y: number) => new Date(y, index, Number(day), (Number(hour) % 12) + (half === 'pm' ? 12 : 0), Number(minute ?? 0)).getTime();
+  if (year) return at(Number(year));
+  const thisYear = new Date(now).getFullYear();
+  return at(thisYear) < now - 86_400_000 ? at(thisYear + 1) : at(thisYear);
+}
+
 function makeWindow(name: string, utilization: number, resetsAt: unknown): AllowanceWindow {
   const usedPercent = Math.max(0, Math.min(100, Math.round(utilization * 100)));
   return typeof resetsAt === 'number' ? { name, usedPercent, resetsAt: resetsAt * 1000 } : { name, usedPercent };
@@ -174,9 +207,12 @@ export function createClaudeCodeAgent(options: ClaudeCodeOptions = {}): OutsideA
       }
     },
 
-    // The stream reports limits per reply (`rate_limit_event`); Claude Code has no command that reads them alone.
+    // `/usage` is answered by the program itself: no model is called and no conversation is kept.
     async allowance(): Promise<Allowance | null> {
-      return null;
+      const command = await resolveCommand();
+      if (!command) return null;
+      const out = await runClaude(command, [...prefix, '-p', '/usage', '--output-format', 'json', '--no-session-persistence'], USAGE_MS);
+      return out ? readClaudeUsage(out, plan, Date.now()) : null;
     },
 
     async open(input: OutsideOpen): Promise<OutsideSession> {

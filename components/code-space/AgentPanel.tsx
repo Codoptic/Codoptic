@@ -1153,7 +1153,7 @@ export function AgentPanel({
         )}
       </header>
 
-      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} agent={agent?.id} onOpenFile={onOpenMissionFile} /> : null}
+      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} onOpenFile={onOpenMissionFile} /> : null}
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">

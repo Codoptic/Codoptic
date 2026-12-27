@@ -108,7 +108,8 @@ function describeLine(info: RunInfo, end: number): string {
 }
 
 /** What the run is doing in numbers, and its goal. Opens into the run as a line over time and a log of what went wrong and when. */
-export function RunHeader({ info, running, agent, onOpenFile }: { info: RunInfo; running: boolean; agent?: OutsideAgentId; onOpenFile?: (path: string) => void }) {
+export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; running: boolean; onOpenFile?: (path: string) => void }) {
+  const agent = info.agent;
   const [open, setOpen] = useState(false);
   const logId = useId();
   const now = useNow(running);

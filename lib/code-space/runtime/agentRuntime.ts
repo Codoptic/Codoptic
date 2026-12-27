@@ -464,7 +464,7 @@ export class AgentRuntime implements RuntimeHost {
 
 
     try {
-      await emitRuntime('run.created', { mode });
+      await emitRuntime('run.created', { mode, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
       if (sessionCopy) {
         await emitRuntime('run.worktree', {
           branch: sessionCopy.copy.branch,
