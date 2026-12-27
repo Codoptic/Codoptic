@@ -53,6 +53,8 @@ const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^
   // Carry on a stopped report. The run reaches the web, so the Mac approves it as it does a start.
   /^\/api\/phone\/research\/[^/]{1,200}\/resume$/,
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
+  // Tests a saved key with the Mac's check. It sends one short request and changes nothing.
+  /^\/api\/phone\/settings\/keys\/check$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
