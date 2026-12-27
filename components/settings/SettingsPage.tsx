@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AppWindow, Bell, Bot, ChevronDown, Gauge, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Search, Smartphone } from 'lucide-react';
+import { AppWindow, Bell, Bot, ChevronDown, Coffee, Gauge, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Search, Smartphone } from 'lucide-react';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { AgentsSettings } from './AgentsSettings';
+import { KeepAwakeSettings } from './KeepAwakeSettings';
 import { BrowsersSettings } from './BrowsersSettings';
 import { BudgetSettings } from './BudgetSettings';
 import { MacControlSettings } from './MacControlSettings';
@@ -12,7 +13,7 @@ import { ModelsSettings } from './ModelsSettings';
 import { PhoneSettings } from './PhoneSettings';
 import { SearchSettings } from './SearchSettings';
 
-export const SETTINGS_SECTIONS = ['models', 'search', 'browsers', 'mac', 'agents', 'phone', 'alerts', 'budgets', 'health', 'about'] as const;
+export const SETTINGS_SECTIONS = ['models', 'search', 'browsers', 'mac', 'awake', 'agents', 'phone', 'alerts', 'budgets', 'health', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
@@ -20,6 +21,7 @@ const LABELS: Record<SettingsSection, { label: string; hint: string; icon: Lucid
   search: { label: 'Search', hint: '', icon: Search },
   browsers: { label: 'Browsers', hint: '', icon: AppWindow },
   mac: { label: 'Mac apps', hint: '', icon: Laptop },
+  awake: { label: 'Keep awake', hint: '', icon: Coffee },
   agents: { label: 'Agents', hint: '', icon: Bot },
   phone: { label: 'Phone', hint: '', icon: Smartphone },
   alerts: { label: 'Alerts', hint: '', icon: Bell },
@@ -116,6 +118,7 @@ export function SettingsPage() {
             {section === 'search' && <SearchSettings />}
             {section === 'browsers' && <BrowsersSettings />}
             {section === 'mac' && <MacControlSettings />}
+            {section === 'awake' && <KeepAwakeSettings />}
             {section === 'agents' && <AgentsSettings />}
             {section === 'phone' && <PhoneSettings />}
             {section === 'alerts' && <AlertsSection />}

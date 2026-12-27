@@ -1016,6 +1016,7 @@ export function CodeSpaceWorkspace() {
           taskCount={{ running: tasks.running.length, all: tasks.running.length + tasks.finished.length }}
           changeCount={changeCount}
           onOpenPlanFile={editor.openPlanFile}
+          onOpenMissionFile={(path) => { if (activeProject) void editor.openFile(activeProject, path); }}
           onOpenKnowledgeGraph={() => setKnowledgeGraphModalOpen(true)}
           onSelectSession={(sessionId) => setActiveSessionId(sessionId)}
           onRenameSession={renameSession}

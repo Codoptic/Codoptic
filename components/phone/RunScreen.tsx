@@ -13,6 +13,7 @@ import type { Place, ProjectView } from './place';
 import { FromMessageSheet, MessageActions, type FromMessage } from './MessageActions';
 import { COPY_ROW, CopySheet, DecideRow, PLAN_ROW, PlanSheet } from './PlanSheet';
 import { Queued } from './Queued';
+import { GoalMission } from './GoalMission';
 import { SessionSetup, MODES, shortModel, useAgents, type AgentPick, type Mode, type Setup } from './SetupSheet';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { AGENT_NAMES } from '@/lib/agents/outside/types';
@@ -439,6 +440,7 @@ function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
       <p className="flex items-start gap-2"><Target size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone}`} /><span><span className={`font-medium ${tone}`}>{GOAL_WORDS[goal.status] ?? 'Goal'}. </span><span className="text-ink-400">{lasted(used)} of {lasted(goal.maxMs)} used, {goal.checks === 0 ? 'not checked yet' : goal.checks === 1 ? 'checked once' : `checked ${goal.checks} times`}.</span></span></p>
       <p className="line-clamp-4 break-words pl-6 text-ink-200">{goal.condition}</p>
       {goal.status !== 'met' && (goal.note ?? goal.lastReason) && <p className="line-clamp-4 break-words pl-6 text-ink-400">{goal.note ?? `Last check: ${goal.lastReason}`}</p>}
+      {goal.mission && <GoalMission mission={goal.mission} worked={lasted(used)} doing={goal.note ?? GOAL_WORDS[goal.status] ?? 'The goal'} />}
     </section>
   );
 }
