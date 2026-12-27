@@ -378,6 +378,30 @@ describe('waiting out a provider outage', () => {
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', checklist: ['The tests pass.', 'A tab clef.'], checks: [{ met: false }, { met: false }, { met: true }] });
   });
 
+  it('does not pass on a verdict of the condition as one piece when it can still be taken apart', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const run = async (id: string, listAfter: number) => {
+      let lists = 0;
+      mocked.mockImplementation(async (...args: unknown[]) => {
+        const names = (args[2] as Array<{ name: string }>).map((tool) => tool.name);
+        if (names.includes('goal_checklist')) { lists += 1; return lists > listAfter ? call('goal_checklist', { items: ['a holds', 'b holds'] }) : turn({ text: 'no list', stopReason: 'end_turn' }); }
+        return verdict(true, 'All shown.');
+      });
+      const continueWith = vi.fn(async () => ok);
+      const goal = await openedGoal({ condition: 'a and b hold', maxMs: 60_000, root, request: { ...request('x'), sessionId: id } });
+      const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+      await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'test', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, independent: (async () => null) as never, waitUnitMs: 0.01 });
+      return { goal: await loadGoal(id), continueWith, lists };
+    };
+    const never = await run('s-whole', Infinity);
+    expect(never.goal).toMatchObject({ status: 'met', checks: [{ met: true, reason: expect.stringContaining('checked as a whole') }] });
+    // The list comes at the driver's own, last try: the goal goes on until each part is shown.
+    const late = await run('s-parts', never.lists - 1);
+    expect(JSON.stringify(late.continueWith.mock.calls[0])).toContain('b holds');
+    expect(late.goal).toMatchObject({ status: 'met', checklist: ['a holds', 'b holds'], checks: [{ met: false }, { met: true }] });
+  });
+
   // 26 Dec 2026, the person: a goal ends when it is met, and nothing else gives it up.
   it('rests and asks for another way when it gets no further, tells the person once, and goes on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
