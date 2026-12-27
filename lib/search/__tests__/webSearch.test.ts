@@ -95,7 +95,7 @@ describe('searchWeb order: own keys, then FreeRouter, then DuckDuckGo', () => {
     expect(out.attempts).toEqual(['Exa: HTTP 500: no.']);
   });
 
-  it('uses DuckDuckGo last, only when switched on, and labels it experimental', async () => {
+  it('uses DuckDuckGo only when switched on, and labels it experimental', async () => {
     process.env.FREE_ROUTER_API_KEY = 'fr-key';
     await setDuckDuckGoEnabled(true);
     const html = '<a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fz.test%2F">Z</a><a class="result__snippet">zz</a>';
@@ -104,7 +104,8 @@ describe('searchWeb order: own keys, then FreeRouter, then DuckDuckGo', () => {
       'https://html.duckduckgo.com/html/': () => new Response(html, { status: 200 }),
     });
     const out = await searchWeb(req({ startDate: '2026-01-01' }), {});
-    expect(calls.at(-1)).toMatch(/^https:\/\/html\.duckduckgo\.com/);
+    // The sources are asked together, so which request leaves first is up to the machine.
+    expect(calls.filter((call) => call.startsWith('https://html.duckduckgo.com'))).toHaveLength(1);
     expect(out.backend).toBe('DuckDuckGo (experimental, unofficial)');
     expect(out.results[0]).toMatchObject({ title: 'Z', url: 'https://z.test/' });
     expect(out.notes).toContain('DuckDuckGo: start date was not applied.');
