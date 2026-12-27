@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { BellOff, ChevronDown, Square, Sunrise } from 'lucide-react';
 import { whenIt } from '@/lib/code-space/wakeTime';
 import { LoopJournal } from '@/components/code-space/LoopJournal';
-import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
 import { Button, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { needsStopAsk } from '@/components/shared/stopRule';
@@ -45,7 +44,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
     run.turns ? `${run.turns} turns` : '',
     run.tokens ? `${count(run.tokens)} tokens` : '',
   ].filter(Boolean);
-  const href = codeSpaceSourceHref({ root: run.projectRoot, file: '', line: null });
+  const href = `/code?session=${encodeURIComponent(run.sessionId)}`;
   return (
     <li className="border-t border-ink-700 py-3">
       <div className="flex items-start gap-3">
@@ -135,7 +134,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
               Decline
             </Button>
           </div>
-          {approval.atMac && <p className="mt-2 text-[13px] text-ink-400">Open this conversation in Code to set it up on this Mac.</p>}
+          {approval.atMac && <p className="mt-2 text-[13px] text-ink-400"><Link href={href} className="text-accent underline underline-offset-4">Open it in Code</Link> to set it up on this Mac.</p>}
           {approval.forRun !== 'no' && (
             <p className="mt-2 text-[13px] text-ink-400">
               {approval.forRun === 'site' ? 'For this run: it clicks and types on this site without asking. Sending, buying, deleting and posting still ask.' : 'For this run: this exact action, until the run ends.'}

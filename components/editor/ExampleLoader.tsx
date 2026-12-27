@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { LayoutTemplate, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
-import { IconButton, Menu, Tooltip } from '@/components/ui';
+import { Button, IconButton, Menu, Tooltip } from '@/components/ui';
 import codopticExample from '../../examples/codoptic-how-it-works.txt';
 import flowExample from '../../examples/flow.txt';
 import tinyExample from '../../examples/tiny-flow.txt';
@@ -80,16 +80,17 @@ export function ExampleLoader() {
 
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-1" role="group" aria-label="Projects and examples">
-      <IconButton
-        icon={Plus}
-        label="New project from the code"
-        tip="Save this code as a project"
-        tone="go"
-        size="sm"
-        onClick={() => void addGeneratedProject('project1', dslText)}
-      />
-      {generatedProjects.length === 0 && (
-        <span className="shrink-0 px-1 text-[13px] text-ink-400">Save the code as a project with +</span>
+      {generatedProjects.length === 0 ? (
+        <Button icon={Plus} tone="go" onClick={() => void addGeneratedProject('project1', dslText)}>Save as project</Button>
+      ) : (
+        <IconButton
+          icon={Plus}
+          label="New project from the code"
+          tip="Save this code as a project"
+          tone="go"
+          size="sm"
+          onClick={() => void addGeneratedProject('project1', dslText)}
+        />
       )}
       {generatedProjects.map((proj) => {
         const isActive = activeProjectId === proj.id;

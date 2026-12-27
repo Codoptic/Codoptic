@@ -726,10 +726,12 @@ export function CodeSpaceWorkspace() {
   const followSessionLink = useEffectEvent(() => {
     if (sessionLinkHandled.current || !preferencesRead) return;
     const id = new URLSearchParams(window.location.search).get('session');
-    if (id && !sessions.some((session) => session.id === id) && !conversationStates.some((state) => state.sessionId === id)) return;
+    const there = sessions.some((session) => session.id === id) || conversationStates.some((state) => state.sessionId === id);
+    if (id && !there && !conversationStates.length) return;
     sessionLinkHandled.current = true;
     if (!id) return;
-    openById(id);
+    if (there) openById(id);
+    else setError('That conversation is not in the list any more. What its run did is still under Runs.');
     window.history.replaceState(window.history.state, '', window.location.pathname);
   });
   useEffect(() => followSessionLink(), [preferencesRead, sessions, conversationStates]);
