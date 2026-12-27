@@ -43,6 +43,7 @@ import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryToo
 import { searchSessionsTool } from './tools/sessionSearchTool';
 import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
+import { reverseCompare, reverseInspect, reverseNative, reverseOpen, reverseSpec, reverseTrace } from './tools/reverseTools';
 import { recordVerdict } from './tools/verdictTools';
 import { reportFindings, ruleOnFindings } from './tools/reviewTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
@@ -183,7 +184,7 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
 }
 
 /** Tools whose handler does not call decide, so the executor gates them before dispatch. */
-const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode']);
+const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_open', 'reverse_native']);
 
 /** What the person declined in each run, for acts that are asked every time. */
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
@@ -336,6 +337,18 @@ export class ToolExecutor implements ToolHost {
           return await searchText(this, call, ctx);
         case 'compile_diagram':
           return await compileDiagram(call, ctx);
+        case 'reverse_open':
+          return await reverseOpen(call, ctx);
+        case 'reverse_inspect':
+          return await reverseInspect(call);
+        case 'reverse_trace':
+          return await reverseTrace(call);
+        case 'reverse_compare':
+          return await reverseCompare(call);
+        case 'reverse_native':
+          return await reverseNative(call);
+        case 'reverse_spec':
+          return await reverseSpec(call);
         case 'repo_map':
           return await repoMap(this, call, ctx);
         case 'lsp':

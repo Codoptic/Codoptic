@@ -90,6 +90,35 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'reverse_open',
+      description: 'Record a target to study and who may study it (own, open_source or authorised). Approval gated.',
+      inputSchema: objectSchema({ path: { type: 'string' }, right: { type: 'string' }, words: { type: 'string' } }, ['path', 'right']),
+      riskLevel: 'medium',
+      permission: 'approval_required',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'reverse_native',
+      description: 'Run REA static checks on a compiled program. Approval gated.',
+      inputSchema: objectSchema({ target: { type: 'string' }, command: { type: 'string' } }, ['target', 'command']),
+      riskLevel: 'medium',
+      permission: 'approval_required',
+    }),
+  );
+  for (const name of ['reverse_inspect', 'reverse_trace', 'reverse_compare', 'reverse_spec']) {
+    registry.register(
+      baseTool({
+        name,
+        description: 'Reverse-engineering read or spec step on a recorded target. Writes only under the Codoptic state folder.',
+        inputSchema: objectSchema({}),
+        riskLevel: 'safe',
+        permission: 'auto',
+      }),
+    );
+  }
+  registry.register(
+    baseTool({
       name: 'list_files',
       description: 'List project files and folders inside the active workspace.',
       inputSchema: objectSchema({ path: { type: 'string' }, recursive: { type: 'boolean' } }),

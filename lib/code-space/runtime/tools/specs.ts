@@ -913,6 +913,92 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'reverse_open',
+    description:
+      'Record a target to study (a folder, repo, .app, .asar, .zip/.apk/.ipa, .har, .plist, SQLite file or package.json package) and who may study it. right: "own" (the person\'s product), "open_source" (a licence is in the target), or "authorised" (needs the person\'s own words in "words"). Use only what the person said in this chat; ask if it is unclear. Protected or credential files are never read. Approval gated.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file or folder to study.' },
+        right: { type: 'string', enum: ['own', 'open_source', 'authorised'] },
+        words: { type: 'string', description: 'The person\'s own words on why they may study it. Required for authorised.' },
+      },
+      required: ['path', 'right'],
+    },
+  },
+  {
+    name: 'reverse_native',
+    description:
+      'Run REA static checks on a compiled program (Mach-O, ELF or PE): command inspect-native-exports, inspect-pe-resources or audit-release-exposure. Refused for anything else, and says so when REA is not installed. Approval gated.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: { type: 'string', description: 'The target id from reverse_open.' }, command: { type: 'string', enum: ['inspect-native-exports', 'inspect-pe-resources', 'audit-release-exposure'] } },
+      required: ['target', 'command'],
+    },
+  },
+  {
+    name: 'reverse_inspect',
+    description:
+      'Read a reverse-engineering target. what: overview, find (needs query), files, modules, routes, endpoints, shapes, addresses, strings, storage, flags, events, versions, dependencies, schema, plist, sourcemap, html_css or secrets (location only). Returns paged facts, each with an evidence id that a spec must cite.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: 'The target id from reverse_open.' },
+        what: { type: 'string' },
+        query: { type: 'string', description: 'Filter by text in the fact.' },
+        page: { type: 'number' },
+      },
+      required: ['target'],
+    },
+  },
+  {
+    name: 'reverse_trace',
+    description: 'Find where a name or term appears in a target\'s text files, with the lines around each hit. Each hit has an evidence id.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: { type: 'string' }, term: { type: 'string' } },
+      required: ['target', 'term'],
+    },
+  },
+  {
+    name: 'reverse_compare',
+    description: 'Compare two reverse-engineering targets (two versions or two products): files, routes, endpoints, dependencies, strings and storage keys added, removed or changed.',
+    inputSchema: {
+      type: 'object',
+      properties: { a: { type: 'string', description: 'Target id of the first.' }, b: { type: 'string', description: 'Target id of the second.' } },
+      required: ['a', 'b'],
+    },
+  },
+  {
+    name: 'reverse_spec',
+    description:
+      'Write a Markdown spec for a target. Each claim cites evidence ids from reverse_inspect, reverse_trace or reverse_compare, and "quote" must appear in a cited record. Unknowns go in their own list. Optional diagram {nodes, links} becomes a Codoptic diagram. Refused, with the problems listed, if any claim cites nothing or a missing id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: { type: 'string' },
+        title: { type: 'string' },
+        claims: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { text: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' } }, quote: { type: 'string' } },
+            required: ['text', 'evidence'],
+          },
+        },
+        unknowns: { type: 'array', items: { type: 'string' } },
+        diagram: {
+          type: 'object',
+          properties: {
+            nodes: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' } } }, required: ['name'] } },
+            links: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } }, required: ['from', 'to'] } },
+          },
+        },
+      },
+      required: ['target', 'claims'],
+    },
+  },
+  {
     name: 'exit_plan_mode',
     description:
       'Leave plan permission mode on the same thread so implementation tools become available.',
