@@ -1,3 +1,5 @@
+import { exportedByFile } from '../exportedByFile';
+import { isTestPath } from '../completionEvidence';
 import { noteWork, notYetTold, othersNote, takenOutMessage, takesOut } from '../othersWork';
 import { readEdits } from './editShapes';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
@@ -788,7 +790,8 @@ export async function editFile(
   ).filter(Boolean);
   const lintNotes = (await lintPromise).filter(Boolean);
   const importerNotes = await importerTypeNotes(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
-  const allNotes = [...formatNotes, ...typeNotes, ...importerNotes, ...languageNotes, ...lintNotes];
+  const exportNotes = applied.flatMap((file) => lostExportsNote(ctx, file));
+  const allNotes = [...formatNotes, ...exportNotes, ...typeNotes, ...importerNotes, ...languageNotes, ...lintNotes];
   const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
   const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
   const scratchBlock = scratchLike.filter((file) => applied.includes(file)).map(scratchFileMessage).join('\n');
@@ -801,6 +804,21 @@ export async function editFile(
  * An edit that changes what a TypeScript file exports can break the files that import it. Those importers are checked in this edit's
  * result, from the project's import graph, so the break is seen where it was made.
  */
+/** An export the file had when the run started and no longer has. A helper made `merge` a default export, tested it as one, and every check passed (27 Dec 2026). */
+function lostExportsNote(ctx: CodeAgentContext, file: string): string[] {
+  const entry = ctx.ledger.get(file);
+  if (!entry?.existedBefore || entry.deleted || !/\.[cm]?[jt]sx?$/.test(file) || isTestPath(file)) return [];
+  const now = exportedByFile(file, entry.afterContent);
+  const was = exportedByFile(file, entry.beforeContent);
+  if (!now || !was) return [];
+  const told = (ctx.toldOfOthers ??= new Set());
+  const lost = [...was].filter((name) => !now.has(name) && !told.has(`export:${file}:${name}`));
+  for (const name of lost) told.add(`export:${file}:${name}`);
+  return lost.length
+    ? [`[${file} no longer exports ${lost.join(', ')}, which it did when the run started. Whoever imports ${lost.length === 1 ? 'that name' : 'those names'} breaks, inside this project or outside it. Unless the request asks for the change, keep the same export as it was, named or default.]`]
+    : [];
+}
+
 async function importerTypeNotes(ctx: CodeAgentContext, previews: Array<{ path: string; beforeContent: string; beforeExists?: boolean; afterContent: string }>): Promise<string[]> {
   const changed = previews.filter((preview) => preview.beforeExists !== false && publicInterface(preview.path, preview.beforeContent) !== publicInterface(preview.path, preview.afterContent));
   if (!changed.length) return [];

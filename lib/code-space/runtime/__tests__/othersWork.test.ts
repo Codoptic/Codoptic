@@ -79,3 +79,15 @@ describe('two conversations in one folder', () => {
     expect(await file()).toBe(start);
   });
 });
+
+describe('an export that disappears', () => {
+  it('is said once, and not when it is only written another way', async () => {
+    const mine = session('mine', 'Fix half');
+    await call(mine, 'read_file', { path: 'util.mjs' });
+    const listed = await edit(mine, 'export const half = (n) => n / 2;', 'const half = (n) => Math.floor(n / 2);\nexport { half };');
+    expect(listed.content).not.toContain('no longer exports');
+    const lost = await edit(mine, 'export { half };', 'export default half;');
+    expect(lost.content).toContain('util.mjs no longer exports half');
+    expect((await edit(mine, 'export default half;', 'export default half; // done')).content).not.toContain('no longer exports');
+  });
+});
