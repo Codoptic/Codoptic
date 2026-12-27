@@ -29,8 +29,14 @@ export function toolSearch(host: ToolHost, call: ToolCall, ctx?: CodeAgentContex
   const mcp = (ctx?.mcp?.toolSpecs() ?? []).filter(
     (spec) => !query || spec.name.includes(query) || spec.description.toLowerCase().includes(query),
   );
-  const shown = mcp.slice(0, 20);
-  const mcpLines = shown.map((spec) => `${spec.name} (MCP, load with load_tools)`);
+  // A page of twenty MCP tools. The rest is counted, with the offset to ask for it, so a broad search is never silently cut short.
+  const offset = Math.max(0, Math.floor(Number(call.input.offset) || 0));
+  const shown = mcp.slice(offset, offset + 20);
+  const left = mcp.length - offset - shown.length;
+  const more = left > 0
+    ? `${left} more MCP tool${left === 1 ? '' : 's'} match. Call tool_search again with offset ${offset + shown.length} to see them, or narrow the query.`
+    : '';
+  const mcpLines = [...shown.map((spec) => `${spec.name} (MCP, load with load_tools)`), ...(more ? [more] : [])];
   // The descriptions are the servers' own words: one short printable line each, inside a data frame, apart from the names.
   // eslint-disable-next-line no-control-regex
   const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);

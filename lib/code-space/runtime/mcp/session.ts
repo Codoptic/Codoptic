@@ -379,6 +379,11 @@ export class McpSession {
 
   private asCallError(error: unknown): McpError {
     if (error instanceof McpError) return error;
+    // A sign-in that expired during the run: the provider already asked to sign in, or the server answered 401 (audit F1).
+    if (this.fault?.code === 'mcp_sign_in_required') return this.fault;
+    if (error instanceof UnauthorizedError || messageOf(error) === 'Unauthorized') {
+      return new McpError('mcp_sign_in_required', 'needs sign-in: the stored sign-in was refused');
+    }
     if (this.stdio?.isExited) return new McpError('mcp_server_crashed', 'the server exited while a request was open');
     return new McpError('mcp_call_failed', messageOf(error));
   }

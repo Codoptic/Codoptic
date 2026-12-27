@@ -148,6 +148,9 @@ const packOf = (id: string) => (id.includes(':') ? id.slice(0, id.indexOf(':')) 
  * line each. A pack can hold a hundred, so it is one entry with a count, and its skills are found by asking (`read_skill` with a query)
  * or offered with a request they fit (`skillHint`). Those only the person may call for are left out.
  */
+/** A pack this small is listed skill by skill, as single skills are: a five-skill pack was never named before (audit F8). */
+export const SMALL_PACK_SKILLS = 20;
+
 export function formatSkillCatalog(entries: readonly SkillCatalogEntry[]): string {
   const open = entries.filter((entry) => !entry.personOnly);
   const packs = new Map<string, number>();
@@ -155,9 +158,12 @@ export function formatSkillCatalog(entries: readonly SkillCatalogEntry[]): strin
     const pack = packOf(entry.id);
     if (pack) packs.set(pack, (packs.get(pack) ?? 0) + 1);
   }
+  const small = new Set([...packs].filter(([, count]) => count <= SMALL_PACK_SKILLS).map(([name]) => name));
+  const listed = open.filter((entry) => !packOf(entry.id) || small.has(packOf(entry.id) ?? ''));
+  const bigPacks = [...packs].filter(([name]) => !small.has(name));
   return [
-    formatSkillIndex(open.filter((entry) => !packOf(entry.id)).map(({ id, description, origin }) => ({ id, description, origin }))),
-    packs.size ? `Skill packs: ${[...packs].map(([name, count]) => `${name} (${count})`).join(', ')}. Their skills are not listed. When a job calls for a method you are unsure of, find one with read_skill {query: "what you need"}, then read it by its id, such as ${open.find((entry) => packOf(entry.id))!.id}.` : '',
+    formatSkillIndex(listed.map(({ id, description, origin }) => ({ id, description, origin }))),
+    bigPacks.length ? `Skill packs: ${bigPacks.map(([name, count]) => `${name} (${count})`).join(', ')}. Their skills are not listed. When a job calls for a method you are unsure of, find one with read_skill {query: "what you need"}, then read it by its id, such as ${open.find((entry) => packOf(entry.id))!.id}.` : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -188,9 +194,13 @@ export function matchSkills<T extends { id: string; description: string; about?:
       }
       // A word alone is enough only when it is the skill's whole name: "write a PRD" and `bmad:prd`.
       const own = wordsOf(page.skill.id.slice(page.skill.id.indexOf(':') + 1).replace(/-/g, ' '));
-      return { skill: page.skill, score, shared, whole: own.length > 0 && own.every((word) => asked.has(word)) };
+      // The skill's own description fits the request: most of its words are in the request. Rare-word scores miss this in small packs.
+      const words = [...page.body];
+      const hit = words.filter((word) => asked.has(word)).length;
+      const described = words.length > 0 && hit >= Math.min(3, words.length) && hit / words.length >= 0.5;
+      return { skill: page.skill, score, shared, whole: own.length > 0 && own.every((word) => asked.has(word)), described };
     })
-    .filter(({ score, shared, whole }) => (sure ? whole || (shared >= 2 && score >= 7) : score > 0))
+    .filter(({ score, shared, whole, described }) => (sure ? whole || described || (shared >= 2 && score >= 7) : score > 0))
     .sort((a, b) => b.score - a.score || (a.skill.id < b.skill.id ? -1 : 1))
     // Beside a clear match, one half as close is noise.
     .filter(({ score }, _index, all) => !sure || score >= all[0]!.score * 0.6)
@@ -201,7 +211,7 @@ export function matchSkills<T extends { id: string; description: string; about?:
 /** Said with a request, once: the few pack skills that fit it. Empty when none clearly does, or when the person named one. */
 export function skillHint(request: string, disk: readonly DiskSkill[]): string {
   if (/read_skill/.test(request)) return '';
-  const fits = matchSkills(request, disk.filter((skill) => packOf(skill.id) && !skill.personOnly), 3, true);
+  const fits = matchSkills(request, disk.filter((skill) => packOf(skill.id) && !skill.personOnly), 5, true);
   return fits.length ? `\n\n(Skills close to this request: ${fits.map((skill) => `${skill.id} (${skill.description.slice(0, 90).trimEnd()})`).join('; ')}. If one is for this kind of job, read it with read_skill before you start and follow it. If none is, go on without.)` : '';
 }
 

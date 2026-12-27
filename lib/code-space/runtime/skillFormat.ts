@@ -30,6 +30,8 @@ export interface DiskSkill {
   /** Not for the / list (`user-invocable: false`). */
   modelOnly?: boolean;
   argumentHint?: string;
+  /** The skill's own folder, absolute. Its other files may be read (read only), never the folders beside it. */
+  folder?: string;
 }
 
 /** Plain scalars that YAML would read as something other than a string. */
@@ -87,7 +89,13 @@ export function parseSkillDocument(text: string): ParsedSkill {
     if (under.some(Boolean)) {
       if (key === 'name') return fail('the name must be on one line');
       if (key === 'description') raw = [/^[>|][+-]?\d?$/.test(raw) ? '' : raw, ...under].filter(Boolean).join(' ');
-      else {
+      else if (key === 'allowed-tools' && under.every((item) => item === '' || /^-\s+\S/.test(item))) {
+        // A block list (`- Read`) reads as the same comma list as the one-line form.
+        raw = under
+          .filter(Boolean)
+          .map((item) => item.replace(/^-\s+/, '').replace(/^(["'])(.*)\1$/, '$2').trim())
+          .join(', ');
+      } else {
         ignoredKeys.push(key);
         values.set(key, '');
         continue;

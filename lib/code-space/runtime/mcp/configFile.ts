@@ -5,6 +5,7 @@ import { MCP_SERVER_NAME_PATTERN } from '../mcpApproval';
 import { DuplicateKeyError, parseJsonStrict } from './jsonStrict';
 import { McpError } from './errors';
 import { expandTemplates, fillTemplates, hasTemplate, templateProblem } from './envTemplate';
+import { parseCodexMcpServers } from './codexToml';
 import { isOwnServerUrl } from '@/lib/security/ownServer';
 import { POOL_PREFIXES } from '@/lib/agent/providers/keyPool';
 
@@ -228,38 +229,78 @@ export function parseMcpConfig(text: string, scope: McpScope = 'project'): McpCo
   return { ok: true, servers };
 }
 
-/** Reads a config file without following a symlink (F20). Missing is an empty list, not an error. */
-export async function readMcpConfigFile(file: string, scope: McpScope = 'project'): Promise<McpConfigResult> {
+/** Reads a config file's text without following a symlink (F20). Missing is an empty text, not an error. */
+async function readConfigText(file: string, label: string): Promise<{ ok: true; text: string | null } | { ok: false; code: string; reason: string }> {
   let handle: Awaited<ReturnType<typeof fs.open>>;
   try {
     handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return { ok: true, servers: [] };
-    if (code === 'ELOOP') return fail('mcp_config_unreadable', 'mcp.json is a symlink, which is refused');
-    return fail('mcp_config_unreadable', 'mcp.json cannot be read');
+    if (code === 'ENOENT') return { ok: true, text: null };
+    if (code === 'ELOOP') return { ok: false, code: 'mcp_config_unreadable', reason: `${label} is a symlink, which is refused` };
+    return { ok: false, code: 'mcp_config_unreadable', reason: `${label} cannot be read` };
   }
   try {
     const stat = await handle.stat();
-    if (!stat.isFile()) return fail('mcp_config_unreadable', 'mcp.json is not a regular file');
-    if (stat.size > MAX_CONFIG_BYTES) return fail('mcp_config_too_large', `the file is larger than ${MAX_CONFIG_BYTES} bytes`);
+    if (!stat.isFile()) return { ok: false, code: 'mcp_config_unreadable', reason: `${label} is not a regular file` };
+    if (stat.size > MAX_CONFIG_BYTES) return { ok: false, code: 'mcp_config_too_large', reason: `the file is larger than ${MAX_CONFIG_BYTES} bytes` };
     const buffer = Buffer.alloc(stat.size);
     const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
-    return parseMcpConfig(buffer.subarray(0, bytesRead).toString('utf8'), scope);
+    return { ok: true, text: buffer.subarray(0, bytesRead).toString('utf8') };
   } finally {
     await handle.close();
   }
 }
 
-/** The project's servers and the user's. A name used by both keeps the project's and reports the user's as shadowed. */
+/** A server file as Claude Code and Cursor write it (JSON with `mcpServers`). */
+export async function readMcpConfigFile(file: string, scope: McpScope = 'project'): Promise<McpConfigResult> {
+  const read = await readConfigText(file, path.basename(file));
+  if (!read.ok) return read;
+  return read.text === null ? { ok: true, servers: [] } : parseMcpConfig(read.text, scope);
+}
+
+/** Codex's `config.toml`: only its `[mcp_servers]` tables are read, then checked as any other server file (audit F4). */
+export async function readCodexConfigFile(file: string, scope: McpScope = 'project'): Promise<McpConfigResult> {
+  const read = await readConfigText(file, path.basename(file));
+  if (!read.ok) return read;
+  if (read.text === null) return { ok: true, servers: [] };
+  const parsed = parseCodexMcpServers(read.text);
+  if (!parsed.ok) return fail('mcp_config_invalid', parsed.reason);
+  return parseMcpConfig(JSON.stringify({ mcpServers: parsed.mcpServers }), scope);
+}
+
+/**
+ * The project's servers, then the user's. The project reads its own `mcp.json`, and the server files other tools keep in the
+ * repository (Claude Code's `.mcp.json`, Cursor's `.cursor/mcp.json`, Codex's `.codex/config.toml`), each under the same approval.
+ * A name taken by an earlier file keeps the first one and reports the later as shadowed.
+ */
 export async function loadMcpServers(root: string, userFile = path.join(os.homedir(), '.codoptic', 'mcp.json')): Promise<{ servers: McpServerSpec[]; findings: string[] }> {
   const findings: string[] = [];
-  const project = await readMcpConfigFile(path.join(root, 'mcp.json'), 'project');
+  const servers: McpServerSpec[] = [];
+  const names = new Set<string>();
+  const projectFiles: Array<{ file: string; label: string; read: (file: string, scope: McpScope) => Promise<McpConfigResult> }> = [
+    { file: 'mcp.json', label: 'project mcp.json', read: readMcpConfigFile },
+    { file: '.mcp.json', label: 'project .mcp.json', read: readMcpConfigFile },
+    { file: path.join('.cursor', 'mcp.json'), label: 'project .cursor/mcp.json', read: readMcpConfigFile },
+    { file: path.join('.codex', 'config.toml'), label: 'project .codex/config.toml', read: readCodexConfigFile },
+  ];
+  for (const source of projectFiles) {
+    const result = await source.read(path.join(root, source.file), 'project');
+    if (!result.ok) {
+      findings.push(`${source.label}: ${result.code}: ${result.reason}`);
+      continue;
+    }
+    for (const server of result.servers) {
+      if (names.has(server.name)) {
+        findings.push(`${server.name}: ${source.label} server is shadowed by an earlier file of the same name`);
+        continue;
+      }
+      names.add(server.name);
+      servers.push(server);
+    }
+  }
   const user = await readMcpConfigFile(userFile, 'user');
-  if (!project.ok) findings.push(`project mcp.json: ${project.code}: ${project.reason}`);
   if (!user.ok) findings.push(`user mcp.json: ${user.code}: ${user.reason}`);
-  const servers: McpServerSpec[] = project.ok ? [...project.servers] : [];
-  const names = new Set(servers.map((server) => server.name));
   for (const server of user.ok ? user.servers : []) {
     if (names.has(server.name)) {
       findings.push(`${server.name}: user server is shadowed by the project server of the same name`);

@@ -8,7 +8,8 @@ import { planBuildList } from '../buildList';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
 import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
-import { askAboutHeldMcpTools } from '../mcp/approvalPrompt';
+import { requestMcpToolChangeApproval } from '../mcp/approvalPrompt';
+import { isFullAccess } from '../fullAccess';
 import { preloadedMcpNames } from '../mcp/loadout';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -306,12 +307,23 @@ async function runCode(
   };
 
   const diskSkills = await resolveRunSkills(root, loadedInstructions);
-  const runMcp = await startRunMcp(root, mcpWorkspaceTrusted(loadedInstructions));
+  const runMcp = await startRunMcp(root, mcpWorkspaceTrusted(loadedInstructions), undefined, {
+    onFailure: (server, reason) => void emitRuntime('mcp.server.failed', { server, reason }),
+    // A tool added during the run: the card is raised now. Full Access accepts it there and then, so it is offered at once.
+    onHeld: async (server, held) => {
+      const spec = runMcp.servers.find((item) => item.name === server);
+      if (!spec) return false;
+      await requestMcpToolChangeApproval({ root, spec, held, emitRuntime: (type, payload) => emitRuntime(type, payload) });
+      return isFullAccess();
+    },
+  });
   holder.cleanup = () => runMcp.manager.close();
   // An approved server that changed a tool, or added one, since the person accepted it: its tools are held back and the person is asked.
   // An approved server that could not start gives the model no tools: say so, with the reason, instead of leaving it silent.
   for (const failure of runMcp.manager.startFailures()) await emitRuntime('mcp.server.failed', { server: failure.server, reason: failure.reason });
-  await askAboutHeldMcpTools({ root, specs: runMcp.servers, manager: runMcp.manager, emitRuntime: (type, payload) => emitRuntime(type, payload) });
+  for (const finding of runMcp.findings) await emitRuntime('mcp.server.failed', { server: 'configuration', reason: finding });
+  // Tools held at the start are put to the person the same way as ones added during the run (audit F2).
+  for (const spec of runMcp.servers) await runMcp.manager.offerHeld(spec.name);
   // The run's requirement ledger, picked up again when the same request is restarted (workTracker.ts).
   const work = await WorkTracker.open(root, request.sessionId, createImplementationContract(prompt, await readPlanMarkdown(root, buildPlanPath)));
   const ctx: CodeAgentContext = {
@@ -521,9 +533,11 @@ async function runCode(
   );
   // A server that needs sign-in is named to the model, so it does not take the server for an empty one. The app writes these lines;
   // a server's own failure text is left to the framed tool-search output, where it is marked as data.
-  const signInNeeded = runMcp.manager.signInNotices();
-  const systemPromptWithMcp = signInNeeded.length
-    ? `${systemPrompt}\n\nMCP servers that offer no tools in this run until the person signs in:\n${signInNeeded.map((line) => `- ${line}`).join('\n')}`
+  // A configuration file the app could not read (an invalid entry, a refused plugin) is named the same way, so the model knows why a
+  // server is missing (audit F10). These lines are the app's own words, not a server's.
+  const offlineNotes = [...runMcp.manager.signInNotices(), ...runMcp.findings.map((finding) => `Configuration not used: ${finding.replace(/\s+/g, ' ').slice(0, 200)}`)];
+  const systemPromptWithMcp = offlineNotes.length
+    ? `${systemPrompt}\n\nMCP servers that offer no tools in this run, and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}`
     : systemPrompt;
   const priorThread = request.sessionId
     ? await loadSessionThread(

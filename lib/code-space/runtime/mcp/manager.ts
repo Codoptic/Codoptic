@@ -19,18 +19,19 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.
  * mcp__<server>__<tool>, and is pinned by a hash of its description and schema. The pins last between runs, in the trust store
  * (QA pass 3 X-06): they are written the first time an approved server is listed, and a later listing that differs, or adds a tool,
  * holds that tool back until the person accepts it on a card. A tool that changes while a run is going is refused until the run
- * restarts. A server that crashes restarts at most three times in five minutes.
+ * restarts. A server that crashes restarts at once for its first three failures in a run; after that it waits longer each time
+ * (30 seconds, doubling, at most ten minutes) and is tried again. Failures belong to the run that had them, so one run's trouble
+ * never keeps a server off for another run (audit F3).
  */
 
 export const MAX_RESTARTS = 3;
-export const RESTART_WINDOW_MS = 5 * 60_000;
+export const RESTART_BASE_PAUSE_MS = 30_000;
+export const MAX_RESTART_PAUSE_MS = 10 * 60_000;
 
-/**
- * When each server failed, per workspace and server name, for as long as this process lives (QA pass 3 X-15). It counts failures, not
- * starts: a healthy server started by every run is never held back, and a server that crashes on every start is not started three more
- * times by every new run, which is what a count kept per manager did.
- */
-const CRASH_LOG = new Map<string, number[]>();
+/** How long a server waits before its next start after this many failures in one run. Zero while it may restart at once. */
+export function restartPauseMs(failures: number): number {
+  return failures < MAX_RESTARTS ? 0 : Math.min(MAX_RESTART_PAUSE_MS, RESTART_BASE_PAUSE_MS * 2 ** (failures - MAX_RESTARTS));
+}
 
 export interface McpCallResult {
   text: string;
@@ -77,6 +78,13 @@ export interface McpManagerOptions {
   env?: Record<string, string | undefined>;
   /** Where {secret:NAME} header references are filled from. */
   secrets?: TokenStore;
+  /** Told when a server fails during the run, so the person sees it as it happens and not only at the start. */
+  onFailure?: (server: string, reason: string) => void;
+  /**
+   * Asked during the run about tools a server changed or added (audit F2). Resolves true when they are accepted now, and then they
+   * are offered at once; false leaves them held until the person answers the card.
+   */
+  onHeld?: (server: string, held: HeldMcpTool[]) => Promise<boolean>;
 }
 
 /** The pin before annotations were part of it. Pins saved under it still match, so an upgrade does not ask again. */
@@ -129,6 +137,7 @@ export function serverConfigCard(spec: McpServerSpec): string {
   ].join('\n');
 }
 
+/** The one sentence the model and the person are told when a server needs the person to sign in again. */
 function signInNotice(server: string): string {
   return `MCP server "${server}" needs sign-in. Its tools are not offered until the person signs in on its row in Tool servers.`;
 }
@@ -141,8 +150,12 @@ export class McpManager {
   /** Servers whose tool list is being read again, and those that changed again while it was (listChanged is coalesced). */
   private readonly relisting = new Set<string>();
   private readonly relistAgain = new Set<string>();
-  /** Servers whose latest failure is already in the crash log, so one crash is counted once. */
+  /** Servers whose latest failure is already counted, so one crash is counted once. */
   private readonly crashCounted = new Set<string>();
+  /** When each server failed in this run, as epoch milliseconds. A run keeps its own count (audit F3). */
+  private readonly crashes = new Map<string, number[]>();
+  /** Servers that need the person to sign in again. Their failures are not crashes, so they never count toward a pause. */
+  private readonly signInPending = new Set<string>();
   private readonly specs: Map<string, McpServerSpec>;
   private readonly now: () => number;
 
@@ -161,7 +174,10 @@ export class McpManager {
       }
       const session = this.sessions.get(spec.name);
       if (session?.state === 'ready') continue;
-      if (!this.mayRestart(spec.name)) continue;
+      if (!this.mayRestart(spec.name)) {
+        this.recordPause(spec.name);
+        continue;
+      }
       await this.start(spec);
     }
   }
@@ -179,6 +195,26 @@ export class McpManager {
     this.dropCatalogue(serverName);
     this.replaceCatalogue(serverName, tools, accepted);
     await this.addBuiltins(serverName, session);
+    await this.offerHeld(serverName);
+  }
+
+  /**
+   * Puts one server's held tools to the person (through onHeld). Accepted tools are offered at once; others stay held. Used when a
+   * server is listed during the run, so a tool it adds or changes is raised, and at the start of the run.
+   */
+  async offerHeld(serverName: string): Promise<void> {
+    const held = this.heldTools().filter((tool) => tool.server === serverName);
+    if (held.length === 0 || !this.options.onHeld) return;
+    if (await this.options.onHeld(serverName, held).catch(() => false)) this.acceptHeld(serverName);
+  }
+
+  /** The held tools of one server are offered now: the person accepted them during the run. */
+  private acceptHeld(serverName: string): void {
+    for (const entry of this.catalogue.values()) {
+      if (entry.server !== serverName || !entry.changed) continue;
+      entry.changed = false;
+      delete entry.kind;
+    }
   }
 
   /** A server said its tool list changed. Re-listing runs one at a time per server; a notice that arrives meanwhile runs once more. */
@@ -195,6 +231,20 @@ export class McpManager {
       } while (this.relistAgain.has(serverName));
       this.relisting.delete(serverName);
     })();
+  }
+
+  /**
+   * Each tool one server offers, with whether the server says it may change things (audit decision 5). The note is the server's claim,
+   * in plain words, shown beside the tool; it grants nothing.
+   */
+  toolDetailsOf(serverName: string): Array<{ name: string; changes: boolean; note: string }> {
+    return [...this.catalogue.values()]
+      .filter((entry) => entry.server === serverName && !entry.changed && !entry.builtin)
+      .map((entry) => ({
+        name: entry.tool,
+        changes: entry.annotations?.destructiveHint === true && entry.annotations.readOnlyHint !== true,
+        note: annotationPhrases(entry.annotations).join('; '),
+      }));
   }
 
   /** The short names of the tools one server offers right now (held tools excluded). */
@@ -323,12 +373,18 @@ export class McpManager {
       // A crash earlier in the run: restart the server for this call, inside the same cap as any start. The call that crashed it is not run again.
       const spec = this.specs.get(entry.server);
       if (session) this.noteCrash(entry.server);
-      if (spec && (await this.isApproved(spec)) && this.mayRestart(entry.server)) {
-        await this.start(spec);
-        session = this.sessions.get(entry.server);
-        // The listing was read again, so the tool may now be held or gone.
-        const fresh = this.catalogue.get(name);
-        if (fresh?.changed) return this.heldAnswer(name, fresh);
+      if (spec && (await this.isApproved(spec))) {
+        if (this.mayRestart(entry.server)) {
+          await this.start(spec);
+          if (this.signInPending.has(entry.server)) return this.signInAnswer(entry.server);
+          session = this.sessions.get(entry.server);
+          // The listing was read again, so the tool may now be held or gone.
+          const fresh = this.catalogue.get(name);
+          if (fresh?.changed) return this.heldAnswer(name, fresh);
+        } else {
+          const reason = this.recordPause(entry.server);
+          return { text: `The MCP server ${entry.server} ${reason}.`, isError: true, code: 'mcp_server_crashed' };
+        }
       }
     }
     if (!session || session.state !== 'ready') {
@@ -339,9 +395,18 @@ export class McpManager {
       return { text: result.text, images: result.images, isError: result.isError, truncated: result.truncated };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
+      if (code === 'mcp_sign_in_required') return this.signInAnswer(entry.server);
       if (code === 'mcp_server_crashed') this.noteCrash(entry.server);
       return { text: error instanceof Error ? error.message : String(error), isError: true, code };
     }
+  }
+
+  /** The server needs its person to sign in again: say so once, to the model and to the person, and keep it out of the crash count. */
+  private signInAnswer(server: string): McpCallResult {
+    this.signInPending.add(server);
+    this.startFailureReasons.set(server, { code: 'mcp_sign_in_required', reason: 'needs sign-in' });
+    this.options.onFailure?.(server, 'needs sign-in');
+    return { text: signInNotice(server), isError: true, code: 'mcp_sign_in_required' };
   }
 
   private heldAnswer(name: string, entry: CatalogueEntry): McpCallResult {
@@ -364,31 +429,42 @@ export class McpManager {
     return isMcpServerApproved(this.options.root, spec.name, mcpServerFingerprint(spec));
   }
 
-  private startKey(name: string): string {
-    return `${path.resolve(this.options.root)}\u0000${name}`;
-  }
-
+  /** Whether a server may be started now: at once for its first failures in this run, then after a pause that grows. */
   private mayRestart(name: string): boolean {
-    const now = this.now();
-    const key = this.startKey(name);
-    const recent = (CRASH_LOG.get(key) ?? []).filter((at) => now - at < RESTART_WINDOW_MS);
-    if (recent.length === 0) CRASH_LOG.delete(key);
-    else CRASH_LOG.set(key, recent);
-    return recent.length < MAX_RESTARTS;
+    const failures = this.crashes.get(name) ?? [];
+    const last = failures[failures.length - 1];
+    if (last === undefined) return true;
+    return this.now() - last >= restartPauseMs(failures.length);
   }
 
-  /** Records one failure of a server (a start that did not complete, or a crash in a call), once. */
+  /**
+   * Keeps the reason a server is not started, with when it is tried again, and tells the run. Returns the reason's words, which the
+   * model is told in the tool result.
+   */
+  private recordPause(name: string): string {
+    const failures = this.crashes.get(name) ?? [];
+    const last = failures[failures.length - 1] ?? this.now();
+    const again = new Date(last + restartPauseMs(failures.length));
+    const when = again.toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+    const reason = `failed ${failures.length} times in this run; it is tried again at ${when}, or call it after that time`;
+    this.startFailureReasons.set(name, { code: 'mcp_server_crashed', reason });
+    return reason;
+  }
+
+  /** Records one failure of a server (a start that did not complete, or a crash in a call), once, and tells the run. */
   private noteCrash(name: string): void {
     if (this.crashCounted.has(name)) return;
     this.crashCounted.add(name);
-    const key = this.startKey(name);
-    CRASH_LOG.set(key, [...(CRASH_LOG.get(key) ?? []), this.now()]);
+    this.crashes.set(name, [...(this.crashes.get(name) ?? []), this.now()]);
+    this.options.onFailure?.(name, 'the server stopped while it was in use');
   }
 
   private async start(configured: McpServerSpec): Promise<void> {
+    // The old session's crash is recorded by stop() first, so that one crash is not counted twice.
+    await this.stop(configured.name);
     this.crashCounted.delete(configured.name);
     this.startFailureReasons.delete(configured.name);
-    await this.stop(configured.name);
+    this.signInPending.delete(configured.name);
     // A missing variable or a value that breaks the rules fails this server alone, with the variable's name and never its value.
     const expanded = expandServerSpec(configured, this.options.env ?? process.env);
     if (!expanded.ok) {
@@ -431,7 +507,8 @@ export class McpManager {
       const code = error instanceof McpError ? error.code : 'mcp_start_failed';
       this.startFailureReasons.set(spec.name, { code, reason: reason || 'the server did not start' });
       // A server that needs sign-in is not a crash: restarting it would only ask again.
-      if (code !== 'mcp_sign_in_required') this.noteCrash(spec.name);
+      if (code === 'mcp_sign_in_required') this.signInPending.add(spec.name);
+      else this.noteCrash(spec.name);
       await session.close();
       this.dropCatalogue(spec.name);
     }
@@ -499,7 +576,7 @@ export class McpManager {
     this.sessions.delete(server);
     this.dropCatalogue(server);
     // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
-    if (session?.state === 'error') this.noteCrash(server);
+    if (session?.state === 'error' && !this.signInPending.has(server)) this.noteCrash(server);
     if (session) await session.close();
   }
 }

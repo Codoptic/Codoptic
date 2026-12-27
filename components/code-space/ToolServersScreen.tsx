@@ -85,9 +85,15 @@ function ServerRow({ server, busy, onSignIn, onSignOut, onToggle, onRemove }: {
         <details className="mt-2">
           <summary className="cursor-pointer text-sm text-ink-400">Tools ({server.tools.length})</summary>
           <ul className="mt-1 space-y-0.5 font-mono text-[13px] text-ink-100">
-            {server.tools.map((tool) => (
-              <li key={tool}>{tool}</li>
-            ))}
+            {server.tools.map((tool) => {
+              const detail = server.toolDetails?.find((item) => item.name === tool);
+              return (
+                <li key={tool}>
+                  {tool}
+                  {detail?.changes && <span className="ml-2 text-ink-400">may change things</span>}
+                </li>
+              );
+            })}
           </ul>
         </details>
       )}

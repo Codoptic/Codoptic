@@ -1,6 +1,6 @@
 import { loadPluginServers } from './plugins';
 import { loadMcpServers, type McpServerSpec } from './configFile';
-import { McpManager } from './manager';
+import { McpManager, type HeldMcpTool } from './manager';
 import { defaultTokenStore, issuerIdentity, LoopbackOAuthProvider, TokenStore, tokenKey } from './oauth';
 import { createPinnedFetch } from './ssrf';
 import { moveLiteralHeaders, USER_MCP_FILE } from './userServers';
@@ -27,6 +27,10 @@ export interface RunMcpSeams {
   fetch?: FetchLike;
   tokenStore?: TokenStore;
   servers?: McpServerSpec[];
+  /** A server that fails during the run, reported to the run so the person sees it (audit F3). */
+  onFailure?: (server: string, reason: string) => void;
+  /** Tools a server changed or added during the run, put to the person on a card (audit F2). */
+  onHeld?: (server: string, held: HeldMcpTool[]) => Promise<boolean>;
 }
 
 /**
@@ -63,6 +67,8 @@ export async function startRunMcp(
     workspaceTrusted,
     secrets: store,
     servers: loaded.servers,
+    ...(seams.onFailure ? { onFailure: seams.onFailure } : {}),
+    ...(seams.onHeld ? { onHeld: seams.onHeld } : {}),
     remote: {
       ...(seams.fetch ? { fetch: seams.fetch } : {}),
       authProvider: (spec) =>

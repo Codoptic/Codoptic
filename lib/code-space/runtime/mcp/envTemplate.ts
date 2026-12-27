@@ -1,8 +1,9 @@
 /**
- * `${NAME}` and `${NAME:-default}`, as Claude Code writes them in mcp.json. A variable that is unset or empty takes the
- * default; with no default it fails and names the variable, never its value.
+ * `${NAME}` and `${NAME:-default}`, as Claude Code writes them in mcp.json, and `${env:NAME}`, as Cursor writes it. Both read the
+ * variable by its name. A variable that is unset or empty takes the default; with no default it fails and names the variable,
+ * never its value.
  */
-const TEMPLATE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g;
+const TEMPLATE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g;
 
 export function hasTemplate(text: string): boolean {
   return new RegExp(TEMPLATE.source).test(text);

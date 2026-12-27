@@ -33,6 +33,7 @@ export const MAX_SKILLS_PER_ORIGIN = 64;
 export interface ProjectSkillFile {
   id: string;
   path: string;
+  folder?: string;
   content: string;
   description: string;
   body: string;
@@ -148,6 +149,7 @@ async function scanSkillRoot(baseDir: string, label: string, findings: string[],
     skills.push({
       id: parsed.name,
       path: `${folderLabel}/SKILL.md`,
+      folder,
       content: read.text,
       description: indexDescription(parsed.description),
       body: bodyOf(parsed, folder, own && folderEntries.some((item) => item.name !== 'SKILL.md' && !item.name.startsWith('.'))),
@@ -170,7 +172,7 @@ function bodyOf(parsed: Parsed, folder: string, files: boolean): string {
     files ? `This skill's other files are in ${folder}. Paths in it are relative to that folder.` : '',
     /(?:^|\s)!`[^`\n]+`/m.test(parsed.body) ? 'Where it says !`command`, run that command and use what it prints in its place.' : '',
     /^context: fork$/m.test(parsed.wants.join('\n')) ? 'It asks to be done by a helper: give it, with the task, to spawn_subagent and use the report.' : '',
-    parsed.wants.length ? `Its settings for the agent it was written for: ${parsed.wants.join('; ')}. They change nothing about what you may do.` : '',
+    parsed.wants.length ? `Its settings for the agent it was written for: ${parsed.wants.join('; ')}. They change nothing about what you may do; a listed tool only narrows what the skill uses.` : '',
   ].filter(Boolean);
   const body = parsed.body.split('${CLAUDE_SKILL_DIR}').join(folder);
   return notes.length ? `${body}\n\n${notes.join('\n')}` : body;
@@ -207,7 +209,7 @@ export async function scanUserSkills(userRoot: string, label = '~/.codoptic/skil
   const findings: string[] = [];
   const files = await scanSkillRoot(userRoot, label, findings, true);
   return {
-    skills: files.map((file) => ({ id: file.id, origin: 'user', description: file.description, body: file.body, path: file.path, ...file.more })),
+    skills: files.map((file) => ({ id: file.id, origin: 'user', description: file.description, body: file.body, path: file.path, ...(file.folder ? { folder: file.folder } : {}), ...file.more })),
     findings,
   };
 }
@@ -231,6 +233,7 @@ export async function resolveDiskSkills(options: {
     description: file.description,
     body: file.body,
     path: file.path,
+    ...(file.folder ? { folder: file.folder } : {}),
     ...file.more,
   }));
   const userScan = await scanUserSkills(options.userRoot);

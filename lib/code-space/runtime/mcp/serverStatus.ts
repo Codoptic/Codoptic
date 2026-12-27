@@ -23,6 +23,8 @@ export interface ServerStatus {
   disabled: boolean;
   state: ServerState;
   tools: string[];
+  /** Each tool with what the server says it does, so the row shows which tools may change things (audit decision 5). */
+  toolDetails?: Array<{ name: string; changes: boolean; note: string }>;
   reason?: string;
   /** Remote servers only: whether a sign-in is stored on this computer. */
   signedIn?: boolean;
@@ -84,13 +86,13 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
       }
       const failure = failures.get(spec.name);
       if (entry?.askedScope) {
-        rows.push({ ...base, state: 'needs_sign_in', reason: `Sign in again to allow the scope ${entry.askedScope}.`, signedIn, tools: run?.manager.toolNamesOf(spec.name) ?? [] });
+        rows.push({ ...base, state: 'needs_sign_in', reason: `Sign in again to allow the scope ${entry.askedScope}.`, signedIn, tools: run?.manager.toolNamesOf(spec.name) ?? [], toolDetails: run?.manager.toolDetailsOf(spec.name) ?? [] });
       } else if (failure?.code === 'mcp_sign_in_required') {
         rows.push({ ...base, state: 'needs_sign_in', reason: 'Sign in to use this server.', signedIn });
       } else if (failure) {
         rows.push({ ...base, state: 'failed', reason: failure.reason, ...(signedIn !== undefined ? { signedIn } : {}) });
       } else {
-        rows.push({ ...base, state: 'connected', tools: run?.manager.toolNamesOf(spec.name) ?? [], ...(signedIn !== undefined ? { signedIn } : {}) });
+        rows.push({ ...base, state: 'connected', tools: run?.manager.toolNamesOf(spec.name) ?? [], toolDetails: run?.manager.toolDetailsOf(spec.name) ?? [], ...(signedIn !== undefined ? { signedIn } : {}) });
       }
     }
     return { servers: rows, findings };

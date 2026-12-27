@@ -22,10 +22,11 @@ const PACK = [
 const entries = (skills: DiskSkill[]) => skills.map((item) => ({ ...item, title: item.id }));
 
 describe('skill packs are found when needed, not listed', () => {
-  it('names each pack once with its count, and lists single skills', () => {
+  it('counts a large pack once, and lists single skills and small packs skill by skill', () => {
     const text = formatSkillCatalog(entries([...PACK, skill('deep-research', 'Researches a topic.')]));
     expect(text).toContain('- deep-research: Researches a topic.');
-    expect(text).toMatch(/liam-skills \(62\), bmad \(1\), vercel \(1\)/);
+    expect(text).toMatch(/liam-skills \(62\)/);
+    expect(text).toContain('- bmad:create-prd:');
     expect(text).not.toContain('OWASP');
     expect(text.length).toBeLessThan(500);
   });

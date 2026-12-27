@@ -21,7 +21,7 @@ import type { ToolHost } from '../tools/host';
 // Tool servers and sign-in (MCP audit F12, F14, F24; the Claude parity gaps G1 to G7). The fixtures are real servers on
 // 127.0.0.1; the tests reach them through the pinned fetch with the test-only seams, as mcpHttp.test.ts does.
 
-type HttpFixture = { url: string; base: string; requests: Array<{ method: string; path: string; auth: string | null }>; revocations: Array<{ token: string; hint: string; client: string | null }>; close: () => Promise<void> };
+type HttpFixture = { url: string; base: string; requests: Array<{ method: string; path: string; auth: string | null }>; revocations: Array<{ token: string; hint: string; client: string | null }>; expireTokens: () => void; close: () => Promise<void> };
 type FixtureModule = { startFixtureHttp: (options: { mode?: string }) => Promise<HttpFixture> };
 
 const HTTP_FIXTURE = path.join(process.cwd(), 'lib/code-space/runtime/mcp/__fixtures__/httpServer.mjs');
@@ -388,5 +388,27 @@ describe('approval for the new routes', () => {
     expect(requiresApprovalAuthority('/api/code-space/mcp/connect')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/mcp/signout')).toBe(true);
     expect(requiresApprovalAuthority('/api/code-space/mcp/status')).toBe(false);
+  });
+});
+
+describe('a sign-in that expires during a run (audit F1)', () => {
+  it('tells the model in one sentence, names the server to the person, and offers its tools again once signed in', async () => {
+    const server = await fixture('oauth');
+    const spec = own('docs', server.url);
+    await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(spec));
+    const remote = { fetch: testingFetch(), authProvider: (item: HttpServerSpec) => new LoopbackOAuthProvider(store, tokenKey(root, item.name), new URL('http://127.0.0.1/callback')) };
+    await signIn(server, tokenKey(root, 'docs'));
+    const manager = new McpManager({ root, workspaceTrusted: true, servers: [spec], remote });
+    await manager.prepare();
+    expect(manager.knownToolNames().has('mcp__docs__ping')).toBe(true);
+    server.expireTokens();
+    const failed = await manager.invoke('mcp__docs__ping', {});
+    expect(failed).toMatchObject({ isError: true, code: 'mcp_sign_in_required' });
+    expect(failed.text).toContain('needs sign-in');
+    expect(manager.signInNotices()).toEqual([expect.stringContaining('"docs" needs sign-in')]);
+    await signIn(server, tokenKey(root, 'docs'));
+    const back = await manager.invoke('mcp__docs__ping', {});
+    expect(back.isError).toBe(false);
+    await manager.close();
   });
 });

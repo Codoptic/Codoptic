@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
 import { serverStatuses } from '@/lib/code-space/runtime/mcp/serverStatus';
 import { readPlugins } from '@/lib/code-space/runtime/mcp/plugins';
@@ -38,6 +39,8 @@ export async function GET(req: Request): Promise<Response> {
 
 /** Checks each server now. A write, so it needs the approval nonce like the other routes that change what runs. */
 export async function POST(req: Request): Promise<Response> {
-  const body = (await req.json().catch(() => null)) as { rootPath?: unknown } | null;
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const body = read.value as { rootPath?: unknown } | null;
   return answer(typeof body?.rootPath === 'string' ? body.rootPath : '', true);
 }

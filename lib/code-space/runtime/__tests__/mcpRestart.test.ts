@@ -71,15 +71,23 @@ describe('a crash inside a run (X-15)', () => {
     await run.close();
   });
 
-  it('stops restarting after three starts in five minutes, then answers that the server is not running', async () => {
-    const run = await manager(server('crash-call'));
-    for (let attempt = 0; attempt < 8; attempt += 1) await run.invoke('mcp__fx__echo', { text: 'x' });
-    expect(await spawns()).toBeLessThanOrEqual(3);
-    expect(await run.invoke('mcp__fx__ping', {})).toMatchObject({ isError: true, code: 'mcp_server_crashed' });
-    await run.close();
+  it('after repeated failures waits a growing pause, says when it is tried again, and then tries again', async () => {
+    let clock = 1_000_000;
+    const created = new McpManager({ root, workspaceTrusted: true, servers: [server('crash-call')], now: () => clock });
+    await created.prepare();
+    for (let attempt = 0; attempt < 8; attempt += 1) await created.invoke('mcp__fx__echo', { text: 'x' });
+    const paused = await created.invoke('mcp__fx__ping', {});
+    expect(paused).toMatchObject({ isError: true, code: 'mcp_server_crashed' });
+    expect(paused.text).toContain('tried again at');
+    expect(created.unavailableNotices().join('\n')).toContain('tried again at');
+    const before = await spawns();
+    clock += 11 * 60_000;
+    expect(await created.invoke('mcp__fx__ping', {})).toMatchObject({ isError: false });
+    expect(await spawns()).toBeGreaterThan(before);
+    await created.close();
   });
 
-  it('keeps the count across runs: a server that crashed three times is not started again by the next run', async () => {
+  it('a run\'s failures are its own: the next run starts a server that failed in the last run', async () => {
     for (let index = 0; index < 3; index += 1) {
       const run = await manager(server('crash-init'));
       // A run lasts longer than the fixture takes to die (about 20 ms), so the crash is there to be seen when the run ends.
@@ -88,9 +96,19 @@ describe('a crash inside a run (X-15)', () => {
     }
     expect(await spawns()).toBe(3);
     const fourth = await manager(server('crash-init'));
-    expect(await spawns()).toBe(3);
-    expect([...fourth.knownToolNames()]).toEqual([]);
+    expect(await spawns()).toBe(4);
+    expect([...fourth.knownToolNames()]).toContain('mcp__fx__ping');
     await fourth.close();
+  });
+
+  it('reports each failure during the run through onFailure', async () => {
+    const seen: string[] = [];
+    const created = new McpManager({ root, workspaceTrusted: true, servers: [server('crash-call')], onFailure: (name) => seen.push(name) });
+    await created.prepare();
+    await created.invoke('mcp__fx__echo', { text: 'x' });
+    await created.invoke('mcp__fx__ping', {});
+    expect(seen).toEqual(['fx']);
+    await created.close();
   });
 
   it('never holds back a healthy server, however many runs start it in a row', async () => {
