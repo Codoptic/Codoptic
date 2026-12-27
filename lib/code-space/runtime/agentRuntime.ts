@@ -371,8 +371,8 @@ export class AgentRuntime implements RuntimeHost {
     // Names the branch and its commit, so a credential in the request must not reach either.
     const copyTitle = redactSecretText(titleOf(latestUserMessage?.content ?? ''));
     // Another agent writes with its own tools, so it gets a copy wherever one can be made.
-    if (request.ownCopy || (request.agent && mode === 'code' && isRepositoryTop(root))) {
-      const made = startSessionCopy(root, request.sessionId, copyTitle);
+    if (request.ownCopy || request.copyFrom || (request.agent && mode === 'code' && isRepositoryTop(root))) {
+      const made = startSessionCopy(root, request.sessionId, copyTitle, request.copyFrom ? { onto: request.copyFrom } : {});
       if (!made.ok) {
         releaseRunSlot(runId);
         clearRunAbort(runId);

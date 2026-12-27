@@ -68,6 +68,8 @@ export const AgentRuntimeRequestSchema = z.object({
   agent: RunAgentSchema.optional(),
   /** Work in the run's own copy of the project (a git worktree on its own branch), so another run in the same project does not clash. */
   ownCopy: z.boolean().optional(),
+  /** The branch the run's own copy starts from, so the copy is stacked on it. The project folder stays on its own branch. */
+  copyFrom: z.string().trim().min(1).max(200).optional(),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
   /** The most changes the run may make, when the caller sets one (the CLI's --max-tool-calls). None otherwise. */
   maxToolCalls: z.number().int().min(1).optional(),

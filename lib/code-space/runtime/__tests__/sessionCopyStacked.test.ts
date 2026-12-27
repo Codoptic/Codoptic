@@ -102,3 +102,11 @@ describe('a run copy stacked on another branch', () => {
     expect(startSessionCopy(project, 'run-B', 'Second').ok).toBe(true);
   });
 });
+
+describe('the branch a copy starts from is checked', () => {
+  it('refuses a name git would not accept as a branch, and changes nothing', () => {
+    const started = startSessionCopy(project, 'run-bad', 'Bad', { onto: 'bad name~' });
+    expect(started.ok).toBe(false);
+    if (!started.ok) expect(started.reason).toMatch(/not a valid branch name/);
+  });
+});

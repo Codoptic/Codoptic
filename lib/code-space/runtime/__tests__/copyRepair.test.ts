@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyBranchFor, copyInUse, finishSessionCopy, startSessionCopy } from '../sessionCopy';
+import { copyInUse, finishSessionCopy, startSessionCopy } from '../sessionCopy';
 import { mergeBranch } from '../branchMerge';
 import { addWorktree, handOffWorktree, worktreePath } from '../worktreeManager';
 import { sweepCopies } from '../worktreeCleanup';
@@ -152,38 +152,35 @@ describe('copies never lose what a run made', () => {
     expect(git(project, ['ls-tree', '-r', '--name-only', ended.branch])).not.toContain('config/credentials.json');
   });
 
-  it('runs the commit hooks on a save, and a refusal stops the save and is reported, not skipped', () => {
+  it('runs no commit hook on a save: the run may have written it, and the save happens outside its sandbox', () => {
+    const ran = path.join(project, 'hook-ran');
     const hook = path.join(project, '.git', 'hooks', 'pre-commit');
-    writeFileSync(hook, '#!/bin/sh\necho "lint failed: app.txt" >&2\nexit 1\n');
+    writeFileSync(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
     spawnSync('chmod', ['+x', hook]);
     const started = startSessionCopy(project, 'run-hook', 'Change app');
     if (!started.ok) throw new Error(started.reason);
     writeFileSync(path.join(started.copy.path, 'app.txt'), 'changed\n');
-    const before = git(project, ['rev-parse', copyBranchFor('run-hook', 'Change app')]).trim();
 
     const ended = finishSessionCopy(project, started.copy, 'Change app');
 
-    expect(ended.problem).toMatch(/lint failed: app\.txt/);
-    expect(ended.removed).toBe(false);
-    expect(ended.files).toEqual([]);
-    expect(git(project, ['rev-parse', copyBranchFor('run-hook', 'Change app')]).trim()).toBe(before);
-    expect(readFileSync(path.join(started.copy.path, 'app.txt'), 'utf8')).toBe('changed\n');
+    expect(ended.files).toEqual(['app.txt']);
+    expect(existsSync(ran)).toBe(false);
   });
 
-  it('a helper whose hand-over a commit hook refuses keeps its folder, names the hook, and makes no branch commit', () => {
+  it('a hook the run writes during its run does not execute on the save', () => {
+    const ran = path.join(project, 'hook-ran');
+    const started = startSessionCopy(project, 'run-hook', 'Change app');
+    if (!started.ok) throw new Error(started.reason);
+    // The run writes a hook into the repository's hook folder while it works, as a run can.
     const hook = path.join(project, '.git', 'hooks', 'pre-commit');
-    writeFileSync(hook, '#!/bin/sh\necho "format check failed" >&2\nexit 1\n');
+    writeFileSync(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
     spawnSync('chmod', ['+x', hook]);
-    addWorktree(project, 'helper-hook');
-    const folder = worktreePath(project, 'helper-hook');
-    writeFileSync(path.join(folder, 'app.txt'), 'helper change\n');
+    writeFileSync(path.join(started.copy.path, 'app.txt'), 'changed\n');
 
-    const handoff = handOffWorktree(project, 'helper-hook', 'codoptic/helper-hook', 'Helper edit');
+    const ended = finishSessionCopy(project, started.copy, 'Change app');
 
-    expect(handoff.branch).toBeNull();
-    expect(handoff.problem).toMatch(/format check failed/);
-    expect(existsSync(folder)).toBe(true);
-    expect(git(project, ['log', '-1', '--format=%s', 'codoptic/helper-hook'])).toBe('base\n');
+    expect(ended.files).toEqual(['app.txt']);
+    expect(existsSync(ran)).toBe(false);
   });
 
   it('reports a copy as in use while a run works in it, so it is not merged or deleted under the run', async () => {

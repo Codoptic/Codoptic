@@ -28,6 +28,8 @@ export interface DetachedRunInput {
   startedBy?: string;
   /** Work in the run's own copy of the project, so it does not share files with another run there. */
   ownCopy?: boolean;
+  /** The branch that copy starts from (stacked on it). */
+  copyFrom?: string;
   /** Another agent on this Mac that does the work. */
   agent?: RunAgent;
 }
@@ -64,6 +66,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         goal: input.goal,
         startedBy: input.startedBy,
         ...(input.ownCopy ? { ownCopy: true } : {}),
+        ...(input.copyFrom ? { copyFrom: input.copyFrom } : {}),
         ...(input.agent ? { agent: input.agent } : {}),
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.

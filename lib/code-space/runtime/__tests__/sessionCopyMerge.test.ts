@@ -29,7 +29,7 @@ beforeEach(() => {
   project = path.join(dir, 'project');
   mkdirSync(project);
   git(project, ['init', '-q', '-b', 'main']);
-  commitFile('.gitignore', 'dist/\n', 'ignore build output');
+  commitFile('.gitignore', 'dist/\ncache-data/\n', 'ignore build output');
   commitFile('app.txt', 'one\ntwo\nthree\n', 'base');
 });
 
@@ -147,8 +147,8 @@ describe('the copy after its runs', () => {
   it('deleting a copy that holds an unsaved ignored file asks first, and keeps the branch', () => {
     const started = startSessionCopy(project, 'sess-del');
     if (!started.ok) throw new Error(started.reason);
-    mkdirSync(path.join(started.copy.path, 'dist'));
-    writeFileSync(path.join(started.copy.path, 'dist', 'out.js'), 'built\n');
+    mkdirSync(path.join(started.copy.path, 'cache-data'));
+    writeFileSync(path.join(started.copy.path, 'cache-data', 'out.bin'), 'kept\n');
     finishSessionCopy(project, started.copy);
     const asked = deleteSessionCopy(project, 'sess-del');
     expect(asked).toMatchObject({ ok: false, needsConfirm: true });

@@ -39,8 +39,9 @@ export interface SessionCopyEnd {
   problem?: string;
 }
 
-// Commit hooks run on a save, as they do on any commit of the person's: a hook that refuses stops the save and is reported.
-const SAVE_OPTIONS = ['-c', 'commit.gpgsign=false'];
+// No commit hooks on a save: the run can have written them, and this commit is made by Codoptic itself, outside the sandbox the
+// run works in. A hook that refuses would also leave the work unsaved.
+const SAVE_OPTIONS = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
 
 /** The person's own git identity, since these commits end up in their history. A stand-in only where none is set. */
 function identityFor(dir: string): string[] {
@@ -269,7 +270,10 @@ export function startSessionCopy(root: string, sessionId: string, title = '', op
     return { ok: false, reason: `This conversation's copy already started from ${known.onto ?? 'the project\'s last commit'}, so it cannot start from ${options.onto} now.` };
   }
   const onto = known ? known.onto : options.onto;
-  if (onto !== undefined && (onto.startsWith('-') || gitIn(root, ['rev-parse', '--verify', '-q', `refs/heads/${onto}`]).status !== 0)) {
+  if (onto !== undefined && (onto.startsWith('-') || gitIn(root, ['check-ref-format', '--branch', onto]).status !== 0)) {
+    return { ok: false, reason: `${onto} is not a valid branch name.` };
+  }
+  if (onto !== undefined && gitIn(root, ['rev-parse', '--verify', '-q', `refs/heads/${onto}`]).status !== 0) {
     return { ok: false, reason: `There is no branch called ${onto} to start the copy from.` };
   }
   const branch = known?.branch ?? copyBranchFor(sessionId, title);
@@ -322,7 +326,7 @@ export function finishSessionCopy(mainRoot: string, copy: SessionCopy, title = '
   if (plan.error) return { branch: copy.branch, files: [], removed: false, problem: `git status failed: ${plan.error}. The copy is kept at ${dest}.` };
   if (plan.files.length) {
     const saved = run(['add', '-A', '--', ...plan.files]);
-    const made = saved.status === 0 ? run([...identityFor(dest), 'commit', '-q', '-m', title.replace(/\s+/g, ' ').trim().slice(0, 100) || `Changes from ${copy.branch}`, '--only', '--', ...plan.files]) : saved;
+    const made = saved.status === 0 ? run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', title.replace(/\s+/g, ' ').trim().slice(0, 100) || `Changes from ${copy.branch}`, '--only', '--', ...plan.files]) : saved;
     if (made.status !== 0) return { branch: copy.branch, files: [], removed: false, excluded: plan.excluded, problem: `Git refused to save the changes on ${copy.branch}: ${refusalLine(made)}. The copy is kept at ${dest}.` };
   }
   // The plan's versions and its saved work are private to this Mac and not on the branch, so they move to the project.

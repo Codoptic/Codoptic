@@ -32,7 +32,7 @@ afterEach(() => {
 /** A repository with one commit, an ignored dependency folder and a .env file the project does not list. */
 function repo(): void {
   git(project, ['init', '-q', '-b', 'main']);
-  writeFileSync(path.join(project, '.gitignore'), 'node_modules/\n.env*\ndist/\n');
+  writeFileSync(path.join(project, '.gitignore'), 'node_modules/\n.env*\ndist/\ncache-data/\n');
   writeFileSync(path.join(project, 'app.txt'), 'base\n');
   writeFileSync(path.join(project, '.env'), 'SECRET=not-for-a-copy\n');
   writeFileSync(path.join(project, '.env.local'), 'LOCAL=listed\n');
@@ -143,11 +143,11 @@ describe('a run with its own copy of the project', () => {
     repo();
     const started = startSessionCopy(project, 'run-F');
     if (!started.ok) throw new Error('copy should start');
-    mkdirSync(path.join(started.copy.path, 'dist'));
-    writeFileSync(path.join(started.copy.path, 'dist', 'out.js'), 'built\n');
+    mkdirSync(path.join(started.copy.path, 'cache-data'));
+    writeFileSync(path.join(started.copy.path, 'cache-data', 'out.bin'), 'kept\n');
     const end = finishSessionCopy(project, started.copy);
     expect(end.removed).toBe(false);
-    expect(end.problem).toMatch(/dist/);
+    expect(end.problem).toMatch(/cache-data/);
     expect(existsSync(started.copy.path)).toBe(true);
   });
 

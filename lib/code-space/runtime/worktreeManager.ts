@@ -2,7 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { HIDDEN_FOLDER_NAMES } from '@/lib/agent/repo/ignoreDefaults';
 import { describeExcluded, planCommit, type ExcludedFile } from './commitSafety';
+
+// Folders the project's own file tree and index already leave out (build output, caches). What a run builds there is rebuilt,
+// not work, so a copy holding only those is not kept for them.
+const MADE_FOLDERS = new Set<string>(HIDDEN_FOLDER_NAMES);
 
 // A package id becomes a folder name, so it must be one plain segment. "..", ".", separators and empty ids are refused (audit M-06).
 const WORKTREE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -91,7 +96,7 @@ export function commitWorktree(dest: string, message: string): { committed: bool
   const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
   if (!plan.files.length) return { committed: false, excluded: plan.excluded };
   const added = run(['add', '-A', '--', ...plan.files]);
-  const made = added.status === 0 ? run([...COMMIT_IDENTITY, 'commit', '-q', '--only', '-m', message.slice(0, 200), '--', ...plan.files]) : added;
+  const made = added.status === 0 ? run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files]) : added;
   return made.status === 0
     ? { committed: true, excluded: plan.excluded }
     : { committed: false, excluded: plan.excluded, problem: `Git refused the save in ${dest}: ${refusalLine(made)}` };
@@ -116,7 +121,9 @@ function sameFileInProject(root: string, folder: string, name: string): boolean 
  */
 export function ignoredLeftBehind(root: string, folder: string, leaveOut: string[]): string[] {
   const listed = spawnSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ...leaveOut], { cwd: folder, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return (listed.stdout ?? '').split('\0').filter(Boolean).filter((name) => !sameFileInProject(root, folder, name));
+  return (listed.stdout ?? '').split('\0').filter(Boolean)
+    .filter((name) => !name.split('/').slice(0, -1).some((segment) => MADE_FOLDERS.has(segment)))
+    .filter((name) => !sameFileInProject(root, folder, name));
 }
 
 export function removeWorktree(root: string, packageId: string): boolean {
@@ -154,8 +161,7 @@ export interface WorktreeHandoff {
   problem?: string;
 }
 
-// Commit hooks run on a helper's save like any commit: a hook that refuses is reported to the helper's parent, not skipped.
-const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=helper@codoptic.invalid', '-c', 'commit.gpgsign=false'];
+const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=helper@codoptic.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
 
 /** The first line git, or a commit hook, printed when it refused, so the person sees why. */
 export function refusalLine(result: { stderr?: string | null; stdout?: string | null }): string {
@@ -190,7 +196,7 @@ function saveHelperWork(root: string, packageId: string, branch: string, message
   const steps: Array<{ name: string; args: string[] }> = [
     { name: 'checkout', args: ['checkout', '-q', '-b', branch] },
     { name: 'add', args: ['add', '-A', '--', ...plan.files] },
-    { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
+    { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
   ];
   for (const step of steps) {
     const result = run(step.args);

@@ -898,7 +898,7 @@ export function AgentPanel({
       return;
     }
     if (isRunning) return;
-    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), ownCopy: projectBar?.ownCopy?.on });
+    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
     setPrompt('');
     setPromptMentions([]);

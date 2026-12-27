@@ -100,6 +100,7 @@ export const StartSchema = z.strictObject({
   thinking: z.boolean().optional(),
   /** Work in the conversation's own copy of the project (a git worktree on its own branch). */
   ownCopy: z.boolean().optional(),
+  copyFrom: z.string().trim().min(1).max(200).optional(),
   /** Another agent on the Mac that does the work, in mode code. */
   agent: RunAgentSchema.optional(),
   /** A branch of the project to work on, or a new one made from where the project is now. */
@@ -369,7 +370,7 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   const defaults = phoneDefaults();
   const model = input.model ?? (defaults.model || undefined);
   const thinking = input.thinking ?? defaults.thinking;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy, ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy, copyFrom: input.copyFrom, ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }
 

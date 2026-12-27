@@ -9,6 +9,7 @@ interface CopyStatus {
   branch: string;
   from?: string;
   startedFrom?: string;
+  stackedOn?: string;
   folderKept: boolean;
   changes: Array<{ file: string; added: number; deleted: number }>;
   /** Unsaved files in the project folder: the copy does not have them. */
@@ -50,7 +51,7 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   const [unsaved, setUnsaved] = useState<string[] | null>(null);
   const [notInCopy, setNotInCopy] = useState<string[]>([]);
   // The commit the copy was made from: a person sees what the copy starts from, and that uncommitted work is not in it.
-  const [origin, setOrigin] = useState<{ startedFrom?: string; from?: string } | null>(null);
+  const [origin, setOrigin] = useState<{ startedFrom?: string; from?: string; stackedOn?: string } | null>(null);
   // Set by a merge that conflicts, until a merge goes through: the card then offers to have the conversation resolve them.
   const [conflicted, setConflicted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,7 +74,7 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   useEffect(() => {
     void postCopy(projectRoot, sessionId, 'status').then((answer) => {
       setNotInCopy(answer.status?.notInCopy ?? []);
-      setOrigin(answer.status?.startedFrom ? { startedFrom: answer.status.startedFrom, from: answer.status.from } : null);
+      setOrigin(answer.status?.startedFrom ? { startedFrom: answer.status.startedFrom, from: answer.status.from, stackedOn: answer.status.stackedOn } : null);
     }).catch(() => setNotInCopy([]));
   }, [projectRoot, sessionId]);
 
@@ -137,6 +138,7 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
       {origin?.startedFrom && (
         <p className="mt-1 break-words text-ink-300">{`Started from ${origin.startedFrom}${origin.from ? `, the last commit on ${origin.from}` : ''}. Uncommitted changes are not brought into a copy.`}</p>
       )}
+      {origin?.stackedOn && <p className="mt-1 break-words text-ink-300">{`Stacked on ${origin.stackedOn}.`}</p>}
       {problem && <p role="status" className="mt-1 text-warn">{problem}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <IconButton icon={FileDiff} label="See the changes" tone="plain" busy={busy} onClick={() => void seeChanges()} />

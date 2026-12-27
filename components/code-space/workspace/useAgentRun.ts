@@ -395,6 +395,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               messages: latestHistory,
               images: options.images ?? [],
               ...(options.ownCopy ? { ownCopy: true } : {}),
+              ...(options.copyFrom ? { copyFrom: options.copyFrom } : {}),
               model,
               providerId: provider.provider,
               apiKey,

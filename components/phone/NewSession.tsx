@@ -108,6 +108,8 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
   const suggest = useSuggest({ projectId: id, text, setText, box });
   const mode = MODES.find((item) => item.id === setup.mode)!;
   const current = branches.find((item) => item.current);
+  // An own copy stacks on the branch picked, when that is not the one the folder is on.
+  const stackOn = ownCopy && branch && !branch.create && branch.name !== current?.name ? branch.name : undefined;
   const blocked = setup.mode === 'ask' && pictures.items.length > 0;
   const outside = agent && setup.mode === 'code' ? agent : null;
   const picked = outside ? agents?.find((item) => item.id === outside.id) : undefined;
@@ -119,7 +121,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
     setError(null);
     const result = await send('start', {
       project: project.id, prompt: words, mode: setup.mode,
-      ...(ownCopy ? { ownCopy } : branch ? { branch } : {}),
+      ...(ownCopy ? { ownCopy, ...(stackOn ? { copyFrom: stackOn } : {}) } : branch ? { branch } : {}),
       ...(goal && setup.mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}),
       ...(pictures.items.length ? { images: pictures.toRequest() } : {}),
       ...(files.items.length ? { files: files.toRequest() } : {}),
@@ -167,7 +169,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
         {voice.problem && voice.state === 'idle' && <p role="alert" className="px-1 text-sm text-danger">{voice.problem}</p>}
         <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]" role="group" aria-label="Where and how it works">
           <Chip icon={Folder} label="Folder" value={project?.name ?? (projects ? 'Choose' : '…')} disabled={!projects || sending !== null} onClick={() => setSheet('folder')} />
-          {branches.length > 0 && <Chip icon={ownCopy ? Copy : GitBranch} label="Branch" value={ownCopy ? 'Own copy' : branch?.name ?? current?.name ?? 'Branch'} disabled={sending !== null} onClick={() => setSheet('branch')} />}
+          {branches.length > 0 && <Chip icon={ownCopy ? Copy : GitBranch} label="Branch" value={ownCopy ? (stackOn ? `Stacked on ${stackOn}` : 'Own copy') : branch?.name ?? current?.name ?? 'Branch'} disabled={sending !== null} onClick={() => setSheet('branch')} />}
           <Chip icon={goal && setup.mode === 'code' ? Target : mode.icon} label="Mode" value={goal && setup.mode === 'code' ? 'Until done' : mode.label} disabled={sending !== null} onClick={() => setSheet('mode')} />
           {setup.mode === 'code' && <Chip mark={agent?.id ?? 'codoptic'} label="Agent" value={agentName(agent?.id ?? 'codoptic')} disabled={sending !== null} onClick={() => setSheet('agent')} />}
           {outside
@@ -196,7 +198,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
       </footer>
 
       {sheet === 'folder' && projects && <FolderSheet projects={projects} chosen={project?.id ?? ''} live={live} onClose={() => setSheet(null)} onChoose={(next) => { setProject(next); setProjects((now) => [next, ...(now ?? []).filter((item) => item.id !== next.id)]); setSheet(null); setError(null); }} />}
-      {sheet === 'branch' && <BranchSheet branches={branches} branch={branch} ownCopy={ownCopy} onClose={() => setSheet(null)} onBranch={(next) => { setBranch(next); setOwnCopy(false); setSheet(null); }} onOwnCopy={setOwnCopy} />}
+      {sheet === 'branch' && <BranchSheet branches={branches} branch={branch} ownCopy={ownCopy} onClose={() => setSheet(null)} onBranch={(next) => { setBranch(next); if (!ownCopy) setOwnCopy(false); setSheet(null); }} onOwnCopy={setOwnCopy} />}
       {sheet === 'mode' && (
         <Dialog title="Mode" onClose={() => setSheet(null)}>
           <div className="space-y-4">
@@ -246,15 +248,15 @@ function BranchSheet({ branches, branch, ownCopy, onBranch, onOwnCopy, onClose }
     <Dialog title="Branch" onClose={onClose}>
       <div className="space-y-4">
         <Switch label="Work in its own copy" hint="On a new branch, beside your files. Merge it when you like it." checked={ownCopy} onChange={onOwnCopy} />
-        {!ownCopy && (
-          <div className="space-y-2 border-t border-ink-700 pt-4">
+        {/* With an own copy, a branch picked here is what the copy starts from; the project folder does not move. */}
+        <div className="space-y-2 border-t border-ink-700 pt-4">
             <input value={find} maxLength={200} autoCapitalize="none" autoCorrect="off" onChange={(event) => setFind(event.target.value)} aria-label="Find or name a branch" placeholder="Find, or name a new one" className="h-11 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100 placeholder:text-ink-400" />
             <ul className="-mx-2">
-              {isNew && <li><button type="button" onClick={() => onBranch({ name: words, create: true })} className={ROW}><Plus size={20} aria-hidden className="shrink-0 text-accent" /><span className="min-w-0 truncate text-base text-ink-100">Create {words}</span></button></li>}
+              {isNew && !ownCopy && <li><button type="button" onClick={() => onBranch({ name: words, create: true })} className={ROW}><Plus size={20} aria-hidden className="shrink-0 text-accent" /><span className="min-w-0 truncate text-base text-ink-100">Create {words}</span></button></li>}
               {shown.map((item) => {
                 const on = branch ? !branch.create && branch.name === item.name : item.current;
                 return (
-                  <li key={`${item.remote ?? ''}:${item.name}`}><button type="button" aria-pressed={on} disabled={Boolean(item.elsewhere) && !item.current} onClick={() => onBranch(item.current ? null : { name: item.name, create: false })} className={ROW}>
+                  <li key={`${item.remote ?? ''}:${item.name}`}><button type="button" aria-pressed={on} disabled={(Boolean(item.elsewhere) && !item.current) || (ownCopy && Boolean(item.remote))} onClick={() => onBranch(item.current ? null : { name: item.name, create: false })} className={ROW}>
                     <GitBranch size={20} aria-hidden className={`shrink-0 ${on ? 'text-accent' : 'text-ink-400'}`} />
                     <span className="min-w-0 flex-1"><span className="block truncate text-base leading-6 text-ink-100">{item.name}</span>{(item.current || item.elsewhere || item.remote) && <span className="block truncate text-[13px] leading-5 text-ink-400">{item.current ? 'Open on your Mac' : item.elsewhere ? 'Open in another folder' : `On ${item.remote}`}</span>}</span>
                     {on && <Check size={20} aria-hidden className="shrink-0 text-accent" />}
@@ -262,8 +264,7 @@ function BranchSheet({ branches, branch, ownCopy, onBranch, onOwnCopy, onClose }
                 );
               })}
             </ul>
-          </div>
-        )}
+        </div>
       </div>
     </Dialog>
   );

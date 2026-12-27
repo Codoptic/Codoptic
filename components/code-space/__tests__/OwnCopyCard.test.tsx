@@ -120,3 +120,9 @@ it('says which commit the copy started from, and that uncommitted changes were n
   await show();
   expect(document.body.textContent).toContain('Started from a1b2c3d, the last commit on main. Uncommitted changes are not brought into a copy.');
 });
+
+it('says the copy is stacked on a branch when it is', async () => {
+  mountAnswer = { ok: true, status: { branch: 'codoptic/session-sess-1-abc', from: 'main', startedFrom: 'a1b2c3d', stackedOn: 'feature', folderKept: false, changes: [], notInCopy: [] } };
+  await show();
+  expect(document.body.textContent).toContain('Stacked on feature.');
+});

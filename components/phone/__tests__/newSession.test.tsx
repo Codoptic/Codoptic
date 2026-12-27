@@ -124,3 +124,41 @@ describe('the slash at the caret', () => {
     expect(matching([named('code-review'), named('review')], 'rev').map((item) => item.name)).toEqual(['review', 'code-review']);
   });
 });
+
+describe('an own copy stacked on a branch on the phone', () => {
+  it('starts the copy from the branch picked, and the Mac folder does not move', async () => {
+    localStorage.clear();
+    asked.length = 0;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    HTMLDialogElement.prototype.showModal = function show() { this.open = true; };
+    HTMLDialogElement.prototype.close = function close() { this.open = false; };
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(JSON.stringify(answers(url)), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    const clickText = async (selector: string, text: string) => {
+      act(() => [...host.querySelectorAll<HTMLElement>(selector)].find((item) => (item.getAttribute('aria-label') ?? item.textContent)?.trim() === text)!.click());
+      await settle();
+    };
+    act(() => root.render(<NewSession live full={false} line="live" heardAt={null} onRetry={() => {}} onBack={() => {}} onStarted={vi.fn()} onSaid={() => {}} />));
+    await settle();
+    await clickText('button', 'Branch: main');
+    act(() => host.querySelector<HTMLInputElement>('dialog input[role="switch"]')!.click());
+    await clickText('button', 'next');
+    act(() => {
+      const box = host.querySelector('textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Try it');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { host.querySelector('textarea')!.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await settle();
+    const start = asked.find((item) => item.url === '/api/phone/start')?.body;
+    expect(start).toMatchObject({ ownCopy: true, copyFrom: 'next' });
+    expect(start).not.toHaveProperty('branch');
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+});
