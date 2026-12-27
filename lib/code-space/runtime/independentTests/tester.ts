@@ -341,7 +341,7 @@ export function failedInProbe(shown: string, bench: TestBench, id: string): bool
   return Boolean(first?.includes(path.posix.basename(probeFile(bench, id))));
 }
 
-async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; broken?: { code: string; output: string; reached?: boolean } }): Promise<string> {
+async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; broken?: { code: string; output: string; reached?: boolean } }): Promise<string> {
   const { bench, broken, point } = input;
   const framework = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest' }[bench.kind];
   const shape = bench.kind === 'pytest' ? `${showImport(bench)}\n\ndef test_probe():\n    show(lambda: ...)` : `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${framework}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
@@ -350,6 +350,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
     `The point to probe:\n${describe(point)}`,
     `The public interface:\n${input.interfaces}`,
     bench.sample ? `A test this project already has, for its imports (${bench.sample.path}):\n${bench.sample.text}` : '',
+    input.other ? `Someone else probed this point like this, and it is not certain that their input was right:\n${input.other}\n\nShow the point another way: a different and simpler input, built from the document's own words. Where a count or a size matters, build it in code, such as Array(20).fill('word').join(' '), instead of writing it out.` : '',
     `Write ${probeFile(bench, point.id)} with ${framework}, in this shape:\n${shape}`,
   ].filter(Boolean).join('\n\n');
   const again = broken
@@ -575,6 +576,14 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     const second = await readResult(within, what);
     const third = second?.verdict === 'wrong' ? null : await readResult(within, what);
     const others = [second?.verdict, third?.verdict];
+    // A point from a document rests on one sentence of it, and a miscounted or wrongly built input reads as a fault: 8 of 9 faults
+    // found in a rebuild that was right gave the very same output on the original. A real one shows with another input too.
+    if (others.includes('wrong') && point.passage) {
+      const other = await writeProbe(within, { request, interfaces, bench, point, other: probe });
+      const ran = await runProbe(root, bench, point.id, other, within.signal, input.terminal);
+      const seen = ran.shown === null || failedInProbe(ran.shown, bench, point.id) ? null : await readResult(within, { request, interfaces, point, probe: other, shown: ran.shown });
+      if (seen?.verdict !== 'wrong') return void delete probes[point.id];
+    }
     if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
     else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
     else if (others.every((verdict) => verdict === 'cannot_tell')) delete probes[point.id];
