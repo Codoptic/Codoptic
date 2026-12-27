@@ -55,7 +55,7 @@ interface Acc {
   firstSeen: number;
 }
 
-export function mergeRuns(runs: MergeRun[], opts: { numResults: number; includeDomains?: string[] }): MergedResult[] {
+export function mergeRuns(runs: MergeRun[], opts: { numResults: number; includeDomains?: string[]; query?: string }): MergedResult[] {
   const byKey = new Map<string, Acc>();
   let seen = 0;
   for (const run of runs) {
@@ -71,7 +71,7 @@ export function mergeRuns(runs: MergeRun[], opts: { numResults: number; includeD
     });
   }
 
-  const ranked = [...byKey.values()].map((a) => ({ ...a, tier: sourceTier(a.rep.url) })).sort((a, b) => b.score - a.score || tierRank(a.tier) - tierRank(b.tier) || a.firstSeen - b.firstSeen);
+  const ranked = [...byKey.values()].map((a) => ({ ...a, tier: sourceTier(a.rep.url, opts.query) })).sort((a, b) => b.score - a.score || tierRank(a.tier) - tierRank(b.tier) || a.firstSeen - b.firstSeen);
 
   // The first ten take at most two per site, unless the person asked for particular sites. Everything else follows in rank
   // order; when there are too few other sites to fill ten, the overflow follows rather than the list being cut short.

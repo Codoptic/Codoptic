@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetKeyPools } from '@/lib/agent/providers/keyPool';
 import { resetDuckDuckGo } from '../duckduckgo';
-import { countInWords, resetSearchState, searchWeb, searchWebMany, SOURCE_BUDGET_MS, timeInWords, type WebSearchRequest } from '../webSearch';
+import { countInWords, resetSearchState, searchWeb, searchWebMany, timeInWords, type WebSearchRequest } from '../webSearch';
 import { addSearchKey, setDuckDuckGoEnabled, setSearxngSettings } from '../store';
 
 const NAMES = ['FREE_ROUTER_API_KEY', 'FREE_ROUTER_BASE_URL', 'EXA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_SEARCH_API_KEY', 'FIRECRAWL_API_KEY', 'CODOPTIC_STATE_DIR'];
@@ -61,8 +61,8 @@ function route(answers: Record<string, (init: RequestInit) => Response | Promise
   return { calls };
 }
 
-describe('the 8 second budget', () => {
-  it('leaves out a source that has not answered, names it, and keeps the rest', async () => {
+describe('a slow source', () => {
+  it('hands over to the next when the first does not answer', async () => {
     process.env.FREE_ROUTER_API_KEY = 'fr-key';
     await addSearchKey('exa', 'exa-own');
     route({
@@ -72,8 +72,19 @@ describe('the 8 second budget', () => {
     // Real time on purpose: fake timers would also stall the cache's file reads, and the answer that is in time would be lost.
     const out = await searchWeb(req());
     expect(out.results.map((r) => r.url)).toEqual(['https://fr.test']);
-    expect(out.notes).toContain('Exa: no answer within 8 seconds, left out.');
-  }, SOURCE_BUDGET_MS + 15_000);
+    expect(out.attempts).toContain('Exa: too slow.');
+  }, 15_000);
+
+  it('does not wait for one that is silent once another has answered', async () => {
+    await addSearchKey('exa', 'exa-own');
+    await addSearchKey('tavily', 't');
+    route({ [EXA]: () => ok({ results: [{ title: 'E', url: 'https://e.test' }] }), 'https://api.tavily.com/search': (init) => hangUntilAborted(init) });
+    const from = Date.now();
+    const out = await searchWeb(req({ wide: true }));
+    expect(out.results.map((r) => r.url)).toEqual(['https://e.test']);
+    expect(out.notes).toContain('Tavily: too slow, left out.');
+    expect(Date.now() - from).toBeLessThan(6_000);
+  }, 15_000);
 });
 
 describe('how many sources are asked at once', () => {
@@ -99,9 +110,10 @@ describe('how many sources are asked at once', () => {
       'https://api.firecrawl.dev/': () => slow({ data: { web: [{ title: 'F', url: 'https://f.test' }] } }),
       [FR]: () => slow({ id: 's', model: 'x', data: [{ index: 0, title: 'R', url: 'https://r.test', published_date: null }] }),
     });
-    const out = await searchWeb(req());
+    const out = await searchWeb(req({ wide: true }));
     expect(peak).toBe(3);
-    expect(out.results).toHaveLength(5);
+    // FreeRouter only stands in when the person's own keys fail.
+    expect(out.results.map((r) => r.url).sort()).toEqual(['https://b.test', 'https://e.test', 'https://f.test', 'https://t.test']);
   });
 });
 
@@ -117,7 +129,7 @@ describe('DuckDuckGo beside the others', () => {
     calls.length = 0;
     const second = await searchWeb(req({ query: 'another query' }));
     expect(calls.some((c) => c.startsWith(DDG))).toBe(false);
-    expect(second.notes).toContain('DuckDuckGo: paused after a bot check; left out for now.');
+    expect(second.notes).toContain('DuckDuckGo: did not answer lately, left out for now.');
   });
 
   it('is never asked when pinned to one provider', async () => {

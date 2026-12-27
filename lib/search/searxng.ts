@@ -169,7 +169,7 @@ export type DockerRun = (args: string[]) => Promise<DockerResult>;
 /** Runs docker with an argument list, never through a shell. */
 export const dockerRun: DockerRun = (args) =>
   new Promise((resolve) => {
-    execFile('docker', args, { timeout: DOCKER_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile('docker', args, { timeout: args[0] === 'pull' ? 20 * 60_000 : DOCKER_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') return resolve({ code: 'ENOENT', stdout: '', stderr: '' });

@@ -8,13 +8,17 @@ import { checkSearxngAddress, managedAddress, managedStatus, searxngSearch, Sear
 import { ownSearchPool, OWN_SEARCH_PROVIDERS, readDuckDuckGoEnabled, readSearxngSettings, type OwnSearchProvider } from './store';
 
 /**
- * One web search across every source that is set up. Up to three sources are asked at once, each within an 8 second
- * budget; a source that fails or is slow is named and left out, and the rest still answer. Results are merged by
- * reciprocal rank (see merge.ts). A search pinned to one provider asks that provider only.
+ * One web search. The sources that need a key are asked in turn (all of them when `wide`), with SearXNG and DuckDuckGo
+ * beside them when they are on, three at a time. A source that fails or is slow is named and left out, and the rest still
+ * answer. Results are merged by reciprocal rank (see merge.ts). A search pinned to one provider asks that provider only.
  */
 
 /** Results that arrive after this are left out and named. */
-export const SOURCE_BUDGET_MS = 8_000;
+const SOURCE_BUDGET_MS = 30_000;
+/** Once one source has answered, the others get this much longer, so a dead one never holds up a search. */
+const GRACE_MS = 3_500;
+/** How long one source has when another can take its place. */
+const TURN_MS = 8_000;
 const MAX_AT_ONCE = 3;
 const DDG_COOLDOWN_MS = 30 * 60_000;
 
@@ -25,6 +29,8 @@ export interface WebSearchRequest {
   numResults: number;
   includeDomains?: string[];
   excludeDomains?: string[];
+  /** Ask every source with a key at once, for research. Otherwise one of them, in turn, so a search does not use up several quotas. */
+  wide?: boolean;
   /** YYYY-MM-DD. */
   startDate?: string;
   contents?: 'highlights' | 'text' | 'none';
@@ -74,7 +80,7 @@ interface Source {
   isFreeRouter?: boolean;
 }
 
-/** DuckDuckGo is not asked again for a while after a bot check. The check itself is still a stop. */
+/** DuckDuckGo is not asked again for a while after a bot check or no answer. The check itself is still a stop. */
 const ddgCooldown = { until: 0 };
 export function resetSearchState(): void {
   resetSearchCache();
@@ -85,7 +91,7 @@ async function ddgSearch(query: string, opts: { signal?: AbortSignal; maxResults
   try {
     return await duckDuckGoSearch(query, opts);
   } catch (err) {
-    if (err instanceof DuckDuckGoError && err.code === 'challenge') ddgCooldown.until = Date.now() + DDG_COOLDOWN_MS;
+    if (err instanceof DuckDuckGoError && (err.code === 'challenge' || err.code === 'network') && !opts.signal?.aborted) ddgCooldown.until = Date.now() + DDG_COOLDOWN_MS;
     throw err;
   }
 }
@@ -107,6 +113,7 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
   const notes: string[] = [];
   const order: readonly OwnSearchProvider[] = req.provider ? [req.provider] : OWN_SEARCH_PROVIDERS;
   const sources: Source[] = [];
+  const keyed: Source[] = [];
 
   for (const provider of order) {
     const label = OWN_CAPABILITIES[provider].label;
@@ -115,7 +122,7 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
       if (req.provider) attempts.push(`${label}: no key.`);
       continue;
     }
-    sources.push({
+    keyed.push({
       id: `own:${provider}`,
       label,
       run: (signal) =>
@@ -139,24 +146,30 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
     });
   }
 
+  let backup: Source | undefined;
   if (freeRouterConfigured() && req.provider !== 'brave') {
     const model = req.provider ? (`${req.provider}/search` as SearchModel) : undefined;
-    sources.push({
+    backup = {
       id: 'freerouter',
       label: 'FreeRouter',
       isFreeRouter: true,
       run: (signal) =>
         cachedRun(`freerouter:${model ?? 'auto'}`, req, async () => {
           const res = await freeRouterSearch(
-            { query: req.query, model, numResults: req.numResults, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains, startPublishedDate: req.startDate, contents, readResults: req.readTop, readMaxChars: req.readMaxChars },
+            { query: req.query, model, numResults: req.numResults, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains, startPublishedDate: req.startDate, contents },
             { signal },
           );
           return { label: 'FreeRouter', backend: `FreeRouter (${res.model})`, hits: res.data, notes: notesFor('freerouter', own) };
         }),
-    });
+    };
   } else if (req.provider === 'brave') {
     attempts.push('FreeRouter has no Brave route.');
   }
+
+  // FreeRouter searches the same indexes, so it stands in for the person's own keys and is not asked beside them.
+  const withBackup = (list: Source[]) => [...list, ...(backup ? [backup] : [])];
+  if (req.wide && keyed.length > 1) sources.push(inTurn(withBackup(keyed.slice(0, 1)), attempts), ...keyed.slice(1));
+  else if (keyed.length || backup) sources.push(inTurn(withBackup(keyed), attempts));
 
   if (!req.provider) {
     const settings = await readSearxngSettings();
@@ -167,7 +180,6 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
         run: (signal) =>
           cachedRun('searxng', req, async () => {
             const base = settings.address ? checkSearxngAddress(settings.address) : managedAddress();
-            if (!settings.address && (await managedStatus()).state !== 'running') throw new SearxngError('SearXNG is not running. Start it in Settings.');
             const found = await searxngSearch(base, { query: req.query, numResults: req.numResults, startDate: req.startDate, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains }, { signal });
             return { label: 'SearXNG', backend: 'SearXNG', hits: found.results, notes: found.notes };
           }),
@@ -176,7 +188,7 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
 
     if (await readDuckDuckGoEnabled()) {
       if (Date.now() < ddgCooldown.until) {
-        notes.push('DuckDuckGo: paused after a bot check; left out for now.');
+        notes.push('DuckDuckGo: did not answer lately, left out for now.');
       } else {
         sources.push({
           id: 'duckduckgo',
@@ -203,7 +215,9 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
   outcome.sources.forEach((source, i) => {
     const got = outcome.done.get(i);
     if (!got) {
-      notes.push(`${source.label}: no answer within ${SOURCE_BUDGET_MS / 1000} seconds, left out.`);
+      notes.push(`${source.label}: too slow, left out.`);
+      // Not asked again for a while: it would only cost each search the wait.
+      if (source.id === 'duckduckgo') ddgCooldown.until = Date.now() + DDG_COOLDOWN_MS;
       return;
     }
     if (got.ok) {
@@ -223,10 +237,35 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
 
   const results = mergeRuns(
     runs.map((r) => ({ label: r.label, hits: r.hits })),
-    { numResults: req.numResults, includeDomains: req.includeDomains },
+    { numResults: req.numResults, includeDomains: req.includeDomains, query: req.query },
   );
   await readPages(results, req, notes, opts.signal);
   return { results, backend: runs.map((r) => r.backend).join(' + '), notes, attempts };
+}
+
+/** One source made of several: the next is asked only when the one before failed or found nothing. */
+function inTurn(list: Source[], attempts: string[]): Source {
+  if (list.length === 1) return list[0]!;
+  return {
+    id: list.map((source) => source.id).join('>'),
+    label: list.at(-1)!.label,
+    run: async (signal) => {
+      let empty: SourceRun | undefined;
+      for (const [i, source] of list.entries()) {
+        try {
+          const last = i === list.length - 1;
+          const turn = last ? signal : AbortSignal.any([signal, AbortSignal.timeout(TURN_MS)]);
+          const run = await Promise.race([source.run(turn), new Promise<never>((_, reject) => turn.addEventListener('abort', () => reject(new Error('too slow')), { once: true }))]);
+          if (run.hits.length) return run;
+          empty ??= run;
+        } catch (error) {
+          if (signal.aborted || (i === list.length - 1 && !empty)) throw error;
+          attempts.push(`${source.label}: ${describe(error)}.`);
+        }
+      }
+      return empty!;
+    },
+  };
 }
 
 type Done = { ok: true; run: SourceRun } | { ok: false; error: unknown };
@@ -240,7 +279,8 @@ async function askSources(sources: Source[], signal?: AbortSignal): Promise<Aske
   const done = new Map<number, Done>();
   if (!sources.length) return { sources, done };
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), SOURCE_BUDGET_MS);
+  let timer = setTimeout(() => deadline.abort(), SOURCE_BUDGET_MS);
+  let answered = false;
   const stop = () => deadline.abort();
   signal?.addEventListener('abort', stop, { once: true });
   const cutoff = new Promise<void>((resolve) => deadline.signal.addEventListener('abort', () => resolve(), { once: true }));
@@ -251,7 +291,13 @@ async function askSources(sources: Source[], signal?: AbortSignal): Promise<Aske
       const i = next++;
       try {
         const run = await sources[i]!.run(deadline.signal);
-        if (!deadline.signal.aborted) done.set(i, { ok: true, run });
+        if (deadline.signal.aborted) continue;
+        done.set(i, { ok: true, run });
+        if (!answered && run.hits.length) {
+          answered = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => deadline.abort(), GRACE_MS);
+        }
       } catch (error) {
         if (!deadline.signal.aborted) done.set(i, { ok: false, error });
       }
@@ -265,8 +311,7 @@ async function askSources(sources: Source[], signal?: AbortSignal): Promise<Aske
 
 /** Page reads run through FreeRouter's reader, so they need FreeRouter even when the search came from an own key. */
 async function readPages(results: MergedResult[], req: WebSearchRequest, notes: string[], signal?: AbortSignal): Promise<void> {
-  // FreeRouter reads its own hits when asked, so a hit it returned is not read again.
-  const top = results.slice(0, req.readTop).filter((r) => !r.page && !r.page_error && !r.sources.includes('FreeRouter'));
+  const top = results.slice(0, req.readTop).filter((r) => !r.page && !r.page_error);
   if (!top.length) return;
   if (!freeRouterConfigured()) {
     notes.push('Pages were not read: reading needs FreeRouter.');
@@ -320,7 +365,7 @@ export async function searchWebMany(queries: string[], req: Omit<WebSearchReques
 
   const merged = mergeRuns(
     ok.map((o) => ({ label: o.query, hits: o.outcome.results })),
-    { numResults: req.numResults, includeDomains: req.includeDomains },
+    { numResults: req.numResults, includeDomains: req.includeDomains, query: unique.join(' ') },
   );
   const unionOf = (pick: (o: WebSearchOutcome) => string[]) => [...new Set(ok.flatMap((o) => pick(o.outcome)))];
   return {

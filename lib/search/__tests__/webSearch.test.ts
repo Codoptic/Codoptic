@@ -55,18 +55,15 @@ const EXA = 'https://api.exa.ai/search';
 const FR = `${BASE}/search`;
 
 describe('searchWeb order: own keys, then FreeRouter, then DuckDuckGo', () => {
-  it('asks the own Exa key and FreeRouter at once, and merges what both return', async () => {
+  it('uses the own Exa key and never calls FreeRouter when Exa answers', async () => {
     process.env.FREE_ROUTER_API_KEY = 'fr-key';
     await addSearchKey('exa', 'exa-own');
-    const { calls } = route({
-      [EXA]: () => ok({ results: [{ title: 'Doc', url: 'https://d.test/?utm_source=x', highlights: ['h'] }] }),
-      [FR]: () => ok({ id: 's', model: 'exa/search', data: [{ index: 0, title: 'Doc', url: 'https://www.d.test', published_date: null }] }),
-    });
+    await addSearchKey('tavily', 'tavily-own');
+    const { calls } = route({ [EXA]: () => ok({ results: [{ title: 'Doc', url: 'https://d.test', highlights: ['h'] }] }) });
     const out = await searchWeb(req());
-    expect(calls.sort()).toEqual([EXA, FR].sort());
-    expect(out.backend).toBe('Exa (your key) + FreeRouter (exa/search)');
-    expect(out.results).toHaveLength(1);
-    expect(out.results[0]).toMatchObject({ title: 'Doc', highlights: 'h', sources: ['Exa', 'FreeRouter'] });
+    expect(calls).toEqual([EXA]);
+    expect(out.backend).toBe('Exa (your key)');
+    expect(out.results[0]).toMatchObject({ title: 'Doc', url: 'https://d.test', highlights: 'h' });
   });
 
   it('skips a provider with no key and moves to FreeRouter', async () => {
