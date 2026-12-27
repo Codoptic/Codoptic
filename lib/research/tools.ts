@@ -4,7 +4,7 @@ import { normalizeContextPath } from '@/lib/code-space/runtime/repoMap';
 import { liveSearchAndRead, modelFromSession, type ResearchDeps } from './model';
 import { readLocalFolders } from './local';
 import { loadRecord, listRecords } from './store';
-import { startResearch, stopRun } from './runs';
+import { resumeRun, startResearch, stopRun, unfinishedLike } from './runs';
 import { untrusted } from './text';
 import type { ResearchRecord } from './types';
 
@@ -15,8 +15,6 @@ import type { ResearchRecord } from './types';
 
 /** A report returned to the agent is cut here. The rest is on its page, and research_report reads it. */
 const REPORT_CHARS = 9_000;
-/** How long an agent-started plan can be changed on the report page before the run starts. A choice, not a limit. */
-export const AGENT_PLAN_WINDOW_MS = 60_000;
 
 export const RESEARCH_TOOL_SPECS: ToolSpec[] = [
   {
@@ -65,16 +63,19 @@ export async function runDeepResearchTool(call: ToolCall, ctx: CodeAgentContext)
   if (!web && !folders.length) return { content: 'deep_research sources must name "web" or a folder inside the project.', isError: true, recoverable: true };
   const local = folders.length ? await readLocalFolders(ctx.root, folders) : { docs: [], notes: [] };
   const deps: ResearchDeps = { model: modelFromSession(session), ...liveSearchAndRead() };
-  const handle = startResearch({
+  const emit = (message: string) => void ctx.emitRuntime('tool.stdout', { tool: 'deep_research', message });
+  // Asked for again after a restart or a stop: the questions that finished are kept.
+  const unfinished = await unfinishedLike(query, web, folders);
+  const resumed = unfinished ? await resumeRun(unfinished, deps, emit) : null;
+  const handle = resumed?.ok ? resumed.handle : startResearch({
     question: query,
     deps,
     localDocs: local.docs,
     web,
-    // The plan is shown on the report page for a short window, and can be changed there. The agent is not held for approval:
-    // the run starts on its own when the window ends.
-    reviewPlan: true,
-    planWindowMs: AGENT_PLAN_WINDOW_MS,
-    emit: (message) => void ctx.emitRuntime('tool.stdout', { tool: 'deep_research', message }),
+    folders,
+    byAgent: true,
+    ranOn: { providerId: session.id, model: session.model },
+    emit,
   });
   const onAbort = () => stopRun(handle.id);
   ctx.signal?.addEventListener('abort', onAbort, { once: true });

@@ -323,8 +323,11 @@ export function checkedConflicts(parsed: Record<string, unknown> | null, record:
     const sideB = sideOf(b, record);
     if (!question || !sideA || !sideB) continue;
     seen.add(key);
-    const follow = v.follow === a.id ? a.id : v.follow === b.id ? b.id : null;
-    out.push({ id: `D${out.length + 1}`, question, sides: [sideA, sideB], follow, why: typeof v.why === 'string' ? v.why.trim().slice(0, 300) : '' });
+    // Read from the report, not asked of the model, which has not seen it: the side its text rests on, when that is only one.
+    const used = [a, b].filter((f) => record.claims.some((claim) => claim.inBody && claim.findings.includes(f.id)));
+    const follow = used.length === 1 ? used[0]!.id : null;
+    const why = typeof v.why === 'string' && (v.follow === follow || (!follow && v.follow === 'none')) ? v.why.trim().slice(0, 300) : '';
+    out.push({ id: `D${out.length + 1}`, question, sides: [sideA, sideB], follow, why });
   }
   return out;
 }

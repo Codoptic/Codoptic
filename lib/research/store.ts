@@ -136,6 +136,13 @@ export async function listRecords(limit = 200): Promise<ResearchSummary[]> {
     .map(({ pid, ...r }) => ({ ...r, status: r.status === 'running' && !ownerIsAlive(pid) ? 'partial' : r.status }));
 }
 
+/** Reports still marked running by a process that has gone. */
+export async function cutOffRecords(): Promise<string[]> {
+  const names = await fs.readdir(folder()).catch(() => [] as string[]);
+  const rows = await Promise.all(names.filter((name) => name.endsWith('.summary.json')).map((name) => readSummary(name.slice(0, -'.summary.json'.length))));
+  return rows.filter((row): row is StoredSummary => row !== null && row.status === 'running' && !ownerIsAlive(row.pid)).map((row) => row.id);
+}
+
 export async function deleteRecord(id: string): Promise<boolean> {
   const file = fileFor(id);
   try {

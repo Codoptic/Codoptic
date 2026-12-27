@@ -84,7 +84,7 @@ export interface ConflictSide {
   quote: string;
 }
 
-/** Two findings from different sources that answer the same question differently. follow is the finding the report keeps, or null when it stays open. */
+/** Two findings from different sources that answer the same question differently. follow is the finding the report's own text rests on, or null when it uses both or neither. */
 export interface Conflict {
   id: string;
   question: string;
@@ -112,6 +112,15 @@ export interface ResearchRecord {
   updatedAt: number;
   /** The process that is running it. A record whose process has gone is shown as partial. */
   pid: number;
+  /** What the report may read, so a carried-on report reads no more than the first time. No value: the web. */
+  web?: boolean;
+  folders?: string[];
+  /** The model it ran on, never its key. A report carried on after a restart uses the same one. */
+  ranOn?: { providerId: string; model: string };
+  /** Started by an agent's run. That run asks for it again after a restart, so the server does not. */
+  byAgent?: boolean;
+  /** How often the server carried it on by itself. */
+  restarts?: number;
   outOfScope: string[];
   lanes: Lane[];
   sources: ResearchSource[];

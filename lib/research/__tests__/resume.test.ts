@@ -1,9 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { approvePlan, resumeRun, startResearch } from '../runs';
-import { newRecordId, saveRecord } from '../store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resumeAfterRestart, resumeRun, unfinishedLike } from '../runs';
+import { loadRecord, newRecordId, saveRecord } from '../store';
 import type { Lane, ResearchRecord } from '../types';
 import { fakeModel, fakeWeb, hit, pickAll } from './fakes';
 
@@ -123,14 +123,42 @@ describe('carrying on a report that was cut off', () => {
   });
 });
 
-describe('the plan an agent starts', () => {
-  it('starts on its own when the plan window ends, and is no longer open to change', async () => {
+describe('after a restart', () => {
+  const RUNNING = { status: 'running' as const, stopped: false, markdown: '', markedMarkdown: '' };
+
+  it('goes on by itself with a report the restart cut off, on the model it ran on', async () => {
+    const stored = cutOff({ ...RUNNING, ranOn: { providerId: 'nvidia', model: 'm' } });
+    await saveRecord(stored);
     const { model } = fakeModel({ choose: pickAll });
-    const web = fakeWeb({ hits: { q1: [hit(PAGE, 'Report')] }, pages: { [PAGE]: { title: 'Report', text: PAGE_TEXT, date: '2026-03-02' } } });
-    const handle = startResearch({ question: 'q', reviewPlan: true, planWindowMs: 20, deps: { model, ...web.deps } });
-    const record = await handle.done;
-    expect(record.status).toBe('complete');
-    expect(web.searched).toContain('q1');
-    expect(approvePlan(handle.id, ['late'])).toBe(false);
+    const asked: unknown[] = [];
+    expect(await resumeAfterRestart(async (record) => { asked.push(record.ranOn); return { model, ...webFor().deps }; })).toEqual([stored.id]);
+    expect(asked).toEqual([{ providerId: 'nvidia', model: 'm' }]);
+    await vi.waitFor(async () => expect((await loadRecord(stored.id))?.status).toBe('complete'));
+    expect((await loadRecord(stored.id))?.restarts).toBe(1);
+  });
+
+  it('leaves a waiting plan, an agent’s report, a report the person stopped and one tried three times', async () => {
+    for (const extra of [{ ...RUNNING, stage: 'plan_ready' as const }, { ...RUNNING, byAgent: true }, {}, { ...RUNNING, restarts: 3 }]) await saveRecord(cutOff(extra));
+    const { model } = fakeModel({});
+    expect(await resumeAfterRestart(async () => ({ model, ...webFor().deps }))).toEqual([]);
+  });
+
+  it('does not search the web for a report that was limited to folders', async () => {
+    const stored = cutOff({ web: false });
+    await saveRecord(stored);
+    const web = webFor();
+    const result = await resumeRun(stored.id, { model: fakeModel({ choose: pickAll }).model, ...web.deps });
+    if (result.ok) await result.handle.done;
+    expect(result.ok).toBe(true);
+    expect(web.searched).toEqual([]);
+  });
+
+  it('finds the unfinished report an agent asks for again, only for the same question and sources', async () => {
+    const stored = cutOff({ byAgent: true, web: true, folders: ['docs'] });
+    await saveRecord(stored);
+    await saveRecord(cutOff());
+    expect(await unfinishedLike(stored.question, true, ['docs'])).toBe(stored.id);
+    expect(await unfinishedLike(stored.question, true, [])).toBeNull();
+    expect(await unfinishedLike('Another question', true, ['docs'])).toBeNull();
   });
 });

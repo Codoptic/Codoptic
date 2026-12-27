@@ -38,6 +38,14 @@ export async function register(): Promise<void> {
   // Goals the previous process was working on go on by themselves.
   const { resumeGoals } = await import('@/lib/code-space/runtime/goalResume');
   await resumeGoals(startedBefore).catch((error: unknown) => console.error('[goal] resume failed', error));
+  // Research the restart cut off goes on by itself, from the questions that finished.
+  const { resumeAfterRestart } = await import('@/lib/research/runs');
+  const { sessionFor } = await import('@/lib/research/session');
+  const { liveSearchAndRead, modelFromSession } = await import('@/lib/research/model');
+  await resumeAfterRestart(async (record) => {
+    const session = await sessionFor(record);
+    return session.ok ? { model: modelFromSession(session.session), ...liveSearchAndRead() } : null;
+  }).catch((error: unknown) => console.error('[research] not carried on', error));
   // Conversations that wait for a time or an event: a wait that fell due meanwhile wakes at once.
   const { startWakes } = await import('@/lib/code-space/runtime/wakes/dispatcher');
   await startWakes().catch((error: unknown) => console.error('[wake] waits were not restored', error));

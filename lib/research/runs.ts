@@ -1,5 +1,5 @@
 import { processShared } from '@/lib/processShared';
-import { loadRecord, newRecordId, saveRecord } from './store';
+import { cutOffRecords, listRecords, loadRecord, newRecordId, saveRecord } from './store';
 import { SourceBook } from './book';
 import type { ResearchDeps } from './model';
 import { runResearch } from './engine';
@@ -36,15 +36,17 @@ export interface StartOptions {
   web?: boolean;
   /** The plan waits for the person before any page is read. */
   reviewPlan?: boolean;
-  /** With reviewPlan: the run starts on its own after this many milliseconds, keeping the plan as it stands. Unset, it waits for the person. */
-  planWindowMs?: number;
+  /** The project folders its local documents came from. */
+  folders?: string[];
+  ranOn?: ResearchRecord['ranOn'];
+  byAgent?: boolean;
   /** A stored report to carry on from. Its finished questions and pages are kept. */
   resume?: ResearchRecord;
   emit?: (message: string) => void;
 }
 
 /** Ids whose run is being set up. Set before any read, so two carry-on requests cannot both start a worker. */
-const starting = new Set<string>();
+const starting = processShared('research.starting', () => new Set<string>());
 
 export type ResumeRefusal = 'missing' | 'running' | 'complete';
 
@@ -52,7 +54,7 @@ export type ResumeRefusal = 'missing' | 'running' | 'complete';
  * Carries on a stored report that stopped (restart, error or a stop). A report that is still running, here or in another
  * process, is refused, so two workers never write one report.
  */
-export async function resumeRun(id: string, deps: ResearchDeps, emit?: (message: string) => void): Promise<{ ok: true; handle: RunHandle } | { ok: false; reason: ResumeRefusal }> {
+export async function resumeRun(id: string, deps: ResearchDeps, emit?: (message: string) => void, restarts?: number): Promise<{ ok: true; handle: RunHandle } | { ok: false; reason: ResumeRefusal }> {
   if (active.has(id) || starting.has(id)) return { ok: false, reason: 'running' };
   starting.add(id);
   try {
@@ -60,10 +62,41 @@ export async function resumeRun(id: string, deps: ResearchDeps, emit?: (message:
     if (!stored) return { ok: false, reason: 'missing' };
     if (stored.status === 'running') return { ok: false, reason: 'running' };
     if (stored.status === 'complete') return { ok: false, reason: 'complete' };
-    return { ok: true, handle: startResearch({ question: stored.question, deps, resume: stored, emit }) };
+    return { ok: true, handle: startResearch({ question: stored.question, deps, resume: restarts === undefined ? stored : { ...stored, restarts }, web: stored.web, emit }) };
   } finally {
     starting.delete(id);
   }
+}
+
+/** A report that brings the server down must not do it for ever. */
+const MAX_RESTARTS = 3;
+
+/**
+ * Reports a restart cut off go on by themselves, on the model they ran on. Left alone: a plan that still waits for the person,
+ * a report an agent's run will ask for again, and one that was carried on this way too often.
+ */
+export async function resumeAfterRestart(depsFor: (record: ResearchRecord) => Promise<ResearchDeps | null>): Promise<string[]> {
+  const resumed: string[] = [];
+  for (const id of await cutOffRecords()) {
+    const record = await loadRecord(id);
+    if (!record || record.byAgent || record.stage === 'plan_ready' || (record.restarts ?? 0) >= MAX_RESTARTS) continue;
+    const deps = await depsFor(record);
+    if (!deps) continue;
+    const result = await resumeRun(id, deps, undefined, (record.restarts ?? 0) + 1);
+    if (result.ok) resumed.push(id);
+  }
+  return resumed;
+}
+
+/** An unfinished report an agent asked for in the last day with the same question and sources, to go on with, not to start over. */
+export async function unfinishedLike(question: string, web: boolean, folders: string[]): Promise<string | null> {
+  const since = Date.now() - 24 * 60 * 60_000;
+  for (const row of await listRecords()) {
+    if (row.status !== 'partial' || row.createdAt < since || row.question !== question.trim().slice(0, 2000)) continue;
+    const record = await loadRecord(row.id);
+    if (record?.byAgent && (record.web ?? true) === web && (record.folders ?? []).join('\n') === folders.join('\n')) return row.id;
+  }
+  return null;
 }
 
 export interface RunHandle {
@@ -128,6 +161,10 @@ export function startResearch(opts: StartOptions): RunHandle {
         createdAt: now,
         updatedAt: now,
         pid: process.pid,
+        web: opts.web ?? true,
+        ...(opts.folders?.length ? { folders: opts.folders } : {}),
+        ...(opts.ranOn ? { ranOn: opts.ranOn } : {}),
+        ...(opts.byAgent ? { byAgent: true } : {}),
         outOfScope: [],
         lanes: [],
         sources: inherited,
@@ -148,9 +185,7 @@ export function startResearch(opts: StartOptions): RunHandle {
   active.set(id, run);
   const confirmPlan = () =>
     new Promise<string[]>((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = () => {
-        clearTimeout(timer);
         run.approve = undefined;
         controller.signal.removeEventListener('abort', stop);
       };
@@ -164,13 +199,6 @@ export function startResearch(opts: StartOptions): RunHandle {
         finish();
         resolve(questions);
       };
-      // Without a window the plan waits for the person. With one, the plan as it stands starts on its own.
-      if (opts.planWindowMs) {
-        timer = setTimeout(() => {
-          finish();
-          resolve(record.lanes.map((lane) => lane.question));
-        }, opts.planWindowMs);
-      }
     });
 
   // Saves run one after another, so the last state written is the last state made.

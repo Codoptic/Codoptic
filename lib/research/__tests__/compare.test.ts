@@ -50,11 +50,15 @@ function twoSources(): ResearchRecord {
   );
 }
 
+const claimOn = (finding: string): ResearchRecord['claims'][number] => ({ id: `c-${finding}`, text: 'x', citations: [1], findings: [finding], status: 'supported', inBody: true });
+
 const pair = (extra: Record<string, unknown> = {}) => ({ conflicts: [{ a: 'F1', b: 'F2', question: 'How did latency change?', follow: 'F1', why: 'Source 1 is the official report.', ...extra }] });
 
 describe('checking the model’s comparison', () => {
   it('keeps a disagreement that the stored ids and quotes back, with the side the report follows', () => {
-    const [c] = checkedConflicts(pair(), twoSources());
+    const record = twoSources();
+    record.claims = [claimOn('F1')];
+    const [c] = checkedConflicts(pair(), record);
     expect(c).toMatchObject({ id: 'D1', question: 'How did latency change?', follow: 'F1', why: 'Source 1 is the official report.' });
     expect(c!.sides.map((s) => [s.finding, s.source])).toEqual([['F1', 1], ['F2', 2]]);
   });
@@ -73,6 +77,15 @@ describe('checking the model’s comparison', () => {
     const record = twoSources();
     record.sources[1]!.passages = 'The text changed after the page was read.';
     expect(checkedConflicts(pair(), record)).toEqual([]);
+  });
+
+  it('says what the report rests on, whatever the model says, and drops a reason for the other side', () => {
+    const record = twoSources();
+    record.claims = [claimOn('F2')];
+    expect(checkedConflicts(pair(), record)[0]).toMatchObject({ follow: 'F2', why: '' });
+    // A report that uses both follows neither.
+    record.claims = [claimOn('F1'), claimOn('F2')];
+    expect(checkedConflicts(pair(), record)[0]).toMatchObject({ follow: null, why: '' });
   });
 
   it('leaves the disagreement open when the follow id is neither side', () => {
@@ -135,7 +148,7 @@ describe('a run reports disagreement between its sources', () => {
       const statement = quote === QUOTE_A ? 'Latency fell 40%.' : 'Latency rose 12%.';
       return JSON.stringify({ findings: [{ statement, quote, source: n }], nextQueries: [], done: true });
     },
-    write: (user: string) => `# Latency\n\n## Result\nLatency fell 40% after the change [${idFor(user, 'Latency fell')}].\nLatency rose 12% after the change [${idFor(user, 'Latency rose')}].`,
+    write: (user: string) => `# Latency\n\n## Result\nLatency fell 40% after the change [${idFor(user, 'Latency fell')}].`,
     judge: (user: string) => JSON.stringify({ verdicts: [...user.matchAll(/Claim (c\d+):/g)].map((m) => ({ id: m[1], verdict: 'supported', note: '' })) }),
     compare: (user: string) => JSON.stringify({ conflicts: [{ a: idFor(user, 'Latency fell'), b: idFor(user, 'Latency rose'), question: 'How did latency change?', follow: idFor(user, 'Latency fell'), why: 'The team reported it.' }] }),
   };

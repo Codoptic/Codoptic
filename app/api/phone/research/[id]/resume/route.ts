@@ -1,16 +1,19 @@
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
 import { liveSearchAndRead, modelFromSession } from '@/lib/research/model';
 import { resumeRun } from '@/lib/research/runs';
-import { sessionFromBody } from '@/lib/research/session';
+import { sessionFor } from '@/lib/research/session';
+import { loadRecord } from '@/lib/research/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** Carries on a stopped report from the phone, with the Mac's own model settings. Finished questions are not researched again. */
+/** Carries on a stopped report from the phone, on the model it ran on. Finished questions are not researched again. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!phoneCaller(req)) return notThePhone();
   const id = decodeURIComponent((await params).id);
-  const session = await sessionFromBody({});
+  const record = await loadRecord(id).catch(() => null);
+  if (!record) return Response.json({ error: { message: 'That report is no longer on this Mac.' } }, { status: 404 });
+  const session = await sessionFor(record);
   if (!session.ok) return Response.json({ error: { message: session.error } }, { status: 400 });
   const result = await resumeRun(id, { model: modelFromSession(session.session), ...liveSearchAndRead() });
   if (!result.ok) {
