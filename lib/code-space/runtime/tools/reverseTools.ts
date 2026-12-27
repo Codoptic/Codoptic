@@ -63,7 +63,7 @@ export async function reverseOpen(call: ToolCall, ctx: CodeAgentContext): Promis
   if (!result.ok) return refuse(result.message);
   const { record } = result;
   return ok(
-    `Opened ${path.basename(record.path)} as ${record.kind}. Target id: ${record.id}.\n${consentLine(record)}\nThe target stays outside the project and is only read. Next: reverse_inspect with what "overview".`,
+    `Opened ${path.basename(record.path)} as ${record.kind}. Target id: ${record.id}.\n${consentLine(record)}\nThe target stays outside the project and is only read. Next: reverse_inspect with what "overview", then reverse_trace and reverse_read for the code that answers the question. Write what you can prove with reverse_spec as soon as more reading would not change the answer, and list what you could not establish as unknown.`,
   );
 }
 

@@ -10,7 +10,7 @@ import type { TargetRecord } from './target';
 import type { ReadPart, TraceResult } from './trace';
 
 /** Bump when a reader changes what it records, so cached scans from older code are not reused. */
-export const READER_VERSION = '4';
+export const READER_VERSION = '5';
 const CHILD_TIMEOUT_MS = 15 * 60_000;
 const MAX_WALK = 200_000;
 

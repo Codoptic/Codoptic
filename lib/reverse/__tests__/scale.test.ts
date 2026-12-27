@@ -266,6 +266,8 @@ describe('reading a section of a file', () => {
     const two = readPart(record, { file: 'app/main.js:1', near: 'needle', page: 2 });
     expect(two.text).toContain('second needle');
     expect(two.text).not.toContain(key);
+    expect(readPart(record, { file: 'app/main.js', near: 'nowhere|second needle' }).text).toContain('second needle');
+    expect(traceTerm(record, 'first needle|awsKey').totalHits).toBe(2);
     expect(() => readPart(record, { file: '.env' })).toThrow(ReverseRefusal);
     expect(() => readPart(record, { file: '../outside.js' })).toThrow(/no file/);
   });

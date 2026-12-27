@@ -105,6 +105,13 @@ describe('target kinds and rights', () => {
 });
 
 describe('asar reader', () => {
+  it('tells a page from a switch, a system folder, a glob and a piece of an encoded picture', () => {
+    const folder = path.join(work, 'routes');
+    writeTree(folder, { 'app.js': "go('/settings'); run('cmd.exe', ['/d', '/c']); open('/usr/bin/open'); glob('/*'); const svg = '/%3e%3c/svg%3e'; at('/session/:id');\n" });
+    const routes = facts(recordFor(folder, 'folder')).facts.filter((f) => f.kind === 'route').map((f) => f.value);
+    expect(routes).toEqual(['/settings', '/session/:id']);
+  });
+
   it('lists files and reads a bundle, finding its routes and storage keys', () => {
     const file = path.join(work, 'app.asar');
     writeFileSync(file, makeAsar({

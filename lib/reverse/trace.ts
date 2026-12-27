@@ -28,6 +28,20 @@ export interface TraceResult {
   truncated: boolean;
 }
 
+/** "a|b" is how a model writes "either". Finds the next place any of them starts, and which. */
+function finder(term: string): (folded: string, from: number) => { at: number; length: number } | null {
+  const either = term.toLowerCase().split('|').map((part) => part.trim()).filter(Boolean);
+  const needles = either.length > 1 ? either : [term.toLowerCase()];
+  return (folded, from) => {
+    let best: { at: number; length: number } | null = null;
+    for (const needle of needles) {
+      const at = folded.indexOf(needle, from);
+      if (at >= 0 && (!best || at < best.at)) best = { at, length: needle.length };
+    }
+    return best;
+  };
+}
+
 /** Cuts a line to about 160 characters around the match, marking the cuts with an ellipsis. */
 export function cutAround(line: string, index: number, length: number): string {
   if (line.length <= LINE_WIDTH) return line;
@@ -43,7 +57,7 @@ export function cutAround(line: string, index: number, length: number): string {
  * marked, never shown.
  */
 export function traceTerm(record: TargetRecord, term: string, limits: ReadLimits = DEFAULT_LIMITS): TraceResult {
-  const needle = term.toLowerCase();
+  const find = finder(term);
   const parts = sourcesOf(record, limits);
   const perFile: Array<{ file: string; library: boolean; hits: number; first: TraceShown[] }> = [];
   let filesRead = 0;
@@ -72,11 +86,12 @@ export function traceTerm(record: TargetRecord, term: string, limits: ReadLimits
           const line = lines[i] ?? '';
           const folded = line.toLowerCase();
           // Every place on the line: shipped code is often one line long, so a line is not one hit.
-          for (let index = folded.indexOf(needle), lastShown = -1_000; index >= 0; index = folded.indexOf(needle, index + needle.length)) {
+          for (let hit = find(folded, 0), lastShown = -1_000; hit; hit = find(folded, hit.at + hit.length)) {
+            const index = hit.at;
             hits += 1;
             if (first.length >= TRACE_PER_FILE || index - lastShown < 160) continue;
             lastShown = index;
-            const cut = cutAround(line, index, term.length);
+            const cut = cutAround(line, index, hit.length);
             const shown = redactSecretText(cut) === cut ? cut : '[credential-like text, not shown]';
             first.push({
               fact: { kind: 'trace', where: `${where}:${i + 1}`, quote: shown, key: term, value: term, how: `trace: "${term}" in text` },
@@ -145,12 +160,13 @@ export function readPart(record: TargetRecord, input: { file: string; near?: str
       if (entry.size > limits.maxFileBytes) throw new ReverseRefusal(`${wanted} is larger than the limit for one file.`);
       // Masked before it is cut: half a credential at the edge of a section would not look like one.
       const text = redactSecretText(source.read(entry.path, limits.maxFileBytes).toString('utf8'));
-      const near = input.near?.toLowerCase();
+      const near = input.near;
       const starts: number[] = [];
       if (near) {
         const folded = text.toLowerCase();
+        const find = finder(near);
         // One place for each window: hits a window already shows are not offered again.
-        for (let at = folded.indexOf(near); at >= 0; at = folded.indexOf(near, at + READ_WINDOW / 2)) starts.push(Math.max(0, at - READ_WINDOW / 2));
+        for (let hit = find(folded, 0); hit; hit = find(folded, hit.at + READ_WINDOW / 2)) starts.push(Math.max(0, hit.at - READ_WINDOW / 2));
         if (!starts.length) throw new ReverseRefusal(`"${input.near}" does not appear in ${wanted}.`);
       } else {
         for (let at = 0; at < Math.max(1, text.length); at += READ_WINDOW) starts.push(at);

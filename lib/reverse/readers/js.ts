@@ -1,11 +1,16 @@
 import { addFact, type Scan } from '../scan';
 import { scanRules, type Rule } from './scanText';
 
+/** Folders of the operating system, which code names as often as it names pages. */
+const SYSTEM_FOLDER = /^\/(?:Applications|Library|System|bin|dev|etc|opt|private|proc|sbin|tmp|usr|var)(?:\/|$)/;
+/** A quoted "/…" is a page or an address only when it has a word in it: not a switch (`/d`), a glob, or a piece of an encoded picture. */
+const looksLikeRoute = (value: string): boolean => !value.includes('//') && !/%3[ce]/i.test(value) && /[A-Za-z]{2}/.test(value) && !SYSTEM_FOLDER.test(value);
+
 const ROUTE_KIND = (value: string): string => (/\/api\/|\/v\d+\//.test(value) ? 'endpoint' : 'route');
 
 /** Behaviour a shipped script or page reveals: routes, addresses, storage keys, flags and event names. */
 export const BEHAVIOUR_RULES: Rule[] = [
-  { kind: ROUTE_KIND, re: /["'`](\/[A-Za-z0-9_\-.~:/{}*+%?=&]{1,120})["'`]/g, pick: (m) => (String(m[1]).includes('//') ? undefined : m[1]), max: 400 },
+  { kind: ROUTE_KIND, re: /["'`](\/[A-Za-z0-9_\-.~:/{}*+%?=&]{1,120})["'`]/g, pick: (m) => (looksLikeRoute(String(m[1])) ? m[1] : undefined), max: 400 },
   { kind: 'address', re: /["'`]((?:https?|wss?):\/\/[^"'`\s]{3,200})["'`]/g, pick: (m) => m[1], max: 200 },
   { kind: 'storage', re: /\b(localStorage|sessionStorage)\.(?:getItem|setItem|removeItem)\(\s*["'`]([^"'`]{1,80})["'`]/g, pick: (m) => `${m[1]}:${m[2]}`, max: 200 },
   { kind: 'flag', re: /\b(?:isEnabled|isFeatureEnabled|featureEnabled|hasFeature|getFlag|useFlag|feature|flag|experiment)\(\s*["'`]([\w.:-]{2,80})["'`]/g, pick: (m) => m[1], max: 200 },
