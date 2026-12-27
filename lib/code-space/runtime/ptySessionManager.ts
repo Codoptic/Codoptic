@@ -16,10 +16,29 @@ export interface PtySession {
   exitedAt?: number;
   /** Set for sessions an agent run opened, so they can be closed when that run ends. */
   ownerRunId?: string;
+  /** Set for a terminal a paired phone opened. Only that phone may see or use it. */
+  phoneId?: string;
+  /** Characters the buffer holds are [outputBase, outputEnd) counted from the start, so a reconnecting client can ask for what it missed. */
+  outputBase: number;
+  outputEnd: number;
+  lastInputAt: number;
+  lastOutputAt: number;
+  /** The last input number a phone sent. A repeat is not written again. */
+  phoneInputSeq: number;
+  listeners: Set<(event: PtyOutputEvent) => void>;
 }
+
+export type PtyOutputEvent = { kind: 'data'; chunk: string; end: number } | { kind: 'exit'; code: number; end: number };
 
 const MAX_SESSIONS = 16;
 const IDLE_TTL_MS = 30 * 60 * 1000;
+/** A phone's terminal closes after this long with no input and no output. */
+export const PHONE_IDLE_MS = 10 * 60 * 1000;
+/** A phone's terminal stays this long after its shell exits, so the phone can show the exit code. */
+const PHONE_EXIT_KEEP_MS = 60 * 1000;
+/** The buffer is cut back to the smaller size only when it passes the larger one, so the join is not repeated on every write. */
+const BUFFER_MAX = 512_000;
+const BUFFER_KEEP = 384_000;
 
 const globalStore = globalThis as typeof globalThis & {
   __codopticPtySessions?: Map<string, PtySession>;
@@ -35,15 +54,25 @@ function sessionMap(): Map<string, PtySession> {
 
 function ensureSweepTimer() {
   if (globalStore.__codopticPtySweepTimer) return;
-  globalStore.__codopticPtySweepTimer = setInterval(() => {
-    const now = Date.now();
-    for (const [id, session] of sessionMap()) {
-      if (now - session.lastActiveAt > IDLE_TTL_MS) {
-        disposePtySession(id);
-      }
-    }
-  }, 60_000);
+  globalStore.__codopticPtySweepTimer = setInterval(() => sweepPtySessions(), 60_000);
   globalStore.__codopticPtySweepTimer.unref?.();
+}
+
+/** Closes idle sessions. A phone's terminal is idle when neither its input nor its output has moved for PHONE_IDLE_MS. */
+export function sweepPtySessions(now = Date.now()): void {
+  for (const [id, session] of [...sessionMap()]) {
+    if (session.phoneId) {
+      if (now - Math.max(session.createdAt, session.lastInputAt, session.lastOutputAt) > PHONE_IDLE_MS) disposePtySession(id);
+    } else if (now - session.lastActiveAt > IDLE_TTL_MS) {
+      disposePtySession(id);
+    }
+  }
+}
+
+function bufferText(session: PtySession): string {
+  const joined = session.outputBuffer.join('');
+  session.outputBuffer = [joined];
+  return joined;
 }
 
 export function resolveInteractiveShell(): string {
@@ -55,11 +84,12 @@ export function resolveInteractiveShell(): string {
   return os.platform() === 'darwin' ? '/bin/zsh' : '/bin/bash';
 }
 
-export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRunId?: string): PtySession {
+export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRunId?: string, phoneId?: string): PtySession {
   ensureSweepTimer();
   const map = sessionMap();
   if (map.size >= MAX_SESSIONS) {
-    const oldest = [...map.values()].sort((a, b) => a.lastActiveAt - b.lastActiveAt)[0];
+    // A phone's terminal is kept while a laptop or agent shell can go instead.
+    const oldest = [...map.values()].sort((a, b) => Number(!!a.phoneId) - Number(!!b.phoneId) || a.lastActiveAt - b.lastActiveAt)[0];
     if (oldest) disposePtySession(oldest.id);
   }
 
@@ -82,26 +112,41 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
     env: scrubbedChildEnv(process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor', ...(ownerRunId && ensureRunTempDir(ownerRunId) ? { TMPDIR: ensureRunTempDir(ownerRunId)! } : {}) }) as Record<string, string>,
   });
 
+  const now = Date.now();
   const session: PtySession = {
     id,
     rootPath,
     pty: ptyProcess,
-    createdAt: Date.now(),
-    lastActiveAt: Date.now(),
+    createdAt: now,
+    lastActiveAt: now,
     outputBuffer: [],
     ownerRunId,
+    phoneId,
+    outputBase: 0,
+    outputEnd: 0,
+    lastInputAt: now,
+    lastOutputAt: now,
+    phoneInputSeq: 0,
+    listeners: new Set(),
   };
   ptyProcess.onData((chunk) => {
     session.outputBuffer.push(chunk);
-    if (session.outputBuffer.join('').length > 512_000) {
-      session.outputBuffer = [session.outputBuffer.join('').slice(-512_000)];
+    session.outputEnd += chunk.length;
+    if (session.outputEnd - session.outputBase > BUFFER_MAX) {
+      const kept = bufferText(session).slice(-BUFFER_KEEP);
+      session.outputBuffer = [kept];
+      session.outputBase = session.outputEnd - kept.length;
     }
     session.lastActiveAt = Date.now();
+    session.lastOutputAt = session.lastActiveAt;
+    for (const listener of session.listeners) listener({ kind: 'data', chunk, end: session.outputEnd });
   });
   ptyProcess.onExit((event) => {
     session.exitCode = event.exitCode;
     session.exitedAt = Date.now();
     session.lastActiveAt = Date.now();
+    for (const listener of session.listeners) listener({ kind: 'exit', code: event.exitCode, end: session.outputEnd });
+    if (phoneId) setTimeout(() => disposePtySession(id), PHONE_EXIT_KEEP_MS).unref?.();
   });
   map.set(id, session);
   return session;
@@ -128,6 +173,7 @@ export function resizePtySession(sessionId: string, cols: number, rows: number):
 export function writePtySession(sessionId: string, data: string): boolean {
   const session = getPtySession(sessionId);
   if (!session) return false;
+  session.lastInputAt = Date.now();
   session.pty.write(data);
   return true;
 }
@@ -135,9 +181,47 @@ export function writePtySession(sessionId: string, data: string): boolean {
 export function readPtySession(sessionId: string, maxChars = 12_000, clear = false): { output: string; exitCode?: number; exited: boolean } | null {
   const session = getPtySession(sessionId);
   if (!session) return null;
-  const output = session.outputBuffer.join('').slice(-Math.max(1, maxChars));
-  if (clear) session.outputBuffer = [];
+  const output = bufferText(session).slice(-Math.max(1, maxChars));
+  if (clear) {
+    session.outputBuffer = [];
+    session.outputBase = session.outputEnd;
+  }
   return { output, exitCode: session.exitCode, exited: session.exitedAt !== undefined };
+}
+
+export function listPtySessions(): PtySession[] {
+  return [...sessionMap().values()];
+}
+
+/**
+ * What a client that has seen output up to `after` still needs, and a listener for what comes next. Both happen in the same
+ * synchronous step, so nothing is missed or sent twice. `reset` means the client's place is gone and `text` is all that is kept.
+ */
+export function attachPtyOutput(
+  sessionId: string,
+  after: number | null,
+  listener: (event: PtyOutputEvent) => void,
+): { reset: boolean; start: number; text: string; end: number; exitCode?: number; exited: boolean; detach: () => void } | null {
+  const session = sessionMap().get(sessionId);
+  if (!session) return null;
+  session.lastActiveAt = Date.now();
+  const all = bufferText(session);
+  const inside = after !== null && after >= session.outputBase && after <= session.outputEnd;
+  const reset = after !== null && !inside;
+  const start = inside ? after : session.outputBase;
+  const text = inside ? all.slice(after - session.outputBase) : all;
+  session.listeners.add(listener);
+  return {
+    reset,
+    start,
+    text,
+    end: session.outputEnd,
+    exitCode: session.exitCode,
+    exited: session.exitedAt !== undefined,
+    detach: () => {
+      session.listeners.delete(listener);
+    },
+  };
 }
 
 export async function waitForPtySession(
