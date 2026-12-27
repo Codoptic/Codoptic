@@ -104,12 +104,27 @@ describe('a pipe whose earlier stage fails', () => {
   });
 
   it('knows an answer from a failure', () => {
-    expect(hiddenFailure('grep -r nothing src | head', [1, 0])).toBeNull();
-    expect(hiddenFailure('cd x && diff a b | cat', [1, 0])).toBeNull();
-    expect(hiddenFailure('grep x missing.txt | head', [2, 0])).toEqual({ stage: 1, code: 2 });
-    expect(hiddenFailure('yes | head -1', [141, 0])).toBeNull();
-    expect(hiddenFailure('npm run build 2>&1 | tail -20', [1, 0])).toEqual({ stage: 1, code: 1 });
-    expect(hiddenFailure('false | true', [1, 0])).toEqual({ stage: 1, code: 1 });
+    expect(hiddenFailure('grep -r nothing src | head', [[1, 0]])).toBeNull();
+    expect(hiddenFailure('cd x && diff a b | cat', [[1, 0]])).toBeNull();
+    expect(hiddenFailure('grep x missing.txt | head', [[2, 0]])).toMatchObject({ stage: 1, code: 2 });
+    expect(hiddenFailure('yes | head -1', [[141, 0]])).toBeNull();
+    expect(hiddenFailure('npm run build 2>&1 | tail -20', [[1, 0]])).toMatchObject({ stage: 1, code: 1 });
+    expect(hiddenFailure('false | true', [[1, 0]])).toMatchObject({ stage: 1, code: 1 });
+  });
+
+  it('finds a failure in an earlier pipe of the line, and keeps every pipe\'s codes', async () => {
+    const failed = await new ToolExecutor().execute(run('sh -c "exit 3" | tail -1 && echo fine | cat'), makeContext());
+    expect(failed.content).toMatch(/^FAILED: stage 1 of the pipe exited 3/);
+    expect(failed.isError).toBe(true);
+    const passed = await new ToolExecutor().execute(run('echo one | cat && echo two | cat'), makeContext());
+    expect(passed.content).toMatch(/^Exit code 0 ·/);
+    expect(passed.content).toContain('one\ntwo');
+    expect(passed.pipes).toEqual([[0, 0], [0, 0]]);
+  });
+
+  it('keeps the exit code of a line with several pipes', async () => {
+    const result = await new ToolExecutor().execute(run('echo one | cat && sh -c "exit 4"'), makeContext());
+    expect(result.exitCode).toBe(4);
   });
 
   it('says nothing more for a pipe whose stages all passed, and keeps the shell where a cd left it', async () => {

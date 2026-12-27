@@ -9,6 +9,8 @@ import { analyzeShellCommand } from './shell/parse';
 export interface Step {
   /** The command itself: folder, assignments and arguments, without output redirection. */
   key: string;
+  /** The same without the variables set in front of it, when there are any (`NODE_OPTIONS=... npm test`). */
+  bare?: string;
   /** How a person would write it. */
   label: string;
   /**
@@ -48,7 +50,7 @@ export function printedCodes(line: string, output: string): Record<number, numbe
   return out;
 }
 
-export function commandSteps(line: string, root?: string | null, printed: Record<number, number> = {}, stages: number[] = []): Step[] {
+export function commandSteps(line: string, root?: string | null, printed: Record<number, number> = {}, stages: number[] = [], pipes: number[][] = []): Step[] {
   const plain = line.trim();
   const whole = (): Step[] => [{ key: plain.replace(/\s+/g, ' '), label: plain.replace(/\s+/g, ' '), exit: 'known' }];
   if (!plain || plain.length > MAX_LINE) return whole();
@@ -66,6 +68,17 @@ export function commandSteps(line: string, root?: string | null, printed: Record
   const staged = stages.length > 1 && stages.length === parsed.commands.length - pipeFrom && !unsure.has(part)
     // After a failed `a | b &&` the last pipe never ran, and the codes are those of the one before it.
     && (stages.at(-1) === 0 || !parsed.operators.slice(0, pipeFrom).includes('&&'));
+  // Every pipe's codes, when each pipe of the line ran: then none of them is hidden by the one after it.
+  const starts = parsed.commands.flatMap((_, index) => (['|', '|&'].includes(parsed.operators[index] ?? '') && !(index && ['|', '|&'].includes(parsed.operators[index - 1]!)) ? [index] : []));
+  const lengths = starts.map((start) => {
+    let end = start;
+    while (['|', '|&'].includes(parsed.operators[end] ?? '')) end += 1;
+    return end - start + 1;
+  });
+  const codes = new Map<number, number>();
+  if (!parsed.operators.includes('||') && pipes.length === starts.length && lengths.every((length, at) => length === pipes[at]!.length)) {
+    starts.forEach((start, at) => pipes[at]!.forEach((code, stage) => codes.set(start + stage, code)));
+  }
   const base = root ?? '/';
   let cwd = base;
   const steps: Step[] = [];
@@ -80,9 +93,11 @@ export function commandSteps(line: string, root?: string | null, printed: Record
     const words = [...command.assignments, ...argv];
     const folder = path.relative(base, cwd);
     // Cut short by a reader that had enough (`| head`): it says nothing about the command itself.
-    const own = staged && index >= pipeFrom && stages[index - pipeFrom] !== SIGPIPE_STATUS ? stages[index - pipeFrom] : undefined;
+    const kept = codes.get(index) ?? (staged && index >= pipeFrom ? stages[index - pipeFrom] : undefined);
+    const own = kept === SIGPIPE_STATUS ? undefined : kept;
     steps.push({
       key: JSON.stringify([folder, ...words]),
+      ...(command.assignments.length ? { bare: JSON.stringify([folder, ...argv]) } : {}),
       label: `${folder ? `cd ${folder} && ` : ''}${[...command.assignments, ...argv.map(quoted)].join(' ')}`,
       exit: own !== undefined ? 'known' : piped || unsure.has(parts[index]!) || (parts[index] !== part && printed[parts[index]!] === undefined) ? 'hidden' : 'known',
       ...(own !== undefined ? { code: own } : parts[index] !== part && printed[parts[index]!] !== undefined ? { code: printed[parts[index]!] } : {}),
@@ -101,35 +116,45 @@ export interface RanLine {
   printed?: Record<number, number>;
   /** What each command of the line's last pipe exited with (`npm test | tail -5` runs both, and the shell reports only the last). */
   stages?: number[];
+  /** The same for every pipe of the line, when it had several. */
+  pipes?: number[][];
   /** The output says the run found no tests: exit 0 then proves nothing. */
   noTests?: boolean;
 }
 
-export type StepResult = { state: 'never' } | { state: 'passed' | 'failed' | 'hidden' | 'no_tests'; seq: number; exitCode: number | null; line: string };
+export type StepResult = { state: 'never' } | { state: 'passed' | 'failed' | 'hidden' | 'no_tests'; seq: number; exitCode: number | null; line: string; /** How it ran, when that was with variables the citation leaves out. */ ranAs?: string };
 
 /** What the latest run of every command in `cited` shows, over all the lines that ran. The worst of them counts. */
 export function commandResult(cited: string, ran: readonly RanLine[], root?: string | null): StepResult {
-  const results = commandSteps(cited, root).map((wanted): StepResult => {
+  const latest = (matches: (step: Step) => boolean): StepResult => {
     for (let index = ran.length - 1; index >= 0; index -= 1) {
       const run = ran[index]!;
-      const step = commandSteps(run.line, root, run.printed, run.stages).filter((candidate) => candidate.key === wanted.key).at(-1);
+      const step = commandSteps(run.line, root, run.printed, run.stages, run.pipes).filter(matches).at(-1);
       if (!step) continue;
       const exitCode = step.code ?? run.exitCode;
       const state = step.exit === 'hidden' ? 'hidden' : exitCode !== 0 ? 'failed' : run.noTests ? 'no_tests' : 'passed';
-      return { state, seq: run.seq, exitCode, line: run.line };
+      return { state, seq: run.seq, exitCode, line: run.line, ...(step.bare ? { ranAs: step.label } : {}) };
     }
     return { state: 'never' };
+  };
+  const results = commandSteps(cited, root).map((wanted) => {
+    const exact = latest((step) => step.key === wanted.key);
+    // Only when it never ran as cited: a run with a variable set must not stand in for one without it that failed. Seen in a
+    // rebuild of 27 December 2026: every requirement ended "not checked" after 18 refused marks, with all checks passing.
+    return exact.state === 'never' && !wanted.bare ? latest((step) => step.bare === wanted.key) : exact;
   });
   const worst = (state: StepResult['state']) => results.find((result) => result.state === state);
   const bad = worst('never') ?? worst('failed') ?? worst('hidden') ?? worst('no_tests');
   if (bad) return bad;
   // All passed: as old as the oldest of them.
-  return results.reduce((oldest, result) => ('seq' in result && 'seq' in oldest && result.seq < oldest.seq ? result : oldest));
+  const oldest = results.reduce((oldest, result) => ('seq' in result && 'seq' in oldest && result.seq < oldest.seq ? result : oldest));
+  // Several commands were cited: how one of them ran does not describe them all.
+  return results.length > 1 && 'ranAs' in oldest ? { ...oldest, ranAs: undefined } : oldest;
 }
 
 /** The commands proven to have exited 0 after `cutoff`, newest first, for a refusal to name what could be cited instead. */
 export function provenCommands(ran: readonly RanLine[], cutoff: number, root?: string | null, max = 5): string[] {
-  const labels = [...ran].reverse().filter((run) => run.seq > cutoff && !run.noTests).flatMap((run) => commandSteps(run.line, root, run.printed, run.stages).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));
+  const labels = [...ran].reverse().filter((run) => run.seq > cutoff && !run.noTests).flatMap((run) => commandSteps(run.line, root, run.printed, run.stages, run.pipes).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));
   return [...new Set(labels)].filter((label) => !/^(?:echo|true|ls|cat|pwd|sleep)\b/.test(label)).slice(0, max);
 }
 

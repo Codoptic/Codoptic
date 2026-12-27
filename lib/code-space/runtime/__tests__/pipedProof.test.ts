@@ -23,3 +23,36 @@ describe('a command that ran inside a pipe', () => {
     expect(state('npm run build | grep ok && npm test | tail -3', 1, [0, 1], 'npm test')).not.toBe('passed');
   });
 });
+
+describe('a line with several pipes', () => {
+  const line = 'pnpm run typecheck | tail -3 && pnpm run lint | tail -5';
+  const seen = (pipes: number[][], cited: string, text = line) => commandResult(cited, [{ line: text, exitCode: 0, seq: 1, stages: pipes.at(-1), pipes }], '/p').state;
+
+  it('proves each command by its own code', () => {
+    expect(seen([[0, 0], [0, 0]], 'pnpm run typecheck')).toBe('passed');
+    expect(seen([[0, 0], [0, 0]], 'pnpm run typecheck && pnpm run lint')).toBe('passed');
+    expect(seen([[2, 0], [0, 0]], 'pnpm run typecheck')).toBe('failed');
+  });
+
+  it('leaves a command open when a pipe did not run or its reader stopped it', () => {
+    expect(seen([[0, 0]], 'pnpm run typecheck')).toBe('hidden');
+    expect(seen([[141, 0], [0, 0]], 'pnpm run typecheck')).toBe('hidden');
+  });
+});
+
+describe('a command that ran with variables in front of it', () => {
+  const ran = (line: string, exitCode: number, seq = 1) => ({ line, exitCode, seq });
+
+  it('is found when cited without them, and says how it ran', () => {
+    expect(commandResult('npm test', [ran('NODE_OPTIONS=--max-old-space-size=6144 npm test', 0)], '/p')).toMatchObject({ state: 'passed', ranAs: 'NODE_OPTIONS=--max-old-space-size=6144 npm test' });
+    expect(commandResult('npm test', [ran('CI=1 npm test', 1)], '/p').state).toBe('failed');
+  });
+
+  it('does not stand in for a run without them that failed', () => {
+    expect(commandResult('npm test', [ran('npm test', 1), ran('SKIP_SLOW=1 npm test', 0, 2)], '/p').state).toBe('failed');
+  });
+
+  it('does not match a citation that names other variables', () => {
+    expect(commandResult('CI=2 npm test', [ran('CI=1 npm test', 0)], '/p').state).toBe('never');
+  });
+});

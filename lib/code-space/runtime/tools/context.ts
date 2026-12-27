@@ -39,6 +39,8 @@ export interface ToolExecutionResult {
   exitCode?: number | null;
   /** What each command of the line's last pipe exited with, when it had one. */
   stages?: number[];
+  /** The same for every pipe of a line with several, in the order they ran. */
+  pipes?: number[][];
   artifactId?: string;
   parked?: boolean;
   /** Pictures for a model that takes images (read_file on a screenshot). */

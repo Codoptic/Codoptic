@@ -47,6 +47,7 @@ export interface CommandRun {
   printed?: Record<number, number>;
   /** What each command of its last pipe exited with. */
   stages?: number[];
+  pipes?: number[][];
   exitCode: number | null;
   seq: number;
   /** The output said no tests ran: a pass that proves nothing. */
@@ -193,7 +194,7 @@ export class WorkTracker {
       const known = normalizeCommand(command, this.root);
       const printed = name === 'run_command' ? printedCodes(line, result.content) : {};
       const noTests = name === 'run_command' && ranNoTests(result.content);
-      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), ...(name === 'run_command' && result.stages ? { stages: result.stages } : {}), exitCode, seq: s.seq, ...(noTests ? { noTests } : {}) }].slice(-COMMANDS_KEPT);
+      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), ...(name === 'run_command' && result.stages ? { stages: result.stages } : {}), ...(name === 'run_command' && result.pipes ? { pipes: result.pipes } : {}), exitCode, seq: s.seq, ...(noTests ? { noTests } : {}) }].slice(-COMMANDS_KEPT);
       changed = true;
     }
     if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
@@ -328,7 +329,7 @@ export class WorkTracker {
     if (typeof citation.command === 'string') {
       const command = normalizeCommand(citation.command, this.root);
       const latest = commandResult(citation.command, this.ran(), this.root);
-      if (latest.state === 'passed' && latest.seq > cutoff) return { evidence: { kind: 'command', command, seq: latest.seq } };
+      if (latest.state === 'passed' && latest.seq > cutoff) return { evidence: { kind: 'command', command: latest.ranAs ?? command, seq: latest.seq } };
       const proven = provenCommands(this.ran(), cutoff, this.root);
       const instead = proven.length ? ` Shown to exit 0 since then: ${proven.map((item) => `\`${item}\``).join(', ')}.` : ' No command has been shown to exit 0 since the last edit.';
       if (latest.state === 'never') return { refused: `No run of \`${command}\` is recorded in this run.${instead}${this.citable()}` };
@@ -442,7 +443,7 @@ export class WorkTracker {
   }
 
   private ran(): RanLine[] {
-    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed, stages: run.stages, noTests: run.noTests }));
+    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed, stages: run.stages, pipes: run.pipes, noTests: run.noTests }));
   }
 
   private declared(): boolean {

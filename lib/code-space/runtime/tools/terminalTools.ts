@@ -456,10 +456,16 @@ export async function runCommand(
   const marker = `__CODOPTIC_CWD_${randomBytes(12).toString('hex')}__:`;
   // Under bash the trailer also carries every stage's exit code: `npm test | head -60` exits 0 when the tests fail, and
   // the model then read 'Exit code 0' as a pass (re-bench sys3b ran each test pass twice, through head and then tail).
-  const statusLine = command.command.endsWith('bash')
+  const bash = command.command.endsWith('bash');
+  // PIPESTATUS is gone once the next command starts, so in `tsc | tail && npm test | tail` a failed tsc went unseen and could not
+  // be cited either. There a trap keeps every pipe's codes. Not where the line reads PIPESTATUS itself, traps, or loops.
+  const everyPipe = bash && line.includes('|') && /&&|;|\n/.test(line) && !/PIPESTATUS|\b(?:trap|for|while|until)\b/.test(line);
+  const statusLine = everyPipe
+    ? `__codoptic_status=$?; trap - DEBUG; printf '\\n${marker}%s\\t%s\\n' "$__codoptic_pipes" "$(pwd -P)"`
+    : bash
     ? `__codoptic_pipe=("\${PIPESTATUS[@]}"); __codoptic_status=\${__codoptic_pipe[\${#__codoptic_pipe[@]}-1]}; printf '\\n${marker}%s\\t%s\\n' "\${__codoptic_pipe[*]}" "$(pwd -P)"`
     : `__codoptic_status=$?; printf '\\n${marker}%s\\n' "$(pwd -P)"`;
-  const tracked: TerminalCommand = { ...command, args: ['-c', `${line}\n${statusLine}; exit $__codoptic_status`] };
+  const tracked: TerminalCommand = { ...command, args: ['-c', `${everyPipe ? `__codoptic_pipes=; trap '__codoptic_pipes="$__codoptic_pipes;\${PIPESTATUS[*]}"' DEBUG; ` : ''}${line}\n${statusLine}; exit $__codoptic_status`] };
   // The output reaches the screen while the command runs; the saved result below is still the whole output.
   const live = new LiveOutput({
     marker,
@@ -525,7 +531,7 @@ export async function runCommand(
   const leftBehind = ran.timedOut || ctx.signal?.aborted ? [] : await endLeftBehind(shellPid);
   const leftNote = leftBehind.length ? `\n[still running when the command ended, so stopped now: ${leftBehind.slice(0, 3).join('; ')}. Start a server with background: true and stop it with job_kill]` : '';
   const { changed: shellChanged, restored: shellRestored } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [] };
-  const { output: cleaned, cwd: endCwd, stages } = takeCwdMarker(ran.output, marker);
+  const { output: cleaned, cwd: endCwd, stages, pipes } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';
   if (endCwd) {
@@ -555,14 +561,14 @@ export async function runCommand(
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact, `${result.command}: ${result.status}`);
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
-  const hidden = result.status === 'passed' && stages ? hiddenFailure(line, stages) : null;
+  const hidden = result.status === 'passed' && stages ? hiddenFailure(line, pipes ?? [stages]) : null;
   const exit =
     result.status === 'skipped'
       ? 'Not run'
       : result.timedOut
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
         : hidden
-          ? `FAILED: stage ${hidden.stage} of the pipe exited ${hidden.code}. The pipe itself ended with 0, which hides it (all stages: ${stages!.join(', ')})`
+          ? `FAILED: stage ${hidden.stage} of the pipe exited ${hidden.code}. The pipe itself ended with 0, which hides it (all stages: ${hidden.stages.join(', ')})`
         : `Exit code ${result.exitCode ?? 'unknown'}${stages && stages.length > 1 && stages.slice(0, -1).some((code) => code !== 0 && code !== SIGPIPE_STATUS) ? ` (the pipe's stages exited ${stages.join(', ')}: an earlier command failed, and the pipe hid it)` : ''}`;
   const denied = sandboxEnabled() && !escalate && sandboxDeniedOutput(result.status, result.output);
   const sandboxNote = denied
@@ -581,6 +587,7 @@ export async function runCommand(
     command: result.command,
     exitCode: result.timedOut || result.status === 'skipped' ? null : (hidden?.code ?? result.exitCode ?? null),
     ...(stages && stages.length > 1 && result.status !== 'skipped' && !result.timedOut ? { stages } : {}),
+    ...(pipes && result.status !== 'skipped' && !result.timedOut ? { pipes } : {}),
     artifactId: artifact.artifactId,
   };
 }
@@ -602,11 +609,28 @@ const ANSWERS_WITH_ONE = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'diff', 
  * A stage before the last that failed while the pipe ended with 0: `npm run build | tail` after a failed build. As text beside
  * "Exit code 0" it was read as a pass, and cost a run eight turns (26 Dec 2026).
  */
-export function hiddenFailure(line: string, stages: number[]): { stage: number; code: number } | null {
-  // The codes belong to the last pipeline of the line; when its stages cannot be told apart, nothing is excused.
-  const parts = line.split(/\|\|?|&&|;|\n/).slice(-stages.length).map((part) => part.trim().split(/\s+/)[0] ?? '');
-  const index = stages.slice(0, -1).findIndex((code, at) => code !== 0 && code !== SIGPIPE_STATUS && !(code === 1 && ANSWERS_WITH_ONE.has(parts[at] ?? '')));
-  return index < 0 ? null : { stage: index + 1, code: stages[index]! };
+export function hiddenFailure(line: string, pipes: number[][]): { stage: number; code: number; stages: number[] } | null {
+  // The codes are those of the line's last pipes; when their commands cannot be told apart, nothing is excused.
+  const named = pipesOf(line).slice(-pipes.length);
+  for (const [at, stages] of pipes.entries()) {
+    const names = named.length === pipes.length && named[at]!.length === stages.length ? named[at]! : [];
+    const index = stages.slice(0, -1).findIndex((code, stage) => code !== 0 && code !== SIGPIPE_STATUS && !(code === 1 && ANSWERS_WITH_ONE.has(names[stage] ?? '')));
+    if (index >= 0) return { stage: index + 1, code: stages[index]!, stages };
+  }
+  return null;
+}
+
+/** The program names in each pipe of a line, in order. Read by the shell parser, since a `|` can stand in quotes. */
+function pipesOf(line: string): string[][] {
+  const parsed = analyzeShellCommand(line.trim().replace(/;\s*$/, ''));
+  if (!parsed.ok || parsed.operators.length !== parsed.commands.length - 1) return [];
+  const out: string[][] = [];
+  parsed.commands.forEach((command, index) => {
+    const name = command.argv[0] ?? '';
+    if (index && ['|', '|&'].includes(parsed.operators[index - 1]!)) out.at(-1)!.push(name);
+    else out.push([name]);
+  });
+  return out.filter((pipe) => pipe.length > 1);
 }
 
 /** Records a background job's end: its result, a note for the next turn, and its control released. */
@@ -634,17 +658,21 @@ function formatChanged(files: string[]): string {
  * Remove the trailer's line from the output and return the directory it reported, and, under bash, the exit code of each
  * stage of the line's last pipeline.
  */
-export function takeCwdMarker(output: string, marker: string): { output: string; cwd?: string; stages?: number[] } {
+export function takeCwdMarker(output: string, marker: string): { output: string; cwd?: string; stages?: number[]; pipes?: number[][] } {
   const at = output.lastIndexOf(marker);
   if (at < 0) return { output };
   const end = output.indexOf('\n', at);
   const body = output.slice(at + marker.length, end < 0 ? undefined : end);
   const tab = body.indexOf('\t');
   const cwd = (tab < 0 ? body : body.slice(tab + 1)).trim();
-  const stages = tab < 0 ? undefined : body.slice(0, tab).trim().split(/\s+/).filter(Boolean).map(Number).filter(Number.isFinite);
+  const codes = (text: string) => text.trim().split(/\s+/).filter(Boolean).map(Number).filter(Number.isFinite);
+  // With every pipe kept, one entry per command that started; the last belongs to the trailer.
+  const entries = tab >= 0 && body.slice(0, tab).includes(';') ? body.slice(0, tab).split(';').slice(0, -1).map(codes) : undefined;
+  const stages = tab < 0 ? undefined : entries ? entries.at(-1) : codes(body.slice(0, tab));
+  const pipes = entries?.filter((entry) => entry.length > 1);
   const before = output.slice(0, at).replace(/\n$/, '');
   const after = end < 0 ? '' : output.slice(end + 1);
-  return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined, ...(stages?.length ? { stages } : {}) };
+  return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined, ...(stages?.length ? { stages } : {}), ...(pipes?.length ? { pipes } : {}) };
 }
 
 /** Inside the project by where the path really leads, so a link to a folder outside it does not count (QA2-06). */

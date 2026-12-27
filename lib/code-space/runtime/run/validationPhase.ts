@@ -407,6 +407,7 @@ export async function runValidationPhase(
     validationRuns = repair.results;
   }
 
+  // Not beside the reviewers: it writes its probes into the project and puts the original files back for a moment to compare.
   // Last, on the code as it will be left: does it do what was asked? Its author's tests cannot say, and neither can a review of the diff.
   let independent = documentationOnly ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal });
   for (let round = 0; round < RUN_ROUNDS && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {

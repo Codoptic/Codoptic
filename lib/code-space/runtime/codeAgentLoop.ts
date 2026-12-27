@@ -2263,9 +2263,10 @@ const HELPER_TURN_OUTPUT = 6_000;
 /**
  * A reply this long that has not started a tool call is stopped and answered with "act on it". Of 7,286 replies in the kept
  * traces that went on to call a tool, 96 (1.3%) were longer. At 12,000 one run still spent half its model time talking up to
- * the limit, 45 s a time, and acted within seconds of each stop.
+ * the limit, 45 s a time, and acted within seconds of each stop. Halving it again, or asking every reply to act, was no faster on
+ * a 30-minute rebuild (27 December 2026): the time moved to more replies.
  */
-const LONG_TALK_CHARS = Number(process.env.CODE_SPACE_TALK_CHARS) || 6_000;
+const LONG_TALK_CHARS = 6_000;
 /** After this many in a row the model may finish its reply, so a run cannot be held here. */
 const MAX_LONG_TALKS = 2;
 /** Replies in a row that call no tool while a check is failing, before the run is ended as any other would be. */
