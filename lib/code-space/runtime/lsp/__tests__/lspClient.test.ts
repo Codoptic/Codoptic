@@ -80,6 +80,18 @@ describe('the client', () => {
     expect(result.items.map((item) => item.severity).sort()).toEqual(['error', 'warning']);
   });
 
+  // Every clean JavaScript edit waited 8 s for this server to say something, and after three the check was switched off.
+  it('asks a server that says nothing about a file that stays clean', async () => {
+    const client = await start({ FAKE_MODE: 'quiet' });
+    const at = Date.now();
+    expect(await client.syncAndDiagnose(FILE, 'fine', 'plaintext', { waitMs: 2000 })).toEqual({ settled: true, items: [] });
+    expect(await client.syncAndDiagnose(FILE, 'still fine', 'plaintext', { waitMs: 2000 })).toEqual({ settled: true, items: [] });
+    expect((await client.syncAndDiagnose(FILE, 'ok\nthis is BAD', 'plaintext', { waitMs: 2000 })).items).toEqual([
+      { line: 2, column: 9, severity: 'error', message: 'BAD is not allowed', code: '1', source: 'typescript' },
+    ]);
+    expect(Date.now() - at).toBeLessThan(1500);
+  });
+
   it('says it did not settle when the server is too slow, rather than claiming a clean file', async () => {
     const client = await start({ FAKE_DELAY_MS: '1500' });
     const result = await client.syncAndDiagnose(FILE, 'BAD', 'plaintext', { waitMs: 150 });

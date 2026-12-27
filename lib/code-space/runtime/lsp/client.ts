@@ -80,6 +80,15 @@ interface Range {
   start: Position;
   end: Position;
 }
+/** The command by which typescript-language-server passes a question on to TypeScript's own server. */
+const TSSERVER_COMMAND = 'typescript.tsserverRequest';
+interface TsserverDiagnostic {
+  start?: { line: number; offset: number };
+  text?: string;
+  code?: number;
+  category?: string;
+  source?: string;
+}
 interface DocState {
   version: number;
   published?: { items: LspDiagnostic[]; at: number };
@@ -148,6 +157,7 @@ function hoverText(contents: unknown): string {
 export class LspClient {
   private readonly reader = new MessageReader();
   private readonly pending = new Map<number, Pending>();
+  private answersTsserver = false;
   private readonly docs = new Map<string, DocState>();
   private nextId = 1;
   private exited = false;
@@ -222,6 +232,8 @@ export class LspClient {
         'the language server did not start (initialize timed out)',
       );
       client.serverCapabilities = (initialized as { capabilities?: Record<string, unknown> } | null)?.capabilities ?? null;
+      const commands = (client.serverCapabilities?.executeCommandProvider as { commands?: unknown[] } | undefined)?.commands;
+      client.answersTsserver = Array.isArray(commands) && commands.includes(TSSERVER_COMMAND);
       client.notify('initialized', {});
     } catch (error) {
       await client.close();
@@ -333,6 +345,12 @@ export class LspClient {
       this.notify('textDocument/didChange', { textDocument: { uri, version: doc.version }, contentChanges: [{ text }] });
     }
     const state = doc;
+    // A server that can be asked is asked: this one publishes nothing for a file that was clean and still is, so waiting for
+    // it cost every clean JavaScript edit 8 s, and after three of them the check was switched off as slow.
+    if (this.answersTsserver && options.waitMs > 1) {
+      const items = await this.askTsserver(file, options.waitMs);
+      if (items) return { settled: true, items };
+    }
     const deadline = sentAt + options.waitMs;
     for (;;) {
       const now = Date.now();
@@ -349,6 +367,28 @@ export class LspClient {
     }
     if (!state.published) return { settled: false, items: [] };
     return { settled: true, items: state.published.items };
+  }
+
+  /** Syntax and type errors of an open file, asked for by name. Null when the server does not answer in time. */
+  private async askTsserver(file: string, waitMs: number): Promise<LspDiagnostic[] | null> {
+    const ask = async (command: string) => {
+      const answer = (await this.request('workspace/executeCommand', { command: TSSERVER_COMMAND, arguments: [command, { file }] }, waitMs)) as { type?: string; success?: boolean; body?: TsserverDiagnostic[] } | null;
+      if (answer?.type !== 'response' || answer.success === false || !Array.isArray(answer.body)) throw new Error(`no answer to ${command}`);
+      return answer.body;
+    };
+    try {
+      const found = await Promise.all([ask('syntacticDiagnosticsSync'), ask('semanticDiagnosticsSync')]);
+      return found.flat().map((item) => ({
+        line: item.start?.line ?? 1,
+        column: item.start?.offset ?? 1,
+        severity: item.category === 'warning' ? 'warning' : item.category === 'suggestion' ? 'hint' : 'error',
+        message: String(item.text ?? '').trim(),
+        ...(item.code !== undefined ? { code: String(item.code) } : {}),
+        source: item.source ?? 'typescript',
+      }));
+    } catch {
+      return null;
+    }
   }
 
   /** Make sure the server has this text, without waiting for diagnostics. */
