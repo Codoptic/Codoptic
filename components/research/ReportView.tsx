@@ -9,7 +9,7 @@ import remarkGfm from 'remark-gfm';
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { useModelSettings } from '@/components/runs/StartForms';
-import { researchedOn } from '@/lib/research/text';
+import { exportMarkdown, researchedOn } from '@/lib/research/text';
 import { PlanEditor } from './PlanEditor';
 import type { Claim, ClaimStatus, Lane, LaneState, ReportStage, ReportStatus, ResearchRecord, ResearchSource } from '@/lib/research/types';
 
@@ -65,12 +65,6 @@ function sourceStatus(s: ResearchSource): string {
 function withoutSources(markdown: string): string {
   const at = markdown.lastIndexOf('\n## Sources\n');
   return at < 0 ? markdown : markdown.slice(0, at);
-}
-
-/** The Markdown with the day it was researched under the title, for copying and downloading. */
-export function exportMarkdown(record: Pick<ResearchRecord, 'markdown' | 'createdAt'>): string {
-  const dated = `Researched ${researchedOn(record.createdAt)}.`;
-  return /^# .+$/m.test(record.markdown) ? record.markdown.replace(/^(# .+)$/m, `$1\n\n${dated}`) : `${dated}\n\n${record.markdown}`;
 }
 
 /** "22 of 24 statements confirmed. 1 rewritten, 1 left out." Only what happened is named. */

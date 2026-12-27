@@ -50,9 +50,13 @@ const APP_GET = [
 const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
   /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
-  // Carry on a stopped report. The run reaches the web, so the Mac approves it as it does a start.
-  /^\/api\/phone\/research\/[^/]{1,200}\/resume$/,
+  // Carry on a stopped report, or ask a follow-up to a finished one. Either reaches the web, so the Mac approves it as it does a start.
+  /^\/api\/phone\/research\/[^/]{1,200}\/(resume|followup)$/,
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
+  // Tests a saved key with the Mac's check. It sends one short request and changes nothing.
+  /^\/api\/phone\/settings\/keys\/check$/,
+  // The Mac's health checks, run on request. They send one short request to each model provider and change nothing.
+  /^\/api\/phone\/health$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';

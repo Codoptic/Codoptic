@@ -26,13 +26,23 @@ export function KeysPage({ live, onSaid }: PageProps) {
   const { loaded, reload } = useReadPage<KeysView>('keys');
   const [editing, setEditing] = useState<{ id: string; label: string } | null>(null);
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [tested, setTested] = useState<Record<string, ActResult>>({});
+  /** Runs the Mac's own check for one key. Nothing is written, so no passkey is asked. */
+  const test = async (id: string) => {
+    setTesting(id);
+    setTested(({ [id]: _previous, ...rest }) => rest);
+    const result = await checkOnMac(id);
+    setTested((now) => ({ ...now, [id]: result }));
+    setTesting(null);
+  };
   return (
     <PageState loaded={loaded} reload={reload}>
       {(view) => (
         <div className="space-y-6">
           <p className="text-[13px] leading-5 text-ink-400">Keys are written here and never shown again. A key set in your Mac’s environment is used first.</p>
-          <KeyGroup title="Models" rows={view.model.map((row) => ({ id: row.id, state: row.state, saved: row.state === 'saved' ? 1 : 0 }))} live={live} onAdd={(id) => setEditing({ id, label: NAMES[id] ?? id })} onRemove={(id) => setRemoving({ id, label: NAMES[id] ?? id })} />
-          <KeyGroup title="Search" rows={view.search.map((row) => ({ id: row.id, state: row.state === 'added' ? 'saved' : row.state, saved: row.saved }))} live={live} onAdd={(id) => setEditing({ id, label: NAMES[id] ?? id })} onRemove={(id) => setRemoving({ id, label: NAMES[id] ?? id })} />
+          <KeyGroup title="Models" rows={view.model.map((row) => ({ id: row.id, state: row.state, saved: row.state === 'saved' ? 1 : 0 }))} live={live} onAdd={(id) => setEditing({ id, label: NAMES[id] ?? id })} onRemove={(id) => setRemoving({ id, label: NAMES[id] ?? id })} testing={testing} tested={tested} onTest={(id) => void test(id)} />
+          <KeyGroup title="Search" rows={view.search.map((row) => ({ id: row.id, state: row.state === 'added' ? 'saved' : row.state, saved: row.saved }))} live={live} onAdd={(id) => setEditing({ id, label: NAMES[id] ?? id })} onRemove={(id) => setRemoving({ id, label: NAMES[id] ?? id })} testing={testing} tested={tested} onTest={(id) => void test(id)} />
           {editing && <KeyDialog target={editing} onClose={() => setEditing(null)} onSaid={(result) => { setEditing(null); onSaid(result); }} />}
           {removing && <RemoveDialog target={removing} onClose={() => setRemoving(null)} onSaid={(result) => { setRemoving(null); onSaid(result); }} />}
         </div>
@@ -41,7 +51,24 @@ export function KeysPage({ live, onSaid }: PageProps) {
   );
 }
 
-function KeyGroup({ title, rows, live, onAdd, onRemove }: { title: string; rows: Array<{ id: string; state: 'env' | 'saved' | 'added' | 'none'; saved: number }>; live: boolean; onAdd: (id: string) => void; onRemove: (id: string) => void }) {
+/** Asks the Mac to test a key with its own check. A lost line says so; nothing is retried by itself. */
+async function checkOnMac(provider: string): Promise<ActResult> {
+  try {
+    const answer = await fetch('/api/phone/settings/keys/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider }) });
+    if (answer.status === 401) {
+      location.reload();
+      return { ok: false, code: 'locked', said: 'Unlock Codoptic to go on.' };
+    }
+    const value = (await answer.json().catch(() => null)) as ActResult | null;
+    return value && typeof value.ok === 'boolean' ? value : { ok: false, code: 'failed', said: 'Your Mac did not answer.' };
+  } catch {
+    return { ok: false, code: 'no_line', said: 'No answer from your Mac. Check the connection and try again.' };
+  }
+}
+
+interface GroupProps { title: string; rows: Array<{ id: string; state: 'env' | 'saved' | 'added' | 'none'; saved: number }>; live: boolean; onAdd: (id: string) => void; onRemove: (id: string) => void; testing: string | null; tested: Record<string, ActResult>; onTest: (id: string) => void }
+
+function KeyGroup({ title, rows, live, onAdd, onRemove, testing, tested, onTest }: GroupProps) {
   return (
     <section aria-label={`${title} keys`} className="space-y-2">
       <h2 className="text-[15px] font-medium text-ink-100">{title}</h2>
@@ -55,9 +82,11 @@ function KeyGroup({ title, rows, live, onAdd, onRemove }: { title: string; rows:
                 <p className="text-[13px] text-ink-400">{stateWords(row.state)}</p>
               </div>
               <div className="flex gap-2">
+                {row.state !== 'none' && <Button className="min-h-11" disabled={!live || testing !== null} busy={testing === row.id} onClick={() => onTest(row.id)} aria-label={`Test the ${label} key`}>Test</Button>}
                 <Button className="min-h-11" disabled={!live} onClick={() => onAdd(row.id)} aria-label={`${row.state === 'none' ? 'Add' : 'Replace'} the ${label} key`}>{row.state === 'none' ? 'Add key' : 'Replace'}</Button>
                 {row.saved > 0 && <Button className="min-h-11" tone="stop" disabled={!live} onClick={() => onRemove(row.id)} aria-label={`Remove the saved ${label} key`}>Remove</Button>}
               </div>
+              {tested[row.id] && (tested[row.id]!.ok ? <p role="status" className="basis-full text-[13px] leading-5 text-ink-200">{tested[row.id]!.said}</p> : <Said text={tested[row.id]!.said} />)}
             </li>
           );
         })}

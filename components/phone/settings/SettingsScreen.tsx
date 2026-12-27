@@ -1,12 +1,13 @@
 'use client';
 
-import { BellRing, Blocks, CalendarClock, ChevronLeft, ChevronRight, Cpu, KeyRound } from 'lucide-react';
+import { BellRing, Blocks, CalendarClock, ChevronLeft, ChevronRight, Cpu, HeartPulse, KeyRound } from 'lucide-react';
 import type { ActResult } from '@/lib/remote/types';
 import type { Line } from '../connection';
 import { LineState } from '../parts';
 import type { SettingsPage } from '../place';
 import { useVisibleView, visibleStyle } from '../viewport';
 import { AlertsPage } from './AlertsPage';
+import { HealthPage } from './HealthPage';
 import { KeysPage } from './KeysPage';
 import { ModelsPage } from './ModelsPage';
 import { SchedulesPage } from './SchedulesPage';
@@ -20,6 +21,7 @@ const PAGES = [
   { id: 'alerts', label: 'Alerts', hint: 'Email and ntfy', icon: BellRing, page: AlertsPage },
   { id: 'schedules', label: 'Schedules', hint: 'Work that starts by itself', icon: CalendarClock, page: SchedulesPage },
   { id: 'tools', label: 'Skills and tools', hint: 'Skills, plugins and tool servers', icon: Blocks, page: ToolsPage },
+  { id: 'health', label: 'Health', hint: 'Checks, and what to do about each', icon: HeartPulse, page: HealthPage },
 ] as const;
 
 /** The list of settings pages, for More. */

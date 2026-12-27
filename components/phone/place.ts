@@ -1,12 +1,12 @@
 /** Where the phone page is: a tab, one session open, a project's files, git or terminal, or a page of settings. Kept in the address, so Back and a reload go where they went. */
 export type Tab = 'sessions' | 'new' | 'more';
 export type ProjectView = 'files' | 'git' | 'terminal';
-export type SettingsPage = 'models' | 'keys' | 'alerts' | 'schedules' | 'tools';
+export type SettingsPage = 'models' | 'keys' | 'alerts' | 'schedules' | 'tools' | 'health';
 export interface Place { tab: Tab; run: string | null; project?: { id: string; name: string; view: ProjectView }; settings?: SettingsPage }
 
 const TABS: readonly Tab[] = ['sessions', 'new', 'more'];
 const VIEWS: readonly ProjectView[] = ['files', 'git', 'terminal'];
-const PAGES: readonly SettingsPage[] = ['models', 'keys', 'alerts', 'schedules', 'tools'];
+const PAGES: readonly SettingsPage[] = ['models', 'keys', 'alerts', 'schedules', 'tools', 'health'];
 
 /** The place a query string names. Anything unknown is the list of sessions. */
 export function placeFrom(search: string): Place {

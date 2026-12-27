@@ -1,9 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Dialog } from '@/components/ui';
+import { Copy, MessageSquarePlus, Share2 } from 'lucide-react';
+import { Button, Dialog, field, IconButton } from '@/components/ui';
 import type { ReportItem, ReportOpen } from '@/lib/remote/reports';
-import { researchedOn } from '@/lib/research/text';
+import type { ActResult } from '@/lib/remote/types';
+import { exportMarkdown, researchedOn } from '@/lib/research/text';
+import { requestId } from './connection';
 import { ago, useNow, Words } from './parts';
 
 /** The research reports on this Mac, read only: the list, and one report in full. Nothing here starts or changes a report. */
@@ -15,7 +18,7 @@ export function ReportsSheet({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     fetch('/api/phone/research').then((response) => (response.ok ? response.json() : Promise.reject(new Error('list')))).then((value: { reports: ReportItem[] }) => setList(value.reports)).catch(() => setFailed(true));
   }, []);
-  if (open) return <ReportReader id={open} onBack={() => setOpen(null)} onClose={onClose} />;
+  if (open) return <ReportReader key={open} id={open} onBack={() => setOpen(null)} onClose={onClose} onOpen={setOpen} />;
   return (
     <Dialog title="Research reports" description="Read only. Start or change research in Codoptic on your Mac." onClose={onClose}>
       {failed && <p role="alert" className="text-sm text-danger">The reports could not be read. Check the line and try again.</p>}
@@ -34,7 +37,7 @@ export function ReportsSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ReportReader({ id, onBack, onClose }: { id: string; onBack: () => void; onClose: () => void }) {
+function ReportReader({ id, onBack, onClose, onOpen }: { id: string; onBack: () => void; onClose: () => void; onOpen: (id: string) => void }) {
   const [report, setReport] = useState<ReportOpen | null>(null);
   const [state, setState] = useState<'loading' | 'missing' | 'ready'>('loading');
   const [carrying, setCarrying] = useState(false);
@@ -64,6 +67,49 @@ function ReportReader({ id, onBack, onClose }: { id: string; onBack: () => void;
     }
   }
   const canCarryOn = report?.status === 'partial' || report?.status === 'failed';
+  const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [sending, setSending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  /** Asks a follow-up on the Mac. A report that is not running can be followed up; the new one opens when it is made. */
+  async function askFollowUp() {
+    setSending(true);
+    setFailure(null);
+    try {
+      const answer = await fetch(`/api/phone/research/${encodeURIComponent(id)}/followup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requestId: requestId(), question }) });
+      const result = (await answer.json().catch(() => null)) as (ActResult & { id?: string }) | null;
+      if (!answer.ok || !result?.ok) return setFailure(result?.said ?? 'That did not work. Try again.');
+      setQuestion('');
+      setAsking(false);
+      if (result.id) onOpen(result.id);
+      else setNote(result.said);
+    } catch {
+      setFailure('No answer from your Mac. Check the connection and try again.');
+    } finally {
+      setSending(false);
+    }
+  }
+  /** Copies the report as Markdown with its day under the title. */
+  async function copy() {
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(exportMarkdown(report));
+      setNote('Copied.');
+    } catch {
+      setNote('The report could not be copied here.');
+    }
+  }
+  /** Shares the report through the phone’s share sheet, or copies it where there is none. */
+  async function share() {
+    if (!report) return;
+    if (typeof navigator.share !== 'function') return copy();
+    try {
+      await navigator.share({ title: report.title, text: exportMarkdown(report) });
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setNote('The report could not be shared here. Copy it instead.');
+    }
+  }
+  const canAsk = report !== null && report.status !== 'running';
   return (
     <Dialog
       title={report?.title ?? 'Research report'}
@@ -76,6 +122,22 @@ function ReportReader({ id, onBack, onClose }: { id: string; onBack: () => void;
         </div>
       }
     >
+      {report && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <IconButton icon={Share2} label="Share the report" tip="Share" disabled={!report.markdown} onClick={() => void share()} />
+          <IconButton icon={Copy} label="Copy the report" tip="Copy" disabled={!report.markdown} onClick={() => void copy()} />
+          {canAsk && <IconButton icon={MessageSquarePlus} label="Ask a follow-up" tip="Ask a follow-up" tone="go" pressed={asking} onClick={() => setAsking((now) => !now)} />}
+        </div>
+      )}
+      {note && <p role="status" className="mb-3 text-[13px] text-ink-300">{note}</p>}
+      {asking && (
+        <form className="mb-4 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (question.trim() && !sending) void askFollowUp(); }}>
+          <label className="flex flex-col gap-1 text-[13px] text-ink-300">Your follow-up question
+            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} rows={3} className={`${field} text-base`} />
+          </label>
+          <Button type="submit" tone="go" filled className="min-h-11 self-end" busy={sending} disabled={!question.trim() || sending} aria-label="Send the follow-up">Send</Button>
+        </form>
+      )}
       {state === 'loading' && <p className="text-base text-ink-300">Reading the report…</p>}
       {state === 'missing' && <p role="alert" className="text-sm text-danger">That report is no longer on this Mac.</p>}
       {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}

@@ -1,4 +1,5 @@
 import { untrustedFrame } from '@/lib/security/untrustedFrame';
+import type { ResearchRecord } from './types';
 
 /** Pure text helpers: the code checks that do not depend on a model. */
 
@@ -155,6 +156,12 @@ export function isAbort(err: unknown): boolean {
 }
 
 /** The day a report was researched, as the page and the export show it: "27 December 2026". */
+/** The Markdown with the day it was researched under the title, for copying and downloading. */
+export function exportMarkdown(record: Pick<ResearchRecord, 'markdown' | 'createdAt'>): string {
+  const dated = `Researched ${researchedOn(record.createdAt)}.`;
+  return /^# .+$/m.test(record.markdown) ? record.markdown.replace(/^(# .+)$/m, `$1\n\n${dated}`) : `${dated}\n\n${record.markdown}`;
+}
+
 export function researchedOn(at: number): string {
   return new Date(at).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
 }
